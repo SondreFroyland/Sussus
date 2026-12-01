@@ -1,6 +1,6 @@
 # Sussus — Architecture and Plan
 
-Status: **Phase 0 draft, awaiting approval.** No code is written until this document is approved.
+Status: **Approved 2026-12-01. Phase 1 implemented.** See section 17 for decisions made since approval.
 
 Sussus is a network and web vulnerability scanner for **authorised** security testing only.
 It detects; it never exploits. This document explains what will be built, why each choice
@@ -392,7 +392,32 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 
 Later, not now: authenticated SSH scanning, web UI, scheduled scans.
 
-## 17. Known limits of what I can verify
+## 17. Decision log
+
+**2026-12-01, approval.** Section 15 points 1–5 accepted as recommended: anonymous FTP login
+is allowed; open-resolver check uses one query for `example.com` (configurable); AXFR stops
+after 20 records; SMB/RDP/NFS use allow-listed safe NSE scripts; `OPTIONS` only, no `TRACE`.
+Points 6 (NVD API key) and 7 (GitHub repository) are still open.
+
+**2026-12-01, phase 1 implementation.**
+
+- A `Permit` carries an HMAC tag keyed by a secret held only by the issuing `ScopeGuard`.
+  The first design (a private sentinel object) allowed a permit to be copied with a different
+  address inside the process; the tag makes any altered or hand-made permit fail
+  `ScopeGuard.verify`, which runs immediately before every connection.
+- The HTTP transport re-checks that the destination IP and port of each outgoing request
+  equal those in its permit. This is a second barrier below the redirect logic.
+- Every address of a scope entry is a target, including the first and last address of a CIDR
+  block. An entry is a scope statement, not necessarily one subnet, so network/broadcast
+  addresses are not guessed.
+- IPv6 ranges too large to enumerate (more than 65 536 addresses in total) define what is in
+  scope but are not swept; only individually listed addresses and hostnames inside them are
+  scanned. Multicast-based IPv6 discovery is not used because multicast is on the hard-deny
+  list.
+- A dry run writes one `dry_run` record to the audit log. It resolves no hostnames.
+- `psutil` added to enumerate the scanner's own interface addresses for the hard-deny list.
+
+## 18. Known limits of what I can verify
 
 - Until WSL, Docker and Nmap are installed on this machine, I can run unit tests (Phase 1)
   but not the lab.

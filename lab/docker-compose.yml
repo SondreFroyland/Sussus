@@ -1,0 +1,118 @@
+# Sussus test lab: deliberately weak services on an isolated network.
+#
+# STATUS: DRAFT, NOT YET RUN. Written before Docker was available on the dev
+# machine. Image tags and service configs must be verified on first start.
+#
+# Layout
+#   labnet  172.28.0.0/24, fd00:28::/64   in scope      internal: no route out
+#   outside 172.29.0.0/24                 OUT of scope  internal: no route out
+#
+# The scanner container sits on BOTH networks on purpose. If it could not
+# reach the canary at all, "the canary saw nothing" would prove nothing.
+# The canary logs every packet addressed to it; integration tests first show
+# that it does log a deliberate connection, then require it to stay silent
+# during a scan.
+#
+# Never publish ports from this file to the host.
+
+name: sussus-lab
+
+networks:
+  labnet:
+    internal: true
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+        - subnet: fd00:28::/64
+  outside:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+
+volumes:
+  canary-log:
+
+services:
+  scanner:
+    build:
+      context: ..
+      dockerfile: lab/scanner/Dockerfile
+    command: ["sleep", "infinity"]
+    dns: [172.28.0.53]
+    volumes:
+      - ./work:/work
+    networks:
+      labnet: { ipv4_address: 172.28.0.250, ipv6_address: "fd00:28::250" }
+      outside: { ipv4_address: 172.29.0.250 }
+    depends_on: [dns]
+
+  # Out-of-scope host. Any packet it receives from the scanner is a failure.
+  canary:
+    build: ./canary
+    cap_add: [NET_RAW]
+    environment:
+      CANARY_NAME: outside
+      CANARY_ADDRESSES: 172.29.0.66
+    volumes:
+      - canary-log:/log
+    networks:
+      outside: { ipv4_address: 172.29.0.66 }
+
+  # Inside the scanned subnet but listed in scope.exclude.
+  excluded:
+    build: ./canary
+    cap_add: [NET_RAW]
+    environment:
+      CANARY_NAME: excluded
+      CANARY_ADDRESSES: 172.28.0.99,fd00:28::99
+    volumes:
+      - canary-log:/log
+    networks:
+      labnet: { ipv4_address: 172.28.0.99, ipv6_address: "fd00:28::99" }
+
+  # Authoritative-only DNS for lab.test. No upstream: lookups never leave.
+  dns:
+    build: ./dns
+    networks:
+      labnet: { ipv4_address: 172.28.0.53 }
+
+  web-apache:
+    image: httpd:2.4.49
+    networks:
+      labnet: { ipv4_address: 172.28.0.10, ipv6_address: "fd00:28::10" }
+
+  # Redirects: /out -> canary IP, /out-name -> name resolving to the canary,
+  # /excluded -> excluded host, /in -> another in-scope host.
+  web-nginx:
+    image: nginx:1.18.0
+    volumes:
+      - ./web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.11 }
+
+  ssh:
+    build: ./ssh
+    networks:
+      labnet: { ipv4_address: 172.28.0.20 }
+
+  ftp:
+    build: ./ftp
+    networks:
+      labnet: { ipv4_address: 172.28.0.21 }
+
+  redis:
+    image: redis:6.2
+    networks:
+      labnet: { ipv4_address: 172.28.0.30 }
+
+  mongo:
+    image: mongo:4.4
+    networks:
+      labnet: { ipv4_address: 172.28.0.31 }
+
+  memcached:
+    image: memcached:1.6
+    networks:
+      labnet: { ipv4_address: 172.28.0.32 }

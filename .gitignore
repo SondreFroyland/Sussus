@@ -16,3 +16,6 @@ build/
 *.sqlite-shm
 /reports/
 .env
+
+# Generated lab engagement files
+/lab/work/

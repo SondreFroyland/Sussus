@@ -1,0 +1,125 @@
+"""Shared test helpers. Nothing here ever touches the network."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+
+from sussus.engagement.models import LoadedEngagement, parse_engagement
+from sussus.net.backend import TcpStream
+from sussus.net.guarded import GuardedNet
+from sussus.ratelimit.limiter import RateLimiter
+from sussus.scope.addresses import IPAddress, normalize_ip
+from sussus.scope.guard import Permit, ScopeDecision, ScopeGuard
+
+WINDOW_START = datetime(2026, 12, 5, 18, 0, tzinfo=UTC)
+WINDOW_END = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
+
+
+def engagement_dict(
+    include: Sequence[str],
+    exclude: Sequence[str] = (),
+    *,
+    allow_public: bool = False,
+    allow_large_public_ranges: bool = False,
+) -> dict[str, Any]:
+    return {
+        "engagement": {
+            "id": "LAB-2026-001",
+            "client": "Lab AS",
+            "authorized_by": {"name": "Kari Nordmann", "role": "CISO", "contact": "kari@lab.test"},
+            "agreement_ref": "SoW LAB-2026-001",
+            "operator_contact": "security@scanner.test",
+            "window": {"start": WINDOW_START.isoformat(), "end": WINDOW_END.isoformat()},
+        },
+        "scope": {
+            "include": list(include),
+            "exclude": list(exclude),
+            "allow_public": allow_public,
+            "allow_large_public_ranges": allow_large_public_ranges,
+        },
+    }
+
+
+def load(
+    include: Sequence[str],
+    exclude: Sequence[str] = (),
+    *,
+    allow_public: bool = False,
+    allow_large_public_ranges: bool = False,
+) -> LoadedEngagement:
+    data = engagement_dict(
+        include,
+        exclude,
+        allow_public=allow_public,
+        allow_large_public_ranges=allow_large_public_ranges,
+    )
+    return parse_engagement(yaml.safe_dump(data).encode(), Path("engagement.yaml"))
+
+
+def make_guard(
+    include: Sequence[str],
+    exclude: Sequence[str] = (),
+    *,
+    allow_public: bool = False,
+    now: datetime = NOW,
+    own: Iterable[str] = (),
+    decisions: list[ScopeDecision] | None = None,
+) -> ScopeGuard:
+    loaded = load(include, exclude, allow_public=allow_public)
+    return ScopeGuard(
+        loaded.engagement,
+        loaded.sha256,
+        own_addresses=[normalize_ip(a) for a in own],
+        clock=lambda: now,
+        on_decision=decisions.append if decisions is not None else None,
+    )
+
+
+class FakeBackend:
+    """Records every attempted network action instead of performing it."""
+
+    def __init__(
+        self,
+        dns: dict[str, list[str]] | None = None,
+        handler: Callable[[httpx.Request], httpx.Response] | None = None,
+    ) -> None:
+        self.dns = dns or {}
+        self.handler = handler or (lambda request: httpx.Response(200, text="ok"))
+        self.http_requests: list[httpx.Request] = []
+        self.tcp_connects: list[tuple[str, int | None]] = []
+        self.lookups: list[str] = []
+
+    async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
+        self.tcp_connects.append((str(permit.ip), permit.port))
+        raise ConnectionRefusedError("fake backend")
+
+    async def resolve(self, hostname: str) -> list[IPAddress]:
+        self.lookups.append(hostname)
+        return [normalize_ip(a) for a in self.dns.get(hostname, [])]
+
+    def http_transport(self) -> httpx.AsyncBaseTransport:
+        def record(request: httpx.Request) -> httpx.Response:
+            self.http_requests.append(request)
+            return self.handler(request)
+
+        return httpx.MockTransport(record)
+
+    @property
+    def contacted_hosts(self) -> set[str]:
+        """Every IP that any traffic was addressed to."""
+        return {r.url.host for r in self.http_requests} | {ip for ip, _ in self.tcp_connects}
+
+
+def fast_limiter() -> RateLimiter:
+    return RateLimiter(global_rps=1000, per_host_rps=1000, per_host_concurrency=4)
+
+
+def make_net(guard: ScopeGuard, backend: FakeBackend) -> GuardedNet:
+    return GuardedNet(guard, fast_limiter(), backend)

@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from sussus.discovery.models import Host
+
 SCHEMA_VERSION = 1
 
 _SCHEMA = """
@@ -154,6 +156,19 @@ class EngagementStore:
             (status, detail, _now(), scan_id, target, stage, key),
         )
         self._db.commit()
+
+    def save_host(self, scan_id: str, host: Host) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO hosts(scan_id, address, data) VALUES (?, ?, ?)",
+            (scan_id, host.address, host.model_dump_json()),
+        )
+        self._db.commit()
+
+    def hosts(self, scan_id: str) -> list[Host]:
+        rows = self._db.execute(
+            "SELECT data FROM hosts WHERE scan_id = ? ORDER BY address", (scan_id,)
+        ).fetchall()
+        return [Host.model_validate_json(row[0]) for row in rows]
 
     def tasks(self, scan_id: str, status: TaskStatus | None = None) -> list[TaskRecord]:
         query = "SELECT target, stage, key, status, detail FROM tasks WHERE scan_id = ?"

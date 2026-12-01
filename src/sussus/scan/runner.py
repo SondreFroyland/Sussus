@@ -1,0 +1,318 @@
+"""Scan execution: discovery, then a port scan per live host.
+
+The runner knows nothing about Nmap or sockets. It drives a ``Scanner`` and
+records progress as tasks in the engagement store, so an interrupted scan can
+continue where it stopped.
+
+Stopping is always clean. Three things can stop a scan early: the operator
+(Ctrl+C sets ``stop``), the end of the engagement's time window, and a fatal
+error. In each case work in flight is cancelled (which terminates Nmap),
+finished hosts are already saved, and unfinished tasks stay ``pending``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Literal
+
+import structlog
+
+from sussus.audit.log import AuditLog
+from sussus.discovery.base import Scanner, ScanTarget
+from sussus.discovery.models import Host
+from sussus.net.guarded import GuardedNet, UnresolvableHostError
+from sussus.scan.plan import PortSpec, ScanPlan
+from sussus.scope.addresses import normalize_ip
+from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
+from sussus.scope.targets import HostnameTarget
+from sussus.store.db import EngagementStore
+
+log = structlog.get_logger(__name__)
+
+STAGE_DISCOVERY = "discovery"
+STAGE_PORTS = "ports"
+
+type FinalStatus = Literal["completed", "interrupted", "paused"]
+_WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
+
+
+@dataclass(slots=True)
+class ScanSummary:
+    scan_id: str
+    status: FinalStatus
+    engine: str
+    targets: int = 0
+    hosts_up: int = 0
+    hosts: list[Host] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    pending: int = 0
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class ScanRunner:
+    def __init__(
+        self,
+        *,
+        scan_id: str,
+        guard: ScopeGuard,
+        net: GuardedNet,
+        scanner: Scanner,
+        store: EngagementStore,
+        audit: AuditLog,
+        plan: ScanPlan,
+        ports: PortSpec,
+        stop: asyncio.Event,
+        skip_discovery: bool = False,
+        clock: Callable[[], datetime] = _utc_now,
+        on_host: Callable[[Host], None] | None = None,
+    ) -> None:
+        self._scan_id = scan_id
+        self._guard = guard
+        self._net = net
+        self._scanner = scanner
+        self._store = store
+        self._audit = audit
+        self._plan = plan
+        self._ports = ports
+        self._stop = stop
+        self._skip_discovery = skip_discovery
+        self._clock = clock
+        self._on_host = on_host
+        self._window_closed = False
+        self._notes: list[str] = []
+        self._parallel = guard.engagement.limits.max_hosts_parallel
+
+    # -- stopping -----------------------------------------------------------
+
+    async def _stop_signal(self) -> None:
+        """Return when the operator stops the scan or the time window ends."""
+        remaining = (self._guard.engagement.info.window.end - self._clock()).total_seconds()
+        stop_wait = asyncio.create_task(self._stop.wait())
+        try:
+            done, _ = await asyncio.wait({stop_wait}, timeout=max(0.0, remaining))
+        finally:
+            stop_wait.cancel()
+        if not done:
+            self._window_closed = True
+
+    async def _cancellable[T](self, work: Awaitable[T]) -> T | None:
+        """Run ``work``; cancel it and return ``None`` if the scan must stop."""
+        task = asyncio.ensure_future(work)
+        stopper = asyncio.create_task(self._stop_signal())
+        try:
+            await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                return None
+            return task.result()
+        finally:
+            stopper.cancel()
+            if not task.done():
+                task.cancel()
+
+    def _should_stop(self) -> bool:
+        return self._stop.is_set() or self._window_closed
+
+    def _note(self, message: str) -> None:
+        self._notes.append(message)
+        log.warning("scan_note", note=message)
+
+    def _handle_out_of_scope(self, exc: OutOfScopeError, what: str) -> None:
+        if exc.decision.reason in _WINDOW_REASONS:
+            self._window_closed = True
+        else:
+            self._note(f"{what}: {exc.decision.reason.value}")
+
+    # -- stages -------------------------------------------------------------
+
+    async def _hostname_targets(self) -> list[ScanTarget]:
+        """Resolve in-scope hostnames; every resolved address is authorised."""
+        targets: list[ScanTarget] = []
+        scope = self._guard.engagement.scope
+        for entry in scope.include:
+            if not isinstance(entry, HostnameTarget) or entry.name in scope.exclude_hostnames:
+                continue
+            if self._should_stop():
+                break
+            try:
+                permits = await self._net.authorize_hostname(entry.name, None)
+            except UnresolvableHostError:
+                self._note(f"{entry.name}: does not resolve; skipped")
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, f"{entry.name} resolves outside scope; skipped")
+            else:
+                targets += [ScanTarget(p.ip, entry.name) for p in permits]
+        return targets
+
+    async def _register_targets(self) -> None:
+        targets = {t.address: ScanTarget(normalize_ip(t.address)) for t in self._plan.targets}
+        for target in await self._hostname_targets():
+            targets[str(target.address)] = target  # keep the hostname for SNI/Host later
+        self._store.add_tasks(
+            self._scan_id,
+            [(address, STAGE_DISCOVERY, t.hostname or "") for address, t in targets.items()],
+        )
+
+    def _pending(self, stage: str) -> list[ScanTarget]:
+        return [
+            ScanTarget(normalize_ip(task.target), task.key or None)
+            for task in self._store.tasks(self._scan_id, "pending")
+            if task.stage == stage
+        ]
+
+    def _mark(
+        self,
+        target: ScanTarget,
+        stage: str,
+        status: Literal["done", "skipped", "failed"],
+        detail: str,
+    ) -> None:
+        self._store.mark_task(
+            self._scan_id, str(target.address), stage, target.hostname or "", status, detail
+        )
+
+    async def _discover(self) -> None:
+        pending = self._pending(STAGE_DISCOVERY)
+        if not pending or self._should_stop():
+            return
+        if self._skip_discovery:
+            up = {str(t.address): "assumed up (--skip-discovery)" for t in pending}
+        else:
+            try:
+                result = await self._cancellable(self._scanner.discover(pending))
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, "host discovery")
+                return
+            if result is None:
+                return  # stopped: discovery tasks stay pending and are redone on resume
+            up = result
+        live: list[tuple[str, str, str]] = []
+        for target in pending:
+            address = str(target.address)
+            reason = up.get(address)
+            self._mark(target, STAGE_DISCOVERY, "done", f"up: {reason}" if reason else "down")
+            if reason:
+                live.append((address, STAGE_PORTS, target.hostname or ""))
+        self._store.add_tasks(self._scan_id, live)
+        self._audit.write(
+            "discovery_done",
+            {"scan_id": self._scan_id, "probed": len(pending), "up": sorted(up)},
+            durable=True,
+        )
+
+    async def _scan_one(self, target: ScanTarget, gate: asyncio.Semaphore) -> None:
+        async with gate:
+            if self._should_stop():
+                return
+            try:
+                host = await self._scanner.scan_host(target, self._ports)
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, f"{target.address}")
+                if not self._window_closed:
+                    self._mark(target, STAGE_PORTS, "skipped", exc.decision.reason.value)
+                return
+            except Exception as exc:
+                # One broken host must not take the whole scan down.
+                self._mark(target, STAGE_PORTS, "failed", f"{type(exc).__name__}: {exc}"[:300])
+                self._note(f"{target.address}: scan failed ({type(exc).__name__})")
+                log.exception("host_scan_failed", host=str(target.address))
+                return
+            self._store.save_host(self._scan_id, host)
+            self._mark(target, STAGE_PORTS, "done", host.note if not host.complete else "complete")
+            self._audit.write(
+                "host_scanned",
+                {
+                    "scan_id": self._scan_id,
+                    "host": host.address,
+                    "open": [f"{s.port}/{s.proto}" for s in host.services],
+                    "complete": host.complete,
+                },
+            )
+            if self._on_host is not None:
+                self._on_host(host)
+
+    async def _scan_ports(self, targets: Sequence[ScanTarget]) -> None:
+        if not targets or self._should_stop():
+            return
+        gate = asyncio.Semaphore(self._parallel)
+
+        async def all_hosts() -> None:
+            await asyncio.gather(*(self._scan_one(t, gate) for t in targets))
+
+        await self._cancellable(all_hosts())
+
+    # -- entry point --------------------------------------------------------
+
+    async def run(self, *, resume: bool = False) -> ScanSummary:
+        engine = self._scanner.describe()
+        self._audit.write(
+            "scan_resume" if resume else "scan_start",
+            {
+                "scan_id": self._scan_id,
+                "engagement_id": self._guard.engagement.info.id,
+                "engagement_sha256": self._guard.engagement_sha256,
+                "engine": engine,
+                "ports": self._ports.raw,
+                "planned_targets": len(self._plan.targets),
+                "skip_discovery": self._skip_discovery,
+            },
+            durable=True,
+        )
+        outside_window = self._guard.engagement.info.window.state(self._clock()) != "open"
+        if outside_window:
+            self._window_closed = True
+        else:
+            if not resume:
+                await self._register_targets()
+            await self._discover()
+            await self._scan_ports(self._pending(STAGE_PORTS))
+
+        pending = len(self._store.tasks(self._scan_id, "pending"))
+        status: FinalStatus
+        if outside_window or (self._window_closed and pending):
+            status = "paused"
+            self._note("time window is closed: scan paused, resume inside the window")
+        elif self._stop.is_set() and pending:
+            status = "interrupted"
+        elif pending:
+            status = "interrupted"
+            self._note(f"{pending} task(s) did not finish")
+        else:
+            status = "completed"
+        self._store.set_scan_status(self._scan_id, status)
+
+        hosts = self._store.hosts(self._scan_id)
+        all_tasks = self._store.tasks(self._scan_id)
+        summary = ScanSummary(
+            scan_id=self._scan_id,
+            status=status,
+            engine=engine,
+            targets=sum(1 for t in all_tasks if t.stage == STAGE_DISCOVERY),
+            hosts_up=sum(1 for t in all_tasks if t.stage == STAGE_PORTS),
+            hosts=hosts,
+            notes=list(self._notes),
+            pending=pending,
+        )
+        self._audit.write(
+            "scan_end",
+            {
+                "scan_id": self._scan_id,
+                "status": status,
+                "targets": summary.targets,
+                "hosts_up": summary.hosts_up,
+                "hosts_scanned": len(hosts),
+                "pending_tasks": pending,
+                "notes": summary.notes,
+            },
+            durable=True,
+        )
+        return summary

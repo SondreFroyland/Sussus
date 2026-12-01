@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import httpx
+
 from sussus.audit.log import AuditLog
 from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
 from sussus.ratelimit.limiter import RateLimiter
@@ -39,6 +41,14 @@ class GuardedNet:
     def audit(self, event: str, data: Mapping[str, Any]) -> None:
         if self._audit is not None:
             self._audit.write(event, data)
+
+    def http_transport(self) -> httpx.AsyncBaseTransport:
+        """Transport for ``GuardedHttpClient``, which wraps it in a permit check."""
+        return self.backend.http_transport()
+
+    def verify(self, permit: Permit) -> None:
+        """Re-check a permit immediately before it is used."""
+        self.guard.verify(permit)
 
     def authorize(
         self,

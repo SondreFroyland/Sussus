@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Never commit customer data, audit logs or local databases
+/audit/
+/engagements/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/reports/
+.env

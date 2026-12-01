@@ -1,0 +1,33 @@
+# Example engagement file. Copy it, fill it in, and keep the real one out of git.
+engagement:
+  id: ACME-2026-014                 # also what the operator types to confirm authorisation
+  client: ACME AS
+  authorized_by:
+    name: Kari Nordmann
+    role: CISO
+    contact: kari.nordmann@acme.example
+  agreement_ref: "SoW ACME-2026-014, signed 2026-11-20"
+  operator_contact: security@example.org   # sent in the User-Agent of every HTTP request
+  window:
+    start: "2026-12-05T18:00:00+01:00"
+    end: "2026-12-06T06:00:00+01:00"
+
+scope:
+  include:
+    - 10.20.0.0/24
+    - 10.20.1.10-10.20.1.20
+    - fd00:20::10
+    - intranet.acme.example         # resolved at scan time; each address is re-checked
+  exclude:
+    - 10.20.0.1                     # core router: do not touch
+    - 10.20.0.200-10.20.0.210
+  allow_public: false               # public addresses must be listed AND this set to true
+
+limits:
+  global_rps: 50
+  per_host_rps: 5
+  per_host_concurrency: 2
+  max_hosts_parallel: 10
+
+report:
+  language: nb                      # nb or en

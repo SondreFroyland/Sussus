@@ -160,6 +160,12 @@ class Limits(_Model):
     max_hosts_parallel: int = Field(default=10, ge=1, le=64)
     connect_timeout_s: float = Field(default=5, gt=0, le=60)
     read_timeout_s: float = Field(default=10, gt=0, le=120)
+    # Port scanning sends many tiny probes, so it has its own budget: total
+    # probes per second across all hosts. It is split evenly between the
+    # hosts scanned in parallel.
+    port_scan_pps: float = Field(default=300, gt=0, le=10000)
+    # Give up on a host whose port scan takes longer than this.
+    host_timeout_s: float = Field(default=900, ge=30, le=7200)
 
 
 class ReportConfig(_Model):

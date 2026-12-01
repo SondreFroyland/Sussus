@@ -11,7 +11,7 @@ import httpx
 import yaml
 
 from sussus.engagement.models import LoadedEngagement, parse_engagement
-from sussus.net.backend import TcpStream
+from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
@@ -95,10 +95,23 @@ class FakeBackend:
         self.http_requests: list[httpx.Request] = []
         self.tcp_connects: list[tuple[str, int | None]] = []
         self.lookups: list[str] = []
+        # Each entry: (options, targets) of one simulated Nmap run.
+        self.nmap_runs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+        # Set to a function returning the XML Nmap would have printed.
+        self.nmap_handler: Callable[[NmapCommand, tuple[str, ...]], ProcessResult] | None = None
 
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
         self.tcp_connects.append((str(permit.ip), permit.port))
         raise ConnectionRefusedError("fake backend")
+
+    async def run_nmap(
+        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+    ) -> ProcessResult:
+        targets = tuple(str(p.ip) for p in permits)
+        self.nmap_runs.append((command.options, targets))
+        if self.nmap_handler is None:
+            return ProcessResult(1, b"", b"fake backend: no nmap handler")
+        return self.nmap_handler(command, targets)
 
     async def resolve(self, hostname: str) -> list[IPAddress]:
         self.lookups.append(hostname)
@@ -114,7 +127,11 @@ class FakeBackend:
     @property
     def contacted_hosts(self) -> set[str]:
         """Every IP that any traffic was addressed to."""
-        return {r.url.host for r in self.http_requests} | {ip for ip, _ in self.tcp_connects}
+        return (
+            {r.url.host for r in self.http_requests}
+            | {ip for ip, _ in self.tcp_connects}
+            | {ip for _, targets in self.nmap_runs for ip in targets}
+        )
 
 
 def fast_limiter() -> RateLimiter:

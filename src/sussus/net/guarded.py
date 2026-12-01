@@ -6,11 +6,11 @@ sees a raw socket API.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sussus.audit.log import AuditLog
-from sussus.net.backend import NetBackend, TcpStream
+from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress
 from sussus.scope.guard import OutOfScopeError, Permit, Proto, ScopeGuard
@@ -74,6 +74,43 @@ class GuardedNet:
             raise denial
         return permits
 
+    async def run_nmap(
+        self,
+        command: NmapCommand,
+        targets: Sequence[str | IPAddress],
+        *,
+        run_timeout: float,
+        purpose: str = "",
+    ) -> ProcessResult:
+        """Run Nmap against in-scope addresses only.
+
+        Every target is authorised first. Out-of-scope targets are dropped
+        (and reported by the guard); if none remain, ``OutOfScopeError`` is
+        raised and Nmap is not started.
+        """
+        permits: list[Permit] = []
+        denial: OutOfScopeError | None = None
+        for target in targets:
+            try:
+                permits.append(self.guard.authorize(target, None, "tcp"))
+            except OutOfScopeError as exc:
+                denial = denial or exc
+        if not permits:
+            if denial is not None:
+                raise denial
+            raise ValueError("no targets given")
+        for permit in permits:
+            self.guard.verify(permit)
+        record = {
+            "purpose": purpose,
+            "options": list(command.options),
+            "targets": [str(p.ip) for p in permits],
+        }
+        self.audit("nmap_start", record)
+        result = await self.backend.run_nmap(command, permits, run_timeout)
+        self.audit("nmap_exit", {**record, "returncode": result.returncode})
+        return result
+
     async def connect_tcp(
         self,
         ip: str | IPAddress,
@@ -89,6 +126,14 @@ class GuardedNet:
             self.guard.verify(permit)
             try:
                 stream = await self.backend.open_tcp(permit, self._connect_timeout)
+            except ConnectionRefusedError:
+                # A refusal is a healthy answer ("port closed"), not a sign
+                # that the host is struggling, so it must not trip the breaker.
+                self.limiter.record_success(host)
+                self.audit(
+                    "tcp_connect", {"ip": host, "port": port, "check": check, "refused": True}
+                )
+                raise
             except (OSError, TimeoutError) as exc:
                 self.limiter.record_failure(host)
                 self.audit(

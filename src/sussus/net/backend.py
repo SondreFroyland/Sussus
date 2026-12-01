@@ -8,7 +8,10 @@ planning code runs against a backend that cannot do I/O.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
@@ -23,12 +26,52 @@ class DryRunViolationError(RuntimeError):
     """Something tried to do network I/O during a dry run. Always a bug."""
 
 
+@dataclass(frozen=True, slots=True)
+class NmapCommand:
+    """An Nmap invocation without targets.
+
+    Built only by ``sussus.net.nmap.build_command`` from an allow-list of
+    options. Targets are never part of it: the backend appends the IP literals
+    of the permits it is given, so Nmap can only be pointed at authorised
+    addresses.
+    """
+
+    executable: str
+    options: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessResult:
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
 class NetBackend(Protocol):
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream: ...
 
     async def resolve(self, hostname: str) -> list[IPAddress]: ...
 
     def http_transport(self) -> httpx.AsyncBaseTransport: ...
+
+    async def run_nmap(
+        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+    ) -> ProcessResult: ...
+
+
+async def _stop_process(process: asyncio.subprocess.Process) -> None:
+    """Ask the process to exit, then make sure it is gone."""
+    if process.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        process.terminate()
+    try:
+        async with asyncio.timeout(5):
+            await process.wait()
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
 
 
 class LiveBackend:
@@ -62,6 +105,32 @@ class LiveBackend:
         # findings by the TLS checks rather than aborting the scan.
         return httpx.AsyncHTTPTransport(verify=False, trust_env=False, retries=0)
 
+    async def run_nmap(
+        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+    ) -> ProcessResult:
+        if not permits:
+            raise ValueError("nmap needs at least one authorised target")
+        # No shell, and the only positional arguments are authorised IP
+        # literals. "--" is not used because Nmap does not treat it as an
+        # end-of-options marker; an IP literal cannot be mistaken for an option.
+        targets = [str(permit.ip) for permit in permits]
+        process = await asyncio.create_subprocess_exec(
+            command.executable,
+            *command.options,
+            *targets,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            async with asyncio.timeout(run_timeout):
+                stdout, stderr = await process.communicate()
+        finally:
+            # Also runs on timeout and on cancellation (Ctrl+C): Nmap must
+            # never be left scanning after Sussus has stopped.
+            await asyncio.shield(_stop_process(process))
+        return ProcessResult(process.returncode or 0, stdout, stderr)
+
 
 class _RefusingTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -77,3 +146,8 @@ class DryRunBackend:
 
     def http_transport(self) -> httpx.AsyncBaseTransport:
         return _RefusingTransport()
+
+    async def run_nmap(
+        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+    ) -> ProcessResult:
+        raise DryRunViolationError("Nmap run attempted during dry run")

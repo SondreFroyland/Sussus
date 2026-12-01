@@ -1,0 +1,402 @@
+# Sussus — Architecture and Plan
+
+Status: **Phase 0 draft, awaiting approval.** No code is written until this document is approved.
+
+Sussus is a network and web vulnerability scanner for **authorised** security testing only.
+It detects; it never exploits. This document explains what will be built, why each choice
+was made, and in what order.
+
+---
+
+## 1. Decisions already taken (from the owner)
+
+| Topic | Decision |
+|---|---|
+| Dev/test environment | WSL2 (Debian or Kali) + Docker on the Windows 11 dev machine |
+| Privileges | Unprivileged by default; SYN scan, ARP discovery and UDP enabled automatically when raw sockets are available |
+| Scale | Up to a few hundred hosts per engagement |
+| Licence | Private, internal use. Dependencies kept permissive so the project can be opened later |
+
+## 2. Non-negotiable rules and where they are enforced
+
+Each rule is enforced by one component, so there is exactly one place to audit.
+
+| # | Rule | Enforced by |
+|---|---|---|
+| 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
+| 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
+| 3 | Detection only | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list |
+| 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
+| 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
+| 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
+
+## 3. Component overview
+
+```
+                      engagement.yaml
+                            |
+                  +---------v----------+
+                  | engagement (model) |  parse, validate, sha256
+                  +---------+----------+
+                            |
+     +----------------------v-----------------------+
+     | scope.ScopeGuard                             |
+     | authorize(ip, port, proto) -> Permit | Denied|
+     +----------------------+-----------------------+
+                            | Permit (unforgeable token)
+     +----------------------v-----------------------+       +-------------+
+     | net  (only package that imports socket/ssl/  |<----->| ratelimit   |
+     |       httpx/asyncio streams/subprocess-nmap) |       +-------------+
+     |  tcp.open()  http.get()  dns.query()  nmap() |------>| audit JSONL |
+     +---+----------------+----------------+--------+       +-------------+
+         |                |                |
+   +-----v-----+   +------v------+   +-----v------+
+   | discovery |   | plugins     |   | (no other  |
+   | nmap /    |   | YAML+Python |   |  network   |
+   | connect   |   | via Probe-  |   |  access)   |
+   +-----+-----+   | Context     |   +------------+
+         |         +------+------+
+         | services       | findings + evidence
+   +-----v----------------v------+      +--------------------+
+   | store (engagement SQLite)   |<-----| matching (CPE,     |
+   | hosts, services, tasks,     |      | ranges, EOL)       |
+   | findings, scans             |      +---------^----------+
+   +-----+-----------------------+                |
+         |                              +---------+----------+
+   +-----v---------+                    | vulndb (SQLite)    |
+   | report / diff |                    | CVE, KEV, EPSS,EOL |
+   | HTML JSON CSV |                    +---------^----------+
+   +---------------+                              | `db sync` only
+                                        +---------+----------+
+                                        | sources (adapters) |
+                                        +--------------------+
+```
+
+### Package layout
+
+```
+src/sussus/
+  cli/            Typer app: scope, db, scan, report, diff, plugins
+  engagement/     Pydantic models for engagement.yaml, hashing, confirmation
+  scope/          ScopeGuard, Permit, address classification
+  net/            guarded TCP, TLS, HTTP, DNS, UDP, nmap runner
+  ratelimit/      token buckets, per-host concurrency, circuit breaker
+  audit/          append-only hash-chained JSONL writer
+  discovery/      Scanner protocol, NmapScanner, ConnectScanner, CPE normalisation
+  vulndb/         schema, source adapters, sync orchestration
+  matching/       CPE matching, version ranges, EOL, confidence
+  plugins/        loader, validator, YAML engine, Python base class, replay harness
+  plugins_builtin/  the shipped checks (YAML + Python)
+  findings/       Finding model, stable ids, dedup, prioritisation
+  store/          engagement database, task queue, resume
+  report/         Jinja2 HTML, JSON, CSV, i18n (nb/en)
+  logging.py      structlog setup with secret redaction
+lab/              docker-compose lab
+tests/unit  tests/scope  tests/integration  tests/fixtures
+docs/           plugin guide, priority formula, data sources
+```
+
+## 4. Scope enforcement (rule 1 and 2)
+
+This is the part that must never fail, so it is designed around one idea:
+**code that can send traffic cannot be reached without a `Permit`, and only `ScopeGuard` can create one.**
+
+- `ScopeGuard.authorize(ip, port, proto)` takes an **IP address**, never a hostname. It checks,
+  in order: hard-deny list → exclusions → inclusions → time window. It returns a `Permit` or
+  raises `OutOfScope`. Every decision is written to the audit log.
+- **Hostnames** are resolved by Sussus itself. Each resolved address is authorised separately,
+  and the connection is made to that exact IP (the hostname is used only for SNI and the `Host`
+  header). This closes the gap between "checked" and "connected" (DNS rebinding / round-robin
+  answers pointing out of scope). A hostname listed in scope never implicitly authorises the
+  addresses it resolves to if those are public and not listed.
+- **HTTP redirects** are never followed automatically (`follow_redirects=False`). The HTTP
+  client handles each hop itself: parse `Location` → resolve → authorise → connect. An
+  out-of-scope hop is recorded as "redirect to out-of-scope target, not followed". Hop limit 5.
+- **Nmap** receives only IP literals that already hold a permit, always with `-n` (no DNS), and
+  the engagement exclusions are also passed with `--exclude` as a second barrier. Nmap never
+  gets a CIDR larger than what the guard approved address by address.
+- **Hard-deny list** (cannot be overridden by the file): multicast, broadcast, `0.0.0.0/8`,
+  unspecified, and the scanner's own addresses. Loopback and link-local (including cloud
+  metadata `169.254.169.254`) are denied unless listed explicitly.
+- **Private by default**: RFC 1918, CGNAT is *not* treated as private, IPv6 ULA `fc00::/7`.
+  A public address requires three things: it is listed explicitly (no public range wider than
+  a configurable prefix without `allow_large_public_ranges`), `allow_public: true` is set, and
+  the operator types the engagement reference at start-up. Non-interactive runs must pass
+  `--confirm-authorization <reference>`; the confirmation is audited.
+- **IPv6**: addresses are canonicalised; IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is unwrapped
+  before the check so it cannot bypass an IPv4 exclusion. Zone ids are rejected.
+- **Time window**: checked at start and before every task. When the window closes, running
+  tasks finish their current request, state is saved, and the scan stops as "paused: window".
+- **Architecture test**: a unit test walks the AST of the whole package and fails if anything
+  outside `sussus.net` imports `socket`, `ssl`, `httpx`, `asyncio.open_connection`,
+  `subprocess`, or `dns.*query`. Plugins receive a `ProbeContext` bound to one
+  host/port and have no other way to reach the network.
+
+### `engagement.yaml` (shape)
+
+```yaml
+engagement:
+  id: ACME-2026-014
+  client: ACME AS
+  authorized_by: { name: "...", role: "...", contact: "..." }
+  agreement_ref: "SoW ACME-2026-014, signed 2026-11-20"
+  operator_contact: security@example.org      # goes into the User-Agent
+  window: { start: "2026-12-05T18:00+01:00", end: "2026-12-06T06:00+01:00" }
+scope:
+  include: ["10.20.0.0/24", "fd00:20::/64", "intranet.acme.example"]
+  exclude: ["10.20.0.1", "10.20.0.200-10.20.0.210"]
+  allow_public: false
+limits:
+  global_rps: 50
+  per_host_rps: 5
+  per_host_concurrency: 2
+  max_hosts_parallel: 10
+report: { language: nb }
+```
+
+The SHA-256 of the file is stored in the audit log and in every scan record. A resumed scan
+refuses to continue if the hash changed, unless `--accept-scope-change` is given; the new
+(current) scope is always the one enforced.
+
+## 5. Detection only (rule 3)
+
+- The plugin API exposes **read primitives only**: `tcp_banner`, `tcp_exchange` (fixed,
+  reviewed payloads), `http_get/head/options`, `tls_probe`, `dns_query`. There is no generic
+  "send arbitrary HTTP method" for YAML plugins; the HTTP client rejects anything other than
+  `GET`, `HEAD`, `OPTIONS`.
+- No credentials are ever guessed. No plugin takes a wordlist.
+- Response bodies are capped (default 64 KiB read, 2 KiB stored as evidence).
+- **Evidence redaction**: when the evidence itself is sensitive (`.env`, `.git/config`,
+  Redis `INFO`, phpinfo), the finding stores key names, sizes and a hash, with values masked.
+  The report proves exposure without becoming a leak.
+- **NSE**: scripts are selected by **explicit name from an allow-list**, never by category
+  (`-sC` is not used). At start-up Sussus reads Nmap's `script.db` and refuses any script that
+  is not in category `safe` or that is in `exploit`, `brute`, `dos`, `intrusive`, `fuzzer`,
+  `malware`.
+- Lab acceptance: integration tests snapshot each lab service's state before and after a scan
+  and require them to be identical.
+
+Borderline checks that I want you to approve explicitly are listed in section 15.
+
+## 6. Visible and traceable (rule 4)
+
+- User-Agent: `Sussus/<version> (authorized security scan; engagement <id>; contact <operator_contact>)`.
+- Never used: fragmentation, decoys, source-port spoofing, MAC spoofing, randomised timing for
+  evasion, proxy chains, header tricks against WAFs. Nmap arguments are built from a fixed
+  allow-list of options; a unit test asserts no evasion flag can be emitted.
+- **Audit log**: `audit/<engagement-id>.jsonl`, opened with `O_APPEND`, flushed and fsynced per
+  record. Each record carries the SHA-256 of the previous record (hash chain), so truncation or
+  edits are detectable with `sussus audit verify`. Records: scan start/stop, operator (OS user
+  + `--operator`), engagement hash, authorisation confirmation, every scope decision, every
+  target/port/check executed, every skip with reason. No secrets, no response bodies.
+
+## 7. Gentle on targets (rule 5)
+
+- Token bucket globally and per host; per-host concurrency cap; connect/read timeouts on
+  every call.
+- Per-host circuit breaker: after N consecutive timeouts/resets the host is backed off
+  exponentially, then marked "degraded, remaining checks skipped" instead of being hammered.
+- Nmap is run with `--max-rate`, `--max-parallelism` and `--host-timeout` derived from the
+  engagement limits, timing template never above `-T3`, default version intensity.
+- Ctrl+C: first signal stops scheduling, lets in-flight requests finish, terminates Nmap
+  cleanly, persists state. Second signal aborts immediately.
+- `--dry-run` runs the full planning pipeline with a `net` backend that raises on any I/O and
+  prints the exact target/port/check plan. DNS is not resolved in dry-run (it would be
+  traffic); hostnames are shown as "to be resolved and re-checked".
+
+## 8. Target data stays local (rule 6)
+
+- `sussus db sync` is the **only** command that talks to the internet. It uses a dedicated
+  client with a fixed allow-list of source hosts and downloads **whole datasets**, never
+  per-product or per-CVE queries derived from scan results.
+- Scan-time lookups hit only the local SQLite file. The scan client cannot reach anything
+  outside scope; the sync client cannot reach anything except the source hosts.
+- Secrets (`SUSSUS_NVD_API_KEY`, …) are read from the environment into `SecretStr`. A structlog
+  processor redacts known secret values and common token patterns from every log line.
+
+## 9. Discovery
+
+- `Scanner` protocol with two implementations:
+  - `NmapScanner`: runs Nmap as a subprocess, `-oX -`, parsed with `defusedxml` into typed
+    models. Unprivileged: `-sT -sV`. With raw sockets: `-sS -sV`, ARP/ICMP discovery and a
+    short UDP list (53, 111, 123, 161, 2049, 11211).
+  - `ConnectScanner`: asyncio connect scan + banner grab, used when Nmap is missing. Less
+    accurate service detection; the report states which engine was used.
+- Nmap is called as an external process (no GPL Python bindings linked in).
+- Service → **CPE 2.3**: Nmap's CPE 2.2 URIs are converted; a small curated mapping covers
+  products where Nmap gives a name but no CPE. Anything unmapped is kept as "unidentified
+  product" and reported, not silently dropped.
+
+## 10. Vulnerability database
+
+### What was verified on 2026-12-01
+
+| Source | Verified | Still to verify before implementing (Phase 3 gate) |
+|---|---|---|
+| NVD policy | NIST page: from 2026-04-15 only KEV, federal-use and EO 14028 critical software are prioritised; others are "Lowest Priority – not scheduled"; pre-2026-03-01 backlog is "Not Scheduled"; NVD no longer routinely adds its own score when the CNA gave one | Exact `vulnStatus` strings in API output |
+| NVD API 2.0 | Rate limit 5 req/30 s without key, 50 with key (official page via search snippet) | Docs pages are JS-rendered and could not be read by my fetch tool: date-range limits, page size, required attribution notice, key header. Will be read in a real browser before coding |
+| CVE List (cvelistV5) | Daily baseline zip `YYYY-MM-DD_all_CVEs_at_midnight.zip`, hourly delta zips; records in 5.0/5.1/5.2 format; containers: CNA, "CVE Program Container", optional ADP containers; governed by CVE Program Terms of Use | Terms-of-use text; internal zip layout; delta manifest fields |
+| CISA Vulnrichment | SSVC for all analysed CVEs, CWE/CVSS for some, KEV block; **CPE only until 2024-12-10**; pushed into CVE records as the CISA ADP container; CC0 | Exact ADP container title/shortName |
+| EPSS | Free; bulk daily CSV is the intended way to mirror, API is for small lookups; attribution requested | Current CSV host (it has moved), exact terms on first.org |
+| EUVD | Unofficial descriptions of the API only | Official API docs, any bulk export, rate limits, terms |
+| endoflife.date | API v1 exists (beta, reworked May 2025) | Endpoint list, rate limits |
+| CISA KEV, OSV | Not yet checked | Feed URL/schema; OSV bulk export per ecosystem |
+
+### Source selection
+
+| Source | Role | v1? | Why |
+|---|---|---|---|
+| CVE List V5 | Backbone: every CVE, CNA scores and affected products, CISA ADP data | Yes | Complete, bulk-downloadable, covers what NVD no longer enriches. Makes a separate Vulnrichment sync unnecessary |
+| NVD API 2.0 | CPE match criteria and NVD scores where they exist | Yes | Still the best CPE applicability data for the CVEs it does enrich |
+| CISA KEV | Known exploitation | Yes | Top prioritisation signal |
+| EPSS | Exploit probability | Yes | Second prioritisation signal |
+| endoflife.date | EOL dates | Yes | Drives the "unsupported software" check |
+| OSV (npm only) | JavaScript library advisories | Phase 4, if bulk export terms allow | CPE data for JS libraries is poor; OSV is package-native |
+| EUVD | Extra scores/aliases | Deferred, adapter slot kept | No verified bulk export or terms; little data not already in the sources above |
+
+### Schema principles
+
+- Two databases: `vulndb.sqlite` (shared, rebuildable, no customer data) and one
+  `engagement.sqlite` per engagement (customer data). Deleting a customer's data is deleting
+  one directory.
+- **Provenance on every datum**: scores and product applicability are stored as rows keyed by
+  `(cve_id, source)` — e.g. `cve_metric(cve_id, source, cvss_version, vector, base_score)`,
+  `cve_affected(cve_id, source, cpe/vendor/product, range fields)`. Sources are never merged
+  into one "truth" row. The source used for a finding's severity is chosen by a documented
+  precedence order and shown in the report.
+- `source_sync(source, last_success, cursor, record_count)` gives incremental sync and lets
+  the report state how old the data is. A scan warns if the database is older than 7 days.
+- Each source is an adapter: `fetch → raw cache on disk → normalise → upsert`. Adapters are
+  tested against recorded files only.
+
+## 11. Matching and confidence
+
+- CPE matching follows the NVD applicability model (vendor/product/version/update with
+  `versionStart/End Including/Excluding`). CNA "affected" ranges from CVE records are
+  normalised to the same internal range type.
+- Version comparison is our own tolerant comparator. A version that cannot be parsed is never
+  guessed: the candidate is reported as `possible` with the reason.
+- **Unrated ≠ low**: a CVE with no score or no product data gets severity `unrated`
+  ("ikke vurdert"). It has its own bucket in the report and never sorts below Low.
+- Confidence:
+
+| Level | Meaning | Example |
+|---|---|---|
+| `confirmed` | The vulnerable behaviour or configuration was observed directly | Server completed a TLS 1.0 handshake; Redis answered `INFO` without auth |
+| `probable` | Strong indirect evidence, more than one independent signal | Version match **and** a vulnerable feature/config is visibly enabled |
+| `possible` | Version match only | `Apache/2.4.49` banner vs CVE range. Banners with distro packaging (`Debian`, `Ubuntu`, `el9`) add an explicit "fix may be back-ported" note |
+
+## 12. Plugins
+
+- Common metadata (Pydantic): `id`, `name`, `category`, `severity`, `cvss` vectors, `cve`,
+  `cwe`, `description`, `remediation`, `references`, `applies_to` (service names, ports, CPE
+  patterns), `requires` (e.g. `nmap`, `raw_sockets`).
+- **YAML plugins**: banner match or HTTP request + matchers (status, header, regex, body
+  hash) + evidence extractor. Regexes are compiled with length limits to avoid ReDoS on
+  hostile responses.
+- **Python plugins**: subclass `Plugin`, implement `async def run(ctx: ProbeContext) -> list[Finding]`.
+- Loader discovers the built-in directory plus `--plugin-dir`; every plugin is validated at
+  start-up (schema, unique id, forbidden methods, references resolvable) and the scan refuses
+  to start on an invalid plugin.
+- **Replay harness**: `ProbeContext` is an interface; tests inject a recorded-transcript
+  implementation, so every plugin is unit-tested offline against captured responses.
+- Protocol probes are implemented natively where the exchange is small and well specified:
+  - **TLS**: a minimal hand-built ClientHello per protocol version/cipher group, parsing only
+    the ServerHello/alert. Reason: modern OpenSSL builds cannot offer SSLv3/TLS 1.0, so the
+    stdlib `ssl` module cannot detect them; `sslyze` would work but is AGPL. Certificates are
+    parsed with `cryptography`.
+  - **SSH**: read banner and the server's `KEXINIT`, then disconnect. No auth attempt.
+  - HTTP, Redis, Memcached, MongoDB, Elasticsearch, Docker API, FTP, rsync, VNC, Telnet, DNS
+    (`dnspython`): native.
+  - **SMB, RDP, NFS**: via allow-listed safe NSE scripts in v1 (hand-rolled SMB/RDP packets
+    are a larger risk than a vetted script). These checks report "not run: requires Nmap"
+    under the fallback scanner.
+
+## 13. Findings, prioritisation, reporting
+
+- **Stable id**: `sha256(host_ip | proto | port | plugin_id | discriminator)` where the
+  discriminator is e.g. the CVE id or the exposed path. Same issue on the same service → same
+  id across scans, which is what makes `diff` (new / closed / unchanged) and dedup trivial.
+- **Priority (proposal, to be tuned against lab data in Phase 5 and documented in
+  `docs/priority.md`)**:
+  - `C = CVSS base / 10` (v4.0 preferred, else v3.1), `E = EPSS probability`, or `E = C` when
+    no EPSS exists (configuration findings are not penalised for lacking a CVE).
+  - KEV: `score = 90 + 10·C`. Otherwise: `score = 90 · (0.5·E + 0.5·C)`.
+  - `unrated` findings are not scored; they are listed in their own block directly after the
+    High band. Confidence is shown and used as a tie-breaker, never as a multiplier — a
+    `possible` KEV match still deserves to be looked at first.
+- **Reports**: one self-contained HTML file (inline CSS, no external requests, print
+  stylesheet for PDF) with executive summary, scope and method, findings by priority, per-host
+  view, raw-data appendix; plus JSON and CSV. Text comes from `nb`/`en` catalogues.
+  Evidence is attacker-controlled input, so templates use strict autoescaping and the report
+  carries a restrictive CSP `<meta>`; CSV cells are guarded against formula injection.
+- **Resume**: the scan is a table of idempotent tasks (`host × stage × plugin`) with status in
+  the engagement database. `scan --resume <scan-id>` re-validates the engagement and continues
+  with tasks not marked done.
+
+## 14. Tooling
+
+| Choice | Reason |
+|---|---|
+| `uv` + `uv.lock` | Reproducible, hash-locked installs; fast in CI |
+| Typer | Typed sub-commands on top of Click |
+| Pydantic v2 | Validation at every boundary (engagement file, plugin metadata, source records) |
+| httpx | Async, lets us own redirect handling and connect to pinned IPs |
+| SQLite (stdlib `sqlite3`, WAL) | No server, one file per engagement, easy to hand over or delete |
+| structlog | JSON logs with a redaction processor |
+| Ruff, mypy `--strict`, pytest, pytest-asyncio | Quality gates, all run in GitHub Actions |
+| defusedxml, cryptography, dnspython, Jinja2, PyYAML (`safe_load` only) | Narrow, well-maintained, permissively licensed |
+
+Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
+(`/mnt/d/...`), with the virtualenv placed on the Linux filesystem for speed.
+
+### Lab
+
+- Docker Compose, network declared `internal: true` (no route out), fixed IPv4 subnet plus an
+  IPv6 ULA subnet.
+- The scanner runs **as a container on the lab network** for integration tests, so behaviour
+  is identical on WSL, native Linux and CI.
+- A **canary** container sits on a second network that is *not* in scope and logs every
+  connection attempt. Integration tests assert the canary saw nothing, including when lab
+  services redirect to it or lab DNS names resolve to it.
+- Planted services cover every built-in check category (weak TLS, weak SSH, exposed web files,
+  unauthenticated data stores, SMBv1, AXFR, …).
+
+## 15. Open points that need your answer
+
+1. **Anonymous FTP** is detected by logging in as `anonymous` once. It is a login, but with a
+   published, non-secret account and no guessing. OK to include? (My recommendation: yes.)
+2. **Open resolver** check: one recursive query through the target resolver makes *it*
+   contact third-party name servers. Recommendation: one query for a fixed IANA-reserved name
+   (`example.com`), configurable, and documented in the method section.
+3. **Zone transfer**: request AXFR, stop reading after the first 20 records, store record
+   count and the first 5 names as evidence. OK?
+4. **SMB/RDP/NFS via allow-listed safe NSE scripts** rather than native code in v1. OK?
+5. **HTTP `TRACE`**: send one `TRACE` request (read-only by spec) or infer from `OPTIONS`
+   only? Recommendation: `OPTIONS` only in v1.
+6. Do you have an **NVD API key**? Without one the first sync is roughly ten times slower.
+7. Is there a **GitHub repository** (private) I should target for CI, or do you create it and
+   add the remote yourself?
+
+## 16. Phases and exit criteria
+
+| Phase | Content | Done when |
+|---|---|---|
+| 0 | This document | Approved by owner |
+| 1 | Engagement model, `ScopeGuard`, `net` skeleton, audit log, rate limiter, CLI skeleton (`scope validate`, `scan --dry-run`), data model, CI | Scope test suite green (CIDR edges, exclusions, IPv6, mapped addresses, hostnames resolving out of scope, redirects); Ruff/mypy/pytest green in CI |
+| 2 | Docker lab + canary, `NmapScanner`, `ConnectScanner`, CPE normalisation | Demo: lab scan lists hosts/ports/services with CPEs; canary log empty |
+| 3 | Source adapters, `db sync`, matching, confidence, EOL | Doc/terms check per source recorded in `docs/data-sources.md`; demo: version-based CVE and EOL candidates for lab services, each with source |
+| 4 | Plugin framework, replay harness, ≥ 25 built-in checks, plugin guide | Every plugin has a replay test; demo: planted lab issues found; lab state unchanged |
+| 5 | Finding ids, dedup, prioritisation, HTML/JSON/CSV, `diff` | Demo: report from lab scan in `nb` and `en`; diff between two lab states shows new/closed/unchanged |
+| 6 | End-to-end test, resume test, README, packaging | All "done when" criteria in the brief demonstrated |
+
+Later, not now: authenticated SSH scanning, web UI, scheduled scans.
+
+## 17. Known limits of what I can verify
+
+- Until WSL, Docker and Nmap are installed on this machine, I can run unit tests (Phase 1)
+  but not the lab.
+- Privileged scan paths (SYN, UDP, ARP) will be tested in the lab container with
+  `CAP_NET_RAW`; behaviour on real switched networks cannot be verified from here.
+- Source documentation marked "still to verify" above is not yet confirmed and nothing will be
+  implemented from memory.

@@ -1,0 +1,93 @@
+"""The finding model shared by plugins, matching, storage and reports."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+    # No score or no product data. This is "we do not know", never "low risk".
+    UNRATED = "unrated"
+
+
+class Confidence(StrEnum):
+    CONFIRMED = "confirmed"  # vulnerable behaviour/configuration observed directly
+    PROBABLE = "probable"  # more than one independent signal
+    POSSIBLE = "possible"  # version match only; fixes may be back-ported
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class CvssMetric(_Model):
+    version: Literal["3.1", "4.0"]
+    vector: str
+    base_score: float = Field(ge=0, le=10)
+    source: str  # who assigned it: "nvd", "cna:<name>", "adp:cisa", "plugin"
+
+
+class Evidence(_Model):
+    """An excerpt of what the target actually returned."""
+
+    summary: str
+    excerpt: str = ""
+    request: str = ""
+    redacted: bool = False
+
+
+class Reference(_Model):
+    url: str
+    title: str = ""
+
+
+def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
+    """Stable id: the same issue on the same service gets the same id in every scan.
+
+    That is what makes deduplication and scan-to-scan diffing possible.
+    """
+    key = "\x1f".join((host, proto, "" if port is None else str(port), plugin_id, discriminator))
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:20]
+
+
+class Finding(_Model):
+    id: str
+    host: str
+    hostname: str | None = None
+    port: int | None = None
+    proto: Literal["tcp", "udp", "icmp"] = "tcp"
+    plugin_id: str
+    title: str
+    severity: Severity
+    severity_source: str
+    cvss: tuple[CvssMetric, ...] = ()
+    cve: tuple[str, ...] = ()
+    cwe: tuple[str, ...] = ()
+    kev: bool = False
+    epss: float | None = Field(default=None, ge=0, le=1)
+    confidence: Confidence
+    evidence: Evidence
+    description: str = ""
+    remediation: str = ""
+    references: tuple[Reference, ...] = ()
+    first_seen: AwareDatetime
+    last_seen: AwareDatetime
+
+    @classmethod
+    def new_id(
+        cls, host: str, proto: str, port: int | None, plugin_id: str, discriminator: str = ""
+    ) -> str:
+        return finding_id(host, proto, port, plugin_id, discriminator)
+
+    def seen_again(self, when: datetime) -> Finding:
+        return self.model_copy(update={"last_seen": when})

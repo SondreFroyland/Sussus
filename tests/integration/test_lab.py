@@ -121,6 +121,10 @@ def test_dry_run_sends_nothing() -> None:
 def test_scan_finds_the_lab_services_and_stays_in_scope(engine: str) -> None:
     before = canary_hits()
     out = scan("--engine", engine)
+    # pytest shows this only when the test fails; it is what a CI log needs.
+    print(out)
+    print(compose("ps", "-a", "--format", "{{.Service}} {{.State}} {{.Status}}").stdout)
+    print(compose("logs", "--tail", "15", "ftp").stdout)
     assert "Result     : completed" in out
     for address, port, product in (
         ("172.28.0.10", "80/tcp", "Apache httpd 2.4.49"),

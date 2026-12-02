@@ -3,18 +3,24 @@
 Vulnerability scanner for authorised security testing (detection only). Python 3.12+, asyncio.
 Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log).
 
-## Status (2026-12-01)
+## Status (2026-12-02)
 
-- Phase 0 approved. Phase 1 done: engagement model, ScopeGuard, guarded net layer, audit log,
-  rate limiter, data model, store (scans/tasks), CLI (`scope validate`, `scan --dry-run`,
-  `audit verify`; `db sync`, `plugins list`, `report`, `diff` are stubs that exit 3).
-- Next: phase 2 (Docker lab + canary, NmapScanner, ConnectScanner, CPE normalisation).
-  Blocked on the owner installing WSL2 (Debian/Kali), Docker and Nmap.
+- Phases 0-2 done. Phase 1 was reviewed adversarially and hardened (see decision log).
+- Phase 2: `sussus scan` runs live (Nmap engine, connect-scanner fallback), with operator
+  confirmation, resume and clean stop. Docker lab in `lab/` with canaries; integration tests
+  in `tests/integration` pass on WSL2.
+- Next: phase 3 (vulnerability database and matching). Gate: verify each data source's docs
+  and terms first and record it in `docs/data-sources.md`.
+- `db sync`, `plugins list`, `report`, `diff` are stubs that exit 3.
 - Open questions to the owner: NVD API key? GitHub repo for CI (workflow exists, never run)?
+- Carry into phase 3: validate `discovery/cpe.py` `PRODUCT_CPES` and `NMAP_CPE_ALIASES`
+  against the real CPE dictionary (Nmap says `igor_sysoev:nginx`, `redislabs:redis`).
+- Carry into phase 4: `ProbeContext` should hold the per-host slot for the life of a
+  connection; state-unchanged check of lab services after a scan.
 
 ## Commands
 
-uv is installed as a Python module on the Windows dev machine, so prefix with `python -m`:
+Windows (uv is a Python module here):
 
 ```sh
 python -m uv sync
@@ -24,28 +30,42 @@ python -m uv run mypy
 python -m uv run sussus scan examples/engagement.example.yaml --dry-run
 ```
 
+Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/mnt/d`:
+
+```sh
+wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
+  UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
+  cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -p no:cacheprovider'
+# lab + integration tests (about 10 minutes); SUSSUS_LAB_KEEP=1 leaves the lab running
+... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
+```
+
 ## Conventions
 
 - Code, comments, commits, README in English. Talk to the owner in Norwegian.
 - The rules in ARCHITECTURE.md section 2 override everything else.
-- Only `sussus.net` may open sockets, resolve names or spawn processes
-  (`tests/scope/test_architecture.py` enforces it). Everything else goes through
-  `GuardedNet` / `GuardedHttpClient`, which call `ScopeGuard.authorize` first.
-- `ScopeGuard.authorize` takes IP addresses only. Hostnames are resolved by us and each
-  address is authorised separately. Never let a library follow redirects or resolve DNS.
+- Only `sussus.net` may open sockets, resolve names or spawn processes. The architecture
+  test (`tests/scope/test_architecture.py`) is an import allow-list: a new import outside
+  `sussus.net` needs a deliberate line there. Only `sussus.cli.main` may name a backend.
+- Everything else goes through `GuardedNet` / `GuardedHttpClient`. `ScopeGuard.authorize`
+  takes IP addresses only; only hostnames listed in scope are resolved
+  (`authorize_lookup`). Never let a library follow redirects or resolve DNS.
 - HTTP methods are limited to GET/HEAD/OPTIONS. No state-changing requests, no credential
-  guessing, no evasion techniques.
-- Tests never touch the network, except `tests/unit/test_live_loopback.py` (127.0.0.1 only).
-  New network code gets a `FakeBackend` test in `tests/scope/`.
-- Never implement data-source endpoints/fields from memory: verify the docs first and record
-  the check in `docs/data-sources.md` (phase 3 gate; NVD docs pages need a real browser).
+  guessing (this is why UDP/161 is not scanned), no evasion techniques.
+- Audit records take JSON-native values only (str/int/float/bool/None/list/dict).
+- Unit tests never touch the network except 127.0.0.1. New network code gets a
+  `FakeBackend` test in `tests/scope/`. Lab tests assert canary silence only after a
+  positive control.
+- Never implement data-source endpoints/fields from memory: verify the docs first.
 - Do not claim something works without running it; state what was not verified.
-- Small commits. Phases end with green tests and (from phase 2) a lab demo.
+- Small commits. Phases end with green tests and a lab demo.
 
 ## Gotchas
 
 - Dev machine is Windows 11, repo at `D:\Sårbarhetsscanner`; target runtime is Linux.
-  Files opened with `os.open` need `O_BINARY` on Windows (see `audit/log.py`).
-- Bash heredocs containing Python escapes (`\x00`) get mangled here; write files with the
-  Write tool instead.
+- Bash heredocs with quotes or Python escapes get mangled by the tool wrapper: write a
+  script file (scratchpad) and run it, or use the Write/Edit tools.
+- WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
+  it in the same `wsl` invocation, or run `docker compose up -d` again first.
+- Refused connections on Windows loopback take about 2 s; on Linux they are instant.
 - `.gitattributes` forces LF line endings.

@@ -184,11 +184,16 @@ Borderline checks that I want you to approve explicitly are listed in section 15
 - Never used: fragmentation, decoys, source-port spoofing, MAC spoofing, randomised timing for
   evasion, proxy chains, header tricks against WAFs. Nmap arguments are built from a fixed
   allow-list of options; a unit test asserts no evasion flag can be emitted.
-- **Audit log**: `audit/<engagement-id>.jsonl`, opened with `O_APPEND`, flushed and fsynced per
-  record. Each record carries the SHA-256 of the previous record (hash chain), so truncation or
-  edits are detectable with `sussus audit verify`. Records: scan start/stop, operator (OS user
-  + `--operator`), engagement hash, authorisation confirmation, every scope decision, every
+- **Audit log**: `audit/<engagement-id>.jsonl`, opened with `O_APPEND` and an exclusive lock
+  (one writer). Lifecycle records are fsynced immediately, others at most once per second and
+  on close. Each record carries the SHA-256 of the previous record (hash chain), so edits and
+  removed records are detectable with `sussus audit verify`. A chain cannot protect its own
+  end: to detect a removed tail or an edited last record, the operator stores the *head*
+  (record count and last hash, printed after every run) outside the scan host and passes it
+  to `audit verify --expect-records/--expect-hash`. Records: scan start/stop, OS user and
+  `--operator`, engagement hash, authorisation confirmation, every scope denial, every
   target/port/check executed, every skip with reason. No secrets, no response bodies.
+  If the log cannot be written, no further traffic is sent.
 
 ## 7. Gentle on targets (rule 5)
 
@@ -198,11 +203,12 @@ Borderline checks that I want you to approve explicitly are listed in section 15
   exponentially, then marked "degraded, remaining checks skipped" instead of being hammered.
 - Nmap is run with `--max-rate`, `--max-parallelism` and `--host-timeout` derived from the
   engagement limits, timing template never above `-T3`, default version intensity.
-- Ctrl+C: first signal stops scheduling, lets in-flight requests finish, terminates Nmap
-  cleanly, persists state. Second signal aborts immediately.
-- `--dry-run` runs the full planning pipeline with a `net` backend that raises on any I/O and
-  prints the exact target/port/check plan. DNS is not resolved in dry-run (it would be
-  traffic); hostnames are shown as "to be resolved and re-checked".
+- Ctrl+C: first signal stops scheduling, cancels work in flight (which terminates Nmap) and
+  persists state so the scan can be resumed. Second signal aborts immediately.
+- `--dry-run` only builds and prints the plan. The planning code has no access to a network
+  backend at all (the architecture test enforces it), and tests run it with every socket and
+  process primitive patched to fail. DNS is not resolved in dry-run (it would be traffic);
+  hostnames are shown as "to be resolved and re-checked".
 
 ## 8. Target data stays local (rule 6)
 
@@ -219,7 +225,8 @@ Borderline checks that I want you to approve explicitly are listed in section 15
 - `Scanner` protocol with two implementations:
   - `NmapScanner`: runs Nmap as a subprocess, `-oX -`, parsed with `defusedxml` into typed
     models. Unprivileged: `-sT -sV`. With raw sockets: `-sS -sV`, ARP/ICMP discovery and a
-    short UDP list (53, 111, 123, 161, 2049, 11211).
+    short UDP list (53, 111, 123, 2049, 11211). SNMP (161) is left out: Nmap's version
+    probe for it sends the community string `public`, which is a credential guess.
   - `ConnectScanner`: asyncio connect scan + banner grab, used when Nmap is missing. Less
     accurate service detection; the report states which engine was used.
 - Nmap is called as an external process (no GPL Python bindings linked in).
@@ -416,6 +423,56 @@ Points 6 (NVD API key) and 7 (GitHub repository) are still open.
   list.
 - A dry run writes one `dry_run` record to the audit log. It resolves no hostnames.
 - `psutil` added to enumerate the scanner's own interface addresses for the hard-deny list.
+
+**2026-12-02, adversarial review of phase 1.** Four reviewers attacked the phase 1 code and a
+second agent tried to reproduce each finding; 27 of 28 verified findings were real. None had
+caused traffic, because live scanning did not exist yet. Changes that affect behaviour:
+
+- `scope.exclude` accepts only addresses, networks and ranges. A hostname there only blocked
+  requests using that name; the host was still swept by IP.
+- Entries that look like a damaged IP address or Nmap shorthand (`10.20.0.200-210`,
+  `10.20.0.5O`) are rejected instead of being read as hostnames. Hostnames must be ASCII
+  (write the `xn--` form). Duplicate YAML keys and merge keys are rejected. Window times must
+  be ISO-8601 strings with an offset.
+- **Only hostnames listed in `scope.include` are ever sent to a resolver** (a DNS query is
+  traffic, and a redirect lets the target choose the name). A redirect to an unlisted name
+  is reported as blocked. This is stricter than the first design, which resolved the name
+  and then checked the address.
+- Cloud metadata addresses (169.254.169.254, fd00:ec2::254) are their own class: scannable
+  only when listed on purpose, never through a hostname or a wider range.
+- HTTP client: URLs with `user:password@` are refused; no cookie jar; no connection reuse;
+  callers may set only a small allow-list of headers, and those are not forwarded to another
+  host after a redirect; the body cap applies to raw bytes; one audit record per request
+  sent, whatever the outcome; a total deadline per request.
+- Rate limiter: no start-up burst (one token), so the configured rate holds from the first
+  second.
+- The backend itself verifies permits, and a permit is re-issued after waiting in the rate
+  limiter, so a long queue can neither use a stale permit nor outlive the time window.
+- The architecture test is now an import allow-list; backends may be named only by
+  `sussus.cli.main`.
+- Known and accepted: `per_host_concurrency` limits connection *attempts* in flight, not the
+  lifetime of an open connection. To be solved by the plugin `ProbeContext` in phase 4.
+
+**2026-12-02, phase 2.**
+
+- Every live scan requires the operator to repeat the engagement id (interactively or with
+  `--confirm-authorization`), not only scans with public addresses. One code path, and the
+  confirmation is tied to one agreement.
+- Discovery is one Nmap `-sn` run per batch of at most 256 addresses; port scanning is one
+  Nmap process per live host, so progress is saved per host and a scan can resume.
+- Nmap output is not trusted: a host in the XML that was not authorised makes the run count
+  as failed. `--max-rate` does not limit `-sV` probes; `--max-parallelism` is set from
+  `per_host_concurrency` to bound them.
+- UDP/161 is not scanned (see section 9).
+- The connect engine uses the port-scan budget (`limits.port_scan_pps`) with the circuit
+  breaker off and a 3 s connect timeout: an unanswered port is a result, not a failing host.
+  It never writes to a port outside a fixed list of plain-HTTP ports (raw-print ports would
+  print the bytes), detects no TLS, and uses a curated list of 151 ports, not Nmap's data.
+- CPE: Nmap's vendor names differ from NVD's for some products (`igor_sysoev:nginx`,
+  `redislabs:redis`); the known aliases are added next to Nmap's own name. The product table
+  and the aliases are **not yet validated against the CPE dictionary** (phase 3 test).
+- Lab: verified on Docker 26.1.5 in WSL2. Integration tests take about nine minutes, mostly
+  the connect engine probing 240 empty addresses one port at a time.
 
 ## 18. Known limits of what I can verify
 

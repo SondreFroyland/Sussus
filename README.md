@@ -16,9 +16,10 @@ Sussus detects and reports; it never exploits.
 
 ## Status
 
-Phase 1 of 6 (see [ARCHITECTURE.md](ARCHITECTURE.md)): engagement files, scope
-enforcement, audit log, rate limiting and `--dry-run`. Live scanning arrives
-in phase 2.
+Phase 2 of 6 (see [ARCHITECTURE.md](ARCHITECTURE.md)): engagement files, scope
+enforcement, audit log, rate limiting, `--dry-run`, and discovery of hosts,
+ports and services (Nmap, or a built-in connect scanner when Nmap is missing).
+Vulnerability data, checks and reports arrive in phases 3 to 5.
 
 ## Install (development)
 
@@ -36,7 +37,26 @@ Write an engagement file (see [examples/engagement.example.yaml](examples/engage
 ```sh
 uv run sussus scope validate engagement.yaml   # how the scope is interpreted
 uv run sussus scan engagement.yaml --dry-run   # exactly what would be scanned; sends nothing
-uv run sussus audit verify audit/<engagement-id>.jsonl
+uv run sussus scan engagement.yaml             # asks you to type the engagement id first
+uv run sussus scan engagement.yaml --resume <scan-id>   # continue a stopped scan
+uv run sussus audit verify audit/<engagement-id>.jsonl --expect-records N --expect-hash HEX
+```
+
+A scan prints the audit log *head* (record count and last hash) when it ends.
+Keep it somewhere other than the scan host: `audit verify` needs it to detect
+a log whose end was removed or rewritten.
+
+Ctrl+C stops a scan cleanly and leaves it resumable; a second Ctrl+C aborts.
+Scan data is kept per engagement under `engagements/<id>/`.
+
+## Lab
+
+`lab/` holds a Docker Compose lab with deliberately weak services on an
+isolated network, plus two canary hosts that log every packet they receive.
+See [lab/README.md](lab/README.md).
+
+```sh
+SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; takes about ten minutes
 ```
 
 ## Safety properties

@@ -412,6 +412,12 @@ class RedactingRenderer:
         return self._redactor.text(line, json_line=self._json_lines)
 
 
+def _current_stderr_logger(*_: object) -> structlog.PrintLogger:
+    # Looked up at every call: sys.stderr may be replaced after configuration
+    # (test runners, redirection), and a stream captured once can be closed.
+    return structlog.PrintLogger(sys.stderr)
+
+
 def configure_logging(*, verbose: bool = False, json_output: bool = False) -> None:
     secrets = collect_secrets()
     renderer: Any = (
@@ -436,7 +442,7 @@ def configure_logging(*, verbose: bool = False, json_output: bool = False) -> No
         wrapper_class=structlog.make_filtering_bound_logger(
             logging.DEBUG if verbose else logging.INFO
         ),
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        logger_factory=_current_stderr_logger,
         cache_logger_on_first_use=False,
     )
     for name in unredactable_secret_names():

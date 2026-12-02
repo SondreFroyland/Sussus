@@ -12,7 +12,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Next: phase 3 (vulnerability database and matching). Gate: verify each data source's docs
   and terms first and record it in `docs/data-sources.md`.
 - `db sync`, `plugins list`, `report`, `diff` are stubs that exit 3.
-- Open questions to the owner: NVD API key? GitHub repo for CI (workflow exists, never run)?
+- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI is green there: job `quality` (ruff, mypy, pytest) and job `lab` (integration tests, about 10 minutes).
+- The owner has an NVD API key; it is read from `SUSSUS_NVD_API_KEY` only.
 - Carry into phase 3: validate `discovery/cpe.py` `PRODUCT_CPES` and `NMAP_CPE_ALIASES`
   against the real CPE dictionary (Nmap says `igor_sysoev:nginx`, `redislabs:redis`).
 - Carry into phase 4: `ProbeContext` should hold the per-host slot for the life of a
@@ -65,6 +66,7 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
 - Dev machine is Windows 11, repo at `D:\Sårbarhetsscanner`; target runtime is Linux.
 - Bash heredocs with quotes or Python escapes get mangled by the tool wrapper: write a
   script file (scratchpad) and run it, or use the Write/Edit tools.
+- vsftpd segfaults when the container open-file limit is huge (GitHub runners); the lab caps it.
 - WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
   it in the same `wsl` invocation, or run `docker compose up -d` again first.
 - Refused connections on Windows loopback take about 2 s; on Linux they are instant.

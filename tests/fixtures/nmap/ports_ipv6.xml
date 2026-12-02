@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec  5 20:00:00 2026 as: nmap -n -oX - -T3 -&#45;max-rate 30 -&#45;max-retries 2 -6 -Pn -sS -sV -&#45;host-timeout 900s -&#45;max-parallelism 2 -&#45;open -p 22,443 fd00:20::10 -->
+<nmaprun scanner="nmap" args="nmap -n -oX - -T3 --max-rate 30 --max-retries 2 -6 -Pn -sS -sV --host-timeout 900s --max-parallelism 2 --open -p 22,443 fd00:20::10" start="1796500800" startstr="Sat Dec  5 20:00:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="2" services="22,443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796500800" endtime="1796500812"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="fd00:20::10" addrtype="ipv6"/>
+<address addr="02:42:AC:14:00:10" addrtype="mac"/>
+<hostnames>
+<hostname name="Files.Lab.Test" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="ssh" product="OpenSSH" version="8.9p1 Ubuntu 3ubuntu0.10" extrainfo="Ubuntu Linux; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:8.9p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" product="nginx" version="1.18.0" extrainfo="Ubuntu" ostype="Linux" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+</ports>
+<times srtt="350" rttvar="120" to="100000"/>
+</host>
+<runstats><finished time="1796500812" timestr="Sat Dec  5 20:00:12 2026" summary="Nmap done at Sat Dec  5 20:00:12 2026; 1 IP address (1 host up) scanned in 12.40 seconds" elapsed="12.40" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

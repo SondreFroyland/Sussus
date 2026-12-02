@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec  5 20:00:00 2026 as: nmap -n -oX - -T3 -&#45;max-rate 300 -&#45;max-retries 2 -sn -PS21,22,23,25,80,135,139,443,445,3389,8080,8443 10.20.0.5 10.20.0.8 10.20.0.20 -->
+<nmaprun scanner="nmap" args="nmap -n -oX - -T3 --max-rate 300 --max-retries 2 -sn -PS21,22,23,25,80,135,139,443,445,3389,8080,8443 10.20.0.5 10.20.0.8 10.20.0.20" start="1796500800" startstr="Sat Dec  5 20:00:00 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host><status state="up" reason="conn-refused" reason_ttl="0"/>
+<address addr="10.20.0.5" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<times srtt="412" rttvar="3120" to="100000"/>
+</host>
+<host><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="10.20.0.8" addrty

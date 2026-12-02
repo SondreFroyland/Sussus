@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec  5 20:00:00 2026 as: nmap -n -oX - -T3 -&#45;max-rate 30 -&#45;max-retries 2 -Pn -sU -sV -&#45;version-intensity 2 -&#45;host-timeout 900s -&#45;max-parallelism 2 -p 53,111,123,2049,11211 10.20.0.5 -->
+<nmaprun scanner="nmap" args="nmap -n -oX - -T3 --max-rate 30 --max-retries 2 -Pn -sU -sV --version-intensity 2 --host-timeout 900s --max-parallelism 2 -p 53,111,123,2049,11211 10.20.0.5" start="1796500800" startstr="Sat Dec  5 20:00:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="5" services="53,111,123,2049,11211"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796500800" endtime="1796500860"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="10.20.0.5" addrtype="ipv4"/>
+<address addr="02:42:0A:14:00:05" addrtype="mac"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="udp" portid="53"><state state="open" reason="udp-response" reason_ttl="64"/><service name="domain" product="ISC BIND" version="9.18.24" method="probed" conf="10"><cpe>cpe:/a:isc:bind:9.18.24</cpe></service></port>
+<port protocol="udp" portid="111"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="rpcbind" method="table" conf="3"/></port>
+<port protocol="udp" portid="123"><state state="open" reason="udp-response" reason_ttl="64"/><service name="ntp" product="NTP" version="v4" extrainfo="unsynchronized" method="probed" conf="10"><cpe>cpe:/a:ntp:ntp:4</cpe></service></port>
+<port protocol="udp" portid="2049"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="nfs" method="table" conf="3"/></port>
+<port protocol="udp" portid="11211"><state state="open|filtered" reason="no-response" reason_ttl="0"/><service name="memcache" method="table" conf="3"/></port>
+</ports>
+<times srtt="390" rttvar="150" to="100000"/>
+</host>
+<runstats><finished time="1796500860" timestr="Sat Dec  5 20:01:00 2026" summary="Nmap done at Sat Dec  5 20:01:00 2026; 1 IP address (1 host up) scanned in 60.48 seconds" elapsed="60.48" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

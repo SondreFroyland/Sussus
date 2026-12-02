@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.93 scan initiated Wed Dec  2 11:22:33 2026 as: nmap -n -Pn -sT -sV -T3 -&#45;max-rate 300 -&#45;max-retries 2 -&#45;host-timeout 300s -&#45;open -p 21,22,53,80,443,6379,11211,27017 -oX /work/recorded_ports.xml 172.28.0.10 172.28.0.11 172.28.0.20 172.28.0.21 172.28.0.30 172.28.0.31 172.28.0.32 172.28.0.53 -->
+<nmaprun scanner="nmap" args="nmap -n -Pn -sT -sV -T3 -&#45;max-rate 300 -&#45;max-retries 2 -&#45;host-timeout 300s -&#45;open -p 21,22,53,80,443,6379,11211,27017 -oX /work/recorded_ports.xml 172.28.0.10 172.28.0.11 172.28.0.20 172.28.0.21 172.28.0.30 172.28.0.31 172.28.0.32 172.28.0.53" start="1796210553" startstr="Wed Dec  2 11:22:33 2026" version="7.93" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="8" services="21-22,53,80,443,6379,11211,27017"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,53,443,6379,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="Apache httpd" version="2.4.49" extrainfo="(Unix)" method="probed" conf="10"><cpe>cpe:/a:apache:http_server:2.4.49</cpe></service></port>
+</ports>
+<times srtt="61" rttvar="671" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.11" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,53,443,6379,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="nginx" version="1.18.0" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe></service></port>
+</ports>
+<times srtt="101" rttvar="714" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.20" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21,53,80,443,6379,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="9.2p1 Debian 2+deb12u10" extrainfo="protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.2p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+</ports>
+<times srtt="72" rttvar="676" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.21" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="22,53,80,443,6379,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="21"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ftp" product="vsftpd" version="3.0.3" ostype="Unix" method="probed" conf="10"><cpe>cpe:/a:vsftpd:vsftpd:3.0.3</cpe></service></port>
+</ports>
+<times srtt="120" rttvar="723" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.30" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,53,80,443,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="6379"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="redis" product="Redis key-value store" version="6.2.24" method="probed" conf="10"><cpe>cpe:/a:redislabs:redis:6.2.24</cpe></service></port>
+</ports>
+<times srtt="90" rttvar="693" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.31" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,53,80,443,6379,11211"/>
+</extraports>
+<port protocol="tcp" portid="27017"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="mongodb" product="MongoDB" version="4.4.30" method="probed" conf="10"><cpe>cpe:/a:mongodb:mongodb:4.4.30</cpe></service></port>
+</ports>
+<times srtt="67" rttvar="676" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.32" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,53,80,443,6379,27017"/>
+</extraports>
+<port protocol="tcp" portid="11211"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="memcached" product="Memcached" version="1.6.45" extrainfo="uptime 48 seconds" method="probed" conf="10"><cpe>cpe:/a:memcached:memcached:1.6.45</cpe></service></port>
+</ports>
+<times srtt="66" rttvar="673" to="100000"/>
+</host>
+<host starttime="1796210553" endtime="1796210560"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.28.0.53" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="7">
+<extrareasons reason="conn-refused" count="7" proto="tcp" ports="21-22,80,443,6379,11211,27017"/>
+</extraports>
+<port protocol="tcp" portid="53"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="domain" product="dnsmasq" version="2.90" method="probed" conf="10"><cpe>cpe:/a:thekelleys:dnsmasq:2.90</cpe></service></port>
+</ports>
+<times srtt="62" rttvar="673" to="100000"/>
+</host>
+<runstats><finished time="1796210560" timestr="Wed Dec  2 11:22:40 2026" summary="Nmap done at Wed Dec  2 11:22:40 2026; 8 IP addresses (8 hosts up) scanned in 6.51 seconds" elapsed="6.51" exit="success"/><hosts up="8" down="0" total="8"/>
+</runstats>
+</nmaprun>

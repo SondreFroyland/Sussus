@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.93 scan initiated Wed Dec  2 11:22:40 2026 as: nmap -6 -n -Pn -sT -sV -T3 -&#45;max-rate 300 -&#45;max-retries 2 -&#45;host-timeout 300s -&#45;open -p 80,443 -oX /work/recorded_ports_ipv6.xml fd00:28::10 -->
+<nmaprun scanner="nmap" args="nmap -6 -n -Pn -sT -sV -T3 -&#45;max-rate 300 -&#45;max-retries 2 -&#45;host-timeout 300s -&#45;open -p 80,443 -oX /work/recorded_ports_ipv6.xml fd00:28::10" start="1796210560" startstr="Wed Dec  2 11:22:40 2026" version="7.93" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="2" services="80,443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796210560" endtime="1796210566"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="fd00:28::10" addrtype="ipv6"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="1">
+<extrareasons reason="conn-refused" count="1" proto="tcp" ports="443"/>
+</extraports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="Apache httpd" version="2.4.49" extrainfo="(Unix)" method="probed" conf="10"><cpe>cpe:/a:apache:http_server:2.4.49</cpe></service></port>
+</ports>
+<times srtt="927" rttvar="3984" to="100000"/>
+</host>
+<runstats><finished time="1796210566" timestr="Wed Dec  2 11:22:46 2026" summary="Nmap done at Wed Dec  2 11:22:46 2026; 1 IP address (1 host up) scanned in 6.29 seconds" elapsed="6.29" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec  5 20:00:00 2026 as: nmap -n -oX - -T3 -&#45;max-rate 30 -&#45;max-retries 2 -Pn -sT -sV -&#45;host-timeout 900s -&#45;max-parallelism 2 -&#45;open -p 22,80,443 10.20.0.20 -->
+<nmaprun scanner="nmap" args="nmap -n -oX - -T3 --max-rate 30 --max-retries 2 -Pn -sT -sV --host-timeout 900s --max-parallelism 2 --open -p 22,80,443 10.20.0.20" start="1796500800" startstr="Sat Dec  5 20:00:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="3" services="22,80,443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<runstats><finished time="1796500812" timestr="Sat Dec  5 20:00:12 2026" summary="Nmap done at Sat Dec  5 20:00:12 2026; 1 IP address (1 host up) scanned in 12.02 seconds" elapsed="12.02" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

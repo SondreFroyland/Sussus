@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec  5 20:00:00 2026 as: nmap -n -oX - -T3 -&#45;max-rate 300 -&#45;max-retries 2 -sn -PS21,22,23,25,80,135,139,443,445,3389,8080,8443 -PE -v 10.20.0.1 10.20.0.5 10.20.0.8 10.20.0.9 10.20.0.20 -->
+<nmaprun scanner="nmap" args="nmap -n -oX - -T3 --max-rate 300 --max-retries 2 -sn -PS21,22,23,25,80,135,139,443,445,3389,8080,8443 -PE -v 10.20.0.1 10.20.0.5 10.20.0.8 10.20.0.9 10.20.0.20" start="1796500800" startstr="Sat Dec  5 20:00:00 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="1"/>
+<debugging level="0"/>
+<taskbegin task="Ping Scan" time="1796500800"/>
+<hosthint><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.20.0.5" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<taskend task="Ping Scan" time="1796500803" extrainfo="5 total hosts"/>
+<host><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="10.20.0.1" addrtype="ipv4"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.20.0.5" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<times srtt="412" rttvar="3120" to="100000"/>
+</host>
+<host><status state="up" reason="syn-ack" reason_ttl="64"/>
+<address addr="10.20.0.8" addrtype="ipv4"/>
+<address addr="02:42:0A:14:00:08" addrtype="mac"/>
+<hostnames>
+</hostnames>
+<times srtt="388" rttvar="2900" to="100000"/>
+</host>
+<host><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="10.20.0.9" addrtype="ipv4"/>
+</host>
+<host><status state="up" reason="reset" reason_ttl="64"/>
+<address addr="10.20.0.20" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<times srtt="501" rttvar="3500" to="100000"/>
+</host>
+<runstats><finished time="1796500803" timestr="Sat Dec  5 20:00:03 2026" summary="Nmap done at Sat Dec  5 20:00:03 2026; 5 IP addresses (3 hosts up) scanned in 3.21 seconds" elapsed="3.21" exit="success"/><hosts up="3" down="2" total="5"/>
+</runstats>
+</nmaprun>

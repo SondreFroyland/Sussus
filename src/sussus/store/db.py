@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Literal
 
 from sussus.discovery.models import Host
+from sussus.findings.models import Finding
 
 SCHEMA_VERSION = 1
 
@@ -183,6 +184,23 @@ class EngagementStore:
             (scan_id, host.address, host.model_dump_json()),
         )
         self._db.commit()
+
+    def save_findings(self, scan_id: str, findings: Iterable[Finding]) -> None:
+        self._db.executemany(
+            "INSERT OR REPLACE INTO findings(scan_id, id, host, port, plugin_id, severity, data) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, f.id, f.host, f.port, f.plugin_id, f.severity.value, f.model_dump_json())
+                for f in findings
+            ],
+        )
+        self._db.commit()
+
+    def findings(self, scan_id: str) -> list[Finding]:
+        rows = self._db.execute(
+            "SELECT data FROM findings WHERE scan_id = ? ORDER BY id", (scan_id,)
+        ).fetchall()
+        return [Finding.model_validate_json(row[0]) for row in rows]
 
     def hosts(self, scan_id: str) -> list[Host]:
         rows = self._db.execute(

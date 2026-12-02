@@ -27,7 +27,10 @@ from sussus.discovery.models import Host
 from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
+from sussus.findings.models import Severity
+from sussus.findings.priority import priority, sort_key
 from sussus.logging import configure_logging
+from sussus.matching.matcher import findings_for_host
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.local import local_addresses
@@ -260,6 +263,9 @@ def scan(
     data_dir: Annotated[
         Path, typer.Option("--data-dir", help="Directory for per-engagement scan data.")
     ] = Path("engagements"),
+    db_path: Annotated[
+        Path, typer.Option("--db", help="Local vulnerability database (see: sussus db sync).")
+    ] = DEFAULT_VULNDB,
 ) -> None:
     """Find live hosts, open ports and services in scope. Sends nothing with --dry-run."""
     loaded = _load(file)
@@ -300,6 +306,7 @@ def scan(
             skip_discovery=skip_discovery,
             resume=resume,
             accept_scope_change=accept_scope_change,
+            vulndb_path=db_path,
         )
         return
     # Everything the operator is shown goes into the record, so the plan can be
@@ -360,6 +367,49 @@ def _print_host(host: Host) -> None:
         typer.echo(f"  note: {host.note}")
 
 
+def _report_findings(
+    summary: ScanSummary, scan_id: str, store_path: Path, vulndb_path: Path
+) -> None:
+    """Match what was found against the local vulnerability database. No network."""
+    if not vulndb_path.is_file():
+        typer.echo(f"Findings   : none computed: no vulnerability database at {vulndb_path}.")
+        typer.echo("             Run: sussus db sync")
+        return
+    now = datetime.now(UTC)
+    try:
+        with VulnDb(vulndb_path, read_only=True) as db:
+            stale = stale_sources(db, now)
+            found = [f for host in summary.hosts for f in findings_for_host(db, host, now)]
+        store = EngagementStore(store_path)
+        try:
+            store.save_findings(scan_id, found)
+        finally:
+            store.close()
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        typer.echo(f"Findings   : could not be computed: {exc}")
+        return
+    severities = [f.severity.value for f in found]
+    counts = {s.value: severities.count(s.value) for s in Severity}
+    typer.echo(
+        f"Findings   : {len(found)} ("
+        + ", ".join(f"{counts[s.value]} {s.value}" for s in Severity if counts[s.value])
+        + ")"
+    )
+    if stale:
+        typer.echo(f"WARNING    : vulnerability data is stale or missing: {', '.join(stale)}")
+    for finding in sorted(found, key=sort_key)[:15]:
+        score = priority(finding)
+        marks = " KEV" if finding.kev else ""
+        marks += f" EPSS {finding.epss:.2f}" if finding.epss is not None else ""
+        typer.echo(
+            f"  {'  n/a' if score is None else f'{score:5.1f}'} {finding.severity.value:<8} "
+            f"{finding.confidence.value:<9} {finding.host}:{finding.port} "
+            f"{finding.title[:70]}{marks}"
+        )
+    if len(found) > 15:
+        typer.echo(f"  ... and {len(found) - 15} more (stored with the scan)")
+
+
 def _live_scan(
     loaded: LoadedEngagement,
     plan: ScanPlan,
@@ -374,6 +424,7 @@ def _live_scan(
     skip_discovery: bool,
     resume: str | None,
     accept_scope_change: bool,
+    vulndb_path: Path,
 ) -> None:
     eng = loaded.engagement
     limits = eng.limits
@@ -517,6 +568,7 @@ def _live_scan(
     )
     for note in summary.notes:
         typer.echo(f"Note       : {note}")
+    _report_findings(summary, scan_id, store_path, vulndb_path)
     typer.echo(f"Audit log  : {audit_path}")
     typer.echo(f"Audit head : {head_records} record(s), last hash {head_hash}")
     typer.echo(f"             {_HEAD_ADVICE}")

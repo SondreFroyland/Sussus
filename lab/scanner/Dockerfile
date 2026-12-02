@@ -12,8 +12,10 @@ COPY src ./src
 RUN uv sync --locked --no-dev
 
 # Unprivileged by default, like a normal install: connect scans, no raw sockets.
-RUN useradd --create-home sussus && mkdir /work && chown sussus /work
+# Audit logs and scan data go to the user's home inside the container. /work is a
+# read-only bind mount for input files: its owner on the host is not this user.
+RUN useradd --create-home sussus
 USER sussus
-WORKDIR /work
+WORKDIR /home/sussus
 ENV PATH="/app/.venv/bin:$PATH"
 CMD ["sleep", "infinity"]

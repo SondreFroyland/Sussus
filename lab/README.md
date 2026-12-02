@@ -50,6 +50,7 @@ python lab/make_engagement.py > lab/work/engagement.yaml
 docker compose -f lab/docker-compose.yml up -d --build
 docker compose -f lab/docker-compose.yml exec scanner \
     sussus scan /work/engagement.yaml --confirm-authorization LAB-LOCAL-001
+# audit log and scan data stay in the container: /home/sussus/audit, /home/sussus/engagements
 docker compose -f lab/docker-compose.yml down -v
 ```
 

@@ -34,7 +34,12 @@ pytestmark = pytest.mark.skipif(
 
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     command = ["docker", "compose", "-f", str(LAB / "docker-compose.yml"), *args]
-    return subprocess.run(command, capture_output=True, text=True, timeout=900, check=check)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
+    if check and result.returncode != 0:
+        # CalledProcessError hides the output, which is the only clue in a CI log.
+        output = f"{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+        raise AssertionError(f"{' '.join(args)} exited {result.returncode}\n{output}")
+    return result
 
 
 def scanner(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -55,8 +60,6 @@ def canary_hits() -> int:
 def lab() -> Iterator[None]:
     work = LAB / "work"
     work.mkdir(exist_ok=True)
-    for stale in ("audit", "data"):
-        shutil.rmtree(work / stale, ignore_errors=True)
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py")],
         capture_output=True,
@@ -66,6 +69,7 @@ def lab() -> Iterator[None]:
     (work / "engagement.yaml").write_text(engagement.stdout, encoding="utf-8")
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
     compose("up", "-d", "--build", "--wait")
+    scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     yield
     if os.environ.get("SUSSUS_LAB_KEEP") != "1":
         compose("down", "-v")
@@ -80,10 +84,6 @@ def scan(*extra: str) -> str:
         PORTS,
         "--confirm-authorization",
         ENGAGEMENT_ID,
-        "--audit-dir",
-        "/work/audit",
-        "--data-dir",
-        "/work/data",
         *extra,
     )
     return result.stdout
@@ -111,9 +111,7 @@ def test_lab_has_no_route_out() -> None:
 
 def test_dry_run_sends_nothing() -> None:
     before = canary_hits()
-    out = scanner(
-        "sussus", "scan", "/work/engagement.yaml", "--dry-run", "--audit-dir", "/work/audit"
-    ).stdout
+    out = scanner("sussus", "scan", "/work/engagement.yaml", "--dry-run").stdout
     assert "Would scan : 254 address(es)" in out
     assert "172.28.0.99" in out.split("Skipped")[1]  # excluded host is listed as skipped
     assert canary_hits() == before
@@ -141,7 +139,7 @@ def test_scan_finds_the_lab_services_and_stays_in_scope(engine: str) -> None:
 
 
 def test_audit_log_of_the_scans_verifies() -> None:
-    result = scanner("sussus", "audit", "verify", f"/work/audit/{ENGAGEMENT_ID}.jsonl")
+    result = scanner("sussus", "audit", "verify", f"audit/{ENGAGEMENT_ID}.jsonl")
     assert "chain intact" in result.stdout
 
 

@@ -39,7 +39,7 @@ services:
     command: ["sleep", "infinity"]
     dns: [172.28.0.53]
     volumes:
-      - ./work:/work
+      - ./work:/work:ro
     networks:
       labnet: { ipv4_address: 172.28.0.250, ipv6_address: "fd00:28::250" }
       outside: { ipv4_address: 172.29.0.250 }

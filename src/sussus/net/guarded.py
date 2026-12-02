@@ -6,13 +6,15 @@ sees a raw socket API.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 
 from sussus.audit.log import AuditLog
 from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
+from sussus.net.session import DEFAULT_READ_TIMEOUT, TcpSession, TlsResult
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress
 from sussus.scope.guard import OutOfScopeError, Permit, Proto, Reason, ScopeGuard
@@ -185,3 +187,82 @@ class GuardedNet:
             self.limiter.record_success(host)
             self.audit("tcp_connect", {"ip": host, "port": port, "check": check, "ok": True})
             return stream
+
+    @asynccontextmanager
+    async def tcp_session(
+        self,
+        ip: str | IPAddress,
+        port: int,
+        *,
+        hostname: str | None = None,
+        check: str = "",
+        read_timeout: float = DEFAULT_READ_TIMEOUT,
+    ) -> AsyncIterator[TcpSession]:
+        """A bounded TCP conversation for a check.
+
+        Unlike :meth:`connect_tcp`, the per-host slot is held until the
+        session ends, so ``per_host_concurrency`` limits open connections.
+        """
+        host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
+        async with self.limiter.slot(host):
+            self._require_audit()
+            permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
+            try:
+                reader, writer = await self._backend.open_tcp(permit, self._connect_timeout)
+            except ConnectionRefusedError:
+                self.limiter.record_success(host)
+                self.audit(
+                    "tcp_session", {"ip": host, "port": port, "check": check, "refused": True}
+                )
+                raise
+            except (OSError, TimeoutError) as exc:
+                self.limiter.record_failure(host)
+                self.audit(
+                    "tcp_session",
+                    {"ip": host, "port": port, "check": check, "error": type(exc).__name__},
+                )
+                raise
+            self.limiter.record_success(host)
+            session = TcpSession(reader, writer, read_timeout=read_timeout)
+            try:
+                yield session
+            finally:
+                await session.close()
+                self.audit(
+                    "tcp_session",
+                    {
+                        "ip": host,
+                        "port": port,
+                        "check": check,
+                        "sent": session.sent,
+                        "received": session.received,
+                    },
+                )
+
+    async def tls_handshake(
+        self,
+        ip: str | IPAddress,
+        port: int,
+        *,
+        hostname: str | None = None,
+        check: str = "",
+        handshake_timeout: float = 10.0,
+    ) -> TlsResult:
+        """Complete one TLS handshake and report what was negotiated."""
+        host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
+        async with self.limiter.slot(host):
+            self._require_audit()
+            permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
+            record: dict[str, Any] = {"ip": host, "port": port, "check": check}
+            try:
+                result = await self._backend.tls_handshake(
+                    permit, permit.hostname, handshake_timeout
+                )
+            except (OSError, TimeoutError) as exc:
+                # A failed handshake is an answer, not a struggling host.
+                self.limiter.record_success(host)
+                self.audit("tls_handshake", {**record, "error": type(exc).__name__})
+                raise
+            self.limiter.record_success(host)
+            self.audit("tls_handshake", {**record, "version": result.version})
+            return result

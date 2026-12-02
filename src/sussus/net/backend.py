@@ -10,12 +10,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import ssl
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
 
+from sussus.net.session import TlsResult
 from sussus.scope.addresses import InvalidAddressError, IPAddress, normalize_ip
 from sussus.scope.guard import Permit, ScopeGuard
 
@@ -54,6 +56,10 @@ class NetBackend(Protocol):
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream: ...
 
     async def resolve(self, hostname: str) -> list[IPAddress]: ...
+
+    async def tls_handshake(
+        self, permit: Permit, sni: str | None, handshake_timeout: float
+    ) -> TlsResult: ...
 
     def http_transport(self) -> httpx.AsyncBaseTransport: ...
 
@@ -100,6 +106,37 @@ class LiveBackend:
             # Connect to the authorised IP literal: no second DNS lookup can
             # send us somewhere else.
             return await asyncio.open_connection(str(permit.ip), permit.port)
+
+    async def tls_handshake(
+        self, permit: Permit, sni: str | None, handshake_timeout: float
+    ) -> TlsResult:
+        if permit.proto != "tcp" or permit.port is None:
+            raise ValueError("permit is not for a TCP port")
+        self._guard.verify(permit)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        # We observe the server, we do not trust it: no verification, and no
+        # local policy that would abort the handshake on a weak key or old
+        # protocol before we can see it. Certificate checks are done on the DER.
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        with contextlib.suppress(ssl.SSLError):
+            context.set_ciphers("ALL:@SECLEVEL=0")
+        async with asyncio.timeout(handshake_timeout):
+            # SNI only for a hostname from scope; an IP literal gets none.
+            _, writer = await asyncio.open_connection(
+                str(permit.ip), permit.port, ssl=context, server_hostname=sni or ""
+            )
+        try:
+            tls = writer.get_extra_info("ssl_object")
+            assert isinstance(tls, ssl.SSLObject)
+            name, _, bits = tls.cipher() or ("", "", 0)
+            return TlsResult(tls.version() or "", name, int(bits or 0), tls.getpeercert(True))
+        finally:
+            writer.close()
+            with contextlib.suppress(OSError, ssl.SSLError, TimeoutError):
+                async with asyncio.timeout(2):
+                    await writer.wait_closed()
 
     async def resolve(self, hostname: str) -> list[IPAddress]:
         loop = asyncio.get_running_loop()
@@ -177,6 +214,11 @@ class DryRunBackend:
 
     async def resolve(self, hostname: str) -> list[IPAddress]:
         raise DryRunViolationError(f"DNS lookup of {hostname} during dry run")
+
+    async def tls_handshake(
+        self, permit: Permit, sni: str | None, handshake_timeout: float
+    ) -> TlsResult:
+        raise DryRunViolationError(f"TLS handshake with {permit.ip}:{permit.port} during dry run")
 
     def http_transport(self) -> httpx.AsyncBaseTransport:
         return _RefusingTransport()

@@ -51,6 +51,7 @@ ALLOWED_MODULES: Final = frozenset(
         "collections.abc",
         "contextlib",
         "contextvars",
+        "cryptography",
         "csv",
         "dataclasses",
         "datetime",

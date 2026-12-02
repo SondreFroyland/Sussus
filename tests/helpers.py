@@ -14,6 +14,7 @@ import yaml
 from sussus.engagement.models import LoadedEngagement, parse_engagement
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
+from sussus.net.session import TlsResult
 from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
@@ -97,6 +98,7 @@ class FakeBackend:
         self.http_requests: list[httpx.Request] = []
         self.tcp_connects: list[tuple[str, int | None]] = []
         self.lookups: list[str] = []
+        self.tls_handshakes: list[tuple[str, int | None, str | None]] = []
         # Each entry: (options, targets) of one simulated Nmap run.
         self.nmap_runs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
         # Set to a function returning the XML Nmap would have printed.
@@ -104,6 +106,12 @@ class FakeBackend:
 
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
         self.tcp_connects.append((str(permit.ip), permit.port))
+        raise ConnectionRefusedError("fake backend")
+
+    async def tls_handshake(
+        self, permit: Permit, sni: str | None, handshake_timeout: float
+    ) -> TlsResult:
+        self.tls_handshakes.append((str(permit.ip), permit.port, sni))
         raise ConnectionRefusedError("fake backend")
 
     async def run_nmap(
@@ -132,6 +140,7 @@ class FakeBackend:
         return (
             {r.url.host for r in self.http_requests}
             | {ip for ip, _ in self.tcp_connects}
+            | {ip for ip, _, _ in self.tls_handshakes}
             | {ip for _, targets in self.nmap_runs for ip in targets}
         )
 

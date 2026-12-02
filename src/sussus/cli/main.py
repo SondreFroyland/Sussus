@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-import getpass
+import asyncio
+import io
 import json
+import os
+import signal
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -12,16 +16,32 @@ import typer
 
 from sussus import __version__
 from sussus.audit.log import AuditError, AuditLog, verify_audit_log
+from sussus.discovery.base import Scanner
+from sussus.discovery.connect_scanner import (
+    ConnectScanner,
+    port_connect_timeout,
+    port_scan_limiter,
+)
+from sussus.discovery.models import Host
+from sussus.discovery.nmap_scanner import NmapScanner
+from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.logging import configure_logging
+from sussus.net.backend import LiveBackend
+from sussus.net.guarded import GuardedNet
 from sussus.net.local import local_addresses
-from sussus.scan.plan import PlanError, ScanPlan, build_plan, parse_ports
-from sussus.scope.addresses import classify_network
-from sussus.scope.guard import ScopeGuard
+from sussus.net.nmap import NmapOptionError, find_nmap
+from sussus.ratelimit.limiter import RateLimiter
+from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
+from sussus.scan.runner import ScanRunner, ScanSummary
+from sussus.scope.addresses import IPAddress, classify_network
+from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget
+from sussus.store.db import EngagementStore
 
 EXIT_INVALID = 2
 EXIT_NOT_IMPLEMENTED = 3
+EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -39,6 +59,11 @@ app.add_typer(audit_app, name="audit")
 
 EngagementArg = Annotated[Path, typer.Argument(help="Path to engagement.yaml", show_default=False)]
 
+_HEAD_ADVICE = (
+    "Store the head (record count and last hash) outside the scan host: the chain alone "
+    "cannot show that the tail was removed or the last record edited."
+)
+
 
 def _fail(message: str, code: int = EXIT_INVALID) -> NoReturn:
     typer.echo(f"error: {message}", err=True)
@@ -54,6 +79,48 @@ def _load(path: Path) -> LoadedEngagement:
         return load_engagement(path)
     except EngagementError as exc:
         _fail(str(exc))
+    except RecursionError:
+        # The YAML parser recurses once per nesting level. A broken or hostile
+        # file must end as a refusal, not as a traceback.
+        _fail(f"{path}: not a valid engagement file (nested too deeply)")
+
+
+def _tolerant_output() -> None:
+    # Redirected output on Windows uses the ANSI code page, and Linux hands
+    # undecodable file-name bytes to Python as lone surrogates. Neither may
+    # turn a finished command into a traceback, so such characters are escaped.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
+def _os_user() -> str:
+    """The account the process runs as; recorded next to --operator, never replaced by it.
+
+    Asked from the operating system, never from the environment: LOGNAME, USER
+    and USERNAME are set by whoever starts the process, so a name taken from
+    them (``getpass.getuser()``) could attribute the run to anyone.
+    """
+    if sys.platform == "win32":
+        try:
+            return os.getlogin()  # GetUserNameW: the account of the process, not %USERNAME%
+        except OSError:
+            return "unknown"
+    # The numeric id is what the kernel knows. Its name is in the passwd
+    # database (``pwd``), which is not on the import allow-list of this package.
+    return f"uid:{os.getuid()}"
+
+
+def _shell_argument(path: Path) -> str:
+    """``path`` as one argument of a command line that the operator copies into a shell."""
+    text = str(path)
+    plain = "_-./+=,@:" + ("\\" if sys.platform == "win32" else "")
+    if text and all(c.isalnum() or c in plain for c in text):
+        return text
+    if sys.platform == "win32":
+        # cmd and PowerShell both take double quotes, and no Windows path contains one.
+        return f'"{text}"'
+    return "'" + text.replace("'", "'\\''") + "'"
 
 
 def _version(value: bool) -> None:
@@ -70,6 +137,7 @@ def main(
         bool, typer.Option("--version", callback=_version, is_eager=True, help="Show version.")
     ] = False,
 ) -> None:
+    _tolerant_output()
     configure_logging(verbose=verbose, json_output=log_json)
 
 
@@ -166,19 +234,40 @@ def scan(
         Path, typer.Option("--audit-dir", help="Directory for audit logs.")
     ] = Path("audit"),
     as_json: Annotated[bool, typer.Option("--json", help="Print the plan as JSON.")] = False,
+    engine: Annotated[
+        str, typer.Option("--engine", help="auto (Nmap if installed), nmap or connect.")
+    ] = "auto",
+    skip_discovery: Annotated[
+        bool, typer.Option("--skip-discovery", help="Port-scan every target without pinging.")
+    ] = False,
+    resume: Annotated[
+        str | None, typer.Option("--resume", metavar="SCAN_ID", help="Continue a stopped scan.")
+    ] = None,
+    accept_scope_change: Annotated[
+        bool,
+        typer.Option(
+            "--accept-scope-change",
+            help="Resume although the engagement file changed; the current file is enforced.",
+        ),
+    ] = False,
+    data_dir: Annotated[
+        Path, typer.Option("--data-dir", help="Directory for per-engagement scan data.")
+    ] = Path("engagements"),
 ) -> None:
-    """Scan the targets of an engagement (phase 1: --dry-run only)."""
+    """Find live hosts, open ports and services in scope. Sends nothing with --dry-run."""
     loaded = _load(file)
-    if not dry_run:
-        _fail(
-            "live scanning is not available yet (planned for phase 2). "
-            "Use --dry-run to see what would be scanned.",
-            EXIT_NOT_IMPLEMENTED,
-        )
+    if engine not in ("auto", "nmap", "connect"):
+        _fail("--engine must be auto, nmap or connect")
     eng = loaded.engagement
     try:
+        own_addresses = local_addresses()
+    except OSError as exc:
+        # Without them the "never scan the scanner itself" rule cannot be
+        # applied, so the plan is refused instead of being built without it.
+        _fail(f"cannot list this machine's network addresses: {exc}")
+    try:
         port_spec = parse_ports(ports)
-        guard = ScopeGuard(eng, loaded.sha256, own_addresses=local_addresses())
+        guard = ScopeGuard(eng, loaded.sha256, own_addresses=own_addresses)
         plan = build_plan(
             guard,
             loaded.sha256,
@@ -188,45 +277,292 @@ def scan(
     except PlanError as exc:
         _fail(str(exc))
 
+    os_user = _os_user()
+    audit_path = audit_dir / f"{eng.info.id}.jsonl"
+    if not dry_run:
+        _live_scan(
+            loaded,
+            plan,
+            port_spec,
+            own_addresses,
+            identity={"os_user": os_user, "operator": (operator or "").strip() or os_user},
+            confirmation=confirm_authorization,
+            audit_path=audit_path,
+            store_path=data_dir / eng.info.id / "engagement.sqlite",
+            engine=engine,
+            skip_discovery=skip_discovery,
+            resume=resume,
+            accept_scope_change=accept_scope_change,
+        )
+        return
+    # Everything the operator is shown goes into the record, so the plan can be
+    # reconstructed from the log alone: the engine and the scanner's own
+    # addresses depend on this machine, not on the engagement file.
+    record = {
+        "os_user": os_user,
+        "operator": (operator or "").strip() or os_user,
+        "engagement_id": eng.info.id,
+        "engagement_sha256": loaded.sha256,
+        "engagement_file": str(loaded.path),
+        "ports": port_spec.raw,
+        "engine": plan.engine,
+        "window_state": plan.window_state,
+        "targets": [t.address for t in plan.targets],
+        "skipped": [{"address": s.address, "reason": s.reason} for s in plan.skipped],
+        "deferred": [d.entry for d in plan.deferred],
+        "sussus_version": __version__,
+    }
     try:
-        with AuditLog(audit_dir / f"{eng.info.id}.jsonl") as audit:
-            audit.write(
-                "dry_run",
-                {
-                    "operator": operator or getpass.getuser(),
-                    "engagement_id": eng.info.id,
-                    "engagement_sha256": loaded.sha256,
-                    "engagement_file": str(loaded.path),
-                    "ports": port_spec.raw,
-                    "targets": [t.address for t in plan.targets],
-                    "skipped": len(plan.skipped),
-                    "sussus_version": __version__,
-                },
-                durable=True,
-            )
+        with AuditLog(audit_path) as audit:
+            audit.write("dry_run", record, durable=True)
+            head_records, head_hash = audit.head
     except (AuditError, OSError) as exc:
         _fail(f"cannot write audit log: {exc}")
 
+    audit_lines = [
+        f"Audit log  : {audit_path}",
+        f"Audit head : {head_records} record(s), last hash {head_hash}",
+        f"             {_HEAD_ADVICE}",
+        f"             Check it later with: sussus audit verify {_shell_argument(audit_path)} "
+        f"--expect-records {head_records} --expect-hash {head_hash}",
+    ]
     if as_json:
         typer.echo(json.dumps(plan.to_dict(), indent=2))
+        # stdout carries only the plan so it stays machine-readable.
+        for line in audit_lines:
+            typer.echo(line, err=True)
         return
     for line in _describe_scope(loaded):
         typer.echo(line)
     _print_plan(plan)
+    typer.echo("")
+    for line in audit_lines:
+        typer.echo(line)
+
+
+def _print_host(host: Host) -> None:
+    names = f"  ({', '.join(host.hostnames)})" if host.hostnames else ""
+    typer.echo(f"{host.address}{names}  [{host.up_reason or 'up'}]")
+    for service in host.services:
+        what = " ".join(part for part in (service.product, service.version) if part)
+        cpe = f"  {service.cpe23[0]}" if service.cpe23 else ""
+        typer.echo(f"  {service.port:>5}/{service.proto:<4} {service.name or '?':<12} {what}{cpe}")
+    if not host.services:
+        typer.echo("  no open ports found")
+    if host.note:
+        typer.echo(f"  note: {host.note}")
+
+
+def _live_scan(
+    loaded: LoadedEngagement,
+    plan: ScanPlan,
+    ports: PortSpec,
+    own_addresses: frozenset[IPAddress],
+    *,
+    identity: dict[str, str],
+    confirmation: str | None,
+    audit_path: Path,
+    store_path: Path,
+    engine: str,
+    skip_discovery: bool,
+    resume: str | None,
+    accept_scope_change: bool,
+) -> None:
+    eng = loaded.engagement
+    limits = eng.limits
+    if plan.window_state != "open":
+        _fail(f"the time window is '{plan.window_state}': nothing was sent")
+    try:
+        confirmed_by = confirm_authorization(
+            eng,
+            supplied=confirmation,
+            prompt=(lambda text: str(typer.prompt(text, prompt_suffix="")))
+            if sys.stdin.isatty()
+            else None,
+        )
+    except AuthorizationNotConfirmedError as exc:
+        _fail(str(exc))
+
+    info = None if engine == "connect" else asyncio.run(find_nmap())
+    if engine == "nmap" and info is None:
+        _fail("--engine nmap was requested, but Nmap was not found on PATH")
+
+    store = EngagementStore(store_path)
+    if resume is None:
+        scan_id = store.create_scan(
+            engagement_id=eng.info.id,
+            engagement_sha256=loaded.sha256,
+            operator=identity["operator"],
+            engine="nmap" if info else "connect",
+        )
+    else:
+        previous = store.get_scan(resume)
+        if previous is None or previous.engagement_id != eng.info.id:
+            _fail(f"no scan {resume!r} for engagement {eng.info.id} in {store_path}")
+        if previous.engagement_sha256 != loaded.sha256 and not accept_scope_change:
+            _fail(
+                "the engagement file changed since this scan started; check the scope and "
+                "pass --accept-scope-change to continue under the current file"
+            )
+        scan_id = resume
+        store.set_scan_status(scan_id, "running")
+
+    async def run(audit: AuditLog) -> ScanSummary:
+        def report(decision: ScopeDecision) -> None:
+            # Allowed decisions show up as the action they permit; denials
+            # would otherwise leave no trace.
+            if not decision.allowed:
+                audit.write("scope_denied", decision.as_audit())
+
+        guard = ScopeGuard(eng, loaded.sha256, own_addresses=own_addresses, on_decision=report)
+        backend = LiveBackend(guard)
+        net = GuardedNet(
+            guard,
+            RateLimiter(
+                global_rps=limits.global_rps,
+                per_host_rps=limits.per_host_rps,
+                per_host_concurrency=limits.per_host_concurrency,
+            ),
+            backend,
+            audit,
+            connect_timeout=limits.connect_timeout_s,
+        )
+        scanner: Scanner
+        if info is not None:
+            exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
+            scanner = NmapScanner(net, info, limits, exclusions)
+        else:
+            # Port scanning has its own budget and no circuit breaker: an
+            # unanswered port is a result, not a failing host.
+            scan_net = GuardedNet(
+                guard,
+                port_scan_limiter(limits),
+                backend,
+                audit,
+                connect_timeout=port_connect_timeout(limits),
+            )
+            scanner = ConnectScanner(scan_net, limits, eng.user_agent)
+
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def on_interrupt(*_: object) -> None:
+            if stop.is_set():
+                raise KeyboardInterrupt  # second Ctrl+C: abort now
+            loop.call_soon_threadsafe(stop.set)
+            typer.echo("\nStopping cleanly (Ctrl+C again to abort)...", err=True)
+
+        previous_handler = signal.signal(signal.SIGINT, on_interrupt)
+        try:
+            return await ScanRunner(
+                scan_id=scan_id,
+                guard=guard,
+                net=net,
+                scanner=scanner,
+                store=store,
+                audit=audit,
+                plan=plan,
+                ports=ports,
+                stop=stop,
+                skip_discovery=skip_discovery,
+                on_host=_print_host,
+            ).run(resume=resume is not None)
+        finally:
+            signal.signal(signal.SIGINT, previous_handler)
+
+    for line in _describe_scope(loaded):
+        typer.echo(line)
+    typer.echo(f"Scan id    : {scan_id}\n")
+    try:
+        with AuditLog(audit_path) as audit:
+            audit.write(
+                "scan_authorized",
+                {
+                    **identity,
+                    "confirmed_by": confirmed_by,
+                    "scan_id": scan_id,
+                    "engagement_id": eng.info.id,
+                    "engagement_sha256": loaded.sha256,
+                    "engagement_file": str(loaded.path),
+                    "sussus_version": __version__,
+                },
+                durable=True,
+            )
+            try:
+                summary = asyncio.run(run(audit))
+            finally:
+                head_records, head_hash = audit.head
+    except KeyboardInterrupt:
+        store.set_scan_status(scan_id, "interrupted")
+        _fail(f"aborted. Resume with: sussus scan ... --resume {scan_id}", EXIT_INCOMPLETE)
+    except NmapOptionError as exc:
+        _fail(f"cannot build a safe Nmap command from these limits: {exc}")
+    except (AuditError, OSError) as exc:
+        _fail(f"scan stopped: {exc}")
+    finally:
+        store.close()
+
+    typer.echo("")
+    typer.echo(f"Engine     : {summary.engine}")
+    typer.echo(
+        f"Result     : {summary.status}: {summary.targets} address(es) probed, "
+        f"{summary.hosts_up} up, {len(summary.hosts)} scanned"
+    )
+    for note in summary.notes:
+        typer.echo(f"Note       : {note}")
+    typer.echo(f"Audit log  : {audit_path}")
+    typer.echo(f"Audit head : {head_records} record(s), last hash {head_hash}")
+    typer.echo(f"             {_HEAD_ADVICE}")
+    if summary.status != "completed":
+        typer.echo(f"Resume with: sussus scan <engagement file> --resume {scan_id}")
+        raise typer.Exit(EXIT_INCOMPLETE)
 
 
 @audit_app.command("verify")
 def audit_verify(
     file: Annotated[Path, typer.Argument(help="Audit log (.jsonl)", show_default=False)],
+    expect_records: Annotated[
+        int | None,
+        typer.Option(
+            "--expect-records",
+            min=1,
+            metavar="N",
+            help="Record count of the head noted after an earlier run (with --expect-hash).",
+        ),
+    ] = None,
+    expect_hash: Annotated[
+        str | None,
+        typer.Option(
+            "--expect-hash",
+            metavar="HEX",
+            help="Last hash of the head noted after an earlier run (with --expect-records).",
+        ),
+    ] = None,
 ) -> None:
-    """Verify the hash chain of an audit log."""
+    """Verify the hash chain of an audit log, and its head when one is given."""
+    if (expect_records is None) != (expect_hash is None):
+        # Half a head must not read as "anchor matched": a count alone is met by any
+        # log that is long enough, a hash alone by the all-zero start of every chain.
+        _fail("--expect-records and --expect-hash must be given together (the head is the pair)")
     try:
-        result = verify_audit_log(file)
+        result = verify_audit_log(file, expect_records=expect_records, expect_hash=expect_hash)
     except OSError as exc:
-        _fail(f"cannot read {file}: {exc.strerror}")
+        _fail(f"cannot read {file}: {exc.strerror or exc}")
     if not result.ok:
         _fail(f"{file}: {result.message}")
+    if result.records == 0:
+        # Every run writes at least one record, so an empty file is a log that
+        # was emptied, not a log with nothing to report.
+        _fail(f"{file}: empty log (every run writes at least one record)")
     typer.echo(f"OK: {file}: {result.message}")
+    typer.echo(f"head: {result.records} {result.last_hash}")
+    typer.echo(_HEAD_ADVICE)
+    if expect_hash is None:
+        typer.echo(
+            "note: head not anchored. Without --expect-records and --expect-hash from an "
+            "earlier run, a removed tail or an edited last record cannot be detected.",
+            err=True,
+        )
 
 
 @db_app.command("sync")

@@ -3,46 +3,361 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
+import select
+import shlex
 import socket
+import subprocess
+import sys
+import threading
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
+import httpx
 import pytest
 import yaml
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
-from sussus.audit.log import verify_audit_log
-from sussus.cli.main import app
+from sussus.audit.log import AuditLog, verify_audit_log
+from sussus.cli.main import _os_user, _shell_argument, app
 from sussus.scan.plan import PlanError, build_plan, parse_ports
 from tests.helpers import engagement_dict, make_guard
+
+if sys.platform == "win32":
+    from asyncio import windows_events
 
 runner = CliRunner()
 
 
 @pytest.fixture
 def no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Make every way of reaching the network fail loudly and record the attempt."""
+    """Make reaching the network or starting a process fail loudly, and record the attempt.
+
+    The returned list is the real check: code that swallows the exception is
+    still caught by ``assert no_network == []``.
+
+    Patched at the lowest layer Python code passes through, so the APIs built
+    on top are covered without naming each of them:
+
+    - ``socket.socket.connect`` / ``connect_ex`` / ``sendto`` (/ ``sendmsg``):
+      blocking code and selector event loops, which is how
+      ``loop.create_connection``, ``loop.sock_connect``,
+      ``loop.create_datagram_endpoint``, ``asyncio.open_connection`` and
+      httpx/anyio connect on Linux.
+    - ``IocpProactor.connect`` / ``sendto``: the Windows proactor loop, which
+      connects with overlapped I/O and never calls ``socket.connect``.
+    - ``socket.getaddrinfo`` and the other resolver calls, also behind
+      ``loop.getaddrinfo`` and ``socket.create_connection``.
+    - ``subprocess.Popen`` and ``os.system``: every child process, including
+      asyncio's subprocess transports on both platforms.
+
+    Not covered: extension modules that call the operating system directly
+    and ``os.exec*`` / ``os.spawn*`` / ``os.fork``. ``TestNoNetworkFixture``
+    proves every claim above on the platform the tests run on.
+    """
     attempts: list[str] = []
 
-    def explode(name: str) -> Any:
+    def explode(name: str) -> Callable[..., NoReturn]:
         def _raise(*args: object, **kwargs: object) -> NoReturn:
             attempts.append(name)
             raise AssertionError(f"network access attempted via {name}")
 
         return _raise
 
-    monkeypatch.setattr(socket.socket, "connect", explode("socket.connect"))
-    monkeypatch.setattr(socket.socket, "connect_ex", explode("socket.connect_ex"))
-    monkeypatch.setattr(socket.socket, "sendto", explode("socket.sendto"))
-    monkeypatch.setattr(socket, "getaddrinfo", explode("getaddrinfo"))
-    monkeypatch.setattr(socket, "gethostbyname", explode("gethostbyname"))
-    monkeypatch.setattr(socket, "create_connection", explode("create_connection"))
-    monkeypatch.setattr(asyncio, "open_connection", explode("asyncio.open_connection"))
-    monkeypatch.setattr(
-        asyncio, "create_subprocess_exec", explode("asyncio.create_subprocess_exec")
-    )
+    # Windows has no native socketpair(): the standard library builds one from
+    # two loopback sockets, and every event loop needs one for its self-pipe.
+    # That is not traffic, so connect() is let through inside that call only.
+    real_connect = socket.socket.connect
+    real_socketpair = socket.socketpair
+    building_pair = threading.local()
+
+    def socketpair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
+        building_pair.active = True
+        try:
+            return real_socketpair(*args, **kwargs)
+        finally:
+            building_pair.active = False
+
+    def connect(sock: socket.socket, address: Any) -> None:
+        if getattr(building_pair, "active", False):
+            real_connect(sock, address)
+            return
+        explode("socket.connect")()
+
+    monkeypatch.setattr(socket, "socketpair", socketpair)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    for name in ("connect_ex", "sendto", "sendmsg"):
+        if hasattr(socket.socket, name):
+            monkeypatch.setattr(socket.socket, name, explode(f"socket.{name}"))
+    if sys.platform == "win32":
+        for name in ("connect", "sendto"):
+            monkeypatch.setattr(windows_events.IocpProactor, name, explode(f"IocpProactor.{name}"))
+    for name in (
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    ):
+        monkeypatch.setattr(socket, name, explode(f"socket.{name}"))
+    monkeypatch.setattr(subprocess.Popen, "__init__", explode("subprocess.Popen"))
+    monkeypatch.setattr(os, "system", explode("os.system"))
     return attempts
+
+
+class Loopback:
+    """A TCP and a UDP socket on 127.0.0.1 that only notice whether anything reaches them.
+
+    ``marker`` is a file that the child process of a spawn probe would create.
+    """
+
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+        self._tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._tcp.bind(("127.0.0.1", 0))
+        self._tcp.listen()
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp.bind(("127.0.0.1", 0))
+        self.tcp: int = self._tcp.getsockname()[1]
+        self.udp: int = self._udp.getsockname()[1]
+
+    def reached(self, wait: float) -> bool:
+        """True if a connection or a datagram arrives within ``wait`` seconds."""
+        readable, _, _ = select.select([self._tcp, self._udp], [], [], wait)
+        return bool(readable)
+
+    def close(self) -> None:
+        self._tcp.close()
+        self._udp.close()
+
+
+@pytest.fixture
+def loopback(tmp_path: Path) -> Iterator[Loopback]:
+    target = Loopback(tmp_path / "child-process-ran")
+    try:
+        yield target
+    finally:
+        target.close()
+
+
+def _child(target: Loopback) -> list[str]:
+    return [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()", str(target.marker)]
+
+
+def _shell(target: Loopback) -> str:
+    return f'echo x > "{target.marker}"'
+
+
+def _tcp_connect(target: Loopback) -> None:
+    with socket.socket() as sock:
+        sock.settimeout(5)
+        sock.connect(("127.0.0.1", target.tcp))
+
+
+def _tcp_connect_ex(target: Loopback) -> None:
+    with socket.socket() as sock:
+        sock.settimeout(5)
+        sock.connect_ex(("127.0.0.1", target.tcp))
+
+
+def _udp_sendto(target: Loopback) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.sendto(b"x", ("127.0.0.1", target.udp))
+
+
+if sys.platform != "win32":  # sockets have no sendmsg() on Windows
+
+    def _udp_sendmsg(target: Loopback) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendmsg([b"x"], [], 0, ("127.0.0.1", target.udp))
+
+
+def _create_connection(target: Loopback) -> None:
+    socket.create_connection(("127.0.0.1", target.tcp), timeout=5).close()
+
+
+def _getaddrinfo(target: Loopback) -> None:
+    socket.getaddrinfo("127.0.0.1", target.tcp)
+
+
+def _gethostbyname(target: Loopback) -> None:
+    socket.gethostbyname("127.0.0.1")
+
+
+def _subprocess_run(target: Loopback) -> None:
+    subprocess.run(_child(target), check=True)
+
+
+def _popen(target: Loopback) -> None:
+    subprocess.Popen(_child(target)).wait()
+
+
+def _os_system(target: Loopback) -> None:
+    os.system(_shell(target))
+
+
+async def _loop_create_connection(target: Loopback) -> None:
+    loop = asyncio.get_running_loop()
+    transport, _ = await loop.create_connection(asyncio.Protocol, "127.0.0.1", target.tcp)
+    transport.close()
+
+
+async def _open_connection(target: Loopback) -> None:
+    _, writer = await asyncio.open_connection("127.0.0.1", target.tcp)
+    writer.close()
+
+
+async def _loop_sock_connect(target: Loopback) -> None:
+    with socket.socket() as sock:
+        sock.setblocking(False)
+        await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", target.tcp))
+
+
+async def _httpx_get(target: Loopback) -> None:
+    # The client library the scanner's HTTP layer is built on. The listener
+    # never answers, so an unblocked request ends in a read timeout after the
+    # connection was made. trust_env=False: no proxy from the environment.
+    async with httpx.AsyncClient(timeout=0.5, trust_env=False) as client:
+        with contextlib.suppress(httpx.TimeoutException):
+            await client.get(f"http://127.0.0.1:{target.tcp}/")
+
+
+async def _datagram_connected(target: Loopback) -> None:
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        asyncio.DatagramProtocol, remote_addr=("127.0.0.1", target.udp)
+    )
+    transport.sendto(b"x")
+    await asyncio.sleep(0.05)
+    transport.close()
+
+
+async def _datagram_sendto(target: Loopback) -> None:
+    # The transport swallows a failing send, so only the attempts list shows it.
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0)
+    )
+    transport.sendto(b"x", ("127.0.0.1", target.udp))
+    await asyncio.sleep(0.05)
+    transport.close()
+
+
+async def _loop_getaddrinfo(target: Loopback) -> None:
+    await asyncio.get_running_loop().getaddrinfo("127.0.0.1", target.tcp)
+
+
+async def _create_subprocess_exec(target: Loopback) -> None:
+    process = await asyncio.create_subprocess_exec(*_child(target))
+    await process.wait()
+
+
+async def _create_subprocess_shell(target: Loopback) -> None:
+    process = await asyncio.create_subprocess_shell(_shell(target))
+    await process.wait()
+
+
+LOOPS: dict[str, Callable[[], asyncio.AbstractEventLoop]] = {"selector": asyncio.SelectorEventLoop}
+if sys.platform == "win32":
+    LOOPS["proactor"] = asyncio.ProactorEventLoop
+
+
+def _run_on(loop_name: str, probe: Callable[[Loopback], Awaitable[None]], target: Loopback) -> None:
+    # Each loop type is created here, inside the test, so that the fixture's
+    # socketpair exemption is exercised as well.
+    loop = LOOPS[loop_name]()
+    try:
+        loop.run_until_complete(asyncio.wait_for(probe(target), 20))
+    finally:
+        loop.run_until_complete(loop.shutdown_default_executor())
+        loop.close()
+
+
+@dataclass(frozen=True)
+class Case:
+    effect: str  # what the probe does when nothing stops it: tcp, udp, resolve or process
+    blocked_by: str  # the label no_network must record
+    run: Callable[[Loopback], None]
+
+
+def _cases() -> list[Any]:
+    cases = [
+        pytest.param(Case("tcp", "socket.connect", _tcp_connect), id="socket.connect"),
+        pytest.param(Case("tcp", "socket.connect_ex", _tcp_connect_ex), id="socket.connect_ex"),
+        pytest.param(Case("udp", "socket.sendto", _udp_sendto), id="socket.sendto"),
+        pytest.param(
+            Case("tcp", "socket.getaddrinfo", _create_connection), id="socket.create_connection"
+        ),
+        pytest.param(Case("resolve", "socket.getaddrinfo", _getaddrinfo), id="socket.getaddrinfo"),
+        pytest.param(
+            Case("resolve", "socket.gethostbyname", _gethostbyname), id="socket.gethostbyname"
+        ),
+        pytest.param(Case("process", "subprocess.Popen", _subprocess_run), id="subprocess.run"),
+        pytest.param(Case("process", "subprocess.Popen", _popen), id="subprocess.Popen"),
+        pytest.param(Case("process", "os.system", _os_system), id="os.system"),
+    ]
+    if sys.platform != "win32":
+        cases.append(pytest.param(Case("udp", "socket.sendmsg", _udp_sendmsg), id="socket.sendmsg"))
+    # (name, effect, probe, label recorded on a selector loop)
+    async_probes: list[tuple[str, str, Callable[[Loopback], Awaitable[None]], str]] = [
+        ("loop.create_connection", "tcp", _loop_create_connection, "socket.connect"),
+        ("asyncio.open_connection", "tcp", _open_connection, "socket.connect"),
+        ("loop.sock_connect", "tcp", _loop_sock_connect, "socket.connect"),
+        ("httpx", "tcp", _httpx_get, "socket.connect"),
+        ("loop.create_datagram_endpoint", "udp", _datagram_connected, "socket.connect"),
+        ("datagram.sendto", "udp", _datagram_sendto, "socket.sendto"),
+        ("loop.getaddrinfo", "resolve", _loop_getaddrinfo, "socket.getaddrinfo"),
+        ("asyncio.create_subprocess_exec", "process", _create_subprocess_exec, "subprocess.Popen"),
+        (
+            "asyncio.create_subprocess_shell",
+            "process",
+            _create_subprocess_shell,
+            "subprocess.Popen",
+        ),
+    ]
+    for loop_name in LOOPS:
+        for name, effect, probe, label in async_probes:
+            if effect == "process" and loop_name == "selector" and sys.platform == "win32":
+                continue  # the Windows selector loop cannot start processes at all
+            if loop_name == "proactor" and effect in ("tcp", "udp"):
+                # The proactor never reaches socket.connect/sendto: it has its own.
+                label = label.replace("socket.", "IocpProactor.")
+            cases.append(
+                pytest.param(
+                    Case(effect, label, partial(_run_on, loop_name, probe)),
+                    id=f"{loop_name}:{name}",
+                )
+            )
+    return cases
+
+
+class TestNoNetworkFixture:
+    """A guard that cannot fail proves nothing, so every claim of no_network is exercised."""
+
+    @pytest.mark.parametrize("case", _cases())
+    def test_fixture_stops_and_records_the_attempt(
+        self, case: Case, loopback: Loopback, no_network: list[str]
+    ) -> None:
+        with contextlib.suppress(AssertionError):
+            case.run(loopback)
+        assert case.blocked_by in no_network
+        assert not loopback.reached(0.1)
+        assert not loopback.marker.exists()
+
+    @pytest.mark.parametrize("case", _cases())
+    def test_same_probe_gets_through_without_the_fixture(
+        self, case: Case, loopback: Loopback
+    ) -> None:
+        # Control for the test above: each probe really connects, sends or
+        # spawns when nothing stops it. Traffic stays on 127.0.0.1.
+        case.run(loopback)
+        if case.effect in ("tcp", "udp"):
+            assert loopback.reached(5)
+        if case.effect == "process":
+            assert loopback.marker.exists()
 
 
 def write_engagement(tmp_path: Path, **kwargs: Any) -> Path:
@@ -51,6 +366,19 @@ def write_engagement(tmp_path: Path, **kwargs: Any) -> Path:
     exclude = kwargs.pop("exclude", ["10.20.0.1"])
     path.write_text(yaml.safe_dump(engagement_dict(include, exclude, **kwargs)), encoding="utf-8")
     return path
+
+
+def audit_records(log: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def assert_clean_error(result: Result, fragment: str) -> None:
+    """Exit code 2 with one ``error:`` line; an uncaught exception would be exit code 1."""
+    assert result.exit_code == 2, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "Traceback" not in result.output
+    assert "error:" in result.stderr
+    assert fragment in result.stderr
 
 
 class TestPlan:
@@ -156,9 +484,9 @@ class TestCli:
         assert result.exit_code == 2
         assert "allow_public" in result.output
 
-    def test_live_scan_is_not_available_in_phase_1(self, tmp_path: Path) -> None:
+    def test_live_scan_outside_the_window_is_refused(self, tmp_path: Path) -> None:
         result = runner.invoke(app, ["scan", str(write_engagement(tmp_path))])
-        assert result.exit_code == 3
+        assert result.exit_code == 2
 
     def test_scope_validate(self, tmp_path: Path, no_network: list[str]) -> None:
         result = runner.invoke(app, ["scope", "validate", str(write_engagement(tmp_path))])
@@ -179,12 +507,456 @@ class TestCli:
         runner.invoke(app, ["scan", str(engagement), "--dry-run", "--audit-dir", str(audit_dir)])
         log = audit_dir / "LAB-2026-001.jsonl"
         assert runner.invoke(app, ["audit", "verify", str(log)]).exit_code == 0
-        log.write_text(log.read_text(encoding="utf-8").replace("dry_run", "nothing"), "utf-8")
-        log.write_text(log.read_text(encoding="utf-8") + '{"seq":2}\n', encoding="utf-8")
-        assert runner.invoke(app, ["audit", "verify", str(log)]).exit_code == 2
+        anchor = ["--expect-records", "1", "--expect-hash", verify_audit_log(log).last_hash]
+
+        # Nothing in the file covers its last record, so an edit of it leaves
+        # the chain intact. Only the head that was kept elsewhere shows it.
+        log.write_bytes(log.read_bytes().replace(b"dry_run", b"nothing"))
+        assert audit_records(log)[0]["event"] == "nothing"
+        assert runner.invoke(app, ["audit", "verify", str(log)]).exit_code == 0
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *anchor]), log.name)
+
+        # A line that does not continue the chain is seen from the file alone.
+        log.write_bytes(log.read_bytes() + b'{"seq":2}\n')
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log)]), log.name)
 
     @pytest.mark.parametrize("command", [["db", "sync"], ["plugins", "list"], ["report"], ["diff"]])
     def test_later_phase_commands_say_so(self, command: list[str]) -> None:
         result = runner.invoke(app, command)
         assert result.exit_code == 3
         assert "not implemented yet" in result.output
+
+
+class TestDryRunAuditRecord:
+    """ARCHITECTURE.md section 6: operator (OS user + --operator) and every skip with reason."""
+
+    def test_record_keeps_os_user_and_whole_plan(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # --operator must add to the OS account, never replace it, and the
+        # record must cover everything the operator was shown.
+        monkeypatch.setattr("sussus.cli.main._os_user", lambda: "os-account-bob")
+        engagement = write_engagement(
+            tmp_path,
+            include=["intranet.acme.example", "10.20.0.0/30", "fd00:20::/64"],
+            exclude=["10.20.0.1"],
+        )
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app,
+            [
+                "scan",
+                str(engagement),
+                "--dry-run",
+                "--operator",
+                "alice",
+                "--audit-dir",
+                str(audit_dir),
+                "--json",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        plan = json.loads(result.stdout)
+
+        log = audit_dir / "LAB-2026-001.jsonl"
+        assert verify_audit_log(log).ok
+        data = audit_records(log)[0]["data"]
+        assert data["operator"] == "alice"
+        assert data["os_user"] == "os-account-bob"
+        assert data["targets"] == ["10.20.0.0", "10.20.0.2", "10.20.0.3"]
+        assert data["skipped"] == [
+            {"address": s["address"], "reason": s["reason"]} for s in plan["skipped"]
+        ]
+        assert {"address": "10.20.0.1", "reason": "denied: listed in scope.exclude"} in data[
+            "skipped"
+        ]
+        assert data["deferred"] == [d["entry"] for d in plan["deferred"]]
+        assert {"intranet.acme.example", "fd00:20::/64"} <= set(data["deferred"])
+        assert data["engine"] == plan["engine"]
+        assert data["window_state"] == plan["window_state"]
+
+    def test_operator_defaults_to_os_user(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sussus.cli.main._os_user", lambda: "os-account-bob")
+        engagement = write_engagement(tmp_path, include=["10.20.0.5"], exclude=[])
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app, ["scan", str(engagement), "--dry-run", "--audit-dir", str(audit_dir)]
+        )
+        assert result.exit_code == 0, result.output
+        data = audit_records(audit_dir / "LAB-2026-001.jsonl")[0]["data"]
+        assert data["os_user"] == "os-account-bob"
+        assert data["operator"] == "os-account-bob"
+
+    @pytest.mark.parametrize(
+        ("given", "recorded"),
+        [("", "os-account-bob"), ("   ", "os-account-bob"), (" alice ", "alice")],
+    )
+    def test_blank_operator_is_the_os_user_and_a_name_is_stripped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str, recorded: str
+    ) -> None:
+        monkeypatch.setattr("sussus.cli.main._os_user", lambda: "os-account-bob")
+        engagement = write_engagement(tmp_path)
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app,
+            [
+                "scan",
+                str(engagement),
+                "--dry-run",
+                "--operator",
+                given,
+                "--audit-dir",
+                str(audit_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        data = audit_records(audit_dir / "LAB-2026-001.jsonl")[0]["data"]
+        assert data["operator"] == recorded
+        assert data["os_user"] == "os-account-bob"
+
+    def test_os_user_does_not_follow_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # These variables are set by whoever starts the process. LOGNAME=kari
+        # used to attribute the run to kari, with the real account nowhere.
+        for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+            monkeypatch.setenv(name, "someone-else")
+        engagement = write_engagement(tmp_path)
+        audit_dir = tmp_path / "audit"
+        args = ["scan", str(engagement), "--dry-run", "--audit-dir", str(audit_dir)]
+        assert runner.invoke(app, args).exit_code == 0
+        assert runner.invoke(app, [*args, "--operator", "alice"]).exit_code == 0
+        first, second = (r["data"] for r in audit_records(audit_dir / "LAB-2026-001.jsonl"))
+        assert first["os_user"].strip() not in ("", "someone-else")
+        assert first["operator"] == first["os_user"]
+        assert (second["os_user"], second["operator"]) == (first["os_user"], "alice")
+        if sys.platform != "win32":
+            assert first["os_user"] == f"uid:{os.getuid()}"
+
+    def test_unknown_os_user_does_not_stop_the_dry_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Windows can fail to name the account. The run is then recorded with
+        # what is known, never stopped and never filled in from the environment.
+        def no_such_user() -> NoReturn:
+            raise OSError("no user name")
+
+        monkeypatch.setattr("sussus.cli.main.os.getlogin", no_such_user)
+        monkeypatch.setenv("USERNAME", "someone-else")
+        engagement = write_engagement(tmp_path)
+        audit_dir = tmp_path / "audit"
+        args = ["scan", str(engagement), "--dry-run", "--audit-dir", str(audit_dir)]
+        assert runner.invoke(app, args).exit_code == 0
+        assert runner.invoke(app, [*args, "--operator", "alice"]).exit_code == 0
+        first, second = (r["data"] for r in audit_records(audit_dir / "LAB-2026-001.jsonl"))
+        if sys.platform == "win32":
+            assert first["os_user"] == "unknown"
+        else:
+            assert first["os_user"] == f"uid:{os.getuid()}"
+        assert first["operator"] == first["os_user"]
+        assert second["os_user"] == first["os_user"]
+        assert second["operator"] == "alice"
+
+    def test_os_user_on_posix_is_the_numeric_id(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The target runtime is Linux; this branch is simulated where the tests
+        # run on Windows. The kernel's id cannot be renamed by a variable.
+        monkeypatch.setattr("sussus.cli.main.sys.platform", "linux")
+        monkeypatch.setattr("sussus.cli.main.os.getuid", lambda: 1234, raising=False)
+        for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+            monkeypatch.setenv(name, "someone-else")
+        assert _os_user() == "uid:1234"
+
+    def test_operator_with_non_utf8_bytes_is_recorded(self, tmp_path: Path) -> None:
+        # Linux hands a non-UTF-8 argv byte to Python as a lone surrogate.
+        engagement = write_engagement(tmp_path)
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app,
+            [
+                "scan",
+                str(engagement),
+                "--dry-run",
+                "--operator",
+                "ol\udce5",
+                "--audit-dir",
+                str(audit_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        log = audit_dir / "LAB-2026-001.jsonl"
+        assert verify_audit_log(log).ok
+        assert json.loads(log.read_bytes())["data"]["operator"] == "ol\udce5"
+
+
+class TestCliErrors:
+    """Every expected failure ends as ``error: ...`` with exit code 2, never a traceback."""
+
+    @staticmethod
+    def bad_engagement(tmp_path: Path, kind: str) -> Path:
+        path = tmp_path / "engagement.yaml"
+        if kind == "directory":
+            path.mkdir()
+        elif kind == "not UTF-8":
+            path.write_bytes(b"engagement:\n  id: \xff\xfe\n")
+        elif kind == "nested too deeply":
+            path.write_bytes(b"a: " + b"[" * 5000 + b"]" * 5000 + b"\n")
+        elif kind == "empty":
+            path.write_bytes(b"")
+        return path
+
+    @pytest.mark.parametrize(
+        "kind", ["missing", "directory", "not UTF-8", "nested too deeply", "empty"]
+    )
+    @pytest.mark.parametrize("command", [["scope", "validate"], ["scan", "--dry-run"]])
+    def test_unusable_engagement_file(
+        self, tmp_path: Path, command: list[str], kind: str, no_network: list[str]
+    ) -> None:
+        path = self.bad_engagement(tmp_path, kind)
+        audit_dir = tmp_path / "audit"
+        args = [*command, str(path)]
+        if command[0] == "scan":
+            args += ["--audit-dir", str(audit_dir)]
+        result = runner.invoke(app, args)
+        assert_clean_error(result, "engagement.yaml")
+        assert result.stdout == ""
+        assert not audit_dir.exists()
+        assert no_network == []
+
+    @pytest.mark.parametrize(
+        "kind",
+        ["directory is a file", "log is a directory", "damaged", "nested too deeply", "in use"],
+    )
+    def test_dry_run_prints_no_plan_when_the_audit_record_cannot_be_written(
+        self, tmp_path: Path, kind: str
+    ) -> None:
+        engagement = write_engagement(tmp_path)
+        audit_dir = tmp_path / "audit"
+        log = audit_dir / "LAB-2026-001.jsonl"
+        args = ["scan", str(engagement), "--dry-run", "--audit-dir", str(audit_dir)]
+        if kind == "directory is a file":
+            audit_dir.write_text("not a directory", encoding="utf-8")
+        elif kind == "log is a directory":
+            log.mkdir(parents=True)
+        elif kind == "damaged":
+            audit_dir.mkdir()
+            log.write_bytes(b"not an audit record\n")
+        elif kind == "nested too deeply":
+            audit_dir.mkdir()
+            log.write_bytes(b"[" * 200_000 + b"\n")
+
+        if kind == "in use":
+            with AuditLog(log):
+                result = runner.invoke(app, args)
+        else:
+            result = runner.invoke(app, args)
+        assert_clean_error(result, "cannot write audit log")
+        # The plan is only shown once the dry run is on record.
+        assert result.stdout == ""
+
+    def test_dry_run_refuses_when_own_addresses_cannot_be_listed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The plan must not be built without the scanner's own addresses: they
+        # are what keeps the scanner from listing itself as a target.
+        def unreadable() -> NoReturn:
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr("sussus.cli.main.local_addresses", unreadable)
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app,
+            ["scan", str(write_engagement(tmp_path)), "--dry-run", "--audit-dir", str(audit_dir)],
+        )
+        assert_clean_error(result, "network addresses")
+        assert result.stdout == ""
+        assert not audit_dir.exists()
+
+    def test_audit_verify_unreadable_or_damaged_log(self, tmp_path: Path) -> None:
+        assert_clean_error(
+            runner.invoke(app, ["audit", "verify", str(tmp_path / "missing.jsonl")]), "cannot read"
+        )
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(tmp_path)]), "cannot read")
+        deep = tmp_path / "deep.jsonl"
+        deep.write_bytes(b"[" * 200_000 + b"\n")
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(deep)]), "deep.jsonl")
+        binary = tmp_path / "binary.jsonl"
+        binary.write_bytes(b"\xff\xfe\x00\n")
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(binary)]), "binary.jsonl")
+
+    def test_output_that_the_terminal_encoding_cannot_represent(self, tmp_path: Path) -> None:
+        # Redirected output on Windows uses the ANSI code page: a client name
+        # outside it used to end the command with UnicodeEncodeError after the
+        # audit record had already been written.
+        data = engagement_dict(["10.20.0.0/30"])
+        data["engagement"]["client"] = "Łódź Sp."
+        engagement = tmp_path / "engagement.yaml"
+        engagement.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        ansi_runner = CliRunner(charset="cp1252")
+
+        result = ansi_runner.invoke(app, ["scope", "validate", str(engagement)])
+        assert result.exit_code == 0, repr(result.exception)
+        assert "OK: engagement file is valid." in result.stdout
+        result = ansi_runner.invoke(
+            app, ["scan", str(engagement), "--dry-run", "--audit-dir", str(tmp_path / "audit")]
+        )
+        assert result.exit_code == 0, repr(result.exception)
+        assert "DRY RUN" in result.stdout
+
+
+class TestAuditHead:
+    """The head (record count, last hash) is shown so it can be kept off the scan host."""
+
+    @staticmethod
+    def dry_run(tmp_path: Path, *extra: str) -> Result:
+        engagement = write_engagement(tmp_path)
+        result = runner.invoke(
+            app,
+            ["scan", str(engagement), "--dry-run", "--audit-dir", str(tmp_path / "audit"), *extra],
+        )
+        assert result.exit_code == 0, result.output
+        return result
+
+    def test_dry_run_prints_audit_log_and_head(self, tmp_path: Path) -> None:
+        result = self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        head = verify_audit_log(log)
+        assert head.records == 1
+        assert f"Audit log  : {log}" in result.stdout
+        assert f"Audit head : 1 record(s), last hash {head.last_hash}" in result.stdout
+        assert "outside the scan host" in result.stdout
+        assert f"--expect-records 1 --expect-hash {head.last_hash}" in result.stdout
+
+    @pytest.mark.parametrize("directory", ["audit", "my audit", "r&d", "o'brien"])
+    def test_printed_verify_command_works_as_printed(self, tmp_path: Path, directory: str) -> None:
+        # The operator is told to keep this line and run it later. With a space
+        # in the path it used to fall apart into two arguments.
+        result = runner.invoke(
+            app,
+            [
+                "scan",
+                str(write_engagement(tmp_path)),
+                "--dry-run",
+                "--audit-dir",
+                str(tmp_path / directory),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        command = result.stdout.split("Check it later with: ", 1)[1].splitlines()[0]
+        assert command.startswith("sussus audit verify ")
+        # Through the platform's shell (sh or cmd), which is what pasting does.
+        entry = f'"{sys.executable}" -c "from sussus.cli.main import app; app()"'
+        pasted = subprocess.run(
+            command.replace("sussus", entry, 1), shell=True, capture_output=True, timeout=120
+        )
+        assert pasted.returncode == 0, pasted.stderr
+        assert b"anchor matched" in pasted.stdout
+
+    @pytest.mark.parametrize(
+        "directory", ["audit", "my audit", "r&d", "o'brien", "a;b", "$HOME", "`id`", 'say "hi"']
+    )
+    def test_path_in_the_verify_command_is_one_sh_argument(
+        self, monkeypatch: pytest.MonkeyPatch, directory: str
+    ) -> None:
+        # The quoting used on Linux, checked against sh's rules also where the
+        # tests run on Windows (the test above only reaches the local shell).
+        monkeypatch.setattr("sussus.cli.main.sys.platform", "linux")
+        path = Path("base") / directory / "LAB-2026-001.jsonl"
+        assert shlex.split(_shell_argument(path)) == [str(path)]
+
+    def test_dry_run_json_keeps_stdout_machine_readable(self, tmp_path: Path) -> None:
+        result = self.dry_run(tmp_path, "--json")
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        assert json.loads(result.stdout)["engagement_id"] == "LAB-2026-001"
+        assert f"Audit log  : {log}" in result.stderr
+        assert verify_audit_log(log).last_hash in result.stderr
+
+    def test_audit_verify_prints_head_and_says_when_it_is_not_anchored(
+        self, tmp_path: Path
+    ) -> None:
+        self.dry_run(tmp_path)
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        head = verify_audit_log(log)
+        result = runner.invoke(app, ["audit", "verify", str(log)])
+        assert result.exit_code == 0, result.output
+        assert f"head: 2 {head.last_hash}" in result.stdout
+        assert "outside the scan host" in result.stdout
+        # OK must not read as "nothing was removed".
+        assert "not anchored" in result.stderr
+
+    def test_audit_verify_checks_a_head_kept_elsewhere(self, tmp_path: Path) -> None:
+        self.dry_run(tmp_path)
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        head = verify_audit_log(log)
+        anchor = ["--expect-records", str(head.records), "--expect-hash", head.last_hash]
+
+        result = runner.invoke(app, ["audit", "verify", str(log), *anchor])
+        assert result.exit_code == 0, result.output
+        assert "not anchored" not in result.output
+        # An upper-case copy of the hash is the same hash.
+        upper = ["--expect-records", "2", "--expect-hash", head.last_hash.upper()]
+        assert runner.invoke(app, ["audit", "verify", str(log), *upper]).exit_code == 0
+
+        # The log may grow after the head was noted.
+        self.dry_run(tmp_path)
+        assert runner.invoke(app, ["audit", "verify", str(log), *anchor]).exit_code == 0
+
+        # Cutting the tail leaves a valid chain; only the stored head shows it.
+        first_line = log.read_bytes().splitlines(keepends=True)[0]
+        log.write_bytes(first_line)
+        assert runner.invoke(app, ["audit", "verify", str(log)]).exit_code == 0
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *anchor]), log.name)
+
+    def test_audit_verify_rejects_a_wrong_or_malformed_head(self, tmp_path: Path) -> None:
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        wrong = ["--expect-records", "1", "--expect-hash", "0" * 63 + "1"]
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *wrong]), log.name)
+        malformed = ["--expect-records", "1", "--expect-hash", "not-a-hash"]
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *malformed]), log.name)
+        # Count 0 with the all-zero start value would "match" any log at all.
+        for count in ("0", "-1", "many"):
+            head = ["--expect-records", count, "--expect-hash", "0" * 64]
+            result = runner.invoke(app, ["audit", "verify", str(log), *head])
+            assert result.exit_code == 2
+            assert isinstance(result.exception, SystemExit)
+            assert "anchor matched" not in result.output
+
+    def test_audit_verify_uses_the_record_count_of_the_head(self, tmp_path: Path) -> None:
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        first = verify_audit_log(log).last_hash
+        self.dry_run(tmp_path)
+        second = verify_audit_log(log).last_hash
+        # Both hashes are in the log, so only the count can decide these two:
+        # more records than there are, and the right hash at the wrong position.
+        beyond = ["--expect-records", "3", "--expect-hash", second]
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *beyond]), log.name)
+        moved = ["--expect-records", "2", "--expect-hash", first]
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *moved]), log.name)
+
+    def test_audit_verify_refuses_half_a_head(self, tmp_path: Path) -> None:
+        self.dry_run(tmp_path)
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        last = verify_audit_log(log).last_hash
+        log.write_bytes(log.read_bytes().splitlines(keepends=True)[0])  # tail removed: 2 -> 1
+        # A count alone is met by any log that is long enough, and a hash alone
+        # by the all-zero start of every chain: neither may end as "anchor matched".
+        halves = (["--expect-records", "1"], ["--expect-hash", "0" * 64], ["--expect-hash", last])
+        for half in halves:
+            result = runner.invoke(app, ["audit", "verify", str(log), *half])
+            assert_clean_error(result, "together")
+            assert result.stdout == ""
+        # With a count next to it the start value is the hash of no record.
+        start = ["--expect-records", "1", "--expect-hash", "0" * 64]
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log), *start]), log.name)
+
+    def test_audit_verify_rejects_an_emptied_log(self, tmp_path: Path) -> None:
+        self.dry_run(tmp_path)
+        log = tmp_path / "audit" / "LAB-2026-001.jsonl"
+        log.write_bytes(b"")
+        assert_clean_error(runner.invoke(app, ["audit", "verify", str(log)]), "empty")

@@ -139,7 +139,7 @@ class ScanRunner:
         targets: list[ScanTarget] = []
         scope = self._guard.engagement.scope
         for entry in scope.include:
-            if not isinstance(entry, HostnameTarget) or entry.name in scope.exclude_hostnames:
+            if not isinstance(entry, HostnameTarget):
                 continue
             if self._should_stop():
                 break
@@ -192,6 +192,12 @@ class ScanRunner:
             except OutOfScopeError as exc:
                 self._handle_out_of_scope(exc, "host discovery")
                 return
+            except Exception as exc:
+                # E.g. every Nmap run failed. Discovery stays pending so that
+                # a resume retries it; nothing is scanned on a guess.
+                self._note(f"host discovery failed: {exc}"[:300])
+                log.exception("discovery_failed")
+                return
             if result is None:
                 return  # stopped: discovery tasks stay pending and are redone on resume
             up = result
@@ -227,7 +233,7 @@ class ScanRunner:
                 log.exception("host_scan_failed", host=str(target.address))
                 return
             self._store.save_host(self._scan_id, host)
-            self._mark(target, STAGE_PORTS, "done", host.note if not host.complete else "complete")
+            self._mark(target, STAGE_PORTS, "done", host.note or "complete")
             self._audit.write(
                 "host_scanned",
                 {
@@ -276,6 +282,10 @@ class ScanRunner:
             await self._discover()
             await self._scan_ports(self._pending(STAGE_PORTS))
 
+        # Partial failures an engine survived (e.g. one Nmap batch of several).
+        for warning in getattr(self._scanner, "warnings", ()):
+            self._note(str(warning))
+        engine = self._scanner.describe()  # may be more precise after the scan
         pending = len(self._store.tasks(self._scan_id, "pending"))
         status: FinalStatus
         if outside_window or (self._window_closed and pending):

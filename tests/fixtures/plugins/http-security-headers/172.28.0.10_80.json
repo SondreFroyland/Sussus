@@ -1,0 +1,78 @@
+{
+ "format": 1,
+ "plugin": "http-security-headers",
+ "address": "172.28.0.10",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.49",
+  "extra_info": "(Unix)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.49 ((Unix))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.10/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:05:13 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.49 (Unix)"
+     ],
+     [
+      "last-modified",
+      "Mon, 11 Jun 2007 18:53:14 GMT"
+     ],
+     [
+      "etag",
+      "\"2d-432a5e4a73a80\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "45"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ]
+    ],
+    "body": "PGh0bWw+PGJvZHk+PGgxPkl0IHdvcmtzITwvaDE+PC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "content-security-policy, x-content-type-options, x-frame-options",
+  "note": "Apache httpd 2.4.49, default configuration"
+ }
+}

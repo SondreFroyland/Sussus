@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "plugin": "redis-no-auth",
+ "address": "172.28.0.30",
+ "hostname": null,
+ "service": {
+  "port": 6379,
+  "proto": "tcp",
+  "state": "open",
+  "name": "redis",
+  "product": "Redis key-value store",
+  "version": "6.2.24",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Redis key-value store 6.2.24",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:redislabs:redis:6.2.24:*:*:*:*:*:*:*",
+   "cpe:2.3:a:redis:redis:6.2.24:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "SU5GTyBzZXJ2ZXINCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "DQoNCg==",
+     "max": 16384,
+     "data": "JDU5Mg0KIyBTZXJ2ZXINCnJlZGlzX3ZlcnNpb246Ni4yLjI0DQpyZWRpc19naXRfc2hhMTowMDAwMDAwMA0KcmVkaXNfZ2l0X2RpcnR5OjANCnJlZGlzX2J1aWxkX2lkOjEwOGFhNDJjMmJjZjAwZTQNCnJlZGlzX21vZGU6c3RhbmRhbG9uZQ0Kb3M6TGludXggNi4xOC4zMy4yLW1pY3Jvc29mdC1zdGFuZGFyZC1XU0wyIHg4Nl82NA0KYXJjaF9iaXRzOjY0DQptb25vdG9uaWNfY2xvY2s6UE9TSVggY2xvY2tfZ2V0dGltZQ0KbXVsdGlwbGV4aW5nX2FwaTplcG9sbA0KYXRvbWljdmFyX2FwaTpjMTEtYnVpbHRpbg0KZ2NjX3ZlcnNpb246MTIuMi4wDQpwcm9jZXNzX2lkOjENCnByb2Nlc3Nfc3VwZXJ2aXNlZDpubw0KcnVuX2lkOmU1OGIxNGFkM2RmN2I0YTIwZGNjOGRiMzk2MjAxZjdiMmI2N2ZhNGYNCnRjcF9wb3J0OjYzNzkNCnNlcnZlcl90aW1lX3VzZWM6MTc5NjI0OTExMzc2NTI3OQ0KdXB0aW1lX2luX3NlY29uZHM6MTAwDQp1cHRpbWVfaW5fZGF5czowDQpoejoxMA0KY29uZmlndXJlZF9oejoxMA0KbHJ1X2Nsb2NrOjEwODcwMDENCmV4ZWN1dGFibGU6L2RhdGEvcmVkaXMtc2VydmVyDQpjb25maWdfZmlsZToNCmlvX3RocmVhZHNfYWN0aXZlOjANCg0K"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Redis 6.2.",
+  "note": "Redis without a password"
+ }
+}

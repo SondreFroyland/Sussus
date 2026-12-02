@@ -1,0 +1,68 @@
+{
+ "format": 1,
+ "plugin": "http-security-headers",
+ "address": "172.28.0.11",
+ "hostname": "www.lab.test",
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.18.0",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.18.0",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.18.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.11/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.18.0"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:05:13 GMT"
+     ],
+     [
+      "content-type",
+      "application/octet-stream"
+     ],
+     [
+      "content-length",
+      "17"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "c3Vzc3VzIGxhYiBuZ2lueAo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "x-frame-options",
+  "note": "nginx 1.18.0, default configuration"
+ }
+}

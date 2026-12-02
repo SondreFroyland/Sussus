@@ -1,0 +1,21 @@
+# Negative controls for the two reference plugins: hardened twins of planted
+# weaknesses. A check that reports these is a false positive.
+#
+# IP ranges per check family (one compose.d file each, so families never edit
+# the same file):
+#   base lab .10-.32, .53, .99   reference .12, .33   tls .40-.49   ssh .60-.64
+#   web .70-.79   services .80-.98   smb/rdp/dns .100-.119   scanner .250
+services:
+  redis-auth:
+    image: redis:6.2
+    command: ["redis-server", "--requirepass", "lab-only-not-a-secret"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.33 }
+
+  web-hardened:
+    image: nginx:1.27
+    volumes:
+      # Relative to lab/, the directory of the first compose file.
+      - ./web/hardened.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.12 }

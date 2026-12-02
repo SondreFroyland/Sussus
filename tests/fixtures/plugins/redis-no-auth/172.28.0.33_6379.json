@@ -1,0 +1,45 @@
+{
+ "format": 1,
+ "plugin": "redis-no-auth",
+ "address": "172.28.0.33",
+ "hostname": null,
+ "service": {
+  "port": 6379,
+  "proto": "tcp",
+  "state": "open",
+  "name": "redis",
+  "product": "Redis key-value store",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Redis key-value store",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:redis:redis:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:redislabs:redis:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "SU5GTyBzZXJ2ZXINCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "DQoNCg==",
+     "max": 16384,
+     "data": "LU5PQVVUSCBBdXRoZW50aWNhdGlvbiByZXF1aXJlZC4NCg=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: Redis with requirepass"
+ }
+}

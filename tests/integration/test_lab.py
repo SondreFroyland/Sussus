@@ -33,7 +33,8 @@ pytestmark = pytest.mark.skipif(
 
 
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    command = ["docker", "compose", "-f", str(LAB / "docker-compose.yml"), *args]
+    files = [LAB / "docker-compose.yml", *sorted((LAB / "compose.d").glob("*.yml"))]
+    command = ["docker", "compose", *(f"-f{path}" for path in files), *args]
     result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     if check and result.returncode != 0:
         # CalledProcessError hides the output, which is the only clue in a CI log.

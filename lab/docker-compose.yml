@@ -40,6 +40,8 @@ services:
     dns: [172.28.0.53]
     volumes:
       - ./work:/work:ro
+      # Plugins under development (sussus scan --plugin-dir /plugins_dev/<family>).
+      - ../plugins_dev:/plugins_dev:ro
     networks:
       labnet: { ipv4_address: 172.28.0.250, ipv6_address: "fd00:28::250" }
       outside: { ipv4_address: 172.29.0.250 }

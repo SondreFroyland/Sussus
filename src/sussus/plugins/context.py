@@ -9,7 +9,7 @@ audit ``check`` field: the log shows which check sent what.
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
@@ -20,6 +20,8 @@ from sussus.net.session import TlsResult
 from sussus.plugins.api import HttpResponse, Session
 
 type Method = Literal["GET", "HEAD", "OPTIONS"]
+# Runs NSE scripts against (address, port); built by the CLI, which owns Nmap.
+type NseRunner = Callable[[str, int, tuple[str, ...], str], Awaitable[dict[str, str]]]
 
 
 def _b64(data: bytes) -> str:
@@ -56,8 +58,10 @@ class LiveProbeContext:
         check: str,
         *,
         hostname: str | None = None,
+        nse: NseRunner | None = None,
     ) -> None:
         self._net = net
+        self._nse = nse
         self._http = http
         self._address = address
         self._service = service
@@ -110,6 +114,11 @@ class LiveProbeContext:
         return await self._net.tls_handshake(
             self._address, self._service.port, hostname=self._hostname, check=self._check
         )
+
+    async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
+        if self._nse is None:
+            raise RuntimeError("Nmap is not available for this scan")
+        return await self._nse(self._address, self._service.port, scripts, self._check)
 
 
 class _RecordingSession:
@@ -224,3 +233,9 @@ class RecordingContext:
             "cert_der": _b64(result.cert_der) if result.cert_der else None,
         }
         return result
+
+    async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
+        event: dict[str, Any] = {"type": "nse", "scripts": list(scripts)}
+        self.events.append(event)
+        event["result"] = await self._inner.nse(scripts)
+        return event["result"]  # type: ignore[no-any-return]

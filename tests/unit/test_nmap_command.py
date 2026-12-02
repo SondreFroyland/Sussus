@@ -608,8 +608,13 @@ class TestScriptsInCommands:
         script_db.write_text(SCRIPT_DB, encoding="utf-8")
         return NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=False, script_db=script_db)
 
-    def test_allow_list_is_empty_for_now(self) -> None:
-        assert frozenset() == nmap.ALLOWED_NSE_SCRIPTS
+    def test_allow_list_is_the_reviewed_set(self) -> None:
+        assert {
+            "nfs-showmount",
+            "rdp-enum-encryption",
+            "smb-protocols",
+            "smb2-security-mode",
+        } == nmap.ALLOWED_NSE_SCRIPTS
 
     def test_safe_script_not_on_the_sussus_allow_list_is_rejected(self, info: NmapInfo) -> None:
         validate_nse_scripts(["ssh2-enum-algos"], SCRIPT_DB)  # safe as far as Nmap knows

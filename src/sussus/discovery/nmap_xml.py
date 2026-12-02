@@ -404,3 +404,40 @@ def parse_nmap_xml(data: bytes) -> NmapRun:
         hosts_down=run.hosts_down,
         hosts_total=run.hosts_total,
     )
+
+
+MAX_SCRIPT_OUTPUT: Final = 16 * 1024
+
+
+def parse_script_output(data: bytes, address: str, port: int) -> dict[str, str]:
+    """NSE script outputs for one port of one host: ``{script id: output text}``.
+
+    Used for check runs, which scan a single port of a single host. Output
+    is sanitised and capped; anything for another host or port is ignored.
+    """
+    try:
+        wanted = str(normalize_ip(address))
+    except InvalidAddressError:
+        return {}
+    if len(data) > MAX_XML_BYTES:
+        raise NmapOutputError("Nmap output is too large")
+    found: dict[str, str] = {}
+    current: str | None = None
+    try:
+        for event, element in iterparse(io.BytesIO(data), events=("start", "end")):
+            if event == "start" and element.tag == "address":
+                if element.get("addrtype") in ("ipv4", "ipv6"):
+                    try:
+                        current = str(normalize_ip(element.get("addr", "")))
+                    except InvalidAddressError:
+                        current = None
+            elif event == "end" and element.tag == "port":
+                if current == wanted and element.get("portid") == str(port):
+                    for script in element.iter("script"):
+                        name = script.get("id", "")
+                        if name and len(found) < 16:
+                            found[name] = sanitize_text(script.get("output"), MAX_SCRIPT_OUTPUT)
+                element.clear()
+    except (ParseError, DefusedXmlException) as exc:
+        raise NmapOutputError(f"Nmap output is not valid XML: {exc}") from None
+    return found

@@ -211,6 +211,9 @@ class FakeContext:
     async def tls(self) -> TlsResult:
         raise ConnectionRefusedError
 
+    async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
+        raise RuntimeError("no Nmap in unit tests")
+
 
 def yaml_plugin(**sections: Any) -> YamlPlugin:
     spec = {

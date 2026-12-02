@@ -71,9 +71,33 @@ def lab() -> Iterator[None]:
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
+    STATE["before"] = lab_state()
     yield
     if os.environ.get("SUSSUS_LAB_KEEP") != "1":
         compose("down", "-v")
+
+
+STATE: dict[str, object] = {}
+
+
+def lab_state() -> dict[str, object]:
+    """What every scan must leave unchanged: no container restarted or crashed, and
+    the data in the planted services as it was. Check families add their services."""
+    state: dict[str, object] = {}
+    for container in compose("ps", "-q").stdout.split():
+        inspect = subprocess.run(
+            ["docker", "inspect", container], capture_output=True, text=True, check=True
+        )
+        info = json.loads(inspect.stdout)[0]
+        if "scanner" in info["Name"]:
+            continue
+        state[info["Name"]] = (
+            info["State"]["Running"],
+            info["State"]["StartedAt"],
+            info["RestartCount"],
+        )
+    state["redis DBSIZE"] = compose("exec", "-T", "redis", "redis-cli", "DBSIZE").stdout.strip()
+    return state
 
 
 def scan(*extra: str) -> str:
@@ -166,3 +190,8 @@ def test_redirects_and_dns_answers_cannot_leave_scope() -> None:
     assert out["http://trap.lab.test/"] == {"denied": "DENIED_HOSTNAME_NOT_LISTED"}
     assert out["http://www.lab.test/"] == {"status": 200, "ip": "172.28.0.11"}
     assert canary_hits() == before
+
+
+def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:
+    """Runs last (file order): all scans and checks above have run against the lab."""
+    assert lab_state() == STATE["before"]

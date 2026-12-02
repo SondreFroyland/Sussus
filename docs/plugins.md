@@ -1,0 +1,129 @@
+# Writing a check plugin
+
+A check is a plugin: metadata that describes the weakness, plus a probe that
+looks for it on one service. Plugins are loaded from
+`src/sussus/plugins_builtin/` and from any directory passed with
+`--plugin-dir`. Every plugin is validated when it is loaded; one invalid
+plugin stops the scan before any traffic.
+
+## Rules every check follows
+
+These come from the engagement rules (ARCHITECTURE.md section 2) and are not
+negotiable:
+
+- **Detection only.** Read-only requests (`GET`, `HEAD`, `OPTIONS`) and fixed,
+  reviewed payloads. Nothing that changes state on the target, nothing that
+  could take it down.
+- **No guessing.** No credentials, no wordlists, no brute force. A path list is
+  short, fixed and written in the plugin. The only login a check may try is
+  anonymous FTP (a published, non-secret account), decided by the owner.
+- **Confirm the protocol before reporting.** The connect engine names services
+  from a port table, so a plugin must check that the answer really is the
+  protocol it expects.
+- **Confidence says how you know:**
+  - `confirmed`: the weak behaviour was observed directly (a TLS 1.0 handshake
+    completed, Redis answered `INFO` without a password, AXFR returned records);
+  - `probable`: the server claims it (an `Allow:` header listing `PUT`) or two
+    independent signals agree;
+  - `possible`: a version or banner alone.
+- **Redact sensitive evidence.** When the evidence is itself a secret (`.env`,
+  `.git/config`, configuration dumps, database lists), keep key names, sizes and
+  a hash: use `redact_pairs()` and `fingerprint()` and set `redacted=True`.
+- **Versions are not your job.** CVE and end-of-life findings for versions come
+  from the vulnerability database (phase 3). A plugin reports behaviour and
+  configuration.
+
+## Metadata
+
+```yaml
+meta:
+  id: http-security-headers          # lower-case, dashes; stable: it is part of finding ids
+  name: Missing HTTP security headers
+  category: web                      # tls, ssh, web, service, smb, rdp, dns, other
+  severity: low                      # must match the band of the CVSS score
+  cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N   # required unless severity is info
+  cve: []                            # only when the check detects one specific CVE
+  cwe: [CWE-693]
+  description: What the weakness is and why it matters.
+  remediation: What to change.
+  references: [https://...]
+  applies_to:                        # a matching service name OR port; tls narrows it
+    services: [http, https]
+    ports: [8080]
+    tls: false                       # optional
+  requires: []                       # [nmap] for checks that run NSE scripts
+```
+
+The score is computed from the vector (`sussus/plugins/cvss.py`), never typed by
+hand, and the severity must match its band. Run `sussus plugins list` to
+validate.
+
+## YAML plugins
+
+For one fixed request and literal matchers. See
+`src/sussus/plugins_builtin/http-security-headers.yaml`.
+
+```yaml
+probe:
+  http: {method: GET, paths: [/.git/HEAD, /.git/config]}   # at most 25 fixed paths
+  # or: tcp: {send: "stats\r\n", read: 4096}                # send is optional (banner)
+match:                       # all given conditions must hold
+  status: [200]
+  missing_headers: [...]     # holds when at least one is missing
+  present_headers: [...]
+  header_contains: {content-type: text/plain}
+  body_contains: ["ref: refs/"]
+  body_not_contains: ["<html"]
+  regex: '^\[core\]'          # length <= 200, no nested quantifiers or alternation in a repeated group
+report:
+  summary: "{request} answered {status}"   # also {path}, {missing}
+  excerpt: headers            # none, headers, body, redacted
+  confidence: confirmed
+```
+
+Each matching path gives one finding (the path is part of its id).
+
+## Python plugins
+
+For anything with a conversation or binary parsing. A module defines
+`PLUGIN = MyPlugin()`; see `src/sussus/plugins_builtin/redis_no_auth.py`.
+
+```python
+from sussus.plugins.api import AppliesTo, Observation, Plugin, PluginMeta, ProbeContext
+
+class MyCheck(Plugin):
+    meta = PluginMeta(...)
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        async with ctx.tcp() as session:          # bounded TCP conversation
+            await session.send(b"...")
+            reply = await session.read_until(b"\r\n", 4096, wait=3.0)
+        response = await ctx.http("GET", "/path")  # read-only HTTP (https if the service is TLS)
+        result = await ctx.tls()                   # one TLS handshake: version, cipher, leaf certificate
+        outputs = await ctx.nse(("smb-protocols",))  # allow-listed NSE scripts; requires: [nmap]
+        return [Observation(summary="...", excerpt="...", confidence=...)]
+
+PLUGIN = MyCheck()
+```
+
+Every read has a timeout and a size cap; a whole plugin run is limited to 60
+seconds. Return an empty list when nothing is wrong. Exceptions other than
+scope and audit errors are recorded as "no result" or "plugin error" for that
+check and the scan goes on.
+
+A Python plugin may import only `sussus.plugins.api`, a few harmless standard
+modules and `cryptography`. Plugins outside the package are checked for this
+before they are imported (`sussus/plugins/safety.py`). That check stops honest
+mistakes; it is not a sandbox, so only load plugin directories you have read.
+
+## Testing against the lab
+
+1. Plant the weakness in the lab, and next to it a hardened twin that must
+   **not** be reported. Each check family has its own file in `lab/compose.d/`.
+2. Record a scan: `sussus scan ... --record-dir rec` inside the lab scanner.
+3. Copy the transcripts to `tests/fixtures/plugins/<plugin id>/<host>_<port>.json`
+   and add an `expect` block:
+   `{"observations": 1, "contains": "text in the summary", "note": "what this is"}`.
+4. `tests/unit/test_plugin_recordings.py` replays every transcript. It fails if
+   the plugin sends anything other than what it sent in the lab, and requires a
+   positive and a negative recording for every plugin.

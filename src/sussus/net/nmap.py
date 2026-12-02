@@ -99,10 +99,14 @@ VERSION_TIMEOUT_S: Final = 10.0
 MAX_VERSION_OUTPUT_BYTES: Final = 4096
 MAX_SCRIPT_DB_BYTES: Final = 4 * 1024 * 1024
 
-# NSE scripts Sussus may run, by exact name. Empty until phase 4 adds the
-# reviewed scripts for SMB, RDP and NFS. A script must be listed here AND
-# pass ``validate_nse_scripts`` against the installed script.db.
-ALLOWED_NSE_SCRIPTS: frozenset[str] = frozenset()
+# NSE scripts Sussus may run, by exact name. A script must be listed here AND
+# pass ``validate_nse_scripts`` against the installed script.db. Each one was
+# read in script.db of Nmap 7.93 and 7.95 (2026-12-03): categories discovery
+# and safe, plus default for smb2-security-mode. ssl-enum-ciphers and
+# dns-zone-transfer are "intrusive" there, so those checks are native code.
+ALLOWED_NSE_SCRIPTS: frozenset[str] = frozenset(
+    {"nfs-showmount", "rdp-enum-encryption", "smb-protocols", "smb2-security-mode"}
+)
 
 # A script in any of these categories is refused, even if it is also "safe".
 #

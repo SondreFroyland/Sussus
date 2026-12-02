@@ -25,6 +25,7 @@ from sussus.discovery.connect_scanner import (
 )
 from sussus.discovery.models import Host, Service
 from sussus.discovery.nmap_scanner import NmapScanner
+from sussus.discovery.nmap_xml import parse_script_output
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
@@ -35,10 +36,10 @@ from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
-from sussus.net.nmap import NmapOptionError, find_nmap
+from sussus.net.nmap import NmapOptionError, build_command, find_nmap
 from sussus.net.sync_client import SyncClient
 from sussus.plugins.api import Plugin, ProbeContext
-from sussus.plugins.context import LiveProbeContext, RecordingContext
+from sussus.plugins.context import LiveProbeContext, NseRunner, RecordingContext
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
 from sussus.plugins.replay import transcript
@@ -513,8 +514,8 @@ def _live_scan(
             connect_timeout=limits.connect_timeout_s,
         )
         scanner: Scanner
+        exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
         if info is not None:
-            exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
             scanner = NmapScanner(net, info, limits, exclusions)
         else:
             # Port scanning has its own budget and no circuit breaker: an
@@ -537,11 +538,38 @@ def _live_scan(
                 read_timeout=limits.read_timeout_s,
             )
             listed = eng.scope.include_hostnames
+            nse: NseRunner | None = None
+            if info is not None:
+                nmap_info = info
+
+                async def run_scripts(
+                    address: str, port: int, scripts: tuple[str, ...], check: str
+                ) -> dict[str, str]:
+                    command = build_command(
+                        nmap_info,
+                        mode="ports",
+                        ports=parse_ports(str(port)),
+                        ipv6=":" in address,
+                        max_rate=max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
+                        host_timeout_s=limits.host_timeout_s,
+                        exclude_networks=exclusions,
+                        scripts=scripts,
+                        max_parallelism=limits.per_host_concurrency,
+                    )
+                    result = await net.run_nmap(
+                        command,
+                        [address],
+                        run_timeout=limits.host_timeout_s + 60,
+                        purpose=f"check {check}",
+                    )
+                    return parse_script_output(result.stdout, address, port)
+
+                nse = run_scripts
 
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
                 name = next((h for h in host.hostnames if h in listed), None)
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostname=name
+                    net, http, host.address, service, plugin.meta.id, hostname=name, nse=nse
                 )
                 return live if record_dir is None else RecordingContext(live)
 

@@ -163,3 +163,9 @@ class ReplayContext:
         r = event["result"]
         der = _unb64(r["cert_der"]) if r["cert_der"] else None
         return TlsResult(r["version"], r["cipher"], r["bits"], der)
+
+    async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
+        event = self._next("nse")
+        if event["scripts"] != list(scripts):
+            raise ReplayMismatch(f"plugin ran scripts {scripts}, recording has {event['scripts']}")
+        return dict(event["result"])

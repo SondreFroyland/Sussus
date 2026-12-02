@@ -201,6 +201,14 @@ class ProbeContext(Protocol):
         """One TLS handshake with the service."""
         ...
 
+    async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
+        """Run allow-listed Nmap scripts against the service: ``{script id: output}``.
+
+        Only for plugins whose metadata says ``requires: [nmap]``. A script
+        that produced no output is missing from the result.
+        """
+        ...
+
 
 class Plugin:
     """Base class of Python plugins. A plugin module defines ``PLUGIN = MyPlugin()``."""

@@ -45,7 +45,8 @@ async def http_server() -> AsyncIterator[tuple[int, list[bytes]]]:
 
 
 def live_net() -> GuardedNet:
-    return GuardedNet(make_guard(["127.0.0.1"]), fast_limiter(), LiveBackend(), connect_timeout=2)
+    guard = make_guard(["127.0.0.1"])
+    return GuardedNet(guard, fast_limiter(), LiveBackend(guard), connect_timeout=2)
 
 
 async def test_tcp_connect_and_banner(http_server: tuple[int, list[bytes]]) -> None:

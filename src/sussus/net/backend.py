@@ -17,7 +17,10 @@ from typing import Protocol
 import httpx
 
 from sussus.scope.addresses import InvalidAddressError, IPAddress, normalize_ip
-from sussus.scope.guard import Permit
+from sussus.scope.guard import Permit, ScopeGuard
+
+# Larger than any real scan of one batch; the XML parser has the same limit.
+MAX_NMAP_OUTPUT = 64 * 1024 * 1024
 
 type TcpStream = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
@@ -59,6 +62,15 @@ class NetBackend(Protocol):
     ) -> ProcessResult: ...
 
 
+async def _read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
+    """Read to EOF but keep at most ``limit`` bytes; the rest is discarded."""
+    kept = bytearray()
+    while chunk := await stream.read(65536):
+        if len(kept) < limit:
+            kept += chunk[: limit - len(kept)]
+    return bytes(kept)
+
+
 async def _stop_process(process: asyncio.subprocess.Process) -> None:
     """Ask the process to exit, then make sure it is gone."""
     if process.returncode is not None:
@@ -75,9 +87,15 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
 
 
 class LiveBackend:
+    def __init__(self, guard: ScopeGuard) -> None:
+        # The lowest layer checks permits itself, so a forged or expired one
+        # fails here even if a caller skipped GuardedNet.
+        self._guard = guard
+
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
         if permit.proto != "tcp" or permit.port is None:
             raise ValueError("permit is not for a TCP port")
+        self._guard.verify(permit)
         async with asyncio.timeout(connect_timeout):
             # Connect to the authorised IP literal: no second DNS lookup can
             # send us somewhere else.
@@ -87,7 +105,8 @@ class LiveBackend:
         loop = asyncio.get_running_loop()
         try:
             infos = await loop.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-        except socket.gaierror:
+        except (socket.gaierror, UnicodeError):
+            # UnicodeError: the IDNA encoder rejects empty or over-long labels.
             return []
         addresses: list[IPAddress] = []
         for info in infos:
@@ -103,7 +122,14 @@ class LiveBackend:
         # Certificate verification is off on purpose: targets routinely have
         # expired or self-signed certificates, and those are reported as
         # findings by the TLS checks rather than aborting the scan.
-        return httpx.AsyncHTTPTransport(verify=False, trust_env=False, retries=0)
+        # No keep-alive: a pooled TLS connection would be reused for another
+        # hostname on the same IP, i.e. sent with the wrong SNI.
+        return httpx.AsyncHTTPTransport(
+            verify=False,
+            trust_env=False,
+            retries=0,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        )
 
     async def run_nmap(
         self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
@@ -113,6 +139,8 @@ class LiveBackend:
         # No shell, and the only positional arguments are authorised IP
         # literals. "--" is not used because Nmap does not treat it as an
         # end-of-options marker; an IP literal cannot be mistaken for an option.
+        for permit in permits:
+            self._guard.verify(permit)
         targets = [str(permit.ip) for permit in permits]
         process = await asyncio.create_subprocess_exec(
             command.executable,
@@ -124,7 +152,13 @@ class LiveBackend:
         )
         try:
             async with asyncio.timeout(run_timeout):
-                stdout, stderr = await process.communicate()
+                assert process.stdout is not None and process.stderr is not None
+                # Bounded reads: a runaway Nmap must not exhaust our memory.
+                stdout, stderr = await asyncio.gather(
+                    _read_capped(process.stdout, MAX_NMAP_OUTPUT),
+                    _read_capped(process.stderr, 64 * 1024),
+                )
+                await process.wait()
         finally:
             # Also runs on timeout and on cancellation (Ctrl+C): Nmap must
             # never be left scanning after Sussus has stopped.

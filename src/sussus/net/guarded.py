@@ -15,7 +15,9 @@ from sussus.audit.log import AuditLog
 from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress
-from sussus.scope.guard import OutOfScopeError, Permit, Proto, ScopeGuard
+from sussus.scope.guard import OutOfScopeError, Permit, Proto, Reason, ScopeGuard
+
+WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
 
 
 class UnresolvableHostError(Exception):
@@ -34,7 +36,9 @@ class GuardedNet:
     ) -> None:
         self.guard = guard
         self.limiter = limiter
-        self.backend = backend
+        # Private on purpose: a backend does I/O for any permit, without rate
+        # limit or audit. Everything outside this class goes through the methods.
+        self._backend = backend
         self._audit = audit
         self._connect_timeout = connect_timeout
 
@@ -44,11 +48,15 @@ class GuardedNet:
 
     def http_transport(self) -> httpx.AsyncBaseTransport:
         """Transport for ``GuardedHttpClient``, which wraps it in a permit check."""
-        return self.backend.http_transport()
+        return self._backend.http_transport()
 
     def verify(self, permit: Permit) -> None:
         """Re-check a permit immediately before it is used."""
         self.guard.verify(permit)
+
+    def in_scope(self, ip: str | IPAddress) -> bool:
+        """Whether an address is in scope, ignoring the time window. Mints nothing."""
+        return self.guard.check(ip, None, "tcp", ignore_window=True).allowed
 
     def authorize(
         self,
@@ -68,7 +76,10 @@ class GuardedNet:
         Returns permits for the in-scope addresses. Raises ``OutOfScopeError``
         when the name resolves only to addresses outside scope.
         """
-        addresses = await self.backend.resolve(hostname)
+        # A DNS query is traffic too, and the name may come from a target (a
+        # redirect). Only names listed in scope are ever sent to a resolver.
+        hostname = self.guard.authorize_lookup(hostname)
+        addresses = await self._backend.resolve(hostname)
         self.audit("dns_resolve", {"hostname": hostname, "addresses": [str(a) for a in addresses]})
         if not addresses:
             raise UnresolvableHostError(hostname)
@@ -104,22 +115,31 @@ class GuardedNet:
             try:
                 permits.append(self.guard.authorize(target, None, "tcp"))
             except OutOfScopeError as exc:
-                denial = denial or exc
+                # A closed time window outranks other reasons: the caller
+                # uses it to pause the whole scan.
+                if denial is None or exc.decision.reason in WINDOW_REASONS:
+                    denial = exc
         if not permits:
             if denial is not None:
                 raise denial
             raise ValueError("no targets given")
-        for permit in permits:
-            self.guard.verify(permit)
-        record = {
+        record: dict[str, Any] = {
             "purpose": purpose,
             "options": list(command.options),
             "targets": [str(p.ip) for p in permits],
         }
         self.audit("nmap_start", record)
-        result = await self.backend.run_nmap(command, permits, run_timeout)
-        self.audit("nmap_exit", {**record, "returncode": result.returncode})
-        return result
+        outcome: dict[str, Any] = {"error": "cancelled"}
+        try:
+            result = await self._backend.run_nmap(command, permits, run_timeout)
+            outcome = {"returncode": result.returncode}
+            return result
+        except Exception as exc:
+            outcome = {"error": type(exc).__name__}
+            raise
+        finally:
+            # Every start has an end record, also on timeout and Ctrl+C.
+            self.audit("nmap_exit", {**record, **outcome})
 
     async def connect_tcp(
         self,
@@ -130,12 +150,14 @@ class GuardedNet:
         check: str = "",
     ) -> TcpStream:
         """Open a TCP connection to an in-scope address or raise ``OutOfScopeError``."""
-        permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
-        host = str(permit.ip)
+        # Fail fast on out-of-scope targets, then authorise again once the
+        # rate limiter lets us through: the wait can outlive a permit, and the
+        # time window may have closed meanwhile.
+        host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
         async with self.limiter.slot(host):
-            self.guard.verify(permit)
+            permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
             try:
-                stream = await self.backend.open_tcp(permit, self._connect_timeout)
+                stream = await self._backend.open_tcp(permit, self._connect_timeout)
             except ConnectionRefusedError:
                 # A refusal is a healthy answer ("port closed"), not a sign
                 # that the host is struggling, so it must not trip the breaker.

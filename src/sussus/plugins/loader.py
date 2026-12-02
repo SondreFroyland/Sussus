@@ -1,0 +1,96 @@
+"""Find, validate and load check plugins.
+
+Built-in plugins live in ``sussus/plugins_builtin``; ``--plugin-dir`` adds
+more. Every plugin is validated when it is loaded, and one invalid plugin
+stops the scan before any traffic: a check that silently fails to load would
+read as "nothing found".
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+
+from sussus.plugins.api import Plugin
+from sussus.plugins.safety import plugin_violations
+from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec
+
+BUILTIN_DIR = Path(__file__).resolve().parent.parent / "plugins_builtin"
+MAX_PLUGIN_BYTES = 256 * 1024
+
+
+class PluginError(Exception):
+    """A plugin file is invalid. The message names the file."""
+
+
+def _yaml(path: Path, text: str) -> Plugin:
+    try:
+        data = yaml.safe_load(text)
+        return YamlPlugin(YamlSpec.model_validate(data))
+    except yaml.YAMLError as exc:
+        raise PluginError(f"{path}: not valid YAML: {exc}") from None
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}" for e in exc.errors()
+        )
+        raise PluginError(f"{path}: {problems}") from None
+
+
+def _python(path: Path, text: str, *, trusted: bool) -> Plugin:
+    if not trusted:
+        problems = plugin_violations(text, str(path))
+        if problems:
+            raise PluginError(f"{path}: refused: {'; '.join(problems)}")
+    name = f"sussus_plugin_{path.stem.replace('-', '_')}_{abs(hash(path)) & 0xFFFFFF:x}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise PluginError(f"{path}: cannot be imported")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except (ValidationError, ValueError) as exc:
+        raise PluginError(f"{path}: invalid metadata: {exc}") from None
+    plugin = getattr(module, "PLUGIN", None)
+    if not isinstance(plugin, Plugin) or not hasattr(plugin, "meta"):
+        raise PluginError(f"{path}: must define PLUGIN = <a Plugin instance with meta>")
+    return plugin
+
+
+def load_dir(directory: Path, *, trusted: bool = False) -> list[Plugin]:
+    plugins: list[Plugin] = []
+    for path in sorted(directory.iterdir()):
+        if path.name.startswith(("_", ".")) or path.suffix not in (".yaml", ".yml", ".py"):
+            continue
+        if path.stat().st_size > MAX_PLUGIN_BYTES:
+            raise PluginError(f"{path}: larger than {MAX_PLUGIN_BYTES} bytes")
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".py":
+            plugins.append(_python(path, text, trusted=trusted))
+        else:
+            plugins.append(_yaml(path, text))
+    return plugins
+
+
+def load_plugins(extra_dirs: Iterable[Path] = ()) -> list[Plugin]:
+    """Built-in plugins plus those in ``extra_dirs``. Raises PluginError on any problem.
+
+    Built-in Python plugins are covered by the architecture test of the
+    package; plugins from other directories pass :func:`plugin_violations`.
+    """
+    plugins = load_dir(BUILTIN_DIR, trusted=True)
+    for directory in extra_dirs:
+        if not directory.is_dir():
+            raise PluginError(f"{directory}: not a directory")
+        plugins += load_dir(directory)
+    seen: dict[str, str] = {}
+    for plugin in plugins:
+        if plugin.meta.id in seen:
+            raise PluginError(f"two plugins have the id {plugin.meta.id!r}")
+        seen[plugin.meta.id] = plugin.meta.name
+    return sorted(plugins, key=lambda p: p.meta.id)

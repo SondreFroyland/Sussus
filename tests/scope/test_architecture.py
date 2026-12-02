@@ -46,7 +46,9 @@ NET_PACKAGE: Final = "sussus.net"
 ALLOWED_MODULES: Final = frozenset(
     {
         "__future__",
+        "ast",
         "asyncio",
+        "base64",
         "bisect",
         "collections.abc",
         "contextlib",
@@ -112,6 +114,9 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"NmapCommand"}),
     "sussus.net.guarded": frozenset({"GuardedNet", "UnresolvableHostError"}),
     "sussus.net.local": frozenset({"local_addresses"}),
+    # Checks talk HTTP through the guarded client; these are its types.
+    "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult"}),
+    "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.
     "sussus.net.sync_client": frozenset(
@@ -518,10 +523,26 @@ def _scanned_files() -> dict[str, Path]:
     }
 
 
+# Deliberate exceptions, each one line. The plugin loader must import plugin
+# files by path; it registers them in sys.modules so dataclasses in a plugin
+# work. External Python plugins are checked by sussus.plugins.safety first.
+EXCEPTIONS: Final[Mapping[str, frozenset[str]]] = {
+    "plugins/loader.py": frozenset(
+        {
+            "plugins/loader.py: import importlib.util",
+            "plugins/loader.py: sys.modules is not allowed outside sussus.net",
+        }
+    ),
+}
+
+
 def test_only_net_package_can_send_traffic_or_start_a_process() -> None:
     violations: list[str] = []
     for relative, path in _scanned_files().items():
-        violations += violations_in(path.read_text(encoding="utf-8"), relative)
+        allowed = EXCEPTIONS.get(relative, frozenset())
+        violations += [
+            v for v in violations_in(path.read_text(encoding="utf-8"), relative) if v not in allowed
+        ]
     assert violations == [], (
         "only sussus.net may open sockets, resolve names or start processes; go through "
         "GuardedNet / GuardedHttpClient. A new harmless import needs a deliberate line in "

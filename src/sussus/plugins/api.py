@@ -1,0 +1,238 @@
+"""Everything a check plugin may use. Python plugins import only from here.
+
+A plugin is told about one service (``ProbeContext.service``) and talks to it
+through the context: a bounded TCP session, read-only HTTP requests, or a TLS
+handshake. The context enforces scope, rate limits and the audit log; a
+plugin never sees a socket. It returns :class:`Observation` objects, and the
+engine turns them into findings using the plugin's metadata.
+
+Rules for plugin authors (see docs/plugins.md): detection only, fixed
+payloads, no credential guessing, no wordlists, evidence redacted when it is
+itself sensitive.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from sussus.discovery.models import Service
+from sussus.findings.models import Confidence, Severity
+from sussus.net.session import TlsResult
+from sussus.plugins.cvss import base_score
+
+__all__ = [
+    "AppliesTo",
+    "Confidence",
+    "HttpResponse",
+    "Observation",
+    "Plugin",
+    "PluginMeta",
+    "ProbeContext",
+    "Service",
+    "Session",
+    "Severity",
+    "TlsResult",
+    "band",
+    "fingerprint",
+    "redact_pairs",
+]
+
+Category = Literal["tls", "ssh", "web", "service", "smb", "rdp", "dns", "other"]
+CweId = Annotated[str, StringConstraints(pattern=r"^CWE-[0-9]{1,5}$")]
+CveId = Annotated[str, StringConstraints(pattern=r"^CVE-[0-9]{4}-[0-9]{4,7}$")]
+Url = Annotated[str, StringConstraints(pattern=r"^https?://[^\s]{1,300}$")]
+
+
+def band(score: float) -> Severity:
+    """The CVSS qualitative rating of a base score."""
+    if score >= 9.0:
+        return Severity.CRITICAL
+    if score >= 7.0:
+        return Severity.HIGH
+    if score >= 4.0:
+        return Severity.MEDIUM
+    if score > 0:
+        return Severity.LOW
+    return Severity.INFO
+
+
+class AppliesTo(BaseModel):
+    """Which services a plugin runs against: a matching name OR a matching port.
+
+    ``tls`` narrows it further when set. An empty selector applies to nothing,
+    so a plugin can never run against every port by accident.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    services: tuple[Annotated[str, StringConstraints(pattern=r"^[a-z0-9.+/-]{1,40}$")], ...] = ()
+    ports: tuple[Annotated[int, Field(ge=1, le=65535)], ...] = ()
+    tls: bool | None = None
+
+    def matches(self, service: Service) -> bool:
+        if service.proto != "tcp" or service.state != "open":
+            return False
+        if self.tls is not None and service.tls != self.tls:
+            return False
+        return service.name in self.services or service.port in self.ports
+
+
+class PluginMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")]
+    name: Annotated[str, StringConstraints(min_length=3, max_length=120)]
+    category: Category
+    severity: Severity
+    # A CVSS 3.1 base vector; the score is computed from it. Empty for
+    # observations that have no meaningful vector (severity "info").
+    cvss_v31: str = ""
+    cve: tuple[CveId, ...] = ()
+    cwe: tuple[CweId, ...] = ()
+    description: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
+    remediation: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
+    references: tuple[Url, ...] = ()
+    applies_to: AppliesTo
+    requires: tuple[Literal["nmap"], ...] = ()
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PluginMeta:
+        if self.severity is Severity.UNRATED:
+            raise ValueError("a plugin knows what it found: severity 'unrated' is not allowed")
+        if self.cvss_v31:
+            expected = band(base_score(self.cvss_v31))
+            if expected is not self.severity:
+                raise ValueError(
+                    f"severity {self.severity.value!r} does not match the CVSS vector, "
+                    f"which rates {expected.value!r}"
+                )
+        elif self.severity is not Severity.INFO:
+            raise ValueError("cvss_v31 is required for every severity except 'info'")
+        if not self.applies_to.services and not self.applies_to.ports:
+            raise ValueError("applies_to must name at least one service or port")
+        return self
+
+    @property
+    def score(self) -> float | None:
+        return base_score(self.cvss_v31) if self.cvss_v31 else None
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One thing a plugin saw. The engine adds severity, CVSS and text from the metadata."""
+
+    summary: str  # one or two sentences: what was observed, in plain words
+    excerpt: str = ""  # the relevant part of what the service sent (redacted when sensitive)
+    request: str = ""  # what was sent, e.g. "GET /.git/config"
+    confidence: Confidence = Confidence.CONFIRMED
+    discriminator: str = ""  # keeps several observations of one plugin apart, e.g. the path
+    title: str = ""  # overrides the plugin name when set
+    redacted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class HttpResponse:
+    url: str
+    status: int
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+    truncated: bool = False
+    blocked_redirect: str | None = None  # where an out-of-scope redirect pointed
+
+    def header(self, name: str) -> str | None:
+        wanted = name.lower()
+        return next((v for k, v in self.headers if k.lower() == wanted), None)
+
+    def header_values(self, name: str) -> list[str]:
+        wanted = name.lower()
+        return [v for k, v in self.headers if k.lower() == wanted]
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+
+class Session(Protocol):
+    async def send(self, data: bytes) -> None: ...
+
+    async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes: ...
+
+    async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes: ...
+
+    async def read_until(
+        self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
+    ) -> bytes: ...
+
+
+class ProbeContext(Protocol):
+    @property
+    def address(self) -> str: ...
+
+    @property
+    def hostname(self) -> str | None: ...
+
+    @property
+    def service(self) -> Service: ...
+
+    def tcp(self) -> AbstractAsyncContextManager[Session]:
+        """A TCP session to the service's port."""
+        ...
+
+    async def http(
+        self,
+        method: Literal["GET", "HEAD", "OPTIONS"],
+        path: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        follow_redirects: bool = False,
+        max_body: int = 65536,
+    ) -> HttpResponse:
+        """One read-only request to the service (https when the service is TLS)."""
+        ...
+
+    async def tls(self) -> TlsResult:
+        """One TLS handshake with the service."""
+        ...
+
+
+class Plugin:
+    """Base class of Python plugins. A plugin module defines ``PLUGIN = MyPlugin()``."""
+
+    meta: PluginMeta
+
+    def applies(self, service: Service) -> bool:
+        return self.meta.applies_to.matches(service)
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        raise NotImplementedError
+
+
+_PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+?)\s*$")
+
+
+def fingerprint(data: bytes) -> str:
+    """Short SHA-256 of sensitive evidence: proves what was seen without showing it."""
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def redact_pairs(text: str, *, max_lines: int = 40) -> str:
+    """Keep the keys of ``key=value`` / ``key: value`` lines, mask the values.
+
+    Used for evidence that is itself sensitive (.env files, Redis INFO,
+    configuration dumps): the report proves exposure without leaking it.
+    """
+    out: list[str] = []
+    for line in text.splitlines()[:max_lines]:
+        match = _PAIR.match(line)
+        if match is None:
+            continue
+        value = match.group(2)
+        out.append(f"{match.group(1)}<{len(value)} chars masked>")
+    return "\n".join(out)

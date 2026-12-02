@@ -520,7 +520,7 @@ class TestCli:
         log.write_bytes(log.read_bytes() + b'{"seq":2}\n')
         assert_clean_error(runner.invoke(app, ["audit", "verify", str(log)]), log.name)
 
-    @pytest.mark.parametrize("command", [["plugins", "list"], ["report"], ["diff"]])
+    @pytest.mark.parametrize("command", [["report"], ["diff"]])
     def test_later_phase_commands_say_so(self, command: list[str]) -> None:
         result = runner.invoke(app, command)
         assert result.exit_code == 3

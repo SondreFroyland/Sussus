@@ -1,0 +1,33 @@
+# Reference YAML plugin. See docs/plugins.md.
+meta:
+  id: http-security-headers
+  name: Missing HTTP security headers
+  category: web
+  severity: low
+  # Missing defence-in-depth headers only matter together with another flaw
+  # (XSS, clickjacking): high complexity, user interaction, limited impact.
+  cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N
+  cwe: [CWE-693]
+  description: >-
+    The web server's response to a request for / lacks one or more HTTP response
+    headers that let browsers enforce protections against cross-site scripting,
+    MIME-type confusion and clickjacking.
+  remediation: >-
+    Send Content-Security-Policy, X-Content-Type-Options: nosniff and a
+    frame-ancestors directive (or X-Frame-Options) on every HTML response.
+  references:
+    - https://owasp.org/www-project-secure-headers/
+    - https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy
+  applies_to:
+    services: [http, https, http-alt, http-proxy]
+probe:
+  http:
+    method: GET
+    paths: [/]
+match:
+  status: [200]
+  missing_headers: [content-security-policy, x-content-type-options, x-frame-options]
+report:
+  summary: "GET / answered {status} without these headers: {missing}."
+  excerpt: headers
+  confidence: confirmed

@@ -1,0 +1,388 @@
+"""Plugin framework: metadata, CVSS, safety check, loader, YAML engine, replay, engine."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import pytest
+from pydantic import ValidationError
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import Confidence, Severity
+from sussus.net.session import TlsResult
+from sussus.plugins.api import (
+    AppliesTo,
+    HttpResponse,
+    Observation,
+    Plugin,
+    PluginMeta,
+    ProbeContext,
+    Session,
+    redact_pairs,
+)
+from sussus.plugins.cvss import base_score
+from sussus.plugins.engine import CheckEngine
+from sussus.plugins.loader import PluginError, load_dir, load_plugins
+from sussus.plugins.replay import ReplayContext, ReplayMismatch
+from sussus.plugins.safety import plugin_violations
+from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec, safe_regex
+from sussus.scope.guard import OutOfScopeError, Reason, ScopeDecision
+
+NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
+HTTP = Service(port=80, name="http", product="nginx", version="1.18.0")
+REDIS = Service(port=6379, name="redis")
+
+
+def meta(**changes: Any) -> PluginMeta:
+    base: dict[str, Any] = {
+        "id": "test-plugin",
+        "name": "Test plugin",
+        "category": "web",
+        "severity": "critical",
+        "cvss_v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "description": "A description long enough.",
+        "remediation": "A remediation long enough.",
+        "applies_to": {"services": ["http"]},
+    }
+    return PluginMeta.model_validate(base | changes)
+
+
+@pytest.mark.parametrize(
+    ("vector", "score"),
+    [
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+        ("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 7.8),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+        ("CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N", 3.1),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", 0.0),
+    ],
+)
+def test_cvss_base_score(vector: str, score: float) -> None:
+    # Also checked against all 156 399 NVD 3.1 vectors in a synced database:
+    # tests/integration/test_vulndb_real.py::test_cvss_calculator_matches_nvd
+    assert base_score(vector) == score
+
+
+@pytest.mark.parametrize("vector", ["", "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "9.8"])
+def test_cvss_rejects_other_input(vector: str) -> None:
+    with pytest.raises(ValueError):
+        base_score(vector)
+
+
+class TestMeta:
+    def test_valid(self) -> None:
+        assert meta().score == 9.8
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [
+            ({"severity": "low"}, "does not match the CVSS vector"),
+            ({"severity": "unrated"}, "unrated"),
+            ({"cvss_v31": ""}, "cvss_v31 is required"),
+            ({"applies_to": {}}, "at least one service or port"),
+            ({"id": "Bad Id"}, "pattern"),
+            ({"cwe": ["79"]}, "pattern"),
+            ({"references": ["javascript:alert(1)"]}, "pattern"),
+            ({"unknown_field": 1}, "Extra inputs"),
+        ],
+    )
+    def test_invalid(self, changes: dict[str, Any], message: str) -> None:
+        with pytest.raises(ValidationError, match=message):
+            meta(**changes)
+
+    def test_info_needs_no_vector(self) -> None:
+        assert meta(severity="info", cvss_v31="").score is None
+
+    def test_applies_to(self) -> None:
+        selector = AppliesTo(services=("http",), ports=(8080,), tls=False)
+        assert selector.matches(HTTP)
+        assert selector.matches(Service(port=8080, name="unknown"))
+        assert not selector.matches(Service(port=443, name="http", tls=True))
+        assert not selector.matches(Service(port=53, name="domain", proto="udp"))
+
+
+class TestSafety:
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "import socket",
+            "import os",
+            "from subprocess import run",
+            "import sussus.net.backend",
+            "from sussus.net.guarded import GuardedNet",
+            "from . import x",
+            "x = __import__('socket')",
+            "open('/etc/passwd')",
+            "getattr(object, 'x')",
+            "eval('1')",
+            "().__class__.__subclasses__()",
+            "import importlib",
+        ],
+    )
+    def test_refused(self, source: str) -> None:
+        assert plugin_violations(source, "p.py")
+
+    def test_allowed(self) -> None:
+        source = (
+            "from __future__ import annotations\nimport re, struct, hashlib\n"
+            "from cryptography import x509\nfrom sussus.plugins.api import Plugin\n"
+            "class P(Plugin):\n    def __init__(self):\n        super().__init__()\n"
+        )
+        assert plugin_violations(source, "p.py") == []
+
+
+def test_builtin_plugins_load_and_are_valid() -> None:
+    ids = [p.meta.id for p in load_plugins()]
+    assert "redis-no-auth" in ids
+    assert "http-security-headers" in ids
+    assert len(ids) == len(set(ids))
+
+
+class TestLoader:
+    def test_unsafe_external_plugin_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "evil.py").write_text("import socket\nPLUGIN = None\n", encoding="utf-8")
+        with pytest.raises(PluginError, match="import socket"):
+            load_dir(tmp_path)
+
+    def test_invalid_yaml_plugin_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "bad.yaml").write_text("meta: {id: x}\n", encoding="utf-8")
+        with pytest.raises(PluginError, match=r"bad\.yaml"):
+            load_dir(tmp_path)
+
+    def test_duplicate_id_is_refused(self, tmp_path: Path) -> None:
+        builtin = (
+            Path(__file__).parents[2] / "src/sussus/plugins_builtin/http-security-headers.yaml"
+        )
+        (tmp_path / "copy.yaml").write_text(builtin.read_text(encoding="utf-8"), encoding="utf-8")
+        with pytest.raises(PluginError, match="two plugins have the id"):
+            load_plugins([tmp_path])
+
+    def test_python_plugin_must_define_plugin(self, tmp_path: Path) -> None:
+        (tmp_path / "empty.py").write_text("X = 1\n", encoding="utf-8")
+        with pytest.raises(PluginError, match="must define PLUGIN"):
+            load_dir(tmp_path)
+
+
+@pytest.mark.parametrize("pattern", ["(a+)+$", "(a|aa)*b", "(x*)*", "a(?=b)", "a" * 201])
+def test_dangerous_regex_is_refused(pattern: str) -> None:
+    with pytest.raises(ValueError):
+        safe_regex(pattern)
+
+
+def test_redact_pairs() -> None:
+    text = "DB_PASSWORD=hunter2\nAPI_KEY: abc123\nfree text\nredis_version:7.0.1"
+    assert redact_pairs(text) == (
+        "DB_PASSWORD=<7 chars masked>\nAPI_KEY: <6 chars masked>\nredis_version:<5 chars masked>"
+    )
+
+
+class FakeContext:
+    """Serves canned HTTP responses by path."""
+
+    def __init__(self, service: Service, responses: Mapping[str, HttpResponse]) -> None:
+        self.service = service
+        self.address = "10.20.0.5"
+        self.hostname: str | None = None
+        self._responses = responses
+        self.requests: list[tuple[str, str]] = []
+
+    def tcp(self) -> AbstractAsyncContextManager[Session]:
+        raise ConnectionRefusedError
+
+    async def http(
+        self,
+        method: Literal["GET", "HEAD", "OPTIONS"],
+        path: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        follow_redirects: bool = False,
+        max_body: int = 65536,
+    ) -> HttpResponse:
+        self.requests.append((method, path))
+        return self._responses[path]
+
+    async def tls(self) -> TlsResult:
+        raise ConnectionRefusedError
+
+
+def yaml_plugin(**sections: Any) -> YamlPlugin:
+    spec = {
+        "meta": meta(severity="info", cvss_v31="").model_dump(mode="json"),
+        "probe": {"http": {"paths": ["/", "/.env"]}},
+        "match": {"status": [200], "body_contains": ["DB_"]},
+        "report": {"summary": "{request} gave {status}", "excerpt": "redacted"},
+    }
+    return YamlPlugin(YamlSpec.model_validate(spec | sections))
+
+
+async def test_yaml_plugin_one_observation_per_matching_path() -> None:
+    ctx = FakeContext(
+        HTTP,
+        {
+            "/": HttpResponse("u", 200, (), b"<html>welcome</html>"),
+            "/.env": HttpResponse("u", 200, (("content-type", "text/plain"),), b"DB_PASS=x\n"),
+        },
+    )
+    (obs,) = await yaml_plugin().run(ctx)
+    assert ctx.requests == [("GET", "/"), ("GET", "/.env")]
+    assert obs.summary == "GET /.env gave 200"
+    assert obs.discriminator == "/.env"
+    assert obs.redacted
+    assert "DB_PASS=<1 chars masked>" in obs.excerpt
+    assert "x\n" not in obs.excerpt.split("(sha256")[0].split("masked>")[-1]
+
+
+async def test_yaml_missing_headers() -> None:
+    plugin = yaml_plugin(
+        probe={"http": {"paths": ["/"]}},
+        match={"status": [200], "missing_headers": ["x-frame-options", "x-content-type-options"]},
+        report={"summary": "missing: {missing}"},
+    )
+    both = (("X-Frame-Options", "DENY"), ("x-content-type-options", "nosniff"))
+    secure = HttpResponse("u", 200, both, b"")
+    partial = HttpResponse("u", 200, (("X-Frame-Options", "DENY"),), b"")
+    assert await plugin.run(FakeContext(HTTP, {"/": secure})) == []
+    (obs,) = await plugin.run(FakeContext(HTTP, {"/": partial}))
+    assert obs.summary == "missing: x-content-type-options"
+
+
+def test_yaml_spec_needs_exactly_one_probe() -> None:
+    with pytest.raises(ValidationError, match="exactly one"):
+        yaml_plugin(probe={})
+
+
+def test_yaml_paths_are_checked() -> None:
+    with pytest.raises(ValidationError, match="invalid request path"):
+        yaml_plugin(probe={"http": {"paths": ["http://evil.test/"]}})
+
+
+class TranscriptPlugin(Plugin):
+    meta = meta(id="banner-test", severity="info", cvss_v31="", applies_to={"ports": [6379]})
+
+    def __init__(self, payload: bytes) -> None:
+        self.payload = payload
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        async with ctx.tcp() as session:
+            await session.send(self.payload)
+            data = await session.read_until(b"\r\n", 100)
+        return [Observation(summary=data.decode())]
+
+
+def recorded(sent: bytes) -> dict[str, Any]:
+    import base64
+
+    return {
+        "format": 1,
+        "plugin": "banner-test",
+        "address": "10.20.0.30",
+        "hostname": None,
+        "service": REDIS.model_dump(mode="json"),
+        "events": [
+            {
+                "type": "tcp",
+                "steps": [
+                    {"op": "send", "data": base64.b64encode(sent).decode()},
+                    {
+                        "op": "read_until",
+                        "marker": base64.b64encode(b"\r\n").decode(),
+                        "max": 100,
+                        "data": base64.b64encode(b"+PONG\r\n").decode(),
+                    },
+                ],
+            }
+        ],
+    }
+
+
+async def test_replay_returns_recorded_answers() -> None:
+    ctx = ReplayContext(recorded(b"PING\r\n"))
+    (obs,) = await TranscriptPlugin(b"PING\r\n").run(ctx)
+    ctx.finish()
+    assert obs.summary == "+PONG\r\n"
+
+
+async def test_replay_fails_when_the_plugin_sends_something_else() -> None:
+    ctx = ReplayContext(recorded(b"PING\r\n"))
+    with pytest.raises(ReplayMismatch):
+        await TranscriptPlugin(b"FLUSHALL\r\n").run(ctx)
+
+
+async def test_replay_fails_when_a_recorded_call_is_skipped() -> None:
+    data = recorded(b"PING\r\n")
+    data["events"].append({"type": "tls", "error": "ConnectionRefusedError"})
+    ctx = ReplayContext(json.loads(json.dumps(data)))
+    await TranscriptPlugin(b"PING\r\n").run(ctx)
+    with pytest.raises(ReplayMismatch, match="skipped"):
+        ctx.finish()
+
+
+class Raising(Plugin):
+    def __init__(self, error: BaseException, plugin_id: str = "raising") -> None:
+        self.meta = meta(id=plugin_id, severity="info", cvss_v31="")
+        self.error = error
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        raise self.error
+
+
+class Finds(Plugin):
+    meta = meta()
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        return [Observation(summary="seen", confidence=Confidence.PROBABLE, discriminator="/x")]
+
+
+def engine(*plugins: Plugin) -> CheckEngine:
+    return CheckEngine(
+        plugins,
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+    )
+
+
+async def test_engine_builds_findings_from_metadata() -> None:
+    host = Host(address="10.20.0.5", services=(HTTP, REDIS))
+    result = await engine(Finds()).check_host(host)
+    (finding,) = result.findings  # only the http service matches
+    assert finding.port == 80
+    assert finding.severity is Severity.CRITICAL
+    assert finding.severity_source == "plugin test-plugin (CVSS 3.1)"
+    assert finding.cvss[0].base_score == 9.8
+    assert finding.confidence is Confidence.PROBABLE
+    assert finding.id == finding.new_id("10.20.0.5", "tcp", 80, "test-plugin", "/x")
+    assert result.runs == 1
+
+
+async def test_engine_notes_failures_and_continues() -> None:
+    host = Host(address="10.20.0.5", services=(HTTP,))
+    result = await engine(
+        Raising(ConnectionRefusedError(), "refused"), Raising(KeyError("x"), "buggy"), Finds()
+    ).check_host(host)
+    assert len(result.findings) == 1
+    assert any("refused on 10.20.0.5:80: no result" in n for n in result.notes)
+    assert any("buggy on 10.20.0.5:80: plugin error (KeyError)" in n for n in result.notes)
+
+
+async def test_engine_lets_scope_denials_stop_the_host() -> None:
+    decision = ScopeDecision(False, Reason.DENIED_WINDOW_ENDED, "10.20.0.5", None, 80, "tcp", None)
+    host = Host(address="10.20.0.5", services=(HTTP,))
+    with pytest.raises(OutOfScopeError):
+        await engine(Raising(OutOfScopeError(decision)), Finds()).check_host(host)
+
+
+async def test_engine_skips_plugins_that_need_nmap() -> None:
+    class NeedsNmap(Finds):
+        meta = meta(id="needs-nmap", requires=["nmap"])
+
+    result = await engine(NeedsNmap()).check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert result.findings == []
+    assert result.notes == ["needs-nmap on 10.20.0.5:80: not run, needs Nmap"]

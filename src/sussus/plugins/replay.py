@@ -1,0 +1,165 @@
+"""Replay a recorded plugin run, so every plugin is tested offline against real answers.
+
+A transcript is recorded during a real scan (``sussus scan --record-dir``).
+On replay the plugin must make exactly the same requests in the same order
+and send exactly the same bytes; anything else is a :class:`ReplayMismatch`.
+That also pins what a check sends: a changed payload fails its test until a
+new transcript is recorded and reviewed.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal
+
+from sussus.discovery.models import Service
+from sussus.net.session import TlsResult
+from sussus.plugins.api import HttpResponse, Session
+
+TRANSCRIPT_FORMAT = 1
+
+
+class ReplayMismatch(AssertionError):
+    """The plugin did not do what it did when the transcript was recorded."""
+
+
+class ReplayedError(OSError):
+    """The recorded run failed here with an OSError (e.g. connection refused)."""
+
+
+def _unb64(text: str) -> bytes:
+    return base64.b64decode(text.encode("ascii"), validate=True)
+
+
+def transcript(plugin_id: str, address: str, hostname: str | None, service: Service,
+               events: list[dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
+    return {
+        "format": TRANSCRIPT_FORMAT,
+        "plugin": plugin_id,
+        "address": address,
+        "hostname": hostname,
+        "service": service.model_dump(mode="json"),
+        "events": events,
+    }
+
+
+class _ReplaySession:
+    def __init__(self, steps: list[dict[str, Any]]) -> None:
+        self._steps = list(steps)
+
+    def _next(self, op: str, **expected: object) -> dict[str, Any]:
+        if not self._steps:
+            raise ReplayMismatch(f"plugin did {op} after the recorded session ended")
+        step = self._steps.pop(0)
+        if step["op"] != op or any(step.get(k) != v for k, v in expected.items()):
+            raise ReplayMismatch(f"plugin did {op} {expected}, recording has {step}")
+        return step
+
+    async def send(self, data: bytes) -> None:
+        self._next("send", data=base64.b64encode(data).decode("ascii"))
+
+    async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+        return _unb64(self._next("read", max=max_bytes)["data"])
+
+    async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+        return _unb64(self._next("read_exactly", max=count)["data"])
+
+    async def read_until(
+        self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
+    ) -> bytes:
+        step = self._next("read_until", marker=base64.b64encode(marker).decode(), max=max_bytes)
+        return _unb64(step["data"])
+
+    def finish(self) -> None:
+        if self._steps:
+            raise ReplayMismatch(f"plugin stopped early; recording continues with {self._steps[0]}")
+
+
+class ReplayContext:
+    def __init__(self, data: Mapping[str, Any]) -> None:
+        if data.get("format") != TRANSCRIPT_FORMAT:
+            raise ValueError("unsupported transcript format")
+        self.plugin_id: str = data["plugin"]
+        self._address: str = data["address"]
+        self._hostname: str | None = data.get("hostname")
+        self._service = Service.model_validate(data["service"])
+        self._events: list[dict[str, Any]] = list(data["events"])
+
+    @classmethod
+    def load(cls, path: Path) -> ReplayContext:
+        return cls(json.loads(path.read_text(encoding="utf-8")))
+
+    @property
+    def address(self) -> str:
+        return self._address
+
+    @property
+    def hostname(self) -> str | None:
+        return self._hostname
+
+    @property
+    def service(self) -> Service:
+        return self._service
+
+    def _next(self, kind: str) -> dict[str, Any]:
+        if not self._events:
+            raise ReplayMismatch(f"plugin made a {kind} call that was not recorded")
+        event = self._events.pop(0)
+        if event["type"] != kind:
+            raise ReplayMismatch(f"plugin made a {kind} call, recording has {event['type']}")
+        return event
+
+    def finish(self) -> None:
+        """Call after the plugin returns: every recorded call must have been made."""
+        if self._events:
+            raise ReplayMismatch(f"plugin skipped recorded calls: {self._events[0]['type']}")
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[Session]:
+        event = self._next("tcp")
+        if "error" in event:
+            raise ReplayedError(event["error"])
+        session = _ReplaySession(event["steps"])
+        yield session
+        session.finish()
+
+    def tcp(self) -> AbstractAsyncContextManager[Session]:
+        return self._session()
+
+    async def http(
+        self,
+        method: Literal["GET", "HEAD", "OPTIONS"],
+        path: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        follow_redirects: bool = False,
+        max_body: int = 65536,
+    ) -> HttpResponse:
+        event = self._next("http")
+        asked = (method, path, dict(headers or {}), follow_redirects)
+        recorded = (event["method"], event["path"], event["headers"], event["follow_redirects"])
+        if asked != recorded:
+            raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")
+        if "error" in event:
+            raise ReplayedError(event["error"])
+        r = event["response"]
+        return HttpResponse(
+            r["url"],
+            r["status"],
+            tuple((k, v) for k, v in r["headers"]),
+            _unb64(r["body"]),
+            r["truncated"],
+            r["blocked_redirect"],
+        )
+
+    async def tls(self) -> TlsResult:
+        event = self._next("tls")
+        if "error" in event:
+            raise ReplayedError(event["error"])
+        r = event["result"]
+        der = _unb64(r["cert_der"]) if r["cert_der"] else None
+        return TlsResult(r["version"], r["cipher"], r["bits"], der)

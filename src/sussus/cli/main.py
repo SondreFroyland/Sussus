@@ -23,7 +23,7 @@ from sussus.discovery.connect_scanner import (
     port_connect_timeout,
     port_scan_limiter,
 )
-from sussus.discovery.models import Host
+from sussus.discovery.models import Host, Service
 from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
@@ -33,9 +33,15 @@ from sussus.logging import configure_logging
 from sussus.matching.matcher import findings_for_host
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
+from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapOptionError, find_nmap
 from sussus.net.sync_client import SyncClient
+from sussus.plugins.api import Plugin, ProbeContext
+from sussus.plugins.context import LiveProbeContext, RecordingContext
+from sussus.plugins.engine import CheckEngine
+from sussus.plugins.loader import PluginError, load_plugins
+from sussus.plugins.replay import transcript
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.runner import ScanRunner, ScanSummary
@@ -73,6 +79,10 @@ _HEAD_ADVICE = (
     "Store the head (record count and last hash) outside the scan host: the chain alone "
     "cannot show that the tail was removed or the last record edited."
 )
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _fail(message: str, code: int = EXIT_INVALID) -> NoReturn:
@@ -247,6 +257,17 @@ def scan(
     engine: Annotated[
         str, typer.Option("--engine", help="auto (Nmap if installed), nmap or connect.")
     ] = "auto",
+    plugin_dir: Annotated[
+        list[Path] | None,
+        typer.Option("--plugin-dir", help="Extra directory of check plugins (repeatable)."),
+    ] = None,
+    no_checks: Annotated[
+        bool, typer.Option("--no-checks", help="Discovery and version matching only.")
+    ] = False,
+    record_dir: Annotated[
+        Path | None,
+        typer.Option("--record-dir", help="Save a replayable transcript of every check run."),
+    ] = None,
     skip_discovery: Annotated[
         bool, typer.Option("--skip-discovery", help="Port-scan every target without pinging.")
     ] = False,
@@ -305,6 +326,8 @@ def scan(
             engine=engine,
             skip_discovery=skip_discovery,
             resume=resume,
+            plugins=None if no_checks else _load_plugins_or_fail(plugin_dir or []),
+            record_dir=record_dir,
             accept_scope_change=accept_scope_change,
             vulndb_path=db_path,
         )
@@ -370,19 +393,21 @@ def _print_host(host: Host) -> None:
 def _report_findings(
     summary: ScanSummary, scan_id: str, store_path: Path, vulndb_path: Path
 ) -> None:
-    """Match what was found against the local vulnerability database. No network."""
-    if not vulndb_path.is_file():
-        typer.echo(f"Findings   : none computed: no vulnerability database at {vulndb_path}.")
-        typer.echo("             Run: sussus db sync")
-        return
+    """Add version-based findings from the local database (no network) and list them all."""
     now = datetime.now(UTC)
+    stale: list[str] = []
     try:
-        with VulnDb(vulndb_path, read_only=True) as db:
-            stale = stale_sources(db, now)
-            found = [f for host in summary.hosts for f in findings_for_host(db, host, now)]
         store = EngagementStore(store_path)
         try:
-            store.save_findings(scan_id, found)
+            if vulndb_path.is_file():
+                with VulnDb(vulndb_path, read_only=True) as db:
+                    stale = stale_sources(db, now)
+                    matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
+                store.save_findings(scan_id, matched)
+            else:
+                typer.echo(f"Note       : no vulnerability database at {vulndb_path}; CVE and")
+                typer.echo("             end-of-life findings skipped. Run: sussus db sync")
+            found = store.findings(scan_id)
         finally:
             store.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
@@ -422,6 +447,8 @@ def _live_scan(
     store_path: Path,
     engine: str,
     skip_discovery: bool,
+    plugins: list[Plugin] | None,
+    record_dir: Path | None,
     resume: str | None,
     accept_scope_change: bool,
     vulndb_path: Path,
@@ -501,6 +528,40 @@ def _live_scan(
             )
             scanner = ConnectScanner(scan_net, limits, eng.user_agent)
 
+        engine_: CheckEngine | None = None
+        if plugins:
+            http = GuardedHttpClient(
+                net,
+                eng.user_agent,
+                connect_timeout=limits.connect_timeout_s,
+                read_timeout=limits.read_timeout_s,
+            )
+            listed = eng.scope.include_hostnames
+
+            def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
+                name = next((h for h in host.hostnames if h in listed), None)
+                live = LiveProbeContext(
+                    net, http, host.address, service, plugin.meta.id, hostname=name
+                )
+                return live if record_dir is None else RecordingContext(live)
+
+            def save(plugin: Plugin, ctx: ProbeContext) -> None:
+                if record_dir is None or not isinstance(ctx, RecordingContext):
+                    return
+                record_dir.mkdir(parents=True, exist_ok=True)
+                port = ctx.service.port
+                safe = ctx.address.replace(":", "_")
+                data = transcript(
+                    plugin.meta.id, ctx.address, ctx.hostname, ctx.service, ctx.events
+                )
+                (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
+                    json.dumps(data, indent=1), encoding="utf-8"
+                )
+
+            engine_ = CheckEngine(
+                plugins, context, nmap_available=info is not None, clock=_utc_now, on_run=save
+            )
+
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
 
@@ -524,6 +585,7 @@ def _live_scan(
                 stop=stop,
                 skip_discovery=skip_discovery,
                 on_host=_print_host,
+                checks=None if engine_ is None else engine_.check_host,
             ).run(resume=resume is not None)
         finally:
             signal.signal(signal.SIGINT, previous_handler)
@@ -685,10 +747,32 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
         typer.echo(f"  {name}: {adapter.attribution}")
 
 
+def _load_plugins_or_fail(extra: list[Path]) -> list[Plugin]:
+    try:
+        return load_plugins(extra)
+    except PluginError as exc:
+        _fail(f"plugin not loaded, nothing was scanned: {exc}")
+    except (OSError, UnicodeDecodeError) as exc:
+        _fail(f"cannot read plugins: {exc}")
+
+
 @plugins_app.command("list")
-def plugins_list() -> None:
-    """List available checks."""
-    _not_yet(4)
+def plugins_list(
+    plugin_dir: Annotated[
+        list[Path] | None, typer.Option("--plugin-dir", help="Extra plugin directory.")
+    ] = None,
+) -> None:
+    """List and validate the available checks."""
+    plugins = _load_plugins_or_fail(plugin_dir or [])
+    for plugin in plugins:
+        meta = plugin.meta
+        score = f"{meta.score:4.1f}" if meta.score is not None else "  - "
+        applies = ",".join(meta.applies_to.services + tuple(map(str, meta.applies_to.ports)))
+        typer.echo(
+            f"{meta.id:<34} {meta.category:<8} {meta.severity.value:<8} {score}  "
+            f"{meta.name[:50]:<50} [{applies[:40]}]"
+        )
+    typer.echo(f"{len(plugins)} plugin(s) loaded and valid.")
 
 
 @app.command()

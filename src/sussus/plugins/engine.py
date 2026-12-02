@@ -1,0 +1,138 @@
+"""Run the applicable plugins against one host and turn observations into findings."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import structlog
+
+from sussus.audit.log import AuditError
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import CvssMetric, Evidence, Finding, Reference
+from sussus.plugins.api import Observation, Plugin, ProbeContext
+from sussus.ratelimit.limiter import HostDegradedError
+from sussus.scope.guard import OutOfScopeError, PermitError
+
+log = structlog.get_logger(__name__)
+
+PLUGIN_TIMEOUT = 60.0
+MAX_OBSERVATIONS = 50  # per plugin run; more is a broken plugin, not more evidence
+
+type ContextFactory = Callable[[Host, Service, Plugin], ProbeContext]
+type RunHook = Callable[[Plugin, ProbeContext], None]
+# These stop the whole host (or scan); everything else is one failed check.
+_STOP = (OutOfScopeError, AuditError, PermitError, HostDegradedError)
+
+
+@dataclass(slots=True)
+class HostResult:
+    findings: list[Finding] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    runs: int = 0
+
+
+def to_finding(
+    plugin: Plugin,
+    host: Host,
+    service: Service,
+    obs: Observation,
+    now: datetime,
+    hostname: str | None,
+) -> Finding:
+    meta = plugin.meta
+    score = meta.score
+    cvss: tuple[CvssMetric, ...] = ()
+    if score is not None:
+        metric = CvssMetric(
+            version="3.1", vector=meta.cvss_v31, base_score=score, source=f"plugin:{meta.id}"
+        )
+        cvss = (metric,)
+    return Finding(
+        id=Finding.new_id(host.address, service.proto, service.port, meta.id, obs.discriminator),
+        host=host.address,
+        hostname=hostname,
+        port=service.port,
+        proto=service.proto,
+        plugin_id=meta.id,
+        title=(obs.title or meta.name)[:200],
+        severity=meta.severity,
+        severity_source=f"plugin {meta.id}" + (" (CVSS 3.1)" if score is not None else ""),
+        cvss=cvss,
+        cve=meta.cve,
+        cwe=meta.cwe,
+        confidence=obs.confidence,
+        evidence=Evidence(
+            summary=obs.summary[:1000],
+            excerpt=obs.excerpt[:4000],
+            request=obs.request[:500],
+            redacted=obs.redacted,
+        ),
+        description=meta.description,
+        remediation=meta.remediation,
+        references=tuple(Reference(url=url) for url in meta.references),
+        first_seen=now,
+        last_seen=now,
+    )
+
+
+class CheckEngine:
+    def __init__(
+        self,
+        plugins: Sequence[Plugin],
+        make_context: ContextFactory,
+        *,
+        nmap_available: bool,
+        clock: Callable[[], datetime],
+        plugin_timeout: float = PLUGIN_TIMEOUT,
+        on_run: RunHook | None = None,
+    ) -> None:
+        self._plugins = plugins
+        self._make_context = make_context
+        self._nmap = nmap_available
+        self._clock = clock
+        self._timeout = plugin_timeout
+        self._on_run = on_run
+
+    async def check_host(self, host: Host) -> HostResult:
+        """Run every applicable plugin on every service, one at a time (gentle on the host).
+
+        A plugin that fails is noted and skipped. Scope denials (including a
+        closed time window) and audit failures propagate: the scan must stop.
+        """
+        result = HostResult()
+        for service in host.services:
+            for plugin in self._plugins:
+                if not plugin.applies(service):
+                    continue
+                where = f"{plugin.meta.id} on {host.address}:{service.port}"
+                if "nmap" in plugin.meta.requires and not self._nmap:
+                    result.notes.append(f"{where}: not run, needs Nmap")
+                    continue
+                ctx = self._make_context(host, service, plugin)
+                result.runs += 1
+                try:
+                    async with asyncio.timeout(self._timeout):
+                        observations = await plugin.run(ctx)
+                except _STOP:
+                    raise
+                except (OSError, TimeoutError) as exc:
+                    # Refused, reset, timed out, TLS failed: the check got no answer.
+                    result.notes.append(f"{where}: no result ({type(exc).__name__})")
+                    continue
+                except Exception as exc:
+                    # A bug in the plugin, or an answer it could not handle. Visible,
+                    # but one broken check must not stop the others.
+                    result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
+                    log.warning("plugin_error", check=where, error=repr(exc)[:300])
+                    continue
+                finally:
+                    if self._on_run is not None:
+                        self._on_run(plugin, ctx)
+                for obs in observations[:MAX_OBSERVATIONS]:
+                    result.findings.append(
+                        to_finding(plugin, host, service, obs, self._clock(), ctx.hostname)
+                    )
+        return result

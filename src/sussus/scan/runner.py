@@ -25,6 +25,8 @@ from sussus.audit.log import AuditError, AuditLog
 from sussus.discovery.base import Scanner, ScanTarget
 from sussus.discovery.models import Host
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
+from sussus.plugins.engine import HostResult
+from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scan.plan import PortSpec, ScanPlan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
@@ -35,6 +37,7 @@ log = structlog.get_logger(__name__)
 
 STAGE_DISCOVERY = "discovery"
 STAGE_PORTS = "ports"
+STAGE_CHECKS = "checks"
 
 type FinalStatus = Literal["completed", "interrupted", "paused"]
 _WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
@@ -72,6 +75,7 @@ class ScanRunner:
         skip_discovery: bool = False,
         clock: Callable[[], datetime] = _utc_now,
         on_host: Callable[[Host], None] | None = None,
+        checks: Callable[[Host], Awaitable[HostResult]] | None = None,
     ) -> None:
         self._scan_id = scan_id
         self._guard = guard
@@ -85,6 +89,7 @@ class ScanRunner:
         self._skip_discovery = skip_discovery
         self._clock = clock
         self._on_host = on_host
+        self._checks = checks
         self._window_closed = False
         self._notes: list[str] = []
         self._parallel = guard.engagement.limits.max_hosts_parallel
@@ -260,6 +265,70 @@ class ScanRunner:
 
         await self._cancellable(all_hosts())
 
+    async def _check_one(self, host: Host, gate: asyncio.Semaphore) -> None:
+        assert self._checks is not None
+        target = ScanTarget(normalize_ip(host.address))
+        async with gate:
+            if self._should_stop():
+                return
+            try:
+                result = await self._checks(host)
+            except AuditError:
+                raise  # cannot record: stop the scan
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, f"checks on {host.address}")
+                if not self._window_closed:
+                    self._mark(target, STAGE_CHECKS, "skipped", exc.decision.reason.value)
+                return
+            except HostDegradedError:
+                self._note(f"{host.address}: stopped answering during checks; remaining skipped")
+                self._mark(target, STAGE_CHECKS, "skipped", "host stopped answering")
+                return
+            except Exception as exc:
+                self._mark(target, STAGE_CHECKS, "failed", f"{type(exc).__name__}: {exc}"[:300])
+                self._note(f"{host.address}: checks failed ({type(exc).__name__})")
+                log.exception("host_checks_failed", host=host.address)
+                return
+            self._store.save_findings(self._scan_id, result.findings)
+            for note in result.notes:
+                if "plugin error" in note or "needs Nmap" in note:
+                    self._note(note)
+            self._mark(
+                target,
+                STAGE_CHECKS,
+                "done",
+                f"{result.runs} check(s), {len(result.findings)} finding(s)",
+            )
+            self._audit.write(
+                "host_checked",
+                {
+                    "scan_id": self._scan_id,
+                    "host": host.address,
+                    "checks_run": result.runs,
+                    "findings": sorted({f.plugin_id for f in result.findings}),
+                    "notes": result.notes[:50],
+                },
+            )
+
+    async def _run_checks(self) -> None:
+        if self._checks is None or self._should_stop():
+            return
+        hosts = {h.address: h for h in self._store.hosts(self._scan_id) if h.services}
+        self._store.add_tasks(self._scan_id, [(a, STAGE_CHECKS, "") for a in hosts])
+        pending = [
+            hosts[t.target]
+            for t in self._store.tasks(self._scan_id, "pending")
+            if t.stage == STAGE_CHECKS and t.target in hosts
+        ]
+        if not pending:
+            return
+        gate = asyncio.Semaphore(self._parallel)
+
+        async def all_hosts() -> None:
+            await asyncio.gather(*(self._check_one(h, gate) for h in pending))
+
+        await self._cancellable(all_hosts())
+
     # -- entry point --------------------------------------------------------
 
     async def run(self, *, resume: bool = False) -> ScanSummary:
@@ -285,6 +354,7 @@ class ScanRunner:
                 await self._register_targets()
             await self._discover()
             await self._scan_ports(self._pending(STAGE_PORTS))
+            await self._run_checks()
 
         # Partial failures an engine survived (e.g. one Nmap batch of several).
         for warning in getattr(self._scanner, "warnings", ()):

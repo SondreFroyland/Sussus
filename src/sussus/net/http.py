@@ -3,35 +3,85 @@
 Differences from a normal HTTP client, all deliberate:
 
 * Only ``GET``, ``HEAD`` and ``OPTIONS`` exist. Nothing that changes state.
-* Redirects are never followed by the HTTP library. Each hop is parsed,
-  resolved and authorised here first; an out-of-scope hop is recorded and not
-  requested.
+* Redirects are never followed by the HTTP library, and the library never even
+  sees the ``Location`` header. Each hop is parsed, resolved and authorised
+  here first; an out-of-scope or malformed hop is recorded and not requested.
 * The request is sent to the authorised IP literal, with the hostname only in
-  the ``Host`` header and TLS SNI, so there is no second DNS lookup.
+  the ``Host`` header and TLS SNI, so there is no second DNS lookup. The same
+  ASCII (A-label) form of the name is used for the lookup, ``Host`` and SNI.
+* No credentials: URLs with ``user:password@`` are refused, and a check may
+  only set a small allow-list of request headers.
+* Stateless: no cookie jar, no connection reuse (``Connection: close``).
 * Proxy and other environment settings are ignored (``trust_env=False``).
 * The User-Agent identifies the tool, the engagement and a contact address.
-* Response bodies are capped.
+* Response bodies are capped on the raw bytes received, and every request has
+  a total deadline.
+* Every request handed to the transport leaves exactly one audit record.
 """
 
 from __future__ import annotations
 
+import asyncio
+import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from http.cookiejar import DefaultCookiePolicy
 
 import httpx
 
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
-from sussus.scope.addresses import InvalidAddressError, normalize_ip
-from sussus.scope.guard import OutOfScopeError, Permit, PermitError, ScopeGuard
+from sussus.scope.addresses import InvalidAddressError, IPAddress, normalize_ip
+from sussus.scope.guard import OutOfScopeError, Permit, PermitError
+from sussus.scope.targets import is_valid_hostname
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 DEFAULT_MAX_BODY = 64 * 1024
+DEFAULT_TOTAL_TIMEOUT = 30.0
+# The only request headers a check may set (compared case-insensitively).
+# Everything else, including Host, User-Agent, Authorization and the
+# method-override headers, is refused before any traffic is sent.
+CALLER_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-language",
+        "cache-control",
+        "cookie",
+        "if-modified-since",
+        "if-none-match",
+        "origin",
+        "pragma",
+        "range",
+        "referer",
+        "x-requested-with",
+    }
+)
 _PERMIT_KEY = "sussus_permit"
+_HEADERS_KEY = "sussus_response_headers"
+# "user:password@" wherever a browser would read an authority: after two or
+# more slashes or backslashes, and after http:, https:, ftp:, ws: or wss:
+# however many slashes follow. Wider than httpx's own parsing on purpose: this
+# only decides what is hidden in a log, never where a request goes. The
+# possessive quantifiers keep a long run of backslashes linear.
+_USERINFO = re.compile(
+    r"^(\s*(?:(?:[a-z][a-z0-9+.-]*:)?[/\\]{2,}+|(?:https?|ftp|wss?):[/\\]*+))[^/?#]*@",
+    re.IGNORECASE,
+)
+# What a browser drops before it parses a URL: C0 controls and spaces at both
+# ends, and every tab, CR and LF wherever it stands.
+_URL_EDGE_JUNK = "".join(map(chr, range(0x21)))
+_URL_IGNORED = str.maketrans("", "", "\t\r\n")
+
+type _HeaderList = tuple[tuple[str, str], ...]
 
 
 class ForbiddenMethodError(ValueError):
     """An HTTP method outside the read-only allow-list was requested."""
+
+
+class HttpDeadlineError(TimeoutError):
+    """The total deadline for one request (send and body read) expired."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +99,13 @@ class BlockedRedirect:
 
 @dataclass(frozen=True, slots=True)
 class HttpResult:
+    """One response. ``body`` holds the bytes as received, cut at the cap.
+
+    The body is never content-decoded: a server that ignores our
+    ``Accept-Encoding: identity`` gets its compressed bytes reported as they
+    are, with its ``Content-Encoding`` header in ``headers``.
+    """
+
     url: str
     ip: str
     status: int
@@ -67,30 +124,176 @@ class HttpResult:
         return values[0] if values else None
 
 
-def _default_port(url: httpx.URL) -> int:
-    return url.port or (443 if url.scheme == "https" else 80)
+class _UrlRejectedError(Exception):
+    """A URL this client refuses to request. Never carries the URL itself,
+    because the URL may hold credentials."""
+
+    def __init__(self, reason: str, text: str) -> None:
+        super().__init__(text)
+        self.reason = reason
+        self.text = text
+
+
+@dataclass(frozen=True, slots=True)
+class _Endpoint:
+    """Where one hop goes.
+
+    ``host`` is the ASCII form of the URL host and the single source for the
+    DNS lookup, the ``Host`` header and SNI, so the name that is resolved is
+    always the name that is requested.
+    """
+
+    host: str
+    port: int
+    literal: IPAddress | None
+
+    @property
+    def hostname(self) -> str | None:
+        return None if self.literal is not None else self.host
+
+
+@dataclass(frozen=True, slots=True)
+class _Exchange:
+    status: int
+    headers: _HeaderList
+    body: bytes
+    truncated: bool
+
+
+def _effective_port(url: httpx.URL) -> int:
+    # Compared with None on purpose: port 0 is a port, not "no port given".
+    if url.port is not None:
+        return url.port
+    return 443 if url.scheme == "https" else 80
+
+
+def _endpoint(url: httpx.URL) -> _Endpoint:
+    """Validate a URL before anything is resolved or sent."""
+    if url.scheme not in ("http", "https"):
+        raise _UrlRejectedError(
+            "UNSUPPORTED_SCHEME", "unsupported URL scheme: only http and https are allowed"
+        )
+    if url.userinfo:
+        # httpx would turn this into an Authorization header. Sussus never
+        # logs in, least of all with credentials picked by a redirect.
+        raise _UrlRejectedError(
+            "USERINFO_IN_URL",
+            "URLs with embedded credentials (user:password@host) are not allowed",
+        )
+    port = _effective_port(url)
+    if not 1 <= port <= 65535:
+        raise _UrlRejectedError("INVALID_URL", "URL port must be between 1 and 65535")
+    host = url.raw_host.decode("ascii")
+    try:
+        literal: IPAddress | None = normalize_ip(host)
+    except InvalidAddressError:
+        literal = None
+        # Checked before the resolver sees it: an empty or malformed name
+        # (percent-escapes, backslashes, zone ids) is never looked up.
+        if not is_valid_hostname(host):
+            raise _UrlRejectedError("INVALID_URL", "URL host is not a valid hostname") from None
+    return _Endpoint(host, port, literal)
+
+
+def _loggable_raw(location: str) -> str:
+    """A redirect target for the audit log and the result, without credentials."""
+    # Matched on the text as a browser reads it: a leading control character
+    # or a tab inside "http://" makes it no URL for httpx, but a browser still
+    # finds the credentials.
+    as_browser = location.strip(_URL_EDGE_JUNK).translate(_URL_IGNORED)
+    redacted = _USERINFO.sub(r"\1", as_browser)
+    # Nothing to hide: the log shows exactly what the target sent.
+    return location if redacted == as_browser else redacted
+
+
+def _loggable(url: httpx.URL) -> str:
+    # Through the pattern as well: a backslash authority holds no userinfo
+    # for httpx, but a browser would read credentials in it.
+    return _loggable_raw(str(url.copy_with(userinfo=b"") if url.userinfo else url))
+
+
+def _clean_header_value(value: str) -> bool:
+    # Printable ASCII and tab only: no CR/LF/NUL to split or smuggle a header.
+    # No blank at either end: the wire encoder refuses that, but only after
+    # the connection to the target has been opened.
+    return value == value.strip(" \t") and all(char == "\t" or " " <= char <= "~" for char in value)
+
+
+def _checked_caller_headers(headers: Mapping[str, str] | None) -> _HeaderList:
+    """Refuse every caller header that is not on the allow-list."""
+    checked: dict[str, tuple[str, str]] = {}
+    for name, value in (headers or {}).items():
+        key = name.lower()
+        # ASCII only: a name spelled with the Kelvin sign lower-cases to
+        # "cookie" as well, and the wire encoder cannot send it.
+        if not name.isascii() or key not in CALLER_HEADERS:
+            raise ValueError(f"request header {name!r} may not be set by a check")
+        if key in checked:
+            raise ValueError(f"request header {name!r} is given more than once")
+        if not _clean_header_value(value):
+            raise ValueError(f"request header {name!r} has a value with forbidden characters")
+        checked[key] = (name, value)
+    return tuple(checked.values())
+
+
+def _was_refused(exc: BaseException, handled_by_caller: BaseException | None) -> bool:
+    """True when the cause of a connect error is a TCP refusal (RST to our SYN).
+
+    ``handled_by_caller`` is the exception that was already being handled when
+    the request started. Python links it as implicit context to whatever fails
+    inside the request, so the walk stops there: a refusal the caller is
+    recovering from says nothing about this request.
+    """
+    cause: BaseException | None = exc
+    for _ in range(8):
+        if cause is None or cause is handled_by_caller:
+            return False
+        if isinstance(cause, ConnectionRefusedError):
+            return True
+        # httpcore re-raises without "from", so the refusal is only reachable
+        # through the implicit context.
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _counts_against_host(exc: BaseException) -> bool:
+    """Timeouts and resets feed the circuit breaker; our own errors do not."""
+    if isinstance(exc, httpx.PoolTimeout):
+        return False  # our own connection pool was busy, the host did nothing
+    return isinstance(
+        exc, httpx.TimeoutException | httpx.NetworkError | httpx.RemoteProtocolError | OSError
+    )
 
 
 class _PermitTransport(httpx.AsyncBaseTransport):
     """Last line of defence: refuses any request whose destination does not
     match a valid permit, even if a bug higher up built the wrong URL."""
 
-    def __init__(self, inner: httpx.AsyncBaseTransport, guard: ScopeGuard) -> None:
+    def __init__(self, inner: httpx.AsyncBaseTransport, net: GuardedNet) -> None:
         self._inner = inner
-        self._guard = guard
+        self._net = net
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         permit = request.extensions.get(_PERMIT_KEY)
         if not isinstance(permit, Permit):
             raise PermitError("HTTP request without a scope permit")
-        self._guard.verify(permit)
+        self._net.verify(permit)
         try:
             destination = normalize_ip(request.url.host)
         except InvalidAddressError as exc:
             raise PermitError("HTTP request must target an IP literal") from exc
-        if destination != permit.ip or _default_port(request.url) != permit.port:
+        if destination != permit.ip or _effective_port(request.url) != permit.port:
             raise PermitError("HTTP request destination does not match its permit")
-        return await self._inner.handle_async_request(request)
+        if request.url.userinfo or "authorization" in request.headers:
+            raise PermitError("HTTP request must not carry credentials")
+        response = await self._inner.handle_async_request(request)
+        # httpx parses Location itself, even with follow_redirects=False, and
+        # raises when it cannot. Redirects are this module's job, so httpx
+        # never sees the header; the full header list is handed over here.
+        response.extensions[_HEADERS_KEY] = tuple(response.headers.multi_items())
+        if "location" in response.headers:
+            del response.headers["location"]
+        return response
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -104,15 +307,25 @@ class GuardedHttpClient:
         *,
         connect_timeout: float = 5.0,
         read_timeout: float = 10.0,
+        total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
     ) -> None:
+        if not user_agent or not _clean_header_value(user_agent):
+            raise ValueError("User-Agent must be printable ASCII")
+        if total_timeout <= 0:
+            raise ValueError("total_timeout must be positive")
         self._net = net
         self._user_agent = user_agent
+        self._total_timeout = total_timeout
+        self._timeout = httpx.Timeout(read_timeout, connect=connect_timeout)
         self._client = httpx.AsyncClient(
-            transport=_PermitTransport(net.backend.http_transport(), net.guard),
+            transport=_PermitTransport(net.http_transport(), net),
             follow_redirects=False,
             trust_env=False,
-            timeout=httpx.Timeout(read_timeout, connect=connect_timeout),
+            timeout=self._timeout,
         )
+        # Stateless on purpose: requests are pinned to the IP, so a jar would
+        # replay one vhost's Set-Cookie to other vhosts, ports and checks.
+        self._client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -133,18 +346,51 @@ class GuardedHttpClient:
         max_body: int = DEFAULT_MAX_BODY,
         check: str = "",
     ) -> HttpResult:
+        """Send one read request and follow in-scope redirects.
+
+        ``headers`` may only hold names from ``CALLER_HEADERS``. They are sent
+        to the scheme, host and port of ``url`` only: a redirect to another
+        host or port, or between https and http, gets our own headers and
+        nothing else.
+
+        Raises ``ValueError`` (before any traffic) for a URL or header this
+        client refuses. The message never repeats the URL.
+        """
         method = method.upper()
         if method not in ALLOWED_METHODS:
             raise ForbiddenMethodError(f"{method} is not allowed: Sussus only sends read requests")
-        current = httpx.URL(url)
-        if current.scheme not in ("http", "https"):
-            raise ValueError(f"unsupported URL scheme: {current.scheme!r}")
+        if max_body < 0:
+            raise ValueError("max_body must not be negative")
+        caller_headers = _checked_caller_headers(headers)
+        try:
+            current = httpx.URL(url)
+            endpoint = _endpoint(current)
+        except _UrlRejectedError as exc:
+            raise ValueError(exc.text) from None
+        except (httpx.InvalidURL, ValueError):
+            # "from None" and a fixed text: the URL may hold credentials.
+            raise ValueError("not a valid URL") from None
+        # The scheme is part of the origin: the target must not be able to
+        # move a cookie that was given for https onto a clear-text connection.
+        origin = (current.scheme, endpoint.host, endpoint.port)
 
         hops: list[Hop] = []
         last: HttpResult | None = None
         for _ in range(max_redirects + 1):
+            # Headers a check supplied (a cookie, say) belong to the origin it
+            # named. The target decides where a redirect goes, we do not.
+            same_origin = (current.scheme, endpoint.host, endpoint.port) == origin
             try:
-                permit = await self._authorize(current)
+                ip = await self._resolve(endpoint)
+                result = await self._send(
+                    method,
+                    current,
+                    endpoint,
+                    ip,
+                    caller_headers if same_origin else (),
+                    max_body,
+                    check,
+                )
             except (OutOfScopeError, UnresolvableHostError) as exc:
                 if last is None:
                     raise  # the first URL itself is out of scope
@@ -153,119 +399,177 @@ class GuardedHttpClient:
                     if isinstance(exc, OutOfScopeError)
                     else "UNRESOLVABLE_HOST"
                 )
-                self._net.audit(
-                    "http_redirect_blocked",
-                    {"from": last.url, "location": str(current), "reason": reason, "check": check},
-                )
-                return replace(last, blocked_redirect=BlockedRedirect(str(current), reason))
+                return self._blocked(last, _loggable(current), reason, check)
 
-            result = await self._send(method, current, permit, headers, max_body, check)
             hops.append(Hop(result.url, result.ip, result.status))
             last = replace(result, hops=tuple(hops))
 
-            location = last.header("location")
+            locations = last.header_values("location")
             if (
                 not follow_redirects
                 or method == "OPTIONS"
                 or last.status not in REDIRECT_STATUSES
-                or not location
+                or not locations
+                or not locations[0]
             ):
                 return last
+            location = locations[0]
+            if len(set(locations)) > 1:
+                # Two different answers to "where next?": refuse to pick one.
+                return self._blocked(last, _loggable_raw(location), "INVALID_URL", check)
             try:
                 target = current.join(location)
-            except httpx.InvalidURL:
-                return replace(last, blocked_redirect=BlockedRedirect(location, "INVALID_URL"))
-            if target.scheme not in ("http", "https"):
-                return replace(
-                    last, blocked_redirect=BlockedRedirect(str(target), "UNSUPPORTED_SCHEME")
-                )
+            except (httpx.InvalidURL, ValueError):
+                return self._blocked(last, _loggable_raw(location), "INVALID_URL", check)
+            try:
+                endpoint = _endpoint(target)
+            except _UrlRejectedError as exc:
+                return self._blocked(last, _loggable(target), exc.reason, check)
             current = target
 
         assert last is not None
-        return replace(last, blocked_redirect=BlockedRedirect(str(current), "TOO_MANY_REDIRECTS"))
+        return self._blocked(last, _loggable(current), "TOO_MANY_REDIRECTS", check)
 
-    async def _authorize(self, url: httpx.URL) -> Permit:
-        port = _default_port(url)
-        try:
-            ip = normalize_ip(url.host)
-        except InvalidAddressError:
-            permits = await self._net.authorize_hostname(url.host, port)
-            return permits[0]
-        return self._net.authorize(ip, port)
+    def _blocked(self, last: HttpResult, location: str, reason: str, check: str) -> HttpResult:
+        """Record a redirect that is not followed. ``location`` holds no credentials."""
+        self._net.audit(
+            "http_redirect_blocked",
+            {"from": last.url, "location": location, "reason": reason, "check": check},
+        )
+        return replace(last, blocked_redirect=BlockedRedirect(location, reason))
+
+    async def _resolve(self, endpoint: _Endpoint) -> IPAddress:
+        """Pick the address to contact. Raises before queueing when out of scope."""
+        if endpoint.literal is not None:
+            return self._net.authorize(endpoint.literal, endpoint.port).ip
+        permits = await self._net.authorize_hostname(endpoint.host, endpoint.port)
+        return permits[0].ip
+
+    def _build_request(
+        self,
+        method: str,
+        url: httpx.URL,
+        endpoint: _Endpoint,
+        permit: Permit,
+        caller_headers: _HeaderList,
+    ) -> httpx.Request:
+        # Built from parts so nothing but scheme, port and path survives from
+        # the URL: the destination is the authorised IP literal.
+        pinned = httpx.URL(
+            scheme=url.scheme, host=str(permit.ip), port=url.port, raw_path=url.raw_path
+        )
+        # Not built with the client's build_request: that would merge httpx's
+        # default headers (keep-alive, its own User-Agent) and the cookie jar.
+        headers = httpx.Headers(
+            [
+                ("Host", url.netloc.decode("ascii")),
+                ("User-Agent", self._user_agent),
+                ("Accept", "*/*"),
+                ("Accept-Encoding", "identity"),
+                # One connection per request: a pooled TLS connection would be
+                # reused for another vhost on the same IP, with the wrong SNI.
+                ("Connection", "close"),
+            ]
+        )
+        for name, value in caller_headers:
+            headers[name] = value  # allow-listed names only; replaces "Accept"
+        extensions: dict[str, object] = {
+            _PERMIT_KEY: permit,
+            "timeout": self._timeout.as_dict(),
+        }
+        if url.scheme == "https" and endpoint.hostname is not None:
+            extensions["sni_hostname"] = endpoint.hostname
+        return httpx.Request(method, pinned, headers=headers, extensions=extensions)
 
     async def _send(
         self,
         method: str,
         url: httpx.URL,
-        permit: Permit,
-        headers: Mapping[str, str] | None,
+        endpoint: _Endpoint,
+        address: IPAddress,
+        caller_headers: _HeaderList,
         max_body: int,
         check: str,
     ) -> HttpResult:
-        ip = str(permit.ip)
-        pinned = url.copy_with(host=ip)
-        request_headers = dict(headers or {})
-        # Set last so a caller can never override identification or routing.
-        request_headers.update(
-            {
-                "Host": url.netloc.decode("ascii"),
-                "User-Agent": self._user_agent,
-                "Accept": "*/*",
-                "Accept-Encoding": "identity",
+        ip = str(address)
+        handled_by_caller = sys.exception()
+        async with self._net.limiter.slot(ip):
+            # Authorised here, not before queueing: the wait for a slot can
+            # outlive a permit, and the time window may have closed meanwhile.
+            permit = self._net.authorize(address, endpoint.port, hostname=endpoint.hostname)
+            request = self._build_request(method, url, endpoint, permit, caller_headers)
+            record = {
+                "method": method,
+                "url": str(url),
+                "ip": ip,
+                "port": endpoint.port,
+                "check": check,
             }
-        )
-        extensions: dict[str, object] = {_PERMIT_KEY: permit}
-        if url.scheme == "https" and permit.hostname is not None:
-            extensions["sni_hostname"] = permit.hostname
-        request = self._client.build_request(
-            method, pinned, headers=request_headers, extensions=extensions
+            # From here the request is in the transport's hands, so every way
+            # out (also cancellation) writes exactly one audit record.
+            try:
+                exchange = await self._exchange(request, max_body)
+            except BaseException as exc:
+                refused = isinstance(
+                    exc, httpx.ConnectError | ConnectionRefusedError
+                ) and _was_refused(exc, handled_by_caller)
+                if refused:
+                    # "Port closed" is a healthy answer, as for a plain TCP
+                    # connect: it must not push the host towards "degraded".
+                    self._net.limiter.record_success(ip)
+                elif _counts_against_host(exc):
+                    self._net.limiter.record_failure(ip)
+                outcome: dict[str, object] = {"error": type(exc).__name__}
+                if refused:
+                    outcome["refused"] = True
+                self._net.audit("http_request", {**record, **outcome})
+                raise
+            self._net.limiter.record_success(ip)
+            self._net.audit("http_request", {**record, "status": exchange.status})
+
+        return HttpResult(
+            url=str(url),
+            ip=ip,
+            status=exchange.status,
+            headers=exchange.headers,
+            body=exchange.body,
+            truncated=exchange.truncated,
         )
 
-        async with self._net.limiter.slot(ip):
-            try:
+    async def _exchange(self, request: httpx.Request, max_body: int) -> _Exchange:
+        """Send ``request`` and read at most ``max_body`` raw body bytes."""
+        # The httpx timeouts are per socket operation, so a server dripping
+        # one byte at a time would hold a host slot for days without this.
+        deadline = asyncio.timeout(self._total_timeout)
+        try:
+            async with deadline:
                 response = await self._client.send(request, stream=True)
                 try:
                     chunks: list[bytes] = []
                     size = 0
                     truncated = False
-                    async for chunk in response.aiter_bytes():
+                    # Raw bytes straight from the transport: httpx's
+                    # Content-Encoding decoders have no output limit, so a
+                    # small compressed body could fill the memory.
+                    stream = response.stream
+                    assert isinstance(stream, httpx.AsyncByteStream)
+                    async for chunk in stream:
+                        room = max_body - size
+                        if len(chunk) > room:
+                            chunks.append(chunk[:room])
+                            truncated = True
+                            break
                         chunks.append(chunk)
                         size += len(chunk)
-                        if size >= max_body:
-                            truncated = size > max_body or not response.is_stream_consumed
-                            break
                 finally:
                     await response.aclose()
-            except httpx.TransportError as exc:
-                self._net.limiter.record_failure(ip)
-                self._net.audit(
-                    "http_request",
-                    {
-                        "method": method,
-                        "url": str(url),
-                        "ip": ip,
-                        "check": check,
-                        "error": type(exc).__name__,
-                    },
-                )
-                raise
-            self._net.limiter.record_success(ip)
-
-        self._net.audit(
-            "http_request",
-            {
-                "method": method,
-                "url": str(url),
-                "ip": ip,
-                "status": response.status_code,
-                "check": check,
-            },
+        except TimeoutError as exc:
+            if deadline.expired():
+                raise HttpDeadlineError(
+                    f"no complete response within {self._total_timeout:g} s"
+                ) from exc
+            raise
+        headers: _HeaderList = response.extensions.get(
+            _HEADERS_KEY, tuple(response.headers.multi_items())
         )
-        return HttpResult(
-            url=str(url),
-            ip=ip,
-            status=response.status_code,
-            headers=tuple(response.headers.multi_items()),
-            body=b"".join(chunks)[:max_body],
-            truncated=truncated,
-        )
+        return _Exchange(response.status_code, headers, b"".join(chunks), truncated)

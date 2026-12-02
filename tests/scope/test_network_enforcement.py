@@ -187,12 +187,18 @@ class TestHttpClientRules:
 
     async def test_user_agent_identifies_the_scan_and_cannot_be_overridden(self) -> None:
         backend = FakeBackend()
-        await client_for(backend).request(
-            "GET", "http://10.20.0.5/", headers={"User-Agent": "Mozilla/5.0", "Host": "evil.test"}
-        )
+        client = client_for(backend)
+        # Identification and routing headers are not the caller's to set, in
+        # any letter case: the request is refused instead of silently fixed.
+        for name in ("User-Agent", "user-agent", "Host", "host"):
+            with pytest.raises(ValueError, match="may not be set"):
+                await client.request("GET", "http://10.20.0.5/", headers={name: "evil.test"})
+        assert backend.http_requests == []
+
+        await client.get("http://10.20.0.5/")
         (request,) = backend.http_requests
-        assert request.headers["user-agent"] == UA
-        assert request.headers["host"] == "10.20.0.5"
+        assert request.headers.get_list("user-agent") == [UA]
+        assert request.headers.get_list("host") == ["10.20.0.5"]
 
     async def test_body_is_capped(self) -> None:
         backend = FakeBackend(handler=lambda r: httpx.Response(200, content=b"A" * 500_000))

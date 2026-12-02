@@ -96,6 +96,10 @@ services:
 
   ftp:
     build: ./ftp
+    # vsftpd segfaulted (exit 139) on its first connection on GitHub runners,
+    # where containers inherit a huge open-file limit. Seen there, not locally.
+    ulimits:
+      nofile: { soft: 1024, hard: 1024 }
     networks:
       labnet: { ipv4_address: 172.28.0.21 }
 

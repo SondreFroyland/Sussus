@@ -3,10 +3,9 @@
 Deliberately weak services on an isolated Docker network, used for integration
 tests and demonstrations. Scan nothing else with these files.
 
-> **Status: draft, not yet run.** These files were written before Docker was
-> available on the development machine. Expect small fixes on first start
-> (image tags, service options). Remove this note once `docker compose up`
-> and the integration tests have passed.
+Verified on 2026-12-02 (Docker 26.1.5 in WSL2 Debian 13): all containers start,
+the scanner has no route out (`Network is unreachable`), lab DNS answers only
+for `lab.test`, and both canaries log a deliberate connection (ARP + TCP SYN).
 
 ## Networks
 

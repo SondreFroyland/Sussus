@@ -1,8 +1,5 @@
 # Sussus test lab: deliberately weak services on an isolated network.
 #
-# STATUS: DRAFT, NOT YET RUN. Written before Docker was available on the dev
-# machine. Image tags and service configs must be verified on first start.
-#
 # Layout
 #   labnet  172.28.0.0/24, fd00:28::/64   in scope      internal: no route out
 #   outside 172.29.0.0/24                 OUT of scope  internal: no route out

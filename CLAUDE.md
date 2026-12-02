@@ -13,7 +13,19 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `matching/`, findings and priority after `scan`. Source facts: `docs/data-sources.md`.
   A synced database for the lab lives at `lab/work/vulndb/vulndb.sqlite` (git-ignored,
   1.5 GB); `tests/integration/test_vulndb_real.py` runs only when it exists.
-- Next: phase 4 (plugin framework and at least 25 checks; OSV for JavaScript libraries).
+- Phase 4 in progress (2026-12-03). Done and committed: TCP sessions and TLS handshakes in
+  `sussus.net`, plugin framework (`sussus/plugins/`: api, context, replay, yaml_plugin,
+  loader, safety, engine, cvss), checks stage in the runner, `plugins list`, NSE allow-list,
+  guide `docs/plugins.md`, lab state-unchanged test, OSV source + `web-js-libraries` and
+  `web-app-versions` (components matched locally via `matching.matcher.component_findings`).
+- Phase 4 still open: 35 plugins from five check families are being built by background
+  workflow `build-phase4-check-families` (run wf_c9151ac2-1a1; resume with the same script
+  and run id). They live in `plugins_dev/<family>/`, lab services in `lab/compose.d/<family>.yml`,
+  fixtures in `tests/fixtures/plugins/`, uncommitted. When it finishes: move them to
+  `src/sussus/plugins_builtin/`, rebuild the lab scanner image, record `web-js-libraries` and
+  `web-app-versions` (lab .13/.14, negative .12), add the families' state snapshots to
+  `tests/integration/test_lab.py::lab_state`, full lab run, decision log, push, CI.
+- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - `plugins list`, `report`, `diff` are stubs that exit 3.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI is green there: job `quality` (ruff, mypy, pytest) and job `lab` (integration tests, about 10 minutes).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk

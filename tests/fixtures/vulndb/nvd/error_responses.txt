@@ -1,0 +1,90 @@
+### range
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:05:55 GMT
+Content-Length: 0
+Connection: keep-alive
+message: Date range cannot exceed 120 days.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+
+### rpp
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:06:03 GMT
+Content-Length: 0
+Connection: keep-alive
+message: resultsPerPage parameter cannot exceed 2000.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+
+### noend
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:06:33 GMT
+Content-Length: 0
+Connection: keep-alive
+message: Both lastModStartDate and lastModEndDate are required when either is present.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+
+### offset_plain
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:07:15 GMT
+Content-Length: 0
+Connection: keep-alive
+message: Invalid ISO 8601 date/time format, see documentation.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+
+### date_only
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:07:23 GMT
+Content-Length: 0
+Connection: keep-alive
+message: Invalid ISO 8601 date/time format, see documentation.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+
+### match_rpp501
+HTTP/1.1 404 Not Found
+Date: Wed, 02 Dec 2026 13:08:08 GMT
+Content-Length: 0
+Connection: keep-alive
+message: resultsPerPage parameter cannot exceed 500.
+x-frame-options: SAMEORIGIN
+access-control-allow-origin: *
+access-control-allow-headers: accept, apiKey, content-type, origin, x-requested-with
+access-control-allow-methods: GET, HEAD, OPTIONS
+access-control-allow-credentials: false
+strict-transport-security: max-age=31536000
+cf-cache-status: DYNAMIC
+Server: cloudflare
+

@@ -1,0 +1,66 @@
+[
+  {
+    "cveId": "CVE-2021-22555",
+    "euvdId": "EUVD-2021-9696",
+    "dateAdded": "2025-10-06",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2024-38856",
+    "euvdId": "EUVD-2024-37643",
+    "dateAdded": "2024-08-27",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2021-21220",
+    "euvdId": "EUVD-2021-8611",
+    "dateAdded": "2021-11-03",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2019-18988",
+    "euvdId": "EUVD-2019-8642",
+    "dateAdded": "2021-11-03",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2023-40044",
+    "euvdId": "EUVD-2023-44651",
+    "dateAdded": "2023-10-05",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2022-2856",
+    "euvdId": "EUVD-2022-35090",
+    "dateAdded": "2022-08-18",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2017-6077",
+    "euvdId": "EUVD-2017-15144",
+    "dateAdded": "2022-03-07",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2013-0631",
+    "euvdId": "EUVD-2013-0642",
+    "dateAdded": "2022-03-07",
+    "sources": [
+      "cisa_kev"
+    ]
+  }
+]

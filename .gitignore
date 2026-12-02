@@ -19,3 +19,6 @@ build/
 
 # Generated lab engagement files
 /lab/work/
+
+# Local vulnerability database and download cache (rebuild with: sussus db sync)
+/vulndb/

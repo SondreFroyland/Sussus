@@ -7,6 +7,7 @@ import io
 import json
 import os
 import signal
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapOptionError, find_nmap
+from sussus.net.sync_client import SyncClient
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.runner import ScanRunner, ScanSummary
@@ -38,9 +40,14 @@ from sussus.scope.addresses import IPAddress, classify_network
 from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget
 from sussus.store.db import EngagementStore
+from sussus.vulndb.db import VulnDb
+from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+
+DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
 
 EXIT_INVALID = 2
 EXIT_NOT_IMPLEMENTED = 3
+EXIT_SYNC = 4  # at least one data source could not be synced
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
 
 app = typer.Typer(
@@ -565,10 +572,65 @@ def audit_verify(
         )
 
 
+DbOption = Annotated[Path, typer.Option("--db", help="Local vulnerability database file.")]
+
+
 @db_app.command("sync")
-def db_sync() -> None:
-    """Download vulnerability data into the local database."""
-    _not_yet(3)
+def db_sync(
+    source: Annotated[
+        list[str] | None,
+        typer.Option("--source", help=f"Sync only this source ({', '.join(SOURCE_ORDER)})."),
+    ] = None,
+    db_path: DbOption = DEFAULT_VULNDB,
+) -> None:
+    """Download public vulnerability data into the local database.
+
+    Whole datasets only: nothing about any scanned target is ever sent. The
+    first run downloads about 1 GB.
+    """
+    names = source or list(SOURCE_ORDER)
+    unknown = sorted(set(names) - set(SOURCE_ORDER))
+    if unknown:
+        _fail(f"unknown source(s): {', '.join(unknown)}. Choose from: {', '.join(SOURCE_ORDER)}")
+    # The key is read here and handed to the adapter; it is never printed or stored.
+    sources = default_sources(os.environ.get("SUSSUS_NVD_API_KEY") or None)
+    client = SyncClient(f"Sussus/{__version__} (vulnerability data sync)")
+    try:
+        with VulnDb(db_path) as db:
+            outcomes = run_sync(db, client, db_path.parent / "cache", sources, names, typer.echo)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        _fail(f"cannot use vulnerability database {db_path}: {exc}")
+    finally:
+        client.close()
+    failed = [outcome.source for outcome in outcomes if isinstance(outcome, SyncFailure)]
+    if failed:
+        _fail(f"sync failed for: {', '.join(failed)} (their previous data is kept)", EXIT_SYNC)
+
+
+@db_app.command("status")
+def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
+    """Show what the local vulnerability database holds and how old it is."""
+    if not db_path.is_file():
+        _fail(f"no vulnerability database at {db_path}; run: sussus db sync")
+    try:
+        with VulnDb(db_path, read_only=True) as db:
+            states = db.all_sync_states()
+            counts = db.counts()
+            stale = stale_sources(db)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        _fail(f"cannot read vulnerability database {db_path}: {exc}")
+    typer.echo(f"Database : {db_path}")
+    for state in states:
+        typer.echo(
+            f"  {state.source:<8} synced {state.last_success[:19] or 'never':<19} "
+            f"{state.records:>8} record(s)  {state.detail}"
+        )
+    typer.echo("Rows     : " + ", ".join(f"{table} {count}" for table, count in counts.items()))
+    if stale:
+        typer.echo(f"WARNING  : stale or missing: {', '.join(stale)}. Run: sussus db sync")
+    typer.echo("Notices  :")
+    for name, adapter in default_sources(None).items():
+        typer.echo(f"  {name}: {adapter.attribution}")
 
 
 @plugins_app.command("list")

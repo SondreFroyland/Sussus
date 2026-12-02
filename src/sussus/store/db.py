@@ -3,10 +3,20 @@
 One file per engagement keeps customer data together: handing it over or
 deleting it is a single file operation. A scan is a set of idempotent tasks
 with a status, which is what makes interrupted scans resumable.
+
+Permissions
+    The file holds customer data (hosts, services, findings). On POSIX a new
+    database is created with mode 0600 and a directory created for it with mode
+    0700 (the umask can only remove bits). SQLite gives its ``-wal`` and ``-shm``
+    files the mode of the database file. An existing file or directory keeps its
+    mode; if the path is a symlink to a file that does not exist yet, that file
+    is created 0600. On Windows the mode is ignored: the file inherits the ACL of its
+    directory, so keep the engagement directory where only the operator can read.
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import uuid
 from collections.abc import Iterable
@@ -94,7 +104,17 @@ def _now() -> str:
 
 class EngagementStore:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # SQLite would create the file readable by every local user (0644 minus
+        # umask). Create it ourselves first; SQLite opens the empty file as a new
+        # database. O_EXCL: an existing database is not touched at all.
+        try:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            # O_EXCL does not follow a symlink, SQLite does: a link to a file
+            # that does not exist yet would end up 0644. Create the target here.
+            if path.is_symlink() and not path.exists():
+                os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")

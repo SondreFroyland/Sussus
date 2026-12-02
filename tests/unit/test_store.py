@@ -2,9 +2,32 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
+import stat
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from sussus.store.db import EngagementStore
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture
+def open_umask() -> Iterator[None]:
+    """A umask that removes nothing, so the modes seen are the ones we asked for."""
+    previous = os.umask(0)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 class TestStore:
@@ -35,3 +58,158 @@ class TestStore:
         store = EngagementStore(tmp_path / "e.sqlite")
         assert store.get_scan("nope") is None
         store.close()
+
+    def test_new_database_in_a_new_directory_is_usable(self, tmp_path: Path) -> None:
+        # The file is created by us before SQLite opens it; SQLite must accept
+        # the empty file as a new database on every platform.
+        path = tmp_path / "a" / "b" / "engagement.sqlite"
+        store = EngagementStore(path)
+        scan_id = store.create_scan(
+            engagement_id="LAB-1", engagement_sha256="ab" * 32, operator="ola", engine="nmap"
+        )
+        assert store.get_scan(scan_id) is not None
+        store.close()
+        assert path.is_file()
+        assert path.stat().st_size > 0
+
+    def test_database_is_created_owner_only_before_sqlite_opens_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Runs on every platform. Windows ignores the mode, but the calls that
+        # carry it must not get lost: SQLite on its own creates the file 0644.
+        path = tmp_path / "eng" / "engagement.sqlite"
+        file_creations: list[tuple[int, int]] = []
+        directory_modes: list[int] = []
+        file_existed_at_connect: list[bool] = []
+        real_open, real_mkdir, real_connect = os.open, Path.mkdir, sqlite3.connect
+
+        def spy_open(
+            target: str | os.PathLike[str],
+            flags: int,
+            mode: int = 0o777,
+            *,
+            dir_fd: int | None = None,
+        ) -> int:
+            if Path(target) == path:
+                file_creations.append((flags, mode))
+            return real_open(target, flags, mode, dir_fd=dir_fd)
+
+        def spy_mkdir(
+            self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+        ) -> None:
+            if self == path.parent:
+                directory_modes.append(mode)
+            real_mkdir(self, mode, parents, exist_ok)
+
+        def spy_connect(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+            file_existed_at_connect.append(Path(database).is_file())
+            connection: sqlite3.Connection = real_connect(database, *args, **kwargs)
+            return connection
+
+        monkeypatch.setattr(os, "open", spy_open)
+        monkeypatch.setattr(Path, "mkdir", spy_mkdir)
+        monkeypatch.setattr(sqlite3, "connect", spy_connect)
+        EngagementStore(path).close()
+        EngagementStore(path).close()  # reopening goes through the same path
+
+        assert file_existed_at_connect == [True, True]
+        assert len(file_creations) == 2
+        for flags, mode in file_creations:
+            assert mode == 0o600
+            # O_EXCL: we never open, truncate or re-mode a database that exists.
+            assert flags & os.O_CREAT
+            assert flags & os.O_EXCL
+            assert not flags & os.O_TRUNC
+        assert directory_modes
+        assert set(directory_modes) == {0o700}
+
+
+@posix_only
+@pytest.mark.usefixtures("open_umask")
+class TestStorePermissions:
+    """The engagement database holds customer data: owner-only, like the audit log."""
+
+    def test_database_and_its_side_files_are_owner_only(self, tmp_path: Path) -> None:
+        path = tmp_path / "eng" / "engagement.sqlite"
+        store = EngagementStore(path)
+        store.create_scan(
+            engagement_id="LAB-1", engagement_sha256="ab" * 32, operator="ola", engine="nmap"
+        )
+        try:
+            # Checked while the connection is open: that is when -wal/-shm exist.
+            modes = {entry.name: _mode(entry) for entry in path.parent.iterdir()}
+        finally:
+            store.close()
+        assert modes["engagement.sqlite"] == 0o600
+        assert "engagement.sqlite-wal" in modes
+        assert all(mode == 0o600 for mode in modes.values()), modes
+        assert _mode(path.parent) == 0o700
+
+    def test_mode_does_not_depend_on_the_umask(self, tmp_path: Path) -> None:
+        # The usual umask (022) would leave SQLite's own 0644 readable by everyone.
+        os.umask(0o022)  # restored by the ``open_umask`` fixture
+        path = tmp_path / "eng" / "engagement.sqlite"
+        store = EngagementStore(path)
+        store.close()
+        assert _mode(path) == 0o600
+        assert _mode(path.parent) == 0o700
+
+    def test_existing_database_and_directory_keep_their_mode(self, tmp_path: Path) -> None:
+        directory = tmp_path / "shared"
+        directory.mkdir(mode=0o750)
+        path = directory / "engagement.sqlite"
+        EngagementStore(path).close()
+        path.chmod(0o640)  # the operator's own choice, e.g. a shared review group
+
+        store = EngagementStore(path)
+        store.close()
+        assert _mode(path) == 0o640
+        assert _mode(directory) == 0o750
+
+    def test_symlink_to_a_file_that_does_not_exist_yet_gets_an_owner_only_target(
+        self, tmp_path: Path
+    ) -> None:
+        # E.g. a link to an encrypted volume, made before the first scan. O_EXCL
+        # stops at the link; SQLite followed it and created the target 0644.
+        os.umask(0o022)  # restored by the ``open_umask`` fixture
+        volume = tmp_path / "volume"
+        volume.mkdir(mode=0o700)
+        target = volume / "real.sqlite"
+        link = tmp_path / "eng" / "engagement.sqlite"
+        link.parent.mkdir(mode=0o700)
+        link.symlink_to(target)
+
+        store = EngagementStore(link)
+        scan_id = store.create_scan(
+            engagement_id="LAB-1", engagement_sha256="ab" * 32, operator="ola", engine="nmap"
+        )
+        try:
+            modes = {entry.name: _mode(entry) for entry in volume.iterdir()}
+        finally:
+            store.close()
+        assert link.is_symlink()
+        assert modes["real.sqlite"] == 0o600
+        assert all(mode == 0o600 for mode in modes.values()), modes
+        reopened = EngagementStore(link)
+        assert reopened.get_scan(scan_id) is not None
+        reopened.close()
+
+    def test_symlink_to_an_existing_database_keeps_the_mode_of_its_target(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "real.sqlite"
+        EngagementStore(target).close()
+        target.chmod(0o640)
+        link = tmp_path / "engagement.sqlite"
+        link.symlink_to(target)
+
+        EngagementStore(link).close()
+        assert link.is_symlink()
+        assert _mode(target) == 0o640
+
+    def test_symlink_into_a_directory_that_does_not_exist_is_refused(self, tmp_path: Path) -> None:
+        link = tmp_path / "engagement.sqlite"
+        link.symlink_to(tmp_path / "missing" / "real.sqlite")
+        with pytest.raises(OSError, match=r"\.sqlite"):
+            EngagementStore(link)
+        assert not (tmp_path / "missing").exists()

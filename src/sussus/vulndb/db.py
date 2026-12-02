@@ -138,7 +138,10 @@ CREATE TABLE IF NOT EXISTS eol_release (
 _FAMILY_WHERE = {
     "cvelist": "(source LIKE 'cna:%' OR source LIKE 'adp:%')",
     "nvd": "source = 'nvd'",
+    # One OSV advisory owns its own rows: several advisories can name one CVE.
+    "osv": "source = ?",
 }
+_ROW_TABLES = ("cve_metric", "cve_cwe", "cve_reference", "affected")
 
 
 def _now() -> str:
@@ -216,7 +219,7 @@ class VulnDb:
     # -- writes -------------------------------------------------------------
 
     def upsert_cves(self, family: str, records: Iterable[CveRecord]) -> int:
-        """Insert or replace everything ``family`` ("cvelist" or "nvd") says about each CVE.
+        """Insert or replace everything ``family`` ("cvelist", "nvd", "osv") says about each CVE.
 
         Rows owned by the other family are left alone, so both views coexist.
         The CVE List owns identity and text; NVD only fills them when the CVE
@@ -227,8 +230,10 @@ class VulnDb:
         for record in records:
             count += 1
             cve_id = record.cve_id
-            for table in ("cve_metric", "cve_cwe", "cve_reference", "affected"):
-                self._db.execute(f"DELETE FROM {table} WHERE cve_id = ? AND {owned}", (cve_id,))  # noqa: S608
+            # An OSV record carries one source (osv:<advisory id>) on all its rows.
+            params = (cve_id, record.affected[0].source) if family == "osv" else (cve_id,)
+            for table in _ROW_TABLES:
+                self._db.execute(f"DELETE FROM {table} WHERE cve_id = ? AND {owned}", params)  # noqa: S608
             text = (
                 record.state,
                 record.published,
@@ -246,6 +251,13 @@ class VulnDb:
                     "published=excluded.published, modified=excluded.modified, "
                     "title=excluded.title, description=excluded.description, "
                     "assigner=excluded.assigner, tags=excluded.tags",
+                    (cve_id, *text),
+                )
+            elif family == "osv":
+                # Text only when no other source has described the CVE yet.
+                self._db.execute(
+                    "INSERT OR IGNORE INTO cve (cve_id, state, published, modified, title, "
+                    "description, assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (cve_id, *text),
                 )
             else:
@@ -293,6 +305,22 @@ class VulnDb:
                 ],
             )
         return count
+
+    def delete_source(self, source: str) -> None:
+        """Remove every row one source (e.g. ``osv:GHSA-...``) has written."""
+        for table in _ROW_TABLES:
+            self._db.execute(f"DELETE FROM {table} WHERE source = ?", (source,))  # noqa: S608
+
+    def delete_source_prefix(self, prefix: str) -> None:
+        for table in _ROW_TABLES:
+            self._db.execute(f"DELETE FROM {table} WHERE source LIKE ? || '%'", (prefix,))  # noqa: S608
+
+    def count_source_prefix(self, prefix: str) -> int:
+        """Distinct sources with rows, e.g. the number of stored OSV advisories."""
+        row = self._db.execute(
+            "SELECT COUNT(DISTINCT source) FROM affected WHERE source LIKE ? || '%'", (prefix,)
+        ).fetchone()
+        return int(row[0])
 
     def replace_kev(self, entries: Iterable[KevEntry]) -> int:
         rows = [

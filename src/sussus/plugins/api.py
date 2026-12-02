@@ -29,6 +29,7 @@ from sussus.plugins.cvss import base_score
 
 __all__ = [
     "AppliesTo",
+    "Component",
     "Confidence",
     "HttpResponse",
     "Observation",
@@ -125,6 +126,17 @@ class PluginMeta(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
+class Component:
+    """A software component a check identified, to be matched against the local
+    vulnerability database (e.g. a JavaScript library a page loads)."""
+
+    ecosystem: Literal["npm"]
+    name: str  # the package name in that ecosystem, e.g. "jquery"
+    version: str
+    seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
+
+
+@dataclass(frozen=True, slots=True)
 class Observation:
     """One thing a plugin saw. The engine adds severity, CVSS and text from the metadata."""
 
@@ -135,6 +147,7 @@ class Observation:
     discriminator: str = ""  # keeps several observations of one plugin apart, e.g. the path
     title: str = ""  # overrides the plugin name when set
     redacted: bool = False
+    component: Component | None = None  # also matched against known vulnerabilities
 
 
 @dataclass(frozen=True, slots=True)

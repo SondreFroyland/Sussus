@@ -28,17 +28,17 @@ from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.discovery.nmap_xml import parse_script_output
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
-from sussus.findings.models import Severity
+from sussus.findings.models import Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.logging import configure_logging
-from sussus.matching.matcher import findings_for_host
+from sussus.matching.matcher import component_findings, findings_for_host
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapOptionError, build_command, find_nmap
 from sussus.net.sync_client import SyncClient
-from sussus.plugins.api import Plugin, ProbeContext
+from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import LiveProbeContext, NseRunner, RecordingContext
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
@@ -493,6 +493,8 @@ def _live_scan(
         scan_id = resume
         store.set_scan_status(scan_id, "running")
 
+    have_vulndb = vulndb_path.is_file()
+
     async def run(audit: AuditLog) -> ScanSummary:
         def report(decision: ScopeDecision) -> None:
             # Allowed decisions show up as the action they permit; denials
@@ -586,8 +588,18 @@ def _live_scan(
                     json.dumps(data, indent=1), encoding="utf-8"
                 )
 
+            def components(host: Host, service: Service, part: Component) -> list[Finding]:
+                # Local lookup only: the library and version never leave this machine.
+                with VulnDb(vulndb_path, read_only=True) as vdb:
+                    return component_findings(vdb, host, service, part, _utc_now())
+
             engine_ = CheckEngine(
-                plugins, context, nmap_available=info is not None, clock=_utc_now, on_run=save
+                plugins,
+                context,
+                nmap_available=info is not None,
+                clock=_utc_now,
+                on_run=save,
+                on_component=components if have_vulndb else None,
             )
 
         stop = asyncio.Event()

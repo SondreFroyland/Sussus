@@ -45,7 +45,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
         seen["api_key"] = api_key
         return {
             name: FakeSource(name, fail=(name == "epss"))
-            for name in ("kev", "epss", "eol", "cvelist", "nvd")
+            for name in ("kev", "epss", "eol", "osv", "cvelist", "nvd")
         }
 
     monkeypatch.setattr(main, "default_sources", sources)

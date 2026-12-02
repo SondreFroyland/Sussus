@@ -36,6 +36,8 @@ ALLOWED_HOSTS: Mapping[str, frozenset[str]] = {
     "www.cisa.gov": frozenset(),
     "epss.empiricalsecurity.com": frozenset({"epss.empiricalsecurity.com"}),
     "endoflife.date": frozenset(),
+    # OSV.dev npm export (docs/data-sources.md, "OSV").
+    "storage.googleapis.com": frozenset(),
 }
 
 MAX_REDIRECTS = 3

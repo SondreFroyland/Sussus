@@ -12,7 +12,7 @@ import structlog
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CvssMetric, Evidence, Finding, Reference
-from sussus.plugins.api import Observation, Plugin, ProbeContext
+from sussus.plugins.api import Component, Observation, Plugin, ProbeContext
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -23,6 +23,8 @@ MAX_OBSERVATIONS = 50  # per plugin run; more is a broken plugin, not more evide
 
 type ContextFactory = Callable[[Host, Service, Plugin], ProbeContext]
 type RunHook = Callable[[Plugin, ProbeContext], None]
+# Findings for a component a check identified (local database lookup, no network).
+type ComponentHook = Callable[[Host, Service, Component], list[Finding]]
 # These stop the whole host (or scan); everything else is one failed check.
 _STOP = (OutOfScopeError, AuditError, PermitError, HostDegradedError)
 
@@ -88,6 +90,7 @@ class CheckEngine:
         clock: Callable[[], datetime],
         plugin_timeout: float = PLUGIN_TIMEOUT,
         on_run: RunHook | None = None,
+        on_component: ComponentHook | None = None,
     ) -> None:
         self._plugins = plugins
         self._make_context = make_context
@@ -95,6 +98,7 @@ class CheckEngine:
         self._clock = clock
         self._timeout = plugin_timeout
         self._on_run = on_run
+        self._on_component = on_component
 
     async def check_host(self, host: Host) -> HostResult:
         """Run every applicable plugin on every service, one at a time (gentle on the host).
@@ -135,4 +139,6 @@ class CheckEngine:
                     result.findings.append(
                         to_finding(plugin, host, service, obs, self._clock(), ctx.hostname)
                     )
+                    if obs.component is not None and self._on_component is not None:
+                        result.findings += self._on_component(host, service, obs.component)
         return result

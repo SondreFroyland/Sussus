@@ -17,7 +17,7 @@ from sussus.net.sync_client import SyncClient, SyncHttpError
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.source import Source, SourceError, SyncResult
 
-SOURCE_ORDER = ("kev", "epss", "eol", "cvelist", "nvd")
+SOURCE_ORDER = ("kev", "epss", "eol", "osv", "cvelist", "nvd")
 # Older than this and a scan warns that the vulnerability data is stale.
 STALE_AFTER = timedelta(days=7)
 
@@ -35,11 +35,13 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
     from sussus.vulndb.sources.epss import EpssSource
     from sussus.vulndb.sources.kev import KevSource
     from sussus.vulndb.sources.nvd import NvdSource
+    from sussus.vulndb.sources.osv import OsvSource
 
     sources: list[Source] = [
         KevSource(),
         EpssSource(),
         EolSource(),
+        OsvSource(),
         CveListSource(),
         NvdSource(api_key=nvd_api_key),
     ]

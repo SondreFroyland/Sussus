@@ -3,7 +3,7 @@
 #
 # IP ranges per check family (one compose.d file each, so families never edit
 # the same file):
-#   base lab .10-.32, .53, .99   reference .12, .33   tls .40-.49   ssh .60-.64
+#   base lab .10-.32, .53, .99   reference .12-.13, .33   tls .40-.49   ssh .60-.64
 #   web .70-.79   services .80-.98   smb/rdp/dns .100-.119   scanner .250
 services:
   redis-auth:
@@ -19,3 +19,13 @@ services:
       - ./web/hardened.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
       labnet: { ipv4_address: 172.28.0.12 }
+
+  # Old JavaScript libraries (stub files with real licence banners). The
+  # moment.js reference points to a CDN: it must be identified from the path
+  # and never fetched (other host, and the lab has no route out).
+  web-js:
+    image: nginx:1.27
+    volumes:
+      - ./web/js:/usr/share/nginx/html:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.13 }

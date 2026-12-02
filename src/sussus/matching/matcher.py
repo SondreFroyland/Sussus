@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23
+from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23, quote_value
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
     Confidence,
@@ -24,8 +24,11 @@ from sussus.findings.models import (
 )
 from sussus.matching.eol import eol_finding, observed, packaged_by, plain, versioned_cpes
 from sussus.matching.versions import compare, in_range
+from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import Affected, CveRecord, Metric
+from sussus.vulndb.sources.osv import VENDOR as OSV_VENDOR
+from sussus.vulndb.sources.osv import package_product
 
 PLUGIN_ID = "cve-version-match"
 MAX_STORED_REFERENCES = 5
@@ -293,4 +296,40 @@ def findings_for_host(db: VulnDb, host: Host, now: datetime) -> list[Finding]:
         eol = eol_finding(db, host, service, now)
         if eol is not None:
             findings.append(eol)
+    return findings
+
+
+def component_findings(
+    db: VulnDb, host: Host, service: Service, component: Component, now: datetime
+) -> list[Finding]:
+    """CVE findings for a component a check found on ``service`` (e.g. a JavaScript library).
+
+    The component is matched like a service whose product is the package: by
+    the rows OSV stored under vendor "npm", and by free-text CNA rows with the
+    same product name.
+    """
+    try:
+        cpe = Cpe(
+            part="a",
+            vendor=OSV_VENDOR,
+            product=package_product(component.name),
+            version=quote_value(component.version),
+        )
+    except ValueError:
+        return []
+    library = Service(
+        port=service.port,
+        proto=service.proto,
+        name=service.name,
+        product=f"{component.name} (JavaScript library)",
+        version=component.version,
+        banner=f"{component.name} {component.version} loaded from {component.seen_at}"[:500],
+        cpe23=(cpe.format(),),
+        detection="banner",
+    )
+    findings = []
+    for match in match_service(db, library):
+        finding = _cve_finding(db, host, library, match, now)
+        if finding is not None:
+            findings.append(finding)
     return findings

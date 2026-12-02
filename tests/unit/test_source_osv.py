@@ -14,8 +14,10 @@ import pytest
 from sussus.discovery.models import Host, Service
 from sussus.matching.matcher import component_findings
 from sussus.plugins.api import Component
+from sussus.plugins_builtin.web_app_versions import identify
 from sussus.plugins_builtin.web_js_libraries import from_banner, from_path, same_origin_path
 from sussus.vulndb.db import VulnDb
+from sussus.vulndb.models import Affected, CveRecord
 from sussus.vulndb.sources.osv import BASE, INDEX_URL, ZIP_URL, OsvSource, parse_advisory
 from tests.helpers import FakeSyncClient
 
@@ -210,3 +212,36 @@ class TestDetection:
     )
     def test_same_origin(self, src: str, expected: str | None) -> None:
         assert same_origin_path(src) == expected
+
+
+class TestAppVersions:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("WordPress 5.8.1", ("wordpress:wordpress", "5.8.1")),
+            ("Drupal 9.5.11 (https://www.drupal.org)", ("drupal:drupal", "9.5.11")),
+            ("Drupal 7 (https://www.drupal.org)", None),  # no minor version: not compared
+            ("Joomla! 3.9.27 - Open Source Content Management", (r"joomla:joomla\!", "3.9.27")),
+            ("PHP/7.2.34", ("php:php", "7.2.34")),
+            ("Express", None),
+            ("My WordPress 5.8.1 blog", None),
+        ],
+    )
+    def test_identify(self, text: str, expected: tuple[str, str] | None) -> None:
+        assert identify(text) == expected
+
+    def test_cpe_component_matches_nvd_style_rows(self, tmp_path: Path) -> None:
+        db = VulnDb(tmp_path / "v.sqlite")
+        row = Affected(
+            "nvd", "php", "php", cpe="cpe:2.3:a:php:php:*:*:*:*:*:*:*:*", end_excl="7.4.0"
+        )
+        with db.transaction():
+            db.upsert_cves("nvd", [CveRecord("CVE-2026-1111", affected=(row,))])
+        (found,) = component_findings(
+            db, HOST, HTTP, Component("cpe", "php:php", "7.2.34", "x"), NOW
+        )
+        assert found.cve == ("CVE-2026-1111",)
+        assert "php 7.2.34" in found.evidence.summary
+        assert (
+            component_findings(db, HOST, HTTP, Component("cpe", "php:php", "8.3.0", "x"), NOW) == []
+        )

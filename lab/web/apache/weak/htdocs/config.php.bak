@@ -1,0 +1,5 @@
+<?php
+// Sussus lab: dummy configuration backup, nothing real in here.
+$db_host = 'db.lab.test';
+$db_user = 'lab_dummy_user';
+$db_password = 'lab-dummy-not-a-secret';

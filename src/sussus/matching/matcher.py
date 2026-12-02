@@ -309,19 +309,20 @@ def component_findings(
     same product name.
     """
     try:
-        cpe = Cpe(
-            part="a",
-            vendor=OSV_VENDOR,
-            product=package_product(component.name),
-            version=quote_value(component.version),
-        )
+        if component.ecosystem == "npm":
+            vendor, product = OSV_VENDOR, package_product(component.name)
+            label = f"{component.name} (JavaScript library)"
+        else:
+            vendor, _, product = component.name.partition(":")
+            label = product.replace("\\", "")
+        cpe = Cpe(part="a", vendor=vendor, product=product, version=quote_value(component.version))
     except ValueError:
         return []
     library = Service(
         port=service.port,
         proto=service.proto,
         name=service.name,
-        product=f"{component.name} (JavaScript library)",
+        product=label,
         version=component.version,
         banner=f"{component.name} {component.version} loaded from {component.seen_at}"[:500],
         cpe23=(cpe.format(),),
@@ -332,4 +333,5 @@ def component_findings(
         finding = _cve_finding(db, host, library, match, now)
         if finding is not None:
             findings.append(finding)
-    return findings
+    eol = eol_finding(db, host, library, now)
+    return findings if eol is None else [*findings, eol]

@@ -130,8 +130,10 @@ class Component:
     """A software component a check identified, to be matched against the local
     vulnerability database (e.g. a JavaScript library a page loads)."""
 
-    ecosystem: Literal["npm"]
-    name: str  # the package name in that ecosystem, e.g. "jquery"
+    # "npm": name is the package ("jquery"). "cpe": name is the CPE "vendor:product"
+    # as NVD spells it ("wordpress:wordpress"), for server-side software.
+    ecosystem: Literal["npm", "cpe"]
+    name: str
     version: str
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
 

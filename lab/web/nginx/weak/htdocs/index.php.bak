@@ -1,0 +1,4 @@
+<?php
+// Sussus lab: dummy source backup, nothing real in here.
+require __DIR__ . '/config.php';
+echo 'hello from the lab';

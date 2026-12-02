@@ -8,6 +8,8 @@ and scan results to the exact text that was approved.
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +17,6 @@ from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -23,9 +24,10 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from yaml.constructor import ConstructorError
 
 from sussus import __version__
-from sussus.scope.addresses import AddressClass, classify_network
+from sussus.scope.addresses import AddressClass, classify_network, count_public
 from sussus.scope.targets import (
     HostnameTarget,
     IPTarget,
@@ -35,9 +37,18 @@ from sussus.scope.targets import (
     parse_target,
 )
 
-# Largest public block accepted without ``allow_large_public_ranges``.
+# Largest public block accepted without ``allow_large_public_ranges``. The
+# limit is applied to the number of public addresses in an entry, so it is the
+# same for a CIDR block and for a range.
 MAX_PUBLIC_PREFIX_V4 = 24
 MAX_PUBLIC_PREFIX_V6 = 120
+
+# Date, "T", time and an explicit offset. Anything looser (a bare date, a
+# number, a missing offset) leaves the instant open to interpretation.
+_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+    r"(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
 
 
 class EngagementError(Exception):
@@ -52,9 +63,51 @@ def _coerce_target(value: Any) -> Target:
     return parse_target(value)
 
 
+def _coerce_exclusion(value: Any) -> IPTarget:
+    target = _coerce_target(value)
+    if isinstance(target, HostnameTarget):
+        # Exclusions are enforced on addresses. A name would only stop requests
+        # that use exactly that name; the host would still be reached by an
+        # address sweep, an IP-literal URL, an alias or a redirect.
+        raise ValueError(
+            f"scope.exclude entry {target.raw!r} is a hostname; exclusions must be IP "
+            "addresses, networks or ranges, so list the address(es) of the host instead"
+        )
+    return target
+
+
+def _parse_instant(value: Any) -> datetime:
+    # Strings only: pydantic would read a number as a Unix timestamp, and an
+    # unquoted compact date (20261205) would open the window in 1970.
+    if not isinstance(value, str):
+        raise ValueError(
+            "must be an ISO 8601 string with an explicit UTC offset, "
+            f'e.g. "2026-12-05T18:00:00+01:00", not a {type(value).__name__}'
+        )
+    text = value.strip()
+    if not _INSTANT.fullmatch(text):
+        raise ValueError(
+            f"{value!r} is not an ISO 8601 date-time with an explicit UTC offset, "
+            'e.g. "2026-12-05T18:00:00+01:00"'
+        )
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"{value!r} is not a valid date-time: {exc}") from exc
+
+
 TargetField = Annotated[
     NetworkTarget | RangeTarget | HostnameTarget, PlainValidator(_coerce_target)
 ]
+ExclusionField = Annotated[NetworkTarget | RangeTarget, PlainValidator(_coerce_exclusion)]
+Instant = Annotated[datetime, PlainValidator(_parse_instant)]
+
+
+def _public_addresses(target: IPTarget) -> int:
+    if isinstance(target, NetworkTarget):
+        net = target.network
+        return count_public(net.network_address, net.broadcast_address)
+    return count_public(target.first, target.last)
 
 
 class _Model(BaseModel):
@@ -68,8 +121,8 @@ class Person(_Model):
 
 
 class Window(_Model):
-    start: AwareDatetime
-    end: AwareDatetime
+    start: Instant
+    end: Instant
 
     @model_validator(mode="after")
     def _ordered(self) -> Window:
@@ -97,35 +150,37 @@ class EngagementInfo(_Model):
 
 class Scope(_Model):
     include: tuple[TargetField, ...] = Field(min_length=1)
-    exclude: tuple[TargetField, ...] = ()
+    exclude: tuple[ExclusionField, ...] = ()
     allow_public: bool = False
     allow_large_public_ranges: bool = False
 
     @model_validator(mode="after")
     def _check_public(self) -> Scope:
-        for target in self.include:
-            if isinstance(target, HostnameTarget):
+        for target in self.include_ip:
+            if any(classify_network(net) is AddressClass.FORBIDDEN for net in target.networks()):
+                raise ValueError(
+                    f"scope entry {target.raw!r} overlaps a range that can never be "
+                    "scanned (multicast, reserved, 0.0.0.0/8 or unspecified)"
+                )
+            public = _public_addresses(target)
+            if public == 0:
                 continue
-            for net in target.networks():
-                cls = classify_network(net)
-                if cls is AddressClass.FORBIDDEN:
-                    raise ValueError(
-                        f"scope entry {target.raw!r} overlaps a range that can never be "
-                        "scanned (multicast, reserved, 0.0.0.0/8 or unspecified)"
-                    )
-                if cls is not AddressClass.PUBLIC:
-                    continue
-                if not self.allow_public:
-                    raise ValueError(
-                        f"scope entry {target.raw!r} contains public addresses; "
-                        "set scope.allow_public: true if the agreement covers them"
-                    )
-                limit = MAX_PUBLIC_PREFIX_V4 if net.version == 4 else MAX_PUBLIC_PREFIX_V6
-                if net.prefixlen < limit and not self.allow_large_public_ranges:
-                    raise ValueError(
-                        f"scope entry {target.raw!r} is a public range larger than /{limit}; "
-                        "list smaller ranges or set scope.allow_large_public_ranges: true"
-                    )
+            if not self.allow_public:
+                raise ValueError(
+                    f"scope entry {target.raw!r} contains public addresses; "
+                    "set scope.allow_public: true if the agreement covers them"
+                )
+            # Counted over the whole entry: a range that summarises into many
+            # small blocks is as large as the same addresses written as one.
+            version = target.span()[0]
+            prefix = MAX_PUBLIC_PREFIX_V4 if version == 4 else MAX_PUBLIC_PREFIX_V6
+            limit = 2 ** ((32 if version == 4 else 128) - prefix)
+            if public > limit and not self.allow_large_public_ranges:
+                raise ValueError(
+                    f"scope entry {target.raw!r} is a public range larger than /{prefix} "
+                    f"({public} public addresses, at most {limit} per entry); "
+                    "list smaller ranges or set scope.allow_large_public_ranges: true"
+                )
         return self
 
     @property
@@ -138,19 +193,17 @@ class Scope(_Model):
 
     @property
     def exclude_ip(self) -> tuple[IPTarget, ...]:
-        return tuple(t for t in self.exclude if not isinstance(t, HostnameTarget))
+        return self.exclude
 
     @property
     def exclude_hostnames(self) -> frozenset[str]:
-        return frozenset(t.name for t in self.exclude if isinstance(t, HostnameTarget))
+        # Always empty: hostnames are refused in scope.exclude. Kept until the
+        # remaining callers are gone.
+        return frozenset()
 
     @property
     def has_public(self) -> bool:
-        return any(
-            classify_network(net) is AddressClass.PUBLIC
-            for target in self.include_ip
-            for net in target.networks()
-        )
+        return any(_public_addresses(target) > 0 for target in self.include_ip)
 
 
 class Limits(_Model):
@@ -163,7 +216,7 @@ class Limits(_Model):
     # Port scanning sends many tiny probes, so it has its own budget: total
     # probes per second across all hosts. It is split evenly between the
     # hosts scanned in parallel.
-    port_scan_pps: float = Field(default=300, gt=0, le=10000)
+    port_scan_pps: float = Field(default=300, ge=1, le=10000)
     # Give up on a host whose port scan takes longer than this.
     host_timeout_s: float = Field(default=900, ge=30, le=7200)
 
@@ -201,9 +254,56 @@ def _format_errors(exc: ValidationError) -> str:
     return "\n".join(lines)
 
 
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+_TIMESTAMP_TAG = "tag:yaml.org,2002:timestamp"
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses repeated mapping keys and merge keys.
+
+    Plain ``safe_load`` keeps the last of two equal keys, which would silently
+    drop an earlier ``scope.exclude`` (or a whole ``scope`` block) from a file
+    whose text, and SHA-256, show both.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
+        if isinstance(node, yaml.MappingNode):
+            seen: set[Hashable] = set()
+            # Runs before super(): that is where "<<" would be expanded.
+            for key_node, _ in node.value:
+                if key_node.tag == _MERGE_TAG:
+                    raise ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        "merge keys ('<<') are not allowed in an engagement file",
+                        key_node.start_mark,
+                    )
+                key = self.construct_object(key_node, deep=True)
+                if not isinstance(key, Hashable):
+                    continue  # reported by the base class
+                if key in seen:
+                    raise ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        f"duplicate key {key!r}",
+                        key_node.start_mark,
+                    )
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+# Unquoted timestamps stay text, so window.start and window.end are judged by
+# one rule (ours) whether or not the operator quoted them.
+_StrictLoader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag != _TIMESTAMP_TAG]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 def parse_engagement(raw: bytes, path: Path) -> LoadedEngagement:
     try:
-        data = yaml.safe_load(raw)
+        # A SafeLoader subclass: no arbitrary object construction.
+        data = yaml.load(raw, Loader=_StrictLoader)  # noqa: S506
     except yaml.YAMLError as exc:
         raise EngagementError(f"{path}: not valid YAML: {exc}") from exc
     if not isinstance(data, dict):

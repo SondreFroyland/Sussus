@@ -2,14 +2,17 @@
 
 Design: code that sends traffic needs a :class:`Permit`, and a permit can only
 be minted here. ``authorize`` always takes an IP address. Hostnames are
-resolved by the caller, and every resolved address is authorised on its own,
-so a DNS answer can never widen the scope.
+resolved by the caller, after ``authorize_lookup`` has approved the name, and
+every resolved address is authorised on its own. A name listed in scope covers
+the private addresses it resolves to; a DNS answer never brings a public,
+loopback, link-local or metadata address into scope.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -19,33 +22,62 @@ from typing import Literal
 
 from sussus.engagement.models import Engagement
 from sussus.scope.addresses import (
+    LINK_LOCAL_NETS,
+    LOOPBACK_NETS,
+    METADATA_NETS,
     AddressClass,
     InvalidAddressError,
     IPAddress,
+    IPNetwork,
     classify_ip,
-    classify_network,
     normalize_ip,
 )
-from sussus.scope.targets import normalize_hostname
+from sussus.scope.targets import IPTarget, TargetIndex, is_valid_hostname, normalize_hostname
 
 type Proto = Literal["tcp", "udp", "icmp"]
+# A decision is about traffic to an address, or about sending a name to a resolver.
+type DecisionProto = Proto | Literal["dns"]
 
 # A permit is short-lived so that a long-running task re-checks the time window.
 PERMIT_TTL = timedelta(seconds=60)
+
+# Classes that a wide range must never sweep in: an address of such a class is
+# only in scope through an entry that lies entirely inside the class's blocks.
+_EXPLICIT_ONLY: dict[AddressClass, tuple[IPNetwork, ...]] = {
+    AddressClass.LOOPBACK: LOOPBACK_NETS,
+    AddressClass.LINK_LOCAL: LINK_LOCAL_NETS,
+    AddressClass.METADATA: METADATA_NETS,
+}
+
+
+def _lies_within(entry: IPTarget, nets: tuple[IPNetwork, ...]) -> bool:
+    # Judged on the entry's first and last address, not on the blocks a range
+    # summarises into: how a range happens to split must not change the answer.
+    version, first, last = entry.span()
+    return any(
+        net.version == version
+        and int(net.network_address) <= first
+        and last <= int(net.broadcast_address)
+        for net in nets
+    )
 
 
 class Reason(StrEnum):
     ALLOWED_INCLUDE = "allowed: address is listed in scope"
     ALLOWED_HOSTNAME = "allowed: private address of a hostname listed in scope"
-    DENIED_INVALID = "denied: not a valid address or port"
+    ALLOWED_LOOKUP = "allowed: hostname is listed in scope and may be resolved"
+    DENIED_INVALID = "denied: not a valid address, port or hostname"
     DENIED_FORBIDDEN = "denied: address class can never be scanned"
     DENIED_OWN_ADDRESS = "denied: address belongs to the scanner itself"
     DENIED_EXCLUDED = "denied: listed in scope.exclude"
     DENIED_NOT_IN_SCOPE = "denied: not listed in scope.include"
     DENIED_PUBLIC_NOT_ALLOWED = "denied: public address and allow_public is false"
-    DENIED_SPECIAL_NOT_EXPLICIT = "denied: loopback/link-local must be listed explicitly"
+    DENIED_SPECIAL_NOT_EXPLICIT = "denied: loopback/link-local/metadata must be listed explicitly"
     DENIED_HOSTNAME_OUT_OF_SCOPE = (
         "denied: hostname is in scope but resolves to an address that is not"
+    )
+    DENIED_HOSTNAME_NOT_LISTED = (
+        "denied: hostname is not listed in scope.include, so it is not resolved"
     )
     DENIED_WINDOW_NOT_STARTED = "denied: time window has not started"
     DENIED_WINDOW_ENDED = "denied: time window has ended"
@@ -58,7 +90,7 @@ class ScopeDecision:
     target: str
     ip: IPAddress | None
     port: int | None
-    proto: Proto
+    proto: DecisionProto
     hostname: str | None
     matched: str | None = None
 
@@ -121,20 +153,35 @@ class ScopeGuard:
     ) -> None:
         self._engagement = engagement
         self._sha256 = engagement_sha256
-        self._scope = engagement.scope
         self._window = engagement.info.window
         self._own = frozenset(normalize_ip(a) for a in own_addresses)
         self._clock = clock
         self._on_decision = on_decision
         self._key = secrets.token_bytes(32)
+        # The scope model is frozen, so it is indexed once. A check then costs
+        # a few bisections instead of a walk over every entry.
+        scope = engagement.scope
+        include_ip = scope.include_ip
+        self._excluded = TargetIndex(scope.exclude_ip)
+        self._included = TargetIndex(include_ip)
+        self._explicit = {
+            cls: TargetIndex(entry for entry in include_ip if _lies_within(entry, nets))
+            for cls, nets in _EXPLICIT_ONLY.items()
+        }
+        self._hostnames = scope.include_hostnames
+        self._allow_public = scope.allow_public
 
     def _tag(
         self, ip: IPAddress, port: int | None, proto: str, hostname: str | None, expires: datetime
     ) -> bytes:
-        message = "\x1f".join(
-            (str(ip), str(port), proto, hostname or "", expires.isoformat(), self._sha256)
+        # JSON keeps the fields apart whatever they contain, and keeps None
+        # distinct from "". A plain join could be split differently, so two
+        # different permits could share one tag.
+        message = json.dumps(
+            [str(ip), port, proto, hostname, expires.isoformat(), self._sha256],
+            separators=(",", ":"),
         )
-        return hmac.new(self._key, message.encode("utf-8"), hashlib.sha256).digest()
+        return hmac.new(self._key, message.encode("ascii"), hashlib.sha256).digest()
 
     @property
     def engagement(self) -> Engagement:
@@ -160,17 +207,24 @@ class ScopeGuard:
         not available on :meth:`authorize`.
         """
         raw = str(target)
+        # As supplied until it has been validated, then the normalised name.
+        name = hostname
 
         def decide(
             allowed: bool, reason: Reason, ip: IPAddress | None, matched: str | None = None
         ) -> ScopeDecision:
-            return ScopeDecision(allowed, reason, raw, ip, port, proto, hostname, matched)
+            return ScopeDecision(allowed, reason, raw, ip, port, proto, name, matched)
 
         try:
             ip = normalize_ip(target)
             host = normalize_hostname(hostname) if hostname is not None else None
         except (InvalidAddressError, ValueError):
             return decide(False, Reason.DENIED_INVALID, None)
+        # The name ends up in the permit and from there in SNI and Host
+        # headers, so anything that is not a plain hostname is refused.
+        if host is not None and not is_valid_hostname(host):
+            return decide(False, Reason.DENIED_INVALID, ip)
+        name = host
         if port is not None and not 1 <= port <= 65535:
             return decide(False, Reason.DENIED_INVALID, ip)
 
@@ -180,30 +234,26 @@ class ScopeGuard:
         if ip in self._own:
             return decide(False, Reason.DENIED_OWN_ADDRESS, ip)
 
-        for excluded in self._scope.exclude_ip:
-            if excluded.contains(ip):
-                return decide(False, Reason.DENIED_EXCLUDED, ip, excluded.raw)
-        if host is not None and host in self._scope.exclude_hostnames:
-            return decide(False, Reason.DENIED_EXCLUDED, ip, host)
+        excluded = self._excluded.first(ip)
+        if excluded is not None:
+            return decide(False, Reason.DENIED_EXCLUDED, ip, excluded.raw)
 
-        matches = [t for t in self._scope.include_ip if t.contains(ip)]
-        if matches:
-            if cls in (AddressClass.LOOPBACK, AddressClass.LINK_LOCAL):
+        match = self._included.first(ip)
+        if match is not None:
+            if cls in _EXPLICIT_ONLY:
                 # 127.0.0.1 or 169.254.169.254 must be named on purpose, not
                 # swept in by a wide range.
-                explicit = [
-                    t for t in matches if all(classify_network(n) is cls for n in t.networks())
-                ]
-                if not explicit:
-                    return decide(False, Reason.DENIED_SPECIAL_NOT_EXPLICIT, ip, matches[0].raw)
-                matches = explicit
-            if cls is AddressClass.PUBLIC and not self._scope.allow_public:
-                return decide(False, Reason.DENIED_PUBLIC_NOT_ALLOWED, ip, matches[0].raw)
-            verdict = decide(True, Reason.ALLOWED_INCLUDE, ip, matches[0].raw)
-        elif host is not None and host in self._scope.include_hostnames:
+                explicit = self._explicit[cls].first(ip)
+                if explicit is None:
+                    return decide(False, Reason.DENIED_SPECIAL_NOT_EXPLICIT, ip, match.raw)
+                match = explicit
+            if cls is AddressClass.PUBLIC and not self._allow_public:
+                return decide(False, Reason.DENIED_PUBLIC_NOT_ALLOWED, ip, match.raw)
+            verdict = decide(True, Reason.ALLOWED_INCLUDE, ip, match.raw)
+        elif host is not None and host in self._hostnames:
             # A hostname in scope covers the private addresses it resolves to.
-            # Anything else (public, loopback, link-local) must be listed as an
-            # address: a DNS record is not an authorisation.
+            # Anything else (public, loopback, link-local, metadata) must be
+            # listed as an address: a DNS record is not an authorisation.
             if cls is not AddressClass.PRIVATE:
                 return decide(False, Reason.DENIED_HOSTNAME_OUT_OF_SCOPE, ip, host)
             verdict = decide(True, Reason.ALLOWED_HOSTNAME, ip, host)
@@ -243,14 +293,57 @@ class ScopeGuard:
             tag=self._tag(decision.ip, port, proto, decision.hostname, expires),
         )
 
+    def _lookup_decision(self, hostname: str) -> ScopeDecision:
+        def decide(
+            allowed: bool, reason: Reason, name: str, matched: str | None = None
+        ) -> ScopeDecision:
+            return ScopeDecision(allowed, reason, hostname, None, None, "dns", name, matched)
+
+        try:
+            host = normalize_hostname(hostname)
+        except ValueError:
+            return decide(False, Reason.DENIED_INVALID, hostname)
+        if not is_valid_hostname(host):
+            return decide(False, Reason.DENIED_INVALID, hostname)
+        if host not in self._hostnames:
+            return decide(False, Reason.DENIED_HOSTNAME_NOT_LISTED, host)
+        state = self._window.state(self._clock())
+        if state == "not_started":
+            return decide(False, Reason.DENIED_WINDOW_NOT_STARTED, host, host)
+        if state == "ended":
+            return decide(False, Reason.DENIED_WINDOW_ENDED, host, host)
+        return decide(True, Reason.ALLOWED_LOOKUP, host, host)
+
+    def authorize_lookup(self, hostname: str) -> str:
+        """Return the normalised name if it may be sent to a resolver, else raise.
+
+        A DNS query is traffic, and the name in it can be chosen by a target
+        (a redirect ``Location``). Only names listed in ``scope.include`` are
+        resolved, and only inside the time window. Every call is reported,
+        like :meth:`authorize`. The answer grants nothing: each resolved
+        address still needs its own permit.
+        """
+        decision = self._lookup_decision(hostname)
+        if self._on_decision is not None:
+            self._on_decision(decision)
+        if not decision.allowed or decision.hostname is None:
+            raise OutOfScopeError(decision)
+        return decision.hostname
+
     def verify(self, permit: Permit) -> None:
         """Re-check a permit immediately before it is used."""
         if permit.engagement_sha256 != self._sha256:
             raise PermitError("permit was issued for a different engagement file")
-        expected = self._tag(
-            permit.ip, permit.port, permit.proto, permit.hostname, permit.expires_at
-        )
-        if not hmac.compare_digest(expected, permit.tag):
+        try:
+            expected = self._tag(
+                permit.ip, permit.port, permit.proto, permit.hostname, permit.expires_at
+            )
+        except (AttributeError, TypeError, ValueError):
+            # Field types no guard would have issued: forged, not a crash.
+            # Raised here: comparing against a placeholder tag would let a
+            # permit carrying that same placeholder through.
+            raise PermitError("permit was not issued by this scope guard") from None
+        if not isinstance(permit.tag, bytes) or not hmac.compare_digest(expected, permit.tag):
             raise PermitError("permit was not issued by this scope guard")
         if self._clock() >= permit.expires_at:
             raise PermitError("permit has expired; authorise again")

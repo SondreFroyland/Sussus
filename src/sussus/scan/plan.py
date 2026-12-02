@@ -13,9 +13,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from sussus.scope.guard import ScopeGuard
-from sussus.scope.targets import HostnameTarget
+from sussus.scope.targets import HostnameTarget, IPTarget, TargetIndex
 
-# More addresses than this are never enumerated up front.
+# More addresses than this are never enumerated up front. The cap applies to
+# one entry on its own and to the distinct addresses of all entries together.
 MAX_ENUMERATED_ADDRESSES = 65_536
 
 _TOP = re.compile(r"^top-(\d{1,5})$")
@@ -102,53 +103,57 @@ def detect_engine() -> str:
 
 def build_plan(guard: ScopeGuard, sha256: str, ports: PortSpec, *, now_state: str) -> ScanPlan:
     engagement = guard.engagement
-    targets: dict[str, PlannedTarget] = {}
-    skipped: dict[str, SkippedTarget] = {}
+    too_many = PlanError(
+        f"scope expands to more than {MAX_ENUMERATED_ADDRESSES} addresses; "
+        "split the engagement into smaller scans"
+    )
     deferred: list[DeferredEntry] = []
+    enumerated: list[IPTarget] = []
 
     for entry in engagement.scope.include:
         if isinstance(entry, HostnameTarget):
-            if entry.name in engagement.scope.exclude_hostnames:
-                skipped[entry.name] = SkippedTarget(
-                    entry.name, entry.raw, "denied: listed in scope.exclude"
+            deferred.append(
+                DeferredEntry(
+                    entry.name,
+                    "hostname: resolved at scan time; every resolved address is "
+                    "checked against scope before any traffic is sent",
                 )
-            else:
-                deferred.append(
-                    DeferredEntry(
-                        entry.name,
-                        "hostname: resolved at scan time; every resolved address is "
-                        "checked against scope before any traffic is sent",
-                    )
-                )
+            )
             continue
-        for net in entry.networks():
-            if len(targets) + len(skipped) + net.num_addresses > MAX_ENUMERATED_ADDRESSES:
-                if net.version == 6:
-                    deferred.append(
-                        DeferredEntry(
-                            str(net),
-                            "IPv6 range too large to enumerate: it defines what is in "
-                            "scope, but only addresses or hostnames listed individually "
-                            "are scanned",
-                        )
-                    )
-                    continue
-                raise PlanError(
-                    f"scope expands to more than {MAX_ENUMERATED_ADDRESSES} addresses; "
-                    "split the engagement into smaller scans"
+        # Each entry is judged on its own size, so the outcome does not depend
+        # on where in the file it stands.
+        version, first, last = entry.span()
+        if last - first + 1 > MAX_ENUMERATED_ADDRESSES:
+            if version != 6:
+                raise too_many
+            deferred.append(
+                DeferredEntry(
+                    entry.raw,
+                    "IPv6 range too large to enumerate: it defines what is in "
+                    "scope, but only addresses or hostnames listed individually "
+                    "are scanned",
                 )
-            # Every address of the entry is a target. An entry is a scope
-            # statement, not necessarily one subnet, so its first and last
-            # address are not assumed to be network/broadcast addresses.
-            for ip in net:
-                address = str(ip)
-                if address in targets or address in skipped:
-                    continue
-                decision = guard.check(ip, ignore_window=True)
-                if decision.allowed:
-                    targets[address] = PlannedTarget(address, entry.raw)
-                else:
-                    skipped[address] = SkippedTarget(address, entry.raw, decision.reason.value)
+            )
+            continue
+        enumerated.append(entry)
+
+    # The index yields every address once, credited to the first entry that
+    # lists it, so overlapping entries cost nothing and count once.
+    index = TargetIndex(enumerated)
+    if index.address_count > MAX_ENUMERATED_ADDRESSES:
+        raise too_many
+
+    targets: list[PlannedTarget] = []
+    skipped: list[SkippedTarget] = []
+    # Every address of an entry is a target. An entry is a scope statement,
+    # not necessarily one subnet, so its first and last address are not
+    # assumed to be network/broadcast addresses.
+    for ip, entry in index.addresses():
+        decision = guard.check(ip, ignore_window=True)
+        if decision.allowed:
+            targets.append(PlannedTarget(str(ip), entry.raw))
+        else:
+            skipped.append(SkippedTarget(str(ip), entry.raw, decision.reason.value))
 
     return ScanPlan(
         engagement_id=engagement.info.id,
@@ -162,7 +167,7 @@ def build_plan(guard: ScopeGuard, sha256: str, ports: PortSpec, *, now_state: st
             "service and version detection",
             "checks: none yet (plugins arrive in phase 4)",
         ),
-        targets=tuple(targets.values()),
-        skipped=tuple(skipped.values()),
+        targets=tuple(targets),
+        skipped=tuple(skipped),
         deferred=tuple(deferred),
     )

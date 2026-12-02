@@ -16,10 +16,10 @@ Sussus detects and reports; it never exploits.
 
 ## Status
 
-Phase 2 of 6 (see [ARCHITECTURE.md](ARCHITECTURE.md)): engagement files, scope
-enforcement, audit log, rate limiting, `--dry-run`, and discovery of hosts,
-ports and services (Nmap, or a built-in connect scanner when Nmap is missing).
-Vulnerability data, checks and reports arrive in phases 3 to 5.
+Phase 3 of 6 (see [ARCHITECTURE.md](ARCHITECTURE.md)): engagement files, scope
+enforcement, audit log, rate limiting, `--dry-run`, discovery of hosts, ports
+and services, and a local vulnerability database with version-based CVE and
+end-of-life findings. Active checks and reports arrive in phases 4 and 5.
 
 ## Install (development)
 
@@ -41,6 +41,22 @@ uv run sussus scan engagement.yaml             # asks you to type the engagement
 uv run sussus scan engagement.yaml --resume <scan-id>   # continue a stopped scan
 uv run sussus audit verify audit/<engagement-id>.jsonl --expect-records N --expect-hash HEX
 ```
+
+### Vulnerability data
+
+```sh
+uv run sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
+uv run sussus db status   # what is loaded, how old it is, and the source notices
+```
+
+The database holds public data only (CVE List, NVD, CISA KEV, EPSS,
+endoflife.date) and is synced as whole datasets. A scan looks products up
+locally, so nothing about a target is ever sent to a third party. After a
+scan, findings are listed by priority. A finding based only on a version
+number is marked `possible`: distributions back-port fixes without changing
+the version.
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
 
 A scan prints the audit log *head* (record count and last hash) when it ends.
 Keep it somewhere other than the scan host: `audit verify` needs it to detect

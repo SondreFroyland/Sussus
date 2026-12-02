@@ -474,6 +474,47 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 - Lab: verified on Docker 26.1.5 in WSL2. Integration tests take about nine minutes, mostly
   the connect engine probing 240 empty addresses one port at a time.
 
+**2026-12-02, phase 3.**
+
+- Every data source was checked against the live service before any code was written, and
+  each fact was re-checked by a second agent. Results and real samples: `docs/data-sources.md`,
+  `tests/fixtures/vulndb/`.
+- Sources in use: CVE List V5 (backbone: all CVEs, CNA and CISA ADP scores and product data),
+  NVD year feeds (CPE applicability and NVD's own scores), CISA KEV, EPSS, endoflife.date.
+  NVD is read from its bulk JSON feeds, verified by SHA-256, not by paging the API (the API's
+  result set shifts while paging). **The NVD API key is therefore not used.**
+- Deferred: OSV (terms allow it, but nothing consumes npm advisories until the JavaScript
+  library check in phase 4) and EUVD (dumps exist for id mapping and EU KEV only; the benefit
+  over CISA KEV could not be demonstrated).
+- Provenance: every score and every product statement is a row with its source (`nvd`,
+  `cna:<name>`, `adp:<name>`). Sources are never merged. Severity is taken from the most
+  trusted source that has a score (NVD, then the CNA, then an ADP) and the newest CVSS version
+  it gives; the finding names the source used. No score at all is `unrated`.
+- Matching: a service with no detected version gets no CVE findings (never "every CVE of the
+  product"). Version-only matches are always `possible`. NVD range bounds are compared with
+  the CPE version attribute alone, as NVD's own expansion does (9.8p1 is inside "<= 9.8");
+  CNA ranges are compared with the full version. Distribution package versions (rpm, deb) are
+  never compared with an upstream banner version. A version that cannot be parsed is not
+  guessed.
+- CNA data: `versions[].changes` and `defaultStatus` are interpreted, because ignoring them
+  marked fixed releases as affected in real records.
+- End of life: a release cycle is end-of-life when its date has passed (strictly), using
+  endoflife.date. Severity is High by policy (no more security fixes); confidence is
+  `probable`, or `possible` when the service looks distribution-packaged.
+- Priority score: implemented as documented in `sussus/findings/priority.py` (KEV first, then
+  EPSS and CVSS; unrated findings listed directly after the High band).
+- The db-sync client can reach only the listed data hosts (GET, https, default port), so a
+  sync cannot touch a target, and the scan client cannot reach a data source.
+- Measured on the first real sync (2026-12-02): 436 384 CVEs, 4.1 million product
+  statements, 1.5 GB database, about 7 minutes on the dev machine. Lab scan with the database:
+  239 findings; the planted Apache 2.4.49 flaws (CVE-2021-41773, CVE-2021-42013) rank first,
+  both in KEV; nginx 1.18 and MongoDB 4.4 are reported as end-of-life.
+- Known noise: NVD entries that list a product with no version (for example CVE-2008-3844
+  for OpenSSH, which is about tampered RHEL packages) match every version. They are reported
+  as `possible` like all version matches.
+- The curated CPE product table from phase 2 was checked against the synced NVD data: two
+  names were wrong (IIS, Express) and are corrected.
+
 ## 18. Known limits of what I can verify
 
 - Until WSL, Docker and Nmap are installed on this machine, I can run unit tests (Phase 1)

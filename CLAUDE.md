@@ -9,13 +9,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Phase 2: `sussus scan` runs live (Nmap engine, connect-scanner fallback), with operator
   confirmation, resume and clean stop. Docker lab in `lab/` with canaries; integration tests
   in `tests/integration` pass on WSL2.
-- Next: phase 3 (vulnerability database and matching). Gate: verify each data source's docs
-  and terms first and record it in `docs/data-sources.md`.
-- `db sync`, `plugins list`, `report`, `diff` are stubs that exit 3.
+- Phase 3 done: `sussus db sync` / `db status`, adapters in `vulndb/sources/`, matching in
+  `matching/`, findings and priority after `scan`. Source facts: `docs/data-sources.md`.
+  A synced database for the lab lives at `lab/work/vulndb/vulndb.sqlite` (git-ignored,
+  1.5 GB); `tests/integration/test_vulndb_real.py` runs only when it exists.
+- Next: phase 4 (plugin framework and at least 25 checks; OSV for JavaScript libraries).
+- `plugins list`, `report`, `diff` are stubs that exit 3.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI is green there: job `quality` (ruff, mypy, pytest) and job `lab` (integration tests, about 10 minutes).
-- The owner has an NVD API key; it is read from `SUSSUS_NVD_API_KEY` only.
-- Carry into phase 3: validate `discovery/cpe.py` `PRODUCT_CPES` and `NMAP_CPE_ALIASES`
-  against the real CPE dictionary (Nmap says `igor_sysoev:nginx`, `redislabs:redis`).
+- The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
+  feeds and does not use it.
 - Carry into phase 4: `ProbeContext` should hold the per-host slot for the life of a
   connection; state-unchanged check of lab services after a scan.
 
@@ -63,6 +65,10 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
 
 ## Gotchas
 
+- Scratch scripts: never leave a file named like a standard-library module (`inspect.py`)
+  in the scratchpad; it shadows the real one for every script run from there.
+- Background workflows stop when the session hits a usage limit. Resume them with the
+  same script and run id; finished agents come from cache, files on disk are kept.
 - Dev machine is Windows 11, repo at `D:\Sårbarhetsscanner`; target runtime is Linux.
 - Bash heredocs with quotes or Python escapes get mangled by the tool wrapper: write a
   script file (scratchpad) and run it, or use the Write/Edit tools.

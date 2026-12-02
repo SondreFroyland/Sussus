@@ -46,6 +46,11 @@ class GuardedNet:
         if self._audit is not None:
             self._audit.write(event, data)
 
+    def _require_audit(self) -> None:
+        # Rule 4: traffic that cannot be recorded is not sent.
+        if self._audit is not None:
+            self._audit.ensure_writable()
+
     def http_transport(self) -> httpx.AsyncBaseTransport:
         """Transport for ``GuardedHttpClient``, which wraps it in a permit check."""
         return self._backend.http_transport()
@@ -66,6 +71,7 @@ class GuardedNet:
         *,
         hostname: str | None = None,
     ) -> Permit:
+        self._require_audit()
         return self.guard.authorize(ip, port, proto, hostname=hostname)
 
     async def authorize_hostname(
@@ -78,6 +84,7 @@ class GuardedNet:
         """
         # A DNS query is traffic too, and the name may come from a target (a
         # redirect). Only names listed in scope are ever sent to a resolver.
+        self._require_audit()
         hostname = self.guard.authorize_lookup(hostname)
         addresses = await self._backend.resolve(hostname)
         self.audit("dns_resolve", {"hostname": hostname, "addresses": [str(a) for a in addresses]})
@@ -109,6 +116,7 @@ class GuardedNet:
         (and reported by the guard); if none remain, ``OutOfScopeError`` is
         raised and Nmap is not started.
         """
+        self._require_audit()
         permits: list[Permit] = []
         denial: OutOfScopeError | None = None
         for target in targets:
@@ -155,6 +163,7 @@ class GuardedNet:
         # time window may have closed meanwhile.
         host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
         async with self.limiter.slot(host):
+            self._require_audit()
             permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
             try:
                 stream = await self._backend.open_tcp(permit, self._connect_timeout)

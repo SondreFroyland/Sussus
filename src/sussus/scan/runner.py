@@ -21,7 +21,7 @@ from typing import Literal
 
 import structlog
 
-from sussus.audit.log import AuditLog
+from sussus.audit.log import AuditError, AuditLog
 from sussus.discovery.base import Scanner, ScanTarget
 from sussus.discovery.models import Host
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
@@ -192,6 +192,8 @@ class ScanRunner:
             except OutOfScopeError as exc:
                 self._handle_out_of_scope(exc, "host discovery")
                 return
+            except AuditError:
+                raise  # cannot record: stop the scan
             except Exception as exc:
                 # E.g. every Nmap run failed. Discovery stays pending so that
                 # a resume retries it; nothing is scanned on a guess.
@@ -226,6 +228,8 @@ class ScanRunner:
                 if not self._window_closed:
                     self._mark(target, STAGE_PORTS, "skipped", exc.decision.reason.value)
                 return
+            except AuditError:
+                raise  # cannot record: stop the scan
             except Exception as exc:
                 # One broken host must not take the whole scan down.
                 self._mark(target, STAGE_PORTS, "failed", f"{type(exc).__name__}: {exc}"[:300])

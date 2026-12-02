@@ -1,0 +1,498 @@
+"""The local vulnerability database (SQLite).
+
+Holds only public data and can be rebuilt with ``sussus db sync``. Nothing
+about a scanned target is ever written here: customer data lives in the
+per-engagement store. Scan-time lookups read this file and nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sussus.vulndb.models import (
+    Affected,
+    CveRecord,
+    EolProduct,
+    EolRelease,
+    KevEntry,
+    Metric,
+    SyncState,
+)
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS source_sync (
+    source TEXT PRIMARY KEY,
+    last_success TEXT NOT NULL DEFAULT '',
+    cursor TEXT NOT NULL DEFAULT '{}',
+    records INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT ''
+);
+
+-- Identity and text of a CVE, from the CVE List (authoritative) or NVD.
+CREATE TABLE IF NOT EXISTS cve (
+    cve_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL DEFAULT 'PUBLISHED',
+    published TEXT NOT NULL DEFAULT '',
+    modified TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    assigner TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
+    nvd_status TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS cve_metric (
+    cve_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    cvss_version TEXT NOT NULL,
+    vector TEXT NOT NULL,
+    base_score REAL NOT NULL,
+    severity TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (cve_id, source, cvss_version)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS cve_cwe (
+    cve_id TEXT NOT NULL, source TEXT NOT NULL, cwe TEXT NOT NULL,
+    PRIMARY KEY (cve_id, source, cwe)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS cve_reference (
+    cve_id TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
+    PRIMARY KEY (cve_id, source, url)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS affected (
+    cve_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    vendor TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL,
+    cpe TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    start_incl TEXT NOT NULL DEFAULT '',
+    start_excl TEXT NOT NULL DEFAULT '',
+    end_incl TEXT NOT NULL DEFAULT '',
+    end_excl TEXT NOT NULL DEFAULT '',
+    version_type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'affected',
+    conditional INTEGER NOT NULL DEFAULT 0,
+    raw_product TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS affected_by_product ON affected (product, vendor);
+CREATE INDEX IF NOT EXISTS affected_by_cve ON affected (cve_id, source);
+
+CREATE TABLE IF NOT EXISTS kev (
+    cve_id TEXT PRIMARY KEY,
+    date_added TEXT NOT NULL,
+    due_date TEXT NOT NULL DEFAULT '',
+    ransomware TEXT NOT NULL DEFAULT '',
+    vendor_project TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    required_action TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS epss (
+    cve_id TEXT PRIMARY KEY, score REAL NOT NULL, percentile REAL NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS eol_product (
+    name TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    eol_label TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS eol_identifier (
+    vendor TEXT NOT NULL, product TEXT NOT NULL, eol_product TEXT NOT NULL,
+    PRIMARY KEY (vendor, product, eol_product)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS eol_release (
+    eol_product TEXT NOT NULL,
+    name TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    release_date TEXT NOT NULL DEFAULT '',
+    eol_from TEXT NOT NULL DEFAULT '',
+    eoas_from TEXT NOT NULL DEFAULT '',
+    eoes_from TEXT NOT NULL DEFAULT '',
+    is_eol INTEGER,
+    is_maintained INTEGER,
+    latest TEXT NOT NULL DEFAULT '',
+    lts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (eol_product, name)
+) WITHOUT ROWID;
+"""
+
+# Which rows of a CVE a source family owns, and therefore replaces on update.
+_FAMILY_WHERE = {
+    "cvelist": "(source LIKE 'cna:%' OR source LIKE 'adp:%')",
+    "nvd": "source = 'nvd'",
+}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _bool(value: bool | None) -> int | None:
+    return None if value is None else int(value)
+
+
+class VulnDb:
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+        self.path = path
+        if read_only:
+            self._db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(path)
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=NORMAL")  # rebuildable data: speed over fsync
+            self._db.executescript(_SCHEMA)
+            self._db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
+            )
+            self._db.commit()
+        version = self._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if version is None or int(version[0]) != SCHEMA_VERSION:
+            raise ValueError(f"{path}: unsupported vulnerability database schema")
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> VulnDb:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """All writes inside commit together or not at all."""
+        try:
+            yield
+        except BaseException:
+            self._db.rollback()
+            raise
+        self._db.commit()
+
+    # -- sync state ---------------------------------------------------------
+
+    def sync_state(self, source: str) -> SyncState:
+        row = self._db.execute(
+            "SELECT last_success, cursor, records, detail FROM source_sync WHERE source = ?",
+            (source,),
+        ).fetchone()
+        if row is None:
+            return SyncState(source)
+        return SyncState(source, row[0], json.loads(row[1]), row[2], row[3])
+
+    def all_sync_states(self) -> list[SyncState]:
+        rows = self._db.execute(
+            "SELECT source, last_success, cursor, records, detail FROM source_sync ORDER BY source"
+        ).fetchall()
+        return [SyncState(r[0], r[1], json.loads(r[2]), r[3], r[4]) for r in rows]
+
+    def set_sync_state(
+        self, source: str, *, cursor: dict[str, str], records: int, detail: str = ""
+    ) -> None:
+        """Record a successful sync. Call inside the same transaction as the data."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO source_sync VALUES (?, ?, ?, ?, ?)",
+            (source, _now(), json.dumps(cursor, sort_keys=True), records, detail),
+        )
+
+    # -- writes -------------------------------------------------------------
+
+    def upsert_cves(self, family: str, records: Iterable[CveRecord]) -> int:
+        """Insert or replace everything ``family`` ("cvelist" or "nvd") says about each CVE.
+
+        Rows owned by the other family are left alone, so both views coexist.
+        The CVE List owns identity and text; NVD only fills them when the CVE
+        is not known yet, and always sets ``nvd_status``.
+        """
+        owned = _FAMILY_WHERE[family]
+        count = 0
+        for record in records:
+            count += 1
+            cve_id = record.cve_id
+            for table in ("cve_metric", "cve_cwe", "cve_reference", "affected"):
+                self._db.execute(f"DELETE FROM {table} WHERE cve_id = ? AND {owned}", (cve_id,))  # noqa: S608
+            text = (
+                record.state,
+                record.published,
+                record.modified,
+                record.title,
+                record.description,
+                record.assigner,
+                " ".join(record.tags),
+            )
+            if family == "cvelist":
+                self._db.execute(
+                    "INSERT INTO cve (cve_id, state, published, modified, title, description, "
+                    "assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (cve_id) DO UPDATE SET state=excluded.state, "
+                    "published=excluded.published, modified=excluded.modified, "
+                    "title=excluded.title, description=excluded.description, "
+                    "assigner=excluded.assigner, tags=excluded.tags",
+                    (cve_id, *text),
+                )
+            else:
+                self._db.execute(
+                    "INSERT INTO cve (cve_id, state, published, modified, title, description, "
+                    "assigner, tags, nvd_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (cve_id) DO UPDATE SET nvd_status=excluded.nvd_status",
+                    (cve_id, *text, record.nvd_status),
+                )
+            self._db.executemany(
+                "INSERT OR REPLACE INTO cve_metric VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (cve_id, m.source, m.cvss_version, m.vector, m.base_score, m.severity)
+                    for m in record.metrics
+                ],
+            )
+            self._db.executemany(
+                "INSERT OR IGNORE INTO cve_cwe VALUES (?, ?, ?)",
+                [(cve_id, source, cwe) for source, cwe in record.cwes],
+            )
+            self._db.executemany(
+                "INSERT OR IGNORE INTO cve_reference VALUES (?, ?, ?)",
+                [(cve_id, source, url) for source, url in record.references],
+            )
+            self._db.executemany(
+                "INSERT INTO affected VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        cve_id,
+                        a.source,
+                        a.vendor,
+                        a.product,
+                        a.cpe,
+                        a.version,
+                        a.start_incl,
+                        a.start_excl,
+                        a.end_incl,
+                        a.end_excl,
+                        a.version_type,
+                        a.status,
+                        int(a.conditional),
+                        a.raw_product,
+                    )
+                    for a in record.affected
+                ],
+            )
+        return count
+
+    def replace_kev(self, entries: Iterable[KevEntry]) -> int:
+        rows = [
+            (
+                e.cve_id,
+                e.date_added,
+                e.due_date,
+                e.ransomware,
+                e.vendor_project,
+                e.product,
+                e.name,
+                e.required_action,
+                e.notes,
+            )
+            for e in entries
+        ]
+        self._db.execute("DELETE FROM kev")
+        self._db.executemany("INSERT OR REPLACE INTO kev VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        return len(rows)
+
+    def replace_epss(self, rows: Iterable[tuple[str, float, float]]) -> int:
+        """Replace all scores. ``rows`` are (cve_id, score, percentile)."""
+        self._db.execute("DELETE FROM epss")
+        cursor = self._db.executemany("INSERT OR REPLACE INTO epss VALUES (?, ?, ?)", rows)
+        return cursor.rowcount
+
+    def replace_eol(self, products: Iterable[EolProduct]) -> int:
+        for table in ("eol_product", "eol_identifier", "eol_release"):
+            self._db.execute(f"DELETE FROM {table}")  # noqa: S608
+        count = 0
+        for product in products:
+            count += 1
+            self._db.execute(
+                "INSERT OR REPLACE INTO eol_product VALUES (?, ?, ?, ?, ?)",
+                (product.name, product.label, product.category, product.link, product.eol_label),
+            )
+            self._db.executemany(
+                "INSERT OR IGNORE INTO eol_identifier VALUES (?, ?, ?)",
+                [(vendor, name, product.name) for vendor, name in product.identifiers],
+            )
+            self._db.executemany(
+                "INSERT OR REPLACE INTO eol_release VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        product.name,
+                        r.name,
+                        r.label,
+                        r.release_date,
+                        r.eol_from,
+                        r.eoas_from,
+                        r.eoes_from,
+                        _bool(r.is_eol),
+                        _bool(r.is_maintained),
+                        r.latest,
+                        int(r.lts),
+                    )
+                    for r in product.releases
+                ],
+            )
+        return count
+
+    # -- reads (used by the matcher) ----------------------------------------
+
+    def affected_for(self, vendor: str, product: str) -> list[tuple[str, Affected]]:
+        """Every applicability statement for a product, as (cve_id, Affected).
+
+        Rows with an empty vendor (free-text CNA names) match any vendor.
+        """
+        rows = self._db.execute(
+            "SELECT cve_id, source, vendor, product, cpe, version, start_incl, start_excl, "
+            "end_incl, end_excl, version_type, status, conditional, raw_product "
+            "FROM affected WHERE product = ? AND (vendor = ? OR vendor = '')",
+            (product, vendor),
+        ).fetchall()
+        return [
+            (
+                r[0],
+                Affected(
+                    source=r[1],
+                    vendor=r[2],
+                    product=r[3],
+                    cpe=r[4],
+                    version=r[5],
+                    start_incl=r[6],
+                    start_excl=r[7],
+                    end_incl=r[8],
+                    end_excl=r[9],
+                    version_type=r[10],
+                    status=r[11],
+                    conditional=bool(r[12]),
+                    raw_product=r[13],
+                ),
+            )
+            for r in rows
+        ]
+
+    def cve(self, cve_id: str) -> CveRecord | None:
+        row = self._db.execute(
+            "SELECT state, published, modified, title, description, assigner, tags, nvd_status "
+            "FROM cve WHERE cve_id = ?",
+            (cve_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        metrics = tuple(
+            Metric(*m)
+            for m in self._db.execute(
+                "SELECT source, cvss_version, vector, base_score, severity FROM cve_metric "
+                "WHERE cve_id = ? ORDER BY source, cvss_version",
+                (cve_id,),
+            )
+        )
+        cwes = tuple(
+            self._db.execute(
+                "SELECT source, cwe FROM cve_cwe WHERE cve_id = ? ORDER BY source, cwe", (cve_id,)
+            ).fetchall()
+        )
+        references = tuple(
+            self._db.execute(
+                "SELECT source, url FROM cve_reference WHERE cve_id = ? ORDER BY source, url",
+                (cve_id,),
+            ).fetchall()
+        )
+        return CveRecord(
+            cve_id,
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            tuple(row[6].split()),
+            row[7],
+            metrics,
+            cwes,
+            references,
+        )
+
+    def kev(self, cve_id: str) -> KevEntry | None:
+        row = self._db.execute("SELECT * FROM kev WHERE cve_id = ?", (cve_id,)).fetchone()
+        return KevEntry(*row) if row else None
+
+    def epss(self, cve_id: str) -> tuple[float, float] | None:
+        """(score, percentile), or None when EPSS has no row for the CVE."""
+        row = self._db.execute(
+            "SELECT score, percentile FROM epss WHERE cve_id = ?", (cve_id,)
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def eol_products_for(self, vendor: str, product: str) -> list[EolProduct]:
+        names = [
+            r[0]
+            for r in self._db.execute(
+                "SELECT eol_product FROM eol_identifier WHERE vendor = ? AND product = ? "
+                "ORDER BY eol_product",
+                (vendor, product),
+            )
+        ]
+        found = []
+        for name in names:
+            head = self._db.execute(
+                "SELECT label, category, link, eol_label FROM eol_product WHERE name = ?", (name,)
+            ).fetchone()
+            if head is None:
+                continue
+            releases = tuple(
+                EolRelease(
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    r[4],
+                    r[5],
+                    None if r[6] is None else bool(r[6]),
+                    None if r[7] is None else bool(r[7]),
+                    r[8],
+                    bool(r[9]),
+                )
+                for r in self._db.execute(
+                    "SELECT name, label, release_date, eol_from, eoas_from, eoes_from, is_eol, "
+                    "is_maintained, latest, lts FROM eol_release WHERE eol_product = ?",
+                    (name,),
+                )
+            )
+            found.append(
+                EolProduct(
+                    name=name,
+                    label=head[0],
+                    category=head[1],
+                    link=head[2],
+                    eol_label=head[3],
+                    identifiers=((vendor, product),),
+                    releases=releases,
+                )
+            )
+        return found
+
+    def counts(self) -> dict[str, int]:
+        tables = ("cve", "cve_metric", "affected", "kev", "epss", "eol_product", "eol_release")
+        return {
+            table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+            for table in tables
+        }

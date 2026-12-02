@@ -1,0 +1,130 @@
+"""Normalised rows that every source adapter produces.
+
+Each datum keeps the name of the source that asserted it (rule: provenance on
+every datum). Sources are never merged into one "truth" row; the matcher
+chooses by a documented precedence and reports which source it used.
+
+Source naming: ``nvd`` (NVD's own analysis), ``cna:<shortName>`` (the CVE
+record's CNA container), ``adp:<shortName>`` (an ADP container such as
+``adp:CISA-ADP``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True, slots=True)
+class Metric:
+    source: str
+    cvss_version: str  # "4.0", "3.1", "3.0" or "2.0"
+    vector: str
+    base_score: float
+    severity: str = ""  # as given by the source, lower-case; "" when not given
+
+
+@dataclass(frozen=True, slots=True)
+class Affected:
+    """One statement that a product (and version range) is or is not affected.
+
+    ``vendor``/``product`` are CPE-style names (lower-case) when the source
+    gives a CPE; otherwise ``product`` is the source's free-text product name
+    normalised by :func:`normalize_name` and ``vendor`` may be empty. Range
+    bounds are raw version strings; an empty string means "no bound".
+    """
+
+    source: str
+    vendor: str
+    product: str
+    cpe: str = ""
+    version: str = ""  # exact version, "" when a range or "all versions"
+    start_incl: str = ""
+    start_excl: str = ""
+    end_incl: str = ""
+    end_excl: str = ""
+    version_type: str = ""  # e.g. "semver", "rpm", "custom"; "" for NVD
+    status: str = "affected"  # "affected", "unaffected" or "unknown"
+    # True when the product is only vulnerable together with another component
+    # (an AND configuration in NVD). A match is then weaker evidence.
+    conditional: bool = False
+    raw_product: str = ""  # vendor/product as written by the source, for display
+
+
+@dataclass(frozen=True, slots=True)
+class CveRecord:
+    cve_id: str
+    state: str = "PUBLISHED"  # "PUBLISHED" or "REJECTED"
+    published: str = ""
+    modified: str = ""
+    title: str = ""
+    description: str = ""
+    assigner: str = ""
+    tags: tuple[str, ...] = ()  # e.g. "disputed", "unsupported-when-assigned"
+    nvd_status: str = ""  # NVD vulnStatus; "" when the record is not from NVD
+    metrics: tuple[Metric, ...] = ()
+    cwes: tuple[tuple[str, str], ...] = ()  # (source, "CWE-79")
+    references: tuple[tuple[str, str], ...] = ()  # (source, url)
+    affected: tuple[Affected, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class KevEntry:
+    cve_id: str
+    date_added: str
+    due_date: str = ""
+    ransomware: str = ""  # "Known", "Unknown" or ""
+    vendor_project: str = ""
+    product: str = ""
+    name: str = ""
+    required_action: str = ""
+    notes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class EolRelease:
+    name: str  # release cycle, e.g. "2.4" or "12"
+    label: str = ""
+    release_date: str = ""
+    eol_from: str = ""  # ISO date; "" when unknown or not planned
+    eoas_from: str = ""  # end of active support
+    eoes_from: str = ""  # end of extended (paid) support
+    is_eol: bool | None = None  # as stated by the source at build time
+    is_maintained: bool | None = None
+    latest: str = ""
+    lts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EolProduct:
+    name: str  # endoflife.date product id, e.g. "apache-http-server"
+    label: str = ""
+    category: str = ""
+    link: str = ""
+    eol_label: str = ""  # what "eol" means for this product, e.g. "Debian LTS"
+    # CPE (vendor, product) pairs that identify this product.
+    identifiers: tuple[tuple[str, str], ...] = ()
+    releases: tuple[EolRelease, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SyncState:
+    source: str
+    last_success: str = ""
+    cursor: dict[str, str] = field(default_factory=dict)
+    records: int = 0
+    detail: str = ""
+
+
+def normalize_name(text: str) -> str:
+    """CPE-style spelling of a free-text vendor or product name.
+
+    "Apache HTTP Server" -> "apache_http_server". Used only as a fallback join
+    key when a source gives no CPE; it is a heuristic, not an identity.
+    """
+    out = []
+    for char in text.strip().lower():
+        if char.isascii() and (char.isalnum() or char in "._-+"):
+            out.append(char)
+        elif out and out[-1] != "_":
+            out.append("_")
+    return "".join(out).strip("_")

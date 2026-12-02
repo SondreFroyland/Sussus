@@ -51,6 +51,7 @@ ALLOWED_MODULES: Final = frozenset(
         "collections.abc",
         "contextlib",
         "contextvars",
+        "csv",
         "dataclasses",
         "datetime",
         "defusedxml.ElementTree",
@@ -60,6 +61,7 @@ ALLOWED_MODULES: Final = frozenset(
         "fcntl",
         "functools",
         "getpass",
+        "gzip",
         "hashlib",
         "hmac",
         "io",
@@ -92,6 +94,8 @@ ALLOWED_MODULES: Final = frozenset(
         "xml.etree.ElementTree",
         "yaml",
         "yaml.constructor",
+        "zipfile",
+        "zlib",
     }
 )
 # Allowed modules that exist on one platform only. Where one is missing its
@@ -107,6 +111,11 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"NmapCommand"}),
     "sussus.net.guarded": frozenset({"GuardedNet", "UnresolvableHostError"}),
     "sussus.net.local": frozenset({"local_addresses"}),
+    # The db-sync client reaches a fixed list of public data hosts with GET
+    # only; it cannot be pointed at a scan target.
+    "sussus.net.sync_client": frozenset(
+        {"Download", "SyncClient", "SyncHttpError", "SyncResponse"}
+    ),
     "sussus.net.nmap": frozenset(
         {
             "DISCOVERY_TCP_PORTS",

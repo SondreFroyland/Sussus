@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+import hashlib
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import yaml
 from sussus.engagement.models import LoadedEngagement, parse_engagement
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
+from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
 from sussus.scope.guard import Permit, ScopeDecision, ScopeGuard
@@ -140,3 +142,56 @@ def fast_limiter() -> RateLimiter:
 
 def make_net(guard: ScopeGuard, backend: FakeBackend) -> GuardedNet:
     return GuardedNet(guard, fast_limiter(), backend)
+
+
+class FakeSyncClient(SyncClient):
+    """Serves canned bodies for ``db sync`` adapters; records every request.
+
+    ``routes`` maps a URL to bytes (status 200) or to (status, headers, bytes).
+    An unknown URL answers 404, like a real server.
+    """
+
+    def __init__(
+        self, routes: dict[str, bytes | tuple[int, dict[str, str], bytes]] | None = None
+    ) -> None:
+        self.routes = routes or {}
+        self.requests: list[tuple[str, dict[str, str]]] = []
+
+    def _lookup(self, url: str, headers: Mapping[str, str] | None) -> SyncResponse:
+        self.requests.append((url, dict(headers or {})))
+        entry = self.routes.get(url, (404, {}, b""))
+        status, response_headers, body = entry if isinstance(entry, tuple) else (200, {}, entry)
+        return SyncResponse(url, status, {k.lower(): v for k, v in response_headers.items()}, body)
+
+    def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        max_bytes: int = 64 * 1024 * 1024,
+    ) -> SyncResponse:
+        response = self._lookup(url, headers)
+        if len(response.body) > max_bytes:
+            raise SyncHttpError(f"{url}: body larger than {max_bytes} bytes")
+        return response
+
+    def download(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        max_bytes: int,
+        headers: Mapping[str, str] | None = None,
+    ) -> Download:
+        response = self._lookup(url, headers)
+        if response.status != 200:
+            raise SyncHttpError(f"{url}: HTTP {response.status}")
+        if len(response.body) > max_bytes:
+            raise SyncHttpError(f"{url}: body larger than {max_bytes} bytes")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(response.body)
+        digest = hashlib.sha256(response.body).hexdigest()
+        return Download(url, dest, len(response.body), digest, response.headers)
+
+    def close(self) -> None:
+        pass

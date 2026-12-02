@@ -50,3 +50,25 @@ designation and the licence are reproduced in the copy, so both follow here.
 
 The CISA ADP data inside the records is also published in
 <https://github.com/cisagov/vulnrichment>, whose `LICENSE` file is CC0 1.0 Universal.
+
+## Release listing (added with the adapter)
+
+| File | Fetched from | Trimmed |
+|---|---|---|
+| `releases.sample.json` | <https://api.github.com/repos/CVEProject/cvelistV5/releases?per_page=2>, 2026-12-02 about 16:35 UTC (one unauthenticated request) | **Yes.** Of each release only `tag_name`, `name`, `published_at` and `assets` are kept, and of each asset only `name`, `size`, `digest` and `browser_download_url`; values are unchanged. Dropped release keys: `assets_url`, `author`, `body`, `created_at`, `draft`, `html_url`, `id`, `immutable`, `node_id`, `prerelease`, `tarball_url`, `target_commitish`, `updated_at`, `upload_url`, `url`, `zipball_url`. Dropped asset keys: `content_type`, `created_at`, `download_count`, `id`, `label`, `node_id`, `state`, `updated_at`, `uploader`, `url`. |
+
+This is where the adapter's release-list field names (`tag_name`, `assets[].name`, `size`,
+`digest`) were checked. The adapter builds download URLs from the tag and the asset name and
+does not read `browser_download_url`; the sample shows that the two agree.
+
+## Records added after the adapter review
+
+Both are members of
+<https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-01_at_end_of_day/2026-12-01_delta_CVEs_at_end_of_day.zip>
+(3 714 112 bytes, sha256 `e4e44ec5…dc7108`), downloaded on 2026-12-02 through the adapter's own
+sync client during the review. Byte-identical to the zip members, not trimmed.
+
+| File | Member | Why it is here |
+|---|---|---|
+| `CVE-2026-116225.json` | `deltaCves/CVE-2026-116225.json` | Erlang/OTP. Three `affected` entries with the same CPE; every affected range is `lessThan: "*"` and is closed only by `changes[]` (three `unaffected` points, one per release branch), with `versionType` `otp` and `git`. Without `changes[]` every fixed release would be read as affected. |
+| `CVE-2026-125615.json` | `deltaCves/CVE-2026-125615.json` | Movable Type. `defaultStatus: "affected"` next to a `versions[]` that lists only the fixed releases as `unaffected`: the default is the only statement that anything is affected. No `cpes`, no `versionType`. |

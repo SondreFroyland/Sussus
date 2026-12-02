@@ -1,0 +1,52 @@
+[
+  {
+    "tag_name": "cve_2026-12-02_1600Z",
+    "name": "CVE 2026-12-02_1600Z",
+    "published_at": "2026-12-02T16:28:31Z",
+    "assets": [
+      {
+        "name": "2026-12-02_all_CVEs_at_midnight.zip.zip",
+        "size": 680914918,
+        "digest": "sha256:5f6f2e7303f6a9d51fd10e7d6aec535b29a0cc4e2113e4d3dc823f62ed6afcda",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1600Z/2026-12-02_all_CVEs_at_midnight.zip.zip"
+      },
+      {
+        "name": "2026-12-02_delta_CVEs_at_1600Z.zip",
+        "size": 1127510,
+        "digest": "sha256:3057388ff4bdad463aaff8ad897960a8d027231cbb157ce8652f646a48a47ba9",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1600Z/2026-12-02_delta_CVEs_at_1600Z.zip"
+      },
+      {
+        "name": "release_notes.md",
+        "size": 11077,
+        "digest": "sha256:0f7b0b896773c0ce8954e4b049c0fee93c5f350e7fe89f07d10e783fb133c926",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1600Z/release_notes.md"
+      }
+    ]
+  },
+  {
+    "tag_name": "cve_2026-12-02_1500Z",
+    "name": "CVE 2026-12-02_1500Z",
+    "published_at": "2026-12-02T15:30:50Z",
+    "assets": [
+      {
+        "name": "2026-12-02_all_CVEs_at_midnight.zip.zip",
+        "size": 680914918,
+        "digest": "sha256:5f6f2e7303f6a9d51fd10e7d6aec535b29a0cc4e2113e4d3dc823f62ed6afcda",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1500Z/2026-12-02_all_CVEs_at_midnight.zip.zip"
+      },
+      {
+        "name": "2026-12-02_delta_CVEs_at_1500Z.zip",
+        "size": 977450,
+        "digest": "sha256:efc619232669a92a7a152e78f5809959834db7c688beedaa48795a147fec5cf9",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1500Z/2026-12-02_delta_CVEs_at_1500Z.zip"
+      },
+      {
+        "name": "release_notes.md",
+        "size": 9778,
+        "digest": "sha256:6912cb12647028eb50ab98258c7415752afbf861335c482006c63d3d92d1d47a",
+        "browser_download_url": "https://github.com/CVEProject/cvelistV5/releases/download/cve_2026-12-02_1500Z/release_notes.md"
+      }
+    ]
+  }
+]

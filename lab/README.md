@@ -30,8 +30,38 @@ for `lab.test`, and both canaries log a deliberate connection (ARP + TCP SYN).
 | 172.29.0.66 | canary `outside` | Out of scope |
 | 172.28.0.250, 172.29.0.250 | scanner | Runs Sussus; on both networks on purpose |
 
-More planted weaknesses (weak TLS, SMBv1, zone transfer, exposed files, …)
-are added in phase 4 together with the checks that find them.
+### Check-family hosts (`compose.d/<family>.yml`)
+
+Each planted weakness has a hardened twin, so every check has a positive and a
+negative recording. Always start the lab with `-f docker-compose.yml` plus every
+`compose.d/*.yml`.
+
+| Address | Service | Planted for |
+|---|---|---|
+| .12 / .13 / .14 | nginx hardened / nginx with old JS libraries and a WordPress generator tag / PHP 7.2 | Negative control, `web-js-libraries`, `web-app-versions` |
+| .33 | Redis with a password | Negative for `redis-no-auth` |
+| .40 / .41 | nginx TLS 1.0/1.1, NULL and anonymous suites, expired self-signed RSA-1024/SHA-1 certificate / hardened twin | TLS family |
+| .42 (8443) / .43 | CA-issued certificate valid only from 2040, MD5 / plain HTTP on 443 | TLS family negatives and edge cases |
+| .60 / .61 | OpenSSH 9.2 with legacy key exchange, CBC ciphers, weak MACs / hardened twin | SSH family |
+| .62 / .63 | OpenSSH 6.7 offering protocol 2 and 1 (SSH-1.99) / protocol 1 only (SSH-1.5) | `ssh-protocol-v1` |
+| .70 / .71 | Apache and nginx with listings, `.git`, `.env`, backups, phpinfo, status pages, CORS, cookies | Web family |
+| .72 / .73 | Hardened twins (.73 returns a soft-404 page that mentions the markers) | Web family negatives |
+| .74 / .76 (8080) | Tomcat with the Manager limited to localhost / open Tomcat HTML Manager | `http-admin-panel` |
+| .75 | Stock httpd 2.4.62 | `http-default-page` |
+| .80-.82 | FTP without anonymous login, MongoDB and Memcached with authentication | Services family negatives |
+| .83 / .84 | Elasticsearch 7.17 without / with security | `elasticsearch-no-auth` |
+| .85 / .86 (2375) | Docker Engine API stub (not a daemon): open / 401 | `docker-api-exposed` |
+| .87 / .88 | rsync listing modules / `list = no` | `rsync-modules-listed` |
+| .89 / .90 | VNC without / with authentication | `vnc-no-auth` |
+| .91 / .92 (23) | busybox telnetd / HTTP on port 23 | `telnet-cleartext` |
+| .100 / .101 | Samba with SMB1 and optional signing / SMB2+ with signing required | SMB checks |
+| .102 / .103 / .104 | xrdp standard RDP security / xrdp TLS without NLA / FreeRDP with NLA only | `rdp-no-nla` |
+| .110 / .111 | BIND allowing / refusing zone transfers of `netsvc.lab.test` | `dns-zone-transfer` |
+| .112 / .113 / .114 | Lab root and `example.com` / open resolver / refusing resolver | `dns-open-resolver` |
+
+The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
+container. It is on the internal network only, unprivileged and without the
+Docker socket.
 
 ## The canaries
 

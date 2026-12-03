@@ -24,7 +24,80 @@ REPO = Path(__file__).parents[2]
 LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
-PORTS = "21,22,53,80,443,6379,11211,27017"
+PORTS = "21,22,23,53,80,139,443,445,873,2375,3389,5900,6379,8080,8443,9200,11211,27017"
+# (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
+# checks need Nmap, so they are expected from the Nmap engine's scan only.
+PLANTED = {
+    ("172.28.0.21", "ftp-anonymous"),
+    ("172.28.0.30", "redis-no-auth"),
+    ("172.28.0.31", "mongodb-no-auth"),
+    ("172.28.0.32", "memcached-no-auth"),
+    ("172.28.0.13", "web-js-libraries"),
+    ("172.28.0.13", "web-app-versions"),
+    ("172.28.0.14", "web-app-versions"),
+    ("172.28.0.40", "tls-legacy-protocol"),
+    ("172.28.0.40", "tls-weak-cipher"),
+    ("172.28.0.40", "tls-cert-expired"),
+    ("172.28.0.40", "tls-cert-self-signed"),
+    ("172.28.0.40", "tls-weak-key"),
+    ("172.28.0.42", "tls-cert-expired"),
+    ("172.28.0.60", "ssh-weak-kex"),
+    ("172.28.0.60", "ssh-weak-cipher"),
+    ("172.28.0.60", "ssh-weak-mac"),
+    ("172.28.0.62", "ssh-protocol-v1"),
+    ("172.28.0.63", "ssh-protocol-v1"),
+    ("172.28.0.70", "http-directory-listing"),
+    ("172.28.0.70", "http-exposed-git"),
+    ("172.28.0.70", "http-exposed-env"),
+    ("172.28.0.70", "http-exposed-backup"),
+    ("172.28.0.70", "http-phpinfo"),
+    ("172.28.0.70", "http-admin-panel"),
+    ("172.28.0.70", "http-cors-misconfig"),
+    ("172.28.0.70", "http-insecure-cookie"),
+    ("172.28.0.71", "http-directory-listing"),
+    ("172.28.0.76", "http-admin-panel"),
+    ("172.28.0.83", "elasticsearch-no-auth"),
+    ("172.28.0.85", "docker-api-exposed"),
+    ("172.28.0.87", "rsync-modules-listed"),
+    ("172.28.0.89", "vnc-no-auth"),
+    ("172.28.0.91", "telnet-cleartext"),
+    ("172.28.0.113", "dns-open-resolver"),
+}
+NMAP_ONLY = {
+    ("172.28.0.100", "smbv1-enabled"),
+    ("172.28.0.100", "smb-signing-not-required"),
+    ("172.28.0.102", "rdp-no-nla"),
+    ("172.28.0.103", "rdp-no-nla"),
+}
+# Hardened twins: only these general findings are true of them.
+TWINS = [
+    "172.28.0.12",
+    "172.28.0.33",
+    "172.28.0.41",
+    "172.28.0.61",
+    "172.28.0.72",
+    "172.28.0.73",
+    "172.28.0.74",
+    "172.28.0.80",
+    "172.28.0.81",
+    "172.28.0.82",
+    "172.28.0.84",
+    "172.28.0.86",
+    "172.28.0.88",
+    "172.28.0.90",
+    "172.28.0.92",
+    "172.28.0.101",
+    "172.28.0.104",
+    "172.28.0.111",
+    "172.28.0.114",
+]
+TRUE_OF_TWINS = {
+    "http-security-headers",
+    "https-hsts-missing",
+    "http-default-page",
+    "http-risky-methods",
+    "tls-cert-self-signed",
+}
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SUSSUS_LAB") != "1" or shutil.which("docker") is None,
@@ -97,6 +170,22 @@ def lab_state() -> dict[str, object]:
             info["RestartCount"],
         )
     state["redis DBSIZE"] = compose("exec", "-T", "redis", "redis-cli", "DBSIZE").stdout.strip()
+    # Data and configuration the check families planted (each script only reads).
+    for family, shell in (("services", "bash"), ("web", "sh")):
+        result = subprocess.run(
+            [shell, f"{family}/snapshot.sh"], cwd=LAB, capture_output=True, text=True, check=True
+        )
+        state[f"{family} snapshot"] = result.stdout
+    for service, command in (
+        ("netsvc-smb-weak", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
+        ("netsvc-smb-hardened", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
+        ("netsvc-dns-axfr-open", "dig +norecurse @127.0.0.1 netsvc.lab.test SOA +short"),
+        ("netsvc-dns-axfr-closed", "dig +norecurse @127.0.0.1 netsvc.lab.test SOA +short"),
+        ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
+        ("ssh-hardened", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
+        ("tls-weak", "sha256sum /etc/nginx/tls/*"),
+    ):
+        state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
 
 
@@ -165,6 +254,30 @@ def test_scan_finds_the_lab_services_and_stays_in_scope(engine: str) -> None:
     assert "172.28.0.99" not in out.split("Scan id")[1]
     assert "172.29.0.66" not in out
     assert canary_hits() == before, "the scanner sent traffic to an out-of-scope or excluded host"
+
+
+FINDINGS_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-LOCAL-001/*.sqlite")[0])
+scans = [s for (s,) in db.execute("SELECT id FROM scans ORDER BY rowid")]
+print(json.dumps([
+    [list(r) for r in db.execute("SELECT host, plugin_id FROM findings WHERE scan_id=?", (s,))]
+    for s in scans[-2:]
+]))
+"""
+
+
+def test_checks_find_the_planted_weaknesses_and_spare_the_twins() -> None:
+    """Runs after both scans above (nmap first, then connect)."""
+    nmap_scan, connect_scan = (
+        {tuple(pair) for pair in scan}
+        for scan in json.loads(scanner("python", "-c", FINDINGS_SQL).stdout)
+    )
+    assert nmap_scan >= PLANTED | NMAP_ONLY, sorted((PLANTED | NMAP_ONLY) - nmap_scan)
+    assert connect_scan >= PLANTED, sorted(PLANTED - connect_scan)
+    for found in (nmap_scan, connect_scan):
+        wrong = sorted((h, p) for h, p in found if h in TWINS and p not in TRUE_OF_TWINS)
+        assert wrong == [], f"false positives on hardened twins: {wrong}"
 
 
 def test_audit_log_of_the_scans_verifies() -> None:

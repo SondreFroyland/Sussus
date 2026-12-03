@@ -515,6 +515,55 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 - The curated CPE product table from phase 2 was checked against the synced NVD data: two
   names were wrong (IIS, Express) and are corrected.
 
+**2026-12-03, phase 4.**
+
+- Plugin framework as planned in section 12: metadata validated at load (the CVSS 3.1 score
+  is computed from the vector and the severity must match its band), YAML for fixed
+  requests with literal matchers and bounded regexes, Python for conversations. Checks get
+  a `ProbeContext` only: bounded TCP sessions, read-only HTTP, one TLS handshake, and
+  allow-listed NSE scripts, all through `GuardedNet`. External plugin files are checked for
+  imports before they are loaded (stops honest mistakes; not a sandbox).
+- Every check has a positive and a negative transcript. Most are recorded in the lab
+  against a planted service and its hardened twin; synthetic ones are labelled as such
+  (NFS, SSL 3.0/RC4/EXPORT acceptance, TLS hostname mismatch, the SMB fixtures, which are
+  Nmap output from the lab transplanted into the transcript). Replay fails if a check sends
+  anything other than what it sent in the lab.
+- 38 built-in checks: the three reference checks, then five families built in parallel
+  (TLS 6, SSH 4, web 11, unauthenticated services 9, SMB/RDP/DNS 5) and the two inventory
+  checks below. Each family was reviewed adversarially against the whole lab (false
+  positives first) and fixed; 28 reviewer findings were real and fixed.
+- Framework changes the families asked for: NSE check runs skip `-sV` (it took 80 s of a 60 s
+  budget against an NLA-only RDP server); host-script output reaches checks (SMB scripts
+  are `hostrule`); `per_host` checks run once per host (SMB on 139 and 445); an observation
+  may carry its own CVSS vector (open Tomcat Manager 9.8 next to status pages 5.3; CORS
+  without credentials 4.3); HTTP transport errors count as "no result", not "plugin error";
+  the certificate handshake excludes anonymous suites.
+- Decisions on the families' open questions: `ssh-weak-mac` keeps `umac-64` (low; RFC 4418
+  calls 64-bit tags adequate for many uses, so the description says so) and therefore
+  reports stock OpenSSH; `tls-cert-hostname-mismatch` keeps the CN fallback for
+  certificates without DNS names (RFC 6125 6.4.4; RFC 9525 forbids it, and the summary
+  cites both); `rdp-no-nla` keeps its fixed 19-byte X.224 request as a fallback when the
+  Nmap script fails (read-only, no cookie, closes before TLS); IIS directory listings and
+  default pages are not detected (no primary source for the markup); the open Tomcat Manager
+  stays in the CI lab (internal network, no Docker socket).
+- Third-party components: OSV (npm, GitHub advisories) added as a source. `web-js-libraries`
+  identifies libraries by licence banner (confirmed) or versioned path (probable) and fetches
+  only same-origin scripts; `web-app-versions` reads generator tags and `X-Powered-By`.
+  Components are matched locally against the database. OSV limits: advisories without a CVE
+  alias are not stored, CVSS 4.0 vectors are not scored, `last_known_affected_version_range`
+  is ignored.
+- State-unchanged test: the lab integration run snapshots every planted service (container
+  start time and restart count, data counts, served files and configuration) before the
+  scans and compares after.
+- Lab demo (2026-12-03, WSL2, 51 hosts up, 18 ports, all 38 checks): the Nmap engine found
+  every planted weakness (120 findings), the connect engine all except the four that need
+  Nmap (85 findings); hardened twins only showed findings that are true of them (missing
+  security headers, self-signed lab certificates, no HSTS). The integration test asserts
+  both. Known gaps: the connect engine marks no service as TLS, so web checks on 443 send
+  plain HTTP there and TLS-only weaknesses are found by the Nmap engine only;
+  `dns-zone-transfer` needs a zone name in scope, which the main lab engagement does not
+  have (its positive is recorded from the family's own scanner).
+
 ## 18. Known limits of what I can verify
 
 - Until WSL, Docker and Nmap are installed on this machine, I can run unit tests (Phase 1)

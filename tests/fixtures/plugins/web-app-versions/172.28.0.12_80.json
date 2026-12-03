@@ -1,0 +1,79 @@
+{
+ "format": 1,
+ "plugin": "web-app-versions",
+ "address": "172.28.0.12",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.12/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:25:59 GMT"
+     ],
+     [
+      "content-type",
+      "application/octet-stream"
+     ],
+     [
+      "content-length",
+      "9"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ]
+    ],
+    "body": "aGFyZGVuZWQK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "hardened nginx announces nothing"
+ }
+}

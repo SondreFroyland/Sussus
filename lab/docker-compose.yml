@@ -22,6 +22,10 @@ networks:
       config:
         - subnet: 172.28.0.0/24
         - subnet: fd00:28::/64
+          # Most services get only a fixed IPv4 address, so Docker hands out
+          # their IPv6 addresses in order from fd00:28::2. Keep that away from
+          # the fixed ones (::10, ::99, ::250): with ~60 containers it reached ::10.
+          ip_range: fd00:28::1:0/112
   outside:
     internal: true
     ipam:

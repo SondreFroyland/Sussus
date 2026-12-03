@@ -1,0 +1,80 @@
+{
+ "format": 1,
+ "plugin": "web-app-versions",
+ "address": "172.28.0.13",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.13/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:25:59 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "469"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 23:35:51 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b10ab57-1d5\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sPgo8aGVhZD4KPHRpdGxlPlN1c3N1cyBsYWI6IG9sZCBKYXZhU2NyaXB0IGxpYnJhcmllczwvdGl0bGU+CjxtZXRhIG5hbWU9ImdlbmVyYXRvciIgY29udGVudD0iV29yZFByZXNzIDUuOC4xIj4KPHNjcmlwdCBzcmM9Ii9qcy9qcXVlcnktMy40LjEubWluLmpzIj48L3NjcmlwdD4KPHNjcmlwdCBzcmM9Ii9qcy9hbmd1bGFyLm1pbi5qcyI+PC9zY3JpcHQ+CjxzY3JpcHQgc3JjPSJodHRwczovL2NkbmpzLmNsb3VkZmxhcmUuY29tL2FqYXgvbGlicy9tb21lbnQuanMvMi4yNC4wL21vbWVudC5taW4uanMiPjwvc2NyaXB0Pgo8L2hlYWQ+Cjxib2R5PkxhYiBwYWdlLiBUaGUgc2NyaXB0cyBhcmUgc3R1YnM6IG9ubHkgdGhlaXIgbGljZW5jZSBiYW5uZXJzIGFyZSByZWFsLiBUaGlzIGlzIG5vdCBXb3JkUHJlc3M6IHRoZSBnZW5lcmF0b3IgdGFnIGlzIHBsYW50ZWQuPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "wordpress 5.8.1",
+  "note": "WordPress generator meta tag"
+ }
+}

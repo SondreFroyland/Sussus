@@ -52,6 +52,7 @@ meta:
     ports: [8080]
     tls: false                       # optional
   requires: []                       # [nmap] for checks that run NSE scripts
+  per_host: false                    # true: run once per host, on the first service that answers
 ```
 
 The score is computed from the vector (`sussus/plugins/cvss.py`), never typed by
@@ -91,20 +92,29 @@ For anything with a conversation or binary parsing. A module defines
 ```python
 from sussus.plugins.api import AppliesTo, Observation, Plugin, PluginMeta, ProbeContext
 
+
 class MyCheck(Plugin):
     meta = PluginMeta(...)
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        async with ctx.tcp() as session:          # bounded TCP conversation
+        async with ctx.tcp() as session:  # bounded TCP conversation
             await session.send(b"...")
             reply = await session.read_until(b"\r\n", 4096, wait=3.0)
         response = await ctx.http("GET", "/path")  # read-only HTTP (https if the service is TLS)
-        result = await ctx.tls()                   # one TLS handshake: version, cipher, leaf certificate
+        result = await ctx.tls()  # one TLS handshake: version, cipher, leaf certificate
         outputs = await ctx.nse(("smb-protocols",))  # allow-listed NSE scripts; requires: [nmap]
         return [Observation(summary="...", excerpt="...", confidence=...)]
 
+
 PLUGIN = MyCheck()
 ```
+
+When one check covers cases of different weight (an open Tomcat Manager next
+to a status page), an `Observation` can carry its own `cvss_v31`; the finding's
+severity then follows that vector instead of the metadata's.
+
+`ctx.nse` runs Nmap against the one port with only the requested scripts and no
+version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
 
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than

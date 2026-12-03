@@ -1,0 +1,70 @@
+{
+ "format": 1,
+ "plugin": "web-app-versions",
+ "address": "172.28.0.14",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.38",
+  "extra_info": "(Debian)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.38 ((Debian))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.38:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.14/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:26:00 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.38 (Debian)"
+     ],
+     [
+      "x-powered-by",
+      "PHP/7.2.34"
+     ],
+     [
+      "content-length",
+      "20"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "U3Vzc3VzIGxhYjogUEhQIDcuMgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "php 7.2.34",
+  "note": "X-Powered-By: PHP/7.2.34"
+ }
+}

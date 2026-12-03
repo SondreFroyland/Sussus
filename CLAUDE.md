@@ -3,7 +3,7 @@
 Vulnerability scanner for authorised security testing (detection only). Python 3.12+, asyncio.
 Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log).
 
-## Status (2026-12-02)
+## Status (2026-12-03)
 
 - Phases 0-2 done. Phase 1 was reviewed adversarially and hardened (see decision log).
 - Phase 2: `sussus scan` runs live (Nmap engine, connect-scanner fallback), with operator
@@ -13,25 +13,17 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `matching/`, findings and priority after `scan`. Source facts: `docs/data-sources.md`.
   A synced database for the lab lives at `lab/work/vulndb/vulndb.sqlite` (git-ignored,
   1.5 GB); `tests/integration/test_vulndb_real.py` runs only when it exists.
-- Phase 4 in progress (2026-12-03). Done and committed: TCP sessions and TLS handshakes in
-  `sussus.net`, plugin framework (`sussus/plugins/`: api, context, replay, yaml_plugin,
-  loader, safety, engine, cvss), checks stage in the runner, `plugins list`, NSE allow-list,
-  guide `docs/plugins.md`, lab state-unchanged test, OSV source + `web-js-libraries` and
-  `web-app-versions` (components matched locally via `matching.matcher.component_findings`).
-- Phase 4 still open: 35 plugins from five check families are being built by background
-  workflow `build-phase4-check-families` (run wf_c9151ac2-1a1; resume with the same script
-  and run id). They live in `plugins_dev/<family>/`, lab services in `lab/compose.d/<family>.yml`,
-  fixtures in `tests/fixtures/plugins/`, uncommitted. When it finishes: move them to
-  `src/sussus/plugins_builtin/`, rebuild the lab scanner image, record `web-js-libraries` and
-  `web-app-versions` (lab .13/.14, negative .12), add the families' state snapshots to
-  `tests/integration/test_lab.py::lab_state`, full lab run, decision log, push, CI.
-- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
-- `plugins list`, `report`, `diff` are stubs that exit 3.
+- Phase 4 (2026-12-03): plugin framework (`sussus/plugins/`), 38 built-in checks in
+  `sussus/plugins_builtin/` (reference checks, five families, JS libraries and app versions
+  matched against OSV/NVD locally), recordings in `tests/fixtures/plugins/<id>/`, lab
+  services per family in `lab/compose.d/<family>.yml` (hosts table in `lab/README.md`),
+  state-unchanged snapshot in `tests/integration/test_lab.py::lab_state`. Decision log has
+  the phase 4 entry. Open before calling phase 4 done: full lab run green, push, CI green.
+- Next: phase 5 (HTML/JSON/CSV report nb/en, `diff`), phase 6 (end-to-end, docs, packaging).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+- `report` and `diff` are stubs that exit 3.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI is green there: job `quality` (ruff, mypy, pytest) and job `lab` (integration tests, about 10 minutes).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
-- Carry into phase 4: `ProbeContext` should hold the per-host slot for the life of a
-  connection; state-unchanged check of lab services after a scan.
 
 ## Commands
 
@@ -89,3 +81,6 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   it in the same `wsl` invocation, or run `docker compose up -d` again first.
 - Refused connections on Windows loopback take about 2 s; on Linux they are instant.
 - `.gitattributes` forces LF line endings.
+- Lab IPv6: most services have only a fixed IPv4 address; dynamic IPv6 comes from `fd00:28::1:0/112`.
+  Give new fixed IPv6 addresses outside that range.
+- Plugin modules are cached per file for the life of the process (`loader._python`).

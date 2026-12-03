@@ -1,0 +1,176 @@
+{
+ "format": 1,
+ "plugin": "web-js-libraries",
+ "address": "172.28.0.13",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.13/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:26:00 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "469"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 23:35:51 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b10ab57-1d5\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sPgo8aGVhZD4KPHRpdGxlPlN1c3N1cyBsYWI6IG9sZCBKYXZhU2NyaXB0IGxpYnJhcmllczwvdGl0bGU+CjxtZXRhIG5hbWU9ImdlbmVyYXRvciIgY29udGVudD0iV29yZFByZXNzIDUuOC4xIj4KPHNjcmlwdCBzcmM9Ii9qcy9qcXVlcnktMy40LjEubWluLmpzIj48L3NjcmlwdD4KPHNjcmlwdCBzcmM9Ii9qcy9hbmd1bGFyLm1pbi5qcyI+PC9zY3JpcHQ+CjxzY3JpcHQgc3JjPSJodHRwczovL2NkbmpzLmNsb3VkZmxhcmUuY29tL2FqYXgvbGlicy9tb21lbnQuanMvMi4yNC4wL21vbWVudC5taW4uanMiPjwvc2NyaXB0Pgo8L2hlYWQ+Cjxib2R5PkxhYiBwYWdlLiBUaGUgc2NyaXB0cyBhcmUgc3R1YnM6IG9ubHkgdGhlaXIgbGljZW5jZSBiYW5uZXJzIGFyZSByZWFsLiBUaGlzIGlzIG5vdCBXb3JkUHJlc3M6IHRoZSBnZW5lcmF0b3IgdGFnIGlzIHBsYW50ZWQuPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/js/jquery-3.4.1.min.js",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.13/js/jquery-3.4.1.min.js",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:26:00 GMT"
+     ],
+     [
+      "content-type",
+      "application/javascript"
+     ],
+     [
+      "content-length",
+      "138"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 23:31:45 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b10aa61-8a\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "LyohIGpRdWVyeSB2My40LjEgfCAoYykgSlMgRm91bmRhdGlvbiBhbmQgb3RoZXIgY29udHJpYnV0b3JzIHwganF1ZXJ5Lm9yZy9saWNlbnNlICovCi8qIFN1c3N1cyBsYWIgc3R1YjogYmFubmVyIG9ubHksIG5vIGxpYnJhcnkgY29kZS4gKi8K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/js/angular.min.js",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.13/js/angular.min.js",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:26:00 GMT"
+     ],
+     [
+      "content-type",
+      "application/javascript"
+     ],
+     [
+      "content-length",
+      "140"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 23:31:45 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b10aa61-8c\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "LyoKIEFuZ3VsYXJKUyB2MS43LjgKIChjKSAyMDEwLTIwMTggR29vZ2xlLCBJbmMuIGh0dHA6Ly9hbmd1bGFyanMub3JnCiBMaWNlbnNlOiBNSVQKKi8KLyogU3Vzc3VzIGxhYiBzdHViOiBiYW5uZXIgb25seSwgbm8gbGlicmFyeSBjb2RlLiAqLwo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 3,
+  "contains": "jquery 3.4.1",
+  "note": "jQuery 3.4.1 and AngularJS 1.7.8 by banner, moment 2.24.0 by CDN path"
+ }
+}

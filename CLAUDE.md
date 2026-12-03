@@ -35,8 +35,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not yet run in the lab or on Windows/WSL.
 - Devops check family (2026-12-03, branch `claude/sussus-plugin-ideas-1659dc`): `docker-registry-open`,
   `jenkins-anonymous-read`, `kubernetes-anonymous-access` (42 checks), lab hosts .120-.125
-  (`lab/compose.d/devops.yml`). Next: debug endpoints (Spring Actuator, Symfony profiler,
-  trace.axd) with real apps in the lab; then CouchDB, Solr, Consul, etcd, Prometheus.
+  (`lab/compose.d/devops.yml`).
+- Debug endpoints (2026-12-03, same branch as the web work): `spring-boot-actuator-exposed`,
+  `symfony-profiler-exposed`, `aspnet-trace-exposed` (45 checks), lab .140-.146
+  (`lab/compose.d/debug.yml`; Symfony from Ubuntu's packages, ASP.NET on Mono). The web
+  stage never requests debug endpoints (`debug_endpoint` in `web/urls.py`, also in the
+  browser). Next: CouchDB, Solr, Consul, etcd, Prometheus; ELMAH has no check yet.
 - Web application testing, milestones 0-8 done (2026-12-03, branch
   `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
   `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page

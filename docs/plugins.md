@@ -34,6 +34,15 @@ negotiable:
 - **Redact sensitive evidence.** When the evidence is itself a secret (`.env`,
   `.git/config`, configuration dumps, database lists), keep key names, sizes and
   a hash: use `redact_pairs()` and `fingerprint()` and set `redacted=True`.
+- **Debug endpoints: read the list, open nothing.** A heap dump is written for
+  every GET or HEAD of `/actuator/heapdump`; `Trace.axd?clear=1` wipes the trace
+  log; an Actuator `env`, a Symfony profile and `trace.axd?id=N` hand out
+  secrets and other users' requests. The debug checks
+  (`spring-boot-actuator-exposed`, `symfony-profiler-exposed`,
+  `aspnet-trace-exposed`) read only a list or a redirect and say what it shows.
+  The web stage never requests these paths at all (`debug_endpoint` in
+  `sussus/web/urls.py`, applied to the crawler, the probes, the form submitter
+  and every request a page makes in the contained browser).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration.

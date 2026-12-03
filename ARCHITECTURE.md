@@ -1060,6 +1060,81 @@ Verified here: unit and `FakeBackend` scope tests, the browser tests with Chromi
 reviewers' reproductions run again after the fixes. Not verified: the lab run of these
 changes is CI's; Windows and WSL.
 
+### Debug endpoints (2026-12-03): Actuator, Symfony profiler, trace.axd
+
+The owner asked for the next devops item, debug endpoints (Spring Boot Actuator, the Symfony
+profiler), and then trace.axd. Research read the sources, not memory: the Actuator and
+actuator-autoconfigure sources jars 2.0.9-4.2.0 from Maven Central, web-profiler-bundle
+4.4.47, 6.4.51 and 7.4.24, Microsoft's reference source (`System.Web/Handlers/
+TraceHandler.cs`) and Mono 6.8's. docs.spring.io, symfony.com and learn.microsoft.com were
+not reachable; the documentation sources on raw.githubusercontent.com were read instead. A
+critic checked the load-bearing claims and corrected three (below).
+
+Three checks, each reading a list and opening nothing:
+
+- `spring-boot-actuator-exposed`: `GET /actuator`. The discovery page lists only endpoints
+  exposed over HTTP, so its link names are the evidence; nothing listed is ever requested.
+  A GET or HEAD of `heapdump` writes a heap dump (the lab's HEAD answered with
+  Content-Length 33369067), and `env`, `configprops`, `threaddump`, `httpexchanges` and
+  `logfile` return secrets or other users' requests. Accepted only as a JSON object whose
+  one key is `_links`, every link `{href, templated}`, with an Actuator media type
+  (`templated` may be missing under the v2/v3 types: before 3.0 the application's
+  ObjectMapper writes the links and may drop `false`). A server that answers a path that
+  does not exist the same way is not reported. High when `env`, `heapdump`, `configprops`,
+  `threaddump`, `httpexchanges`/`httptrace`, `logfile`, `jolokia`, `gateway`, `sessions` or
+  `shutdown` is listed; medium (5.3) when only operational endpoints are (beans, mappings,
+  metrics); nothing for Boot's defaults (health, info). "Probable": whether Spring Security
+  guards a listed endpoint cannot be told without requesting it.
+- `symfony-profiler-exposed`: the headers of `GET /` (`X-Debug-Token`,
+  `X-Debug-Token-Link`) and `GET /_profiler/`, which answers 302 to
+  `/_profiler/empty/search/results?limit=10` (`ProfilerController::homeAction`). The
+  redirect is not followed: the results list other clients' requests and tokens. No
+  profile is opened, ours included: its request panel shows the server's environment
+  (`APP_SECRET`, `DATABASE_URL`). The critic found that the "Token not found" page first
+  proposed as a probe starts a session on 4.4-7.0 (a state change), so it is not used. High
+  when the pages answer; medium when only the header shows the profiler collecting. The
+  token is six hex digits (a hash of it can be reversed), so evidence says only "present".
+- `aspnet-trace-exposed`: `GET /trace.axd`, no query. `?clear=` empties the log (any
+  value, `HttpRuntime.Profile.Reset()`), `?id=N` is another user's request with its
+  cookies, headers and form fields, so neither is ever sent. A finding needs status 200,
+  `Trace.axd?clear=1` and the class `tracecontent`: code literals in both Microsoft's and
+  Mono's handler (the headings are translatable resources on .NET Framework). Evidence:
+  rows listed, "Remaining:", whether a physical path is shown; no paths. The remote 403
+  "Trace Error" is not reported: on .NET Framework it is also the default configuration's
+  answer (the `localOnly` check runs before the `enabled` check).
+
+Found while designing these, and fixed first (it was a gap in the web stage, not in the new
+checks): the crawler would have followed a link or a robots.txt line to
+`/actuator/heapdump`, `Trace.axd?clear=1`, `trace.axd?id=0` or `/_profiler/<token>`, and the
+contained browser would have fetched `/_wdt/<token>` for the Symfony toolbar's script. Now
+`debug_endpoint` in `web/urls.py` refuses `heapdump`, `threaddump`, `jolokia`, `httptrace`,
+`httpexchanges`, `logfile`, `_profiler`, `_wdt`, `trace.axd` and `elmah.axd` in any
+segment, anything below `/actuator/`, and Spring Boot 1.x root endpoints (`/env`,
+`/configprops`, `/dump`, `/trace`, `/heapdump`, `/jolokia`), as written and as a lenient
+server reads the path. The crawler, probes and form submitter use it through
+`deny_reason` (reason `debug_endpoint`, audited and listed in the report), and the browser
+through a `refuse` callback the stage passes to `BrowserSession`. A Symfony profile token
+in a kept URL is masked (`/_profiler/<token>`). In the lab, a level 2 scan of pages that
+link to all of these refused 12 links and the toolbar's `/_wdt/<token>`, and the servers'
+logs show none of them.
+
+Lab (`lab/compose.d/debug.yml`, .140-.146): Spring Boot 4.2.0 with every endpoint exposed
+and heapdump granted / with defaults; Symfony 6.4.5 built from Ubuntu 24.04's packages
+(Composer's downloads come from GitHub, which this sandbox cannot reach; the app needs a
+four-line `Composer\InstalledVersions` shim) in dev with the profiler / in prod / in dev
+without the profiler's routes; ASP.NET on Mono 6.8 behind nginx (xsp4 from the same
+release does not start) with trace for remote clients / local only. Each logs every
+request. Recorded here: each check found exactly its planted case and stayed silent on the
+twins and on the other families' hosts.
+
+Not covered: Spring Boot 1.x and management base paths other than `/actuator`; Symfony's
+legacy `app_dev.php` and a profiler under a prefix no response names; IIS itself (the
+trace markers come from Microsoft's source, the recording from Mono); ELMAH (`elmah.axd`
+is refused by the web stage but has no check yet).
+Verified here: unit, scope and recording tests; the browser tests with Chromium; both
+debug lab tests against the family on this host (the scan ran from the host, not the
+lab's scanner container). Not verified: the full lab run (CI's), Windows and WSL.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

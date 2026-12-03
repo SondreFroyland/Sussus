@@ -49,6 +49,11 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
   restarted, planted data and configuration hash the same as before.
 - Lab: `test_audit_log_of_the_scans_verifies`: the audit chain ends exactly at
   the head the scan printed.
+- Lab: `test_debug_checks_read_the_lists_and_open_no_endpoint`: the debug family
+  (.140-.146) logs every request; after both scans each weak service saw the
+  check's fixed requests (positive control) and no service of the family was
+  ever asked for an Actuator endpoint, a heap dump, a Symfony profile or toolbar,
+  or `trace.axd` with a query.
 
 ## Web application testing stays within its level
 
@@ -83,6 +88,13 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
   `tests/unit/test_browser_flags.py` (a spinning page cannot hang a visit, the
   page cannot hand back more than 64 KiB, Playwright's disabled features are
   kept, the per-visit budget, clean-up after a second cancellation).
+- Debug endpoints are never requested by the web stage: `tests/unit/test_web_urls.py`
+  (`debug_endpoint`, spellings included), `test_web_crawl_scope.py` (links and
+  robots.txt lines to a heap dump, a profile or the trace log are refused and
+  audited), `test_browser_containment.py` (a page's script cannot make the
+  browser fetch `/_wdt/<token>` or `/actuator/heapdump`; the token is masked in
+  the audit log). Lab: `test_web_stage_never_requests_the_debug_endpoints` (level
+  2 against pages that link to them; the Symfony toolbar's own requests refused).
 - Confirmation: `tests/unit/test_web_config.py` and `tests/unit/test_cli_scan.py`
   (production targets need `--confirm-production`; a session target needs the
   session file and the reverse), `tests/unit/test_ui_app.py` (the web UI's
@@ -122,4 +134,4 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 42 checks and runs a dry run).
+installed on its own outside the checkout, lists 45 checks and runs a dry run).

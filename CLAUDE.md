@@ -40,7 +40,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `symfony-profiler-exposed`, `aspnet-trace-exposed` (45 checks), lab .140-.146
   (`lab/compose.d/debug.yml`; Symfony from Ubuntu's packages, ASP.NET on Mono). The web
   stage never requests debug endpoints (`debug_endpoint` in `web/urls.py`, also in the
-  browser). Next: CouchDB, Solr, Consul, etcd, Prometheus; ELMAH has no check yet.
+  browser, robots.txt sitemaps and `WebContext.fetch`). Reviewed adversarially (decision
+  log). Next: CouchDB, Solr, Consul, etcd, Prometheus; ELMAH has no check yet.
 - Web application testing, milestones 0-8 done (2026-12-03, branch
   `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
   `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page

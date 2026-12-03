@@ -1135,6 +1135,45 @@ Verified here: unit, scope and recording tests; the browser tests with Chromium;
 debug lab tests against the family on this host (the scan ran from the host, not the
 lab's scanner container). Not verified: the full lab run (CI's), Windows and WSL.
 
+Adversarial review of the above (same day), one blocking finding and four to fix:
+
+- Blocking: a robots.txt `Sitemap:` line was fetched after an origin check only.
+  `Sitemap: /actuator/heapdump;.xml` returned a 33 MB heap dump from the lab's Tomcat
+  (which drops `;.xml`), and `/Trace.axd?clear=1&x=.xml` would clear the trace. Sitemaps
+  now go through `deny_reason` and their refusals are audited. `WebContext.fetch` refuses
+  every debug endpoint before a request exists, so a missed call site cannot send one. The
+  lab's Spring robots.txt keeps the trap, and the web-stage test counts it among the
+  refusals.
+- The browser let through any URL `normalize` rejects (too long, invalid UTF-8 in the
+  query), past the deny list and the excludes. It now refuses them as `invalid`, and also
+  holds the path as the page wrote it against the debug endpoints: the browser forwards
+  the raw URL, and IIS reads `%u0061` as `a`.
+- Spring Boot 1.x endpoints were refused at the root only. They are now refused as the last
+  segment at any depth (a context path or `management.context-path`), before a property
+  name (`/env/<name>`), and with an extension (Spring MVC's suffix match). The rule also
+  covers `/sessions` and `/auditevents` at the root, `/elmah`, and trailing dots and
+  spaces. The price is that a few ordinary pages (`/docs/trace`) are not crawled; the
+  report lists them.
+- Profile tokens behind an encoded separator (`/_profiler%2F1c3375`; Symfony's router
+  matches the decoded path) were refused but kept in the skip record and the browser's
+  audit, and a crawled redirect to a profile was stored unmasked. Both maskers, and
+  `page_row`, now handle these; one test holds the two maskers to the same answers.
+- The lab log assertions skipped lines they could not parse and matched targets only as
+  written. They now see every scanner line, as written, decoded and without path
+  parameters.
+- Smaller: `aspnet-trace-exposed` sends a control request (a path that does not end in
+  `trace.axd`, since IIS and Mono serve the handler in any directory). The Symfony
+  control is also held against its own prefix.
+- Left as they are: `loggers` stays medium (its GET reads levels; a POST changes them,
+  which is integrity, not the confidentiality the high rating stands for). The Symfony
+  prefix taken from `X-Debug-Token-Link` is not run through the deny list (plugins cannot
+  import the web package). That request is a GET of a path that ends in `/_profiler/`,
+  named by the server itself. Apps in an IIS virtual directory are not covered by the
+  trace check.
+
+The lab job on 07a355e ran the GitHub runner out of disk (the family's Maven, PHP and Mono
+images). The job now removes toolchains the lab does not use before it starts.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

@@ -9,7 +9,7 @@ forms, fields and the length of every attribute value are capped as well
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 
 MAX_LINKS = 2000
@@ -51,6 +51,10 @@ class RawField:
     name: str
     value: str  # the default value; "" for passwords
     autocomplete: str | None
+    # Checkbox and radio: whether the page checks it (a browser sends it then
+    # only). Select: the option a browser would send (the first one marked
+    # selected, else the first). Textarea: its text.
+    checked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +125,14 @@ class _Reader(HTMLParser):
         self._in_script = False
         self._script: list[str] = []
         self._script_chars = 0
+        # Index in self._fields of the open <select> / <textarea>, if any.
+        self._select: int | None = None
+        self._select_chosen = False  # an option marked selected was seen
+        self._select_has_value = False  # some option gave the select its value
+        self._option: list[str] | None = None  # text of an option without value=
+        self._option_selected = False
+        self._textarea: int | None = None
+        self._textarea_text: list[str] = []
 
     # -- helpers ------------------------------------------------------------------
 
@@ -138,6 +150,7 @@ class _Reader(HTMLParser):
     def _close_form(self) -> None:
         if self._form is None:
             return
+        self._end_fields()
         attrs = self._form
         form = RawForm(
             action=attrs.get("action") if "action" in attrs else None,
@@ -164,10 +177,62 @@ class _Reader(HTMLParser):
         kind = tag if tag in ("select", "textarea") else (attrs.get("type") or "text").lower()
         if tag == "button" and "type" not in attrs:
             kind = "submit"
-        value = "" if kind == "password" else attrs.get("value", "")
+        value = "" if kind in ("password", "select", "textarea") else attrs.get("value", "")
+        if kind in ("checkbox", "radio") and "value" not in attrs:
+            value = "on"  # what a browser sends for a box without a value
         self._fields.append(
-            RawField(tag, kind, attrs.get("name", ""), value, attrs.get("autocomplete"))
+            RawField(
+                tag,
+                kind,
+                attrs.get("name", ""),
+                value,
+                attrs.get("autocomplete"),
+                checked=kind in ("checkbox", "radio") and "checked" in attrs,
+            )
         )
+        if tag == "select":
+            self._select = len(self._fields) - 1
+            self._select_chosen = self._select_has_value = False
+        elif tag == "textarea":
+            self._textarea = len(self._fields) - 1
+            self._textarea_text = []
+
+    def _set_value(self, index: int, value: str) -> None:
+        self._fields[index] = replace(self._fields[index], value=value[:MAX_ATTR])
+
+    def _end_option(self) -> None:
+        if self._option is not None and self._select is not None:
+            self._choose(" ".join("".join(self._option).split()), selected=self._option_selected)
+        self._option = None
+
+    def _choose(self, value: str, *, selected: bool) -> None:
+        """An option of the open select: the first one, unless a later one is
+        marked selected (the first such wins)."""
+        assert self._select is not None
+        if self._select_chosen or (self._select_has_value and not selected):
+            return
+        self._set_value(self._select, value)
+        self._select_has_value = True
+        self._select_chosen = selected
+
+    def _option_start(self, attrs: dict[str, str]) -> None:
+        self._end_option()
+        if self._select is None or self._select_chosen:
+            return
+        selected = "selected" in attrs
+        if "value" in attrs:
+            self._choose(attrs["value"], selected=selected)
+        else:
+            self._option, self._option_selected = [], selected  # its text is the value
+
+    def _end_fields(self) -> None:
+        """Close an open option, select or textarea (at </form> or a new form)."""
+        self._end_option()
+        if self._textarea is not None:
+            text = "".join(self._textarea_text)
+            # A browser drops one newline right after <textarea>.
+            self._set_value(self._textarea, text[1:] if text.startswith("\n") else text)
+        self._select = self._textarea = None
 
     # -- HTMLParser callbacks -----------------------------------------------------------
 
@@ -184,7 +249,10 @@ class _Reader(HTMLParser):
             self._close_form()  # forms do not nest: a new one closes the old
             self._form = attrs
         elif tag in _FIELD_TAGS:
+            self._end_option()
             self._field(tag, attrs)
+        elif tag == "option":
+            self._option_start(attrs)
         elif tag == "meta":
             if len(self.out.meta) < MAX_META:
                 self.out.meta.append(attrs)
@@ -234,12 +302,22 @@ class _Reader(HTMLParser):
                 self._script_chars += len(text)
         elif tag == "form":
             self._close_form()
+        elif tag in ("option", "select"):
+            self._end_option()
+            if tag == "select":
+                self._select = None
+        elif tag == "textarea" and self._textarea is not None:
+            self._end_fields()
 
     def handle_data(self, data: str) -> None:
         if self._in_title and len(self.out.title) < 300:
             self.out.title = (self.out.title + data)[:300]
         elif self._in_script:
             self._script.append(data)
+        elif self._option is not None and sum(map(len, self._option)) < MAX_ATTR:
+            self._option.append(data)
+        elif self._textarea is not None and sum(map(len, self._textarea_text)) < MAX_ATTR:
+            self._textarea_text.append(data)
 
     def close(self) -> None:
         super().close()

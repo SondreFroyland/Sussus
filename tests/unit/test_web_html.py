@@ -62,6 +62,36 @@ def test_forms_and_fields() -> None:
     assert second.action == "/second" and second.fields == ()  # unclosed: closed at the end
 
 
+FIELDS = """<form method=post action=/c>
+<input type=checkbox name=a checked><input type=checkbox name=b value=x>
+<input type=radio name=r value=1><input type=radio name=r value=2 checked>
+<select name=s><option value=one>One<option value=two selected>Two</select>
+<select name=t><option>  First  item </option><option>Second</option></select>
+<select name=u><option>A<option selected>B<option selected>C</select>
+<select name=v></select>
+<textarea name=msg>
+hello <b>x</b></textarea>
+<form><select name=w><option value=k>"""
+
+
+def test_field_defaults_are_what_a_browser_sends() -> None:
+    first, second = parse_html(FIELDS).forms
+    got = {(f.name, f.value, f.checked) for f in first.fields}
+    assert got == {
+        ("a", "on", True),  # no value attribute: "on"
+        ("b", "x", False),
+        ("r", "1", False),
+        ("r", "2", True),
+        ("s", "two", False),  # the selected option
+        ("t", "First item", False),  # the first option's text, spaces collapsed
+        ("u", "B", False),  # the first selected one
+        ("v", "", False),
+        ("msg", "hello <b>x</b>", False),  # one leading newline dropped, text as text
+    }
+    # A select left open by a new form is closed with the form.
+    assert [(f.name, f.value) for f in second.fields] == [("w", "k")]
+
+
 def test_missing_action_is_none_not_empty() -> None:
     (a, b) = parse_html('<form></form><form action=""></form>').forms
     assert a.action is None and b.action == ""

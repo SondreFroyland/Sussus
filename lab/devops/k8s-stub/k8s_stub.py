@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,8 +52,36 @@ FORBIDDEN = {
 }
 
 
-def handler(routes: dict[str, tuple[int, object]]) -> type[BaseHTTPRequestHandler]:
+# What Go's net/http (kubelet, API server) writes when plain HTTP reaches its
+# TLS listener (src/net/http/server.go, conn.serve), then it closes.
+PLAIN_ON_TLS = b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+TLS_HANDSHAKE = 0x16  # first byte of a TLS handshake record
+
+
+def handler(
+    routes: dict[str, tuple[int, object]], context: ssl.SSLContext | None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # a silent client holds only its own thread, and not for long
+        plain_on_tls = False
+
+        def setup(self) -> None:
+            # TLS per connection, in the request's own thread: a client that
+            # connects and stays silent (a banner grab) must not stall accept().
+            if context is not None:
+                self.request.settimeout(self.timeout)
+                if self.request.recv(1, socket.MSG_PEEK) == bytes([TLS_HANDSHAKE]):
+                    self.request = context.wrap_socket(self.request, server_side=True)
+                else:
+                    self.plain_on_tls = True
+            super().setup()
+
+        def handle(self) -> None:
+            if self.plain_on_tls:
+                self.wfile.write(PLAIN_ON_TLS)
+            else:
+                super().handle()
+
         def do_GET(self) -> None:
             status, body = routes.get(self.path, (404, "404 page not found\n"))
             if MODE != "open":
@@ -73,11 +102,11 @@ def handler(routes: dict[str, tuple[int, object]]) -> type[BaseHTTPRequestHandle
 
 
 def serve(port: int, routes: dict[str, tuple[int, object]], tls: bool) -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", port), handler(routes))  # noqa: S104
+    context = None
     if tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain("/stub.crt", "/stub.key")
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+    server = ThreadingHTTPServer(("0.0.0.0", port), handler(routes, context))  # noqa: S104
     server.serve_forever()
 
 

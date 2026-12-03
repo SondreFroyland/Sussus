@@ -1,0 +1,62 @@
+{
+ "format": 1,
+ "plugin": "kubernetes-anonymous-access",
+ "address": "172.28.0.124",
+ "hostname": null,
+ "service": {
+  "port": 10255,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "BaseHTTPServer",
+  "version": "0.6",
+  "extra_info": "Python 3.12.7",
+  "os_hint": "",
+  "banner": "BaseHTTPServer 0.6 (Python 3.12.7)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:python:python:3.12.7:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/pods",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.124:10255/pods",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "BaseHTTP/0.6 Python/3.12.7"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:26 GMT"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "content-length",
+      "223"
+     ]
+    ],
+    "body": "eyJraW5kIjogIlBvZExpc3QiLCAiYXBpVmVyc2lvbiI6ICJ2MSIsICJtZXRhZGF0YSI6IHt9LCAiaXRlbXMiOiBbeyJtZXRhZGF0YSI6IHsibmFtZSI6ICJsYWItcGxhbnRlZC13ZWIiLCAibmFtZXNwYWNlIjogImRlZmF1bHQifSwgInNwZWMiOiB7fX0sIHsibWV0YWRhdGEiOiB7Im5hbWUiOiAibGFiLXBsYW50ZWQtZGIiLCAibmFtZXNwYWNlIjogImRlZmF1bHQifSwgInNwZWMiOiB7fX1dfQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "kubelet read-only port",
+  "note": "STUB, not a kubelet: PodList on the read-only port."
+ }
+}

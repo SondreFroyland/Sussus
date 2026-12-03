@@ -24,7 +24,7 @@ from tests.helpers import builtin_plugins
 REPO = Path(__file__).parents[2]
 FIXTURES = REPO / "tests" / "fixtures" / "plugins"
 PLUGINS = builtin_plugins(
-    "docker_*.py",
+    "docker_api_*.py",
     "elasticsearch_*.py",
     "ftp_*.py",
     "memcached_*.py",

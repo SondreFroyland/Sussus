@@ -1,0 +1,62 @@
+{
+ "format": 1,
+ "plugin": "kubernetes-anonymous-access",
+ "address": "172.28.0.124",
+ "hostname": null,
+ "service": {
+  "port": 6443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "BaseHTTPServer",
+  "version": "0.6",
+  "extra_info": "Python 3.12.7",
+  "os_hint": "",
+  "banner": "BaseHTTPServer 0.6 (Python 3.12.7)",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:python:python:3.12.7:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/v1/namespaces",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.28.0.124:6443/api/v1/namespaces",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "BaseHTTP/0.6 Python/3.12.7"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:15 GMT"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "content-length",
+      "336"
+     ]
+    ],
+    "body": "eyJraW5kIjogIk5hbWVzcGFjZUxpc3QiLCAiYXBpVmVyc2lvbiI6ICJ2MSIsICJtZXRhZGF0YSI6IHsicmVzb3VyY2VWZXJzaW9uIjogIjEifSwgIml0ZW1zIjogW3sibWV0YWRhdGEiOiB7Im5hbWUiOiAiZGVmYXVsdCJ9LCAic3BlYyI6IHt9LCAic3RhdHVzIjogeyJwaGFzZSI6ICJBY3RpdmUifX0sIHsibWV0YWRhdGEiOiB7Im5hbWUiOiAia3ViZS1zeXN0ZW0ifSwgInNwZWMiOiB7fSwgInN0YXR1cyI6IHsicGhhc2UiOiAiQWN0aXZlIn19LCB7Im1ldGFkYXRhIjogeyJuYW1lIjogImxhYi1wbGFudGVkIn0sICJzcGVjIjoge30sICJzdGF0dXMiOiB7InBoYXNlIjogIkFjdGl2ZSJ9fV19",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "NamespaceList of 3",
+  "note": "STUB, not an API server: NamespaceList to anonymous users."
+ }
+}

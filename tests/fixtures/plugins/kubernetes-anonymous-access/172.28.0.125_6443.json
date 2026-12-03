@@ -1,0 +1,61 @@
+{
+ "format": 1,
+ "plugin": "kubernetes-anonymous-access",
+ "address": "172.28.0.125",
+ "hostname": null,
+ "service": {
+  "port": 6443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "BaseHTTPServer",
+  "version": "0.6",
+  "extra_info": "Python 3.12.7",
+  "os_hint": "",
+  "banner": "BaseHTTPServer 0.6 (Python 3.12.7)",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:python:python:3.12.7:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/v1/namespaces",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.28.0.125:6443/api/v1/namespaces",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "BaseHTTP/0.6 Python/3.12.7"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:15 GMT"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "content-length",
+      "286"
+     ]
+    ],
+    "body": "eyJraW5kIjogIlN0YXR1cyIsICJhcGlWZXJzaW9uIjogInYxIiwgIm1ldGFkYXRhIjoge30sICJzdGF0dXMiOiAiRmFpbHVyZSIsICJtZXNzYWdlIjogIm5hbWVzcGFjZXMgaXMgZm9yYmlkZGVuOiBVc2VyIFwic3lzdGVtOmFub255bW91c1wiIGNhbm5vdCBsaXN0IHJlc291cmNlIFwibmFtZXNwYWNlc1wiIGluIEFQSSBncm91cCBcIlwiIGF0IHRoZSBjbHVzdGVyIHNjb3BlIiwgInJlYXNvbiI6ICJGb3JiaWRkZW4iLCAiZGV0YWlscyI6IHsia2luZCI6ICJuYW1lc3BhY2VzIn0sICJjb2RlIjogNDAzfQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "STUB in denied mode: 403 Status for system:anonymous, as RBAC answers."
+ }
+}

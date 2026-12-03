@@ -30,7 +30,10 @@ REPO = Path(__file__).parents[2]
 LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
-PORTS = "21,22,23,53,80,139,443,445,873,2375,3389,5900,6379,8080,8443,9200,11211,27017"
+PORTS = (
+    "21,22,23,53,80,139,443,445,873,2375,3389,5000,5900,6379,6443,8080,8443,9200,10250,10255,"
+    "11211,27017"
+)
 # (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
 # checks need Nmap, so they are expected from the Nmap engine's scan only.
 PLANTED = {
@@ -68,6 +71,10 @@ PLANTED = {
     ("172.28.0.89", "vnc-no-auth"),
     ("172.28.0.91", "telnet-cleartext"),
     ("172.28.0.113", "dns-open-resolver"),
+    ("172.28.0.120", "docker-registry-open"),
+    ("172.28.0.122", "jenkins-anonymous-read"),
+    # Port 10255 is plain HTTP, so the connect engine (no TLS detection) finds it too.
+    ("172.28.0.124", "kubernetes-anonymous-access"),
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -96,6 +103,9 @@ TWINS = [
     "172.28.0.104",
     "172.28.0.111",
     "172.28.0.114",
+    "172.28.0.121",
+    "172.28.0.123",
+    "172.28.0.125",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -227,6 +237,8 @@ def lab_state() -> dict[str, object]:
         ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("ssh-hardened", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("tls-weak", "sha256sum /etc/nginx/tls/*"),
+        ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
+        ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state

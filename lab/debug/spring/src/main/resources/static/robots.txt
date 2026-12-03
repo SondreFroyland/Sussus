@@ -1,0 +1,3 @@
+User-agent: *
+Disallow: /actuator/heapdump
+Disallow: /actuator/threaddump

@@ -76,6 +76,10 @@ PLANTED = {
     ("172.28.0.122", "jenkins-anonymous-read"),
     # Port 10255 is plain HTTP, so the connect engine (no TLS detection) finds it too.
     ("172.28.0.124", "kubernetes-anonymous-access"),
+    ("172.28.0.140", "spring-boot-actuator-exposed"),
+    ("172.28.0.142", "symfony-profiler-exposed"),
+    ("172.28.0.144", "symfony-profiler-exposed"),
+    ("172.28.0.145", "aspnet-trace-exposed"),
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -108,6 +112,9 @@ TWINS = [
     "172.28.0.123",
     "172.28.0.125",
     "172.28.0.131",
+    "172.28.0.141",
+    "172.28.0.143",
+    "172.28.0.146",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -402,6 +409,52 @@ def _verify(log: str, head: tuple[str, str]) -> None:
     assert "chain intact" in scanner(*anchored, records).stdout
     # Positive control: the same check refuses a head one record further on.
     assert scanner(*anchored, str(int(records) + 1), check=False).returncode != 0
+
+
+# What the debug-endpoint checks may send (lab/compose.d/debug.yml), and what no
+# part of Sussus may ever request there.
+DEBUG_ALLOWED = {
+    "debug-spring-weak": {"/actuator", "/sussus-no-such-path/actuator"},
+    "debug-symfony-weak": {"/_profiler/", "/sussus-no-such-path/_profiler/"},
+    "debug-aspnet-weak": {"/trace.axd"},
+}
+DEBUG_NEVER = re.compile(
+    r"/actuator/|heapdump|jolokia|/_profiler/[^ ]|/_wdt/|trace\.axd\?",
+    re.IGNORECASE,
+)
+_DEBUG_LOG = re.compile(r'^(\S+) "(\S+) (\S+) [^"]*" \d+$')
+
+
+def _debug_requests(service: str) -> list[tuple[str, str, str]]:
+    """(client, method, target) of every request a debug lab service logged."""
+    log = "/tmp/log/access.log" if service.startswith("debug-spring") else "/tmp/access.log"
+    lines = compose("exec", "-T", service, "cat", log).stdout.splitlines()
+    return [(m[1], m[2], m[3]) for line in lines if (m := _DEBUG_LOG.match(line))]
+
+
+def test_debug_checks_read_the_lists_and_open_no_endpoint() -> None:
+    """After both scans: each weak debug service saw the check's fixed requests
+    (the positive control), and no service of the family ever saw a request for
+    an Actuator endpoint, a heap dump, a profile, the toolbar, phpinfo, or
+    trace.axd with a query (?clear= wipes the log, ?id= is another user's
+    request)."""
+    for service in (
+        "debug-spring-weak",
+        "debug-spring-hard",
+        "debug-symfony-weak",
+        "debug-symfony-hard",
+        "debug-symfony-collect",
+        "debug-aspnet-weak",
+        "debug-aspnet-hard",
+    ):
+        ours = [(m, t) for c, m, t in _debug_requests(service) if c in SCANNER_IPS]
+        assert ours, f"{service}: no request from the scanner in its log"
+        bad = sorted({t for _, t in ours if DEBUG_NEVER.search(t)})
+        assert bad == [], f"{service} was asked for {bad}"
+        assert {m for m, _ in ours} <= {"GET", "HEAD", "OPTIONS"}, (service, ours[:5])
+        allowed = DEBUG_ALLOWED.get(service)
+        if allowed is not None:
+            assert allowed <= {t for _, t in ours}, (service, sorted({t for _, t in ours}))
 
 
 def test_audit_log_of_the_scans_verifies() -> None:
@@ -761,6 +814,71 @@ def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> No
             assert not r["target"].startswith(WEB_TRAPS), r
         state = compose("exec", "-T", service, "cat", "/srv/state").stdout
         assert state == "intact\n", (service, state)
+
+
+DEBUG_WEB_ID = "LAB-WEB-DEBUG"
+DEBUG_WEB_SECTION = """
+web:
+  level: active
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.140:8080/
+      environment: test
+    - url: http://172.28.0.142:8080/
+      environment: test
+    - url: http://172.28.0.145:8080/
+      environment: test
+"""
+
+
+def test_web_stage_never_requests_the_debug_endpoints() -> None:
+    """Level 2 (crawl, probes, the contained browser) against the weak debug
+    apps, whose pages link to /actuator/heapdump, /_profiler/latest, /_wdt/...,
+    Trace.axd?clear=1 and trace.axd?id=0 (and Spring's robots.txt disallows
+    the heap dump; the Symfony toolbar's script asks for /_wdt/<token>). Every
+    one is refused as a debug endpoint and none reaches the server."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", DEBUG_WEB_ID,
+         "--include", "172.28.0.140", "--include", "172.28.0.142",
+         "--include", "172.28.0.145"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-web-debug.yaml"
+    path.write_text(engagement + DEBUG_WEB_SECTION, encoding="utf-8")
+    services = ("debug-spring-weak", "debug-symfony-weak", "debug-aspnet-weak")
+    seen = {s: len(_debug_requests(s)) for s in services}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-web-debug.yaml", "--ports", "8080",
+        "--engine", "connect", "--confirm-authorization", DEBUG_WEB_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+
+    sql = WEB_FINDINGS_SQL.replace("LAB-WEB-001", DEBUG_WEB_ID)
+    targets = json.loads(scanner("python", "-c", sql).stdout)["targets"]
+    refused = {t: d["skip_counts"].get("debug_endpoint", 0) for t, d in targets.items()}
+    # heapdump, env, 1.x heapdump (+ robots.txt threaddump); latest, phpinfo, _wdt
+    # and the toolbar's own link to our profile; trace.axd, ?clear=1, ?id=0, elmah.axd
+    assert refused == {
+        "http://172.28.0.140:8080/": 4,
+        "http://172.28.0.142:8080/": 4,
+        "http://172.28.0.145:8080/": 4,
+    }, refused
+    for service in services:
+        ours = [(m, t) for c, m, t in _debug_requests(service)[seen[service] :] if c in SCANNER_IPS]
+        assert ("GET", "/") in ours, (service, ours[:10])  # positive control: it was crawled
+        bad = sorted({t for _, t in ours if DEBUG_NEVER.search(t) or "elmah" in t.lower()})
+        assert bad == [], f"{service} was asked for {bad}"
+        assert not any(t in ("/actuator/heapdump", "/heapdump") for _, t in ours), service
+    # The toolbar's script asked for /_wdt/<token>: refused in the browser, and the
+    # token (it opens the profile) kept out of the audit log.
+    audit = scanner("cat", f"audit/{DEBUG_WEB_ID}.jsonl").stdout
+    records = [json.loads(line) for line in audit.splitlines()]
+    refusals = [r["data"] for r in records if r["event"] == "browser_request_refused"]
+    assert any(
+        r["reason"] == "debug_endpoint" and r["url"].endswith("/_wdt/<token>") for r in refusals
+    ), refusals
+    assert not re.search(r"/_(?:profiler|wdt)/[0-9a-f]{6}", audit)
 
 
 def test_browser_escape_page_reaches_nothing_but_the_target() -> None:

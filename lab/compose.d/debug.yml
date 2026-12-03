@@ -1,0 +1,86 @@
+# Check family "debug" (debug and diagnostics endpoints), range 172.28.0.140-149.
+#
+#   .140 debug-spring-weak       Spring Boot 4.2.0, every Actuator web endpoint exposed
+#                                (management.endpoints.web.exposure.include=*, heapdump
+#                                granted) (8080)
+#   .141 debug-spring-hard       the same app with Actuator's defaults (health only)
+#   .142 debug-symfony-weak      Symfony 6.4 in dev with the web profiler and its routes (8080)
+#   .143 debug-symfony-hard      the same app in prod (no profiler)
+#   .144 debug-symfony-collect   dev, the profiler collects (X-Debug-Token) but its routes
+#                                are not imported
+#   .145 debug-aspnet-weak       ASP.NET on Mono, <trace enabled localOnly="false"> (8080)
+#   .146 debug-aspnet-hard       the same with localOnly="true" (remote: 403 Trace Error)
+#
+# Each logs every request it gets: Spring to /tmp/log/access.log, Symfony and
+# ASP.NET to /tmp/access.log. The lab test asserts that no scan asked
+# for a heap dump, an env, a profile, ?clear= or ?id=.
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/debug.yml up -d --build --wait <debug-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+x-spring: &spring
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+    interval: 3s
+    retries: 60
+
+x-symfony: &symfony
+  build: ./debug/symfony
+  mem_limit: 256m
+  healthcheck:
+    # A static file, served without the kernel: no profile is written.
+    test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:8080/health.txt"]
+    interval: 2s
+    retries: 30
+
+x-aspnet: &aspnet
+  mem_limit: 256m
+  healthcheck:
+    # Served by Mono's static file handler; not added to the trace list.
+    test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:8080/health.txt"]
+    interval: 2s
+    retries: 30
+
+services:
+  debug-spring-weak:
+    <<: *spring
+    build: { context: ./debug/spring, target: weak }
+    networks:
+      labnet: { ipv4_address: 172.28.0.140 }
+
+  debug-spring-hard:
+    <<: *spring
+    build: { context: ./debug/spring, target: hard }
+    networks:
+      labnet: { ipv4_address: 172.28.0.141 }
+
+  debug-symfony-weak:
+    <<: *symfony
+    environment: { LAB_ENV: dev }
+    networks:
+      labnet: { ipv4_address: 172.28.0.142 }
+
+  debug-symfony-hard:
+    <<: *symfony
+    environment: { LAB_ENV: prod }
+    networks:
+      labnet: { ipv4_address: 172.28.0.143 }
+
+  debug-symfony-collect:
+    <<: *symfony
+    environment: { LAB_ENV: dev, LAB_PROFILER_ROUTES: "0" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.144 }
+
+  debug-aspnet-weak:
+    <<: *aspnet
+    build: { context: ./debug/aspnet, args: { TRACE_CONFIG: weak } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.145 }
+
+  debug-aspnet-hard:
+    <<: *aspnet
+    build: { context: ./debug/aspnet, args: { TRACE_CONFIG: localonly } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.146 }

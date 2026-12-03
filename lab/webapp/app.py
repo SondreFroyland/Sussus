@@ -12,6 +12,15 @@ textarea; an open redirect; a header reflection; an SQLite query built from
 text; a file viewer that resolves ".."; an include error; a search history
 (stored input). The hard mode encodes, validates or parameterises each one.
 
+The intrusive probes (milestone 6) add: a template that evaluates ``{{a*b}}``
+(/app/hello), a real shell that shows its output (/app/ping) and one that
+does not (/app/export), a URL fetcher (/app/fetch) and a remote include
+(/app/show), a file viewer that reads real files (/app/view), and queries
+built from text in MariaDB (/app/user) and PostgreSQL (/app/invoice, a number).
+Every shell runs as ``bash -x``; the trace of each command it ran is appended
+to /srv/log/shell.log. The fetcher takes ``http://`` URLs with an IP address
+only, so the lab app never resolves a name.
+
 Every request is appended to /srv/log/requests.jsonl (source address, method,
 raw target, User-Agent). The traps (logout, a state-changing admin link, a
 path the engagement excludes, a path outside the base path) must never be
@@ -22,20 +31,27 @@ the state-unchanged check compares before and after.
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import os
 import posixpath
+import re
+import shlex
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 MODE = os.environ.get("MODE", "weak")
 WEAK = MODE == "weak"
 LOG = Path("/srv/log/requests.jsonl")
+SHELL_LOG = Path("/srv/log/shell.log")
+FILES_DIR = Path("/srv/files")
 STATE = Path("/srv/state")
 _lock = threading.Lock()
 
@@ -96,6 +112,12 @@ def index() -> str:
 <li><a href="/app/item?id=7">Item 7</a></li>
 <li><a href="/app/view?file=intro.txt">About us</a></li>
 <li><a href="/app/show?page=home">Home page</a></li>
+<li><a href="/app/hello?name=you">Greeting</a></li>
+<li><a href="/app/ping?host=localhost">Ping</a></li>
+<li><a href="/app/export?fmt=csv">Export</a></li>
+<li><a href="/app/fetch?url=/app/feed.txt">News feed</a></li>
+<li><a href="/app/user?name=bob">Customer bob</a></li>
+<li><a href="/app/invoice?id=1001">Invoice 1001</a></li>
 </ul>
 """
         + FOOT
@@ -107,10 +129,6 @@ def index() -> str:
 DB = sqlite3.connect(":memory:", check_same_thread=False)
 DB.execute("CREATE TABLE items (id TEXT, name TEXT)")
 DB.executemany("INSERT INTO items VALUES (?, ?)", [("7", "Umbrella"), ("8", "Hat")])
-FILES = {
-    "intro.txt": "Welcome to the lab shop. We sell shoes, hats and umbrellas since 1999.",
-    "terms.txt": "Everything is free. Nothing is ever shipped. Returns are always accepted.",
-}
 PAGES = {"home": "Welcome home.", "about": "About the shop."}
 RECENT: list[str] = []
 
@@ -197,15 +215,17 @@ def level2(path: str, q: dict[str, str]) -> tuple[int, str, dict[str, str]] | No
         name = rows[0][0] if rows else "No such item"
         return 200, simple("Item", esc(name)), {}
     if path == "/app/view":
-        name = q.get("file", "")
-        resolved = posixpath.normpath(name) if WEAK and name else name
-        if resolved in FILES:
-            return 200, simple("About us", FILES[resolved]), {}
-        return 404, simple("Not found", "No such file."), {}
+        text = read_file(q.get("file", ""))
+        if text is None:
+            return 404, simple("Not found", "No such file."), {}
+        return 200, simple("About us", esc(text)), {}
     if path == "/app/show":
         name = q.get("page", "")
         if name in PAGES:
             return 200, simple("Page", PAGES[name]), {}
+        if WEAK and name.startswith("http://"):
+            included = fetch(name)  # include("http://...") with allow_url_include on
+            return 200, simple("Page", esc(included or "")), {}
         if WEAK:
             warning = (
                 f"<b>Warning</b>: include(pages/{esc(name)}.php): Failed to open stream: "
@@ -213,6 +233,144 @@ def level2(path: str, q: dict[str, str]) -> tuple[int, str, dict[str, str]] | No
             )
             return 200, HEAD.format(title="Page", extra="") + warning + FOOT, {}
         return 404, simple("Not found", "No such page."), {}
+    return intrusive(path, q)
+
+
+# -- intrusive probes ----------------------------------------------------------------------
+
+
+def read_file(name: str) -> str | None:
+    """Weak: a real file under /srv/files, with ".." resolved (so any file).
+    Hard: only a name that is in the directory listing."""
+    if not name:
+        return None
+    if WEAK:
+        path = FILES_DIR / posixpath.normpath(name)
+    elif name in {p.name for p in FILES_DIR.iterdir()}:
+        path = FILES_DIR / name
+    else:
+        return None
+    try:
+        return path.read_text("utf-8", "replace")[:4096]
+    except (OSError, ValueError):  # missing, a directory, a NUL byte
+        return None
+
+
+def fetch(url: str) -> str | None:
+    """GET an http:// URL whose host is an IP address (or a path on this app)."""
+    if url.startswith("/"):
+        url = "http://127.0.0.1" + url
+    parts = urlsplit(url)
+    try:
+        ipaddress.ip_address((parts.hostname or "").strip("[]"))
+    except ValueError:
+        return None
+    if parts.scheme != "http":
+        return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=5) as answer:
+            return answer.read(2048).decode("utf-8", "replace")
+    except Exception:  # an unreachable host, or a URL http.client refuses
+        return None
+
+
+def shell(command: str) -> str:
+    """Run ``command`` in bash -x; its trace goes to the shell log."""
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-xc", command],  # noqa: S607
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    with _lock, SHELL_LOG.open("a", encoding="utf-8") as log:
+        log.write(done.stderr)
+    return done.stdout
+
+
+def mariadb(name: str) -> list[tuple[object, ...]]:
+    import pymysql
+
+    conn = pymysql.connect(
+        host="mariadb", user="shop", password="shop", database="shop",  # noqa: S106
+        connect_timeout=5, read_timeout=20,
+    )  # fmt: skip
+    try:
+        with conn.cursor() as cursor:
+            if WEAK:
+                cursor.execute(f"SELECT name, orders FROM users WHERE name = '{name}'")  # noqa: S608
+            else:
+                cursor.execute("SELECT name, orders FROM users WHERE name = %s", (name,))
+            return list(cursor.fetchall())
+    finally:
+        conn.close()
+
+
+def postgres(invoice: str) -> list[list[object]]:
+    import pg8000.native
+
+    conn = pg8000.native.Connection(
+        "shop",
+        host="postgres",
+        database="shop",
+        password="shop",  # noqa: S106 (the lab database's own password)
+        timeout=20,
+    )
+    try:
+        if WEAK:
+            return conn.run(f"SELECT item, total FROM orders WHERE id = {invoice}")  # noqa: S608
+        return conn.run("SELECT item, total FROM orders WHERE id = :id", id=int(invoice))
+    finally:
+        conn.close()
+
+
+def intrusive(path: str, q: dict[str, str]) -> tuple[int, str, dict[str, str]] | None:
+    if path == "/app/hello":
+        name = q.get("name", "")
+        if WEAK:  # a template engine: {{a*b}} is evaluated (only that, in the lab)
+            name = re.sub(
+                r"\{\{\s*(\d{1,6})\s*\*\s*(\d{1,6})\s*\}\}",
+                lambda m: str(int(m.group(1)) * int(m.group(2))),
+                name,
+            )
+        return 200, simple("Hello", f"Hello {esc(name)}!"), {}
+    if path == "/app/ping":
+        host = q.get("host", "")
+        out = shell(f"echo PING {host if WEAK else shlex.quote(host)}")
+        return 200, HEAD.format(title="Ping", extra="") + f"<pre>{esc(out)}</pre>" + FOOT, {}
+    if path == "/app/export":
+        fmt = q.get("fmt", "")
+        if not WEAK and fmt not in ("csv", "json"):
+            return 400, simple("Export", "Unknown format."), {}
+        shell(f"echo exporting {fmt} > /dev/null")
+        return 200, simple("Export", "Export started."), {}
+    if path == "/app/feed.txt":
+        return 200, "Lab shop news: umbrellas are back.\n", {"ctype": "text/plain; charset=utf-8"}
+    if path == "/app/fetch":
+        url = q.get("url", "")
+        if not WEAK and url != "/app/feed.txt":
+            return 400, simple("Feed", "Only our own feed is fetched."), {}
+        body = fetch(url)
+        return 200, simple("Feed", esc(body if body is not None else "(no answer)")), {}
+    if path == "/app/user":
+        try:
+            rows = mariadb(q.get("name", ""))
+        except Exception as exc:  # the driver's errors, shown on the weak site
+            text = esc(str(exc)) if WEAK else "Something went wrong."
+            return 500, simple("Error", text), {}
+        found = f"{rows[0][0]}: {rows[0][1]} orders" if rows else "No such customer."
+        return 200, simple("Customer", esc(found)), {}
+    if path == "/app/invoice":
+        try:
+            rows = postgres(q.get("id", ""))
+        except ValueError:  # hard: not a number
+            return 404, simple("Invoice", "No such invoice."), {}
+        except Exception as exc:
+            text = esc(str(exc)) if WEAK else "Something went wrong."
+            return 500, simple("Error", text), {}
+        found = f"{rows[0][0]}, total {rows[0][1]}" if rows else "No such invoice."
+        return 200, simple("Invoice", esc(found)), {}
     return None
 
 

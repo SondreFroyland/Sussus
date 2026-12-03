@@ -116,7 +116,7 @@ every scan. `first_seen`/`last_seen` describe this scan's record of it.
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
-strings otherwise. `parameter` is set for the findings of level 2 probes only:
+strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
 
 ### `check_runs` and `incomplete_tasks`

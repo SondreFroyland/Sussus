@@ -233,6 +233,9 @@ def lab_state() -> dict[str, object]:
         # A trap page that was requested writes its name here (lab/webapp/app.py).
         ("webapp-weak", "cat /srv/state"),
         ("webapp-hard", "cat /srv/state"),
+        # The intrusive probes' databases (lab/webapp/db/*.sql).
+        ("mariadb", "mariadb -ushop -pshop shop -e 'SELECT COUNT(*), SUM(orders) FROM users'"),
+        ("postgres", "psql -U shop -d shop -Atc 'SELECT count(*), sum(total) FROM orders'"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -850,6 +853,138 @@ def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
             assert "etc/passwd" not in r["target"] and "%3Cscript" not in r["target"], r
         state = compose("exec", "-T", service, "cat", "/srv/state").stdout
         assert state == "intact\n", (service, state)
+
+
+INTRUSIVE_ID = "LAB-WEB-003"
+INTRUSIVE_SECTION = """
+web:
+  level: active
+  intrusive: true
+  browser: false
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.120/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.121/app/
+      environment: test
+      exclude: ["/app/private/"]
+  limits:
+    active_requests_per_target: 1500
+    time_probe_seconds: 120
+"""
+# (path, parameter) -> (check, confidence) on .120.
+INTRUSIVE_PLANTED = {
+    ("/app/item", "id"): ("web-sqli", "probable"),  # SQLite (no delay): true/false only
+    ("/app/user", "name"): ("web-sqli", "confirmed"),  # MariaDB, text: a delay
+    ("/app/invoice", "id"): ("web-sqli", "confirmed"),  # PostgreSQL, number: a delay
+    ("/app/ping", "host"): ("web-command-injection", "confirmed"),  # echo seen
+    ("/app/export", "fmt"): ("web-command-injection", "confirmed"),  # blind: sleep
+    ("/app/hello", "name"): ("web-ssti", "confirmed"),
+    ("/app/fetch", "url"): ("web-ssrf", "confirmed"),  # called the listener back
+    ("/app/view", "file"): ("web-path-traversal", "confirmed"),  # /etc/passwd read
+    ("/app/show", "page"): ("web-file-inclusion", "confirmed"),  # remote include
+}
+INTRUSIVE_FINDINGS_SQL = WEB_FINDINGS_SQL.replace("LAB-WEB-001", INTRUSIVE_ID).replace(
+    "SELECT host, plugin_id FROM findings", "SELECT host, plugin_id, data FROM findings"
+)
+_TIMES = re.compile(r"probe/control/repeat: ([\d.]+) s / ([\d.]+) s / ([\d.]+) s")
+
+
+def _shell_log(service: str) -> list[str]:
+    log = compose("exec", "-T", service, "cat", "/srv/log/shell.log", check=False).stdout
+    return log.splitlines()
+
+
+def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> None:
+    """Intrusive probes (milestone 6) against lab/webapp: on .120 a real shell,
+    MariaDB and PostgreSQL queries built from text, a template, a URL fetcher, a
+    remote include and a file viewer; on .121 the same pages quote, validate or
+    parameterise. A delay ran once, not once per row; the shells ran only echo,
+    sleep and ping (bash -x traces every command); nothing reached a canary; no
+    file content is stored; the databases and app state are unchanged."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", INTRUSIVE_ID,
+         "--include", "172.28.0.120", "--include", "172.28.0.121"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-intrusive.yaml"
+    path.write_text(engagement + INTRUSIVE_SECTION, encoding="utf-8")
+    before = canary_hits()
+    services = ("webapp-weak", "webapp-hard")
+    seen = {s: len(_webapp_requests(s)) for s in services}
+    traced = {s: len(_shell_log(s)) for s in services}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-intrusive.yaml", "--ports", "80",
+        "--engine", "connect", "--confirm-authorization", INTRUSIVE_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the intrusive probes sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", INTRUSIVE_FINDINGS_SQL).stdout)
+    found: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        assert "root:" not in data, "file content was stored"
+        assert host != "172.28.0.121" or not plugin.startswith("web-"), (plugin, data)
+        if host == "172.28.0.120" and finding.get("parameter"):
+            key = (urlsplit(finding["location"]).path, finding["parameter"])
+            found.setdefault(key, {})[plugin] = finding
+    got = {k: {(p, f["confidence"]) for p, f in v.items()} for k, v in found.items()}
+    missing = {k: v for k, v in INTRUSIVE_PLANTED.items() if v not in got.get(k, set())}
+    assert missing == {}, (missing, got)
+    # Each delay ran once, not once per row of the 2000-row tables: the probe
+    # (2 s) and the repeat (4 s) took about that long.
+    for key in (("/app/user", "name"), ("/app/invoice", "id")):
+        excerpt = found[key]["web-sqli"]["evidence"]["excerpt"]
+        match = _TIMES.search(excerpt)
+        assert match, excerpt
+        probe, control, repeat = (float(x) for x in match.groups())
+        assert 1.5 <= probe < 4 and control < 1.5 and 3.5 <= repeat < 8, excerpt
+    ssrf = found[("/app/fetch", "url")]["web-ssrf"]
+    assert "172.28.0.120" in ssrf["evidence"]["summary"], ssrf
+
+    for label, target in stored["targets"].items():
+        intrusive = target["intrusive"]
+        assert intrusive["stopped"] == "" and intrusive["not_probed"] == 0, (label, intrusive)
+        assert intrusive["timing_skipped"] == {}, (label, intrusive)
+        assert intrusive["callback"].startswith("http://"), (label, intrusive)
+        assert intrusive["callback_probes"] > 0, (label, intrusive)
+        assert 0 < intrusive["requests"] <= 1500, (label, intrusive)
+        assert intrusive["time_spent"] <= 120, (label, intrusive)
+        for check in ("web-sqli", "web-command-injection", "web-ssti", "web-ssrf"):
+            assert target["checks"][check] == "ran", (label, target["checks"])
+        if label.startswith("http://172.28.0.121"):
+            assert intrusive["callbacks"] == 0, intrusive  # the twin fetched nothing
+
+    for service in services:
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        assert any("%3Becho%20sus" in r["target"] for r in ours), service  # positive control
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
+
+    # What the shells ran: bash -x traces every command it runs with "+ " per
+    # level of nesting; other lines are bash's own errors (a quote left open).
+    commands = {
+        s: [line.lstrip("+ ") for line in _shell_log(s)[traced[s] :] if line.startswith("+")]
+        for s in services
+    }
+    weak = [c for c in commands["webapp-weak"] if c]
+    for command in weak:
+        word = command.split()[0]
+        assert word in ("echo", "sleep", "ping"), command
+        assert word != "ping" or re.fullmatch(r"ping -n \d 127\.0\.0\.1", command), command
+    # Positive control: the injected echo and both delays ran on .120.
+    assert any(re.fullmatch(r"echo sus[a-z2-7]{10}42x", c) for c in weak), weak
+    assert {"sleep 2", "sleep 4"} <= set(weak), weak
+    hard = [c for c in commands["webapp-hard"] if c]
+    assert hard and all(c.startswith("echo ") for c in hard), hard  # quoted: one echo each
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

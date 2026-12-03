@@ -12,6 +12,12 @@
 # Traps on both: /app/logout, /app/admin/delete-all?confirm=1, /app/private/
 # (excluded by the lab engagement), /outside (outside the base path /app/) and
 # a link to the out-of-scope canary 172.29.0.66.
+#
+# The intrusive probes' pages query two databases on dbnet, a network of
+# their own that the scanner cannot reach (so no scan sees them):
+#   mariadb   /app/user  (lab/webapp/db/mariadb.sql)
+#   postgres  /app/invoice (lab/webapp/db/postgres.sql)
+# Shell commands the pages run are traced to /srv/log/shell.log.
 x-webapp: &webapp
   build: ./webapp
   healthcheck:
@@ -20,6 +26,9 @@ x-webapp: &webapp
     interval: 2s
     timeout: 3s
     retries: 15
+  depends_on:
+    mariadb: { condition: service_healthy }
+    postgres: { condition: service_healthy }
 
 services:
   webapp-weak:
@@ -27,9 +36,47 @@ services:
     environment: { MODE: weak }
     networks:
       labnet: { ipv4_address: 172.28.0.120, ipv6_address: "fd00:28::120" }
+      dbnet: {}
 
   webapp-hard:
     <<: *webapp
     environment: { MODE: hard }
     networks:
       labnet: { ipv4_address: 172.28.0.121 }
+      dbnet: {}
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: lab-root
+      MARIADB_DATABASE: shop
+      MARIADB_USER: shop
+      MARIADB_PASSWORD: shop
+    volumes:
+      - ./webapp/db/mariadb.sql:/docker-entrypoint-initdb.d/shop.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    networks: [dbnet]
+
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - ./webapp/db/postgres.sql:/docker-entrypoint-initdb.d/shop.sql:ro
+    healthcheck:
+      # Over TCP: the server that runs the init scripts listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop -d shop"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    networks: [dbnet]
+
+networks:
+  dbnet:
+    internal: true

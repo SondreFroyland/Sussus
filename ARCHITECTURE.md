@@ -878,6 +878,60 @@ Verified here:
   .121. Only GET with the engagement User-Agent reached the app. App state was unchanged.
   The full lab run is CI's.
 
+### Milestone 6 (2026-12-03): intrusive probes and the callback listener
+
+Built as designed in `docs/web-app-testing.md` sections 5.8, 5.9 and 5.11:
+- `web/timing.py`: the timing engine, pure decisions over an injected `measure`. Baseline of
+  three (skipped above 1.5 s spread), probe `d` = 2 s, control 0, repeat `2d`, each delay
+  charged to the target's time budget; a template whose worst case does not fit is not sent.
+- `web/intrusive.py`: `IntrusiveProber`, a `Prober` that runs after level 2 with its own
+  request budget: confirmed file read, SSRF and remote inclusion through the listener, SSTI,
+  boolean SQL, command echo, then SQL and command delays. Metadata for `web-sqli` and
+  `web-command-injection` (critical), `web-ssti` and `web-ssrf` (high), with nb text.
+- `net/callback.py`: `CallbackPool` and `CallbackListener`, the second listener in Sussus.
+  Only the composition root creates the pool; the web stage gets a factory.
+- `WebStage` runs the intrusive phase when the plan has `intrusive`; the diff uses
+  `summary["intrusive"]["probed"]` for intrusive findings.
+
+Choices:
+- **A file read never stores the file.** Evidence holds the signature's name, the value sent
+  and a SHA-256 of the answer. An observation may now carry its own CVSS vector, so a read
+  file is high while the check stays medium.
+- **No crossing between SQL and shell.** In the timing phase the kind with evidence goes
+  first and a found kind stops the other: the lab showed SQL Server's `WAITFOR` reaching a
+  shell otherwise (harmless, `command not found`, but not what the design promises).
+- **Windows echo.** `&echo M%COMSPEC:~0,0%42x` replaces `&echo M^42x`: a filter that strips
+  characters from a reflection would have turned the latter into a match.
+- **5xx rule, revisited (level 2 too).** Three 5xx answers in a row no longer stop a target
+  while the parameter's original value still answers (rechecked at most ten times per
+  parameter). The lab's PostgreSQL number column answers 500 to any text, and level 2 had
+  stopped the whole target on it.
+- **A host given up on keeps its findings.** When the circuit breaker declares the host
+  degraded during the probes, they stop (`host_degraded`) and the target's results are
+  saved. Before, the runner dropped the whole target. The lab app crashing on a URL with a
+  space found this.
+- **Evidence masks values.** The original value of a parameter (it may be a token) and the
+  markers are replaced by placeholders in the evidence.
+- **Not done:** MSSQL and Windows templates are unverified (the lab is Linux, no SQL
+  Server). Oracle and SQLite delays are not covered. Callbacks through a firewall that
+  drops them are reported as "not detected".
+
+Verified here:
+- Unit tests: the timing engine, the intrusive engine against a simulated app with a fake
+  clock and listener (and its safe twin), budgets, the time budget, a degraded host, payload
+  500s, no SQL to a found shell.
+- `FakeBackend` scope tests: the stage with intrusive probes (GET only, values with a URL
+  only for the listener, no listener means `not_run`), and the listener on 127.0.0.1
+  (fixed text for announced markers only, 1 KiB, connection cap, shared and closed, a port in
+  use).
+- The lab test `test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin` against
+  the local mini lab (IPv4, the scanner on the host, with MariaDB 11.8 and PostgreSQL 17).
+  All nine planted cases were found, nothing on .121. Each delay measured 2.1 s, 0.0 s and
+  4.1 s, so it ran once and not once per row of the 2000-row tables. The shells ran only
+  `echo` and `sleep`. The listener got two calls from .120 and none from .121. The intrusive
+  phase sent 393 requests to .120 and 402 to .121 and spent 18.2 s of its time budget on
+  .120. Level 1 and level 2 lab tests still pass on the new app. The full lab run is CI's.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

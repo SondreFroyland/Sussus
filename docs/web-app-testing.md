@@ -338,16 +338,27 @@ Each family below has a fixed list of templates, reviewed like NSE scripts. The 
 part is the marker `M` (or the delay `d`). Probes run in this order per target, after the
 level-2 probes, and stop for a parameter at the first positive result.
 
+Implemented in milestone 6 as `sussus/web/intrusive.py` (`IntrusiveProber`, a `Prober` that
+runs after the level 2 run on the same parameters and uses what it saw). The intrusive phase
+has its own request budget of `active_requests_per_target` (the level 2 probes and the
+browser visits each have one too); in the lab a site of 19 parameters took about 400
+requests, so raise the budget for larger sites. SSTI runs only on parameters level 2 saw
+reflected. A parameter counts as probed (`summary["intrusive"]["probed"]`) only when every
+step ran for it, timing included; the diff closes an intrusive finding, and a confirmed path
+traversal or file inclusion, only for those.
+
 #### 5.8.1 Path traversal and local file inclusion, confirmed
 
 At most 6 requests per parameter that passed 5.7 or showed include errors:
 `../` x 8 + `etc/passwd`, `/etc/passwd`, `..%2f` x 8 + `etc%2fpasswd`, the same with a
-trailing `%00` only when the value had an extension, and `..\` x 8 + `windows\win.ini`.
+trailing `%00` only when the value had an extension, `..\` x 8 + `windows\win.ini` and
+`C:\windows\win.ini`.
 A hit is the signature `root:[^:\n]*:0:0:` (passwd) or `[fonts]`/`; for 16-bit app support`
 (win.ini) in an answer whose baseline lacked it. Evidence holds the signature's name, the
 template and the SHA-256 of the answer; the content is never stored (`redacted: true`).
 Reported as `web-path-traversal` (confirmed), and as `web-file-inclusion` (confirmed) when
-the same parameter showed include errors.
+the same parameter showed include errors. The finding replaces the probable one of level 2,
+and its severity follows its own vector (`C:H`, high) rather than the check's.
 
 #### 5.8.2 Remote file inclusion and SSRF (callback)
 
@@ -405,11 +416,17 @@ Shared by time-based SQL injection and blind command injection:
 #### 5.8.6 Command injection (`web-command-injection`, CWE-78)
 
 - Echo first, which needs no timing: `v;echo M$((40+2))x`, the same after `|`, `&&`,
-  `%0a`, inside `` `...` `` and `$(...)`, and for Windows `v&echo M^42x`. Confirmed when `M42x`
-  appears: the payload itself does not contain `42`, so a plain reflection cannot match.
+  `%0a`, inside `` `...` `` and `$(...)`, and for Windows `v&echo M%COMSPEC:~0,0%42x` (cmd
+  expands the empty substring). Confirmed when `M42x` appears: the payload itself does not
+  contain `42`, so a plain reflection cannot match. (The design had `M^42x`; a filter that
+  only strips characters would turn that reflection into `M42x`.)
 - Then time: `v;sleep d`, `v|sleep d`, `` v`sleep d` ``, `v$(sleep d)`, and for Windows
   `v&ping -n d+1 127.0.0.1`.
 - At most 14 requests per parameter. No other command is ever sent.
+- In the timing phase, SQL delays go first for a parameter where an SQL error or an SQL
+  condition was seen, command delays first otherwise; once one kind is found (an echo
+  included) the other is not sent, so a shell does not get SQL Server's `WAITFOR` and a
+  database does not get `sleep`.
 
 ### 5.9 Callback listener
 
@@ -422,6 +439,13 @@ Shared by time-based SQL injection and blind command injection:
   connections after 5 s.
 - Each connection leaves an audit record (`web_callback`) with the source address, the marker
   and whether it was known.
+- Implemented in milestone 6: `CallbackPool` (created by the composition root only) opens one
+  `CallbackListener` per local address while a target's intrusive phase runs, shared by the
+  targets that run at the same time, and closes it after the last; the address on the route
+  comes from a UDP `connect`, which sends nothing. The web stage gets only a factory typed
+  with `sussus.web.intrusive.Callback`. A raw request path is never recorded, only a
+  marker-shaped one. Without a listener (no route, the port taken) `web-ssrf` is recorded as
+  `not_run` and the report says SSRF and remote inclusion were not tested.
 
 ### 5.10 Headless browser and DOM XSS (owner's decision: now)
 
@@ -496,7 +520,10 @@ Implementation (milestone 5, `src/sussus/web/dom.py`):
 - A parameter is skipped when its URL is on the deny list (section 3.3) or its name is on it.
 - Timeouts and resets count towards the per-host circuit breaker as today. In addition,
   three 5xx answers in a row to probes on one target stop its probes, with a note in the
-  report.
+  report, unless the parameter's original value still gets a good answer (asked again at
+  most ten times per parameter; milestone 6: a number column answers 500 to any text).
+  When the circuit breaker gives up on the host, the probes stop (`host_degraded`) and keep
+  what they found.
 
 ## 6. Level 3: form submission (changes rule 3)
 
@@ -681,6 +708,30 @@ the pages are weak; on .121 they encode, validate or parameterise:
 The test is
 `tests/integration/test_lab.py::test_web_probes_find_each_planted_case_and_spare_the_encoded_twin`
 (engagement `LAB-WEB-002`, level `active`).
+
+**Version 3 (milestone 6)** adds the intrusive pages. `/app/view` now reads real files under
+`/srv/files`. Two databases sit on `dbnet`, an internal network the scanner cannot reach:
+MariaDB (`users`, 2001 rows) and PostgreSQL (`orders`, 2000 rows). Every shell runs as
+`bash -x`; its trace goes to `/srv/log/shell.log`. On .121 each page quotes, validates or
+parameterises.
+
+| Page | Planted case | Expected finding |
+|---|---|---|
+| `/app/item?id=` | SQLite (no sleep function), text | SQL injection, probable (true/false) |
+| `/app/user?name=` | MariaDB, text | SQL injection, confirmed (delay) |
+| `/app/invoice?id=` | PostgreSQL, a number | SQL injection, confirmed (delay) |
+| `/app/ping?host=` | `echo PING <host>` in a shell, output shown | command injection, confirmed (echo) |
+| `/app/export?fmt=` | the same, output not shown | command injection, confirmed (sleep) |
+| `/app/hello?name=` | `{{a*b}}` evaluated | SSTI, confirmed |
+| `/app/fetch?url=` | fetches an `http://` URL with an IP address | SSRF, confirmed |
+| `/app/show?page=` | includes an `http://` URL | file inclusion, confirmed (remote) |
+| `/app/view?file=` | reads any file | path traversal, confirmed (`/etc/passwd`) |
+
+(`/app/invoice` is not `/app/order`: "order" is on the crawler's deny list.) The test is
+`tests/integration/test_lab.py::test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin`
+(engagement `LAB-WEB-003`): every planted case found, nothing on .121, each delay about 2 s
+and 4 s (once, not once per row), the shells ran only `echo`, `sleep` and `ping`, no file
+content stored, no canary hit, the databases unchanged (`lab_state()`).
 
 ## 11. Code map (planned)
 

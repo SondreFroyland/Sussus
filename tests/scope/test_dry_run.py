@@ -853,7 +853,7 @@ class TestCliErrors:
         def unreadable() -> NoReturn:
             raise PermissionError(13, "Permission denied")
 
-        monkeypatch.setattr("sussus.cli.main.local_addresses", unreadable)
+        monkeypatch.setattr("sussus.service.scan.local_addresses", unreadable)
         audit_dir = tmp_path / "audit"
         result = runner.invoke(
             app,

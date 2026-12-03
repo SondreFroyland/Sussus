@@ -307,10 +307,19 @@ _StrictLoader.yaml_implicit_resolvers = {
 }
 
 
+def load_strict_yaml(raw: bytes | str) -> Any:
+    """Parse YAML refusing repeated keys, merge keys and implicit timestamps.
+
+    Raises ``yaml.YAMLError``. Shared by every file an operator writes by hand
+    (engagement files, scan profiles), so one rule set applies to all of them.
+    """
+    # A SafeLoader subclass: no arbitrary object construction.
+    return yaml.load(raw, Loader=_StrictLoader)  # noqa: S506
+
+
 def parse_engagement(raw: bytes, path: Path) -> LoadedEngagement:
     try:
-        # A SafeLoader subclass: no arbitrary object construction.
-        data = yaml.load(raw, Loader=_StrictLoader)  # noqa: S506
+        data = load_strict_yaml(raw)
     except yaml.YAMLError as exc:
         raise EngagementError(f"{path}: not valid YAML: {exc}") from exc
     if not isinstance(data, dict):

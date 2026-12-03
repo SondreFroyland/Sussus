@@ -25,6 +25,7 @@ FORMAT_VERSION = 1
 _SCAN_INFO_KEYS = (
     "checks_enabled",
     "checks",
+    "profile",
     "vulndb",
     "vulndb_stale",
     "notes",

@@ -155,7 +155,7 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
 }
 # A backend performs I/O for any permit it is handed, without rate limit or
 # audit. Only the place that wires the application together may name one.
-COMPOSITION_ROOTS: Final = frozenset({"sussus.cli.main"})
+COMPOSITION_ROOTS: Final = frozenset({"sussus.cli.main", "sussus.service.scan"})
 COMPOSITION_ROOT_NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"DryRunBackend", "LiveBackend"}),
 }

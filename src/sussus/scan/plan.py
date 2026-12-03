@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -91,6 +92,9 @@ class ScanPlan:
     targets: tuple[PlannedTarget, ...]
     skipped: tuple[SkippedTarget, ...]
     deferred: tuple[DeferredEntry, ...] = field(default=())
+    profile: str | None = None
+    # Ids of the checks that would run; None when no checks run.
+    checks: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -101,7 +105,15 @@ def detect_engine() -> str:
     return "nmap" if shutil.which("nmap") else "connect (Nmap not found on PATH)"
 
 
-def build_plan(guard: ScopeGuard, sha256: str, ports: PortSpec, *, now_state: str) -> ScanPlan:
+def build_plan(
+    guard: ScopeGuard,
+    sha256: str,
+    ports: PortSpec,
+    *,
+    now_state: str,
+    checks: Sequence[str] | None = None,
+    profile: str | None = None,
+) -> ScanPlan:
     engagement = guard.engagement
     too_many = PlanError(
         f"scope expands to more than {MAX_ENUMERATED_ADDRESSES} addresses; "
@@ -165,9 +177,12 @@ def build_plan(guard: ScopeGuard, sha256: str, ports: PortSpec, *, now_state: st
             "host discovery",
             f"port scan ({ports.describe()})",
             "service and version detection",
-            "checks: none yet (plugins arrive in phase 4)",
+            "version matching against the local vulnerability database",
+            "checks: none" if checks is None else f"checks: {len(checks)} selected",
         ),
         targets=tuple(targets),
         skipped=tuple(skipped),
         deferred=tuple(deferred),
+        profile=profile,
+        checks=None if checks is None else tuple(checks),
     )

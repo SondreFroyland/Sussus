@@ -1,0 +1,624 @@
+"""Planning and running a scan, for every front end (CLI, wizard, web UI).
+
+This is a composition root: it is one of the two places allowed to build a
+network backend (see ``tests/scope/test_architecture.py``). It holds no user
+interface. Every refusal is a :class:`ScanRefused` with the message and exit
+code the CLI prints; nothing is sent and nothing is written before the time
+window and the operator's confirmation have been checked.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sussus import __version__
+from sussus.audit.log import AuditError, AuditLog
+from sussus.discovery.base import Scanner
+from sussus.discovery.connect_scanner import (
+    ConnectScanner,
+    port_connect_timeout,
+    port_scan_limiter,
+)
+from sussus.discovery.models import Host, Service
+from sussus.discovery.nmap_scanner import NmapScanner
+from sussus.discovery.nmap_xml import parse_script_output
+from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
+from sussus.engagement.models import LoadedEngagement
+from sussus.findings.models import CheckRun, Finding
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.matcher import component_findings, findings_for_host
+from sussus.net.backend import LiveBackend
+from sussus.net.guarded import GuardedNet
+from sussus.net.http import GuardedHttpClient
+from sussus.net.local import local_addresses
+from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
+from sussus.plugins.api import Component, Plugin, ProbeContext
+from sussus.plugins.context import LiveProbeContext, NseRunner, RecordingContext
+from sussus.plugins.engine import CheckEngine
+from sussus.plugins.loader import PluginError, load_plugins
+from sussus.plugins.replay import transcript
+from sussus.ratelimit.limiter import RateLimiter
+from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
+from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
+from sussus.scan.runner import ScanRunner, ScanSummary
+from sussus.scope.addresses import IPAddress
+from sussus.scope.guard import ScopeDecision, ScopeGuard
+from sussus.store.db import EngagementStore
+from sussus.vulndb.db import VulnDb
+from sussus.vulndb.sync import stale_sources
+
+EXIT_INVALID = 2
+EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
+
+
+class ScanRefused(Exception):
+    """The scan cannot start or continue; ``message`` says why."""
+
+    def __init__(self, message: str, code: int = EXIT_INVALID) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+class ScanAborted(Exception):
+    """A second stop request aborted the scan at once; it can be resumed."""
+
+    def __init__(self, scan_id: str) -> None:
+        super().__init__(f"scan {scan_id} aborted")
+        self.scan_id = scan_id
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def store_path_for(data_dir: Path, engagement_id: str) -> Path:
+    return data_dir / engagement_id / "engagement.sqlite"
+
+
+def audit_path_for(audit_dir: Path, engagement_id: str) -> Path:
+    return audit_dir / f"{engagement_id}.jsonl"
+
+
+# -- planning (no traffic) ------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedScan:
+    ports: PortSpec
+    plan: ScanPlan
+    own_addresses: frozenset[IPAddress]
+
+
+def plan_scan(
+    loaded: LoadedEngagement,
+    ports: str,
+    *,
+    checks: list[Plugin] | None = None,
+    profile: ScanProfile | None = None,
+) -> PlannedScan:
+    """The exact plan of a scan. Sends nothing and resolves no name."""
+    eng = loaded.engagement
+    try:
+        own_addresses = local_addresses()
+    except OSError as exc:
+        # Without them the "never scan the scanner itself" rule cannot be
+        # applied, so the plan is refused instead of being built without it.
+        raise ScanRefused(f"cannot list this machine's network addresses: {exc}") from exc
+    try:
+        port_spec = parse_ports(ports)
+        guard = ScopeGuard(eng, loaded.sha256, own_addresses=own_addresses)
+        plan = build_plan(
+            guard,
+            loaded.sha256,
+            port_spec,
+            now_state=eng.info.window.state(utc_now()),
+            checks=None if checks is None else [p.meta.id for p in checks],
+            profile=None if profile is None else profile.id,
+        )
+    except PlanError as exc:
+        raise ScanRefused(str(exc)) from exc
+    return PlannedScan(port_spec, plan, own_addresses)
+
+
+def load_checks(
+    plugin_dirs: list[Path],
+    *,
+    trust_code: bool = False,
+    files: list[tuple[str, str]] | None = None,
+) -> list[Plugin]:
+    try:
+        return load_plugins(plugin_dirs, trust_code=trust_code, files=files)
+    except PluginError as exc:
+        raise ScanRefused(f"plugin not loaded, nothing was scanned: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ScanRefused(f"cannot read plugins: {exc}") from exc
+
+
+def checks_for(
+    profile: ScanProfile,
+    *,
+    plugin_dirs: list[Path] | None = None,
+    trust_code: bool = False,
+    no_checks: bool = False,
+    files: list[tuple[str, str]] | None = None,
+) -> list[Plugin] | None:
+    """The checks a scan with ``profile`` runs (None: discovery and matching only)."""
+    if no_checks or not profile.checks.enabled:
+        return None
+    plugins = load_checks(plugin_dirs or [], trust_code=trust_code, files=files)
+    try:
+        return select_plugins(plugins, profile)
+    except ProfileError as exc:
+        raise ScanRefused(str(exc)) from exc
+
+
+def dry_run_record(
+    loaded: LoadedEngagement,
+    planned: PlannedScan,
+    *,
+    identity: dict[str, str],
+    profile: ScanProfile | None,
+    checks: list[Plugin] | None,
+) -> dict[str, Any]:
+    """Everything the operator is shown, so the plan can be rebuilt from the log alone."""
+    plan = planned.plan
+    record: dict[str, Any] = {
+        **identity,
+        "engagement_id": loaded.engagement.info.id,
+        "engagement_sha256": loaded.sha256,
+        "engagement_file": str(loaded.path),
+        "ports": planned.ports.raw,
+        "engine": plan.engine,
+        "window_state": plan.window_state,
+        "targets": [t.address for t in plan.targets],
+        "skipped": [{"address": s.address, "reason": s.reason} for s in plan.skipped],
+        "deferred": [d.entry for d in plan.deferred],
+        "sussus_version": __version__,
+    }
+    if profile is not None:
+        record["profile"] = profile.id
+        record["checks"] = None if checks is None else [p.meta.id for p in checks]
+    return record
+
+
+def write_dry_run(audit_path: Path, record: dict[str, Any]) -> tuple[int, str]:
+    """Write the ``dry_run`` audit record; returns the audit head."""
+    try:
+        with AuditLog(audit_path) as audit:
+            audit.write("dry_run", record, durable=True)
+            return audit.head
+    except (AuditError, OSError) as exc:
+        raise ScanRefused(f"cannot write audit log: {exc}") from exc
+
+
+# -- a live scan ------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class ScanRequest:
+    loaded: LoadedEngagement
+    planned: PlannedScan
+    identity: dict[str, str]
+    audit_path: Path
+    store_path: Path
+    vulndb_path: Path
+    engine: str = "auto"  # auto, nmap or connect
+    skip_discovery: bool = False
+    plugins: list[Plugin] | None = None
+    plugin_files: list[tuple[str, str]] = field(default_factory=list)
+    record_dir: Path | None = None
+    resume: str | None = None
+    accept_scope_change: bool = False
+    profile: ScanProfile | None = None
+
+
+def confirm(request: ScanRequest, supplied: str | None, prompt: Callable[[str], str] | None) -> str:
+    """Check the time window and the operator's confirmation. Sends and writes nothing."""
+    eng = request.loaded.engagement
+    if request.planned.plan.window_state != "open":
+        raise ScanRefused(
+            f"the time window is '{request.planned.plan.window_state}': nothing was sent"
+        )
+    try:
+        return confirm_authorization(eng, supplied=supplied, prompt=prompt)
+    except AuthorizationNotConfirmedError as exc:
+        raise ScanRefused(str(exc)) from exc
+
+
+def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
+    """Find Nmap and create (or reopen, for a resume) the scan in the engagement store."""
+    eng = request.loaded.engagement
+    loaded = request.loaded
+    if request.engine not in ("auto", "nmap", "connect"):
+        raise ScanRefused("--engine must be auto, nmap or connect")
+    info = None if request.engine == "connect" else asyncio.run(find_nmap())
+    if request.engine == "nmap" and info is None:
+        raise ScanRefused("--engine nmap was requested, but Nmap was not found on PATH")
+
+    ports = request.planned.ports
+    store = EngagementStore(request.store_path)
+    try:
+        resume = request.resume
+        if resume is None:
+            scan_id = store.create_scan(
+                engagement_id=eng.info.id,
+                engagement_sha256=loaded.sha256,
+                operator=request.identity["operator"],
+                engine="nmap" if info else "connect",
+            )
+        else:
+            previous = store.get_scan(resume)
+            if previous is None or previous.engagement_id != eng.info.id:
+                raise ScanRefused(
+                    f"no scan {resume!r} for engagement {eng.info.id} in {request.store_path}"
+                )
+            if previous.status == "completed":
+                # Its findings and diff describe one moment; a later pass belongs in a new scan.
+                raise ScanRefused(f"scan {resume} is completed; start a new scan instead")
+            if previous.engagement_sha256 != loaded.sha256 and not request.accept_scope_change:
+                raise ScanRefused(
+                    "the engagement file changed since this scan started; check the scope and "
+                    "pass --accept-scope-change to continue under the current file"
+                )
+            # Hosts finished before the stop were scanned with the original port
+            # list and checks; recording others would make diff treat unprobed
+            # ports and checks as probed.
+            started = store.scan_info(resume)
+            started_with = started.get("ports")
+            if started_with is not None and started_with != ports.raw:
+                raise ScanRefused(
+                    f"scan {resume} started with --ports {started_with}; resume it with the same"
+                )
+            started_profile = (started.get("profile") or {}).get("id")
+            if (
+                started_profile is not None
+                and request.profile is not None
+                and started_profile != request.profile.id
+            ):
+                raise ScanRefused(
+                    f"scan {resume} started with --profile {started_profile}; "
+                    "resume it with the same"
+                )
+            scan_id = resume
+            store.set_scan_status(scan_id, "running")
+            if previous.engagement_sha256 != loaded.sha256:
+                store.update_scan_info(scan_id, scope_changed_on_resume=previous.engagement_sha256)
+        # What the report needs to describe this scan without the engagement file
+        # or the plugin directories at hand. On resume the current file wins: it is
+        # the one enforced from here on.
+        store.update_scan_info(
+            scan_id,
+            engagement_yaml=loaded.raw.decode("utf-8", "replace"),
+            engagement_sha256=loaded.sha256,
+            ports=ports.raw,
+            sussus_version=__version__,
+            checks_enabled=request.plugins is not None,
+            checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
+            profile=None if request.profile is None else request.profile.record(),
+        )
+    except BaseException:
+        store.close()
+        raise
+    return ScanSession(request, store, scan_id, info, confirmed_by)
+
+
+def start_scan(
+    request: ScanRequest,
+    *,
+    confirmation: str | None,
+    prompt: Callable[[str], str] | None,
+) -> ScanSession:
+    """Window, confirmation, then the scan record. Raises :class:`ScanRefused`."""
+    return open_scan(request, confirm(request, confirmation, prompt))
+
+
+@dataclass(slots=True)
+class ScanOutcome:
+    summary: ScanSummary
+    audit_head: tuple[int, str]
+
+
+class ScanSession:
+    """One scan, created by :func:`start_scan`. ``run`` may be called once.
+
+    ``request_stop`` may be called from any thread or from a signal handler:
+    the first call stops scheduling and keeps finished work (the scan can be
+    resumed); ``stop_requested`` tells a caller that one was already made.
+    """
+
+    def __init__(
+        self,
+        request: ScanRequest,
+        store: EngagementStore,
+        scan_id: str,
+        nmap: NmapInfo | None,
+        confirmed_by: str,
+    ) -> None:
+        self.request = request
+        self.scan_id = scan_id
+        self.confirmed_by = confirmed_by
+        self._store = store
+        self._nmap = nmap
+        self._stop_requested = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop: asyncio.Event | None = None
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop_requested
+
+    def request_stop(self) -> None:
+        # No lock: this runs in signal handlers. The run loop publishes the
+        # loop before it reads the flag, and this sets the flag before it reads
+        # the loop, so at least one side sees the other.
+        self._stop_requested = True
+        loop, stop = self._loop, self._stop
+        if loop is not None and stop is not None:
+            loop.call_soon_threadsafe(stop.set)
+
+    def close(self) -> None:
+        self._store.close()
+
+    def run(self, *, on_host: Callable[[Host], None] | None = None) -> ScanOutcome:
+        """Run the scan to its end (completed, interrupted or paused). Closes the store.
+
+        Raises :class:`ScanAborted` after an abort (``KeyboardInterrupt``) and
+        :class:`ScanRefused` when the scan cannot go on (audit log unwritable,
+        no safe Nmap command).
+        """
+        request = self.request
+        loaded = request.loaded
+        eng = loaded.engagement
+        try:
+            with AuditLog(request.audit_path) as audit:
+                audit.write(
+                    "scan_authorized",
+                    {
+                        **request.identity,
+                        "confirmed_by": self.confirmed_by,
+                        "scan_id": self.scan_id,
+                        "engagement_id": eng.info.id,
+                        "engagement_sha256": loaded.sha256,
+                        "engagement_file": str(loaded.path),
+                        "sussus_version": __version__,
+                        # What ran besides the built-in checks, exactly as loaded.
+                        "external_plugins": [
+                            {"file": f, "sha256": h} for f, h in request.plugin_files
+                        ],
+                        **(
+                            {}
+                            if request.profile is None
+                            else {
+                                "profile": request.profile.id,
+                                "checks": None
+                                if request.plugins is None
+                                else [p.meta.id for p in request.plugins],
+                            }
+                        ),
+                    },
+                    durable=True,
+                )
+                try:
+                    summary = asyncio.run(self._run(audit, on_host))
+                finally:
+                    head = audit.head
+        except KeyboardInterrupt:
+            self._store.set_scan_status(self.scan_id, "interrupted")
+            raise ScanAborted(self.scan_id) from None
+        except NmapOptionError as exc:
+            raise ScanRefused(f"cannot build a safe Nmap command from these limits: {exc}") from exc
+        except (AuditError, OSError) as exc:
+            raise ScanRefused(f"scan stopped: {exc}") from exc
+        finally:
+            self._store.close()
+        return ScanOutcome(summary, head)
+
+    async def _run(self, audit: AuditLog, on_host: Callable[[Host], None] | None) -> ScanSummary:
+        request = self.request
+        loaded = request.loaded
+        eng = loaded.engagement
+        limits = eng.limits
+        info = self._nmap
+        plugins = request.plugins
+        record_dir = request.record_dir
+        vulndb_path = request.vulndb_path
+        have_vulndb = vulndb_path.is_file()
+
+        def report(decision: ScopeDecision) -> None:
+            # Allowed decisions show up as the action they permit; denials
+            # would otherwise leave no trace.
+            if not decision.allowed:
+                audit.write("scope_denied", decision.as_audit())
+
+        guard = ScopeGuard(
+            eng, loaded.sha256, own_addresses=request.planned.own_addresses, on_decision=report
+        )
+        backend = LiveBackend(guard)
+        net = GuardedNet(
+            guard,
+            RateLimiter(
+                global_rps=limits.global_rps,
+                per_host_rps=limits.per_host_rps,
+                per_host_concurrency=limits.per_host_concurrency,
+            ),
+            backend,
+            audit,
+            connect_timeout=limits.connect_timeout_s,
+        )
+        scanner: Scanner
+        exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
+        if info is not None:
+            scanner = NmapScanner(net, info, limits, exclusions)
+        else:
+            # Port scanning has its own budget and no circuit breaker: an
+            # unanswered port is a result, not a failing host.
+            scan_net = GuardedNet(
+                guard,
+                port_scan_limiter(limits),
+                backend,
+                audit,
+                connect_timeout=port_connect_timeout(limits),
+            )
+            scanner = ConnectScanner(scan_net, limits, eng.user_agent)
+
+        engine_: CheckEngine | None = None
+        if plugins:
+            http = GuardedHttpClient(
+                net,
+                eng.user_agent,
+                connect_timeout=limits.connect_timeout_s,
+                read_timeout=limits.read_timeout_s,
+            )
+            listed = eng.scope.include_hostnames
+            nse: NseRunner | None = None
+            if info is not None:
+                nmap_info = info
+
+                async def run_scripts(
+                    address: str, port: int, scripts: tuple[str, ...], check: str
+                ) -> dict[str, str]:
+                    command = build_command(
+                        nmap_info,
+                        mode="scripts",
+                        ports=parse_ports(str(port)),
+                        ipv6=":" in address,
+                        max_rate=max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
+                        host_timeout_s=limits.host_timeout_s,
+                        exclude_networks=exclusions,
+                        scripts=scripts,
+                        max_parallelism=limits.per_host_concurrency,
+                    )
+                    result = await net.run_nmap(
+                        command,
+                        [address],
+                        run_timeout=limits.host_timeout_s + 60,
+                        purpose=f"check {check}",
+                    )
+                    return parse_script_output(result.stdout, address, port)
+
+                nse = run_scripts
+
+            def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
+                name = next((h for h in host.hostnames if h in listed), None)
+                live = LiveProbeContext(
+                    net, http, host.address, service, plugin.meta.id, hostname=name, nse=nse
+                )
+                return live if record_dir is None else RecordingContext(live)
+
+            def save(plugin: Plugin, ctx: ProbeContext) -> None:
+                if record_dir is None or not isinstance(ctx, RecordingContext):
+                    return
+                record_dir.mkdir(parents=True, exist_ok=True)
+                port = ctx.service.port
+                safe = ctx.address.replace(":", "_")
+                data = transcript(
+                    plugin.meta.id, ctx.address, ctx.hostname, ctx.service, ctx.events
+                )
+                (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
+                    json.dumps(data, indent=1), encoding="utf-8"
+                )
+
+            def components(host: Host, service: Service, part: Component) -> list[Finding]:
+                # Local lookup only: the library and version never leave this machine.
+                with VulnDb(vulndb_path, read_only=True) as vdb:
+                    return component_findings(vdb, host, service, part, utc_now())
+
+            engine_ = CheckEngine(
+                plugins,
+                context,
+                nmap_available=info is not None,
+                clock=utc_now,
+                on_run=save,
+                on_component=components if have_vulndb else None,
+            )
+
+        stop = asyncio.Event()
+        self._stop = stop
+        self._loop = asyncio.get_running_loop()
+        if self._stop_requested:
+            stop.set()
+        try:
+            return await ScanRunner(
+                scan_id=self.scan_id,
+                guard=guard,
+                net=net,
+                scanner=scanner,
+                store=self._store,
+                audit=audit,
+                plan=request.planned.plan,
+                ports=request.planned.ports,
+                stop=stop,
+                skip_discovery=request.skip_discovery,
+                on_host=on_host,
+                checks=None if engine_ is None else engine_.check_host,
+            ).run(resume=request.resume is not None)
+        finally:
+            self._loop = None
+            self._stop = None
+
+
+# -- after the scan: version matching (local database only) ------------------------
+
+
+@dataclass(slots=True)
+class FindingsResult:
+    findings: list[Finding] = field(default_factory=list)
+    stale: list[str] = field(default_factory=list)
+    vulndb_missing: bool = False
+    error: str | None = None
+
+
+def finalize_findings(
+    summary: ScanSummary, scan_id: str, store_path: Path, vulndb_path: Path
+) -> FindingsResult:
+    """Add version-based findings from the local database (no network); return them all."""
+    now = utc_now()
+    result = FindingsResult()
+    try:
+        store = EngagementStore(store_path)
+        try:
+            store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
+            if vulndb_path.is_file():
+                with VulnDb(vulndb_path, read_only=True) as db:
+                    result.stale = stale_sources(db, now)
+                    states = db.all_sync_states()
+                    matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
+                store.save_findings(scan_id, matched)
+                # Matching ran on every service found: absent matches are "not affected".
+                store.save_check_runs(
+                    scan_id,
+                    [
+                        CheckRun(
+                            host=h.address, port=s.port, proto=s.proto, plugin_id=i, status="ran"
+                        )
+                        for h in summary.hosts
+                        for s in h.services
+                        for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
+                    ],
+                )
+                store.update_scan_info(
+                    scan_id,
+                    vulndb=[
+                        {"source": s.source, "last_success": s.last_success, "records": s.records}
+                        for s in states
+                    ],
+                    vulndb_stale=result.stale,
+                )
+            else:
+                store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
+                result.vulndb_missing = True
+            result.findings = store.findings(scan_id)
+        finally:
+            store.close()
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        result.error = str(exc)
+    return result

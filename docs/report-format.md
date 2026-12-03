@@ -69,6 +69,7 @@ are present, and `note` says why the rest is missing.
 | `scan_sussus_version` | version of Sussus that ran the scan |
 | `checks_enabled` | whether active checks ran |
 | `checks` | `[{id, name}]` of the checks that were enabled |
+| `profile` | the scan profile as recorded (`{id, name, ports, checks, ...}`), or null for scans made before profiles existed |
 | `vulndb` | `[{source, last_success, records}]`, or null when there was no vulnerability database |
 | `vulndb_stale` | names of the sources that were out of date |
 | `notes` | notes the scan recorded |

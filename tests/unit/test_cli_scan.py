@@ -304,3 +304,32 @@ def test_ctrl_c_then_resume_through_the_cli(
     count, last = int(head[0]), head[-1]  # "N record(s), last hash HEX"
     assert verify_audit_log(log, expect_records=count, expect_hash=last).ok
     assert not verify_audit_log(log, expect_records=count + 1, expect_hash=last).ok
+
+
+def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:
+    file = engagement(tmp_path)
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    first = runner.invoke(
+        app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--profile", "web")
+    )
+    assert first.exit_code == 0, first.output
+    scan_id = first.output.split("Scan id    : ")[1].split()[0]
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    store.set_scan_status(scan_id, "interrupted")
+    info = store.scan_info(scan_id)
+    store.close()
+    assert info["profile"]["id"] == "web"
+    assert {c["id"] for c in info["checks"]} >= {"http-exposed-git", "tls-weak-key"}
+    assert not any(c["id"].startswith("ssh-") for c in info["checks"])
+
+    other = runner.invoke(
+        app,
+        scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--resume", scan_id, "--profile", "tls"),
+    )
+    assert other.exit_code == 2
+    assert f"scan {scan_id} started with --profile web; resume it with the same" in other.output
+
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    authorized = json.loads(log.read_text(encoding="utf-8").splitlines()[0])["data"]
+    assert authorized["profile"] == "web"
+    assert authorized["checks"] == [c["id"] for c in info["checks"]]

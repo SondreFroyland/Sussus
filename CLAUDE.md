@@ -18,9 +18,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   versions matched against OSV/NVD locally), recordings in `tests/fixtures/plugins/<id>/`,
   lab services per family in `lab/compose.d/<family>.yml` (hosts table in `lab/README.md`),
   state-unchanged snapshot in `tests/integration/test_lab.py::lab_state`.
-- Phase 5 in progress: store schema 2 (`scan_info`, `check_runs`) and the frozen surfaces
-  `report/model.py`, `report/diff.py` are committed; writers, i18n, CLI `report`/`diff` and
-  the lab diff demo (`lab/compose.d/report.yml`, target .15) are being built.
+- Phase 5 done (2026-12-03): store schema 2 (`scan_info`, `check_runs`), `sussus report`
+  (HTML/JSON/CSV, nb/en, `report/`, format in `docs/report-format.md`) and `sussus diff`
+  (coverage rules in the `report/diff.py` docstring). Norwegian check text lives in each
+  check's `PluginMeta.translations`. Lab diff demo: target .15 (`lab/compose.d/report.yml`,
+  states via `lab/report/diff-demo-state.sh`); demo reports land in `lab/work/report-demo-*.html`.
 - Next: phase 6 (end-to-end, docs, packaging).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
@@ -38,6 +40,8 @@ python -m uv run pytest
 python -m uv run ruff check . && python -m uv run ruff format --check .
 python -m uv run mypy
 python -m uv run sussus scan examples/engagement.example.yaml --dry-run
+python -m uv run sussus report <engagement.yaml> [--scan ID] [--baseline ID] [--lang en]
+python -m uv run sussus diff <engagement.yaml> [OLD NEW] [--json]
 ```
 
 Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/mnt/d`:

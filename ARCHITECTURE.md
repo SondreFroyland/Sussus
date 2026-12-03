@@ -324,22 +324,31 @@ Borderline checks that I want you to approve explicitly are listed in section 15
 - **Stable id**: `sha256(host_ip | proto | port | plugin_id | discriminator)` where the
   discriminator is e.g. the CVE id or the exposed path. Same issue on the same service → same
   id across scans, which is what makes `diff` (new / closed / unchanged) and dedup trivial.
-- **Priority (proposal, to be tuned against lab data in Phase 5 and documented in
-  `docs/priority.md`)**:
-  - `C = CVSS base / 10` (v4.0 preferred, else v3.1), `E = EPSS probability`, or `E = C` when
-    no EPSS exists (configuration findings are not penalised for lacking a CVE).
+- **Priority** (checked against lab data in phase 5, documented in `docs/priority.md`):
+  - `C = highest stored CVSS base score / 10` (3.1 or 4.0), or the midpoint of the severity
+    band for a finding without one; `E = EPSS probability`, or `E = C` when no EPSS exists
+    (configuration findings are not penalised for lacking a CVE).
   - KEV: `score = 90 + 10·C`. Otherwise: `score = 90 · (0.5·E + 0.5·C)`.
-  - `unrated` findings are not scored; they are listed in their own block directly after the
-    High band. Confidence is shown and used as a tie-breaker, never as a multiplier — a
-    `possible` KEV match still deserves to be looked at first.
-- **Reports**: one self-contained HTML file (inline CSS, no external requests, print
-  stylesheet for PDF) with executive summary, scope and method, findings by priority, per-host
-  view, raw-data appendix; plus JSON and CSV. Text comes from `nb`/`en` catalogues.
-  Evidence is attacker-controlled input, so templates use strict autoescaping and the report
-  carries a restrictive CSP `<meta>`; CSV cells are guarded against formula injection.
+  - `unrated` findings are not scored. They sort just below a High with CVSS 7.0 and no EPSS
+    (62.999), or, when in KEV, just below a KEV finding with CVSS 7.0 (96.999): never below
+    Low, and a KEV finding always outranks a non-KEV one. Confidence is shown and used as a
+    tie-breaker, never as a multiplier — a `possible` KEV match still deserves to be looked
+    at first.
+- **Reports**: one self-contained HTML file (inline CSS, no scripts, no external requests,
+  print stylesheet for PDF) with executive summary, scope and method, findings by priority,
+  per-host view, optional changes since a baseline scan, raw-data appendix; plus JSON and CSV
+  (`docs/report-format.md`). Text comes from `nb`/`en` catalogues and the checks'
+  translations. Evidence is attacker-controlled input, so templates use strict autoescaping,
+  links are http(s) only and the report carries a restrictive CSP `<meta>`; CSV cells are
+  guarded against formula injection, also after `;` and line breaks inside a cell.
+- **Diff**: a finding missing from the newer scan is *closed* only when the newer scan looked
+  again: its check ran on that service (`check_runs`), or the port was certainly probed and
+  is now closed. Otherwise it is *not re-tested*, with the reason (host down or incomplete,
+  port not probed, the two scans disagree on TLS for the port, check needs Nmap, no answer,
+  no version seen, no database).
 - **Resume**: the scan is a table of idempotent tasks (`host × stage × plugin`) with status in
   the engagement database. `scan --resume <scan-id>` re-validates the engagement and continues
-  with tasks not marked done.
+  with tasks not marked done, with the port list the scan started with.
 
 ## 14. Tooling
 
@@ -563,6 +572,38 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   plain HTTP there and TLS-only weaknesses are found by the Nmap engine only;
   `dns-zone-transfer` needs a zone name in scope, which the main lab engagement does not
   have (its positive is recorded from the family's own scanner).
+
+### Phase 5 (2026-12-03): reports and diff
+
+- CI found two lab services that crash only on GitHub runners (kernel 7.0, Docker 29).
+  FreeRDP's server raced Xvfb (fixed by waiting for the X socket). vsftpd's standalone
+  listener dereferenced NULL (seen in `dmesg` on a throwaway debug branch); the lab now runs
+  vsftpd in inetd mode under `tcpserver`, verified with 30 logins on a runner.
+- Store schema 2 adds `scan_info` (engagement text and hash, port list, engine, checks,
+  vulnerability-database state) and `check_runs`: per service and check, whether it `ran`,
+  gave `no_result`, hit an `error` or was `not_run`, with a reason. Only `ran` proves
+  absence, which is what lets `diff` tell *closed* from *not re-tested*.
+- Diff coverage rules are in `report/diff.py`. Two cases came from the lab rather than from
+  design: a per-host check (SMB) answers on one port and records "answered on port N" on the
+  others, and the connect engine does not detect TLS, so web checks against 443 "ran" with
+  plain HTTP. A finding is therefore not closed when the scans disagree on TLS for its port
+  (`service_differs`).
+- A scan cannot be resumed with another `--ports`: hosts finished before the stop used the
+  first list, and the diff relies on the recorded list.
+- Check names, descriptions and remediation have Norwegian translations in each check's
+  metadata (`PluginMeta.translations`), so a new check brings its own text and the core is
+  untouched. A check without one falls back to English.
+- Priority: an unrated finding used to sort in a block of its own; it now sorts just below a
+  CVSS 7.0 High (or KEV equivalent), so a KEV finding always outranks a non-KEV one.
+- Lab demo (2026-12-03, WSL2, all 15 integration tests green). Nmap scan then connect scan
+  of the main lab: 85 unchanged, 3 new, 0 closed, 38 not re-tested (34 `service_differs`
+  on TLS ports, 4 `check_not_run` for the checks that need Nmap); before the TLS rule the
+  same pair reported 28 planted weaknesses as closed. Diff target .15: two scans in the same
+  state differ in nothing; after switching state, the exposed `.git` is closed (check ran),
+  the exposed `.env` is new and the two header/default-page findings are unchanged. Reports
+  in nb and en (HTML, JSON, CSV) were written from the third scan with the second as
+  baseline; the test checks the CSP, the language, the CSV rows and that the `.env` secret
+  value is redacted.
 
 ## 18. Known limits of what I can verify
 

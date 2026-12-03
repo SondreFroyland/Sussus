@@ -26,16 +26,20 @@ brackets):
      (the older scan found the port, so it was on that list). The engine is
      the one recorded per host: a resumed scan can switch engines;
    - otherwise -> not re-tested [``port_not_in_scan``].
-5. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
+5. ``f.port`` is set and the two scans disagree on whether the service speaks
+   TLS -> not re-tested [``service_differs``]. The checks of the newer scan
+   spoke another protocol to the port (the connect engine does not detect TLS
+   on every port), so their silence proves nothing.
+6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
    ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
-   go to rule 6 with a detail:
+   go to rule 7 with a detail:
    - a per-host check (SMB) that answered on another port of the host only
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE).
-6. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
+7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
 
@@ -51,7 +55,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from sussus.discovery.models import Host
+from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -173,6 +177,12 @@ def _gone(
         if _certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
         return not_retested("port_not_in_scan")
+    if f.port is not None:
+        before, after = _service(old.hosts, f), _service(new.hosts, f)
+        # A check that spoke plain HTTP to a TLS port "ran" and saw nothing:
+        # that proves nothing about what is behind the TLS.
+        if before is not None and after is not None and before.tls != after.tls:
+            return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
     for plugin_id in (f.plugin_id, f.via) if f.via else (f.plugin_id,):
         run = runs.get((f.host, f.proto, f.port, plugin_id))
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
@@ -189,6 +199,13 @@ def _gone(
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _service(hosts: list[Host], f: Finding) -> Service | None:
+    host = next((h for h in hosts if h.address == f.host), None)
+    if host is None:
+        return None
+    return next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
 
 
 def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
@@ -216,6 +233,7 @@ _REASONS = {
     "host_incomplete": "host scan incomplete",
     "port_closed": "port closed",
     "port_not_in_scan": "port not certainly probed",
+    "service_differs": "service seen differently",
     "check_ran": "check ran, no finding",
     "check_not_run": "check did not run",
 }

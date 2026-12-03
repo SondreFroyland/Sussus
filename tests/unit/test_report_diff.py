@@ -204,6 +204,23 @@ class TestCoverageRules:
         entry = gone(old, new)
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
 
+    def test_tls_seen_differently_is_not_closed(self) -> None:
+        # Nmap saw TLS on 443; the connect engine did not, so the web check spoke
+        # plain HTTP to a TLS port and "ran" without seeing anything.
+        old = snapshot(
+            "old",
+            findings=[finding("http-exposed-git", port=443)],
+            hosts=[host(Service(port=443, name="http", tls=True))],
+        )
+        new = snapshot(
+            "new",
+            hosts=[host(Service(port=443, name="https", tls=False), engine="connect")],
+            runs=[run("http-exposed-git", port=443)],
+        )
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "service_differs")
+        assert entry.detail == "tls True -> False"
+
     def test_connect_rescan_with_nse_check_not_run(self) -> None:
         old = snapshot("old", findings=[finding("ssl-heartbleed", port=6379)])
         new = snapshot(

@@ -274,6 +274,7 @@ _EN: dict[str, str] = {
     "reason_host_incomplete": "The scan of the host was incomplete",
     "reason_port_closed": "The port is no longer open",
     "reason_port_not_in_scan": "The port was not part of the new scan",
+    "reason_service_differs": "The new scan saw the service differently (TLS)",
     "reason_check_ran": "The check ran and no longer reports the finding",
     "reason_check_not_run": "The check did not run or gave no answer",
     # appendix
@@ -548,6 +549,7 @@ _NB: dict[str, str] = {
     "reason_host_incomplete": "Skanningen av verten var ufullstendig",
     "reason_port_closed": "Porten er ikke lenger åpen",
     "reason_port_not_in_scan": "Porten var ikke med i den nye skanningen",
+    "reason_service_differs": "Den nye skanningen så tjenesten annerledes (TLS)",
     "reason_check_ran": "Kontrollen ble kjørt og finner ikke lenger svakheten",
     "reason_check_not_run": "Kontrollen ble ikke kjørt eller ga ikke svar",
     "app_notes": "Merknader fra skanningen",

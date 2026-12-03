@@ -200,6 +200,8 @@ def _cover(report: ReportData) -> list[tuple[str, str]]:
             (t(lang, "f_agreement"), eng.info.agreement_ref),
             (t(lang, "f_authorized_by"), who),
         ]
+        if eng.info.basis == "own_system":
+            rows.append((t(lang, "f_basis"), t(lang, "basis_own_system")))
     else:
         rows += [
             (t(lang, "f_client"), missing),

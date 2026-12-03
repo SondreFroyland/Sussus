@@ -1,0 +1,291 @@
+"""Build an engagement file from a few answers, for the wizard and the web UI.
+
+The result is ordinary engagement YAML: it is parsed back with
+:func:`parse_engagement`, so a generated file passes exactly the rules a
+hand-written one does, and its bytes are what is hashed, stored with each
+scan and named in the audit log. Nothing here sends traffic.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import unicodedata
+from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+import yaml
+
+from sussus.engagement.models import EngagementError, LoadedEngagement, parse_engagement
+from sussus.scope.targets import parse_target
+
+type Mode = Literal["own_system", "agreement"]
+type Speed = Literal["gentle", "normal", "fast"]
+
+DEFAULT_WINDOW = timedelta(hours=8)
+
+# Rate limit presets. "normal" is the engagement file's defaults.
+SPEEDS: dict[str, dict[str, float | int]] = {
+    "gentle": {
+        "global_rps": 10,
+        "per_host_rps": 2,
+        "per_host_concurrency": 1,
+        "max_hosts_parallel": 4,
+        "port_scan_pps": 100,
+    },
+    "normal": {
+        "global_rps": 50,
+        "per_host_rps": 5,
+        "per_host_concurrency": 2,
+        "max_hosts_parallel": 10,
+        "port_scan_pps": 300,
+    },
+    "fast": {
+        "global_rps": 200,
+        "per_host_rps": 20,
+        "per_host_concurrency": 4,
+        "max_hosts_parallel": 16,
+        "port_scan_pps": 1000,
+    },
+}
+
+_OWN_CLIENT = {"nb": "Eget system / lab", "en": "Own system / lab"}
+_OWN_ROLE = {"nb": "Operatør (eget system)", "en": "Operator (own system)"}
+_OWN_AGREEMENT = {
+    "nb": "Eget system: {who} bekreftet eierskap {when}",
+    "en": "Own system: ownership confirmed by {who} on {when}",
+}
+
+
+class DraftError(Exception):
+    """The answers do not make a valid engagement. ``problems`` lists each one."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+@dataclass(slots=True)
+class EngagementDraft:
+    """The answers of the wizard or the web form."""
+
+    mode: Mode = "own_system"
+    targets: list[str] = field(default_factory=list)
+    exclusions: list[str] = field(default_factory=list)
+    allow_public: bool = False
+    engagement_id: str = ""  # generated when empty
+    operator_name: str = ""
+    operator_contact: str = ""  # sent in the User-Agent: an e-mail address or URL
+    # Only for mode "agreement":
+    client: str = ""
+    authorized_by_name: str = ""
+    authorized_by_role: str = ""
+    authorized_by_contact: str = ""
+    agreement_ref: str = ""
+    window_start: datetime | None = None  # default: now
+    window_end: datetime | None = None  # default: start + 8 hours
+    speed: Speed = "normal"
+    language: Literal["nb", "en"] = "nb"
+
+
+def split_entries(text: str) -> list[str]:
+    """Scope entries typed into one field: separated by commas, spaces or new lines."""
+    return [part for part in re.split(r"[\s,;]+", text) if part]
+
+
+def normalize_entry(raw: str) -> tuple[str, str | None]:
+    """``(entry, note)``: a pasted URL becomes its host name or address.
+
+    Ports and paths are not part of scope (the profile chooses the ports),
+    so they are dropped, with a note saying so.
+    """
+    text = raw.strip()
+    if "://" not in text:
+        return text, None
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname
+    except ValueError:
+        return text, None
+    if not host:
+        return text, None
+    return host, f"{raw}: using the host {host} (ports come from the scan profile)"
+
+
+def check_entries(entries: list[str], *, what: str) -> list[str]:
+    """One message per entry that is not a valid scope entry."""
+    problems: list[str] = []
+    for entry in entries:
+        try:
+            parse_target(entry)
+        except ValueError as exc:
+            problems.append(f"{what}: {exc}")
+    return problems
+
+
+_NORDIC = str.maketrans({"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "ß": "ss"})
+
+
+def _slug(text: str) -> str:
+    text = text.translate(_NORDIC)
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9]+", "", ascii_text).upper()[:20]
+
+
+def generate_id(draft: EngagementDraft, now: datetime) -> str:
+    """E.g. ``LAB-20261203-1415`` or ``ACMEAS-20261203-1415``."""
+    prefix = "LAB" if draft.mode == "own_system" else (_slug(draft.client) or "SCAN")
+    return f"{prefix}-{now.strftime('%Y%m%d-%H%M')}"
+
+
+def _local(now: datetime) -> datetime:
+    return now.astimezone().replace(microsecond=0)
+
+
+def draft_to_data(draft: EngagementDraft, now: datetime) -> dict[str, Any]:
+    """The engagement file as a mapping. ``now`` fills the defaults."""
+    start = _local(draft.window_start or now)
+    end = _local(draft.window_end or (start + DEFAULT_WINDOW))
+    lang = draft.language
+    engagement_id = draft.engagement_id.strip() or generate_id(draft, _local(now))
+    if draft.mode == "own_system":
+        who = draft.operator_name.strip()
+        authorized_by = {
+            "name": who,
+            "role": _OWN_ROLE[lang],
+            "contact": draft.operator_contact.strip(),
+        }
+        client = _OWN_CLIENT[lang]
+        agreement = _OWN_AGREEMENT[lang].format(
+            who=who or "?", when=_local(now).strftime("%Y-%m-%d %H:%M")
+        )
+    else:
+        authorized_by = {
+            "name": draft.authorized_by_name.strip(),
+            "role": draft.authorized_by_role.strip(),
+            "contact": draft.authorized_by_contact.strip(),
+        }
+        client = draft.client.strip()
+        agreement = draft.agreement_ref.strip()
+    return {
+        "engagement": {
+            "id": engagement_id,
+            "basis": draft.mode,
+            "client": client,
+            "authorized_by": authorized_by,
+            "agreement_ref": agreement,
+            "operator_contact": draft.operator_contact.strip(),
+            "window": {"start": start.isoformat(), "end": end.isoformat()},
+        },
+        "scope": {
+            "include": [normalize_entry(t)[0] for t in draft.targets],
+            "exclude": [normalize_entry(t)[0] for t in draft.exclusions],
+            "allow_public": draft.mode == "agreement" and draft.allow_public,
+        },
+        "limits": dict(SPEEDS[draft.speed]),
+        "report": {"language": lang},
+    }
+
+
+def render_yaml(data: dict[str, Any], now: datetime) -> bytes:
+    header = (
+        "# Engagement file written by Sussus on "
+        f"{_local(now).isoformat()}.\n"
+        "# It is what the scope guard enforces; edit it only to change the engagement.\n"
+    )
+    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    return (header + body).encode("utf-8")
+
+
+def build(draft: EngagementDraft, now: datetime, path: Path) -> LoadedEngagement:
+    """Validate the answers and return the engagement exactly as it would be loaded."""
+    problems = check_entries([normalize_entry(t)[0] for t in draft.targets], what="target")
+    problems += check_entries([normalize_entry(t)[0] for t in draft.exclusions], what="exclusion")
+    if not draft.targets:
+        problems.append("give at least one target")
+    if not draft.operator_name.strip():
+        problems.append("operator name is required")
+    if problems:
+        raise DraftError(problems)
+    raw = render_yaml(draft_to_data(draft, now), now)
+    try:
+        return parse_engagement(raw, path)
+    except EngagementError as exc:
+        lines = [line.strip() for line in str(exc).splitlines()[1:] if line.strip()]
+        raise DraftError(lines or [str(exc)]) from exc
+
+
+def engagement_file(data_dir: Path, engagement_id: str) -> Path:
+    return data_dir / engagement_id / "engagement.yaml"
+
+
+def write_engagement(loaded: LoadedEngagement) -> Path:
+    """Write the file owner-only, next to the engagement's scan data. Never overwrites
+    a different file: an engagement id names one agreement."""
+    path = loaded.path
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if path.read_bytes() == loaded.raw:
+            return path
+        raise DraftError(
+            [f"{path} already exists with other content; choose another engagement id"]
+        ) from None
+    with os.fdopen(fd, "wb") as out:
+        out.write(loaded.raw)
+    return path
+
+
+# -- remembered answers -----------------------------------------------------------
+
+
+@dataclass(slots=True)
+class OperatorSettings:
+    """What the operator typed last time, offered as defaults. No secrets."""
+
+    operator_name: str = ""
+    operator_contact: str = ""
+    client: str = ""
+    authorized_by_name: str = ""
+    authorized_by_role: str = ""
+    authorized_by_contact: str = ""
+    language: str = "nb"
+    profile: str = "basic"
+    speed: str = "normal"
+
+    @classmethod
+    def load(cls, path: Path) -> OperatorSettings:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        if not isinstance(data, dict):
+            return cls()
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: str(v) for k, v in data.items() if k in known and isinstance(v, str)})
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(asdict(self), out, indent=2, ensure_ascii=False)
+
+    def remember(self, draft: EngagementDraft) -> None:
+        self.operator_name = draft.operator_name.strip()
+        self.operator_contact = draft.operator_contact.strip()
+        self.language = draft.language
+        self.speed = draft.speed
+        if draft.mode == "agreement":
+            self.client = draft.client.strip()
+            self.authorized_by_name = draft.authorized_by_name.strip()
+            self.authorized_by_role = draft.authorized_by_role.strip()
+            self.authorized_by_contact = draft.authorized_by_contact.strip()
+
+
+def default_settings_path() -> Path:
+    return Path.home() / ".sussus" / "operator.json"

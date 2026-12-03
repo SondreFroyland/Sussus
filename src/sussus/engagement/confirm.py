@@ -38,12 +38,19 @@ def confirm_authorization(
         )
     info = engagement.info
     public_note = "The scope contains PUBLIC addresses.\n" if engagement.scope.has_public else ""
-    answer = prompt(
-        f"Engagement {expected} for {info.client}, authorised by "
-        f"{info.authorized_by.name} ({info.agreement_ref}).\n"
-        f"{public_note}"
-        "Type the engagement id to confirm you hold written authorisation: "
-    )
+    if info.basis == "own_system":
+        question = (
+            f"Engagement {expected}: your own systems or lab ({info.agreement_ref}).\n"
+            "Type the engagement id to confirm that you own or run every target in scope: "
+        )
+    else:
+        question = (
+            f"Engagement {expected} for {info.client}, authorised by "
+            f"{info.authorized_by.name} ({info.agreement_ref}).\n"
+            f"{public_note}"
+            "Type the engagement id to confirm you hold written authorisation: "
+        )
+    answer = prompt(question)
     if answer.strip() != expected:
         raise AuthorizationNotConfirmedError("engagement id did not match; nothing was scanned")
     return "interactive"

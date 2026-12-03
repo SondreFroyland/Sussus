@@ -146,6 +146,10 @@ class Window(_Model):
 
 class EngagementInfo(_Model):
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    # "agreement": a client authorised the test in writing (the default).
+    # "own_system": the operator tests systems they own or run themselves,
+    # such as a lab. Allowed for private addresses only (see Engagement).
+    basis: Literal["agreement", "own_system"] = "agreement"
     client: Named
     authorized_by: Person
     agreement_ref: Named
@@ -236,6 +240,17 @@ class Engagement(_Model):
     scope: Scope
     limits: Limits = Limits()
     report: ReportConfig = ReportConfig()
+
+    @model_validator(mode="after")
+    def _own_system_is_private(self) -> Engagement:
+        # An operator can vouch for a lab or their own machines, not for
+        # anything on the internet: public targets need a client's agreement.
+        if self.info.basis == "own_system" and (self.scope.allow_public or self.scope.has_public):
+            raise ValueError(
+                "engagement.basis 'own_system' covers private addresses only; a scan of "
+                "public addresses needs basis 'agreement' with the owner's written authorisation"
+            )
+        return self
 
     @property
     def user_agent(self) -> str:

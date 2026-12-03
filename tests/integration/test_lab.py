@@ -179,6 +179,7 @@ def lab() -> Iterator[None]:
     )
     (work / "engagement.yaml").write_text(engagement.stdout, encoding="utf-8")
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
+    shutil.copy(Path(__file__).with_name("lab_browser.py"), work / "lab_browser.py")
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()
@@ -706,6 +707,49 @@ def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> No
             assert not r["target"].startswith(WEB_TRAPS), r
         state = compose("exec", "-T", service, "cat", "/srv/state").stdout
         assert state == "intact\n", (service, state)
+
+
+def test_browser_escape_page_reaches_nothing_but_the_target() -> None:
+    """The browser containment gate (milestone 4). The escape page of .120 tries
+    every way out a page has (fetch, XHR, WebSocket, EventSource, beacon, ping,
+    service worker, worker, popup, form, frames, CSS, prefetch, a redirect out,
+    TLS, IPv6, a host name, WebRTC) at the out-of-scope canary and the excluded
+    host. First without containment, which must reach them; then through
+    ``BrowserSession``, which must reach nothing but the target, with GET only."""
+    engagement = LAB / "work" / "engagement-web.yaml"
+    assert engagement.exists(), "written by the web crawl test above"
+    before = canary_events()
+    print(scanner("python", "/work/lab_browser.py", "control").stdout)
+    seen = canary_events()
+    outside = seen["outside"][len(before["outside"]) :]
+    excluded = seen["excluded"][len(before["excluded"]) :]
+    # Positive controls: TCP to the canary, WebRTC's UDP to it, and the excluded host.
+    assert any(e.get("kind") == "tcp" and e.get("dport") == 80 for e in outside), outside
+    assert any(e.get("kind") == "udp" and e.get("dport") == 3478 for e in outside), outside
+    assert excluded, "the control did not reach the excluded host"
+
+    before_hits = canary_hits()
+    seen_requests = len(_webapp_requests("webapp-weak"))
+    out = scanner("python", "/work/lab_browser.py", "contained", "/work/engagement-web.yaml")
+    print(out.stdout)
+    result = json.loads(out.stdout.splitlines()[-1])
+    assert canary_hits() == before_hits, "the contained browser reached a canary"
+    assert result["status"] == 200 and result["error"] == "", result
+    assert result["refused"].get("other_origin", 0) >= 10, result
+    assert result["refused"].get("method", 0) >= 1, result  # the page's POST
+    assert result["refused"].get("websocket", 0) >= 1, result
+    assert result["audited_refusals"] >= 12, result
+
+    ours = [r for r in _webapp_requests("webapp-weak")[seen_requests:] if r["src"] in SCANNER_IPS]
+    targets = {r["target"] for r in ours}
+    # Positive control: the page, its frame's redirect and its worker were fetched.
+    assert {"/app/escape", "/app/escape-redirect", "/app/escape-worker.js"} <= targets, ours
+    assert "/app/escape-sw.js" not in targets  # service workers are blocked
+    for r in ours:
+        assert r["method"] == "GET", r
+        assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+    state = compose("exec", "-T", "webapp-weak", "cat", "/srv/state").stdout
+    assert state == "intact\n", state
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

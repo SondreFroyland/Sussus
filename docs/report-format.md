@@ -140,13 +140,33 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `environment` | `production`, `staging` or `test`; `unknown` for a found service |
 | `auto` | true for a found service (crawled at level `passive` with a smaller budget) |
 | `pages`, `requests`, `errors` | pages stored, requests sent, requests without an HTTP answer |
-| `stopped` | `""`, `page_limit` or `budget`: why the crawl stopped early |
+| `stopped` | `""`, `page_limit`, `budget` or `session_ended` (a 401 or a redirect to a login page with `session: cookie`): why the crawl stopped early |
 | `not_fetched` | URLs queued but not fetched when it stopped |
 | `skip_counts` | links not requested, by reason (`deny_list`, `excluded`, `other_origin`, `outside_base`, `too_deep`, `variants`, `extension`, `invalid`) |
 | `skipped` | the first 200 of those, `{url, reason}`, values masked |
 | `other_origins` | hosts of links to other origins and how often (never requested) |
 | `checks` | page check id -> `ran` or `error: ...` |
 | `finding_ids` | ids of this target's findings |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`) |
+| `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
+| `forms` | level `full` only: the form phase, below |
+
+`forms` (web level `full`) has the probe counts above for the form fields, and:
+
+| Key | Content |
+|---|---|
+| `forms` | the POST forms that were submitted (action URLs, values masked) |
+| `refused` | forms not submitted, by reason (`password_field`, `file_field`, `deny_list`, `method_override`, `not_in_forms_allow`, `outside_target`, `not_urlencoded`, `no_usable_action`) |
+| `submitted`, `budget` | submissions sent, and the target's `form_submissions_per_target` |
+| `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
+| `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
+| `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
+| `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
+
+The HTML report shows `submissions` in the section "Data left behind by this
+scan" (nb: "Data lagt igjen av denne skanningen"), per web application, with
+the refused forms below it, so the owner can search for the markers and
+remove what the scan stored.
 
 ## CSV
 

@@ -263,6 +263,41 @@ _EN: dict[str, str] = {
     "web_other_origins": "Links to other origins (not requested)",
     "web_page": "Page",
     "web_findings": "Findings in this application",
+    "web_stopped_session_ended": (
+        "The crawl stopped because the session ended (a 401 or a redirect to a login "
+        "page); nothing was probed."
+    ),
+    "sec_left_behind": "Data left behind by this scan",
+    "left_intro": (
+        "At web level full Sussus submitted the forms listed in the engagement. Each "
+        "submission below may have stored data in the application. Every value Sussus wrote "
+        'contains a marker starting with "sus": search the application\'s data for the '
+        "markers and remove the entries. Forms with a password or file field, forms whose "
+        "path reads like an action that changes data, and forms outside forms.allow were "
+        "never submitted."
+    ),
+    "left_submitted": "Form submissions (of the budget)",
+    "left_session": "Sent with the operator's session",
+    "left_form": "Form",
+    "left_field": "Field",
+    "left_markers": "Markers",
+    "left_check": "Check",
+    "left_status": "Answer",
+    "left_none": "No form was submitted.",
+    "left_refused": "Forms not submitted",
+    "left_stopped_budget": "Form submissions stopped when the form budget was spent.",
+    "left_stopped_host_degraded": "Form submissions stopped because the host stopped answering.",
+    "left_stopped_server_errors": (
+        "Form submissions stopped because the application answered with repeated server errors."
+    ),
+    "form_refused_password_field": "has a password field",
+    "form_refused_file_field": "has a file upload",
+    "form_refused_deny_list": "could change data (deny list)",
+    "form_refused_method_override": "overrides the method (_method)",
+    "form_refused_not_in_forms_allow": "not listed in forms.allow",
+    "form_refused_outside_target": "action outside the web target",
+    "form_refused_not_urlencoded": "not a plain urlencoded form (multipart or other)",
+    "form_refused_no_usable_action": "no usable action URL",
     "h_incomplete": "The scan of this host is incomplete.",
     "h_note": "Note",
     "h_up": "Reached by",
@@ -578,6 +613,41 @@ _NB: dict[str, str] = {
     "web_other_origins": "Lenker til andre origins (ikke hentet)",
     "web_page": "Side",
     "web_findings": "Funn i denne applikasjonen",
+    "web_stopped_session_ended": (
+        "Crawlingen stoppet fordi sesjonen gikk ut (en 401 eller en omdirigering til en "
+        "innloggingsside); ingenting ble probet."
+    ),
+    "sec_left_behind": "Data lagt igjen av denne skanningen",
+    "left_intro": (
+        "På webnivå full sendte Sussus inn skjemaene som er listet i engagement-filen. Hver "
+        "innsending under kan ha lagret data i applikasjonen. Hver verdi Sussus skrev, "
+        'inneholder en markør som begynner med "sus": søk etter markørene i applikasjonens '
+        "data og fjern oppføringene. Skjemaer med passord- eller filfelt, skjemaer med en sti "
+        "som ser ut som en handling som endrer data, og skjemaer utenfor forms.allow ble "
+        "aldri sendt inn."
+    ),
+    "left_submitted": "Skjemainnsendinger (av budsjettet)",
+    "left_session": "Sendt med operatørens sesjon",
+    "left_form": "Skjema",
+    "left_field": "Felt",
+    "left_markers": "Markører",
+    "left_check": "Sjekk",
+    "left_status": "Svar",
+    "left_none": "Ingen skjemaer ble sendt inn.",
+    "left_refused": "Skjemaer som ikke ble sendt inn",
+    "left_stopped_budget": "Skjemainnsendingene stoppet da skjemabudsjettet var brukt opp.",
+    "left_stopped_host_degraded": "Skjemainnsendingene stoppet fordi verten sluttet å svare.",
+    "left_stopped_server_errors": (
+        "Skjemainnsendingene stoppet fordi applikasjonen svarte med gjentatte serverfeil."
+    ),
+    "form_refused_password_field": "har et passordfelt",
+    "form_refused_file_field": "har filopplasting",
+    "form_refused_deny_list": "kunne endre data (avvisningsliste)",
+    "form_refused_method_override": "overstyrer metoden (_method)",
+    "form_refused_not_in_forms_allow": "ikke listet i forms.allow",
+    "form_refused_outside_target": "action utenfor web-målet",
+    "form_refused_not_urlencoded": "ikke et vanlig urlencoded-skjema (multipart eller annet)",
+    "form_refused_no_usable_action": "ingen brukbar action-URL",
     "h_incomplete": "Skanningen av denne verten er ufullstendig.",
     "h_note": "Merknad",
     "h_up": "Nådd via",

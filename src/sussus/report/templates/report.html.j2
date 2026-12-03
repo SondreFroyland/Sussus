@@ -186,6 +186,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       {% if web %}
       <li><a href="#web">{{ t('sec_web') }}</a></li>
       {% endif %}
+      {% if left_behind %}
+      <li><a href="#left-behind">{{ t('sec_left_behind') }}</a></li>
+      {% endif %}
       {% if changes %}
       <li><a href="#changes">{{ t('sec_changes') }}</a></li>
       {% endif %}
@@ -477,6 +480,44 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </table>
     {% else %}
     <p class="muted small">{{ t('h_no_findings') }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if left_behind %}
+<section id="left-behind" class="major">
+  <h2>{{ t('sec_left_behind') }}</h2>
+  <p>{{ t('left_intro') }}</p>
+  {% for w in left_behind %}
+  <div class="host">
+    <h3 class="mono">{{ w.label }}</h3>
+    <dl class="meta">
+      <dt>{{ t('left_submitted') }}</dt><dd>{{ w.submitted }} / {{ w.budget }}</dd>
+      <dt>{{ t('left_session') }}</dt><dd>{{ w.session }}</dd>
+    </dl>
+    {% if w.stopped %}<p class="note small">{{ w.stopped }}</p>{% endif %}
+    {% if w.rows %}
+    <table>
+      <thead><tr><th>{{ t('left_form') }}</th><th>{{ t('left_field') }}</th><th>{{ t('left_markers') }}</th><th>{{ t('left_check') }}</th><th>{{ t('left_status') }}</th></tr></thead>
+      <tbody>
+      {% for r in w.rows %}
+        <tr><td class="mono small">{{ w.origin }}{{ r.path }}</td><td class="mono small">{{ r.field }}</td><td class="mono small">{{ r.markers }}</td><td class="mono small">{{ r.check }}</td><td class="small">{{ r.status }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted small">{{ t('left_none') }}</p>
+    {% endif %}
+    {% if w.refused %}
+    <h4>{{ t('left_refused') }}</h4>
+    <table>
+      <thead><tr><th>{{ t('web_reason') }}</th><th class="num">{{ t('web_count') }}</th></tr></thead>
+      <tbody>
+      {% for r in w.refused %}<tr><td>{{ r.reason }}</td><td class="num">{{ r.count }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
     {% endif %}
   </div>
   {% endfor %}

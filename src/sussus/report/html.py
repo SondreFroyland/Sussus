@@ -136,6 +136,7 @@ def render_html(report: ReportData) -> str:
         "top_count": _TOP,
         "hosts": _hosts(report),
         "web": _web(report),
+        "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
         "appendix": _appendix(report),
         "footer": t(
@@ -568,6 +569,62 @@ def _web(report: ReportData) -> list[dict[str, Any]]:
                 "checks_ran": sum(1 for v in checks.values() if v == "ran"),
                 "checks_failed": sorted(str(k) for k, v in checks.items() if v != "ran"),
                 "findings": [_host_finding(lang, item) for item in by_target.pop(name, [])],
+            }
+        )
+    return views
+
+
+_REFUSAL_ORDER = (
+    "password_field",
+    "file_field",
+    "deny_list",
+    "method_override",
+    "not_in_forms_allow",
+    "outside_target",
+    "not_urlencoded",
+    "no_usable_action",
+)
+
+
+def _left_behind(report: ReportData) -> list[dict[str, Any]]:
+    """Level "full": every form submission that may have stored data, per web
+    application, so the owner can find and remove it (docs/web-app-testing.md 6.4).
+    Only targets where forms were submitted at all (the ``forms`` summary)."""
+    lang = report.lang
+    views = []
+    for target in report.web_targets:
+        forms = _dict(target.get("forms"))
+        if not forms:
+            continue
+        raw = forms.get("submissions")
+        rows = [s for s in (raw if isinstance(raw, list) else []) if isinstance(s, dict)]
+        refused = _dict(forms.get("refused"))
+        stopped = _text(forms.get("stopped"))
+        views.append(
+            {
+                "label": _text(target.get("label")),
+                "origin": _text(target.get("origin")),
+                "submitted": _count(forms.get("submitted")),
+                "budget": _count(forms.get("budget")),
+                "session": t(lang, "yes" if forms.get("session") else "no"),
+                "stopped": label(lang, "left_stopped", stopped) if stopped else "",
+                "refused": [
+                    {"reason": label(lang, "form_refused", r), "count": _count(refused.get(r))}
+                    for r in (*_REFUSAL_ORDER, *sorted(set(refused) - set(_REFUSAL_ORDER)))
+                    if _count(refused.get(r))
+                ],
+                "rows": [
+                    {
+                        "path": _text(s.get("path")),
+                        "field": _text(s.get("field")),
+                        "markers": ", ".join(
+                            _text(m) for m in s.get("markers") or [] if isinstance(m, str)
+                        ),
+                        "check": _text(s.get("check")),
+                        "status": _text(s.get("status")),
+                    }
+                    for s in rows
+                ],
             }
         )
     return views

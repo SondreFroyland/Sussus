@@ -722,3 +722,67 @@ def test_web_section(tmp_path: Path, lang: Lang) -> None:
 def test_no_web_section_without_web_targets(tmp_path: Path) -> None:
     document = render_html(_report(tmp_path, "en"))
     assert 'id="web"' not in document and 'href="#web"' not in document
+    assert 'id="left-behind"' not in document
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_data_left_behind_section(tmp_path: Path, lang: Lang) -> None:
+    store, scan_id = _store(tmp_path, findings=[])
+    summary = {
+        "label": WEB_LABEL,
+        "origin": "https://app.lab.test",
+        "environment": "test",
+        "pages": 3,
+        "requests": 9,
+        "stopped": "",
+        "forms": {
+            "submitted": 2,
+            "budget": 50,
+            "session": True,
+            "stopped": "budget",
+            "refused": {"password_field": 1, "not_in_forms_allow": 2, "made_up": 1},
+            "submissions": [
+                {
+                    "path": "/shop/comment",
+                    "field": "text",
+                    "markers": ["susabcdefghij"],
+                    "check": "web-xss-stored",
+                    "status": "200",
+                },
+                {
+                    "path": f"/shop/x{SCRIPT}",
+                    "field": f"f{ATTR_BREAK}",
+                    "markers": ["susklmnopqrst", 7],
+                    "check": "web-xss-reflected-post",
+                    "status": "ConnectTimeout",
+                },
+            ],
+        },
+    }
+    store.save_web_target(scan_id, WEB_LABEL, summary, [])
+    try:
+        report = build_report(store, scan_id, lang=lang, plugins={}, now=NOW)
+    finally:
+        store.close()
+    document = render_html(report)
+    assert SCRIPT not in document and ATTR_BREAK not in document  # escaped
+    assert 'href="#left-behind"' in document
+    left = document.split('id="left-behind"', 1)[1].split("</section>", 1)[0]
+    assert "https://app.lab.test/shop/comment" in left
+    assert "susabcdefghij" in left and "susklmnopqrst" in left
+    assert "2 / 50" in left
+    nb = lang == "nb"
+    assert ("har et passordfelt" if nb else "has a password field") in left
+    assert ("ikke listet i forms.allow" if nb else "not listed in forms.allow") in left
+    assert ("skjemabudsjettet" if nb else "form budget") in left
+    assert ("Ja" if nb else "Yes") in left
+    assert "made_up" in left  # an unknown reason code is shown as it is
+
+
+def test_no_left_behind_section_below_level_full(tmp_path: Path) -> None:
+    store, scan_id = _web_store(tmp_path)
+    try:
+        document = render_html(build_report(store, scan_id, lang="en", plugins={}, now=NOW))
+    finally:
+        store.close()
+    assert 'id="web"' in document and 'id="left-behind"' not in document

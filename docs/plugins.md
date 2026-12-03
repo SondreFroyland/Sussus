@@ -6,6 +6,11 @@ looks for it on one service. Plugins are loaded from
 `--plugin-dir`. Every plugin is validated when it is loaded; one invalid
 plugin stops the scan before any traffic.
 
+Web application checks (crawl, page checks, probes, form submission) are not
+plugins: they are built into the web stage (`src/sussus/web/`) and configured
+by the engagement's `web:` section ([web-app-testing.md](web-app-testing.md)).
+There is no plugin API for POST requests, the browser or the callback listener.
+
 ## Rules every check follows
 
 These come from the engagement rules (ARCHITECTURE.md section 2) and are not

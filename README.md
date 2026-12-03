@@ -19,9 +19,10 @@ Sussus detects and reports; it never exploits.
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
 database, 42 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
-and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`)
-and a terminal wizard (`sussus new`). How each acceptance criterion is shown:
-[docs/acceptance.md](docs/acceptance.md).
+and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`),
+a terminal wizard (`sussus new`) and web application testing in three levels
+(crawl, inert probes, form submission; see below). How each acceptance
+criterion is shown: [docs/acceptance.md](docs/acceptance.md).
 
 ## Install
 
@@ -150,6 +151,54 @@ A Python check runs inside the scanner process, so an external one is only
 loaded with `--trust-plugin-code`, after you have read it; its file hash goes
 into the audit log.
 
+## Web application testing
+
+An optional `web:` section in the engagement file turns on testing of web
+applications, in the spirit of an active scanner such as ZAP but without
+exploitation. Design and every rule: [docs/web-app-testing.md](docs/web-app-testing.md).
+
+| `web.level` | What is sent |
+|---|---|
+| `off` (default) | nothing beyond the per-service checks |
+| `passive` | a crawl with GET inside each target's origin and base path, and page checks (CSP, framing, forms without a CSRF token or over HTTP, password autocomplete, session ids in URLs, mixed content, error pages, SRI, DOM sinks) |
+| `active` | also inert markers in query parameters: reflected XSS, open redirect, header injection, SQL errors, path traversal by comparison, include errors, stored input; DOM XSS in a contained headless browser |
+| `full` | also the POST forms listed under `forms.allow`: the same probes in form fields, stored XSS and, with a session, a verified CSRF check |
+
+`intrusive: true` adds probes that make the target do something: SQL and
+command injection by delay (`sleep`) and `echo`, SSTI, SSRF and remote
+inclusion against Sussus's own callback listener, and a confirmed read of a
+known harmless file. Every template is fixed; the only variable part is a
+`sus...` marker.
+
+```yaml
+web:
+  level: active
+  intrusive: false
+  targets:
+    - url: http://10.0.0.5/app/          # the host must be in scope.include
+      environment: test                  # production | staging | test
+      exclude: ["/app/admin/"]
+      session: none                      # cookie: see --web-session-file
+      forms: { allow: ["/app/comment"] } # level full only
+```
+
+- Levels `active` and `full` apply only to targets listed by URL. Links that
+  read like they change data (logout, delete, ...) are never requested; the
+  report counts them.
+- A production target at level `full` or with `intrusive` needs a second yes
+  (`--confirm-production ID` when unattended).
+- `full` never submits a form with a password or file field, a multipart body,
+  a `_method` override or a deny-listed name. Each POST needs a submission
+  permit from the scope guard, and the report lists every submission under
+  *Data left behind by this scan* with the markers to search for.
+- `--web-session-file PATH` gives a test account's cookie (`name=value`,
+  `chmod 600`) to targets with `session: cookie`. It is sent to their origin
+  only and never stored or logged; a 401 or a redirect to a login page stops
+  that target's crawl.
+- The DOM checks need the `browser` extra (`pip install 'sussus[browser]'`,
+  then `playwright install chromium`, or `SUSSUS_CHROMIUM=<path>`). Without it
+  they are recorded as not run.
+
 ## Known limits
 
 - The connect engine does not detect TLS (TLS checks run on the usual TLS
@@ -162,6 +211,9 @@ into the audit log.
   Nmap running as root. UDP/161 is never scanned: SNMP would need
   community-string guessing.
 - Version-based findings cannot see back-ported fixes; they stay `possible`.
+- Web: the Windows command and SQL Server delay templates are not verified (the
+  lab is Linux). A callback that a firewall drops is reported as not detected,
+  not as safe. The web UI cannot give a session file yet.
 
 ## Lab
 
@@ -180,7 +232,8 @@ SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 15 minutes
 | Nothing outside scope is contacted | Every address needs a permit from `ScopeGuard`; only the `sussus.net` package can open sockets, and a test enforces that |
 | DNS and redirects cannot widen scope | Hostnames are resolved by Sussus and each address is checked; redirects are checked hop by hop and never followed blindly |
 | Private addresses by default | Public ranges need `allow_public: true` and operator confirmation |
-| Detection only | The HTTP client only has `GET`, `HEAD` and `OPTIONS` |
+| Detection only | The HTTP client only has `GET`, `HEAD` and `OPTIONS`. Web level `full` posts listed forms only, each with an HMAC permit from the scope guard that the transport checks again, and reports what it left behind |
+| The browser reaches only the target | Every request of the headless Chromium is routed through the scope-checked HTTP client; other origins, WebSockets, service workers and non-GET methods are refused, and the browser has no network of its own |
 | Traceable | Identifying User-Agent, hash-chained append-only audit log |
 | The web UI is the operator's alone | Bound to 127.0.0.1 in code; secret start link, `SameSite=Strict` cookie, CSRF token and `Origin` check, `Host` check, strict CSP |
 

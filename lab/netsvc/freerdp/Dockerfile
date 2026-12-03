@@ -10,4 +10,6 @@ RUN apt-get update \
 USER rdp
 ENV DISPLAY=:0
 # A stopped container (WSL shuts the distro down) keeps its X lock: remove it.
-CMD ["sh", "-c", "rm -f /tmp/.X0-lock /tmp/.X11-unix/X0; Xvfb :0 -screen 0 800x600x24 -nolisten tcp & sleep 1; exec freerdp-shadow-cli /port:3389 /sec:nla"]
+# Wait for the X socket: on slow CI runners Xvfb takes over a second, and the
+# shadow server exits 255 without a display.
+CMD ["sh", "-c", "rm -f /tmp/.X0-lock /tmp/.X11-unix/X0; Xvfb :0 -screen 0 800x600x24 -nolisten tcp & i=0; while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec freerdp-shadow-cli /port:3389 /sec:nla"]

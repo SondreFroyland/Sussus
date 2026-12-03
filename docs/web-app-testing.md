@@ -311,6 +311,9 @@ URL than where it was sent is `web-xss-stored-indicator` (CWE-79, possible): inp
 GET request was stored and rendered elsewhere (search history, "recent" lists, logs shown in
 an admin page). The finding names both URLs.
 
+Implementation (milestone 5): a marker counts as stored when it comes back in the
+answer to any request that did not carry it, whether a later probe or the refetch.
+
 ### 5.7 Path traversal by comparison (`web-path-traversal`, CWE-22, part 1)
 
 For parameters whose value looks like a file name or path (an extension, a `/`, or a name
@@ -322,7 +325,10 @@ outside the application is named.
 2. `M.x` (a name that cannot exist) must give a different answer.
 
 When all three hold, the parameter is a path that the server resolves with `..` and is
-reported as probable. Confirmation reads a known file and is intrusive (5.8.1). Include
+reported as probable. Confirmation reads a known file and is intrusive (5.8.1).
+The similarity is computed over the visible words as multisets (`2 * common / total`, the
+same measure as difflib's ratio, which the import allow-list does not offer), with the
+values sent removed first. Include
 errors (`failed to open stream`, `include(`, `require_once(`, `Failed opening`) in any
 answer are reported as `web-file-inclusion` (CWE-98, probable).
 
@@ -466,6 +472,19 @@ setters, `insertAdjacentHTML`, `document.write`, `eval`, `Function`, string `set
 `location.hash`, in each query parameter, in `document.referrer` and in `window.name`.
 Confirmed when the inert element `<M>` exists in the DOM; probable when the marker reaches a
 sink unencoded. The browser also confirms level-2 reflected XSS with a real HTML parser.
+
+Implementation (milestone 5, `src/sussus/web/dom.py`):
+- **Loads per page.** Each crawled HTML page with script gets one load with markers in the
+  fragment, the referrer and `window.name`, and one load per query parameter. In that load
+  only that parameter is changed, so the server sees the same kind of request as from a
+  GET probe.
+- **Limits.** At most 40 loads per target. The browser's requests count against
+  `active_requests_per_target`.
+- **Code sinks.** A marker that reaches a code sink (`eval`, `Function`, a string timer) is
+  probable. So is one that reaches an HTML sink with its `<` intact while no element
+  appears.
+- **Not built.** The browser does not confirm reflected XSS: the step-3 confirmation uses
+  Python's `html.parser`.
 
 ### 5.11 Budget and gentleness
 
@@ -640,6 +659,28 @@ logged to `/srv/log/requests.jsonl`; a requested trap also writes to `/srv/state
 `lab_state()` compares. The test is
 `tests/integration/test_lab.py::test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin`.
 Later phases add their pages to the same app.
+
+**Version 2 (milestone 5)** adds a page per level 2 probe, linked from the index. On .120
+the pages are weak; on .121 they encode, validate or parameterise:
+
+| Page | Planted case | Expected finding |
+|---|---|---|
+| `/app/search?q=` | reflected in text | XSS, confirmed |
+| `/app/attr`, `/app/single`, `/app/unquoted` (`?v=`) | reflected in an attribute | XSS, confirmed |
+| `/app/js?v=` | reflected in a script string | XSS, probable |
+| `/app/area?v=` | reflected in a `<textarea>` | XSS, probable |
+| `/app/link?u=` | `href` that keeps `javascript:` | XSS, probable |
+| `/app/go?next=` | open redirect; its `Location` also takes CR LF | open redirect, header injection |
+| `/app/lang?l=` | value copied into `Set-Cookie` | header injection |
+| `/app/item?id=` | SQLite query built from text | SQL error |
+| `/app/view?file=` | file viewer that resolves `..` (virtual files) | path traversal |
+| `/app/show?page=` | include warning for an unknown page | file inclusion |
+| `/app/recent` | shows every search | stored input |
+| `/app/dom` (existing) | `location.hash` to `innerHTML` | DOM XSS, confirmed |
+
+The test is
+`tests/integration/test_lab.py::test_web_probes_find_each_planted_case_and_spare_the_encoded_twin`
+(engagement `LAB-WEB-002`, level `active`).
 
 ## 11. Code map (planned)
 

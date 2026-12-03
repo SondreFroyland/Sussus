@@ -829,6 +829,55 @@ app; app state unchanged). Docker here can do neither IPv6 nor apt in builds, so
 test (`test_browser_escape_page_reaches_nothing_but_the_target`, with the canary's own packet
 log and WebRTC's UDP as positive controls) runs in CI's `lab` job only.
 
+The lab test passed in CI's `lab` job on the second run (17 passed, 4 skipped). The first
+run failed one positive control: the canary saw no WebRTC UDP from the uncontained browser.
+The control now also opens WebRTC on a page that stays open and prints the gathered ICE
+candidates. Locally the same Chromium sends STUN packets either way, and the CI run that
+passed did not show which of the two pages sent them.
+
+### Milestone 5 (2026-12-03): level 2 probes and DOM XSS
+
+Built as designed in `docs/web-app-testing.md` sections 5.1-5.7, 5.10 and 5.11:
+- `web/reflect.py`: markers and a small HTML lexer for reflection contexts. It knows when a
+  backslash escapes a quote in a script string. Confirmation uses `html.parser`.
+- `web/probes.py`: the probe engine behind a fetcher protocol, so it is unit-tested against
+  a simulated application and its safe twin.
+- `web/dom.py`: DOM XSS in `BrowserSession`, which gained per-session init scripts, a
+  per-visit page script and an `inspect` function.
+- `WebStage` runs them on listed targets at level `active` or `full`.
+
+Choices:
+- **Findings carry the parameter.** Findings get `parameter` (the probed query parameter).
+  `diff` closes a probe finding only when the same path and parameter were probed to the end
+  again, and closes a DOM finding only when its page was loaded in the browser to the end
+  again. The CSV export gets a `parameter` column, and the report shows the parameter next to
+  the location.
+- **Similarity without `difflib`.** `difflib` is not on the import allow-list. Path traversal
+  compares visible words as multisets (`2 * common / total`, the same measure as difflib's
+  ratio). The values sent are removed first.
+- **Stored input.** A stored marker is any issued marker in an answer to a request that did
+  not carry it. That covers later probes as well as the final refetch.
+- **Browser requests share the probe budget.** DOM checks load at most 40 pages per target,
+  and the requests the browser makes count against the same `active_requests_per_target`.
+  The inspection function names no marker: Playwright may evaluate it through the wrapped
+  `eval`, which would otherwise note every marker as a code-sink hit. The first scope run
+  showed exactly that.
+- **Not done:**
+  - Browser confirmation of reflected XSS. `html.parser` confirms instead.
+  - The severity rule of open point 3 (high for a page with a password field or no CSP).
+    Every probe finding stays medium.
+
+Verified here:
+- Unit tests: the context table, the probe engine with a twin, the budget and 5xx stops,
+  and parameter collection.
+- `FakeBackend` scope tests for the probes, and for DOM XSS with a real Chromium. The DOM
+  test covers fragment, query, referrer, `window.name` through `eval`, and an encoded twin.
+- `test_web_probes_find_each_planted_case_and_spare_the_encoded_twin` against the local
+  mini lab (IPv4 only, the scanner on the host). Every planted case was found with the
+  expected confidence, the stored indicator and DOM XSS included, and nothing was found on
+  .121. Only GET with the engagement User-Agent reached the app. App state was unchanged.
+  The full lab run is CI's.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

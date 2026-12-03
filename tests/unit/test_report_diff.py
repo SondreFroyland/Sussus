@@ -593,6 +593,14 @@ def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -
     assert entry.change == Change.CLOSED
 
 
+def test_an_ssrf_finding_is_never_closed() -> None:
+    """Seen only through a callback: no callback in the new scan (a firewall,
+    the listener's limits) is not proof the hole is gone."""
+    key = ["/shop/item?id"]
+    entry = _intrusive_entry("web-ssrf", "confirmed", probes=key, intrusive=key)
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
+
+
 def _form_entry(check: str, sections: dict[str, list[str]]) -> DiffEntry:
     """A finding made by submitting a form (level full): location is the page
     the form is on, the request names the action."""

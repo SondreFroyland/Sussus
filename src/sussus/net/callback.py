@@ -10,9 +10,18 @@ It serves nothing but a fixed text: ``GET /<marker>`` gets ``ok`` and
 ``GET /<marker>.txt`` gets ``<marker>-rfi-ok`` (inert, no ``<?php``), and only
 for a marker a probe announced with ``expect``. Anything else gets a 404 or
 400 and is not read past 1 KiB or 5 seconds. At most 200 connections are
-served over a listener's life. Each served connection is one audit record
-(``web_callback``: listener, source address, marker, known); a raw path is
-never recorded.
+open at once, and one source address is served at most 50 times over the
+listener's life, so a hostile host cannot use up the listener for the
+others. Each connection is one audit record: ``web_callback`` (listener,
+source address, marker, known, status) when served, ``web_callback_refused``
+(listener, source, reason) when not, the latter for the first 100 refusals
+only; ``refused`` counts them all, and the web stage reports it, because a
+refused callback may be a missed finding. A raw path is never recorded.
+
+With ``address: auto`` the listener takes the scanner's address on the route
+to the target, and refuses (``CallbackError``) when that address is not a
+global one but the target's is: behind NAT the target would be sent to fetch
+a private address inside its own network.
 
 Only the composition root creates a ``CallbackPool``; web code sees the
 ``sussus.web.intrusive.Callback`` protocol.
@@ -29,7 +38,9 @@ from contextlib import asynccontextmanager
 
 from sussus.net.guarded import GuardedNet
 
-MAX_CONNECTIONS = 200
+MAX_CONNECTIONS = 200  # open at the same time
+MAX_PER_SOURCE = 50  # served per source address over a listener's life
+MAX_REFUSAL_RECORDS = 100
 MAX_REQUEST = 1024  # bytes of request line and headers read
 IDLE_SECONDS = 5.0
 _PATH = re.compile(r"/(sus[a-z2-7]{10})(\.txt)?")
@@ -52,22 +63,37 @@ def route_source(target: str) -> str:
         raise CallbackError(f"no route to {target}: {exc.strerror or exc}") from exc
 
 
+def auto_address(target: str) -> str:
+    """The listener address for ``target`` with ``address: auto``."""
+    source = route_source(target)
+    if ipaddress.ip_address(target).is_global and not ipaddress.ip_address(source).is_global:
+        raise CallbackError(
+            f"this scanner's address on the route to {target} is {source}, which a public "
+            "target cannot reach (NAT); set web.callback.address"
+        )
+    return source
+
+
 class CallbackListener:
     def __init__(self, net: GuardedNet, address: str, port: int = 0) -> None:
         self._net = net
         self.address = str(ipaddress.ip_address(address))
         self._port = port
         self._server: asyncio.Server | None = None
+        self._bound = 0
         self._events: dict[str, asyncio.Event] = {}
         self._sources: dict[str, str] = {}
+        self._served: dict[str, int] = {}
+        self._active = 0
         self.connections = 0
         self.refused = 0
 
     @property
     def port(self) -> int:
-        if self._server is None:
+        """The bound port, fixed at start (it outlives ``close``)."""
+        if not self._bound:
             raise RuntimeError("the listener is not started")
-        return int(self._server.sockets[0].getsockname()[1])
+        return self._bound
 
     @property
     def base(self) -> str:
@@ -83,6 +109,7 @@ class CallbackListener:
             raise CallbackError(
                 f"cannot listen on {self.address}:{self._port}: {exc.strerror or exc}"
             ) from exc
+        self._bound = int(self._server.sockets[0].getsockname()[1])
         self._net.audit("web_callback_listening", {"listener": self.base})
 
     async def close(self) -> None:
@@ -123,14 +150,28 @@ class CallbackListener:
 
     # -- the network side -----------------------------------------------------------------
 
+    def _refuse(self, source: str, reason: str) -> None:
+        self.refused += 1
+        if self.refused <= MAX_REFUSAL_RECORDS:
+            self._net.audit(
+                "web_callback_refused", {"listener": self.base, "source": source, "reason": reason}
+            )
+
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = writer.get_extra_info("peername")
+        source = str(peer[0]) if peer else ""
+        if self._active >= MAX_CONNECTIONS:
+            self._refuse(source, "too_many_open")
+            writer.close()
+            return
+        if self._served.get(source, 0) >= MAX_PER_SOURCE:
+            self._refuse(source, "source_limit")
+            writer.close()
+            return
+        self._active += 1
+        self._served[source] = self._served.get(source, 0) + 1
+        self.connections += 1
         try:
-            if self.connections >= MAX_CONNECTIONS:
-                self.refused += 1
-                return
-            self.connections += 1
-            peer = writer.get_extra_info("peername")
-            source = str(peer[0]) if peer else ""
             status, body, marker = await self._read(reader)
             known = marker in self._events
             if status == 200 and not known:
@@ -160,6 +201,7 @@ class CallbackListener:
         except (OSError, TimeoutError):
             pass
         finally:
+            self._active -= 1
             writer.close()
 
     async def _read(self, reader: asyncio.StreamReader) -> tuple[int, bytes, str]:
@@ -176,7 +218,8 @@ class CallbackListener:
                     lines.append(line)
                     if line in (b"\r\n", b"\n"):
                         break
-        except (TimeoutError, ValueError, asyncio.LimitOverrunError):
+        except (OSError, TimeoutError, ValueError, asyncio.LimitOverrunError):
+            # A reset or a broken request: still one audit record (status 0).
             return 0, b"", ""
         parts = lines[0].decode("latin-1").split()
         if len(parts) != 3 or parts[0] != "GET" or not parts[2].startswith("HTTP/1."):
@@ -196,14 +239,19 @@ class CallbackPool:
         self._net = net
         self._address = address
         self._port = port
-        self._lock = asyncio.Lock()
+        self._locks: dict[str, asyncio.Lock] = {}
         self._open: dict[str, tuple[CallbackListener, int]] = {}
+        self._closing: dict[str, asyncio.Future[None]] = {}
 
     @asynccontextmanager
     async def open(self, target: str) -> AsyncIterator[CallbackListener]:
         """The listener for ``target``; raises ``CallbackError`` without one."""
-        address = route_source(target) if self._address == "auto" else self._address
-        async with self._lock:
+        address = auto_address(target) if self._address == "auto" else self._address
+        # One lock per address: a slow close on one address never holds up another.
+        async with self._locks.setdefault(address, asyncio.Lock()):
+            closing = self._closing.get(address)
+            if closing is not None:
+                await asyncio.shield(closing)  # its port may be the one we bind
             listener, users = self._open.get(address, (None, 0))
             if listener is None:
                 listener = CallbackListener(self._net, address, self._port)
@@ -212,10 +260,14 @@ class CallbackPool:
         try:
             yield listener
         finally:
-            async with self._lock:
-                listener, users = self._open[address]
-                if users <= 1:
-                    del self._open[address]
-                    await listener.close()
-                else:
-                    self._open[address] = (listener, users - 1)
+            # No await before the bookkeeping is done, so a second cancellation
+            # cannot skip it; the close runs as its own task, shielded from it.
+            listener, users = self._open[address]
+            if users <= 1:
+                del self._open[address]
+                task = asyncio.ensure_future(listener.close())
+                self._closing[address] = task
+                task.add_done_callback(lambda _: self._closing.pop(address, None))
+                await asyncio.shield(task)
+            else:
+                self._open[address] = (listener, users - 1)

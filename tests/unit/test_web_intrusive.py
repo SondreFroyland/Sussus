@@ -55,6 +55,7 @@ class Transport(Exception):
 class FakeCallback:
     expected: set[str] = field(default_factory=set)
     hits: dict[str, str] = field(default_factory=dict)
+    refused: int = 0
 
     def url(self, marker: str, suffix: str = "") -> str:
         return f"{CALLBACK}{marker}{suffix}"

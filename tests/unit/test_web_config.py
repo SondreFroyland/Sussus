@@ -133,7 +133,23 @@ def test_unknown_keys_are_refused() -> None:
     _refused({"level": "passive", "targets": [_target(enviroment="test")]}, "enviroment")
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", "224.0.0.1", "0.0.0.0", "nope"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1",
+        "224.0.0.1",
+        "0.0.0.0",
+        "nope",
+        # Milestone 8 review: never reachable by a target, or a loopback in disguise.
+        "169.254.169.254",
+        "fe80::1",
+        "240.0.0.1",
+        "255.255.255.255",
+        "0.1.2.3",
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.5",
+    ],
+)
 def test_callback_address_must_be_reachable(address: str) -> None:
     _refused({"level": "passive", "callback": {"address": address}}, "callback.address")
 
@@ -272,3 +288,9 @@ def test_no_production_target_asks_nothing() -> None:
         raise AssertionError("asked")
 
     assert confirm_production(eng, _config().plan(), supplied=None, prompt=never) is None
+
+
+@pytest.mark.parametrize("address", ["10.20.0.99", "192.0.2.10", "2001:db8::5"])
+def test_callback_address_may_be_any_unicast_address(address: str) -> None:
+    web = WebConfig.model_validate({"level": "passive", "callback": {"address": address}})
+    assert web.callback.address == address

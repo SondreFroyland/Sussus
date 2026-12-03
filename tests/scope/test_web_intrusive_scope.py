@@ -43,6 +43,7 @@ class Clock:
 class Listener:
     expected: set[str] = field(default_factory=set)
     hits: dict[str, str] = field(default_factory=dict)
+    refused: int = 0
 
     def url(self, marker: str, suffix: str = "") -> str:
         return f"{LISTENER}{marker}{suffix}"
@@ -90,10 +91,10 @@ def make_handler(clock: Clock, listener: Listener) -> Any:
 
 
 def stage(
-    tmp_path: Path, *, intrusive: bool = True, listener: bool = True
+    tmp_path: Path, *, intrusive: bool = True, listener: bool = True, refused: int = 0
 ) -> tuple[WebStage, FakeBackend, AuditLog]:
     clock = Clock()
-    fake = Listener()
+    fake = Listener(refused=refused)
     backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=make_handler(clock, fake))
     audit = AuditLog(tmp_path / "audit.jsonl")
     net = GuardedNet(make_guard(["10.20.0.0/24", "www.lab.test"]), fast_limiter(), backend, audit)
@@ -164,6 +165,24 @@ async def test_without_a_listener_ssrf_is_not_run(tmp_path: Path) -> None:
     assert not any(f.plugin_id == "web-ssrf" for f in outcome.findings)
     for request in backend.http_requests:
         assert LISTENER not in request.url.query.decode()
+
+
+async def test_refused_callbacks_are_reported(tmp_path: Path) -> None:
+    """A connection the listener turned away may have been a genuine callback:
+    the summary and the notes say so (milestone 8 review)."""
+    web, _, audit = stage(tmp_path, refused=3)
+    (target,) = web.targets([])
+    outcome = await web.run(target)
+    audit.close()
+    intrusive = outcome.summary["intrusive"]
+    assert isinstance(intrusive, dict)
+    assert intrusive["callback_refused"] == 3
+    assert any("refused 3 connection(s)" in n for n in outcome.notes)
+    quiet, _, audit = stage(tmp_path / "quiet")
+    (target,) = quiet.targets([])
+    outcome = await quiet.run(target)
+    audit.close()
+    assert "callback_refused" not in outcome.summary["intrusive"]  # type: ignore[operator]
 
 
 async def test_without_intrusive_nothing_intrusive_is_sent(tmp_path: Path) -> None:

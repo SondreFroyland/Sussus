@@ -364,13 +364,15 @@ and its severity follows its own vector (`C:H`, high) rather than the check's.
 
 - SSRF (`web-ssrf`, CWE-918): parameters whose value is a URL, or whose name is `url`, `uri`,
   `link`, `src`, `dest`, `callback`, `webhook`, `feed`, `image`, `img`, `proxy`, `fetch`,
-  `load`, `remote`, `endpoint`. One request with `http://<callback>/M`. Confirmed when the
-  callback listener (5.9) receives `M`; the finding names the source address of that
-  connection, which may be another host than the target (a back end).
-- RFI (`web-file-inclusion`, CWE-98): for the file-like parameters of 5.7, one request with
-  `http://<callback>/M.txt`. The listener answers with the inert text `M-rfi-ok` (no `<?php`,
-  no markup). That text in the target's answer confirms remote inclusion without running any
-  code; a callback alone is reported as SSRF.
+  `load`, `remote`, `endpoint`. Confirmed when the callback listener (5.9) receives `M`; the
+  finding names the source address of that connection, which may be another host than the
+  target (a back end).
+- RFI (`web-file-inclusion`, CWE-98): for the file-like parameters of 5.7. The listener
+  answers `/M.txt` with the inert text `M-rfi-ok` (no `<?php`, no markup). That text in the
+  target's answer confirms remote inclusion without running any code; a callback alone is
+  reported as SSRF.
+- As built, both share one request per parameter, `http://<callback>/M.txt` (a URL-like or
+  file-like parameter, at most 20 per target).
 - Targets are never pointed at internal addresses, metadata services or third parties. If no
   callback arrives (for example a firewall), the report says "not detected", not "not
   vulnerable".
@@ -436,7 +438,13 @@ Shared by time-based SQL injection and blind command injection:
 - It binds the scanner's own address on the route to the targets (or `web.callback.address`
   and `port`), accepts only `GET /M` and `GET /M.txt` for markers issued in this scan, answers
   with fixed text, takes at most 200 connections and 1 KiB per request, and closes idle
-  connections after 5 s.
+  connections after 5 s. After the milestone 8 review: at most 200 connections open at once,
+  and at most 50 served per source address over the listener's life, so one hostile host
+  cannot use it up for the others; a refused connection is audited (`web_callback_refused`,
+  the first 100) and counted, and the web stage reports the count (`callback_refused` and a
+  note), because a refused connection may have been a genuine callback. With `address: auto`
+  a private route address for a public target is refused (NAT). A diff never closes an SSRF
+  finding: no callback is not proof (reason `callback_not_proof`).
 - Each connection leaves an audit record (`web_callback`) with the source address, the marker
   and whether it was known.
 - Implemented in milestone 6: `CallbackPool` (created by the composition root only) opens one

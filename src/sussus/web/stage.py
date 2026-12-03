@@ -342,6 +342,13 @@ class WebStage:
                 "detected, which a firewall on the way back can also explain"
             )
         summary[key] = result.summary()
+        if callback is not None and callback.refused:
+            # A refused connection may have been a genuine callback.
+            summary[key]["callback_refused"] = callback.refused  # type: ignore[index]
+            notes.append(
+                f"{target.label}: the callback listener refused {callback.refused} "
+                "connection(s) at its limits; an SSRF or remote inclusion may have been missed"
+            )
         left = result.params - len(result.probed)
         if result.stopped:
             notes.append(

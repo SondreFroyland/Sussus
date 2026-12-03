@@ -158,6 +158,10 @@ class WebTarget(_Model):
         return f"{self.origin}{self.base_path}"
 
 
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+_BROADCAST = ipaddress.ip_address("255.255.255.255")
+
+
 class WebCallback(_Model):
     # "auto": the scanner's own address on the route to each target.
     address: str = "auto"
@@ -174,10 +178,20 @@ class WebCallback(_Model):
             raise ValueError(
                 "web.callback.address must be 'auto' or an IP address of this scanner"
             ) from None
-        if address.is_multicast or address.is_unspecified or address.is_loopback:
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            raise ValueError("web.callback.address: write an IPv4 address in its IPv4 form")
+        if (
+            address.is_multicast
+            or address.is_unspecified
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_reserved
+            or address in _THIS_NETWORK
+            or address == _BROADCAST
+        ):
             raise ValueError(
                 "web.callback.address must be an address the targets can reach "
-                "(not loopback, multicast or unspecified)"
+                "(not loopback, link-local, multicast, reserved or unspecified)"
             )
         return address.compressed
 

@@ -169,7 +169,10 @@ class Callback(Protocol):
     """The listener the target may call back (SSRF, remote inclusion).
 
     ``answer(marker)`` is the fixed text it serves for ``url(marker, ".txt")``;
-    ``wait_for`` gives the source address of the first call, or ``None``."""
+    ``wait_for`` gives the source address of the first call, or ``None``.
+    ``refused``: connections the listener turned away (its limits), so far."""
+
+    refused: int
 
     def url(self, marker: str, suffix: str = "") -> str: ...
 

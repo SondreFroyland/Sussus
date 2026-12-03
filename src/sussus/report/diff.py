@@ -251,6 +251,10 @@ def _web_gone(
         if not isinstance(visited, list) or f.location not in visited:
             return not_retested("page_not_crawled", "not loaded in the browser")
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    if f.plugin_id == SSRF:
+        # Seen only through a callback, and a callback that does not come (a
+        # firewall, the listener's limits) is not proof: never "closed".
+        return not_retested("callback_not_proof", "")
     if f.parameter:
         # A probe finding: closed only when the same path and parameter were
         # probed to the end again (a budget cut leaves some unprobed). A form

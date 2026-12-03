@@ -162,7 +162,7 @@ exploitation. Design and every rule: [docs/web-app-testing.md](docs/web-app-test
 | `off` (default) | nothing beyond the per-service checks |
 | `passive` | a crawl with GET inside each target's origin and base path, and page checks (CSP, framing, forms without a CSRF token or over HTTP, password autocomplete, session ids in URLs, mixed content, error pages, SRI, DOM sinks) |
 | `active` | also inert markers in query parameters: reflected XSS, open redirect, header injection, SQL errors, path traversal by comparison, include errors, stored input; DOM XSS in a contained headless browser |
-| `full` | also the POST forms listed under `forms.allow`: the same probes in form fields, stored XSS and, with a session, a verified CSRF check |
+| `full` | also the POST forms listed under `forms.allow` (path prefixes on a segment boundary: `/app/comment` allows `/app/comment/new`, not `/app/commentadmin`): the same probes in form fields, stored XSS and, with a session, a verified CSRF check |
 
 `intrusive: true` adds probes that make the target do something: SQL and
 command injection by delay (`sleep`) and `echo`, SSTI, SSRF and remote
@@ -213,7 +213,10 @@ web:
 - Version-based findings cannot see back-ported fixes; they stay `possible`.
 - Web: the Windows command and SQL Server delay templates are not verified (the
   lab is Linux). A callback that a firewall drops is reported as not detected,
-  not as safe. The web UI cannot give a session file yet.
+  not as safe, and a diff never closes an SSRF finding. The web UI cannot give a
+  session file yet. In the browser, requests of a SharedWorker and WebSockets
+  opened in a worker are not seen by the route handler; only the browser's own
+  lack of network stops them (the milestone 8 review found nothing getting out).
 
 ## Lab
 
@@ -233,7 +236,7 @@ SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 15 minutes
 | DNS and redirects cannot widen scope | Hostnames are resolved by Sussus and each address is checked; redirects are checked hop by hop and never followed blindly |
 | Private addresses by default | Public ranges need `allow_public: true` and operator confirmation |
 | Detection only | The HTTP client only has `GET`, `HEAD` and `OPTIONS`. Web level `full` posts listed forms only, each with an HMAC permit from the scope guard that the transport checks again, and reports what it left behind |
-| The browser reaches only the target | Every request of the headless Chromium is routed through the scope-checked HTTP client; other origins, WebSockets, service workers and non-GET methods are refused, and the browser has no network of its own |
+| The browser reaches only the target | Every request of a page, frame or dedicated worker of the headless Chromium is routed through the scope-checked HTTP client; other origins, WebSockets, service workers and non-GET methods are refused, and the browser has no network of its own (an empty network namespace) |
 | Traceable | Identifying User-Agent, hash-chained append-only audit log |
 | The web UI is the operator's alone | Bound to 127.0.0.1 in code; secret start link, `SameSite=Strict` cookie, CSRF token and `Origin` check, `Host` check, strict CSP |
 

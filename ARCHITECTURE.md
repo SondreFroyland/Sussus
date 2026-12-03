@@ -996,6 +996,70 @@ Verified here:
   Windows and WSL, and the web UI (it has no session file field; `session: cookie` is
   refused by the shared `confirm()`, untested through the UI).
 
+### Milestone 8 (2026-12-03): adversarial review of the web stage
+
+Three reviews attacked the parts of the web stage that can change or reach something: the
+callback listener, form submission (the permit, the form choice, data left behind) and the
+contained browser. Each finding was reproduced before it was fixed, and each fix has a test
+that fails on the old code (`docs/acceptance.md`). 21 findings, none of which let traffic
+leave scope; the browser review got nothing out of the browser with containment as shipped.
+
+Callback listener (5): one lifetime cap of 200 connections shared by all targets, so one
+hostile host could blind it, and refusals the prober never saw; `address: auto` handing a
+public target a private address (NAT); `base` failing once closing began, losing a late
+genuine callback; a reset connection leaving no audit record; the pool's lock held across a
+slow close. Now: at most 200 open and 50 per source address; refusals audited
+(`web_callback_refused`) and reported by the stage (`callback_refused`, a note); NAT
+refused; the port fixed at start; resets audited; per-address locks and a shielded close.
+Also: a diff never closes an SSRF finding (`callback_not_proof`), and
+`web.callback.address` refuses link-local, reserved, broadcast, `0.0.0.0/8` and IPv4-mapped
+addresses.
+
+Form submission (9, two serious):
+- **Data left behind was lost when a target failed after POSTs** (a transport error in the
+  CSRF check, the time window closing): the runner stored nothing. The stage now hands over
+  what it did (`interrupted`), the runner stores it on every way out, cancellation
+  included, and a resume keeps the earlier run's submissions.
+- **A percent-encoded action crashed the target after its `web_submit` record**: the
+  transport compared httpx's decoded path with the permit's raw one. It compares the raw
+  path on the wire now, and binds scheme and Host too.
+- `forms.allow` was a plain string prefix (`/app/comment` allowed `/app/commentadmin`), and
+  `/app/comment/..;/admin` escaped it: rules now match on a segment boundary, and paths with
+  dot segments, parameters, empty segments or encoded separators are refused
+  (`unusual_path`); excludes are also matched against a lenient server's reading.
+- Method overrides in the action's query, under PHP-mangled or header-style names, and
+  action values (`action=delete`) in hidden fields were not refused; now they are.
+- A password or file field attached with `form="id"` or placed after a nested `<form>`
+  was not seen as its form's: the HTML reader now follows the browser.
+- `session_ended` now also reads OAuth 2 / OpenID Connect and SAML paths as a login.
+
+Contained browser (7): a page spinning its main thread hung a visit for good (no time limit
+on `evaluate`); the page decided the size of the `inspect` result (200 MB through a replaced
+`slice`); Sussus's `--disable-features` replaced Playwright's (Chromium obeys the last),
+turning HTTPS upgrades back on so that every `http://` visit to a public name failed while
+the check said "ran"; one visit could fetch a page budget past the target's; a second
+cancellation while closing left the driver and the temporary directory behind; refused URLs
+were logged with the path decoded; requests of a SharedWorker and WebSockets opened in a
+worker pass the route handler unseen. All fixed but the last, which only the flags and the
+network namespace stop: the docs no longer claim otherwise.
+
+Decided not to change, for the owner to judge:
+- Remote file inclusion is confirmed when the listener's fixed text shows in the answer, as
+  the approved design says; a target that fetches and echoes a URL without including it
+  would be reported as inclusion too. The evidence says what was seen.
+- A callback from an address outside the scope still counts (the target's back end may
+  live there); its source address is in the evidence.
+- The `web_submit` record is written before the POST is sent; the `http_request` record
+  says whether it left.
+- The `http_request` record keeps the full URL of each request, query values included, also
+  those a page in the browser chose; the operator's session cookie is never in it.
+- A crashing renderer writes a minidump into the browser's temporary home, which is removed
+  when the session closes but stays after a `SIGKILL`.
+
+Verified here: unit and `FakeBackend` scope tests, the browser tests with Chromium, the
+reviewers' reproductions run again after the fixes. Not verified: the lab run of these
+changes is CI's; Windows and WSL.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

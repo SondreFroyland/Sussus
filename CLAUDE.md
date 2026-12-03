@@ -37,6 +37,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `jenkins-anonymous-read`, `kubernetes-anonymous-access` (42 checks), lab hosts .120-.125
   (`lab/compose.d/devops.yml`). Next: debug endpoints (Spring Actuator, Symfony profiler,
   trace.axd) with real apps in the lab; then CouchDB, Solr, Consul, etcd, Prometheus.
+- Web application testing, milestones 0-8 done (2026-12-03, branch
+  `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
+  `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page
+  checks, probes (`web/probes.py`, `web/intrusive.py`), callback listener
+  (`net/callback.py`), contained Chromium (`net/browser.py`, `sussus[browser]`,
+  `SUSSUS_CHROMIUM`), form POST only via `net/forms.py` with a `SubmissionPermit`,
+  `--web-session-file`, `--confirm-production`. Lab webapp on .130/.131
+  (`lab/compose.d/webapp.yml`). Milestone 8 review: decision log entry in ARCHITECTURE.
+  Not run on Windows/WSL; the web UI has no session-file field.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job

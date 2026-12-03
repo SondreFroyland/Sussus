@@ -613,7 +613,7 @@ difference to be exactly that list.
 - `scope/guard.py`: `SubmissionPermit` (HMAC over origin, path, fingerprint, expiry and the
   engagement hash; 60 s, never past the window's end) from `authorize_submission`, checked
   again by `verify_submission`. `form_allowed` reads `forms.allow` as path prefixes, `"*"`
-  as everything under the target's base path.
+  as everything under the target's base path (on a segment boundary since the review: 6.6).
 - `net/forms.py`: `GuardedFormSubmitter`, built by the composition roots only, at effective
   level `full` only. It refuses a form with more than 100 fields, a password or file field,
   or a `_method` other than POST, and a permit for another form. It writes one `web_submit`
@@ -632,6 +632,33 @@ difference to be exactly that list.
   submitted and every one refused, by reason.
 - Not verified in the lab: the POST variants of the intrusive probes (the lab forms do not
   reach a shell or a database; `FakeBackend` scope tests cover them).
+
+### 6.6 After the milestone 8 review
+
+- **`forms.allow` matches on a segment boundary.** `/app/comment` allows `/app/comment` and
+  `/app/comment/new`, never `/app/commentadmin`; a rule ending in `/` allows what is below
+  it. Before, it was a plain string prefix.
+- **One spelling of the path.** The guard and the web stage refuse an action path with dot
+  segments, path parameters (`;`, so Tomcat's `/app/comment/..;/admin`), empty segments,
+  backslashes or encoded separators (`%2e`, `%2f`, `%5c`, `%00`, `%25`): reason
+  `unusual_path`. The transport compares the raw path as it goes on the wire with the
+  permit's, and binds the scheme and Host header to the permit's origin. Excludes are also
+  matched against the path as a lenient server reads it (parameters dropped, `%2F` decoded).
+- **Every spelling of a method override.** `_method` in the action's query, PHP-mangled
+  names (`.method`, ` _method`) and header-style names (`X-HTTP-Method-Override` and the
+  like) with anything but POST refuse the form, in the web stage and again in the
+  submitter. A field named like an action parameter (`action`, `op`, `cmd`, ...) whose
+  value is on the deny list (`delete`, ...) refuses it too.
+- **Fields belong to the form a browser gives them.** A `<form>` inside an open one is
+  ignored, and a field with `form="id"` belongs to the form with that id (or to none), so a
+  password or file field placed that way refuses its form.
+- **Data left behind survives an error.** If a target ends early after its crawl (an
+  error, a stop, the window closing), the stage hands over what it did, and the runner
+  stores it: the `forms` summary lists every submission sent before (`stopped:
+  interrupted`), also across a resume that redoes the target.
+- Not changed: the `web_submit` record is written before the POST is sent. A request that
+  never left then has a `web_submit` record but no `http_request` record; a record after
+  sending could be lost with a request that did leave.
 
 ## 7. Cross-cutting
 

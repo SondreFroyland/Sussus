@@ -68,6 +68,21 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
   forms submitted; data left behind = POSTs = `web_submit` records; the form
   budget), `test_web_session_scope.py` (the session only to the target, never
   in the audit log; CSRF; the crawl stops when the session ends).
+- Milestone 8 review, each finding a test that failed before its fix:
+  `test_web_submit_scope.py` (an allowed prefix cannot be escaped by `..;`, a
+  longer name or an encoded separator; a percent-encoded action is sent; every
+  spelling of a method override is refused; the transport binds scheme and
+  Host), `tests/unit/test_web_submit.py` and `test_web_html.py` (fields go to
+  the form a browser gives them), `test_web_forms_scope.py` and
+  `tests/unit/test_runner_web.py` (submissions sent before an error or a stop
+  stay listed, also across resume), `test_web_callback_scope.py` (per-source
+  and open-connection caps, refusals audited, resets audited, a late callback
+  audited, NAT refused), `test_web_intrusive_scope.py` and
+  `tests/unit/test_report_diff.py` (refused callbacks reported; an SSRF
+  finding is never closed by a diff), `test_browser_containment.py` and
+  `tests/unit/test_browser_flags.py` (a spinning page cannot hang a visit, the
+  page cannot hand back more than 64 KiB, Playwright's disabled features are
+  kept, the per-visit budget, clean-up after a second cancellation).
 - Confirmation: `tests/unit/test_web_config.py` and `tests/unit/test_cli_scan.py`
   (production targets need `--confirm-production`; a session target needs the
   session file and the reverse), `tests/unit/test_ui_app.py` (the web UI's

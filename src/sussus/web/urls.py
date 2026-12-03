@@ -57,8 +57,37 @@ DENY_WORDS = frozenset(
 )
 # Two-word forms written with a separator ("log-out", "sign_out").
 DENY_PAIRS = frozenset({("log", "out"), ("log", "off"), ("sign", "out"), ("sign", "off")})
+# Skip reasons that are audited one by one and listed in the report.
+AUDITED_SKIPS = frozenset({"deny_list", "excluded", "debug_endpoint"})
 # Parameters whose *value* names an action.
 ACTION_PARAMS = frozenset({"action", "cmd", "command", "do", "op", "method", "mode", "task"})
+
+# Debug and diagnostics endpoints that hand out other users' requests, secrets
+# or memory, or change state when fetched (a heap dump is written on the server
+# for every GET or HEAD of /actuator/heapdump; Trace.axd?clear=1 wipes the trace
+# log). The crawler, the probes, the form submitter and the contained browser
+# never request them; the dedicated checks (spring-boot-actuator-exposed,
+# symfony-profiler-exposed, aspnet-trace-exposed) send their own fixed requests.
+# Matched case-insensitively against every segment, as written and as a lenient
+# server reads it (docs/plugins.md, "Debug endpoints").
+DEBUG_SEGMENTS = frozenset(
+    {
+        "heapdump",
+        "threaddump",
+        "jolokia",
+        "httptrace",
+        "httpexchanges",
+        "logfile",
+        "_profiler",
+        "_wdt",
+        "trace.axd",
+        "elmah.axd",
+    }
+)
+# Spring Boot 1.x serves its endpoints at the root of the management path.
+DEBUG_ROOT_PATHS = frozenset({"env", "configprops", "dump", "trace", "heapdump", "jolokia"})
+# Below /actuator/ only the discovery page itself may be fetched.
+ACTUATOR_SEGMENT = "actuator"
 
 # Files that are never HTML and never worth a request.
 SKIP_EXTENSIONS = frozenset(
@@ -246,15 +275,34 @@ def _lenient(path: str) -> str:
     return _remove_dot_segments(joined)
 
 
+def debug_endpoint(path: str) -> bool:
+    """Whether ``path`` is a debug endpoint no part of the web stage may request
+    (``DEBUG_SEGMENTS``, anything below ``/actuator/``, a Spring Boot 1.x root
+    endpoint). Both the path as written and as a lenient server reads it count."""
+    for candidate in (path, _lenient(path)):
+        segments = [unquote(s).lower() for s in candidate.split("/") if s]
+        if any(s in DEBUG_SEGMENTS for s in segments):
+            return True
+        if len(segments) == 1 and segments[0] in DEBUG_ROOT_PATHS:
+            return True
+        for i, segment in enumerate(segments[:-1]):
+            if segment == ACTUATOR_SEGMENT and any(segments[i + 1 :]):
+                return True
+    return False
+
+
 def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
 
     ``excluded``: under a path prefix the engagement excludes.
+    ``debug_endpoint``: a debug or diagnostics endpoint (``debug_endpoint``).
     ``deny_list``: a path segment or parameter name names a state-changing
     action, or an action parameter's value does.
     """
     if any(p.startswith(prefix) for p in (url.path, _lenient(url.path)) for prefix in exclude):
         return "excluded"
+    if debug_endpoint(url.path):
+        return "debug_endpoint"
     for segment in url.path.split("/"):
         if segment and _denied_words(unquote(segment)):
             return "deny_list"
@@ -264,6 +312,22 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
         if key.lower() in ACTION_PARAMS and _denied_words(value):
             return "deny_list"
     return None
+
+
+def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
+    """``deny_reason`` for a URL a page asks for in the contained browser.
+
+    A URL ``normalize`` cannot use (too long, say) is still held against the
+    debug endpoints by its path; the browser's origin lock stays in
+    ``sussus.net.browser``."""
+    url = normalize(raw)
+    if url is None:
+        try:
+            path = urlsplit(raw).path
+        except ValueError:
+            return "invalid"
+        return "debug_endpoint" if debug_endpoint(path) else None
+    return deny_reason(url, exclude)
 
 
 def skipped_extension(url: WebUrl) -> bool:

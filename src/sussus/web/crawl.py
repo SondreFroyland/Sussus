@@ -22,7 +22,14 @@ from sussus.engagement.web import Origin, WebLimits, WebTarget
 from sussus.net.http import HttpResult
 from sussus.web.html import decode_body, parse_html
 from sussus.web.model import HTML_TYPES, Page, media_type, resolve_forms
-from sussus.web.urls import WebUrl, deny_reason, inside, normalize, skipped_extension
+from sussus.web.urls import (
+    AUDITED_SKIPS,
+    WebUrl,
+    deny_reason,
+    inside,
+    normalize,
+    skipped_extension,
+)
 
 MAX_VARIANTS = 3  # query-value variants per path and parameter-name set
 MAX_SKIPS = 2000  # skip records kept per target (all are counted)
@@ -30,8 +37,9 @@ MAX_SEEDS = 200  # paths taken from robots.txt and sitemap.xml
 PAGE_BODY = 512 * 1024  # bytes read of one page
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
-# Reasons a URL is not fetched. Only "deny_list" and "excluded" are audited
-# one by one; the others are counted for the report.
+# Reasons a URL is not fetched. Only those in AUDITED_SKIPS ("deny_list",
+# "excluded", "debug_endpoint") are audited one by one; the others are counted
+# for the report.
 type SkipReason = str
 
 
@@ -241,7 +249,7 @@ async def crawl(
 ) -> CrawlResult:
     """Breadth-first crawl of ``target`` through ``fetcher``.
 
-    ``on_skip`` sees each audited skip (``deny_list``, ``excluded``) once.
+    ``on_skip`` sees each audited skip (``AUDITED_SKIPS``) once.
     ``budget_error`` is the exception the fetcher raises when its request
     budget is spent; the crawl then ends with ``stopped="budget"``.
     ``stop_on`` sees each answer; a non-empty reason it returns ends the crawl
@@ -255,7 +263,7 @@ async def crawl(
         nonlocal audited
         if on_skip is not None:
             for skip in frontier.skips[audited:]:
-                if skip.reason in ("deny_list", "excluded"):
+                if skip.reason in AUDITED_SKIPS:
                     on_skip(skip)
         audited = len(frontier.skips)
 

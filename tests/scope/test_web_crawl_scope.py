@@ -189,3 +189,55 @@ async def test_an_ipv6_origin_is_crawled_with_a_bracketed_host(tmp_path: Path) -
         "http://[fd00:28::120]/",
         "http://[fd00:28::120]/shop/",
     ]
+
+
+DEBUG_SITE: dict[str, tuple[int, dict[str, str], str]] = {
+    "/robots.txt": (
+        200,
+        {"content-type": "text/plain"},
+        "User-agent: *\nDisallow: /actuator/heapdump\nDisallow: /_profiler/\nAllow: /docs\n",
+    ),
+    "/": (
+        200,
+        {"content-type": "text/html"},
+        '<a href="/actuator">discovery</a><a href="/actuator/heapdump">dump</a>'
+        '<a href="/actuator/env">env</a><a href="/Trace.axd">trace</a>'
+        '<a href="/trace.axd?clear=1">clear</a><a href="/trace.axd?id=0">first</a>'
+        '<a href="/_profiler/latest">latest</a><a href="/_wdt/a1b2c3">toolbar</a>'
+        '<a href="/elmah.axd">errors</a><a href="/env">1.x env</a><a href="/docs">docs</a>',
+    ),
+    "/actuator": (200, {"content-type": "application/json"}, '{"_links":{}}'),
+    "/docs": (200, {"content-type": "text/html"}, '<a href="/app/actuator/heapdump">x</a>'),
+}
+
+
+def debug_handler(request: httpx.Request) -> httpx.Response:
+    status, headers, body = DEBUG_SITE.get(
+        request.url.raw_path.decode(), (404, {"content-type": "text/plain"}, "no")
+    )
+    return httpx.Response(status, headers=headers, text=body)
+
+
+async def test_debug_endpoints_are_never_requested(tmp_path: Path) -> None:
+    """Links and robots.txt lines to a heap dump, a profiler or the trace log
+    are refused and audited; the debug checks alone send their fixed requests."""
+    backend = FakeBackend(dns=DNS, handler=debug_handler)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    net = GuardedNet(make_guard(IN_SCOPE), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    ctx = WebContext(http, net, Origin("http", "www.lab.test", 80), label="t", budget=100)
+    await crawl(
+        ctx,
+        site_target(),
+        transport_errors=TRANSPORT_ERRORS,
+        on_skip=ctx.audit_skip,
+        budget_error=WebBudgetError,
+    )
+    await http.aclose()
+    audit.close()
+
+    paths = sorted(r.url.raw_path.decode() for r in backend.http_requests)
+    assert paths == ["/", "/actuator", "/docs", "/robots.txt", "/sitemap.xml"]
+    skipped = events(tmp_path / "audit.jsonl", "web_link_skipped")
+    assert {s["reason"] for s in skipped} == {"debug_endpoint"}
+    assert len(skipped) == 11  # each URL once, robots.txt lines included

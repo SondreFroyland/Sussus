@@ -42,6 +42,7 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
 # and no EPSS (inside the KEV range when in KEV), because unrated is not "low".
@@ -510,6 +511,7 @@ def _hosts(report: ReportData) -> list[dict[str, Any]]:
 
 _SKIP_ORDER = (
     "deny_list",
+    "debug_endpoint",
     "excluded",
     "outside_base",
     "other_origin",
@@ -563,7 +565,7 @@ def _web(report: ReportData) -> list[dict[str, Any]]:
                         "reason": label(lang, "web_skip", _text(s.get("reason"))),
                     }
                     for s in skipped
-                    if s.get("reason") in ("deny_list", "excluded")
+                    if s.get("reason") in AUDITED_SKIPS
                 ][:_MAX_SKIPPED_SHOWN],
                 "other_origins": ", ".join(f"{host} ({n})" for host, n in others.items()),
                 "checks_ran": sum(1 for v in checks.values() if v == "ran"),

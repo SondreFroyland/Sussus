@@ -43,7 +43,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -257,9 +257,14 @@ class BrowserSession:
         page_budget: int = PAGE_REQUEST_BUDGET,
         init_scripts: Sequence[str] = (),
         cookie: str | None = None,
+        refuse: Callable[[str], str | None] | None = None,
     ) -> None:
         """``cookie``: the operator's session (a Cookie header value) for the
-        origin, added to every request the browser makes there; never recorded."""
+        origin, added to every request the browser makes there; never recorded.
+        ``refuse`` sees the URL of every same-origin request a page makes and
+        names a reason when it must not be fetched (the crawler's deny list and
+        debug endpoints: a page's script may ask for /logout or /_wdt/<token>);
+        such a request is aborted and audited."""
         allowed = _origin(origin)
         if allowed is None:
             raise ValueError("origin must be an http(s) URL")
@@ -271,6 +276,7 @@ class BrowserSession:
         self._user_agent = user_agent
         self._page_budget = page_budget
         self._init_scripts = tuple(init_scripts)
+        self._refuse_url = refuse
         self._cookie = cookie
         self._visit: BrowserVisit | None = None
         self._opening = False  # our own new_page() is not a popup
@@ -389,6 +395,11 @@ class BrowserSession:
         if method not in ("GET", "HEAD"):
             self._refuse("method", method, url)
             await route.fulfill(status=405, headers={"allow": "GET, HEAD"}, body="")
+            return
+        reason = self._refuse_url(url) if self._refuse_url is not None else None
+        if reason is not None:
+            self._refuse(reason, method, url)
+            await route.abort("blockedbyclient")
             return
         visit = self._visit
         if visit is None or visit.fetched >= visit.budget:

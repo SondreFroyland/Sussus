@@ -7,9 +7,11 @@ import pytest
 from sussus.engagement.web import Origin
 from sussus.web.urls import (
     MAX_REQUEST_TARGET,
+    debug_endpoint,
     deny_reason,
     inside,
     normalize,
+    request_refusal,
     skipped_extension,
     words,
 )
@@ -173,3 +175,62 @@ def test_skipped_extensions() -> None:
     for path, skipped in [("/a.png", True), ("/a.PDF", True), ("/a.php", False), ("/a", False)]:
         url = normalize(path, BASE)
         assert url is not None and skipped_extension(url) is skipped
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/actuator/heapdump",
+        "/app/actuator/env",
+        "/manage/heapdump",
+        "/actuator/health",  # nothing below /actuator/, however harmless
+        "/Actuator/Env",
+        "/actuator;x=1/env",  # a path parameter, as Tomcat reads it
+        "/actuator/%2e%2e/actuator/env",
+        "/jolokia/read/java.lang:type=Memory",
+        "/env",  # Spring Boot 1.x at the root
+        "/heapdump",
+        "/trace",
+        "/_profiler/",
+        "/_profiler/latest",
+        "/app/_profiler/phpinfo",
+        "/_wdt/a1b2c3",
+        "/Trace.axd",
+        "/trace.axd?clear=1",
+        "/app/trace.axd?id=0",
+        "/elmah.axd",
+        "/app/%5Fprofiler/open?file=x",  # an escaped underscore
+    ],
+)
+def test_debug_endpoints_are_never_crawled(raw: str) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert debug_endpoint(url.path)
+    assert deny_reason(url) == "debug_endpoint"
+    assert request_refusal(str(url)) == "debug_endpoint"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/actuator",  # the discovery page alone lists ids, nothing else
+        "/actuator/",
+        "/app/environment",
+        "/app/env/settings",  # only a root /env is Spring Boot 1.x
+        "/docs/tracing",
+        "/blog/profiler-tips",
+    ],
+)
+def test_pages_near_debug_names_are_crawled(raw: str) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert not debug_endpoint(url.path) and deny_reason(url) is None
+
+
+def test_the_browser_refusal_judges_unusable_urls_by_their_path() -> None:
+    long = "https://app.lab.test/_wdt/abc?" + "x" * (MAX_REQUEST_TARGET + 10)
+    assert normalize(long) is None
+    assert request_refusal(long) == "debug_endpoint"
+    assert request_refusal("https://app.lab.test/app/?" + "x" * (MAX_REQUEST_TARGET + 10)) is None
+    assert request_refusal("https://app.lab.test/app/logout") == "deny_list"
+    assert request_refusal("https://app.lab.test/app/x", exclude=("/app/",)) == "excluded"

@@ -36,6 +36,7 @@ from sussus.net.browser import (
 )
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
+from sussus.web.urls import request_refusal
 from tests.helpers import FakeBackend, fast_limiter, make_guard
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
@@ -374,3 +375,34 @@ async def test_a_second_cancellation_still_cleans_up(info: BrowserInfo, audit_pa
     audit.close()
     assert not _exists(directory[0])
     assert events(audit_path, "browser_stopped")
+
+
+async def test_a_page_cannot_make_the_browser_fetch_a_debug_endpoint(
+    info: BrowserInfo, audit_path: Path
+) -> None:
+    """A Symfony dev page's toolbar loads /_wdt/<token> by script, and any page
+    may fetch /actuator/heapdump or /logout: the stage's refusal stops them."""
+    page = (
+        "<!doctype html><script>"
+        'for (const p of ["/_wdt/a1b2c3", "/actuator/heapdump", "/app/logout", "/app/ok"])'
+        "  fetch(p).catch(() => {});"
+        "</script>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=handler)
+    audit = AuditLog(audit_path)
+    net = GuardedNet(make_guard(["10.20.0.0/24", "www.lab.test"]), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    async with BrowserSession(
+        info, http, net, SITE, label="t", user_agent=UA, refuse=request_refusal
+    ) as b:
+        visit = await b.visit(SITE + "/app/start", settle=2)
+    await http.aclose()
+    audit.close()
+
+    paths = sorted(r.url.raw_path.decode() for r in backend.http_requests)
+    assert paths == ["/app/ok", "/app/start"], paths
+    assert visit.refused == {"debug_endpoint": 2, "deny_list": 1}, visit

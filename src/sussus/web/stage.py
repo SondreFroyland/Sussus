@@ -12,6 +12,7 @@ left behind, also across a resume (``keep_earlier_submissions``).
 
 from __future__ import annotations
 
+import functools
 import time
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
@@ -46,6 +47,7 @@ from sussus.web.submit import (
     post_forms,
 )
 from sussus.web.timing import TimeBudget
+from sussus.web.urls import request_refusal
 
 # Service names that the port stage gives a web server (as the HTTP checks use).
 HTTP_SERVICES = frozenset({"http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"})
@@ -534,6 +536,7 @@ class WebStage:
                 user_agent=self._user_agent,
                 init_scripts=(SINK_HOOKS,),
                 cookie=self._session(target),
+                refuse=functools.partial(request_refusal, exclude=target.exclude),
             ) as session:
                 result = await dom_xss(
                     session,

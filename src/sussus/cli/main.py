@@ -75,6 +75,7 @@ from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
 from sussus.web.session import SessionFileError, read_session_file
+from sussus.web.urls import AUDITED_SKIPS
 
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
 
@@ -476,7 +477,7 @@ def _print_web(store_path: Path, scan_id: str) -> None:
     for target in targets:
         stopped = f", stopped: {target['stopped']}" if target.get("stopped") else ""
         skips = target.get("skip_counts") or {}
-        denied = skips.get("deny_list", 0) + skips.get("excluded", 0)
+        denied = sum(skips.get(reason, 0) for reason in AUDITED_SKIPS)
         typer.echo(
             f"Web        : {target.get('label')}  {target.get('pages', 0)} page(s), "
             f"{target.get('requests', 0)} request(s), {denied} link(s) refused{stopped}"

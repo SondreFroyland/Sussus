@@ -13,15 +13,18 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `matching/`, findings and priority after `scan`. Source facts: `docs/data-sources.md`.
   A synced database for the lab lives at `lab/work/vulndb/vulndb.sqlite` (git-ignored,
   1.5 GB); `tests/integration/test_vulndb_real.py` runs only when it exists.
-- Phase 4 (2026-12-03): plugin framework (`sussus/plugins/`), 38 built-in checks in
-  `sussus/plugins_builtin/` (reference checks, five families, JS libraries and app versions
-  matched against OSV/NVD locally), recordings in `tests/fixtures/plugins/<id>/`, lab
-  services per family in `lab/compose.d/<family>.yml` (hosts table in `lab/README.md`),
-  state-unchanged snapshot in `tests/integration/test_lab.py::lab_state`. Decision log has
-  the phase 4 entry. Open before calling phase 4 done: full lab run green, push, CI green.
-- Next: phase 5 (HTML/JSON/CSV report nb/en, `diff`), phase 6 (end-to-end, docs, packaging).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
-- `report` and `diff` are stubs that exit 3.
-- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI is green there: job `quality` (ruff, mypy, pytest) and job `lab` (integration tests, about 10 minutes).
+- Phase 4 done (2026-12-03, CI green): plugin framework (`sussus/plugins/`), 38 built-in
+  checks in `sussus/plugins_builtin/` (reference checks, five families, JS libraries and app
+  versions matched against OSV/NVD locally), recordings in `tests/fixtures/plugins/<id>/`,
+  lab services per family in `lab/compose.d/<family>.yml` (hosts table in `lab/README.md`),
+  state-unchanged snapshot in `tests/integration/test_lab.py::lab_state`.
+- Phase 5 in progress: store schema 2 (`scan_info`, `check_runs`) and the frozen surfaces
+  `report/model.py`, `report/diff.py` are committed; writers, i18n, CLI `report`/`diff` and
+  the lab diff demo (`lab/compose.d/report.yml`, target .15) are being built.
+- Next: phase 6 (end-to-end, docs, packaging).
+- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
+  mypy, pytest) and job `lab` (integration tests, about 16 minutes).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 
@@ -76,7 +79,11 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
 - Dev machine is Windows 11, repo at `D:\Sårbarhetsscanner`; target runtime is Linux.
 - Bash heredocs with quotes or Python escapes get mangled by the tool wrapper: write a
   script file (scratchpad) and run it, or use the Write/Edit tools.
-- vsftpd segfaults when the container open-file limit is huge (GitHub runners); the lab caps it.
+- vsftpd's standalone listener segfaults on GitHub runners (kernel 7.0, Docker 29), never
+  locally: the lab runs it in inetd mode under `tcpserver`. To debug a CI-only lab failure,
+  push a throwaway branch with its own small workflow (`on: push: branches: [x]`) instead
+  of 16-minute full runs; delete the branch afterwards.
+- Docker 29 has no `.NetworkSettings.IPAddress`; use `{{range .NetworkSettings.Networks}}`.
 - WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
   it in the same `wsl` invocation, or run `docker compose up -d` again first.
 - Refused connections on Windows loopback take about 2 s; on Linux they are instant.

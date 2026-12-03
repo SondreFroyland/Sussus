@@ -112,8 +112,32 @@ def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     if check and result.returncode != 0:
         # CalledProcessError hides the output, which is the only clue in a CI log.
         output = f"{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+        if args[:1] == ("up",):
+            output += _logs_of_stopped(command[: -len(args)])
         raise AssertionError(f"{' '.join(args)} exited {result.returncode}\n{output}")
     return result
+
+
+def _logs_of_stopped(base: list[str]) -> str:
+    """The own output of every container that is not running: why it exited."""
+    listed = subprocess.run(
+        [*base, "ps", "-a", "--status", "exited", "--status", "dead", "--format", "{{.Service}}"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    logs = ""
+    for service in listed.stdout.split():
+        tail = subprocess.run(
+            [*base, "logs", "--no-color", "--tail", "40", service],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        logs += f"\n--- logs of {service} ---\n{tail.stdout[-3000:]}{tail.stderr[-1000:]}"
+    return logs
 
 
 def scanner(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

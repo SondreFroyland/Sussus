@@ -222,6 +222,8 @@ def test_origin_and_logging_helpers() -> None:
     assert _origin("ws://www.lab.test/") is None
     assert _origin("data:text/html,x") is None
     assert _loggable("http://u:p@host.test:81/a/b?token=s#f") == "http://host.test:81/a/b"
+    # An encoded "?" stays encoded: decoded it would show a query after all.
+    assert _loggable("http://host.test/leak%3Ftoken=s") == "http://host.test/leak%3Ftoken=s"
     headers = _response_headers(
         (("Content-Length", "5"), ("Set-Cookie", "a=1"), ("set-cookie", "b=2"),
          ("Vary", "a"), ("Vary", "b"), ("Transfer-Encoding", "chunked"))
@@ -274,3 +276,101 @@ async def test_the_operator_session_goes_with_every_browser_request(
     assert cookies["/app/start"] == secret
     assert cookies["/app/ok"] == f"{secret}; page=2"  # the page's own cookie kept after it
     assert "0p3r4t0r" not in logged(audit_path)
+
+
+def _session(info: BrowserInfo, audit_path: Path, page: str, host: str = "www.lab.test") -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    backend = FakeBackend(dns={host: ["10.20.0.5"]}, handler=handler)
+    audit = AuditLog(audit_path)
+    net = GuardedNet(make_guard(["10.20.0.0/24", host]), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    return BrowserSession(info, http, net, f"http://{host}", label="t", user_agent=UA), http, audit
+
+
+async def test_a_page_that_spins_cannot_hang_the_visit(info: BrowserInfo, audit_path: Path) -> None:
+    """Milestone 8 review: ``evaluate`` had no time limit, so a page looping
+    after ``load`` stalled the scan."""
+    page = "<!doctype html><script>setTimeout(() => { for (;;) {} }, 200);</script>"
+    session, http, audit = _session(info, audit_path, page)
+    async with session as b:
+        visit = await asyncio.wait_for(
+            b.visit(SITE + "/app/", settle=0.5, page_timeout=3, inspect="() => 'x'"), 30
+        )
+    await http.aclose()
+    audit.close()
+    assert visit.error == "TimeoutError" and visit.inspected is None
+
+
+async def test_the_page_cannot_hand_back_more_than_the_limit(
+    info: BrowserInfo, audit_path: Path
+) -> None:
+    """Milestone 8 review: the page decided how much ``inspect`` returned."""
+    session, http, audit = _session(info, audit_path, "<!doctype html><p>hi</p>")
+    async with session as b:
+        big = await b.visit(SITE + "/app/", settle=0, inspect="() => 'x'.repeat(70000)")
+        small = await b.visit(SITE + "/app/", settle=0, inspect="() => 'x'.repeat(10)")
+        other = await b.visit(SITE + "/app/", settle=0, inspect="() => ({a: 1})")
+    await http.aclose()
+    audit.close()
+    assert big.inspected is None and small.inspected == "x" * 10 and other.inspected is None
+
+
+async def test_http_targets_with_a_public_name_stay_on_http(
+    info: BrowserInfo, audit_path: Path
+) -> None:
+    """Milestone 8 review: Sussus's --disable-features replaced Playwright's,
+    which switched HTTPS upgrades back on; the visit then failed."""
+    session, http, audit = _session(info, audit_path, "<!doctype html><p>hi</p>", "www.example.org")
+    async with session as b:
+        visit = await b.visit("http://www.example.org/app/", settle=0)
+    await http.aclose()
+    audit.close()
+    assert visit.status == 200 and not visit.error and not visit.refused, visit
+
+
+async def test_the_visit_budget_caps_what_one_page_fetches(
+    info: BrowserInfo, audit_path: Path
+) -> None:
+    page = "<!doctype html>" + "".join(f'<img src="/app/i{i}.png">' for i in range(20))
+    session, http, audit = _session(info, audit_path, page)
+    async with session as b:
+        visit = await b.visit(SITE + "/app/", settle=1, budget=5)
+    await http.aclose()
+    audit.close()
+    assert visit.fetched == 5 and visit.refused.get("budget", 0) >= 1
+
+
+def _exists(path: Path) -> bool:
+    return path.exists()
+
+
+async def test_a_second_cancellation_still_cleans_up(info: BrowserInfo, audit_path: Path) -> None:
+    """Milestone 8 review: cancelled again while closing, the session left the
+    driver process and its temporary directory behind."""
+    session, http, audit = _session(info, audit_path, "<!doctype html><p>hi</p>")
+    started = asyncio.Event()
+    directory: list[Path] = []
+
+    async def use() -> None:
+        async with session:
+            directory.append(Path(session._dir.name))
+            started.set()
+            await asyncio.sleep(30)
+
+    task = asyncio.ensure_future(use())
+    await started.wait()
+    task.cancel()
+    await asyncio.sleep(0.01)  # now inside the close
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    for _ in range(100):  # the shielded close goes on in the background
+        if not _exists(directory[0]):
+            break
+        await asyncio.sleep(0.1)
+    await http.aclose()
+    audit.close()
+    assert not _exists(directory[0])
+    assert events(audit_path, "browser_stopped")

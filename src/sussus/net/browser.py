@@ -9,16 +9,22 @@ does may reach the network on its own. Containment, outermost first:
    such namespace can be made, the browser is not started
    (``BrowserUnavailableError``): there is no weaker fallback.
 2. **Every request is ours to make.** A context-wide route handler sees each
-   request of every page, frame, popup and worker. Same origin and GET/HEAD:
+   request of every page, frame, popup and dedicated worker (not those of a
+   SharedWorker, milestone 8 review). Same origin and GET/HEAD:
    fetched through ``GuardedHttpClient`` (scope, DNS rules, rate limits,
    User-Agent, audit) without following redirects, and handed back with
    ``route.fulfill``. Another origin: aborted. Another method: answered 405
    here, never sent. Each refusal is audited.
 3. **No side channels.** Service workers are blocked (their requests would
-   bypass routing), WebSockets are closed, the WebRTC API is removed by an
-   init script, downloads are off and dialogs are dismissed.
+   bypass routing), WebSockets of pages and frames are closed (one opened in a
+   worker is not seen), the WebRTC API is removed by an init script,
+   downloads are off and dialogs are dismissed. What layer 2 and 3 miss is
+   stopped by layers 1 and 4: the review's canary saw nothing from either.
 4. **Flags as a last layer.** A dead proxy, every host name mapped to
    NOTFOUND, no QUIC, no background or component networking.
+5. **Bounded.** Every step of a visit has a time limit, and what the page
+   hands back (``inspect``) is at most 64 KiB; closing survives a second
+   cancellation.
 
 The containment spike (2026-12-03, ARCHITECTURE.md decision log) showed layers
 2-4 stop every request of the escape page except WebRTC's UDP, which left
@@ -56,7 +62,36 @@ if TYPE_CHECKING:
 ENV_EXECUTABLE = "SUSSUS_CHROMIUM"
 PAGE_REQUEST_BUDGET = 100
 MAX_BODY = 1024 * 1024
+MAX_INSPECTED = 64 * 1024  # characters of an inspect result (a JSON string)
 CHECK = "web-browser"
+
+# Chromium obeys only the last --disable-features switch, and ours comes after
+# Playwright's own: so ours repeats Playwright's list (chromiumSwitches.ts,
+# Playwright 1.65.3), or Chromium would turn those features back on, among
+# them HTTPS upgrades that make every http:// visit to a public name fail
+# (milestone 8 review). tests/unit/test_browser_flags.py compares it with the
+# installed Playwright.
+PLAYWRIGHT_DISABLED_FEATURES = (
+    "AvoidUnnecessaryBeforeUnloadCheckSync",
+    "DestroyProfileOnBrowserClose",
+    "HttpsUpgrades",
+    "HttpsFirstBalancedModeAutoEnable",
+    "LensOverlay",
+    "MediaRouter",
+    "PaintHolding",
+    "ThirdPartyStoragePartitioning",
+    "AvoidCorsURLLoaderRestartOnRedirect",
+    "TcpPortRandomizationWin",
+    "OptimizationHints",
+    "NetworkTimeServiceQuerying",
+    "AimEnabled",
+    "PreconnectToSearch",
+    "msForceBrowserSignIn",
+    "msEdgeUpdateLaunchServicesPreferredVersion",
+    "CDPScreenshotNewSurface",
+    "SkipListAccountsWithoutGaiaCookies",
+)
+OWN_DISABLED_FEATURES = ("DnsOverHttps", "NetworkPrediction", "Prerender2", "SpeculationRules")
 
 FLAGS = (
     # Defence in depth only: the namespace has no network to reach anyway.
@@ -71,7 +106,7 @@ FLAGS = (
     "--disable-sync",
     "--no-pings",
     "--dns-prefetch-disable",
-    "--disable-features=DnsOverHttps,NetworkPrediction,Prerender2,SpeculationRules",
+    "--disable-features=" + ",".join((*PLAYWRIGHT_DISABLED_FEATURES, *OWN_DISABLED_FEATURES)),
 )
 
 # Runs before any script of every frame.
@@ -108,6 +143,7 @@ class BrowserVisit:
     refused: dict[str, int] = field(default_factory=dict)  # reason -> count
     error: str = ""
     inspected: Any = None  # what ``visit(inspect=...)`` returned from the page
+    budget: int = PAGE_REQUEST_BUDGET  # requests this visit may fetch
 
 
 def _namespace_command() -> tuple[str, ...]:
@@ -178,7 +214,9 @@ def _origin(url: str) -> tuple[str, str, int] | None:
 
 
 def _loggable(url: str) -> str:
-    """Scheme, host and path, without credentials or query (it may hold tokens)."""
+    """Scheme, host and path, without credentials or query (it may hold tokens).
+    The path stays percent-encoded: decoded, ``/x%3Ftoken=v`` would show a
+    query after all (milestone 8 review)."""
     try:
         parsed = httpx.URL(url)
     except (httpx.InvalidURL, ValueError):
@@ -187,7 +225,8 @@ def _loggable(url: str) -> str:
     if ":" in host:
         host = f"[{host}]"
     port = f":{parsed.port}" if parsed.port else ""
-    return f"{parsed.scheme}://{host}{port}{parsed.path}"[:300]
+    path = parsed.raw_path.split(b"?", 1)[0].decode("ascii", "replace")
+    return f"{parsed.scheme}://{host}{port}{path}"[:300]
 
 
 def _response_headers(headers: tuple[tuple[str, str], ...]) -> dict[str, str]:
@@ -287,20 +326,36 @@ class BrowserSession:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        await self._close()
-        self._net.audit("browser_stopped", {"target": self._label})
+        await self._close(stopped=True)
 
-    async def _close(self) -> None:
-        if self._browser is not None:
-            with contextlib.suppress(Exception):
-                await self._browser.close()
-        if self._pw is not None:
-            with contextlib.suppress(Exception):
-                await self._pw.stop()
-        if self._dir is not None:
-            self._dir.cleanup()
+    async def _close(self, *, stopped: bool = False) -> None:
+        # Its own task, shielded: a second cancellation while the browser
+        # closes must not skip stopping the driver or removing the directory
+        # (milestone 8 review).
+        task = asyncio.ensure_future(self._close_all(stopped))
+        # If we are cancelled meanwhile, nobody awaits the task: its error
+        # (the audit log closed under it, say) is retrieved, not left to warn.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        await asyncio.shield(task)
+
+    async def _close_all(self, stopped: bool) -> None:
+        browser, pw, directory = self._browser, self._pw, self._dir
         self._browser = self._context = self._pw = None
         self._dir = None
+        try:
+            if browser is not None:
+                with contextlib.suppress(Exception):
+                    await browser.close()
+        finally:
+            try:
+                if pw is not None:
+                    with contextlib.suppress(Exception):
+                        await pw.stop()
+            finally:
+                if directory is not None:
+                    directory.cleanup()
+                if stopped:
+                    self._net.audit("browser_stopped", {"target": self._label})
 
     def _spawn(self, awaitable: Any) -> None:
         """Run a clean-up call (close a popup, dismiss a dialog) in the background.
@@ -336,7 +391,7 @@ class BrowserSession:
             await route.fulfill(status=405, headers={"allow": "GET, HEAD"}, body="")
             return
         visit = self._visit
-        if visit is None or visit.fetched >= self._page_budget:
+        if visit is None or visit.fetched >= visit.budget:
             self._refuse("budget", method, url)
             await route.abort("blockedbyclient")
             return
@@ -387,19 +442,25 @@ class BrowserSession:
         referer: str | None = None,
         page_script: str | None = None,
         inspect: str | None = None,
+        budget: int | None = None,
     ) -> BrowserVisit:
         """Load one page of the origin, let its scripts run for ``settle`` seconds.
 
         ``page_script`` runs before the page's own scripts in this visit only
         (after the session's init scripts). ``inspect`` is a JavaScript function
-        evaluated in the page after it settled; its JSON-serialisable result is
-        ``BrowserVisit.inspected``.
+        evaluated in the page after it settled; its result, a string of at most
+        ``MAX_INSPECTED`` characters (anything else is dropped), is
+        ``BrowserVisit.inspected``. ``budget`` lowers the session's per-page
+        request budget for this visit (what the caller has left). Every step
+        has a time limit: a page that spins its main thread ends the visit
+        with a ``TimeoutError``.
         """
         if self._context is None:
             raise RuntimeError("use 'async with BrowserSession(...)' first")
         if _origin(url) != self._origin:
             raise ValueError("URL is outside the browser session's origin")
-        visit = self._visit = BrowserVisit(url=url)
+        limit = self._page_budget if budget is None else max(0, min(budget, self._page_budget))
+        visit = self._visit = BrowserVisit(url=url, budget=limit)
         self._opening = True
         try:
             page = await self._context.new_page()
@@ -416,11 +477,13 @@ class BrowserSession:
             await asyncio.sleep(settle)
             visit.final_url = page.url
             if inspect is not None:
-                visit.inspected = await page.evaluate(inspect)
+                inspected = await asyncio.wait_for(page.evaluate(inspect), page_timeout)
+                if isinstance(inspected, str) and len(inspected) <= MAX_INSPECTED:
+                    visit.inspected = inspected
         except Exception as exc:  # a page that breaks is a result
             visit.error = type(exc).__name__
         finally:
             with contextlib.suppress(Exception):
-                await page.close()
+                await asyncio.wait_for(page.close(), page_timeout)
             self._visit = None
         return visit

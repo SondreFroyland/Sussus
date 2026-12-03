@@ -90,11 +90,18 @@ SINK_HOOKS = r"""(() => {
 
 # Evaluated after the page settled. It holds no marker: Playwright may run it
 # through the wrapped eval or Function, which would note every marker it named.
-INSPECT = """() => ({
-  sinks: (window.__sussusSinks || []).slice(0, 200),
-  elements: Array.from(new Set(Array.from(document.getElementsByTagName("*"),
-    e => e.localName).filter(n => /^sus[a-z2-7]{10}$/.test(n)))).slice(0, 200),
-})"""
+# The answer is one JSON string whose length is checked in the page: the page
+# can replace Array and JSON methods, but not ``typeof`` or a string's length,
+# so it cannot hand the scanner more than 64 KiB (milestone 8 review: a page
+# returned 200 MB through a replaced ``slice``).
+INSPECT = """() => {
+  const text = JSON.stringify({
+    sinks: (window.__sussusSinks || []).slice(0, 200),
+    elements: Array.from(new Set(Array.from(document.getElementsByTagName("*"),
+      e => e.localName).filter(n => /^sus[a-z2-7]{10}$/.test(n)))).slice(0, 200),
+  });
+  return typeof text === "string" && text.length <= 65536 ? text : "";
+}"""
 
 
 class Visit(Protocol):
@@ -113,6 +120,7 @@ class Browser(Protocol):
         referer: str | None = ...,
         page_script: str | None = ...,
         inspect: str | None = ...,
+        budget: int | None = ...,
     ) -> Visit: ...
 
 
@@ -133,6 +141,17 @@ class DomResult:
             "errors": self.errors,
             "stopped": self.stopped,
         }
+
+
+def _parsed(inspected: object) -> dict[str, Any] | None:
+    """INSPECT's JSON string as a dict, or None."""
+    if not isinstance(inspected, str):
+        return None
+    try:
+        data = json.loads(inspected)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def has_script(page: Page) -> bool:
@@ -162,12 +181,16 @@ async def dom_xss(
             result.stopped = "budget"
             return False
         result.visits += 1
-        visit = await browser.visit(url, settle=settle, inspect=INSPECT, **kw)
+        # What is left of the budget caps this visit too (milestone 8 review:
+        # one visit could fetch a whole page budget past the target's).
+        left = request_budget - result.requests
+        visit = await browser.visit(url, settle=settle, inspect=INSPECT, budget=left, **kw)
         result.requests += visit.fetched
-        if visit.error or not isinstance(visit.inspected, dict):
+        inspected = _parsed(visit.inspected)
+        if visit.error or inspected is None:
             result.errors += 1
             return True
-        _judge(visit.inspected, sources, page, found, result)
+        _judge(inspected, sources, page, found, result)
         return True
 
     for page in pages:
@@ -203,9 +226,11 @@ def _judge(
     found: set[str],
     result: DomResult,
 ) -> None:
-    elements = {m for m in inspected.get("elements", []) if isinstance(m, str)}
+    listed = inspected.get("elements")
+    elements = {m for m in listed if isinstance(m, str)} if isinstance(listed, list) else set()
     sinks: dict[str, list[str]] = {}
-    for hit in inspected.get("sinks", []):
+    hits = inspected.get("sinks")
+    for hit in hits if isinstance(hits, list) else []:
         if not isinstance(hit, dict):
             continue
         marker, sink = hit.get("marker"), str(hit.get("sink", ""))[:40]

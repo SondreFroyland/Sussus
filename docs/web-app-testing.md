@@ -471,12 +471,12 @@ Containment (built in milestone 4 after the spike; owner's decision 2026-12-03,
   started and the browser checks report why; there is no weaker fallback.
 - **Every request is ours to make.** `context.route("**/*")` on the browser context (page
   routes miss the first request of a popup) sees each request of every page, frame, popup
-  and worker. Same origin and GET/HEAD: fetched through `GuardedHttpClient` (no redirect
+  and dedicated worker (not of a SharedWorker: see the milestone 8 review below). Same origin and GET/HEAD: fetched through `GuardedHttpClient` (no redirect
   following, 1 MiB cap, check name `web-browser`) and handed back with `route.fulfill`.
   Another origin: aborted. Another method: answered 405 locally, never sent. At most 100
   requests per page. Each refusal is audited (`browser_request_refused`, URL without query).
 - **No side channels.** `service_workers="block"` (requests handled by a service worker are
-  not routed otherwise), `route_web_socket` closes every WebSocket, an init script removes
+  not routed otherwise), `route_web_socket` closes every WebSocket of a page or frame, an init script removes
   the WebRTC API from every frame, popups are closed, downloads are off, dialogs dismissed.
 - **Flags as a last layer.** A dead proxy (`--proxy-server` to a closed loopback port, with
   loopback no longer bypassed), `--host-resolver-rules="MAP * ~NOTFOUND"`, QUIC off, WebRTC
@@ -491,6 +491,25 @@ network namespace stopped that too. Two further facts: a worker's requests are r
 a page's, and a 3xx response handed back with `route.fulfill` is not followed by Chromium
 (not even to the same origin), so redirects must be resolved by our own code where the probes
 need them (milestone 5).
+
+Milestone 8 review (a second agent tried to get out, canary on 127.0.0.1, with and without
+the namespace and the flags): with containment as shipped the canary saw nothing, from any of
+some forty vectors (preloads, manifests, frames of every kind, workers and worklets,
+WebSockets from pages, frames and workers, WebTransport, CSP and NEL reports, popups, WebRTC
+from every kind of frame). It found that requests of a SharedWorker and WebSockets opened in
+a worker pass the route handler and `route_web_socket` unseen: only the flags and the
+namespace stop them, so the claims above are narrowed to pages, frames and dedicated workers.
+Fixed after the review: a page that spins its main thread no longer hangs a visit (every
+step has a time limit); the page can no longer hand back an unbounded `inspect` result (one
+JSON string, at most 64 KiB, its length checked in the page); Sussus's `--disable-features`
+repeats Playwright's own list (Chromium obeys only the last switch, so HTTPS upgrades had come
+back on and every `http://` visit to a public name failed); one visit fetches no more than
+what is left of the target's budget; a second cancellation still stops the driver and removes
+the temporary directory. Not changed: the `http_request` record keeps the full URL of each
+request, query values the page chose included, as for every request Sussus sends (the
+operator's session cookie is never in it); a crashing renderer writes a minidump into the
+browser's temporary home, which is removed when the session closes but stays after a
+`SIGKILL`.
 
 Known limits: Chromium's own sandbox is off (Playwright's default), so a renderer exploit in
 a hostile page would run as the scanning user, though without any network. On Ubuntu 24.04

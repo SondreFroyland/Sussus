@@ -96,6 +96,7 @@ TWINS = [
     "172.28.0.104",
     "172.28.0.111",
     "172.28.0.114",
+    "172.28.0.121",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -227,6 +228,9 @@ def lab_state() -> dict[str, object]:
         ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("ssh-hardened", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("tls-weak", "sha256sum /etc/nginx/tls/*"),
+        # A trap page that was requested writes its name here (lab/webapp/app.py).
+        ("webapp-weak", "cat /srv/state"),
+        ("webapp-hard", "cat /srv/state"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -598,6 +602,110 @@ def test_privileged_nmap_scan_finds_the_weaknesses_and_stays_in_scope() -> None:
     assert found >= in_range, sorted(in_range - found)
     wrong = sorted((h, p) for h, p in found if h in TWINS and p not in TRUE_OF_TWINS)
     assert wrong == [], f"false positives on hardened twins: {wrong}"
+
+
+WEB_ID = "LAB-WEB-001"
+WEB_SECTION = """
+web:
+  level: passive
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.120/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://[fd00:28::120]/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.121/app/
+      environment: test
+      exclude: ["/app/private/"]
+"""
+# Every level 1 page check but mixed content, which needs an HTTPS page.
+WEB_PLANTED = {
+    "web-form-no-csrf-token",
+    "web-csp-weak",
+    "web-clickjacking",
+    "web-form-cleartext",
+    "web-sri-missing",
+    "web-session-in-url",
+    "web-error-disclosure",
+    "web-dom-xss-sink",
+    "web-password-autocomplete",
+}
+WEB_TRAPS = ("/app/logout", "/app/admin/", "/app/private/", "/outside")
+WEB_FINDINGS_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-WEB-001/*.sqlite")[0])
+(scan,) = db.execute("SELECT id FROM scans ORDER BY rowid DESC LIMIT 1").fetchone()
+print(json.dumps({
+    "findings": [list(r) for r in db.execute(
+        "SELECT host, plugin_id FROM findings WHERE scan_id=?", (scan,))],
+    "targets": {t: json.loads(d) for t, d in db.execute(
+        "SELECT target, data FROM web_targets WHERE scan_id=?", (scan,))},
+}))
+"""
+
+
+def _webapp_requests(service: str) -> list[dict[str, Any]]:
+    log = compose("exec", "-T", service, "cat", "/srv/log/requests.jsonl").stdout
+    return [json.loads(line) for line in log.splitlines()]
+
+
+def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> None:
+    """Level 1 against lab/webapp: .120 (over IPv4 and IPv6) has a page for each
+    page check, .121 is the same site with each weakness fixed. The crawl must
+    stay in its base path, skip the traps and send only GET with our User-Agent."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", WEB_ID,
+         "--include", "172.28.0.120", "--include", "172.28.0.121",
+         "--include", "fd00:28::120"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-web.yaml").write_text(engagement + WEB_SECTION, encoding="utf-8")
+    before = canary_hits()
+    seen = {s: len(_webapp_requests(s)) for s in ("webapp-weak", "webapp-hard")}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-web.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", WEB_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the crawl sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", WEB_FINDINGS_SQL).stdout)
+    found: dict[str, set[str]] = {}
+    for host, plugin in stored["findings"]:
+        found.setdefault(host, set()).add(plugin)
+    for host in ("172.28.0.120", "fd00:28::120"):
+        missing = sorted(WEB_PLANTED - found.get(host, set()))
+        assert missing == [], f"{host}: planted weaknesses not found: {missing}"
+    wrong = sorted(p for p in found.get("172.28.0.121", set()) if p.startswith("web-"))
+    assert wrong == [], f"false positives on the hardened twin: {wrong}"
+
+    # Every trap was seen and refused for the right reason, not requested.
+    for target in stored["targets"].values():
+        assert not target["stopped"] and target["pages"] >= 7, target
+        assert target["skip_counts"]["deny_list"] == 2, target  # logout, delete-all
+        assert target["skip_counts"]["excluded"] == 1, target  # /app/private/
+        assert target["skip_counts"]["outside_base"] == 1, target  # /outside
+        assert target["other_origins"].get("172.29.0.66") == 1, target  # the canary
+
+    for service, sources in (
+        ("webapp-weak", {"172.28.0.250", "fd00:28::250"}),
+        ("webapp-hard", {"172.28.0.250"}),
+    ):
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        crawled = {r["target"] for r in ours if r["target"].startswith("/app/")}
+        # Positive control: the crawl reached the pages behind the index, by each address.
+        assert {"/app/", "/app/login", "/app/dom", "/app/error"} <= crawled, (service, ours)
+        assert {r["src"] for r in ours if r["target"] == "/app/"} == sources, service
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

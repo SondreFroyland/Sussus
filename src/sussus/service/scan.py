@@ -41,6 +41,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
 from sussus.net.backend import LiveBackend
+from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
@@ -537,7 +538,24 @@ class ScanSession:
             read_timeout=limits.read_timeout_s,
         )
         web = request.web
-        web_stage = WebStage(web, eng.web.limits, http, net) if web.enabled else None
+        web_stage = None
+        if web.enabled:
+            browser: BrowserInfo | None = None
+            browser_problem = ""
+            if web.browser and web.level in ("active", "full"):
+                try:
+                    browser = find_browser()
+                except BrowserUnavailableError as exc:
+                    browser_problem = str(exc)
+            web_stage = WebStage(
+                web,
+                eng.web.limits,
+                http,
+                net,
+                browser=browser,
+                browser_problem=browser_problem,
+                user_agent=eng.user_agent,
+            )
         engine_: CheckEngine | None = None
         if plugins:
             listed = eng.scope.include_hostnames

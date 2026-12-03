@@ -1,0 +1,263 @@
+"""DOM-based XSS with the contained browser (docs/web-app-testing.md section 5.10).
+
+Each crawled HTML page that has script is loaded in ``BrowserSession`` with
+markers where a page's own script can pick them up: the fragment, the
+referrer and ``window.name`` in one visit, and each query parameter in a
+visit of its own (one parameter changed, as for the GET probes). The value
+is the inert element ``<M>``.
+
+``SINK_HOOKS`` runs before the page's scripts and wraps the sinks that build
+HTML or code (``innerHTML``/``outerHTML`` setters, ``insertAdjacentHTML``,
+``document.write``, ``createContextualFragment``, ``eval``, ``Function``, string
+``setTimeout``/``setInterval``); each call whose argument holds a marker is
+noted. After the page settles, the DOM is searched for the element ``<M>``.
+
+Confirmed: the element exists, so the page built markup from the source.
+Probable: the marker reached an HTML sink with its ``<`` intact, or a code
+sink at all, but no element appeared (the markup was cleaned later, say).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from sussus.findings.models import Confidence
+from sussus.plugins.api import PluginMeta, Severity
+from sussus.web.checks import Seen, web_meta
+from sussus.web.crawl import CrawlTarget
+from sussus.web.model import Page
+from sussus.web.reflect import new_marker
+
+DOM = "web-xss-dom"
+MAX_VISITS = 40  # browser page loads per target
+CODE_SINKS = frozenset({"eval", "Function", "setTimeout", "setInterval"})
+
+SINK_HOOKS = r"""(() => {
+  const MARKER = /sus[a-z2-7]{10}/g;
+  const hits = [];
+  Object.defineProperty(window, "__sussusSinks", {value: hits});
+  const note = (sink, value) => {
+    try {
+      const text = String(value);
+      for (const m of text.match(MARKER) || []) {
+        if (hits.length < 200) hits.push({sink: sink, marker: m, element: text.includes("<" + m)});
+      }
+    } catch (e) {}
+  };
+  const setter = (proto, prop) => {
+    const d = proto && Object.getOwnPropertyDescriptor(proto, prop);
+    if (!d || !d.set) return;
+    Object.defineProperty(proto, prop, Object.assign({}, d, {
+      set(value) { note(prop, value); return d.set.call(this, value); }
+    }));
+  };
+  setter(Element.prototype, "innerHTML");
+  setter(Element.prototype, "outerHTML");
+  setter(window.ShadowRoot && ShadowRoot.prototype, "innerHTML");
+  const method = (owner, name, sink, all) => {
+    const original = owner && owner[name];
+    if (typeof original !== "function") return;
+    owner[name] = function (...args) {
+      note(sink, all ? args.join("") : args[name === "insertAdjacentHTML" ? 1 : 0]);
+      return original.apply(this, args);
+    };
+  };
+  method(Element.prototype, "insertAdjacentHTML", "insertAdjacentHTML", false);
+  method(Document.prototype, "write", "document.write", true);
+  method(Document.prototype, "writeln", "document.write", true);
+  method(Range.prototype, "createContextualFragment", "createContextualFragment", false);
+  for (const name of ["setTimeout", "setInterval"]) {
+    const original = window[name];
+    window[name] = function (handler, ...rest) {
+      if (typeof handler === "string") note(name, handler);
+      return original.call(this, handler, ...rest);
+    };
+  }
+  const realEval = window.eval;
+  window.eval = function (code) { note("eval", code); return realEval(code); };
+  const RealFunction = window.Function;
+  const Wrapped = function (...args) {
+    note("Function", args.join(","));
+    return RealFunction(...args);
+  };
+  Wrapped.prototype = RealFunction.prototype;
+  window.Function = Wrapped;
+})();"""
+
+
+# Evaluated after the page settled. It holds no marker: Playwright may run it
+# through the wrapped eval or Function, which would note every marker it named.
+INSPECT = """() => ({
+  sinks: (window.__sussusSinks || []).slice(0, 200),
+  elements: Array.from(new Set(Array.from(document.getElementsByTagName("*"),
+    e => e.localName).filter(n => /^sus[a-z2-7]{10}$/.test(n)))).slice(0, 200),
+})"""
+
+
+class Visit(Protocol):
+    fetched: int
+    error: str
+    inspected: Any
+
+
+class Browser(Protocol):
+    async def visit(
+        self,
+        url: str,
+        *,
+        settle: float = ...,
+        page_timeout: float = ...,
+        referer: str | None = ...,
+        page_script: str | None = ...,
+        inspect: str | None = ...,
+    ) -> Visit: ...
+
+
+@dataclass(slots=True)
+class DomResult:
+    seen: list[Seen] = field(default_factory=list)
+    visited: list[str] = field(default_factory=list)  # masked page URLs tested to the end
+    visits: int = 0
+    requests: int = 0
+    errors: int = 0
+    stopped: str = ""  # "", "visits", "budget"
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "visited": self.visited,
+            "visits": self.visits,
+            "requests": self.requests,
+            "errors": self.errors,
+            "stopped": self.stopped,
+        }
+
+
+def has_script(page: Page) -> bool:
+    html = page.html
+    if html is None or page.status >= 400:
+        return False
+    return bool(html.inline_scripts) or any(r.tag == "script" for r in html.resources)
+
+
+async def dom_xss(
+    browser: Browser,
+    pages: Sequence[Page],
+    target: CrawlTarget,
+    *,
+    request_budget: int,
+    max_visits: int = MAX_VISITS,
+    settle: float = 1.0,
+) -> DomResult:
+    result = DomResult()
+    found: set[str] = set()
+
+    async def load(url: str, sources: dict[str, str], page: Page, **kw: Any) -> bool:
+        if result.visits >= max_visits:
+            result.stopped = "visits"
+            return False
+        if result.requests >= request_budget:
+            result.stopped = "budget"
+            return False
+        result.visits += 1
+        visit = await browser.visit(url, settle=settle, inspect=INSPECT, **kw)
+        result.requests += visit.fetched
+        if visit.error or not isinstance(visit.inspected, dict):
+            result.errors += 1
+            return True
+        _judge(visit.inspected, sources, page, found, result)
+        return True
+
+    for page in pages:
+        if not has_script(page):
+            continue
+        base = str(page.url)
+        fragment, referrer, name = new_marker(), new_marker(), new_marker()
+        sources = {fragment: "fragment", referrer: "referrer", name: "window.name"}
+        ok = await load(
+            f"{base}#<{fragment}>",
+            sources,
+            page,
+            referer=f"{target.origin}{target.base_path}?sus=<{referrer}>",
+            page_script=f"if (window === window.top) window.name = {json.dumps(f'<{name}>')};",
+        )
+        if not ok:
+            break
+        for key in sorted({k for k, _ in page.url.query}):
+            marker = new_marker()
+            url = str(page.url.with_param(key, f"<{marker}>"))
+            if not await load(url, {marker: f"query parameter {key}"}, page):
+                break
+        if result.stopped:
+            break
+        result.visited.append(page.url.masked)
+    return result
+
+
+def _judge(
+    inspected: dict[str, Any],
+    sources: dict[str, str],
+    page: Page,
+    found: set[str],
+    result: DomResult,
+) -> None:
+    elements = {m for m in inspected.get("elements", []) if isinstance(m, str)}
+    sinks: dict[str, list[str]] = {}
+    for hit in inspected.get("sinks", []):
+        if not isinstance(hit, dict):
+            continue
+        marker, sink = hit.get("marker"), str(hit.get("sink", ""))[:40]
+        if marker in sources and (hit.get("element") is True or sink in CODE_SINKS):
+            sinks.setdefault(str(marker), []).append(sink)
+    for marker, source in sources.items():
+        key = f"{page.url.path}#{source}"
+        if key in found or (marker not in elements and marker not in sinks):
+            continue
+        found.add(key)
+        via = ", ".join(sorted(set(sinks.get(marker, [])))) or "unknown"
+        if marker in elements:
+            summary = (
+                f"The page's own script took the {source} and built markup from it: an "
+                f"inert element placed there appeared in the DOM (sink: {via})."
+            )
+            confidence = Confidence.CONFIRMED
+        else:
+            summary = (
+                f"The page's own script passed the {source}, unencoded, to {via}; no "
+                "element appeared in the DOM."
+            )
+            confidence = Confidence.PROBABLE
+        result.seen.append(
+            Seen(key, page.url.masked, summary, f"source: {source}; sink: {via}", confidence)
+        )
+
+
+DOM_META: PluginMeta = web_meta(
+    DOM,
+    "DOM-based cross-site scripting (XSS)",
+    Severity.MEDIUM,
+    "AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "CWE-79",
+    "The page's own JavaScript takes a value the visitor's URL, referrer or window name "
+    "controls and writes it to the page as HTML or runs it as code. Sussus loaded the page "
+    "in a contained headless browser with an inert marker element in each of these places: "
+    "confirmed means the element appeared in the page; probable means the marker reached a "
+    "dangerous sink unencoded.",
+    "Write untrusted values with textContent or setAttribute instead of innerHTML or "
+    "document.write, never pass them to eval, Function or string timers, and enforce "
+    "Trusted Types with a Content-Security-Policy.",
+    (
+        "DOM-basert cross-site scripting (XSS)",
+        "Sidens eget JavaScript tar en verdi som besøkerens URL, referrer eller vindusnavn "
+        "styrer, og skriver den inn i siden som HTML eller kjører den som kode. Sussus lastet "
+        "siden i en innesluttet hodeløs nettleser med et uskadelig markørelement på hvert av "
+        "disse stedene: bekreftet betyr at elementet dukket opp i siden; sannsynlig betyr at "
+        "markøren nådde en farlig sink ukodet.",
+        "Skriv upålitelige verdier med textContent eller setAttribute i stedet for innerHTML "
+        "eller document.write, send dem aldri til eval, Function eller tidtakere med streng, "
+        "og håndhev Trusted Types med en Content-Security-Policy.",
+    ),
+    ("https://owasp.org/www-community/attacks/DOM_Based_XSS",),
+)

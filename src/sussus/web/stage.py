@@ -16,11 +16,13 @@ from datetime import UTC, datetime
 from sussus.discovery.models import Host, Service
 from sussus.engagement.web import Origin, WebLimits, WebPlan
 from sussus.findings.models import Finding
+from sussus.net.browser import BrowserInfo, BrowserSession
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
 from sussus.web.checks import run_page_checks, to_web_finding
 from sussus.web.context import WebBudgetError, WebContext
 from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
+from sussus.web.dom import DOM, DOM_META, SINK_HOOKS, dom_xss
 from sussus.web.model import Page
 from sussus.web.probes import Prober, collect_params, probe_metas
 
@@ -94,12 +96,21 @@ class WebStage:
         http: GuardedHttpClient,
         net: GuardedNet,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        *,
+        browser: BrowserInfo | None = None,
+        browser_problem: str = "",
+        user_agent: str = "",
     ) -> None:
+        """``browser`` is the contained Chromium the composition root found, or
+        None with ``browser_problem`` saying why (the DOM check is then not run)."""
         self.plan = plan
         self._limits = limits
         self._http = http
         self._net = net
         self._clock = clock
+        self._browser = browser
+        self._browser_problem = browser_problem
+        self._user_agent = user_agent
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -151,6 +162,8 @@ class WebStage:
         findings = checks.findings
         if self.plan.level in ("active", "full") and not target.auto:
             findings += await self._probe(target, result, checks.runs, summary, notes, now)
+            if self.plan.browser:
+                findings += await self._dom(target, result, checks.runs, summary, notes, now)
         summary["checks"] = checks.runs
         return WebOutcome(
             summary=summary,
@@ -207,3 +220,49 @@ class WebStage:
             for check, observations in probed.seen.items()
             for seen in observations
         ]
+
+    async def _dom(
+        self,
+        target: CrawlTarget,
+        crawled: CrawlResult,
+        runs: dict[str, str],
+        summary: dict[str, object],
+        notes: list[str],
+        now: datetime,
+    ) -> list[Finding]:
+        """DOM-based XSS in the contained browser; "not_run" without one."""
+        if self._browser is None:
+            runs[DOM] = f"not_run: needs browser ({self._browser_problem or 'not found'})"[:200]
+            return []
+        answered = [p for p in crawled.pages if p.status > 0]
+        if not answered:
+            return []
+        try:
+            async with BrowserSession(
+                self._browser,
+                self._http,
+                self._net,
+                str(target.origin),
+                label=target.label,
+                user_agent=self._user_agent,
+                init_scripts=(SINK_HOOKS,),
+            ) as session:
+                result = await dom_xss(
+                    session,
+                    answered,
+                    target,
+                    request_budget=self._limits.active_requests_per_target,
+                )
+        except Exception as exc:  # Chromium that will not start is a result, not a crash
+            runs[DOM] = f"error: {type(exc).__name__}"[:200]
+            notes.append(f"{target.label}: the browser failed ({type(exc).__name__})")
+            return []
+        runs[DOM] = "ran"
+        summary["dom"] = result.summary()
+        if result.stopped:
+            notes.append(
+                f"{target.label}: DOM checks stopped ({result.stopped}) after "
+                f"{result.visits} page load(s)"
+            )
+        ip = answered[0].result.ip
+        return [to_web_finding(DOM_META, target, ip, seen, now) for seen in result.seen]

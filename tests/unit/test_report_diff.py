@@ -546,3 +546,12 @@ def test_probe_finding_closes_only_when_its_parameter_was_probed_again() -> None
     for probed in (["/shop/search?other"], [], None):
         entry = _probe_entry(probed, pages=("https://app.lab.test/shop/search?q=<5>",))
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+
+
+def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again() -> None:
+    dom = web_finding("web-xss-dom")
+    for visited, change in (([PAGE], Change.CLOSED), ([], Change.NOT_RETESTED)):
+        new = web_scan("new", checks={"web-xss-dom": "ran"})
+        new.web_targets[WEB_TARGET]["dom"] = {"visited": visited}
+        (entry,) = diff_scans(web_scan("old", findings=[dom]), new).entries
+        assert entry.change == change, entry

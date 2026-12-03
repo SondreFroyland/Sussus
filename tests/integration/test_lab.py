@@ -814,14 +814,19 @@ def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
 
     stored = json.loads(scanner("python", "-c", PROBE_FINDINGS_SQL).stdout)
     found: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    dom: set[tuple[str, str]] = set()
     for host, plugin, data in stored["findings"]:
         finding = json.loads(data)
+        if host == "172.28.0.120" and plugin == "web-xss-dom":
+            dom.add((urlsplit(finding["location"]).path, finding["confidence"]))
         if host == "172.28.0.120" and finding.get("parameter"):
             key = (urlsplit(finding["location"]).path, finding["parameter"])
             found.setdefault(key, set()).add((plugin, finding["confidence"]))
         assert host != "172.28.0.121" or not plugin.startswith("web-"), (plugin, data)
     missing = {k: v for k, v in PROBE_PLANTED.items() if v not in found.get(k, set())}
     assert missing == {}, (missing, found)
+    # The contained browser: location.hash to innerHTML on .120 (textContent on .121).
+    assert ("/app/dom", "confirmed") in dom, dom
     stored_input = found.get(("/app/search", "q"), set())
     assert ("web-xss-stored-indicator", "possible") in stored_input, found
 
@@ -830,6 +835,8 @@ def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
         assert probes["stopped"] == "" and probes["not_probed"] == 0, (label, probes)
         assert 0 < probes["requests"] <= 400, (label, probes)
         assert {"/app/search?q", "/app/item?id", "/app/view?file"} <= set(probes["probed"])
+        assert target["checks"]["web-xss-dom"] == "ran", (label, target["checks"])
+        assert target["dom"]["errors"] == 0 and target["dom"]["stopped"] == "", target["dom"]
 
     for service in ("webapp-weak", "webapp-hard"):
         ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]

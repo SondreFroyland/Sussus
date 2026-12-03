@@ -115,3 +115,17 @@ async def test_passive_level_sends_no_probes(tmp_path: Path) -> None:
     assert all(
         dict(r.url.params).get("q") in (None, "shoes", "hats") for r in backend.http_requests
     )
+
+
+async def test_without_a_browser_the_dom_check_is_not_run(tmp_path: Path) -> None:
+    web, _, audit = stage(tmp_path)
+    web.plan = WebPlan(
+        level="active", intrusive=False, browser=True, auto_targets=False, targets=(TARGET,)
+    )
+    (target,) = web.targets([])
+    outcome = await web.run(target)
+    audit.close()
+    checks = outcome.summary["checks"]
+    assert isinstance(checks, dict)
+    assert checks["web-xss-dom"].startswith("not_run: needs browser"), checks
+    assert "dom" not in outcome.summary

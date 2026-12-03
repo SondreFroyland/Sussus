@@ -37,6 +37,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,6 +107,7 @@ class BrowserVisit:
     fetched: int = 0
     refused: dict[str, int] = field(default_factory=dict)  # reason -> count
     error: str = ""
+    inspected: Any = None  # what ``visit(inspect=...)`` returned from the page
 
 
 def _namespace_command() -> tuple[str, ...]:
@@ -214,6 +216,7 @@ class BrowserSession:
         label: str,
         user_agent: str,
         page_budget: int = PAGE_REQUEST_BUDGET,
+        init_scripts: Sequence[str] = (),
     ) -> None:
         allowed = _origin(origin)
         if allowed is None:
@@ -225,6 +228,7 @@ class BrowserSession:
         self._label = label
         self._user_agent = user_agent
         self._page_budget = page_budget
+        self._init_scripts = tuple(init_scripts)
         self._visit: BrowserVisit | None = None
         self._opening = False  # our own new_page() is not a popup
         self._tasks: set[asyncio.Future[Any]] = set()
@@ -259,6 +263,8 @@ class BrowserSession:
                 java_script_enabled=True,
             )
             await self._context.add_init_script(NO_WEBRTC)
+            for script in self._init_scripts:
+                await self._context.add_init_script(script)
             await self._context.route("**/*", self._route)
             await self._context.route_web_socket("**/*", self._close_websocket)
             self._context.on("page", self._on_page)
@@ -372,8 +378,16 @@ class BrowserSession:
         settle: float = 1.0,
         page_timeout: float = 15.0,
         referer: str | None = None,
+        page_script: str | None = None,
+        inspect: str | None = None,
     ) -> BrowserVisit:
-        """Load one page of the origin, let its scripts run for ``settle`` seconds."""
+        """Load one page of the origin, let its scripts run for ``settle`` seconds.
+
+        ``page_script`` runs before the page's own scripts in this visit only
+        (after the session's init scripts). ``inspect`` is a JavaScript function
+        evaluated in the page after it settled; its JSON-serialisable result is
+        ``BrowserVisit.inspected``.
+        """
         if self._context is None:
             raise RuntimeError("use 'async with BrowserSession(...)' first")
         if _origin(url) != self._origin:
@@ -386,12 +400,16 @@ class BrowserSession:
             self._opening = False
         page.on("dialog", lambda dialog: self._spawn(dialog.dismiss()))
         try:
+            if page_script is not None:
+                await page.add_init_script(page_script)
             response = await page.goto(
                 url, wait_until="load", timeout=page_timeout * 1000, referer=referer
             )
             visit.status = response.status if response is not None else None
             await asyncio.sleep(settle)
             visit.final_url = page.url
+            if inspect is not None:
+                visit.inspected = await page.evaluate(inspect)
         except Exception as exc:  # a page that breaks is a result
             visit.error = type(exc).__name__
         finally:

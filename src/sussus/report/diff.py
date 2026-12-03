@@ -16,6 +16,8 @@ brackets):
    - the newer scan did not finish that web target -> not re-tested
      [``web_target_not_scanned``];
    - the check did not run on it -> not re-tested [``check_not_run``];
+   - ``web-xss-dom``: the page was not loaded in the browser to the end
+     again -> not re-tested [``page_not_crawled``];
    - a probe finding (``f.parameter`` set): the same path and parameter were
      not probed to the end again -> not re-tested [``parameter_not_probed``];
    - any other web finding: the page ``f.location`` was not crawled again
@@ -235,6 +237,13 @@ def _web_gone(
     status = checks.get(f.plugin_id) if isinstance(checks, dict) else None
     if status != "ran":
         return not_retested("check_not_run", str(status or "no run recorded"))
+    if f.plugin_id == "web-xss-dom":
+        # Closed only when the page was loaded in the browser to the end again.
+        dom = summary.get("dom")
+        visited = dom.get("visited") if isinstance(dom, dict) else None
+        if not isinstance(visited, list) or f.location not in visited:
+            return not_retested("page_not_crawled", "not loaded in the browser")
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.parameter:
         # A probe finding: closed only when the same path and parameter were
         # probed to the end again (a budget cut leaves some unprobed).

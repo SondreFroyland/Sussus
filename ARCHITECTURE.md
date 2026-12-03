@@ -76,10 +76,12 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 
 ```
 src/sussus/
-  cli/            Typer app: scope, db, scan, report, diff, plugins
-  engagement/     Pydantic models for engagement.yaml, hashing, confirmation
+  cli/            Typer app: scope, db, scan, report, diff, plugins, profiles, new, ui
+  engagement/     Pydantic models for engagement.yaml, hashing, confirmation, builder
+  service/        scan and report services shared by the CLI, the wizard and the web UI
+  ui/             web UI application (no I/O): routes, security gate, jobs, templates
   scope/          ScopeGuard, Permit, address classification
-  net/            guarded TCP, TLS, HTTP, DNS, UDP, nmap runner
+  net/            guarded TCP, TLS, HTTP, DNS, UDP, nmap runner, the UI's loopback listener
   ratelimit/      token buckets, per-host concurrency, circuit breaker
   audit/          append-only hash-chained JSONL writer
   discovery/      Scanner protocol, NmapScanner, ConnectScanner, CPE normalisation
@@ -90,6 +92,7 @@ src/sussus/
   findings/       Finding model, stable ids, dedup, prioritisation
   store/          engagement database, task queue, resume
   report/         Jinja2 HTML, JSON, CSV, i18n (nb/en)
+  scan/           plan, runner, scan profiles
   logging.py      structlog setup with secret redaction
 lab/              docker-compose lab
 tests/unit  tests/scope  tests/integration  tests/fixtures
@@ -407,7 +410,8 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 5 | Finding ids, dedup, prioritisation, HTML/JSON/CSV, `diff` | Demo: report from lab scan in `nb` and `en`; diff between two lab states shows new/closed/unchanged |
 | 6 | End-to-end test, resume test, README, packaging | All "done when" criteria in the brief demonstrated |
 
-Later, not now: authenticated SSH scanning, web UI, scheduled scans.
+Later, not now: authenticated SSH scanning, scheduled scans. (A local web UI was added after
+phase 6 at the owner's request; see the decision log.)
 
 ## 17. Decision log
 
@@ -667,6 +671,49 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 - Packaging: CI builds the wheel and installs it alone outside the checkout (`--version`,
   39 checks, a dry run); the quality job runs on Python 3.12 and 3.13. The acceptance
   criteria map to their tests in `docs/acceptance.md`.
+
+### After phase 6 (2026-12-03): scan profiles, own-system basis, wizard and web UI
+
+The owner asked for an easier way to test a target than writing YAML, with a choice of
+scan types as in other scanners, and chose (2026-12-03) both a terminal wizard and a local
+web UI, a separate "own system / lab" mode, and for the web UI live progress with stop,
+reports and history, custom profiles and a dry-run preview. Design and use: `docs/ui.md`.
+
+- Scan profiles (`scan/profiles.py`): ports plus a check selection by category, with
+  `include`/`exclude`. Seven built-ins; custom profiles are `<id>.yaml` files read with the
+  engagement file's strict loader, and may not reuse a built-in id. `scan --profile`
+  defaults to `basic` (top-1000, every check), which is what a scan did before, so existing
+  commands behave as they did. The profile is stored in `scan_info` and named in
+  `scan_authorized` and `dry_run`; a resume with another profile is refused.
+- `engagement.basis: own_system | agreement` (default `agreement`). `own_system` is enforced
+  in the model, not in the forms: it refuses public addresses even with `allow_public`. The
+  builder fills in the client and the authoriser (the operator) and records the confirmation
+  time as the agreement reference. Typing the engagement id to start is unchanged; the
+  prompt asks the operator to confirm ownership instead.
+- The wizard and the web UI write ordinary engagement files through `parse_engagement`, so
+  they are validated, hashed and audited exactly like hand-written ones, and the CLI can
+  resume a scan started in the UI. Files are written 0600 with `O_EXCL`; different content
+  under an existing id is refused.
+- `sussus.service.scan` holds what `cli/main._live_scan` did (window, confirmation, Nmap
+  lookup, store, `scan_authorized`, the runner, findings) without Typer, and is a second
+  composition root (it may name `LiveBackend`). The CLI keeps its output and exit codes; the
+  existing CLI tests were the safety net for the move.
+- The web UI's listener (`net/ui_server.py`) is the only listening socket in Sussus. Its
+  address is fixed to 127.0.0.1 with no option; the application (`sussus.ui`, no I/O, tested
+  without a socket) adds a printed start token exchanged for a `SameSite=Strict` cookie, a
+  CSRF token and `Origin` check on POST, a `Host` check against DNS rebinding and a CSP
+  without inline script. `Referrer-Policy` is `same-origin` because `no-referrer` makes
+  Chromium send `Origin: null` on form posts, which the Origin check (rightly) refuses.
+- One scan at a time, in a background thread with its own event loop: the engagement's rate
+  limits are per scan. The engagement store is opened in that thread (SQLite connections
+  are tied to their thread; the first walkthrough failed on exactly this). Progress is read
+  through a separate read-only connection. A scan recorded as running with no live job is
+  shown as stopped unexpectedly and can be resumed.
+- Report writing moved to `sussus.service.report`, shared by `sussus report` and the UI.
+- Verified: unit and scope tests for the gate, preview (no packet, a `dry_run` record),
+  refused starts, a full start-scan-report run against 127.0.0.1, profiles and the
+  listener; a Playwright walkthrough in Chromium on Linux with the connect engine. Not run:
+  the lab through the UI, the Nmap engine through the UI, Windows/WSL, other browsers.
 
 ## 18. Known limits of what I can verify
 

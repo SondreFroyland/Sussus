@@ -1,0 +1,153 @@
+# Starting a scan without writing YAML: profiles, `sussus new` and `sussus ui`
+
+Three ways to start a scan, all with the same rules underneath:
+
+| Front end | For |
+|---|---|
+| `sussus ui` | A local web page: choose a kind of scan, fill in a form, preview, start, follow it live, write reports, compare scans, manage profiles. |
+| `sussus new` | The same questions in the terminal, one at a time. |
+| `sussus scan FILE --profile ID` | A hand-written or saved engagement file; unattended runs. |
+
+`sussus new` and `sussus ui` write an ordinary engagement file
+(`engagements/<id>/engagement.yaml`, mode 0600) and validate it with the same parser as a
+hand-written one. The file is what is hashed into the audit log and stored with each
+scan, so a scan started from the web page can be repeated or resumed from the command
+line:
+
+```sh
+sussus scan engagements/LAB-20261203-1415/engagement.yaml --profile web
+```
+
+Nothing is relaxed for the new front ends: the scope guard, the time window, typing the
+engagement id to start, the audit log and the rate limits are the same code
+(`sussus.service.scan`, shared by all three).
+
+## Own system or client engagement
+
+Each engagement has a basis (`engagement.basis` in the file):
+
+- `own_system`: you own or run every target (your lab, your home network). The form asks
+  only for targets and your name; Sussus fills in the client ("Own system / lab"), names
+  you as the person who authorised the test and records the time you confirmed ownership
+  as the agreement reference. The model refuses public addresses for this basis, whatever
+  `allow_public` says: testing something on the internet needs a client engagement.
+- `agreement` (the default for hand-written files): a written agreement with the owner.
+  The form asks for the client, who authorised the test (name, role, contact) and the
+  agreement reference. Public addresses need the extra `allow_public` confirmation, as
+  before.
+
+The report cover and `sussus scope validate` show the basis.
+
+The id is generated (`LAB-YYYYMMDD-HHMM` or `<CLIENT>-YYYYMMDD-HHMM`) unless you give one;
+a generated id that already exists gets a `-2`, `-3` suffix. An existing engagement file is
+never overwritten with different content.
+
+Speed presets set the engagement's limits:
+
+| Preset | global req/s | per host req/s | per host parallel | hosts parallel | port scan pps |
+|---|---|---|---|---|---|
+| gentle | 10 | 2 | 1 | 4 | 100 |
+| normal | 50 | 5 | 2 | 10 | 300 |
+| fast | 200 | 20 | 4 | 16 | 1000 |
+
+Answers you give (your name and contact, the last client and authoriser, profile and
+speed) are remembered in `~/.sussus/operator.json` to fill in the next form. Targets are
+not remembered.
+
+## Scan profiles
+
+A profile says which ports to scan and which checks to run, like a policy template in
+other scanners. Version matching against the local vulnerability database always runs.
+
+| id | Name | Ports | Checks |
+|---|---|---|---|
+| `discovery` | Host discovery | top-100 | none |
+| `quick` | Quick scan | top-100 | all |
+| `basic` (default) | Basic network scan | top-1000 | all |
+| `full` | Full scan | 1-65535 | all |
+| `web` | Web applications | 80, 443, 3000, 5000, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 9443 | web, tls |
+| `tls` | TLS/SSL | 443, 465, 636, 853, 990, 993, 995, 3389, 5986, 8443, 9443 | tls |
+| `infrastructure` | Infrastructure and services | top-1000 | ssh, smb, rdp, dns, service |
+
+```sh
+sussus profiles list
+sussus profiles show web          # the profile as YAML, with the checks it selects
+sussus scan engagement.yaml --profile tls [--ports 443,8443]   # --ports overrides the profile
+```
+
+`--no-checks` is the same as a profile without checks. A resumed scan must use the
+profile it started with. The whole profile is stored with the scan; the `scan_authorized`
+and `dry_run` audit records name it and list the checks it selected, and the report names it.
+
+### Custom profiles
+
+Custom profiles are YAML files named `<id>.yaml` in the profiles directory (`profiles/`,
+or `--profiles-dir`). The web UI's profile editor writes them; you can also write them by
+hand. Example: [examples/profiles/web-and-ssh.yaml](../examples/profiles/web-and-ssh.yaml).
+
+| Field | Meaning |
+|---|---|
+| `id` | 2-40 characters, `a-z`, `0-9` and `-`; must match the file name and must not be a built-in id |
+| `name`, `description` | English text; `translations.nb.name` / `.description` for Norwegian |
+| `ports` | as `--ports`: `top-100`, `top-1000`, `1-65535` or a list such as `22,80,8000-8100` |
+| `checks.enabled` | `false` runs no checks |
+| `checks.categories` | `all`, or a list of `web`, `tls`, `ssh`, `smb`, `rdp`, `dns`, `service` |
+| `checks.include` / `checks.exclude` | check ids to add to or remove from the categories |
+| `skip_discovery` | treat every target as up (no ping) |
+
+Files are read with the same strict loader as engagement files: unknown fields, unknown
+check ids and a selection that ends up empty are errors, reported by `sussus profiles
+list`. A selected category keeps new checks added to it later; single checks chosen in the
+editor are stored under `include`.
+
+## The web UI
+
+```sh
+sussus ui                 # opens the browser
+sussus ui --no-browser    # only prints the link
+```
+
+Sussus prints a link such as `http://127.0.0.1:41723/?token=...` and opens it. Keep the
+terminal open: Ctrl+C stops the UI; a running scan is stopped cleanly first (it can be
+resumed), and a second Ctrl+C exits at once with code 5.
+
+Pages: the dashboard (engagements and their scans), *New scan* (profile cards, then the
+form), the preview, the scan page (stages, hosts and open services, findings per severity,
+updated every two seconds; Stop and Resume), the engagement page (rescan with another
+profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
+also be pasted on the dashboard.
+
+The preview is a dry run: it shows the plan (stages, ports, checks, limits, the
+engagement file) and writes a `dry_run` record with `"via": "web-ui"` to the audit log;
+no packet is sent and the engagement file is not written yet. Start is enabled once you
+type the engagement id, and it starts exactly the previewed file and plan.
+
+One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
+side would double the load on a target.
+
+### Security model
+
+The UI is a local listener on the operator's own machine. It is the only listening
+socket in Sussus (`sussus.net.ui_server`), and it is built to be reachable only by the
+operator who started it:
+
+| Threat | Defence |
+|---|---|
+| Someone on the network | The address is fixed to 127.0.0.1 in code; there is no option to change it. |
+| Another user on the same machine | Every request needs a session cookie. The browser gets it only by opening the link with a 256-bit random token that `sussus ui` prints; the token is exchanged for an `HttpOnly; SameSite=Strict` cookie and removed from the address bar. Token and cookie are compared in constant time and change on each start. |
+| A web page in the operator's browser (CSRF) | The cookie is `SameSite=Strict`, and every POST also needs a per-process CSRF token and, when the browser sends one, an `Origin` of this UI. |
+| DNS rebinding (a hostile name re-pointed to 127.0.0.1) | The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`. |
+| Script injection | Jinja2 autoescaping; a strict Content-Security-Policy (`script-src 'self'`, no inline script or event handlers, no other origins, `frame-ancestors 'none'`). Reports are served with their own policy that allows no script at all. |
+| Path tricks | Engagement, scan, profile and report names are checked against fixed patterns; static files are served by name from a fixed list. |
+| Large requests | Bodies over 1 MiB are refused. |
+
+Responses also carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+`Cache-Control: no-store` and `Referrer-Policy: same-origin` (not `no-referrer`, which
+makes browsers send `Origin: null` on form posts). The link printed in the terminal
+grants access to the UI: do not paste it anywhere.
+
+## Not verified
+
+- The web UI was walked through in Chromium (Playwright) on Linux, against a local test
+  server, with the connect engine. Other browsers, Windows/WSL and a scan through the UI
+  with the Nmap engine or against the Docker lab have not been run.

@@ -16,5 +16,7 @@ RUN printf '%s\n' \
     'secure_chroot_dir=/var/run/vsftpd/empty' \
     'background=NO' \
     'seccomp_sandbox=NO' \
+    'isolate=NO' \
+    'isolate_network=NO' \
     > /etc/vsftpd.conf
 CMD ["/usr/sbin/vsftpd", "/etc/vsftpd.conf"]

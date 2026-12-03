@@ -180,7 +180,7 @@ def test_a_new_plugin_directory_runs_end_to_end(tmp_path: Path, port: int) -> No
     assert authorized["event"] == "scan_authorized"
     assert sorted(authorized["data"]["external_plugins"], key=lambda e: e["file"]) == [
         {"file": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-        for path in sorted(plugins.iterdir())
+        for path in sorted(plugins.glob("e2e_*"))  # not the __pycache__ the import leaves
     ]
 
     store = EngagementStore(data / ENGAGEMENT_ID / "engagement.sqlite")

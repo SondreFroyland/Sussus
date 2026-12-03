@@ -37,9 +37,11 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
   planted weakness found, no false positive on the hardened twins),
   `test_ctrl_c_mid_scan_then_resume_finishes_the_work` (a real SIGINT mid-scan,
   exit 5, resume to completed, the planted weaknesses in range found).
-- Lab: `test_web_target_saw_only_marked_read_only_paced_requests`: nginx's own
-  access log shows only GET/HEAD/OPTIONS, the engagement User-Agent with the
-  contact address, and at most `per_host_rps` requests a second.
+- Lab: `test_web_target_saw_only_marked_read_only_paced_requests`: during the
+  connect scan nginx's own access log shows only GET/HEAD/OPTIONS, the
+  engagement User-Agent with the contact address, and at most `per_host_rps`
+  requests a second. Nmap's version detection (with its `version` scripts and
+  Nmap's User-Agent) is accepted by the owner; see ARCHITECTURE.md section 17.
 - Lab: `test_zz_targets_are_unchanged_after_every_scan_and_check`: no container
   restarted, planted data and configuration hash the same as before.
 - Lab: `test_audit_log_of_the_scans_verifies`: the audit chain ends exactly at

@@ -374,7 +374,9 @@ def test_web_target_saw_only_marked_read_only_paced_requests() -> None:
     """nginx's access log (172.28.0.11) during the connect scan: every request
     from the scanner is GET/HEAD/OPTIONS, carries the engagement User-Agent with
     the contact address, and the host never saw more than per_host_rps (10) a
-    second (+1: the log has whole seconds, the limiter spaces by 1/rate)."""
+    second (+1: the log has whole seconds, the limiter spaces by 1/rate). The
+    Nmap scan is not held to this: -sV runs Nmap's NSE version scripts with
+    Nmap's User-Agent (vmware-version sends POST /sdk), accepted by the owner."""
     logs = compose("logs", "--no-color", "--since", str(STATE["connect since"]),
                    "--until", str(STATE["connect until"]), "web-nginx").stdout  # fmt: skip
     hits = [m for line in logs.splitlines() if (m := ACCESS_LOG.search(line.split("| ", 1)[-1]))]

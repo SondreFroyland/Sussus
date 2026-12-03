@@ -630,8 +630,23 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 - Lab additions: the canary control checks each canary on its own (one count over both
   could pass with one deaf canary), a real SIGINT to the scanner process mid-scan followed by
   a resume, the JSON/CSV report of the lab scan field by field, the audit chain anchored to
-  the printed head (with a wrong head refused), and nginx's own access log: only
-  GET/HEAD/OPTIONS, the engagement User-Agent, at most `per_host_rps` a second.
+  the printed head (with a wrong head refused), and nginx's own access log during the
+  connect scan: only GET/HEAD/OPTIONS, the engagement User-Agent, at most `per_host_rps` a
+  second.
+- Nmap's own traffic, found through nginx's access log and decided by the owner on
+  2026-12-03. `-sV` always runs Nmap's NSE scripts of category `version` (nmap.cc turns them
+  on with service detection; no option turns them off), next to the script allow-list that
+  governs the checks. In the lab `vmware-version` sent `POST /sdk`, `hnap-info` and
+  `http-trane-info` fetched their paths, all with Nmap's User-Agent, and version detection's
+  own probes (`GET /`, `OPTIONS /`) carry none. The category also holds `iec61850-mms`
+  (Nmap calls it intrusive). The owner accepted this: Nmap may run with its own User-Agents
+  and may run `vmware-version` and `iec61850-mms`. So the engagement User-Agent and the
+  GET/HEAD/OPTIONS limit are rules for Sussus's own HTTP client, and the lab's access-log
+  test covers the connect engine. A fix was built and checked in the lab (`--datadir` with
+  a `script.db` that lists only the allowed scripts leaves `-sV` no version scripts to run,
+  and version detection still works) and then dropped after that decision; it is the way
+  back if that decision changes. The `snmp-info` version script never runs because
+  UDP/161 is not scanned.
 - Packaging: CI builds the wheel and installs it alone outside the checkout (`--version`,
   39 checks, a dry run); the quality job runs on Python 3.12 and 3.13. The acceptance
   criteria map to their tests in `docs/acceptance.md`.

@@ -187,3 +187,14 @@ def test_cli_profiles_list_and_show(tmp_path: Path) -> None:
     assert "# checks: tls-" in shown.output
     body = "\n".join(line for line in shown.output.splitlines() if not line.startswith("#"))
     assert parse_profile(body, "shown").id == "tls"
+
+
+def test_example_profile_is_valid() -> None:
+    examples = Path(__file__).parents[2] / "examples" / "profiles"
+    profiles = load_profiles(examples)
+    custom = [p for p in profiles.values() if p.id not in BUILTIN_IDS]
+    assert [p.id for p in custom] == ["web-and-ssh"]
+    chosen = select_plugins(PLUGINS, custom[0])
+    assert chosen is not None
+    assert {p.meta.category for p in chosen} == {"web", "tls", "ssh"}
+    assert "web-app-versions" not in {p.meta.id for p in chosen}

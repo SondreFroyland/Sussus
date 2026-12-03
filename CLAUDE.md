@@ -27,6 +27,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   allow-list); external Python plugins need `--trust-plugin-code`; resume fixes; refusal
   matrix; lab resume/report/access-log tests; README rewritten; CI job `package` and a
   Python 3.12/3.13 matrix. Criteria -> tests: `docs/acceptance.md`.
+- After phase 6 (2026-12-03, branch `claude/tender-clarke-nylxng`): scan profiles
+  (`scan/profiles.py`, `scan --profile`, `profiles list/show`), `engagement.basis:
+  own_system`, engagement builder (`engagement/builder.py`), `sussus new` wizard
+  (`cli/wizard.py`), local web UI `sussus ui` (`ui/`, listener `net/ui_server.py`), shared
+  services in `service/` (`service.scan` is a second composition root). Docs: `docs/ui.md`.
+  Not yet run in the lab or on Windows/WSL.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job

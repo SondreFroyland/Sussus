@@ -1,0 +1,24 @@
+# A custom scan profile. Copy it into your profiles directory (default:
+# ./profiles, or --profiles-dir) as <id>.yaml, then use it with
+#   sussus scan engagement.yaml --profile web-and-ssh
+# or pick it in `sussus new` / `sussus ui`. Check it with
+#   sussus profiles show web-and-ssh --profiles-dir examples/profiles
+# Format: docs/ui.md ("Scan profiles").
+id: web-and-ssh
+name: Web and SSH
+description: Web ports plus SSH; web, TLS and SSH checks, without the version check of web apps.
+translations:
+  nb:
+    name: Web og SSH
+    description: Webporter og SSH; web-, TLS- og SSH-sjekker, uten versjonssjekken av webapper.
+ports: 22,80,443,8080,8443
+checks:
+  enabled: true
+  categories:
+  - web
+  - tls
+  - ssh
+  include: []
+  exclude:
+  - web-app-versions
+skip_discovery: false

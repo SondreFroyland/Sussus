@@ -19,7 +19,8 @@ Sussus detects and reports; it never exploits.
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
 database, 39 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
-and scan-to-scan diffs. How each acceptance criterion is shown:
+and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`)
+and a terminal wizard (`sussus new`). How each acceptance criterion is shown:
 [docs/acceptance.md](docs/acceptance.md).
 
 ## Install
@@ -40,6 +41,35 @@ is not used). Nmap's version detection also runs Nmap's own `version` scripts,
 with Nmap's User-Agent. Without Nmap the built-in connect engine names services from a
 port table and banners, and checks that need Nmap are recorded as not run.
 
+## Quick start
+
+```sh
+sussus ui      # a local web page: pick a kind of scan, fill in a form, preview, start
+sussus new     # the same questions in the terminal
+```
+
+Both write the engagement file for you (step 1 below), show the plan before
+anything is sent, and start the scan once you type the engagement id. Choose
+*own system / lab* for machines you own or run (private addresses only), or
+*client engagement* to record who authorised the test. The web UI listens on
+127.0.0.1 only and needs the secret link it prints. Details and its security
+model: [docs/ui.md](docs/ui.md).
+
+Scan profiles choose the ports and checks (`sussus profiles list`):
+
+| Profile | Ports | Checks |
+|---|---|---|
+| `discovery` | top-100 | none (versions are still matched) |
+| `quick` | top-100 | all |
+| `basic` (default) | top-1000 | all |
+| `full` | 1-65535 | all |
+| `web` | common web ports | web, tls |
+| `tls` | common TLS ports | tls |
+| `infrastructure` | top-1000 | ssh, smb, rdp, dns, service |
+
+Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
+[examples/profiles/web-and-ssh.yaml](examples/profiles/web-and-ssh.yaml).
+
 ## A scan, step by step
 
 1. **Write the engagement file** (start from
@@ -59,12 +89,15 @@ port table and banners, and checks that need Nmap are recorded as not run.
    (`--confirm-authorization ID` for unattended runs, after reading it):
 
    ```sh
-   sussus scan engagement.yaml [--ports top-1000|22,80,443] [--engine auto|nmap|connect]
+   sussus scan engagement.yaml [--profile basic] [--ports top-1000|22,80,443] [--engine auto|nmap|connect]
    ```
+
+   `--ports` overrides the profile's ports.
 
    Ctrl+C stops cleanly: work in flight finishes, the rest stays pending, and
    the exit code is 5. A second Ctrl+C aborts. Resume with
-   `sussus scan engagement.yaml --resume SCAN_ID`, using the same `--ports`.
+   `sussus scan engagement.yaml --resume SCAN_ID`, using the same `--profile`
+   and `--ports`.
    A resume re-checks the engagement file: if it changed, pass
    `--accept-scope-change` to continue under the current file (targets no
    longer in scope are skipped and logged). A completed scan cannot be resumed.
@@ -149,6 +182,7 @@ SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 15 minutes
 | Private addresses by default | Public ranges need `allow_public: true` and operator confirmation |
 | Detection only | The HTTP client only has `GET`, `HEAD` and `OPTIONS` |
 | Traceable | Identifying User-Agent, hash-chained append-only audit log |
+| The web UI is the operator's alone | Bound to 127.0.0.1 in code; secret start link, `SameSite=Strict` cookie, CSRF token and `Origin` check, `Host` check, strict CSP |
 
 ## Development
 

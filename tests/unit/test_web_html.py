@@ -45,7 +45,9 @@ def test_reads_what_the_crawler_needs() -> None:
 
 
 def test_forms_and_fields() -> None:
-    search, login, second = parse_html(PAGE).forms
+    # <form action=/second> opens inside the unclosed login form: a browser
+    # ignores it (milestone 8 review), so there are two forms.
+    search, login = parse_html(PAGE).forms
     assert (search.action, search.method) == ("/search", "get")
     assert [f.name for f in search.fields] == ["q", ""]
     assert (login.action, login.method) == ("/login", "post")
@@ -59,7 +61,6 @@ def test_forms_and_fields() -> None:
     }
     password = next(f for f in login.fields if f.type == "password")
     assert password.value == "" and password.autocomplete == "off"  # never keep a password
-    assert second.action == "/second" and second.fields == ()  # unclosed: closed at the end
 
 
 FIELDS = """<form method=post action=/c>
@@ -75,7 +76,7 @@ hello <b>x</b></textarea>
 
 
 def test_field_defaults_are_what_a_browser_sends() -> None:
-    first, second = parse_html(FIELDS).forms
+    (first,) = parse_html(FIELDS).forms
     got = {(f.name, f.value, f.checked) for f in first.fields}
     assert got == {
         ("a", "on", True),  # no value attribute: "on"
@@ -87,9 +88,26 @@ def test_field_defaults_are_what_a_browser_sends() -> None:
         ("u", "B", False),  # the first selected one
         ("v", "", False),
         ("msg", "hello <b>x</b>", False),  # one leading newline dropped, text as text
+        # After a nested <form> (ignored, as by a browser), still the first
+        # form's; a select left open is closed with the page.
+        ("w", "k", False),
     }
-    # A select left open by a new form is closed with the form.
-    assert [(f.name, f.value) for f in second.fields] == [("w", "k")]
+
+
+def test_fields_go_to_the_form_a_browser_gives_them() -> None:
+    """Milestone 8 review: a password field moved into a form with form="..."
+    or placed after a nested <form> was not seen as that form's."""
+    page = (
+        "<form id=f method=post action=/app/comment><input name=text></form>"
+        "<input type=password name=pw form=f>"
+        "<form method=post action=/app/note><form action=/x><input type=file name=up></form>"
+        "<form method=post action=/app/other><input name=a form=nowhere><input name=b></form>"
+    )
+    comment, note, other = parse_html(page).forms
+    assert {(f.name, f.type) for f in comment.fields} == {("text", "text"), ("pw", "password")}
+    assert note.action == "/app/note" and [f.type for f in note.fields] == ["file"]
+    # form="nowhere": the field belongs to no form at all.
+    assert [f.name for f in other.fields] == ["b"]
 
 
 def test_missing_action_is_none_not_empty() -> None:

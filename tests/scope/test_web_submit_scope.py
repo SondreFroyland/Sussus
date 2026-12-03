@@ -187,6 +187,21 @@ async def test_the_transport_refuses_a_post_whose_path_the_permit_does_not_name(
     assert backend.http_requests == []
 
 
+async def test_the_transport_refuses_a_post_to_another_origin_than_the_permits(
+    tmp_path: Path,
+) -> None:
+    """Milestone 8 review: the transport bound the path only; now the scheme
+    and Host header too (the URL itself holds the address)."""
+    _, http, backend, audit = make(tmp_path)
+    permit = http._net.guard.authorize_submission("http://10.20.0.5", "/app/comment", "f" * 16)
+    with pytest.raises(PermitError, match="origin does not match"):
+        await http._submit_form("https://10.20.0.5/app/comment", b"a=1", permit)
+    with pytest.raises(PermitError, match="origin does not match"):
+        await http._submit_form("http://10.20.0.5:8080/app/comment", b"a=1", permit)
+    audit.close()
+    assert backend.http_requests == []
+
+
 async def test_reads_still_refuse_post(tmp_path: Path) -> None:
     _, http, backend, audit = make(tmp_path)
     for method in ("POST", "PUT", "DELETE", "PATCH"):

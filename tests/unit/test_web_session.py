@@ -94,6 +94,9 @@ def answer(status: int, location: str | None = None) -> HttpResult:
         (302, "/users/signIn", True),
         (307, "/auth/realms/x", True),
         (301, "/Log_On.aspx", True),
+        (302, "https://idp.test/oauth2/authorize?client_id=x", True),
+        (302, "/saml2/idp/redirect", True),
+        (302, "/oidc/start", True),
         (302, "/app/dashboard", False),
         (302, "/blog/logins-are-hard?x", False),
         (302, "/?page=login", False),  # only the path is read

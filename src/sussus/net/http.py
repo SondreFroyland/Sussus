@@ -287,6 +287,10 @@ def _check_submission(request: httpx.Request, net: GuardedNet) -> None:
     raw_path = request.url.raw_path.split(b"?", 1)[0].decode("ascii")
     if raw_path != submission.path:
         raise PermitError("form POST path does not match its submission permit")
+    # The URL holds the address; the origin is in the scheme and Host header.
+    scheme, _, host = submission.origin.partition("://")
+    if request.url.scheme != scheme or request.headers.get("host") != host:
+        raise PermitError("form POST origin does not match its submission permit")
     if request.headers.get("content-type") != FORM_CONTENT_TYPE:
         raise PermitError("form POST must be application/x-www-form-urlencoded")
 

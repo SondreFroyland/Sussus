@@ -90,7 +90,11 @@ def read_session_file(path: Path) -> SessionCookie:
 
 
 # Words in a redirect's path that say the application wants a login again.
-LOGIN_WORDS = frozenset({"login", "logon", "signin", "auth", "authenticate", "sso"})
+LOGIN_WORDS = frozenset(
+    {"login", "logon", "signin", "auth", "authenticate", "sso",
+     # Single sign-on (milestone 8 review): OAuth 2 / OpenID Connect and SAML.
+     "oauth", "oauth2", "authorize", "openid", "oidc", "saml", "saml2"}
+)  # fmt: skip
 _LOGIN_PAIRS = frozenset({("log", "in"), ("log", "on"), ("sign", "in")})
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 

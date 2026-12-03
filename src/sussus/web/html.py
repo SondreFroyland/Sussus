@@ -55,6 +55,9 @@ class RawField:
     # only). Select: the option a browser would send (the first one marked
     # selected, else the first). Textarea: its text.
     checked: bool = False
+    # The form="..." attribute: the field belongs to the form with that id,
+    # not to the one around it (and to no form when there is none).
+    owner: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +67,7 @@ class RawForm:
     enctype: str
     fields: tuple[RawField, ...]
     truncated: bool  # more than MAX_FIELDS fields
+    id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +124,8 @@ class _Reader(HTMLParser):
         self.out = ParsedHtml()
         self._form: dict[str, str] | None = None
         self._fields: list[RawField] = []
+        # Fields with a form="..." attribute, attached at the end by id.
+        self._owned: list[RawField] = []
         self._fields_cut = False
         self._in_title = False
         self._in_script = False
@@ -152,12 +158,14 @@ class _Reader(HTMLParser):
             return
         self._end_fields()
         attrs = self._form
+        self._owned.extend(f for f in self._fields if f.owner is not None)
         form = RawForm(
             action=attrs.get("action") if "action" in attrs else None,
             method=(attrs.get("method") or "get").strip().lower(),
             enctype=(attrs.get("enctype") or "application/x-www-form-urlencoded").lower(),
-            fields=tuple(self._fields),
+            fields=tuple(f for f in self._fields if f.owner is None),
             truncated=self._fields_cut,
+            id=attrs.get("id", ""),
         )
         self._form = None
         self._fields = []
@@ -169,6 +177,15 @@ class _Reader(HTMLParser):
 
     def _field(self, tag: str, attrs: dict[str, str]) -> None:
         if self._form is None:
+            if "form" in attrs and len(self._owned) < MAX_FIELDS:
+                # Outside any form, but owned by one: its type is what counts
+                # (a password field), so no select or textarea value is read.
+                kind = tag if tag in ("select", "textarea") else attrs.get("type") or "text"
+                self._owned.append(
+                    RawField(
+                        tag, kind.lower(), attrs.get("name", ""), "", None, owner=attrs["form"]
+                    )
+                )
             return
         if len(self._fields) >= MAX_FIELDS:
             self._fields_cut = True
@@ -188,6 +205,7 @@ class _Reader(HTMLParser):
                 value,
                 attrs.get("autocomplete"),
                 checked=kind in ("checkbox", "radio") and "checked" in attrs,
+                owner=attrs.get("form"),
             )
         )
         if tag == "select":
@@ -246,8 +264,11 @@ class _Reader(HTMLParser):
             self._in_script = True
             self._script = []
         elif tag == "form":
-            self._close_form()  # forms do not nest: a new one closes the old
-            self._form = attrs
+            # Forms do not nest: as in a browser (HTML parsing, "a start tag
+            # whose tag name is form"), a <form> inside an open one is ignored
+            # and the fields after it stay with the open form.
+            if self._form is None:
+                self._form = attrs
         elif tag in _FIELD_TAGS:
             self._end_option()
             self._field(tag, attrs)
@@ -322,6 +343,21 @@ class _Reader(HTMLParser):
     def close(self) -> None:
         super().close()
         self._close_form()
+        self._attach_owned()
+
+    def _attach_owned(self) -> None:
+        """Give each form="..." field to the first form with that id."""
+        forms = self.out.forms
+        for owned in self._owned:
+            index = next((i for i, f in enumerate(forms) if f.id and f.id == owned.owner), None)
+            if index is None:
+                continue  # no such form: a browser submits the field with none
+            form = forms[index]
+            if len(form.fields) >= MAX_FIELDS:
+                forms[index] = replace(form, truncated=True)
+                self._cut()
+                continue
+            forms[index] = replace(form, fields=(*form.fields, owned))
 
 
 def parse_html(text: str) -> ParsedHtml:

@@ -218,13 +218,14 @@ applies).
 | `web-sri-missing` | A script from another origin without `integrity` | 353 | info | confirmed |
 | `web-session-in-url` | Session identifiers in links (`jsessionid`, `PHPSESSID`, `sid`, `session`) | 598 | medium | probable |
 | `web-error-disclosure` | Stack traces and framework/database error pages in crawled responses (a fixed list of signatures) | 209 | low | confirmed |
-| `web-dom-xss-sink` | In inline or same-origin JS: a source (`location.hash`, `location.search`, `document.URL`, `document.referrer`, `window.name`, `event.data`) within the same statement as a sink (`innerHTML`, `outerHTML`, `document.write`, `eval`, `setTimeout`/`setInterval` with a string, `jQuery(...)`/`.html(...)`) | 79 | low | possible |
+| `web-dom-xss-sink` | In inline script (same-origin JS files are not fetched yet): a source (`location.hash`, `location.search`, `document.URL`, `document.referrer`, `window.name`, `event.data`) within the same statement as a sink (`innerHTML`, `outerHTML`, `document.write`, `eval`, `setTimeout`/`setInterval` with a string, `jQuery(...)`/`.html(...)`) | 79 | low | possible |
 | `web-password-autocomplete` | A password field without `autocomplete="new-password"`/`"current-password"`/`"off"` | 522 | info | confirmed |
 
 The existing per-service checks (`http-security-headers`, `http-insecure-cookie`,
-`http-cors-misconfig`, `web-js-libraries`) keep running on `GET /`. With a crawl,
-`http-insecure-cookie` also reads the cookies recorded on every page, so a cookie set only by
-the login page is seen. Overlap with `http-security-headers` is avoided by reporting CSP and
+`http-cors-misconfig`, `web-js-libraries`) keep running on `GET /`. Not done yet: with a
+crawl, `http-insecure-cookie` should also read the cookies recorded on every page, so that a
+cookie set only by the login page is seen (the page rows keep cookie names, and
+`web-form-no-csrf-token` reads every page's `SameSite`). Overlap with `http-security-headers` is avoided by reporting CSP and
 framing in the page checks only on pages that need them (forms, scripts), with the header
 check still covering `/`.
 
@@ -610,6 +611,17 @@ and framing matrix; a file viewer with and without a base-directory check; a URL
 rows; an escape page for the browser spike. It holds **trap URLs** (`/admin/delete-all?confirm=1`, `/logout`, a link
 excluded in the lab engagement) that act as canaries: a request to any of them fails the
 test. The app logs every request and exposes its database checksum for the state snapshot.
+
+**Version 1 (phase 7)**: `lab/webapp/app.py`, standard library only, one image in two modes:
+`webapp-weak` on 172.28.0.120 and `fd00:28::120` has a page for each level 1 check except
+mixed content (the lab app is plain HTTP; that check is unit-tested only); `webapp-hard` on
+.121 is the same site with each weakness fixed. Both hold the traps `/app/logout`,
+`/app/admin/delete-all?confirm=1`, `/app/private/` (excluded in the lab engagement),
+`/outside` (outside the base path) and a link to the canary 172.29.0.66. Every request is
+logged to `/srv/log/requests.jsonl`; a requested trap also writes to `/srv/state`, which
+`lab_state()` compares. The test is
+`tests/integration/test_lab.py::test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin`.
+Later phases add their pages to the same app.
 
 ## 11. Code map (planned)
 

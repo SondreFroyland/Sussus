@@ -747,6 +747,40 @@ the authoriser signs, and the only callback target is Sussus's own listener. Rul
 "Detection only: no exploitation, no data extraction", and section 5 says what web testing
 may send.
 
+### Phase 7 (2026-12-03): crawler, page checks, web report
+
+Milestones 1-3 of the web plan. The `web` engagement section with the production warning,
+the crawler (`sussus/web/`: origin and base-path lock, deny list judged on decoded words,
+redirects offered as links instead of followed, a hard request budget), `STAGE_WEB` in the
+runner with one task per target and resume of an unfinished target as a whole, store schema
+3 (`web_targets`, `web_pages`), ten page checks as pure functions over the crawled pages,
+`location` on findings, diff rule 0 (a web finding is closed only when its target was
+crawled again, its check ran and its page was fetched), a web section in the HTML report,
+`web_targets` in the JSON export and `location` in the CSV.
+
+Choices:
+- Page checks are not plugins: they have no context and no network at all, so the plugin
+  count (39) is unchanged. Their metadata uses `PluginMeta`, so the report and the nb
+  translations work as for plugins.
+- A web finding's id uses the origin's host, not its address, so an application that moves
+  to another address keeps its findings.
+- A redirect's `Location` is offered to the frontier at the same depth, so it passes the
+  same origin, base-path and deny-list rules as a link; the client never follows redirects.
+- `collections` and `itertools` stay off the import allow-list: the crawler uses a list
+  with a head index and a `dict` subclass for counting.
+
+Lab demo (`compose.d/webapp.yml`, .120 planted, .121 hardened twin, traps): a mini lab with
+only the two web applications (IPv4; this machine's Docker has no IPv6) ran the integration
+test function with the scan started from the host: 7 pages and 7 requests per target, all GET
+with the engagement User-Agent; the traps were refused (deny list 2, excluded 1, outside the
+base path 1, the canary as another origin) and never requested; `/srv/state` stayed
+`intact`; 11 findings on .120 covering the nine checks that can fire over HTTP, 0 on .121.
+The full lab run (with the canaries and the IPv6 target) is CI's `lab` job.
+
+Not done yet, stated in `docs/web-app-testing.md`: `http-insecure-cookie` still reads only
+`GET /`, same-origin JS files are not fetched for `web-dom-xss-sink`, and `web-mixed-content`
+has no lab case (unit tests only).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

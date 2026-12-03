@@ -443,3 +443,86 @@ class TestOutput:
             "reason",
             "detail",
         }
+
+
+# -- web findings (rule 0) ------------------------------------------------------------------
+
+WEB_TARGET = "https://app.lab.test/shop/"
+PAGE = "https://app.lab.test/shop/login"
+
+
+def web_finding(plugin_id: str = "web-form-no-csrf-token") -> Finding:
+    return finding(plugin_id, port=443, title="Form without an anti-CSRF token").model_copy(
+        update={"web_target": WEB_TARGET, "location": PAGE}
+    )
+
+
+def web_scan(
+    scan_id: str,
+    *,
+    findings: list[Finding] | None = None,
+    checks: dict[str, str] | None = None,
+    pages: tuple[str, ...] = (PAGE,),
+    crawled: bool = True,
+) -> ScanSnapshot:
+    base = snapshot(scan_id, findings=findings, hosts=[], runs=[])
+    if not crawled:
+        return base
+    summary = {"label": WEB_TARGET, "checks": checks or {"web-form-no-csrf-token": "ran"}}
+    return ScanSnapshot(
+        scan=base.scan,
+        info=base.info,
+        hosts=base.hosts,
+        findings=base.findings,
+        check_runs=base.check_runs,
+        web_targets={WEB_TARGET: summary},
+        web_pages={WEB_TARGET: frozenset(pages)},
+    )
+
+
+def _web_entry(new: ScanSnapshot) -> DiffEntry:
+    (entry,) = diff_scans(web_scan("old", findings=[web_finding()]), new).entries
+    return entry
+
+
+def test_web_finding_closes_when_page_crawled_and_check_ran() -> None:
+    # The host is not among the new scan's hosts: rule 0 decides, not rule 2.
+    entry = _web_entry(web_scan("new"))
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+def test_web_finding_not_retested_without_the_target() -> None:
+    entry = _web_entry(web_scan("new", crawled=False))
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "web_target_not_scanned")
+
+
+def test_web_finding_not_retested_when_the_page_was_not_crawled() -> None:
+    entry = _web_entry(web_scan("new", pages=("https://app.lab.test/shop/",)))
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "page_not_crawled")
+
+
+def test_web_finding_not_retested_when_the_check_failed() -> None:
+    entry = _web_entry(web_scan("new", checks={"web-form-no-csrf-token": "error: KeyError"}))
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED,
+        "check_not_run",
+        "error: KeyError",
+    )
+
+
+def test_web_finding_unchanged_and_shown_by_page() -> None:
+    result = diff_scans(
+        web_scan("old", findings=[web_finding()]), web_scan("new", findings=[web_finding()])
+    )
+    assert [e.change for e in result.entries] == [Change.UNCHANGED]
+    assert PAGE in render_diff_text(result)
+
+
+def test_web_snapshot_from_store(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    page = {"url": PAGE, "depth": 1, "status": 200, "content_type": "text/html", "sha256": "x"}
+    store.save_web_target(scan, WEB_TARGET, {"label": WEB_TARGET, "checks": {}}, [page])
+    snap = ScanSnapshot.from_store(store, scan)
+    assert snap.web_pages == {WEB_TARGET: frozenset({PAGE})}
+    assert snap.web_targets[WEB_TARGET]["checks"] == {}

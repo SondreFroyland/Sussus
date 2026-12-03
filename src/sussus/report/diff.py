@@ -12,6 +12,13 @@ Coverage rules for a finding ``f`` of the older scan that the newer scan lacks,
 applied in this order (the first that applies decides; reason codes in
 brackets):
 
+0. ``f`` is a web finding (``f.web_target`` is set). Only these rules apply:
+   - the newer scan did not finish that web target -> not re-tested
+     [``web_target_not_scanned``];
+   - the check did not run on it -> not re-tested [``check_not_run``];
+   - the page ``f.location`` was not crawled again -> not re-tested
+     [``page_not_crawled``];
+   - otherwise -> closed [``check_ran``].
 1. The newer scan has no check-run data (made before schema 2)
    -> not re-tested [``no_check_data``].
 2. ``f.host`` is not among the newer scan's hosts -> not re-tested
@@ -51,6 +58,7 @@ the newer scan are new.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -91,6 +99,10 @@ class ScanSnapshot:
     hosts: list[Host]
     findings: list[Finding]
     check_runs: list[CheckRun]
+    # Web targets the scan finished: label -> summary (with "checks") and the
+    # masked URLs of the pages it crawled.
+    web_targets: dict[str, dict[str, Any]] = field(default_factory=dict)
+    web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -103,6 +115,13 @@ class ScanSnapshot:
             hosts=store.hosts(scan_id),
             findings=store.findings(scan_id),
             check_runs=store.check_runs(scan_id),
+            web_targets={str(t.get("label")): t for t in store.web_targets(scan_id)},
+            web_pages={
+                str(t.get("label")): frozenset(
+                    p["url"] for p in store.web_pages(scan_id, str(t.get("label")))
+                )
+                for t in store.web_targets(scan_id)
+            },
         )
 
 
@@ -166,6 +185,8 @@ def _gone(
     def not_retested(reason: str, detail: str = "") -> DiffEntry:
         return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
 
+    if f.web_target:
+        return _web_gone(f, new, not_retested)
     if no_check_data:
         return not_retested("no_check_data")
     host = hosts.get(f.host)
@@ -198,6 +219,21 @@ def _gone(
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
+    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _web_gone(
+    f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
+) -> DiffEntry:
+    summary = new.web_targets.get(f.web_target)
+    if summary is None:
+        return not_retested("web_target_not_scanned", "")
+    checks = summary.get("checks")
+    status = checks.get(f.plugin_id) if isinstance(checks, dict) else None
+    if status != "ran":
+        return not_retested("check_not_run", str(status or "no run recorded"))
+    if f.location not in new.web_pages.get(f.web_target, frozenset()):
+        return not_retested("page_not_crawled", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
@@ -236,6 +272,8 @@ _REASONS = {
     "service_differs": "service seen differently",
     "check_ran": "check ran, no finding",
     "check_not_run": "check did not run",
+    "web_target_not_scanned": "web target not crawled in newer scan",
+    "page_not_crawled": "page not crawled in newer scan",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw
@@ -248,6 +286,8 @@ def _clean(text: str) -> str:
 
 
 def _where(f: Finding) -> str:
+    if f.location:
+        return _clean(f.location)  # a web finding: the page says more than the address
     host = _clean(f.host)
     if f.port is None:
         return host

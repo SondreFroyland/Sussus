@@ -280,6 +280,8 @@ _EN: dict[str, str] = {
     "reason_service_differs": "The new scan saw the service differently (TLS)",
     "reason_check_ran": "The check ran and no longer reports the finding",
     "reason_check_not_run": "The check did not run or gave no answer",
+    "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
+    "reason_page_not_crawled": "The page was not crawled again in the new scan",
     # appendix
     "app_notes": "Scan notes",
     "app_notes_none": "No notes were recorded.",
@@ -558,6 +560,8 @@ _NB: dict[str, str] = {
     "reason_service_differs": "Den nye skanningen så tjenesten annerledes (TLS)",
     "reason_check_ran": "Kontrollen ble kjørt og finner ikke lenger svakheten",
     "reason_check_not_run": "Kontrollen ble ikke kjørt eller ga ikke svar",
+    "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
+    "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",

@@ -144,8 +144,9 @@ another effective plan is refused, as with profiles.
 - Only URLs with the same scheme, host and port as the target, under the target's base path,
   are queued. Links to other origins are recorded (count and host, for the report) but not
   requested, even when the other origin is in scope: it is another target.
-- Redirects are followed by the client inside scope as today; a page whose final URL is in
-  another origin is stored as a redirect and not parsed.
+- Redirects are not followed by the client. The crawler offers a `Location` to its frontier
+  like a link, so a redirect to another origin or to a denied path (`/logout`) meets the same
+  rules as a link to it. A redirect counts as the same depth as the page that sent it.
 - URLs are normalised (scheme and host lower case, default port dropped, dot segments
   removed, query parameters sorted) and deduplicated. At most 3 query-value variants per
   path and parameter-name set, so calendars and pagination cannot fill the budget.
@@ -179,13 +180,19 @@ lists skipped paths (counts per prefix), so the operator sees what was not teste
 - The parser is the standard library's `html.parser.HTMLParser`: no new dependency,
   tolerant of broken markup, linear. Hostile input is bounded: at most 2 000 links, 200 forms
   and 200 inputs per form per page; attribute values over 2 KiB are cut.
-- Store schema 3 adds `web_pages` (scan, target, normalised URL, depth, status, content
-  type, SHA-256 of the body, the parsed links/forms/scripts as JSON) and `web_probes` (level 2
-  and 3 requests: URL, parameter, marker, outcome). Query values are masked in what is stored
+- Store schema 3 adds `web_targets` (one summary per target: pages, requests, skips by
+  reason, other origins seen, why the crawl stopped) and `web_pages` (scan, target, masked
+  URL, depth, status, content type, SHA-256 of the body, the forms without values as JSON);
+  `web_probes` follows with level 2. Query values are masked in what is stored
   (`?id=<5 chars>`), because URLs carry tokens. Bodies are not stored beyond the evidence
   snippet a finding needs.
-- Resume: the frontier is the set of `web_pages` rows not yet fetched; a stopped crawl
-  continues where it was. Probes are tasks like today's checks.
+- Resume: one task per web target (stage `web`, key = the target's label). A target is
+  stored when it is finished (`web_targets` and its `web_pages` in one transaction); a
+  stopped scan redoes an unfinished target as a whole and skips the finished ones. Storing
+  the frontier would mean storing full URLs with their query values, which this design
+  avoids.
+- `robots.txt` and `sitemap.xml` are read only when the target's base path is `/`: under a
+  narrower base path they lie outside the origin lock.
 
 ### 3.5 Cookies
 

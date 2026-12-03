@@ -59,6 +59,7 @@ from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.web.stage import WebStage
 
 EXIT_INVALID = 2
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
@@ -529,14 +530,16 @@ class ScanSession:
             )
             scanner = ConnectScanner(scan_net, limits, eng.user_agent)
 
+        http = GuardedHttpClient(
+            net,
+            eng.user_agent,
+            connect_timeout=limits.connect_timeout_s,
+            read_timeout=limits.read_timeout_s,
+        )
+        web = request.web
+        web_stage = WebStage(web, eng.web.limits, http, net) if web.enabled else None
         engine_: CheckEngine | None = None
         if plugins:
-            http = GuardedHttpClient(
-                net,
-                eng.user_agent,
-                connect_timeout=limits.connect_timeout_s,
-                read_timeout=limits.read_timeout_s,
-            )
             listed = eng.scope.include_hostnames
             nse: NseRunner | None = None
             if info is not None:
@@ -619,8 +622,10 @@ class ScanSession:
                 skip_discovery=request.skip_discovery,
                 on_host=on_host,
                 checks=None if engine_ is None else engine_.check_host,
+                web=web_stage,
             ).run(resume=request.resume is not None)
         finally:
+            await http.aclose()
             self._loop = None
             self._stop = None
 

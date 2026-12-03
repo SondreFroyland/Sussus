@@ -32,12 +32,15 @@ from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
 from sussus.scope.targets import HostnameTarget
 from sussus.store.db import EngagementStore
+from sussus.web.crawl import CrawlTarget
+from sussus.web.stage import WebStage
 
 log = structlog.get_logger(__name__)
 
 STAGE_DISCOVERY = "discovery"
 STAGE_PORTS = "ports"
 STAGE_CHECKS = "checks"
+STAGE_WEB = "web"  # task target: the origin host; key: the web target label
 
 type FinalStatus = Literal["completed", "interrupted", "paused"]
 _WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
@@ -76,6 +79,7 @@ class ScanRunner:
         clock: Callable[[], datetime] = _utc_now,
         on_host: Callable[[Host], None] | None = None,
         checks: Callable[[Host], Awaitable[HostResult]] | None = None,
+        web: WebStage | None = None,
     ) -> None:
         self._scan_id = scan_id
         self._guard = guard
@@ -90,6 +94,7 @@ class ScanRunner:
         self._clock = clock
         self._on_host = on_host
         self._checks = checks
+        self._web = web
         self._window_closed = False
         # Set when a stop cut hostname resolution short: part of the scope has
         # no tasks yet, so "no pending tasks" does not mean "done".
@@ -361,6 +366,77 @@ class ScanRunner:
 
         await self._cancellable(all_hosts())
 
+    async def _web_one(self, target: CrawlTarget, gate: asyncio.Semaphore) -> None:
+        assert self._web is not None
+        host = target.origin.host
+
+        def mark(status: Literal["done", "skipped", "failed"], detail: str) -> None:
+            self._store.mark_task(self._scan_id, host, STAGE_WEB, target.label, status, detail)
+
+        async with gate:
+            if self._should_stop():
+                return
+            try:
+                outcome = await self._web.run(target)
+            except AuditError:
+                raise  # cannot record: stop the scan
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, f"web target {target.label}")
+                if not self._window_closed:
+                    mark("skipped", exc.decision.reason.value)
+                return
+            except UnresolvableHostError:
+                self._note(f"web target {target.label}: host does not resolve; skipped")
+                mark("skipped", "does not resolve")
+                return
+            except HostDegradedError:
+                self._note(f"web target {target.label}: stopped answering; skipped")
+                mark("skipped", "host stopped answering")
+                return
+            except Exception as exc:
+                mark("failed", f"{type(exc).__name__}: {exc}"[:300])
+                self._note(f"web target {target.label}: failed ({type(exc).__name__})")
+                log.exception("web_target_failed", target=target.label)
+                return
+            self._store.save_web_target(self._scan_id, target.label, outcome.summary, outcome.pages)
+            if outcome.findings:
+                self._store.save_findings(self._scan_id, outcome.findings)
+            for note in outcome.notes:
+                self._note(note)
+            mark("done", f"{len(outcome.pages)} page(s), {len(outcome.findings)} finding(s)")
+            self._audit.write(
+                "web_target_done",
+                {
+                    "scan_id": self._scan_id,
+                    **{k: v for k, v in outcome.summary.items() if k != "skipped"},
+                    "findings": sorted({f.plugin_id for f in outcome.findings}),
+                },
+            )
+
+    async def _run_web(self) -> None:
+        if self._web is None or not self._web.plan.enabled:
+            return
+        targets = {t.label: t for t in self._web.targets(self._store.hosts(self._scan_id))}
+        # Registered before the stop test, as for the checks.
+        self._store.add_tasks(
+            self._scan_id, [(t.origin.host, STAGE_WEB, t.label) for t in targets.values()]
+        )
+        if self._should_stop():
+            return
+        pending = [
+            targets[t.key]
+            for t in self._store.tasks(self._scan_id, "pending")
+            if t.stage == STAGE_WEB and t.key in targets
+        ]
+        if not pending:
+            return
+        gate = asyncio.Semaphore(self._parallel)
+
+        async def all_targets() -> None:
+            await asyncio.gather(*(self._web_one(t, gate) for t in pending))
+
+        await self._cancellable(all_targets())
+
     # -- entry point --------------------------------------------------------
 
     async def run(self, *, resume: bool = False) -> ScanSummary:
@@ -388,6 +464,7 @@ class ScanRunner:
             await self._discover()
             await self._scan_ports(self._pending(STAGE_PORTS))
             await self._run_checks()
+            await self._run_web()
 
         # Partial failures an engine survived (e.g. one Nmap batch of several).
         for warning in getattr(self._scanner, "warnings", ()):

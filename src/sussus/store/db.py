@@ -32,7 +32,7 @@ from sussus.findings.models import CheckRun, Finding
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -95,6 +95,31 @@ CREATE TABLE IF NOT EXISTS check_runs (
     status TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
+);
+
+-- Schema 3. One row per web target of a scan (listed, or a web service found):
+-- what was crawled, skipped and not reached (JSON object). Written when the
+-- target is finished; a resumed scan redoes an unfinished target as a whole.
+CREATE TABLE IF NOT EXISTS web_targets (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    target TEXT NOT NULL,  -- origin and base path, e.g. https://app.example/shop/
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, target)
+);
+
+-- Schema 3. The pages of a web target, in crawl order. Query values are masked
+-- (?id=<5>) and bodies are not kept: the SHA-256 shows whether a page changed.
+CREATE TABLE IF NOT EXISTS web_pages (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    target TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    depth INTEGER NOT NULL,
+    status INTEGER NOT NULL,
+    content_type TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, target, seq)
 );
 """
 
@@ -304,6 +329,72 @@ class EngagementStore:
                 if key not in seen or when < seen[key]:
                     seen[key] = when
         return {key: when.isoformat() for key, when in seen.items()}
+
+    def save_web_target(
+        self,
+        scan_id: str,
+        target: str,
+        summary: dict[str, object],
+        pages: Iterable[dict[str, object]],
+    ) -> None:
+        """Store one finished web target and its pages, replacing an earlier run."""
+        with self._db:
+            self._db.execute(
+                "DELETE FROM web_pages WHERE scan_id = ? AND target = ?", (scan_id, target)
+            )
+            self._db.execute(
+                "INSERT OR REPLACE INTO web_targets(scan_id, target, data) VALUES (?, ?, ?)",
+                (scan_id, target, json.dumps(summary, sort_keys=True)),
+            )
+            self._db.executemany(
+                "INSERT INTO web_pages(scan_id, target, seq, url, depth, status, content_type,"
+                " sha256, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        scan_id,
+                        target,
+                        seq,
+                        page["url"],
+                        page["depth"],
+                        page["status"],
+                        page["content_type"],
+                        page["sha256"],
+                        json.dumps(page.get("data", {}), sort_keys=True),
+                    )
+                    for seq, page in enumerate(pages)
+                ],
+            )
+
+    def web_targets(self, scan_id: str) -> list[dict[str, Any]]:
+        """Summaries of the scan's web targets; empty before schema 3."""
+        try:
+            rows = self._db.execute(
+                "SELECT data FROM web_targets WHERE scan_id = ? ORDER BY target", (scan_id,)
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # a store opened read-only that predates schema 3
+        return [json.loads(data) for (data,) in rows]
+
+    def web_pages(self, scan_id: str, target: str) -> list[dict[str, Any]]:
+        try:
+            rows = self._db.execute(
+                "SELECT url, depth, status, content_type, sha256, data FROM web_pages "
+                "WHERE scan_id = ? AND target = ? ORDER BY seq",
+                (scan_id, target),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [
+            {
+                "url": url,
+                "depth": depth,
+                "status": status,
+                "content_type": kind,
+                "sha256": sha,
+                "data": json.loads(data),
+            }
+            for url, depth, status, kind, sha, data in rows
+        ]
 
     def tasks(self, scan_id: str, status: TaskStatus | None = None) -> list[TaskRecord]:
         query = "SELECT target, stage, key, status, detail FROM tasks WHERE scan_id = ?"

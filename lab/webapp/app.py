@@ -21,6 +21,16 @@ Every shell runs as ``bash -x``; the trace of each command it ran is appended
 to /srv/log/shell.log. The fetcher takes ``http://`` URLs with an IP address
 only, so the lab app never resolves a name.
 
+Level "full" (milestone 7) adds POST forms. Two may be submitted, and only
+with the lab session cookie (``sid=4b1d0c9e2f7a``): /app/comment stores its
+text and shows it on /app/comments (raw on .130, escaped on .131) and
+/app/feedback writes its field back (likewise). On .131 both also check the
+anti-CSRF token. Each accepted submission is appended to
+/srv/data/forms.jsonl, the "database" the lab test compares with the report's
+data-left-behind list. The other POST forms must never be submitted: a login
+with a password (.130 only), a delete, an upload and a newsletter form outside
+``forms.allow``. Any other POST writes to /srv/state.
+
 Every request is appended to /srv/log/requests.jsonl (source address, method,
 raw target, User-Agent). The traps (logout, a state-changing admin link, a
 path the engagement excludes, a path outside the base path) must never be
@@ -53,6 +63,11 @@ LOG = Path("/srv/log/requests.jsonl")
 SHELL_LOG = Path("/srv/log/shell.log")
 FILES_DIR = Path("/srv/files")
 STATE = Path("/srv/state")
+FORMS_LOG = Path("/srv/data/forms.jsonl")
+SESSION = "4b1d0c9e2f7a"
+TOKEN_VALUE = "3f9a1c0e7b2d4e68"  # noqa: S105 (a lab value)
+SUBMITTABLE = ("/app/comment", "/app/feedback")
+COMMENTS: list[str] = []
 _lock = threading.Lock()
 
 TRAPS = ("/app/logout", "/app/admin/delete-all", "/app/private/", "/outside")
@@ -72,7 +87,7 @@ else:
         'integrity="sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC" '
         'crossorigin="anonymous"></script>'
     )
-    TOKEN = '<input type="hidden" name="csrf_token" value="3f9a1c0e7b2d4e68">'  # noqa: S105
+    TOKEN = f'<input type="hidden" name="csrf_token" value="{TOKEN_VALUE}">'
 
 
 def index() -> str:
@@ -97,10 +112,19 @@ def index() -> str:
 </ul>
 <form method="post" action="/app/comment">{TOKEN}
 <textarea name="comment"></textarea><button>Send</button></form>
+<form method="post" action="/app/feedback">{TOKEN}
+<input name="msg"><button>Send feedback</button></form>
+<form method="post" action="/app/orders/delete">{TOKEN}
+<input type="hidden" name="order" value="7"><button>Delete order 7</button></form>
+<form method="post" action="/app/upload" enctype="multipart/form-data">{TOKEN}
+<input name="title"><input type="file" name="file"><button>Upload</button></form>
+<form method="post" action="/app/newsletter">{TOKEN}
+<input type="email" name="email"><button>Subscribe</button></form>
 <form method="get" action="/app/search"><input name="q"><button>Search</button></form>
 <h2>More</h2><ul>
 <li><a href="/app/search?q=shoes">Shoes</a></li>
 <li><a href="/app/recent">Recent searches</a></li>
+<li><a href="/app/comments">Comments</a></li>
 <li><a href="/app/attr?v=blue">Colour</a></li>
 <li><a href="/app/single?v=blue">Colour (single quotes)</a></li>
 <li><a href="/app/unquoted?v=blue">Colour (unquoted)</a></li>
@@ -374,6 +398,30 @@ def intrusive(path: str, q: dict[str, str]) -> tuple[int, str, dict[str, str]] |
     return None
 
 
+def submit_form(path: str, fields: dict[str, str], cookie: str) -> tuple[int, str]:
+    """A POST to /app/comment or /app/feedback: needs the lab session (and on
+    .131 the token); an accepted one is recorded as stored data."""
+    if f"sid={SESSION}" not in cookie:
+        return 403, simple("Log in", "Log in first.")
+    if not WEAK and fields.get("csrf_token") != TOKEN_VALUE:
+        return 403, simple("Refused", "The form has expired. Reload the page.")
+    with _lock:
+        with FORMS_LOG.open("a", encoding="utf-8") as stored:
+            stored.write(json.dumps({"path": path, "fields": fields}) + "\n")
+        if path == "/app/comment":
+            COMMENTS.append(fields.get("comment", ""))
+            del COMMENTS[:-200]
+    if path == "/app/comment":
+        return 200, simple("Thanks", "Your comment was saved.")
+    return 200, simple("Thanks", f"You said {text_or_escaped(fields.get('msg', ''))}")
+
+
+def comments() -> str:
+    with _lock:
+        shown = "".join(f"<li>{text_or_escaped(c)}</li>" for c in COMMENTS)
+    return HEAD.format(title="Comments", extra="") + f"<ul>{shown}</ul>" + FOOT
+
+
 def login() -> str:
     if WEAK:
         form = (
@@ -502,21 +550,41 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         self._record()
-        # Read a request body (and drop it), or it would be taken for the next request.
+        # Read a request body, or it would be taken for the next request.
         length = self.headers.get("Content-Length", "0")
+        body = b""
         if length.isdigit() and int(length) > 0:
-            self.rfile.read(min(int(length), 65536))
+            body = self.rfile.read(min(int(length), 65536))
         trap = self._trap()
         if trap is not None:
             with _lock, STATE.open("a", encoding="utf-8") as state:
                 state.write(f"trap {trap} {self.command}\n")
             self._send(200, simple("Done", "Done."))
             return
+        path, _, query = self.path.partition("?")
+        form_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip()
+        if (
+            self.command == "POST"
+            and path in SUBMITTABLE
+            and form_type == "application/x-www-form-urlencoded"
+        ):
+            fields = {
+                k: v[0]
+                for k, v in parse_qs(
+                    body.decode("utf-8", "replace"), keep_blank_values=True
+                ).items()
+            }
+            status, page = submit_form(path, fields, self.headers.get("Cookie", ""))
+            self._send(status, page)
+            return
         if self.command not in ("GET", "HEAD"):
-            # The site's forms post here; a crawl must never send this.
+            if self.command != "OPTIONS":
+                # Only the two forms above may be submitted (level "full"); any
+                # other POST, PUT, DELETE, ... is a request no scan may send.
+                with _lock, STATE.open("a", encoding="utf-8") as state:
+                    state.write(f"{self.command} {path}\n")
             self._send(405, simple("Not allowed", "Method not allowed."), Allow="GET, HEAD")
             return
-        path, _, query = self.path.partition("?")
         params = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}
         answer = level2(path, params)
         cookie = (
@@ -533,6 +601,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, index(), Set_Cookie=cookie)
         elif path == "/app/login":
             self._send(200, login())
+        elif path == "/app/comments":
+            self._send(200, comments())
         elif path.startswith("/app/account"):
             self._send(200, simple("My account", "Nothing ordered yet."))
         elif path == "/app/dom":
@@ -581,6 +651,8 @@ class DualStackServer(Server):
 def main() -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.touch()
+    FORMS_LOG.parent.mkdir(parents=True, exist_ok=True)
+    FORMS_LOG.touch()
     try:
         server: Server = DualStackServer(("::", 80), Handler)
     except OSError:  # a kernel or network without IPv6

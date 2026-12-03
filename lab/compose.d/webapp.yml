@@ -18,6 +18,11 @@
 #   mariadb   /app/user  (lab/webapp/db/mariadb.sql)
 #   postgres  /app/invoice (lab/webapp/db/postgres.sql)
 # Shell commands the pages run are traced to /srv/log/shell.log.
+#
+# Level full: POST /app/comment (stored, shown on /app/comments) and
+# /app/feedback (echoed) need the lab session cookie sid=4b1d0c9e2f7a (and on
+# .131 the token); accepted ones are appended to /srv/data/forms.jsonl. Any
+# other POST (login, orders/delete, upload, newsletter) writes to /srv/state.
 x-webapp: &webapp
   build: ./webapp
   healthcheck:

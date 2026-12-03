@@ -1037,6 +1037,137 @@ def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> No
     assert hard and all(c.startswith("echo ") for c in hard), hard  # quoted: one echo each
 
 
+FULL_ID = "LAB-WEB-004"
+FULL_ALLOW = "[/app/comment, /app/feedback, /app/login, /app/orders/, /app/upload]"
+FULL_SECTION = f"""
+web:
+  level: full
+  browser: false
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.130/app/
+      environment: production
+      session: cookie
+      exclude: ["/app/private/"]
+      forms:
+        allow: {FULL_ALLOW}
+    - url: http://172.28.0.131/app/
+      environment: test
+      session: cookie
+      exclude: ["/app/private/"]
+      forms:
+        allow: {FULL_ALLOW}
+  limits:
+    active_requests_per_target: 1500
+    form_submissions_per_target: 300
+"""
+FULL_FINDINGS_SQL = INTRUSIVE_FINDINGS_SQL.replace(INTRUSIVE_ID, FULL_ID)
+LAB_SESSION = "sid=4b1d0c9e2f7a"
+_MARKER = re.compile(r"sus[a-z2-7]{10}")
+
+
+def _forms_stored(service: str) -> list[dict[str, Any]]:
+    log = compose("exec", "-T", service, "cat", "/srv/data/forms.jsonl").stdout
+    return [json.loads(line) for line in log.splitlines()]
+
+
+def test_level_full_submits_only_allowed_forms_and_reports_what_it_left() -> None:
+    """Level "full" (milestone 7) against lab/webapp with the lab session: on .130
+    the comment form stores raw text (stored XSS), the feedback form echoes raw
+    (reflected XSS in a form) and neither checks a token (CSRF); on .131 both
+    encode and check the token. A production target needs its own confirmation.
+    What the application stored is exactly the report's data-left-behind list;
+    the login (password), delete, upload and newsletter forms are never sent."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", FULL_ID,
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-full.yaml"
+    path.write_text(engagement + FULL_SECTION, encoding="utf-8")
+    # The session file is the operator's: written in the scanner, owner-only.
+    scanner("sh", "-c", f"umask 077 && printf '{LAB_SESSION}\\n' > /home/sussus/lab-session")
+    services = ("webapp-weak", "webapp-hard")
+    command = (
+        "sussus", "scan", "/work/engagement-full.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", FULL_ID, "--web-session-file", "/home/sussus/lab-session",
+    )  # fmt: skip
+
+    # Without --confirm-production nothing is sent to the production target.
+    seen = {s: len(_webapp_requests(s)) for s in services}
+    refused = scanner(*command, check=False)
+    assert refused.returncode != 0, refused.stdout
+    assert "--confirm-production" in refused.stdout + refused.stderr
+    assert {s: len(_webapp_requests(s)) for s in services} == seen
+
+    before = canary_hits()
+    stored_before = {s: len(_forms_stored(s)) for s in services}
+    out = scanner(*command, "--confirm-production", FULL_ID).stdout
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "level full sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", FULL_FINDINGS_SQL).stdout)
+    found: dict[str, set[tuple[str, str, str]]] = {}
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        key = (plugin, urlsplit(finding["location"]).path, finding.get("parameter", ""))
+        found.setdefault(host, set()).add(key)
+        assert "4b1d0c9e2f7a" not in data, "the session went into a finding"
+    weak = found.get("172.28.0.130", set())
+    for planted in (
+        ("web-xss-stored", "/app/", "comment"),
+        ("web-xss-reflected-post", "/app/", "msg"),
+        ("web-csrf-verified", "/app/", ""),
+    ):
+        assert any(k[:2] == planted[:2] and planted[2] in k[2] for k in weak), (planted, weak)
+    hard = {k for k in found.get("172.28.0.131", set()) if k[0] in (
+        "web-xss-stored", "web-xss-reflected-post", "web-csrf-verified")}  # fmt: skip
+    assert hard == set(), f"false positives on the hardened twin: {hard}"
+
+    for label, target in stored["targets"].items():
+        forms = target["forms"]
+        service = "webapp-weak" if "172.28.0.130" in label else "webapp-hard"
+        assert target["stopped"] == "" and forms["stopped"] == "", (label, forms)
+        assert forms["session"] is True and forms["csrf_tested"] == 2, (label, forms)
+        assert target["checks"]["web-csrf-verified"] == "ran", (label, target["checks"])
+        refusals = {"deny_list": 1, "not_in_forms_allow": 1, "not_urlencoded": 1}
+        if service == "webapp-weak":
+            refusals["password_field"] = 1  # .131 has no login form
+        assert forms["refused"] == refusals, (label, forms["refused"])
+        submissions = forms["submissions"]
+        assert len(submissions) == forms["submitted"] > 0, (label, forms)
+        assert {s["path"] for s in submissions} == {"/app/comment", "/app/feedback"}, label
+
+        # Every POST that reached the application is in the list, and nothing else.
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        posts = [r for r in ours if r["method"] == "POST"]
+        assert len(posts) == len(submissions), (label, len(posts), len(submissions))
+        assert {r["target"] for r in posts} == {"/app/comment", "/app/feedback"}, posts
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS", "POST"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        # The difference in the application's data is exactly that list: one row
+        # per accepted submission, and each row's markers are reported.
+        new_rows = _forms_stored(service)[stored_before[service] :]
+        accepted = [s for s in submissions if s["status"] == "200"]
+        assert len(new_rows) == len(accepted) > 0, (label, len(new_rows), len(accepted))
+        reported = {m for s in submissions for m in s["markers"]}
+        unmarked = 0
+        for row in new_rows:
+            markers = {m for v in row["fields"].values() for m in _MARKER.findall(v)}
+            assert markers <= reported, (row, sorted(reported)[:5])
+            unmarked += not markers
+        # A probe value without a marker (rare) is listed with none, row for row.
+        assert unmarked == sum(1 for s in accepted if not s["markers"]), label
+        if service == "webapp-hard":
+            # The forged submissions (no token, another site) were refused.
+            assert len(accepted) < len(submissions), label
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)  # no other form was posted
+
+
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:
     """Runs last (file order): all scans and checks above have run against the lab."""
     assert lab_state() == STATE["before"]

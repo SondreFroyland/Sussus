@@ -1171,6 +1171,30 @@ Adversarial review of the above (same day), one blocking finding and four to fix
   named by the server itself. Apps in an IIS virtual directory are not covered by the
   trace check.
 
+A second review, of those fixes (four lenses, each finding re-checked by a separate
+verifier), confirmed one more blocking gap and five smaller ones:
+
+- Blocking: an encoded semicolon passed every rule. `/actuator%3Bx/env%3Bx` reaches
+  Tomcat as `/actuator;x/env;x` behind nginx, which decodes before it proxies. Checked on
+  local containers: env and a thread dump, and a heap dump through a `Sitemap:` line.
+  `_lenient` now decodes `%uXXXX`, then every percent-escape once, and only then drops
+  path parameters. Segment names are also read without their parameters.
+- `/manage/configprops/<prefix>` was not refused (Boot 2.5+ has a prefix selector). A
+  segment after any Spring Boot 1.x name is now read as a selector, as for env.
+- Refusing every URL longer than the crawler's cap lost a DOM-XSS finding on a page near
+  the cap: the probe's own visit with a marker was refused. The browser now judges long
+  URLs without the cap and refuses only those that cannot be read. The extension rule
+  also refused `/assets/env.js`, which single-page apps load for their configuration.
+  Static-file extensions are now let through for the Spring Boot 1.x names (heapdump,
+  jolokia and the profiler stay refused with any extension).
+- The maskers missed tokens in paths the rules refuse (`/_profiler//t`, `/_wdt./t`,
+  `/_profiler.php/t`, `%u` escapes). There is now one masker, in `web/urls.py`, which the
+  browser imports. It reads a segment as `debug_endpoint` does and masks every segment
+  after it. A stored redirect also drops credentials and the fragment (an OAuth callback
+  carries its token there).
+- Tests that only one rule can satisfy now cover the trailing-dot rule and the sitemap's
+  `.xml` requirement.
+
 The lab job on 07a355e ran the GitHub runner out of disk (the family's Maven, PHP and Mono
 images). The job now removes toolchains the lab does not use before it starts.
 

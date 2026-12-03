@@ -1,0 +1,33 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ eng.info.id }}{% endblock %}
+{% block content %}
+<h1>{{ eng.info.id }} <span class="muted">· {{ eng.info.client }}</span></h1>
+<div class="actions left">
+  <a class="button primary" href="/engagements/{{ eng.info.id }}/scan">+ {{ t("new_scan_same") }}</a>
+  {% if scans|length >= 2 %}<a class="button" href="/engagements/{{ eng.info.id }}/diff">{{ t("diff") }}</a>{% endif %}
+</div>
+<div class="two">
+<section class="panel">
+  {% include "_engagement_summary.html.j2" %}
+  <details><summary>engagement.yaml</summary><pre class="mono small">{{ yaml_text }}</pre></details>
+</section>
+<section class="panel">
+  <h2>{{ t("scans") }}</h2>
+  {% if scans %}
+  <table class="list">
+  <thead><tr><th>{{ t("scan") }}</th><th>{{ t("started") }}</th><th>{{ t("status") }}</th></tr></thead>
+  <tbody>
+  {% for s in scans %}
+  <tr><td><a class="mono" href="/scans/{{ eng.info.id }}/{{ s.id }}">{{ s.id }}</a></td>
+      <td class="small">{{ s.started_at[:16].replace("T", " ") }}</td>
+      <td>{% set st = shown_status(s) %}<span class="status status-{{ st }}">{{ t("status_" ~ st) }}</span></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}<p class="muted">–</p>{% endif %}
+  {% if reports %}
+  <h2>{{ t("reports_written") }}</h2>
+  <ul class="tight">{% for r in reports %}<li><a href="/reports/{{ eng.info.id }}/{{ r }}">{{ r }}</a></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

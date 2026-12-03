@@ -31,11 +31,10 @@ from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.logging import configure_logging
 from sussus.net.sync_client import SyncClient
+from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
-from sussus.report.exports import report_to_dict, to_csv
-from sussus.report.html import render_html
-from sussus.report.model import LANGUAGES, ReportData, build_report
+from sussus.report.model import LANGUAGES
 from sussus.scan.plan import ScanPlan
 from sussus.scan.profiles import (
     DEFAULT_PROFILE,
@@ -49,6 +48,7 @@ from sussus.scan.profiles import (
 from sussus.scan.runner import ScanSummary
 from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
+from sussus.service.report import FORMATS, ReportError, write_reports
 from sussus.service.scan import (
     EXIT_INCOMPLETE as EXIT_INCOMPLETE,
 )
@@ -70,6 +70,8 @@ from sussus.service.scan import (
     write_dry_run,
 )
 from sussus.store.db import EngagementStore
+from sussus.ui.app import UiApp, UiConfig
+from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
 
@@ -612,6 +614,80 @@ def new(
     _live_scan(request, None, interactive=True)
 
 
+@app.command()
+def ui(
+    port: Annotated[
+        int, typer.Option("--port", min=0, max=65535, help="Port on 127.0.0.1 (0: any free port).")
+    ] = 0,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Only print the address; do not open a browser.")
+    ] = False,
+    data_dir: Annotated[
+        Path,
+        typer.Option("--data-dir", help="Directory for engagement files and scan data."),
+    ] = Path("engagements"),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Directory for audit logs.")
+    ] = Path("audit"),
+    profiles_dir: ProfilesDirOption = DEFAULT_PROFILES_DIR,
+    reports_dir: Annotated[
+        Path, typer.Option("--reports-dir", help="Directory for reports.")
+    ] = Path("reports"),
+    engine: Annotated[
+        str, typer.Option("--engine", help="auto (Nmap if installed), nmap or connect.")
+    ] = "auto",
+    db_path: Annotated[
+        Path, typer.Option("--db", help="Local vulnerability database (see: sussus db sync).")
+    ] = DEFAULT_VULNDB,
+    settings_path: Annotated[
+        Path | None,
+        typer.Option("--settings", help="Remembered answers (default: ~/.sussus/operator.json)."),
+    ] = None,
+) -> None:
+    """Open the web interface: choose a kind of scan, fill in a form, follow it live.
+
+    Listens on 127.0.0.1 only. Access needs the secret link printed here.
+    """
+    if engine not in ("auto", "nmap", "connect"):
+        _fail("--engine must be auto, nmap or connect")
+    config = UiConfig(
+        data_dir=data_dir,
+        audit_dir=audit_dir,
+        profiles_dir=profiles_dir,
+        reports_dir=reports_dir,
+        vulndb_path=db_path,
+        settings_path=settings_path or default_settings_path(),
+        engine=engine,
+        os_user=_os_user(),
+    )
+    application = UiApp(config, Gate(port=0))
+    try:
+        server = UiServer(application, port)
+    except OSError as exc:
+        _fail(f"cannot listen on 127.0.0.1:{port}: {exc.strerror or exc}")
+    application.gate = Gate(port=server.port)
+    url = application.gate.start_url
+    typer.echo("Sussus web UI on this machine only (127.0.0.1). Open this link:")
+    typer.echo(f"  {url}")
+    typer.echo("The link holds a secret key: do not share it. Stop with Ctrl+C.")
+    if not no_browser and not open_browser(url):
+        typer.echo("(could not open a browser; copy the link above)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        job = application.job
+        if job is not None and job.alive:
+            typer.echo("\nStopping the running scan cleanly (Ctrl+C again to abort)...", err=True)
+            job.stop()
+            try:
+                job.join()
+            except KeyboardInterrupt:
+                typer.echo(f"Aborted. Resume scan {job.scan_id} from the UI or the CLI.", err=True)
+                raise typer.Exit(EXIT_INCOMPLETE) from None
+    finally:
+        server.close()
+
+
 @audit_app.command("verify")
 def audit_verify(
     file: Annotated[Path, typer.Argument(help="Audit log (.jsonl)", show_default=False)],
@@ -811,7 +887,7 @@ def profiles_show(
 DataDirOption = Annotated[
     Path, typer.Option("--data-dir", help="Directory for per-engagement scan data.")
 ]
-_FORMATS = ("html", "json", "csv")
+_FORMATS = FORMATS
 
 
 def _open_store(eng: LoadedEngagement, data_dir: Path) -> EngagementStore:
@@ -834,14 +910,6 @@ def _scan_or_fail(store: EngagementStore, engagement_id: str, scan_id: str | Non
     if not any(s.id == scan_id for s in scans):
         _fail(f"no scan {scan_id!r} for engagement {engagement_id}")
     return scan_id
-
-
-def _write_private(path: Path, data: bytes) -> None:
-    """Reports hold customer data: owner-only on POSIX, like the engagement store."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        out.write(data)
 
 
 @app.command()
@@ -894,51 +962,29 @@ def report(
     store = _open_store(loaded, data_dir)
     try:
         chosen = _scan_or_fail(store, eng.info.id, scan_id)
-        comparison = None
         if baseline is not None:
             _scan_or_fail(store, eng.info.id, baseline)
-            comparison = diff_scans(
-                ScanSnapshot.from_store(store, baseline), ScanSnapshot.from_store(store, chosen)
-            )
-        data = build_report(
+        written = write_reports(
+            loaded,
             store,
             chosen,
             lang=language,
             plugins=plugins,
-            now=_utc_now(),
-            engagement_file=loaded.raw,
-            diff=comparison,
+            out_dir=out_dir or Path("reports") / eng.info.id,
+            formats=wanted,
+            baseline=baseline,
         )
-    except (sqlite3.Error, ValueError) as exc:
-        _fail(f"cannot read scan data: {exc}")
+    except ReportError as exc:
+        _fail(str(exc))
     finally:
         store.close()
-
-    target = out_dir or Path("reports") / eng.info.id
-    stem = f"{eng.info.id}-{chosen}-{language}"
-    rendered = {
-        "html": lambda: render_html(data).encode("utf-8"),
-        "json": lambda: _json_report(data).encode("utf-8"),
-        "csv": lambda: to_csv(data).encode("utf-8-sig"),  # the BOM makes Excel read UTF-8
-    }
-    try:
-        for fmt in wanted:
-            path = target / f"{stem}.{fmt}"
-            _write_private(path, rendered[fmt]())
-            typer.echo(f"Wrote {path}")
-    except OSError as exc:
-        _fail(f"cannot write report: {exc}")
+    for path in written.paths:
+        typer.echo(f"Wrote {path}")
+    data = written.data
     if data.engagement_note:
         typer.echo(f"Note: {data.engagement_note}")
     if data.scan.status != "completed":
         typer.echo(f"Note: scan {chosen} is {data.scan.status}; the report says so on its cover.")
-
-
-def _json_report(data: ReportData) -> str:
-    document = report_to_dict(data)
-    if data.diff is not None:
-        document["diff"] = diff_to_dict(data.diff)
-    return json.dumps(document, indent=2, ensure_ascii=False)
 
 
 @app.command()

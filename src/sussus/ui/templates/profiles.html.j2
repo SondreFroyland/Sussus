@@ -1,0 +1,29 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("profiles_title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("profiles_title") }}</h1>
+<p class="help">{{ t("profiles_help") }}</p>
+{% if message %}<p class="ok-box">{{ message }}</p>{% endif %}
+{% if problem %}<p class="error-box">{{ problem }}</p>{% endif %}
+<p><a class="button primary" href="/profiles/edit">+ {{ t("new_profile") }}</a></p>
+<table class="list">
+<thead><tr><th>{{ t("profile_name") }}</th><th>{{ t("ports") }}</th><th>{{ t("checks") }}</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td><strong>{{ r.text.name }}</strong> <span class="mono small muted">{{ r.profile.id }}</span>{% if not r.builtin %} <span class="tag">{{ t("custom") }}</span>{% endif %}<br><span class="small">{{ r.text.description }}</span></td>
+  <td class="mono small">{{ r.profile.ports }}</td>
+  <td class="small">{{ r.checks }}</td>
+  <td class="nowrap">
+    <a class="button small" href="/new?profile={{ r.profile.id }}">{{ t("use_profile") }}</a>
+    <a class="button small" href="/profiles/edit?copy={{ r.profile.id }}">{{ t("copy") }}</a>
+    {% if not r.builtin %}
+    <a class="button small" href="/profiles/edit?id={{ r.profile.id }}">{{ t("edit") }}</a>
+    <form method="post" action="/profiles/{{ r.profile.id }}/delete" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="small danger">{{ t("delete") }}</button></form>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

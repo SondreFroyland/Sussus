@@ -217,6 +217,7 @@ class TestJson:
             "scan_sussus_version",
             "checks_enabled",
             "checks",
+            "profile",
             "vulndb",
             "vulndb_stale",
             "notes",

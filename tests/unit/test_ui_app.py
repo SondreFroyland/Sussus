@@ -1,0 +1,421 @@
+"""The web UI application, called directly (no socket): ``UiApp.handle``.
+
+The full start -> scan -> report flow probes a server on 127.0.0.1 only.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import re
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+import pytest
+import yaml
+
+from sussus.audit.log import verify_audit_log
+from sussus.ui.app import UiApp, UiConfig
+from sussus.ui.http import UiRequest, UiResponse
+from sussus.ui.security import COOKIE, Gate
+from tests.helpers import engagement_dict
+
+PORT = 8765
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    connections = 0
+
+    def setup(self) -> None:
+        _Handler.connections += 1
+        super().setup()
+
+    def do_HEAD(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def http_port() -> Iterator[int]:
+    _Handler.connections = 0
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def ui(tmp_path: Path) -> UiApp:
+    config = UiConfig(
+        data_dir=tmp_path / "engagements",
+        audit_dir=tmp_path / "audit",
+        profiles_dir=tmp_path / "profiles",
+        reports_dir=tmp_path / "reports",
+        vulndb_path=tmp_path / "vulndb" / "vulndb.sqlite",
+        settings_path=tmp_path / "operator.json",
+        engine="connect",
+        os_user="tester",
+    )
+    return UiApp(config, Gate(port=PORT))
+
+
+def _headers(ui: UiApp, *, signed_in: bool = True, **extra: str) -> dict[str, str]:
+    headers = {"host": f"127.0.0.1:{PORT}"}
+    if signed_in:
+        headers["cookie"] = f"{COOKIE}={ui.gate.session}"
+    headers.update({k.replace("_", "-"): v for k, v in extra.items()})
+    return headers
+
+
+def get(ui: UiApp, target: str, **kw: object) -> UiResponse:
+    return ui.handle(UiRequest("GET", target, _headers(ui, **kw)))  # type: ignore[arg-type]
+
+
+def post(
+    ui: UiApp,
+    target: str,
+    fields: dict[str, str] | list[tuple[str, str]],
+    *,
+    csrf: bool = True,
+    origin: str | None = None,
+) -> UiResponse:
+    flat = list(fields.items()) if isinstance(fields, dict) else list(fields)
+    if csrf:
+        flat.append(("csrf", ui.gate.csrf))
+    headers = _headers(ui, content_type="application/x-www-form-urlencoded")
+    headers["origin"] = origin if origin is not None else f"http://127.0.0.1:{PORT}"
+    return ui.handle(UiRequest("POST", target, headers, urlencode(flat).encode()))
+
+
+def body(response: UiResponse) -> str:
+    return response.body.decode("utf-8")
+
+
+def own_system_form(port: int | str = 8088, **extra: str) -> dict[str, str]:
+    return {
+        "profile": "web",
+        "mode": "own_system",
+        "targets": "127.0.0.1",
+        "operator_name": "Ola Tester",
+        "operator_contact": "ola@example.org",
+        "window": "now",
+        "window_hours": "2",
+        "speed": "normal",
+        "ports": str(port),
+        "skip_discovery": "on",
+    } | extra
+
+
+def preview(ui: UiApp, form: dict[str, str]) -> tuple[str, str]:
+    """Preview a new scan; returns the pending id and the engagement id to type."""
+    response = post(ui, "/new", form)
+    assert response.status == 200, body(response)
+    page = body(response)
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    expect = re.search(r'data-expect="([^"]+)"', page)
+    assert pending and expect, page
+    return pending.group(1), expect.group(1)
+
+
+# -- the gate -----------------------------------------------------------------------
+
+
+def test_token_is_exchanged_for_a_strict_cookie(ui: UiApp) -> None:
+    response = get(ui, f"/?token={ui.gate.token}", signed_in=False)
+    assert response.status == 303
+    assert response.header("Location") == "/"
+    cookie = response.header("Set-Cookie") or ""
+    assert cookie.startswith(f"{COOKIE}={ui.gate.session}")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+
+
+@pytest.mark.parametrize("target", ["/", "/new", "/profiles", "/?token=wrong", "/?token="])
+def test_refuses_without_the_session_cookie(ui: UiApp, target: str) -> None:
+    response = get(ui, target, signed_in=False)
+    assert response.status == 403
+    assert ui.gate.session not in body(response)
+    assert ui.gate.csrf not in body(response)
+
+
+def test_refuses_a_wrong_cookie(ui: UiApp) -> None:
+    request = UiRequest("GET", "/", {"host": f"127.0.0.1:{PORT}", "cookie": f"{COOKIE}=nope"})
+    assert ui.handle(request).status == 403
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.example:8765", "127.0.0.1", "127.0.0.1:1", "localhost.evil:8765", ""]
+)
+def test_refuses_a_foreign_host_header(ui: UiApp, host: str) -> None:
+    """DNS rebinding: a page on another name that resolves to 127.0.0.1."""
+    headers = _headers(ui)
+    headers["host"] = host
+    assert ui.handle(UiRequest("GET", "/", headers)).status == 400
+    # Even with the right token.
+    request = UiRequest("GET", f"/?token={ui.gate.token}", {"host": host})
+    response = ui.handle(request)
+    assert response.status == 400 and response.header("Set-Cookie") is None
+
+
+def test_localhost_is_accepted(ui: UiApp) -> None:
+    headers = _headers(ui)
+    headers["host"] = f"localhost:{PORT}"
+    assert ui.handle(UiRequest("GET", "/", headers)).status == 200
+
+
+def test_post_needs_the_csrf_token(ui: UiApp, tmp_path: Path) -> None:
+    response = post(ui, "/new", own_system_form(), csrf=False)
+    assert response.status == 403
+    assert not (tmp_path / "audit").exists()
+
+
+def test_post_refuses_a_foreign_origin(ui: UiApp, tmp_path: Path) -> None:
+    for origin in ("http://evil.example", "null", f"http://127.0.0.1:{PORT + 1}"):
+        assert post(ui, "/new", own_system_form(), origin=origin).status == 403
+    assert not (tmp_path / "audit").exists()
+
+
+def test_other_methods_are_refused(ui: UiApp) -> None:
+    response = ui.handle(UiRequest("PUT", "/", _headers(ui)))
+    assert response.status == 405
+
+
+def test_every_response_carries_the_security_headers(ui: UiApp) -> None:
+    for response in (
+        get(ui, "/"),
+        get(ui, "/", signed_in=False),
+        get(ui, "/nowhere"),
+        get(ui, "/static/app.css"),
+    ):
+        csp = response.header("Content-Security-Policy") or ""
+        assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+        assert "unsafe-inline" not in csp
+        assert response.header("X-Frame-Options") == "DENY"
+        assert response.header("X-Content-Type-Options") == "nosniff"
+        assert response.header("Cache-Control") == "no-store"
+
+
+def test_pages_have_no_inline_script(ui: UiApp) -> None:
+    for target in ("/", "/new", "/new?profile=web", "/profiles", "/profiles/edit"):
+        page = body(get(ui, target))
+        assert re.findall(r"<script(?![^>]*\bsrc=)", page) == [], target
+        assert not re.search(r"<[^>]+\son[a-z]+\s*=", page), target
+        assert "javascript:" not in page, target
+
+
+def test_static_files_only_by_name(ui: UiApp) -> None:
+    assert get(ui, "/static/app.js").status == 200
+    assert get(ui, "/static/../app.py").status == 404
+    assert get(ui, "/static/templates/base.html.j2").status == 404
+
+
+def test_unknown_ids_are_not_found(ui: UiApp) -> None:
+    assert get(ui, "/engagements/..").status == 404
+    assert get(ui, "/engagements/NOPE-1").status == 404
+    assert get(ui, "/scans/X-1/not-a-scan").status == 404
+    assert get(ui, "/reports/X-1/..%2F..%2Fetc%2Fpasswd").status == 404
+
+
+# -- new scan -------------------------------------------------------------------------
+
+
+def test_choose_page_lists_the_profiles(ui: UiApp) -> None:
+    page = body(get(ui, "/new"))
+    for profile_id in ("discovery", "quick", "basic", "full", "web", "tls", "infrastructure"):
+        assert f"profile={profile_id}" in page
+
+
+def test_form_errors_are_shown_and_nothing_is_written(ui: UiApp, tmp_path: Path) -> None:
+    response = post(ui, "/new", own_system_form(targets="8.8.8.8", operator_name=""))
+    assert response.status == 200
+    page = body(response)
+    assert "8.8.8.8" in page  # the form keeps what was typed
+    assert "operator" in page.lower()
+    assert not (tmp_path / "audit").exists()
+    assert not (tmp_path / "engagements").exists()
+
+
+def test_preview_sends_nothing_and_writes_a_dry_run(
+    ui: UiApp, tmp_path: Path, http_port: int
+) -> None:
+    _, engagement_id = preview(ui, own_system_form(http_port))
+    assert _Handler.connections == 0
+    # The engagement file is written only when the scan starts.
+    assert not (tmp_path / "engagements").exists()
+    log = tmp_path / "audit" / f"{engagement_id}.jsonl"
+    assert verify_audit_log(log).ok
+    (record,) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert record["event"] == "dry_run"
+    assert record["data"]["via"] == "web-ui"
+    assert record["data"]["profile"] == "web"
+
+
+def test_start_with_a_wrong_id_is_refused(ui: UiApp, tmp_path: Path, http_port: int) -> None:
+    pending, engagement_id = preview(ui, own_system_form(http_port))
+    for typed in ("", engagement_id.lower(), engagement_id + "x"):
+        response = post(ui, "/start", {"pending": pending, "confirm": typed})
+        assert response.status == 200
+        assert "confirm" in body(response).lower()
+    assert ui.job is None
+    assert _Handler.connections == 0
+    assert not (tmp_path / "engagements").exists()
+
+
+def test_start_with_an_unknown_pending_id(ui: UiApp) -> None:
+    assert post(ui, "/start", {"pending": "nope", "confirm": "X"}).status == 410
+
+
+def _wait_for(ui: UiApp, url: str, timeout: float = 60.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while True:
+        data: dict[str, Any] = json.loads(get(ui, url).body)
+        if not data["running"] and data["status"] not in ("running", "stopping"):
+            return data
+        if time.monotonic() > deadline:
+            raise AssertionError(f"scan did not finish: {data}")
+        time.sleep(0.1)
+
+
+def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: int) -> None:
+    pending, engagement_id = preview(ui, own_system_form(http_port))
+    response = post(ui, "/start", {"pending": pending, "confirm": engagement_id})
+    assert response.status == 303, body(response)
+    location = response.header("Location") or ""
+    match = re.fullmatch(rf"/scans/{re.escape(engagement_id)}/([0-9a-f]{{12}})", location)
+    assert match, location
+    scan_id = match.group(1)
+
+    data = _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")
+    assert data["status"] == "completed"
+    assert _Handler.connections > 0  # the positive control
+    hosts = data["hosts"]
+    assert isinstance(hosts, list) and len(hosts) == 1
+    assert [s["port"] for s in hosts[0]["services"]] == [http_port]
+
+    # The engagement file was written with the scan, and the page shows it.
+    assert (tmp_path / "engagements" / engagement_id / "engagement.yaml").is_file()
+    assert engagement_id in body(get(ui, "/"))
+    assert body(get(ui, location)).count(scan_id) >= 1
+
+    log = tmp_path / "audit" / f"{engagement_id}.jsonl"
+    assert verify_audit_log(log).ok
+    events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    authorized = next(e for e in events if e["event"] == "scan_authorized")
+    assert authorized["data"]["confirmed_by"] == "interactive"
+    assert authorized["data"]["operator"] == "Ola Tester"
+    connects = {(e["data"]["ip"], e["data"]["port"]) for e in events if e["event"] == "tcp_connect"}
+    assert connects == {("127.0.0.1", http_port)}
+
+    response = post(ui, f"/scans/{engagement_id}/{scan_id}/report", {"lang": "en"})
+    assert response.status == 303, body(response)
+    report_url = response.header("Location") or ""
+    assert report_url.startswith(f"/reports/{engagement_id}/") and report_url.endswith(".html")
+    report = get(ui, report_url)
+    assert report.status == 200
+    assert "script-src" not in (report.header("Content-Security-Policy") or "")
+    assert engagement_id in body(report)
+    json_name = report_url.rsplit("/", 1)[1].removesuffix(".html") + ".json"
+    exported = get(ui, f"/reports/{engagement_id}/{json_name}")
+    assert exported.status == 200
+    assert "attachment" in (exported.header("Content-Disposition") or "")
+
+    # The operator's answers are remembered for the next form.
+    assert "Ola Tester" in body(get(ui, "/new?profile=web"))
+
+
+def test_import_a_pasted_engagement(ui: UiApp, tmp_path: Path) -> None:
+    raw = yaml.safe_dump(engagement_dict(["127.0.0.1"]))
+    response = post(ui, "/engagements/import", {"yaml": raw})
+    assert response.status == 303
+    engagement_id = engagement_dict(["127.0.0.1"])["engagement"]["id"]
+    assert response.header("Location") == f"/engagements/{engagement_id}"
+    assert (tmp_path / "engagements" / engagement_id / "engagement.yaml").is_file()
+    assert get(ui, f"/engagements/{engagement_id}").status == 200
+    # Importing a different file under the same id is refused.
+    changed = raw.replace("127.0.0.1", "127.0.0.2")
+    page = body(post(ui, "/engagements/import", {"yaml": changed}))
+    assert "127.0.0.2" not in (
+        tmp_path / "engagements" / engagement_id / "engagement.yaml"
+    ).read_text(encoding="utf-8")
+    assert page  # the dashboard with an error
+
+
+def test_import_refuses_invalid_yaml(ui: UiApp, tmp_path: Path) -> None:
+    response = post(ui, "/engagements/import", {"yaml": "engagement: [unclosed"})
+    assert response.status == 200
+    assert not (tmp_path / "engagements").exists()
+
+
+# -- profiles -----------------------------------------------------------------------------
+
+
+def test_save_edit_and_delete_a_profile(ui: UiApp, tmp_path: Path) -> None:
+    ssh = [c for c in ui._plugins_all() if c.meta.category == "ssh"]
+    assert ssh
+    fields: list[tuple[str, str]] = [
+        ("id", "min-ssh"),
+        ("name", "Bare SSH"),
+        ("ports", "22,2222"),
+        ("checks_enabled", "on"),
+    ] + [("check", c.meta.id) for c in ssh]
+    response = post(ui, "/profiles/save", fields)
+    assert response.status == 303, body(response)
+    saved = (tmp_path / "profiles" / "min-ssh.yaml").read_text(encoding="utf-8")
+    assert "ssh" in saved and "22,2222" in saved
+    assert "Bare SSH" in body(get(ui, "/profiles"))
+    assert "profile=min-ssh" in body(get(ui, "/new"))
+
+    # A second save under the same id without editing is refused.
+    assert post(ui, "/profiles/save", fields).status == 200
+    # Editing works.
+    edited = [("editing", "1"), *[(k, "23" if k == "ports" else v) for k, v in fields]]
+    assert post(ui, "/profiles/save", edited).status == 303
+    edited_text = (tmp_path / "profiles" / "min-ssh.yaml").read_text(encoding="utf-8")
+    assert "22,2222" not in edited_text and "23" in edited_text
+
+    assert post(ui, "/profiles/min-ssh/delete", {}).status == 303
+    assert not (tmp_path / "profiles" / "min-ssh.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        [("id", "web"), ("ports", "80"), ("checks_enabled", "on"), ("check", "x")],
+        [("id", "Bad Id"), ("ports", "80")],
+        [("id", "fine-id"), ("ports", "not-ports")],
+        [("id", "fine-id"), ("ports", "80"), ("checks_enabled", "on")],  # nothing selected
+    ],
+)
+def test_invalid_profiles_are_not_saved(
+    ui: UiApp, tmp_path: Path, fields: list[tuple[str, str]]
+) -> None:
+    response = post(ui, "/profiles/save", fields)
+    assert response.status == 200
+    assert not list(tmp_path.glob("profiles/*.yaml"))
+
+
+def test_builtin_profiles_cannot_be_deleted(ui: UiApp) -> None:
+    assert post(ui, "/profiles/basic/delete", {}).status == 400
+
+
+def test_english_pages(ui: UiApp) -> None:
+    response = get(ui, "/lang?l=en&next=/profiles")
+    assert response.status == 303 and response.header("Location") == "/profiles"
+    headers = _headers(ui)
+    headers["cookie"] += "; sussus_lang=en"
+    page = body(ui.handle(UiRequest("GET", "/new", headers)))
+    assert 'lang="en"' in page
+
+
+def test_lang_redirect_stays_on_this_site(ui: UiApp) -> None:
+    for target in ("//evil.example/", "http://evil.example/"):
+        response = get(ui, "/lang?" + urlencode({"l": "en", "next": target}))
+        assert response.header("Location") == "/"

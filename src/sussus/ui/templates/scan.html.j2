@@ -1,0 +1,77 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("scan") }} {{ scan_id }}{% endblock %}
+{% block content %}
+<h1>{{ t("scan") }} <span class="mono">{{ scan_id }}</span>
+  <span class="muted">· <a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a></span></h1>
+{% include "_errors.html.j2" %}
+<div id="progress" data-url="/api/scans/{{ engagement_id }}/{{ scan_id }}"
+     data-running="{{ 'yes' if data.running else 'no' }}"
+     data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}"}'>
+<section class="panel">
+  <p><strong>{{ t("status") }}:</strong> <span class="status status-{{ data.status }}" data-field="status">{{ t("status_" ~ data.status) }}</span>
+  {% if data.running %}<span class="spinner" aria-hidden="true"></span>{% endif %}</p>
+  <div class="stages">
+  {% for name in ("discovery", "ports", "checks") %}
+    {% set st = data.stages[name] %}
+    <div class="stage" data-stage="{{ name }}">
+      <span>{{ t("stage_" ~ name) }}</span>
+      <progress max="{{ st.total or 1 }}" value="{{ st.done }}"></progress>
+      <span class="small" data-count>{{ st.done }}/{{ st.total }}</span>
+    </div>
+  {% endfor %}
+  </div>
+  <div class="severity">
+  {% for sev, n in data.findings.items() %}
+    <span class="sev sev-{{ sev }}"><span data-sev="{{ sev }}">{{ n }}</span> {{ sev }}</span>
+  {% endfor %}
+  </div>
+  {% if data.error %}<p class="error-box">{{ data.error }}</p>{% endif %}
+  {% if data.audit_head %}<p class="small"><strong>{{ t("audit_head") }}:</strong> <span class="mono">{{ data.audit_head[0] }} {{ data.audit_head[1] }}</span><br><span class="muted">{{ t("audit_head_help") }}</span></p>{% endif %}
+</section>
+
+{% if data.running %}
+<form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/stop" class="inline">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="danger">{{ t("stop") }}</button> <span class="help">{{ t("stop_help") }}</span>
+</form>
+{% elif data.status in ("interrupted", "paused", "lost") %}
+<form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/resume" class="panel confirm">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="help">{{ t("resume_help") }}</p>
+  <label for="confirm">{{ t("confirm_label", id=engagement_id) }}</label>
+  <input id="confirm" name="confirm" autocomplete="off" class="mono" required data-expect="{{ engagement_id }}">
+  <label class="check"><input type="checkbox" name="accept_scope_change"> {{ t("accept_scope_change") }}</label>
+  <div class="actions"><button type="submit" class="primary" data-confirm-button>{{ t("resume") }}</button></div>
+</form>
+{% endif %}
+
+<section class="panel">
+  <h2>{{ t("hosts") }}</h2>
+  <div data-field="hosts">
+  {% for h in data.hosts %}
+    <div class="host"><strong class="mono">{{ h.address }}</strong>{% if h.hostnames %} <span class="muted">({{ h.hostnames|join(", ") }})</span>{% endif %}
+      <ul class="tight small mono">{% for s in h.services %}<li>{{ s.port }}/{{ s.proto }} {{ s.name }} {{ s.product }}</li>{% endfor %}</ul></div>
+  {% else %}<p class="muted">{{ t("no_hosts_yet") }}</p>{% endfor %}
+  </div>
+</section>
+{% if data.notes %}
+<section class="panel"><h2>{{ t("notes") }}</h2><ul class="small">{% for n in data.notes %}<li>{{ n }}</li>{% endfor %}</ul></section>
+{% endif %}
+</div>
+
+{% if not data.running %}
+<section class="panel">
+  <h2>{{ t("report") }}</h2>
+  <form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/report" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><label for="rlang">{{ t("report_language") }}</label>
+      <select id="rlang" name="lang"><option value="nb" {% if lang == "nb" %}selected{% endif %}>Norsk</option><option value="en" {% if lang == "en" %}selected{% endif %}>English</option></select></div>
+    <div><label for="baseline">{{ t("baseline") }}</label>
+      <select id="baseline" name="baseline"><option value="">{{ t("none") }}</option>
+      {% for s in others %}<option value="{{ s.id }}">{{ s.id }} · {{ s.started_at[:16].replace("T", " ") }}</option>{% endfor %}</select></div>
+    <div class="end"><button type="submit" class="primary">{{ t("make_report") }}</button></div>
+  </form>
+  {% if reports %}<ul class="tight">{% for r in reports %}<li><a href="/reports/{{ engagement_id }}/{{ r }}">{{ r }}</a></li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

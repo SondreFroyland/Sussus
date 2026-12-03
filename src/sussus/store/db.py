@@ -128,6 +128,19 @@ def _now() -> str:
 
 
 class EngagementStore:
+    @classmethod
+    def read_only(cls, path: Path) -> EngagementStore:
+        """Open an existing store for reading only (e.g. while a scan writes to it).
+
+        Creates nothing and changes nothing; raises ``sqlite3.Error`` when the
+        file is missing or not a store.
+        """
+        store = cls.__new__(cls)
+        if not path.is_file():
+            raise sqlite3.OperationalError(f"no engagement store at {path}")
+        store._db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        return store
+
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # SQLite would create the file readable by every local user (0644 minus

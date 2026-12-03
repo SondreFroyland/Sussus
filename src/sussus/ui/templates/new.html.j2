@@ -1,0 +1,96 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("new_title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("new_title") }}: {{ profile_text.name }}</h1>
+<p class="help">{{ profile_text.description }}</p>
+{% include "_errors.html.j2" %}
+<form method="post" action="/new" class="form" id="new-scan">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+
+<fieldset>
+  <legend>1. {{ t("step_what") }}</legend>
+  <div class="choices">
+    <label class="choice"><input type="radio" name="mode" value="own_system" {% if values.mode != "agreement" %}checked{% endif %}>
+      <strong>{{ t("mode_own") }}</strong><span class="help">{{ t("mode_own_help") }}</span></label>
+    <label class="choice"><input type="radio" name="mode" value="agreement" {% if values.mode == "agreement" %}checked{% endif %}>
+      <strong>{{ t("mode_agreement") }}</strong><span class="help">{{ t("mode_agreement_help") }}</span></label>
+  </div>
+  <label for="targets">{{ t("targets") }}</label>
+  <textarea id="targets" name="targets" rows="3" class="mono" required placeholder="192.168.1.0/24&#10;intranet.lab">{{ values.targets }}</textarea>
+  <p class="help">{{ t("targets_help") }}</p>
+  <label for="exclusions">{{ t("exclusions") }}</label>
+  <textarea id="exclusions" name="exclusions" rows="2" class="mono" placeholder="192.168.1.1">{{ values.exclusions }}</textarea>
+  <p class="help">{{ t("exclusions_help") }}</p>
+</fieldset>
+
+<fieldset>
+  <legend>2. {{ t("operator") }}</legend>
+  <div class="row">
+    <div><label for="operator_name">{{ t("operator_name") }}</label>
+      <input id="operator_name" name="operator_name" value="{{ values.operator_name }}" required></div>
+    <div><label for="operator_contact">{{ t("operator_contact") }}</label>
+      <input id="operator_contact" name="operator_contact" value="{{ values.operator_contact }}" required placeholder="security@example.org">
+      <p class="help">{{ t("operator_contact_help") }}</p></div>
+  </div>
+</fieldset>
+
+<fieldset data-show-for="agreement">
+  <legend>3. {{ t("authorisation") }}</legend>
+  <div class="row">
+    <div><label for="client">{{ t("client_name") }}</label><input id="client" name="client" value="{{ values.client }}"></div>
+    <div><label for="agreement_ref">{{ t("agreement_ref") }}</label><input id="agreement_ref" name="agreement_ref" value="{{ values.agreement_ref }}">
+      <p class="help">{{ t("agreement_ref_help") }}</p></div>
+  </div>
+  <div class="row">
+    <div><label for="auth_name">{{ t("auth_name") }}</label><input id="auth_name" name="auth_name" value="{{ values.auth_name }}"></div>
+    <div><label for="auth_role">{{ t("auth_role") }}</label><input id="auth_role" name="auth_role" value="{{ values.auth_role }}"></div>
+    <div><label for="auth_contact">{{ t("auth_contact") }}</label><input id="auth_contact" name="auth_contact" value="{{ values.auth_contact }}"></div>
+  </div>
+  <label class="check"><input type="checkbox" name="allow_public" {% if values.allow_public == "on" %}checked{% endif %}> {{ t("allow_public") }}</label>
+</fieldset>
+
+<fieldset>
+  <legend>{{ t("when") }}</legend>
+  <label class="check"><input type="radio" name="window" value="now" {% if values.window != "custom" %}checked{% endif %}> {{ t("window_now") }}</label>
+  <div class="row indent">
+    <div><label for="window_hours">{{ t("window_hours") }}</label><input id="window_hours" name="window_hours" value="{{ values.window_hours }}" inputmode="decimal" class="short"></div>
+  </div>
+  <label class="check"><input type="radio" name="window" value="custom" {% if values.window == "custom" %}checked{% endif %}> {{ t("window_custom") }}</label>
+  <div class="row indent">
+    <div><label for="window_start">{{ t("window_start") }}</label><input type="datetime-local" id="window_start" name="window_start" value="{{ values.window_start }}"></div>
+    <div><label for="window_end">{{ t("window_end") }}</label><input type="datetime-local" id="window_end" name="window_end" value="{{ values.window_end }}"></div>
+  </div>
+  <div class="row">
+    <div><label for="speed">{{ t("speed") }}</label>
+      <select id="speed" name="speed">
+        {% for s in ("gentle", "normal", "fast") %}<option value="{{ s }}" {% if values.speed == s %}selected{% endif %}>{{ t("speed_" ~ s) }}</option>{% endfor %}
+      </select></div>
+    <div><label for="language">{{ t("report_language") }}</label>
+      <select id="language" name="language">
+        <option value="nb" {% if values.language == "nb" %}selected{% endif %}>Norsk</option>
+        <option value="en" {% if values.language == "en" %}selected{% endif %}>English</option>
+      </select></div>
+  </div>
+</fieldset>
+
+<details class="panel">
+  <summary>{{ t("advanced") }}</summary>
+  <div class="row">
+    <div><label for="profile">{{ t("profile") }}</label>
+      <select id="profile" name="profile">
+        {% for pid, pname in profiles %}<option value="{{ pid }}" {% if values.profile == pid %}selected{% endif %}>{{ pname }}</option>{% endfor %}
+      </select></div>
+    <div><label for="ports">{{ t("ports_override") }}</label><input id="ports" name="ports" value="{{ values.ports }}" placeholder="{{ profile.ports }}">
+      <p class="help">{{ t("ports_override_help") }}</p></div>
+    <div><label for="engagement_id">{{ t("engagement_id") }}</label><input id="engagement_id" name="engagement_id" value="{{ values.engagement_id }}">
+      <p class="help">{{ t("engagement_id_help") }}</p></div>
+  </div>
+  <label class="check"><input type="checkbox" name="skip_discovery" {% if values.skip_discovery == "on" %}checked{% endif %}> {{ t("skip_discovery") }}</label>
+</details>
+
+<div class="actions">
+  <a class="button" href="/new">{{ t("back") }}</a>
+  <button type="submit" class="primary">{{ t("preview") }} →</button>
+</div>
+</form>
+{% endblock %}

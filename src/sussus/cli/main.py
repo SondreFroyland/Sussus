@@ -10,13 +10,22 @@ import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Literal, NoReturn
 
 import typer
 
 from sussus import __version__
 from sussus.audit.log import verify_audit_log
+from sussus.cli import wizard
 from sussus.discovery.models import Host
+from sussus.engagement.builder import (
+    DraftError,
+    EngagementDraft,
+    OperatorSettings,
+    build_in,
+    default_settings_path,
+    write_engagement,
+)
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
@@ -445,13 +454,17 @@ def _report_findings(
         typer.echo(f"  ... and {len(found) - 15} more (stored with the scan)")
 
 
-def _live_scan(request: ScanRequest, confirmation: str | None) -> None:
+def _live_scan(
+    request: ScanRequest, confirmation: str | None, *, interactive: bool | None = None
+) -> None:
+    if interactive is None:
+        interactive = sys.stdin.isatty()
     try:
         session = start_scan(
             request,
             confirmation=confirmation,
             prompt=(lambda text: str(typer.prompt(text, prompt_suffix="")))
-            if sys.stdin.isatty()
+            if interactive
             else None,
         )
     except ScanRefused as exc:
@@ -495,6 +508,108 @@ def _live_scan(request: ScanRequest, confirmation: str | None) -> None:
     if summary.status != "completed":
         typer.echo(f"Resume with: sussus scan <engagement file> --resume {scan_id}")
         raise typer.Exit(EXIT_INCOMPLETE)
+
+
+@app.command()
+def new(
+    lang: Annotated[
+        str, typer.Option("--lang", help="Language of the questions: nb or en.")
+    ] = "nb",
+    profile_id: Annotated[
+        str | None,
+        typer.Option("--profile", help="Scan profile; asked for when not given."),
+    ] = None,
+    data_dir: Annotated[
+        Path,
+        typer.Option("--data-dir", help="Directory for engagement files and scan data."),
+    ] = Path("engagements"),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Directory for audit logs.")
+    ] = Path("audit"),
+    profiles_dir: ProfilesDirOption = DEFAULT_PROFILES_DIR,
+    engine: Annotated[
+        str, typer.Option("--engine", help="auto (Nmap if installed), nmap or connect.")
+    ] = "auto",
+    db_path: Annotated[
+        Path, typer.Option("--db", help="Local vulnerability database (see: sussus db sync).")
+    ] = DEFAULT_VULNDB,
+    settings_path: Annotated[
+        Path | None,
+        typer.Option("--settings", help="Remembered answers (default: ~/.sussus/operator.json)."),
+    ] = None,
+) -> None:
+    """Set up a scan by answering questions: no YAML to write. Can start it right away."""
+    if lang not in ("nb", "en"):
+        _fail("--lang must be nb or en")
+    if engine not in ("auto", "nmap", "connect"):
+        _fail("--engine must be auto, nmap or connect")
+    language: Literal["nb", "en"] = "nb" if lang == "nb" else "en"
+    profiles = _profiles_or_fail(profiles_dir)
+    if profile_id is not None and profile_id not in profiles:
+        _fail(f"unknown profile {profile_id!r}; choose from: {', '.join(profiles)}")
+    settings_file = settings_path or default_settings_path()
+    settings = OperatorSettings.load(settings_file)
+    now = _utc_now()
+    built: list[LoadedEngagement] = []
+
+    def check(draft: EngagementDraft) -> None:
+        built.append(build_in(data_dir, draft, now))
+
+    draft, profile = wizard.ask(language, settings, profiles, profile_id=profile_id, check=check)
+    loaded = built[-1]
+    try:
+        path = write_engagement(loaded)
+    except DraftError as exc:
+        _fail("; ".join(exc.problems))
+    except OSError as exc:
+        _fail(f"cannot write {loaded.path}: {exc}")
+    settings.remember(draft)
+    settings.profile = profile.id
+    try:
+        settings.save(settings_file)
+    except OSError as exc:
+        typer.echo(f"note: answers not remembered ({exc})", err=True)
+    typer.echo("")
+    typer.echo(f"{wizard.TEXT[language]['written']} {path}")
+
+    eng = loaded.engagement
+    os_user = _os_user()
+    identity = {"os_user": os_user, "operator": draft.operator_name.strip() or os_user}
+    audit_path = audit_path_for(audit_dir, eng.info.id)
+    try:
+        plugins = checks_for(profile)
+        planned = plan_scan(loaded, profile.ports, checks=plugins, profile=profile)
+        write_dry_run(
+            audit_path,
+            dry_run_record(loaded, planned, identity=identity, profile=profile, checks=plugins),
+        )
+    except ScanRefused as exc:
+        _fail(exc.message, exc.code)
+    for line in _describe_scope(loaded):
+        typer.echo(line)
+    _print_plan(planned.plan, profile)
+    typer.echo("")
+    command = (
+        f"sussus scan {_shell_argument(path)} --profile {profile.id}"
+        + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
+        + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
+    )
+    if not typer.confirm(wizard.TEXT[language]["start_now"], default=False):
+        typer.echo(f"{wizard.TEXT[language]['later']} {command}")
+        return
+    request = ScanRequest(
+        loaded=loaded,
+        planned=planned,
+        identity=identity,
+        audit_path=audit_path,
+        store_path=store_path_for(data_dir, eng.info.id),
+        vulndb_path=db_path,
+        engine=engine,
+        skip_discovery=profile.skip_discovery,
+        plugins=plugins,
+        profile=profile,
+    )
+    _live_scan(request, None, interactive=True)
 
 
 @audit_app.command("verify")

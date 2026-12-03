@@ -147,6 +147,10 @@ def audit_path(tmp_path: Path) -> Iterator[Path]:
     yield tmp_path / "audit.jsonl"
 
 
+def logged(path: Path) -> str:
+    return path.read_text("utf-8")
+
+
 def events(path: Path, event: str) -> list[dict[str, Any]]:
     records = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
     return [r["data"] for r in records if r["event"] == event]
@@ -269,4 +273,4 @@ async def test_the_operator_session_goes_with_every_browser_request(
     cookies = {r.url.path: r.headers.get("cookie", "") for r in backend.http_requests}
     assert cookies["/app/start"] == secret
     assert cookies["/app/ok"] == f"{secret}; page=2"  # the page's own cookie kept after it
-    assert "0p3r4t0r" not in audit_path.read_text("utf-8")
+    assert "0p3r4t0r" not in logged(audit_path)

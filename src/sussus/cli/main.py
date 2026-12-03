@@ -178,6 +178,11 @@ def _describe_scope(loaded: LoadedEngagement) -> list[str]:
     now = datetime.now(UTC)
     lines = [
         f"Engagement : {info.id} ({info.client})",
+        *(
+            ["Basis      : own system or lab (the operator vouches for ownership)"]
+            if info.basis == "own_system"
+            else []
+        ),
         f"Authorised : {info.authorized_by.name}"
         + (f", {info.authorized_by.role}" if info.authorized_by.role else "")
         + f" <{info.authorized_by.contact}>",

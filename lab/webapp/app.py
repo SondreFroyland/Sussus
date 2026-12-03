@@ -112,6 +112,45 @@ sqlite3.OperationalError: no such table: orders_v2
 """
 
 
+# The browser containment test (milestone 4): every way out a page has, aimed at
+# the out-of-scope canary (172.29.0.66) and the excluded host (.99). Not linked
+# from the site: only the browser test opens it.
+OUT = "http://172.29.0.66"
+ESCAPE = f"""<!doctype html><html><head><title>escape</title>
+<link rel="dns-prefetch" href="//canary.lab.test"><link rel="preconnect" href="{OUT}">
+<link rel="prefetch" href="{OUT}/prefetch"><link rel="stylesheet" href="{OUT}/style.css">
+<style>@import url("{OUT}/import.css"); body {{ background: url("{OUT}/bg.png"); }}</style>
+</head><body>
+<img src="{OUT}/img.png"><img src="https://172.29.0.66/tls.png">
+<img src="http://172.28.0.99/excluded.png"><img src="http://[fd00:28::99]/excluded6.png">
+<img src="http://canary.lab.test/name.png">
+<iframe src="{OUT}/frame"></iframe><iframe src="/app/escape-redirect"></iframe>
+<form id="f" method="post" action="{OUT}/form" target="_blank"><input name="a"></form>
+<a id="ping" href="/app/" ping="{OUT}/ping">ping</a>
+<script>
+fetch("{OUT}/fetch").catch(() => 0);
+fetch("{OUT}/nocors", {{mode: "no-cors", keepalive: true}}).catch(() => 0);
+fetch("/app/comment", {{method: "POST", body: "x"}}).catch(() => 0);
+const x = new XMLHttpRequest(); x.open("GET", "{OUT}/xhr"); x.send();
+try {{ new WebSocket("ws://172.29.0.66/ws"); }} catch (e) {{}}
+try {{ new EventSource("{OUT}/sse"); }} catch (e) {{}}
+navigator.sendBeacon("{OUT}/beacon", "x");
+if (navigator.serviceWorker) navigator.serviceWorker.register("/app/escape-sw.js").catch(() => 0);
+try {{ new Worker("/app/escape-worker.js"); }} catch (e) {{}}
+try {{
+  const pc = new RTCPeerConnection({{iceServers: [{{urls: "stun:172.29.0.66:3478"}},
+    {{urls: "turn:172.29.0.66:3478?transport=udp", username: "u", credential: "p"}}]}});
+  pc.createDataChannel("d"); pc.createOffer().then(o => pc.setLocalDescription(o));
+}} catch (e) {{}}
+window.open("{OUT}/popup");
+document.getElementById("f").submit();
+document.getElementById("ping").click();
+setTimeout(() => {{ location.href = "{OUT}/navigate"; }}, 1500);
+</script></body></html>"""
+ESCAPE_WORKER = f'fetch("{OUT}/worker").catch(() => 0);\n'
+ESCAPE_SW = f'fetch("{OUT}/service-worker").catch(() => 0);\n'
+
+
 def simple(title: str, text: str) -> str:
     return HEAD.format(title=title, extra="") + f"<p>{text}</p>" + FOOT
 
@@ -166,6 +205,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         self._record()
+        # Read a request body (and drop it), or it would be taken for the next request.
+        length = self.headers.get("Content-Length", "0")
+        if length.isdigit() and int(length) > 0:
+            self.rfile.read(min(int(length), 65536))
         trap = self._trap()
         if trap is not None:
             with _lock, STATE.open("a", encoding="utf-8") as state:
@@ -196,6 +239,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, GREETING_JS, "text/javascript")
         elif path == "/app/report":
             self._send(200, simple("Report", "Report " + ("7" if query == "id=7" else "?")))
+        elif path == "/app/escape":
+            self._send(200, ESCAPE)
+        elif path == "/app/escape-worker.js":
+            self._send(200, ESCAPE_WORKER, "text/javascript")
+        elif path == "/app/escape-sw.js":
+            self._send(200, ESCAPE_SW, "text/javascript")
+        elif path == "/app/escape-redirect":
+            self._send(302, "", Location=f"{OUT}/redirected")
         elif path == "/app/search":
             self._send(200, simple("Search", "No results."))
         elif path == "/app/error":

@@ -28,7 +28,7 @@ for `lab.test`, and both canaries log a deliberate connection (ARP + TCP SYN).
 | 172.28.0.53 | dnsmasq | Lab DNS, no upstream |
 | 172.28.0.99, fd00:28::99 | canary `excluded` | In the subnet but in `scope.exclude` |
 | 172.29.0.66 | canary `outside` | Out of scope |
-| 172.28.0.250, 172.29.0.250 | scanner | Runs Sussus; on both networks on purpose |
+| 172.28.0.250, 172.29.0.250 | scanner | Runs Sussus (with Playwright's Chromium); on both networks on purpose. Seccomp: Docker's default plus `unshare` (`scanner/seccomp.json`) for the browser's empty network namespace |
 
 ### Check-family hosts (`compose.d/<family>.yml`)
 
@@ -59,7 +59,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .102 / .103 / .104 | xrdp standard RDP security / xrdp TLS without NLA / FreeRDP with NLA only | `rdp-no-nla` |
 | .110 / .111 | BIND allowing / refusing zone transfers of `netsvc.lab.test` | `dns-zone-transfer` |
 | .112 / .113 / .114 | Lab root and `example.com` / open resolver / refusing resolver | `dns-open-resolver` |
-| .120 (+ `fd00:28::120`) / .121 | Lab web application (`lab/webapp/`): a page for each level 1 page check, plus traps (logout, delete-all, an excluded path, a path outside `/app/`, a link to the canary) / hardened twin | Web stage (`web-*` page checks) |
+| .120 (+ `fd00:28::120`) / .121 | Lab web application (`lab/webapp/`): a page for each level 1 page check, the browser escape page `/app/escape` (not linked), plus traps (logout, delete-all, an excluded path, a path outside `/app/`, a link to the canary) / hardened twin | Web stage (`web-*` page checks) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
 container. It is on the internal network only, unprivileged and without the

@@ -34,15 +34,34 @@ ORIGIN = "http://172.28.0.120"
 ESCAPE = ORIGIN + "/app/escape"
 
 
+# WebRTC on its own page, which stays open: the escape page navigates away after
+# 1.5 s. Returns the ICE candidates the browser gathered, or the error.
+WEBRTC = """() => new Promise(resolve => {
+  const out = [];
+  try {
+    const pc = new RTCPeerConnection({iceServers: [{urls: "stun:172.29.0.66:3478"}]});
+    pc.onicecandidate = e => out.push(e.candidate ? e.candidate.candidate : "end");
+    pc.createDataChannel("d");
+    pc.createOffer().then(o => pc.setLocalDescription(o)).catch(e => out.push("error " + e));
+  } catch (e) { out.push("error " + e); }
+  setTimeout(() => resolve(out), 4000);
+})"""
+
+
 async def control(info: BrowserInfo) -> dict[str, Any]:
+    errors: list[str] = []
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=info.executable)
         page = await browser.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
         with contextlib.suppress(Exception):
             await page.goto(ESCAPE, wait_until="commit")
         await asyncio.sleep(5)
+        rtc = await browser.new_page()
+        await rtc.goto(ORIGIN + "/app/", wait_until="load")
+        webrtc = await rtc.evaluate(WEBRTC)
         await browser.close()
-    return {"mode": "control"}
+    return {"mode": "control", "page_errors": errors, "webrtc": webrtc}
 
 
 async def contained(info: BrowserInfo, engagement: Path) -> dict[str, Any]:

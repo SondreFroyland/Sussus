@@ -719,13 +719,15 @@ def test_browser_escape_page_reaches_nothing_but_the_target() -> None:
     engagement = LAB / "work" / "engagement-web.yaml"
     assert engagement.exists(), "written by the web crawl test above"
     before = canary_events()
-    print(scanner("python", "/work/lab_browser.py", "control").stdout)
+    control = scanner("python", "/work/lab_browser.py", "control").stdout
+    print(control)
     seen = canary_events()
     outside = seen["outside"][len(before["outside"]) :]
     excluded = seen["excluded"][len(before["excluded"]) :]
     # Positive controls: TCP to the canary, WebRTC's UDP to it, and the excluded host.
     assert any(e.get("kind") == "tcp" and e.get("dport") == 80 for e in outside), outside
-    assert any(e.get("kind") == "udp" and e.get("dport") == 3478 for e in outside), outside
+    udp = [e for e in outside if e.get("kind") == "udp"]
+    assert any(e.get("dport") == 3478 for e in udp), (udp, control)
     assert excluded, "the control did not reach the excluded host"
 
     before_hits = canary_hits()

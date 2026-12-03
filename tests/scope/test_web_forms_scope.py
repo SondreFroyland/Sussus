@@ -13,19 +13,22 @@ from __future__ import annotations
 import html
 import json
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
 
 import httpx
+import pytest
 
 from sussus.audit.log import AuditLog
 from sussus.engagement.web import FormsConfig, WebLimits, WebPlan, WebTarget
 from sussus.net.forms import GuardedFormSubmitter
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
+from sussus.scope.guard import OutOfScopeError
 from sussus.web.stage import WebStage
-from tests.helpers import FakeBackend, fast_limiter, make_guard
+from tests.helpers import WINDOW_END, FakeBackend, fast_limiter, make_guard
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
 ALLOW = ("/app/comment", "/app/feedback", "/app/login", "/app/delete", "/app/upload")
@@ -193,3 +196,31 @@ async def test_escaped_output_gives_no_xss_finding(tmp_path: Path) -> None:
     assert "web-xss-reflected-post" not in ids and "web-xss-stored" not in ids
     # Stored without markup power is still seen (the indicator).
     assert "web-xss-stored-indicator" in ids
+
+
+async def test_submissions_sent_before_an_error_are_kept(tmp_path: Path) -> None:
+    """Milestone 8 review: the time window closing (or any error) after form
+    POSTs made ``run`` raise, and the list of data left behind was lost."""
+    web, app, backend, audit = stage(tmp_path)
+    guard = web._net.guard
+    handle = app.handle
+
+    def closing(request: httpx.Request) -> httpx.Response:
+        response = handle(request)
+        if len(app.posts) >= 2:
+            guard._clock = lambda: WINDOW_END + timedelta(seconds=1)
+        return response
+
+    backend.handler = closing
+    (target,) = web.targets([])
+    with pytest.raises(OutOfScopeError):
+        await web.run(target)
+    audit.close()
+    partial = web.interrupted(target)
+    assert partial is not None and partial.summary["interrupted"] is True
+    forms = partial.summary["forms"]
+    assert isinstance(forms, dict)
+    assert forms["stopped"] == "interrupted"
+    assert len(forms["submissions"]) == forms["submitted"] == len(app.posts) == 2
+    assert partial.pages  # the crawl is kept too
+    assert web.interrupted(target) is None  # handed over once

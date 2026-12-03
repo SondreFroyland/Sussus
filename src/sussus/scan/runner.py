@@ -33,7 +33,7 @@ from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
 from sussus.scope.targets import HostnameTarget
 from sussus.store.db import EngagementStore
 from sussus.web.crawl import CrawlTarget
-from sussus.web.stage import WebStage
+from sussus.web.stage import WebOutcome, WebStage, keep_earlier_submissions
 
 log = structlog.get_logger(__name__)
 
@@ -377,7 +377,13 @@ class ScanRunner:
             if self._should_stop():
                 return
             try:
-                outcome = await self._web.run(target)
+                try:
+                    outcome = await self._web.run(target)
+                except BaseException:
+                    # An error, a stop or the window closing after form POSTs:
+                    # what was sent is still stored (data left behind).
+                    self._keep_partial_web(target)
+                    raise
             except AuditError:
                 raise  # cannot record: stop the scan
             except OutOfScopeError as exc:
@@ -398,11 +404,7 @@ class ScanRunner:
                 self._note(f"web target {target.label}: failed ({type(exc).__name__})")
                 log.exception("web_target_failed", target=target.label)
                 return
-            self._store.save_web_target(self._scan_id, target.label, outcome.summary, outcome.pages)
-            if outcome.findings:
-                self._store.save_findings(self._scan_id, outcome.findings)
-            for note in outcome.notes:
-                self._note(note)
+            self._save_web(target, outcome)
             mark("done", f"{len(outcome.pages)} page(s), {len(outcome.findings)} finding(s)")
             self._audit.write(
                 "web_target_done",
@@ -412,6 +414,28 @@ class ScanRunner:
                     "findings": sorted({f.plugin_id for f in outcome.findings}),
                 },
             )
+
+    def _save_web(self, target: CrawlTarget, outcome: WebOutcome) -> None:
+        earlier = [
+            s for s in self._store.web_targets(self._scan_id) if s.get("label") == target.label
+        ]
+        if earlier:  # a target redone on resume
+            keep_earlier_submissions(earlier[0], outcome.summary)
+        self._store.save_web_target(self._scan_id, target.label, outcome.summary, outcome.pages)
+        if outcome.findings:
+            self._store.save_findings(self._scan_id, outcome.findings)
+        for note in outcome.notes:
+            self._note(note)
+
+    def _keep_partial_web(self, target: CrawlTarget) -> None:
+        assert self._web is not None
+        partial = self._web.interrupted(target)
+        if partial is None:
+            return
+        try:
+            self._save_web(target, partial)
+        except Exception:
+            log.exception("web_partial_not_saved", target=target.label)
 
     async def _run_web(self) -> None:
         if self._web is None or not self._web.plan.enabled:

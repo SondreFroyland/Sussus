@@ -145,6 +145,9 @@ class BlockingStage(WebStage):
         self.started = asyncio.Event()
         self.runs: list[str] = []
         self.fail: set[str] = set()
+        # Per label, what interrupted() hands over (a run that sent forms).
+        self.partial: dict[str, WebOutcome] = {}
+        self.forms: dict[str, dict[str, object]] = {}
 
     async def run(self, target: CrawlTarget) -> WebOutcome:
         self.runs.append(target.label)
@@ -153,7 +156,13 @@ class BlockingStage(WebStage):
         if target.label == self.block:
             self.started.set()
             await self.release.wait()
-        return WebOutcome(summary={"label": target.label}, pages=[])
+        summary: dict[str, object] = {"label": target.label}
+        if target.label in self.forms:
+            summary["forms"] = self.forms[target.label]
+        return WebOutcome(summary=summary, pages=[])
+
+    def interrupted(self, target: CrawlTarget) -> WebOutcome | None:
+        return self.partial.pop(target.label, None)
 
 
 async def test_stop_during_the_web_stage_and_resume(tmp_path: Path) -> None:
@@ -185,3 +194,57 @@ async def test_a_failing_target_does_not_stop_the_scan(tmp_path: Path) -> None:
     status = {t.key: t.status for t in h.store.tasks(h.scan_id) if t.stage == STAGE_WEB}
     assert status == {LISTED: "failed", "http://10.20.0.2/": "done"}
     assert any("failed (RuntimeError)" in n for n in summary.notes)
+
+
+def _sent(*paths: str) -> dict[str, object]:
+    rows = [
+        {"path": p, "field": "text", "markers": [], "check": "", "status": "200"} for p in paths
+    ]
+    return {"submitted": len(rows), "submissions": rows}
+
+
+def _partial(label: str, *paths: str) -> WebOutcome:
+    forms = {**_sent(*paths), "stopped": "interrupted"}
+    return WebOutcome(summary={"label": label, "forms": forms, "interrupted": True}, pages=[])
+
+
+async def test_a_failing_target_keeps_the_forms_it_submitted(tmp_path: Path) -> None:
+    """Milestone 8 review: the data left behind must survive an error."""
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.2"])
+    stage = BlockingStage(h.web, "none")
+    stage.fail.add(LISTED)
+    stage.partial[LISTED] = _partial(LISTED, "/shop/comment")
+    h.web = stage
+    await h.run()
+    status = {t.key: t.status for t in h.store.tasks(h.scan_id) if t.stage == STAGE_WEB}
+    assert status[LISTED] == "failed"
+    stored = {s["label"]: s for s in h.store.web_targets(h.scan_id)}
+    assert stored[LISTED]["forms"]["submissions"][0]["path"] == "/shop/comment"
+    assert stored[LISTED]["interrupted"] is True
+
+
+async def test_a_stopped_target_keeps_its_forms_across_resume(tmp_path: Path) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.2"])
+    stage = BlockingStage(h.web, LISTED)
+    stage.partial[LISTED] = _partial(LISTED, "/shop/comment", "/shop/comment")
+    h.web = stage
+    run = asyncio.create_task(h.run())
+    await stage.started.wait()
+    h.stop.set()
+    await run
+    stored = {s["label"]: s for s in h.store.web_targets(h.scan_id)}
+    assert stored[LISTED]["forms"]["submitted"] == 2
+
+    # Redone on resume: the new run's submissions come after the earlier ones.
+    h.stop = asyncio.Event()
+    stage.release.set()
+    stage.forms[LISTED] = _sent("/shop/feedback")
+    assert (await h.run(resume=True)).status == "completed"
+    stored = {s["label"]: s for s in h.store.web_targets(h.scan_id)}
+    forms = stored[LISTED]["forms"]
+    assert [s["path"] for s in forms["submissions"]] == [
+        "/shop/comment",
+        "/shop/comment",
+        "/shop/feedback",
+    ]
+    assert forms["submitted"] == 3

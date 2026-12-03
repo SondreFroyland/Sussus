@@ -4,7 +4,10 @@ The runner owns tasks, stopping and the store; this module owns the web
 work. ``targets`` is a pure function of the plan and the hosts found, so a
 resumed scan computes the same labels and continues with the targets still
 pending. A target is redone as a whole on resume (pages are not stored
-until its crawl is finished).
+until its crawl is finished). A target that ends early after its crawl, by
+an error, a stop or the window closing, still hands the runner what it did
+(``interrupted``), so form submissions already sent stay in the list of data
+left behind, also across a resume (``keep_earlier_submissions``).
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from sussus.web.dom import DOM, DOM_META, SINK_HOOKS, dom_xss
 from sussus.web.intrusive import SSRF, Callback, IntrusiveProber, intrusive_metas
 from sussus.web.model import Page
 from sussus.web.postform import XSS_POST
-from sussus.web.probes import AnyParam, Prober, collect_params, probe_metas
+from sussus.web.probes import AnyParam, Prober, ProbeResult, collect_params, probe_metas
 from sussus.web.session import session_ended
 from sussus.web.submit import (
     CSRF,
@@ -68,6 +71,21 @@ class WebOutcome:
     pages: list[dict[str, object]]  # JSON-native rows, values masked
     findings: list[Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+
+def keep_earlier_submissions(earlier: dict[str, object], summary: dict[str, object]) -> None:
+    """A target redone on resume replaces its stored summary, but the form
+    submissions of the interrupted run happened all the same: they stay in
+    the list of data left behind, before the new run's."""
+    old = earlier.get("forms")
+    if not isinstance(old, dict) or not old.get("submissions"):
+        return
+    new = summary.get("forms")
+    if not isinstance(new, dict):
+        summary["forms"] = old
+        return
+    new["submissions"] = [*old["submissions"], *new.get("submissions", [])]
+    new["submitted"] = int(old.get("submitted", 0)) + int(new.get("submitted", 0))
 
 
 def page_row(page: Page) -> dict[str, object]:
@@ -148,6 +166,9 @@ class WebStage:
         self._monotonic = monotonic
         self._submitter = submitter
         self._session_cookie = session
+        # Per target label, the outcome as far as it got: what ``interrupted``
+        # hands the runner when a target ends with an exception or a stop.
+        self._live: dict[str, WebOutcome] = {}
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -212,6 +233,8 @@ class WebStage:
         checks = run_page_checks(result.pages, target, now)
         summary = summary_of(result, ctx.requests)
         findings = checks.findings
+        pages = [page_row(p) for p in result.pages]
+        self._live[target.label] = WebOutcome(summary, pages, findings, notes)
         if (
             self.plan.level in ("active", "full")
             and not target.auto
@@ -227,12 +250,21 @@ class WebStage:
                 if self.plan.level == "full":
                     findings += await self._forms(target, result, checks.runs, summary, notes, now)
         summary["checks"] = checks.runs
-        return WebOutcome(
-            summary=summary,
-            pages=[page_row(p) for p in result.pages],
-            findings=findings,
-            notes=notes,
-        )
+        del self._live[target.label]
+        return WebOutcome(summary=summary, pages=pages, findings=findings, notes=notes)
+
+    def interrupted(self, target: CrawlTarget) -> WebOutcome | None:
+        """The outcome of a ``run`` that raised or was cancelled after its
+        crawl, as far as it got, or ``None``. Its ``forms`` summary lists
+        every submission sent before the end (milestone 8 review: an error
+        after POSTs lost the list of data left behind)."""
+        outcome = self._live.pop(target.label, None)
+        if outcome is not None:
+            outcome.summary["interrupted"] = True
+            outcome.notes.append(
+                f"{target.label}: the web target ended early; what it did before is kept"
+            )
+        return outcome
 
     async def _probe(
         self,
@@ -415,39 +447,47 @@ class WebStage:
                 stop_errors=(HostDegradedError,),
                 poster=poster,
             )
-        probed = await prober.run(params)
         all_metas = probe_metas() | metas
         ip = answered[0].result.ip if answered else ""
-        if isinstance(prober, IntrusiveProber) and not probed.stopped and params:
-            all_metas |= intrusive_metas()
-            await self._intrusive(
-                prober, params, target, ip, runs, summary, notes, key="forms_intrusive"
-            )
         checks = FormChecks()
-        if not probed.stopped:
-            try:
-                await confirm_stored(prober, params, answered, fetcher, poster, checks)
-                if cookie:
-                    await check_csrf(forms, poster, checks)
-            except WebBudgetError:
-                probed.stopped = "budget"
-            except HostDegradedError:
-                probed.stopped = "host_degraded"
+        probed: ProbeResult | None = None
+        finished = False
+        try:
+            probed = await prober.run(params)
+            if isinstance(prober, IntrusiveProber) and not probed.stopped and params:
+                all_metas |= intrusive_metas()
+                await self._intrusive(
+                    prober, params, target, ip, runs, summary, notes, key="forms_intrusive"
+                )
+            if not probed.stopped:
+                try:
+                    await confirm_stored(prober, params, answered, fetcher, poster, checks)
+                    if cookie:
+                        await check_csrf(forms, poster, checks)
+                except WebBudgetError:
+                    probed.stopped = "budget"
+                except HostDegradedError:
+                    probed.stopped = "host_degraded"
+            finished = True
+        finally:
+            # Also when the above raised or was cancelled: what was sent is listed.
+            summary["forms"] = {
+                **(probed.summary() if probed is not None else {}),
+                "forms": [f.action.masked for f in forms],
+                "refused": refused,
+                "submitted": poster.requests,
+                "budget": poster.budget,
+                "session": bool(cookie),
+                "stored_confirmed": checks.stored_confirmed,
+                "csrf_tested": checks.csrf_tested,
+                "submissions": [s.record() for s in poster.submissions],
+            }
+            if not finished:
+                summary["forms"]["stopped"] = "interrupted"  # type: ignore[index]
         for check in (XSS_POST, *metas):
             runs[check] = "ran"
         if not cookie:
             runs[CSRF] = "not_run: needs a session (session: cookie and --web-session-file)"
-        summary["forms"] = {
-            **probed.summary(),
-            "forms": [f.action.masked for f in forms],
-            "refused": refused,
-            "submitted": poster.requests,
-            "budget": poster.budget,
-            "session": bool(cookie),
-            "stored_confirmed": checks.stored_confirmed,
-            "csrf_tested": checks.csrf_tested,
-            "submissions": [s.record() for s in poster.submissions],
-        }
         if probed.stopped:
             notes.append(
                 f"{target.label}: form probes stopped ({probed.stopped}) after "

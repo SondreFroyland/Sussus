@@ -285,6 +285,10 @@ _EN: dict[str, str] = {
     "left_status": "Answer",
     "left_none": "No form was submitted.",
     "left_refused": "Forms not submitted",
+    "left_stopped_interrupted": (
+        "Form submissions were interrupted (an error, a stop or the time window closing); "
+        "the list holds every submission sent before that."
+    ),
     "left_stopped_budget": "Form submissions stopped when the form budget was spent.",
     "left_stopped_host_degraded": "Form submissions stopped because the host stopped answering.",
     "left_stopped_server_errors": (
@@ -642,6 +646,10 @@ _NB: dict[str, str] = {
     "left_status": "Svar",
     "left_none": "Ingen skjemaer ble sendt inn.",
     "left_refused": "Skjemaer som ikke ble sendt inn",
+    "left_stopped_interrupted": (
+        "Skjemainnsendingene ble avbrutt (en feil, en stopp eller at tidsvinduet stengte); "
+        "listen har alle innsendinger som ble sendt før det."
+    ),
     "left_stopped_budget": "Skjemainnsendingene stoppet da skjemabudsjettet var brukt opp.",
     "left_stopped_host_degraded": "Skjemainnsendingene stoppet fordi verten sluttet å svare.",
     "left_stopped_server_errors": (

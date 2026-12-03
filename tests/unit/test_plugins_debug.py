@@ -127,6 +127,24 @@ async def test_a_redirect_on_every_path_is_not_a_profiler() -> None:
     ctx.finish()
 
 
+async def test_a_redirect_built_from_any_path_is_not_a_profiler() -> None:
+    """A catch-all that answers ``<path>empty/search/results?limit=10`` for any
+    ``*/_profiler/``: the control is held against its own prefix too."""
+
+    def mirror(events: list[dict[str, Any]]) -> None:
+        events[2]["response"] = copy.deepcopy(events[1]["response"])
+        events[2]["response"]["headers"] = [
+            ["location", "/sussus-no-such-path/_profiler/empty/search/results?limit=10"]
+            if k.lower() == "location"
+            else [k, v]
+            for k, v in events[2]["response"]["headers"]
+        ]
+
+    ctx = _replay(FIXTURES / "symfony-profiler-exposed" / "172.28.0.142_8080.json", mirror)
+    assert await PROFILER.run(ctx) == []
+    ctx.finish()
+
+
 async def test_the_profiler_token_never_reaches_the_evidence() -> None:
     path = FIXTURES / "symfony-profiler-exposed" / "172.28.0.142_8080.json"
     events = json.loads(path.read_text(encoding="utf-8"))["events"]
@@ -165,6 +183,7 @@ def test_the_trace_list_markers_are_code_literals_of_both_implementations() -> N
 async def test_a_trace_answer_must_be_a_200() -> None:
     def error_page(events: list[dict[str, Any]]) -> None:
         events[0]["response"]["status"] = 500  # markers leaking into an error page
+        del events[1:]  # no control is sent for a page that is not the trace
 
     ctx = _replay(FIXTURES / "aspnet-trace-exposed" / "172.28.0.145_8080.json", error_page)
     assert await TRACE.run(ctx) == []
@@ -179,3 +198,12 @@ async def test_the_trace_evidence_holds_counts_only() -> None:
     assert "/srv/app" not in observation.excerpt and "Default.aspx" not in observation.excerpt
     assert "physical path shown: yes (withheld)" in observation.excerpt
     assert observation.redacted
+
+
+async def test_a_server_answering_every_path_with_the_trace_is_not_reported() -> None:
+    def catch_all(events: list[dict[str, Any]]) -> None:
+        events[1]["response"] = copy.deepcopy(events[0]["response"])
+
+    ctx = _replay(FIXTURES / "aspnet-trace-exposed" / "172.28.0.145_8080.json", catch_all)
+    assert await TRACE.run(ctx) == []
+    ctx.finish()

@@ -10,12 +10,15 @@ state and server variables. ``Trace.axd?clear=1`` empties the log.
 
 Only ``GET /trace.axd`` is sent, without a query string and without following
 redirects; ``?clear=`` changes state and ``?id=`` is another user's request,
-so neither is ever sent. A finding needs status 200 and two markers that are
-code literals (not translatable resources) in both Microsoft's
-``TraceHandler`` and Mono's: the link ``Trace.axd?clear=1`` and the class
-``tracecontent``. The evidence keeps counts only: rows listed, the
-"Remaining:" figure, whether a physical path is shown. The paths in the rows
-are other users' requests and are not stored. A remote client denied by
+so neither is ever sent. When it answers with the trace, one control request
+follows, to a path that does not exist and does not end in ``trace.axd``
+(IIS and Mono serve the handler in any directory): a server that answers it
+with the same page answers everything alike and is not reported. A finding
+needs status 200 and two markers that are code literals (not translatable
+resources) in both Microsoft's ``TraceHandler`` and Mono's: the link
+``Trace.axd?clear=1`` and the class ``tracecontent``. The evidence keeps
+counts only: rows listed, the "Remaining:" figure, whether a physical path is
+shown. The paths in the rows are other users' requests and are not stored. A remote client denied by
 ``localOnly`` gets 403 "Trace Error"; on .NET Framework that page is also the
 default configuration's answer and does not prove tracing is on, so it is not
 reported. With tracing on and ``localOnly``, .NET Framework records the
@@ -28,7 +31,8 @@ raw.githubusercontent.com/microsoft/referencesource (branch main); Mono
 ``mcs/class/System.Web/System.Web.Handlers/TraceHandler.cs`` at
 mono-6.8.0.105 (read 2026-12-03; learn.microsoft.com was not reachable). Lab:
 Mono 6.8 (Ubuntu 24.04) behind nginx, .145/.146. IIS itself was not run: the
-markers come from Microsoft's source, not from a recording.
+markers come from Microsoft's source, not from a recording. Not covered: an
+application in a virtual directory (``/app/trace.axd``); only the root is read.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from sussus.plugins.api import (
 )
 
 PATH = "/trace.axd"
+CONTROL_PATH = "/sussus-no-such-path/"
 MAX_BODY = 256 * 1024
 _CLEAR = re.compile(rb"trace\.axd\?clear=1", re.IGNORECASE)
 _CONTENT = re.compile(rb"""class=["']?tracecontent""", re.IGNORECASE)
@@ -130,6 +135,9 @@ class AspnetTraceExposed(Plugin):
         found = trace_list(response.body) if response.status == 200 else None
         if found is None:
             return []
+        control = await ctx.http("GET", CONTROL_PATH, max_body=MAX_BODY)
+        if control.status == 200 and trace_list(control.body) is not None:
+            return []  # answers everything alike
         rows = found["rows"]
         more = " (page cut off; there may be more)" if response.truncated else ""
         remaining = found["remaining"]
@@ -145,7 +153,7 @@ class AspnetTraceExposed(Plugin):
                     f"Remaining: {remaining if remaining is not None else 'not shown'}\n"
                     f"physical path shown: {'yes (withheld)' if found['physical_path'] else 'no'}"
                 ),
-                request="GET /trace.axd",
+                request=f"GET /trace.axd ; GET {CONTROL_PATH}",
                 confidence=Confidence.CONFIRMED,
                 redacted=True,
             )

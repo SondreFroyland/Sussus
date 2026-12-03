@@ -50,7 +50,8 @@ from sussus.plugins.api import (
 )
 
 DEFAULT_PREFIX = "/_profiler"
-CONTROL_PATH = "/sussus-no-such-path/_profiler/"
+CONTROL_PREFIX = "/sussus-no-such-path/_profiler"
+CONTROL_PATH = CONTROL_PREFIX + "/"
 TOKEN = re.compile(r"^[0-9a-f]{6}$")
 # The path of an X-Debug-Token-Link: <prefix>/<token>, where the prefix ends in
 # /_profiler and holds nothing but plain path characters.
@@ -151,8 +152,11 @@ class SymfonyProfilerExposed(Plugin):
         reachable = is_profiler_home(home.status, home.header("location"), prefix)
         if reachable:
             control = await ctx.http("GET", CONTROL_PATH, max_body=4096)
-            if is_profiler_home(control.status, control.header("location"), prefix):
-                return []  # answers everything alike
+            location = control.header("location")
+            # A server that answers everything alike, with a fixed redirect or
+            # one built from the path it was asked for.
+            if any(is_profiler_home(control.status, location, p) for p in (prefix, CONTROL_PREFIX)):
+                return []
         if not reachable and not collecting:
             return []
         if not collecting:

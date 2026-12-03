@@ -18,7 +18,7 @@ Sussus detects and reports; it never exploits.
 
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
-database, 39 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+database, 42 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
 and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`)
 and a terminal wizard (`sussus new`). How each acceptance criterion is shown:
 [docs/acceptance.md](docs/acceptance.md).

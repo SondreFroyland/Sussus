@@ -1,0 +1,58 @@
+# Check family "devops" (build and orchestration services), range 172.28.0.120-129.
+#
+#   .120 devops-registry-open      registry 3 without authentication (5000, HTTP)
+#   .121 devops-registry-auth      registry 3 with htpasswd basic auth behind TLS (5000)
+#   .122 devops-jenkins-anon-read  Jenkins LTS, "logged-in users can do anything" with
+#                                  anonymous read, one planted job (8080)
+#   .123 devops-jenkins-locked     the same without anonymous read
+#   .124 devops-k8s-open           STUB kubelet (10250 TLS, 10255) and API server (6443 TLS)
+#                                  answering anonymous list requests
+#   .125 devops-k8s-denied         the same stub answering 401/403, no read-only port
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/devops.yml up -d --build --wait <devops-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+x-jenkins: &jenkins
+  build: ./devops/jenkins
+  mem_limit: 1g
+  healthcheck:
+    # Ready once init.groovy.d has run and the HTTP listener answers.
+    test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' localhost:8080/login | grep -q 200"]
+    interval: 5s
+    retries: 60
+
+services:
+  devops-registry-open:
+    image: registry:3.1.2
+    networks:
+      labnet: { ipv4_address: 172.28.0.120 }
+
+  devops-registry-auth:
+    build: ./devops/registry-auth
+    networks:
+      labnet: { ipv4_address: 172.28.0.121 }
+
+  devops-jenkins-anon-read:
+    <<: *jenkins
+    environment: { LAB_ANONYMOUS_READ: "true" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.122 }
+
+  devops-jenkins-locked:
+    <<: *jenkins
+    environment: { LAB_ANONYMOUS_READ: "false" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.123 }
+
+  # STUBS, not Kubernetes: fixed answers built from the API reference (see k8s_stub.py).
+  devops-k8s-open:
+    build: ./devops/k8s-stub
+    environment: { STUB_MODE: open }
+    networks:
+      labnet: { ipv4_address: 172.28.0.124 }
+
+  devops-k8s-denied:
+    build: ./devops/k8s-stub
+    environment: { STUB_MODE: denied }
+    networks:
+      labnet: { ipv4_address: 172.28.0.125 }

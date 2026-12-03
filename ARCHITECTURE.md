@@ -740,6 +740,19 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   set implicitly. Reports are unchanged: the
   report language is still chosen per report, and profiles keep their `translations.nb`
   for the CLI.
+- Devops check family, first pass (2026-12-03, owner chose it from a ranked list):
+  `docker-registry-open` (GET /v2/ must be 200 with `Docker-Distribution-API-Version`, then
+  the catalog), `jenkins-anonymous-read` (GET /api/json with `X-Jenkins`; `useSecurity:
+  false` raises it to 9.8) and `kubernetes-anonymous-access` (kubelet GET /pods on 10250 and
+  10255, API server GET /api/v1/namespaces on 6443). The API server's `/version` is never a
+  finding: RBAC gives it to `system:unauthenticated` by default. Names of repositories, jobs,
+  pods and namespaces stay out of reports (count and hash). The registry and Jenkins are real
+  images in the lab. Kubernetes is a stub, like the Docker one, because a cluster needs a
+  privileged container. Its bodies follow the PodList, NamespaceList and Status objects of
+  the API reference, so the kubelet and API-server recordings show the documented shape and
+  not a real server's answer. Left out: Actuator `heapdump`/`threaddump` (a HEAD may still
+  make the JVM take the dump) and etcd (v3 reads are POST). Debug endpoints come next, with
+  real applications in the lab.
 
 ### Web application testing (2026-12-03): proposal and approval
 
@@ -931,6 +944,9 @@ Verified here:
   `echo` and `sleep`. The listener got two calls from .120 and none from .121. The intrusive
   phase sent 393 requests to .120 and 402 to .121 and spent 18.2 s of its time budget on
   .120. Level 1 and level 2 lab tests still pass on the new app. The full lab run is CI's.
+
+Merge of `main` (2026-12-03): the devops family took .120-.129, so the lab web application
+moved to .130 (`fd00:28::130`) and .131. Addresses in the entries above are as they were then.
 
 ## 18. Known limits of what I can verify
 

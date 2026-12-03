@@ -72,4 +72,4 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 39 checks and runs a dry run).
+installed on its own outside the checkout, lists 42 checks and runs a dry run).

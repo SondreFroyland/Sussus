@@ -677,9 +677,9 @@ excluded in the lab engagement) that act as canaries: a request to any of them f
 test. The app logs every request and exposes its database checksum for the state snapshot.
 
 **Version 1 (phase 7)**: `lab/webapp/app.py`, standard library only, one image in two modes:
-`webapp-weak` on 172.28.0.120 and `fd00:28::120` has a page for each level 1 check except
+`webapp-weak` on 172.28.0.130 and `fd00:28::130` has a page for each level 1 check except
 mixed content (the lab app is plain HTTP; that check is unit-tested only); `webapp-hard` on
-.121 is the same site with each weakness fixed. Both hold the traps `/app/logout`,
+.131 is the same site with each weakness fixed. Both hold the traps `/app/logout`,
 `/app/admin/delete-all?confirm=1`, `/app/private/` (excluded in the lab engagement),
 `/outside` (outside the base path) and a link to the canary 172.29.0.66. Every request is
 logged to `/srv/log/requests.jsonl`; a requested trap also writes to `/srv/state`, which
@@ -687,8 +687,8 @@ logged to `/srv/log/requests.jsonl`; a requested trap also writes to `/srv/state
 `tests/integration/test_lab.py::test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin`.
 Later phases add their pages to the same app.
 
-**Version 2 (milestone 5)** adds a page per level 2 probe, linked from the index. On .120
-the pages are weak; on .121 they encode, validate or parameterise:
+**Version 2 (milestone 5)** adds a page per level 2 probe, linked from the index. On .130
+the pages are weak; on .131 they encode, validate or parameterise:
 
 | Page | Planted case | Expected finding |
 |---|---|---|
@@ -712,7 +712,7 @@ The test is
 **Version 3 (milestone 6)** adds the intrusive pages. `/app/view` now reads real files under
 `/srv/files`. Two databases sit on `dbnet`, an internal network the scanner cannot reach:
 MariaDB (`users`, 2001 rows) and PostgreSQL (`orders`, 2000 rows). Every shell runs as
-`bash -x`; its trace goes to `/srv/log/shell.log`. On .121 each page quotes, validates or
+`bash -x`; its trace goes to `/srv/log/shell.log`. On .131 each page quotes, validates or
 parameterises.
 
 | Page | Planted case | Expected finding |
@@ -729,7 +729,7 @@ parameterises.
 
 (`/app/invoice` is not `/app/order`: "order" is on the crawler's deny list.) The test is
 `tests/integration/test_lab.py::test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin`
-(engagement `LAB-WEB-003`): every planted case found, nothing on .121, each delay about 2 s
+(engagement `LAB-WEB-003`): every planted case found, nothing on .131, each delay about 2 s
 and 4 s (once, not once per row), the shells ran only `echo`, `sleep` and `ping`, no file
 content stored, no canary hit, the databases unchanged (`lab_state()`).
 

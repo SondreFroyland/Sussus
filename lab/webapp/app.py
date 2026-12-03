@@ -2,8 +2,8 @@
 
 Two modes from the environment variable MODE:
 
-* ``weak`` (172.28.0.120): every level 1 page check has something to find.
-* ``hard`` (172.28.0.121): the same site with each weakness fixed: the negative
+* ``weak`` (172.28.0.130): every level 1 page check has something to find.
+* ``hard`` (172.28.0.131): the same site with each weakness fixed: the negative
   control. A finding here is a false positive.
 
 Level 2 (milestone 5) adds a page per probe: reflections in text, both

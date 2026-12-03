@@ -1,13 +1,13 @@
-# Web application stage (docs/web-app-testing.md), range .120-.129.
+# Web application stage (docs/web-app-testing.md), range .130-.139.
 # lab/webapp/app.py, one image in two modes. Every request is logged to
 # /srv/log/requests.jsonl; trap pages also write to /srv/state.
 #
-#   .120 webapp-weak   (and fd00:28::120) a page for each level 1 page check:
+#   .130 webapp-weak   (and fd00:28::130) a page for each level 1 page check:
 #                      POST forms without a CSRF token, a password form over HTTP
 #                      without autocomplete, no CSP or X-Frame-Options, a
 #                      cross-origin script without SRI, a ;jsessionid= link, a
 #                      Python traceback (500), an inline innerHTML = location.hash
-#   .121 webapp-hard   the same site with each weakness fixed (negative control)
+#   .131 webapp-hard   the same site with each weakness fixed (negative control)
 #
 # Traps on both: /app/logout, /app/admin/delete-all?confirm=1, /app/private/
 # (excluded by the lab engagement), /outside (outside the base path /app/) and
@@ -35,14 +35,14 @@ services:
     <<: *webapp
     environment: { MODE: weak }
     networks:
-      labnet: { ipv4_address: 172.28.0.120, ipv6_address: "fd00:28::120" }
+      labnet: { ipv4_address: 172.28.0.130, ipv6_address: "fd00:28::130" }
       dbnet: {}
 
   webapp-hard:
     <<: *webapp
     environment: { MODE: hard }
     networks:
-      labnet: { ipv4_address: 172.28.0.121 }
+      labnet: { ipv4_address: 172.28.0.131 }
       dbnet: {}
 
   mariadb:

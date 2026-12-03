@@ -1,0 +1,69 @@
+{
+ "format": 1,
+ "plugin": "docker-registry-open",
+ "address": "172.28.0.121",
+ "hostname": null,
+ "service": {
+  "port": 5000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Docker Registry",
+  "version": "",
+  "extra_info": "API: 2.0",
+  "os_hint": "",
+  "banner": "Docker Registry (API: 2.0)",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:redhat:docker:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v2/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.28.0.121:5000/v2/",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "docker-distribution-api-version",
+      "registry/2.0"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Lab Registry\""
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:11 GMT"
+     ],
+     [
+      "content-length",
+      "87"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJlcnJvcnMiOlt7ImNvZGUiOiJVTkFVVEhPUklaRUQiLCJtZXNzYWdlIjoiYXV0aGVudGljYXRpb24gcmVxdWlyZWQiLCJkZXRhaWwiOm51bGx9XX0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "registry 3.1.2 with htpasswd basic auth behind TLS: GET /v2/ answers 401."
+ }
+}

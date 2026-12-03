@@ -59,14 +59,17 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .102 / .103 / .104 | xrdp standard RDP security / xrdp TLS without NLA / FreeRDP with NLA only | `rdp-no-nla` |
 | .110 / .111 | BIND allowing / refusing zone transfers of `netsvc.lab.test` | `dns-zone-transfer` |
 | .112 / .113 / .114 | Lab root and `example.com` / open resolver / refusing resolver | `dns-open-resolver` |
-| .120 (+ `fd00:28::120`) / .121 | Lab web application (`lab/webapp/`): a page for each level 1 page check, each level 2 probe and each intrusive probe (a real shell, MariaDB and PostgreSQL queries, a URL fetcher, a remote include, a file reader), the browser escape page `/app/escape` (not linked), plus traps (logout, delete-all, an excluded path, a path outside `/app/`, a link to the canary) / hardened twin | Web stage (`web-*` checks; tables in `docs/web-app-testing.md`, "Lab application") |
+| .120 / .121 (5000) | registry 3.1.2 without authentication / with htpasswd basic auth behind TLS | `docker-registry-open` |
+| .122 / .123 (8080) | Jenkins 2.580.3 with / without anonymous read, one planted job | `jenkins-anonymous-read` |
+| .124 / .125 (10250, 10255, 6443) | Kubernetes stub (not a cluster): kubelet and API server answering anonymous list requests / 401 and 403, no read-only port | `kubernetes-anonymous-access` |
+| .130 (+ `fd00:28::130`) / .131 | Lab web application (`lab/webapp/`): a page for each level 1 page check, each level 2 probe and each intrusive probe (a real shell, MariaDB and PostgreSQL queries, a URL fetcher, a remote include, a file reader), the browser escape page `/app/escape` (not linked), plus traps (logout, delete-all, an excluded path, a path outside `/app/`, a link to the canary) / hardened twin | Web stage (`web-*` checks; tables in `docs/web-app-testing.md`, "Lab application") |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
 container. It is on the internal network only, unprivileged and without the
 Docker socket.
 
-The weak web application (.120) runs any shell command and reads any file it
+The weak web application (.130) runs any shell command and reads any file it
 is sent, and fetches any `http://` URL with an IP address: it is on the
 internal networks only, unprivileged, and its shells are traced to
 `/srv/log/shell.log`.

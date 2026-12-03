@@ -33,6 +33,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`cli/wizard.py`), local web UI `sussus ui` (`ui/`, listener `net/ui_server.py`), shared
   services in `service/` (`service.scan` is a second composition root). Docs: `docs/ui.md`.
   Not yet run in the lab or on Windows/WSL.
+- Devops check family (2026-12-03, branch `claude/sussus-plugin-ideas-1659dc`): `docker-registry-open`,
+  `jenkins-anonymous-read`, `kubernetes-anonymous-access` (42 checks), lab hosts .120-.125
+  (`lab/compose.d/devops.yml`). Next: debug endpoints (Spring Actuator, Symfony profiler,
+  trace.axd) with real apps in the lab; then CouchDB, Solr, Consul, etcd, Prometheus.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job

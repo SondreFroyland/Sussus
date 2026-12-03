@@ -1,0 +1,61 @@
+{
+ "format": 1,
+ "plugin": "kubernetes-anonymous-access",
+ "address": "172.28.0.125",
+ "hostname": null,
+ "service": {
+  "port": 10250,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "BaseHTTPServer",
+  "version": "0.6",
+  "extra_info": "Python 3.12.7",
+  "os_hint": "",
+  "banner": "BaseHTTPServer 0.6 (Python 3.12.7)",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:python:python:3.12.7:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/pods",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.28.0.125:10250/pods",
+    "status": 401,
+    "headers": [
+     [
+      "server",
+      "BaseHTTP/0.6 Python/3.12.7"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:21 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "13"
+     ]
+    ],
+    "body": "VW5hdXRob3JpemVkCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "STUB in denied mode: 401 like a kubelet with anonymous authentication off."
+ }
+}

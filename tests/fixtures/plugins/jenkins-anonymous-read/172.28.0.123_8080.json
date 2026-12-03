@@ -1,0 +1,114 @@
+{
+ "format": 1,
+ "plugin": "jenkins-anonymous-read",
+ "address": "172.28.0.123",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Jetty",
+  "version": "12.1.14",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Jetty 12.1.14",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:mortbay:jetty:12.1.14:*:*:*:*:*:*:*",
+   "cpe:2.3:a:eclipse:jetty:12.1.14:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.123:8080/api/json",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "Jetty(12.1.14)"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:15 GMT"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy-report-only",
+      "base-uri 'none'; default-src 'self'; form-action 'self'; frame-ancestors 'self'; img-src 'self' data:; script-src 'report-sample' 'self' usage.jenkins.io; style-src 'report-sample' 'self' 'unsafe-inline';"
+     ],
+     [
+      "set-cookie",
+      "JSESSIONID.a4e26f0b=node01c678ki3f20bx3sw4rrajqm6j54.node0; Path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "expires",
+      "Thu, 01 Jan 1970 00:00:00 GMT"
+     ],
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "x-hudson",
+      "1.395"
+     ],
+     [
+      "x-jenkins",
+      "2.580.3"
+     ],
+     [
+      "x-jenkins-session",
+      "78c42cdf"
+     ],
+     [
+      "x-you-are-authenticated-as",
+      "anonymous"
+     ],
+     [
+      "x-you-are-in-group-disabled",
+      "JENKINS-39402: use -Dhudson.security.AccessDeniedException2.REPORT_GROUP_HEADERS=true or use /whoAmI to diagnose"
+     ],
+     [
+      "x-required-permission",
+      "hudson.model.Hudson.Read"
+     ],
+     [
+      "x-permission-implied-by",
+      "hudson.security.Permission.GenericRead"
+     ],
+     [
+      "x-permission-implied-by",
+      "hudson.model.Hudson.Administer"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGh0bWw+PGhlYWQ+PG1ldGEgaHR0cC1lcXVpdj0ncmVmcmVzaCcgY29udGVudD0nMTt1cmw9L2xvZ2luP2Zyb209JTJGYXBpJTJGanNvbicvPjxzY3JpcHQgaWQ9J3JlZGlyZWN0JyBkYXRhLXJlZGlyZWN0LXVybD0nL2xvZ2luP2Zyb209JTJGYXBpJTJGanNvbicgc3JjPScvc3RhdGljLzc4YzQyY2RmL3NjcmlwdHMvcmVkaXJlY3QuanMnPjwvc2NyaXB0PjwvaGVhZD48Ym9keSBzdHlsZT0nYmFja2dyb3VuZC1jb2xvcjp3aGl0ZTsgY29sb3I6d2hpdGU7Jz4KQXV0aGVudGljYXRpb24gcmVxdWlyZWQKPCEtLQpZb3UgYXJlIGF1dGhlbnRpY2F0ZWQgYXM6IGFub255bW91cwpHcm91cHMgdGhhdCB5b3UgYXJlIGluOgogIGFub255bW91cwpQZXJtaXNzaW9uIHlvdSBuZWVkIHRvIGhhdmUgKGJ1dCBkaWRuJ3QpOiBodWRzb24ubW9kZWwuSHVkc29uLlJlYWQKIC4uLiB3aGljaCBpcyBpbXBsaWVkIGJ5OiBodWRzb24uc2VjdXJpdHkuUGVybWlzc2lvbi5HZW5lcmljUmVhZAogLi4uIHdoaWNoIGlzIGltcGxpZWQgYnk6IGh1ZHNvbi5tb2RlbC5IdWRzb24uQWRtaW5pc3RlcgotLT4KCjwvYm9keT48L2h0bWw+ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Jenkins 2.580.3 without anonymous read: 403 with the login redirect page."
+ }
+}

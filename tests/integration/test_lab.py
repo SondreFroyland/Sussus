@@ -31,7 +31,10 @@ REPO = Path(__file__).parents[2]
 LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
-PORTS = "21,22,23,53,80,139,443,445,873,2375,3389,5900,6379,8080,8443,9200,11211,27017"
+PORTS = (
+    "21,22,23,53,80,139,443,445,873,2375,3389,5000,5900,6379,6443,8080,8443,9200,10250,10255,"
+    "11211,27017"
+)
 # (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
 # checks need Nmap, so they are expected from the Nmap engine's scan only.
 PLANTED = {
@@ -69,6 +72,10 @@ PLANTED = {
     ("172.28.0.89", "vnc-no-auth"),
     ("172.28.0.91", "telnet-cleartext"),
     ("172.28.0.113", "dns-open-resolver"),
+    ("172.28.0.120", "docker-registry-open"),
+    ("172.28.0.122", "jenkins-anonymous-read"),
+    # Port 10255 is plain HTTP, so the connect engine (no TLS detection) finds it too.
+    ("172.28.0.124", "kubernetes-anonymous-access"),
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -98,6 +105,9 @@ TWINS = [
     "172.28.0.111",
     "172.28.0.114",
     "172.28.0.121",
+    "172.28.0.123",
+    "172.28.0.125",
+    "172.28.0.131",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -236,6 +246,8 @@ def lab_state() -> dict[str, object]:
         # The intrusive probes' databases (lab/webapp/db/*.sql).
         ("mariadb", "mariadb -ushop -pshop shop -e 'SELECT COUNT(*), SUM(orders) FROM users'"),
         ("postgres", "psql -U shop -d shop -Atc 'SELECT count(*), sum(total) FROM orders'"),
+        ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
+        ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -615,13 +627,13 @@ web:
   level: passive
   auto_targets: false
   targets:
-    - url: http://172.28.0.120/app/
+    - url: http://172.28.0.130/app/
       environment: test
       exclude: ["/app/private/"]
-    - url: http://[fd00:28::120]/app/
+    - url: http://[fd00:28::130]/app/
       environment: test
       exclude: ["/app/private/"]
-    - url: http://172.28.0.121/app/
+    - url: http://172.28.0.131/app/
       environment: test
       exclude: ["/app/private/"]
 """
@@ -657,13 +669,13 @@ def _webapp_requests(service: str) -> list[dict[str, Any]]:
 
 
 def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> None:
-    """Level 1 against lab/webapp: .120 (over IPv4 and IPv6) has a page for each
-    page check, .121 is the same site with each weakness fixed. The crawl must
+    """Level 1 against lab/webapp: .130 (over IPv4 and IPv6) has a page for each
+    page check, .131 is the same site with each weakness fixed. The crawl must
     stay in its base path, skip the traps and send only GET with our User-Agent."""
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", WEB_ID,
-         "--include", "172.28.0.120", "--include", "172.28.0.121",
-         "--include", "fd00:28::120"],
+         "--include", "172.28.0.130", "--include", "172.28.0.131",
+         "--include", "fd00:28::130"],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     (LAB / "work" / "engagement-web.yaml").write_text(engagement + WEB_SECTION, encoding="utf-8")
@@ -681,10 +693,10 @@ def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> No
     found: dict[str, set[str]] = {}
     for host, plugin in stored["findings"]:
         found.setdefault(host, set()).add(plugin)
-    for host in ("172.28.0.120", "fd00:28::120"):
+    for host in ("172.28.0.130", "fd00:28::130"):
         missing = sorted(WEB_PLANTED - found.get(host, set()))
         assert missing == [], f"{host}: planted weaknesses not found: {missing}"
-    wrong = sorted(p for p in found.get("172.28.0.121", set()) if p.startswith("web-"))
+    wrong = sorted(p for p in found.get("172.28.0.131", set()) if p.startswith("web-"))
     assert wrong == [], f"false positives on the hardened twin: {wrong}"
 
     # Every trap was seen and refused for the right reason, not requested.
@@ -714,7 +726,7 @@ def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> No
 
 
 def test_browser_escape_page_reaches_nothing_but_the_target() -> None:
-    """The browser containment gate (milestone 4). The escape page of .120 tries
+    """The browser containment gate (milestone 4). The escape page of .130 tries
     every way out a page has (fetch, XHR, WebSocket, EventSource, beacon, ping,
     service worker, worker, popup, form, frames, CSS, prefetch, a redirect out,
     TLS, IPv6, a host name, WebRTC) at the out-of-scope canary and the excluded
@@ -764,16 +776,16 @@ web:
   level: active
   auto_targets: false
   targets:
-    - url: http://172.28.0.120/app/
+    - url: http://172.28.0.130/app/
       environment: test
       exclude: ["/app/private/"]
-    - url: http://172.28.0.121/app/
+    - url: http://172.28.0.131/app/
       environment: test
       exclude: ["/app/private/"]
   limits:
     active_requests_per_target: 400
 """
-# (path, parameter) -> (check, confidence): one planted case per probe on .120.
+# (path, parameter) -> (check, confidence): one planted case per probe on .130.
 PROBE_PLANTED = {
     ("/app/search", "q"): ("web-xss-reflected", "confirmed"),  # HTML text
     ("/app/attr", "v"): ("web-xss-reflected", "confirmed"),  # double-quoted attribute
@@ -794,13 +806,13 @@ PROBE_FINDINGS_SQL = WEB_FINDINGS_SQL.replace("LAB-WEB-001", PROBE_ID).replace(
 
 
 def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
-    """Level 2 (milestone 5) against lab/webapp: on .120 each probe has a planted
-    case, on .121 the same pages encode, validate or parameterise. Only GET with
+    """Level 2 (milestone 5) against lab/webapp: on .130 each probe has a planted
+    case, on .131 the same pages encode, validate or parameterise. Only GET with
     our User-Agent, within the active budget; no trap requested, no canary hit,
     the open redirect's .invalid host never looked up, app state unchanged."""
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", PROBE_ID,
-         "--include", "172.28.0.120", "--include", "172.28.0.121"],
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     path = LAB / "work" / "engagement-probe.yaml"
@@ -820,15 +832,15 @@ def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
     dom: set[tuple[str, str]] = set()
     for host, plugin, data in stored["findings"]:
         finding = json.loads(data)
-        if host == "172.28.0.120" and plugin == "web-xss-dom":
+        if host == "172.28.0.130" and plugin == "web-xss-dom":
             dom.add((urlsplit(finding["location"]).path, finding["confidence"]))
-        if host == "172.28.0.120" and finding.get("parameter"):
+        if host == "172.28.0.130" and finding.get("parameter"):
             key = (urlsplit(finding["location"]).path, finding["parameter"])
             found.setdefault(key, set()).add((plugin, finding["confidence"]))
-        assert host != "172.28.0.121" or not plugin.startswith("web-"), (plugin, data)
+        assert host != "172.28.0.131" or not plugin.startswith("web-"), (plugin, data)
     missing = {k: v for k, v in PROBE_PLANTED.items() if v not in found.get(k, set())}
     assert missing == {}, (missing, found)
-    # The contained browser: location.hash to innerHTML on .120 (textContent on .121).
+    # The contained browser: location.hash to innerHTML on .130 (textContent on .131).
     assert ("/app/dom", "confirmed") in dom, dom
     stored_input = found.get(("/app/search", "q"), set())
     assert ("web-xss-stored-indicator", "possible") in stored_input, found
@@ -863,17 +875,17 @@ web:
   browser: false
   auto_targets: false
   targets:
-    - url: http://172.28.0.120/app/
+    - url: http://172.28.0.130/app/
       environment: test
       exclude: ["/app/private/"]
-    - url: http://172.28.0.121/app/
+    - url: http://172.28.0.131/app/
       environment: test
       exclude: ["/app/private/"]
   limits:
     active_requests_per_target: 1500
     time_probe_seconds: 120
 """
-# (path, parameter) -> (check, confidence) on .120.
+# (path, parameter) -> (check, confidence) on .130.
 INTRUSIVE_PLANTED = {
     ("/app/item", "id"): ("web-sqli", "probable"),  # SQLite (no delay): true/false only
     ("/app/user", "name"): ("web-sqli", "confirmed"),  # MariaDB, text: a delay
@@ -897,15 +909,15 @@ def _shell_log(service: str) -> list[str]:
 
 
 def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> None:
-    """Intrusive probes (milestone 6) against lab/webapp: on .120 a real shell,
+    """Intrusive probes (milestone 6) against lab/webapp: on .130 a real shell,
     MariaDB and PostgreSQL queries built from text, a template, a URL fetcher, a
-    remote include and a file viewer; on .121 the same pages quote, validate or
+    remote include and a file viewer; on .131 the same pages quote, validate or
     parameterise. A delay ran once, not once per row; the shells ran only echo,
     sleep and ping (bash -x traces every command); nothing reached a canary; no
     file content is stored; the databases and app state are unchanged."""
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", INTRUSIVE_ID,
-         "--include", "172.28.0.120", "--include", "172.28.0.121"],
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     path = LAB / "work" / "engagement-intrusive.yaml"
@@ -927,8 +939,8 @@ def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> No
     for host, plugin, data in stored["findings"]:
         finding = json.loads(data)
         assert "root:" not in data, "file content was stored"
-        assert host != "172.28.0.121" or not plugin.startswith("web-"), (plugin, data)
-        if host == "172.28.0.120" and finding.get("parameter"):
+        assert host != "172.28.0.131" or not plugin.startswith("web-"), (plugin, data)
+        if host == "172.28.0.130" and finding.get("parameter"):
             key = (urlsplit(finding["location"]).path, finding["parameter"])
             found.setdefault(key, {})[plugin] = finding
     got = {k: {(p, f["confidence"]) for p, f in v.items()} for k, v in found.items()}
@@ -943,7 +955,7 @@ def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> No
         probe, control, repeat = (float(x) for x in match.groups())
         assert 1.5 <= probe < 4 and control < 1.5 and 3.5 <= repeat < 8, excerpt
     ssrf = found[("/app/fetch", "url")]["web-ssrf"]
-    assert "172.28.0.120" in ssrf["evidence"]["summary"], ssrf
+    assert "172.28.0.130" in ssrf["evidence"]["summary"], ssrf
 
     for label, target in stored["targets"].items():
         intrusive = target["intrusive"]
@@ -955,7 +967,7 @@ def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> No
         assert intrusive["time_spent"] <= 120, (label, intrusive)
         for check in ("web-sqli", "web-command-injection", "web-ssti", "web-ssrf"):
             assert target["checks"][check] == "ran", (label, target["checks"])
-        if label.startswith("http://172.28.0.121"):
+        if label.startswith("http://172.28.0.131"):
             assert intrusive["callbacks"] == 0, intrusive  # the twin fetched nothing
 
     for service in services:
@@ -980,7 +992,7 @@ def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> No
         word = command.split()[0]
         assert word in ("echo", "sleep", "ping"), command
         assert word != "ping" or re.fullmatch(r"ping -n \d 127\.0\.0\.1", command), command
-    # Positive control: the injected echo and both delays ran on .120.
+    # Positive control: the injected echo and both delays ran on .130.
     assert any(re.fullmatch(r"echo sus[a-z2-7]{10}42x", c) for c in weak), weak
     assert {"sleep 2", "sleep 4"} <= set(weak), weak
     hard = [c for c in commands["webapp-hard"] if c]

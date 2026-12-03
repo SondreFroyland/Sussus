@@ -1,0 +1,69 @@
+{
+ "format": 1,
+ "plugin": "jenkins-anonymous-read",
+ "address": "172.28.0.120",
+ "hostname": null,
+ "service": {
+  "port": 5000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Docker Registry",
+  "version": "",
+  "extra_info": "API: 2.0",
+  "os_hint": "",
+  "banner": "Docker Registry (API: 2.0)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:redhat:docker:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.120:5000/api/json",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "docker-distribution-api-version",
+      "registry/2.0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 13:35:15 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "A registry, not Jenkins: 404 and no X-Jenkins header."
+ }
+}

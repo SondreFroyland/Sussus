@@ -10,6 +10,7 @@ from __future__ import annotations
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -40,6 +41,22 @@ class RedisNoAuth(Plugin):
         ),
         references=("https://redis.io/docs/latest/operate/oss_and_stack/management/security/",),
         applies_to=AppliesTo(services=("redis",), ports=(6379,)),
+        translations={
+            "nb": LocalizedText(
+                name="Redis godtar kommandoer uten autentisering",
+                description=(
+                    "Redis-serveren utfører kommandoer fra alle klienter som kan nå den, uten "
+                    "passord eller ACL-bruker. Hvem som helst i nettverket kan lese og endre alle "
+                    "data, og Redis-funksjoner som CONFIG og MODULE LOAD fører ofte til "
+                    "kodekjøring."
+                ),
+                remediation=(
+                    "Krev autentisering (requirepass eller ACL-brukere med protected-mode yes), "
+                    "bind Redis til localhost eller et privat grensesnitt, og begrens tilgangen "
+                    "med brannmur."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

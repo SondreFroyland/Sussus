@@ -15,6 +15,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Component,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -65,6 +66,20 @@ class WebAppVersions(Plugin):
         applies_to=AppliesTo(
             services=("http", "https", "http-alt", "http-proxy"), ports=(80, 443, 8080, 8443)
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Versjon av webapplikasjon eller rammeverk oppgis",
+                description=(
+                    "Webserveren oppgir hvilken applikasjon eller hvilket rammeverk som ligger "
+                    "bak, og versjonen. Kjente sårbarheter og opphørt støtte for denne versjonen "
+                    "rapporteres som egne funn."
+                ),
+                remediation=(
+                    "Hold applikasjonen og rammeverket oppdatert, og slutt å oppgi versjoner "
+                    "(generator-metataggen, X-Powered-By), slik at angripere ikke får dem servert."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

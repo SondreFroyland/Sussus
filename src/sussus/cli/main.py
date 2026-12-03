@@ -46,6 +46,10 @@ from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
 from sussus.plugins.replay import transcript
 from sussus.ratelimit.limiter import RateLimiter
+from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
+from sussus.report.exports import report_to_dict, to_csv
+from sussus.report.html import render_html
+from sussus.report.model import LANGUAGES, ReportData, build_report
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import IPAddress, classify_network
@@ -58,7 +62,6 @@ from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_s
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
 
 EXIT_INVALID = 2
-EXIT_NOT_IMPLEMENTED = 3
 EXIT_SYNC = 4  # at least one data source could not be synced
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
 
@@ -91,10 +94,6 @@ def _utc_now() -> datetime:
 def _fail(message: str, code: int = EXIT_INVALID) -> NoReturn:
     typer.echo(f"error: {message}", err=True)
     raise typer.Exit(code)
-
-
-def _not_yet(phase: int) -> NoReturn:
-    _fail(f"not implemented yet (planned for phase {phase})", EXIT_NOT_IMPLEMENTED)
 
 
 def _load(path: Path) -> LoadedEngagement:
@@ -515,6 +514,11 @@ def _live_scan(
                 "the engagement file changed since this scan started; check the scope and "
                 "pass --accept-scope-change to continue under the current file"
             )
+        # Hosts finished before the stop were scanned with the original port list;
+        # recording another would make diff treat unprobed ports as probed.
+        started_with = store.scan_info(resume).get("ports")
+        if started_with is not None and started_with != ports.raw:
+            _fail(f"scan {resume} started with --ports {started_with}; resume it with the same")
         scan_id = resume
         store.set_scan_status(scan_id, "running")
         if previous.engagement_sha256 != loaded.sha256:
@@ -854,13 +858,161 @@ def plugins_list(
     typer.echo(f"{len(plugins)} plugin(s) loaded and valid.")
 
 
-@app.command()
-def report() -> None:
-    """Generate HTML, JSON and CSV reports from a scan."""
-    _not_yet(5)
+DataDirOption = Annotated[
+    Path, typer.Option("--data-dir", help="Directory for per-engagement scan data.")
+]
+_FORMATS = ("html", "json", "csv")
+
+
+def _open_store(eng: LoadedEngagement, data_dir: Path) -> EngagementStore:
+    path = data_dir / eng.engagement.info.id / "engagement.sqlite"
+    if not path.is_file():
+        # EngagementStore would create an empty database: refuse instead.
+        _fail(f"no scans for engagement {eng.engagement.info.id} in {path}")
+    try:
+        return EngagementStore(path)
+    except (sqlite3.Error, OSError) as exc:
+        _fail(f"cannot open {path}: {exc}")
+
+
+def _scan_or_fail(store: EngagementStore, engagement_id: str, scan_id: str | None) -> str:
+    scans = store.scans(engagement_id)
+    if scan_id is None:
+        if not scans:
+            _fail(f"no scans for engagement {engagement_id}")
+        return scans[-1].id
+    if not any(s.id == scan_id for s in scans):
+        _fail(f"no scan {scan_id!r} for engagement {engagement_id}")
+    return scan_id
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Reports hold customer data: owner-only on POSIX, like the engagement store."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
 
 
 @app.command()
-def diff() -> None:
-    """Compare two scans: new, closed and unchanged findings."""
-    _not_yet(5)
+def report(
+    file: EngagementArg,
+    scan_id: Annotated[
+        str | None,
+        typer.Option("--scan", metavar="SCAN_ID", help="Scan to report (default: latest)."),
+    ] = None,
+    formats: Annotated[
+        str, typer.Option("--format", help="Comma-separated: html, json, csv.")
+    ] = "html,json,csv",
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="nb or en (default: from the engagement file).")
+    ] = None,
+    baseline: Annotated[
+        str | None,
+        typer.Option("--baseline", metavar="SCAN_ID", help="Add changes since this earlier scan."),
+    ] = None,
+    out_dir: Annotated[
+        Path | None,
+        typer.Option("--out", help="Output directory (default: reports/<engagement id>)."),
+    ] = None,
+    plugin_dir: Annotated[
+        list[Path] | None,
+        typer.Option("--plugin-dir", help="Extra plugin directory, for its report texts."),
+    ] = None,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """Write HTML, JSON and CSV reports of a scan. Reads local data only; sends nothing."""
+    loaded = _load(file)
+    eng = loaded.engagement
+    wanted = [f.strip().lower() for f in formats.split(",") if f.strip()]
+    if not wanted or any(f not in _FORMATS for f in wanted):
+        _fail(f"--format takes a comma-separated list of: {', '.join(_FORMATS)}")
+    language = lang or eng.report.language
+    if language not in LANGUAGES:
+        _fail(f"--lang must be one of: {', '.join(LANGUAGES)}")
+    plugins = {p.meta.id: p.meta for p in _load_plugins_or_fail(plugin_dir or [])}
+    store = _open_store(loaded, data_dir)
+    try:
+        chosen = _scan_or_fail(store, eng.info.id, scan_id)
+        comparison = None
+        if baseline is not None:
+            _scan_or_fail(store, eng.info.id, baseline)
+            comparison = diff_scans(
+                ScanSnapshot.from_store(store, baseline), ScanSnapshot.from_store(store, chosen)
+            )
+        data = build_report(
+            store,
+            chosen,
+            lang=language,
+            plugins=plugins,
+            now=_utc_now(),
+            engagement_file=loaded.raw,
+            diff=comparison,
+        )
+    except (sqlite3.Error, ValueError) as exc:
+        _fail(f"cannot read scan data: {exc}")
+    finally:
+        store.close()
+
+    target = out_dir or Path("reports") / eng.info.id
+    stem = f"{eng.info.id}-{chosen}-{language}"
+    rendered = {
+        "html": lambda: render_html(data).encode("utf-8"),
+        "json": lambda: _json_report(data).encode("utf-8"),
+        "csv": lambda: to_csv(data).encode("utf-8-sig"),  # the BOM makes Excel read UTF-8
+    }
+    try:
+        for fmt in wanted:
+            path = target / f"{stem}.{fmt}"
+            _write_private(path, rendered[fmt]())
+            typer.echo(f"Wrote {path}")
+    except OSError as exc:
+        _fail(f"cannot write report: {exc}")
+    if data.engagement_note:
+        typer.echo(f"Note: {data.engagement_note}")
+    if data.scan.status != "completed":
+        typer.echo(f"Note: scan {chosen} is {data.scan.status}; the report says so on its cover.")
+
+
+def _json_report(data: ReportData) -> str:
+    document = report_to_dict(data)
+    if data.diff is not None:
+        document["diff"] = diff_to_dict(data.diff)
+    return json.dumps(document, indent=2, ensure_ascii=False)
+
+
+@app.command()
+def diff(
+    file: EngagementArg,
+    old: Annotated[
+        str | None, typer.Argument(help="Older scan id (default: the second latest).")
+    ] = None,
+    new: Annotated[str | None, typer.Argument(help="Newer scan id (default: the latest).")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """Compare two scans: new, closed, unchanged and not re-tested findings."""
+    loaded = _load(file)
+    engagement_id = loaded.engagement.info.id
+    store = _open_store(loaded, data_dir)
+    try:
+        scans = [s.id for s in store.scans(engagement_id)]
+        if old is None and new is None:
+            if len(scans) < 2:
+                _fail(f"engagement {engagement_id} has {len(scans)} scan(s); diff needs two")
+            old, new = scans[-2], scans[-1]
+        old = _scan_or_fail(store, engagement_id, old)
+        new = _scan_or_fail(store, engagement_id, new)
+        if old == new:
+            _fail("give two different scans")
+        result = diff_scans(
+            ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, new)
+        )
+    except (sqlite3.Error, ValueError) as exc:
+        _fail(f"cannot read scan data: {exc}")
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(diff_to_dict(result), indent=2, ensure_ascii=False))
+    else:
+        typer.echo(render_diff_text(result))

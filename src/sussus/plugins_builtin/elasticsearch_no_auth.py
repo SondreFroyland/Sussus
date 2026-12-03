@@ -13,6 +13,7 @@ import json
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -63,6 +64,21 @@ class ElasticsearchNoAuth(Plugin):
             "https://www.elastic.co/guide/en/elasticsearch/reference/7.17/cat-indices.html",
         ),
         applies_to=AppliesTo(services=("elasticsearch",), ports=(9200,)),
+        translations={
+            "nb": LocalizedText(
+                name="Elasticsearch godtar forespørsler uten autentisering",
+                description=(
+                    "REST-API-et til Elasticsearch svarer uten påloggingsinformasjon: "
+                    "sikkerhetsfunksjonene er slått av. Alle som kan nå det, kan søke i, endre og "
+                    "slette alle indekser."
+                ),
+                remediation=(
+                    "Slå på sikkerhetsfunksjonene (xpack.security.enabled: true) med passord for "
+                    "de innebygde brukerne og TLS, og ikke eksponer port 9200 for andre enn "
+                    "vertene som trenger den."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

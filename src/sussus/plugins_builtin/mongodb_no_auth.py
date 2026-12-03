@@ -14,6 +14,7 @@ import struct
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -161,6 +162,21 @@ class MongoDbNoAuth(Plugin):
             "https://www.mongodb.com/docs/manual/reference/command/listDatabases/",
         ),
         applies_to=AppliesTo(services=("mongodb", "mongod"), ports=(27017,)),
+        translations={
+            "nb": LocalizedText(
+                name="MongoDB godtar kommandoer uten autentisering",
+                description=(
+                    "MongoDB-serveren utfører kommandoer fra alle klienter som kan nå den, uten "
+                    "autentisering: den listet opp databasene sine for en anonym tilkobling. Hvem "
+                    "som helst i nettverket kan lese, endre og slette alle data."
+                ),
+                remediation=(
+                    "Slå på tilgangskontroll (security.authorization: enabled) med SCRAM-brukere, "
+                    "bind mongod til grensesnittene som trenger det (net.bindIp), og begrens "
+                    "tilgangen med brannmur."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

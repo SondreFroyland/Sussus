@@ -9,7 +9,7 @@ words.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -57,6 +57,9 @@ class ReportData:
     check_runs: list[CheckRun]
     tasks: list[TaskRecord]
     diff: DiffResult | None = None  # set when the report compares with a baseline scan
+    # Check name in the report's language per plugin id, for findings this scan
+    # lacks (a baseline's closed findings).
+    check_names: Mapping[str, str] = field(default_factory=dict)
 
     def count(self, severity: Severity) -> int:
         return sum(1 for f in self.findings if f.finding.severity is severity)
@@ -69,6 +72,11 @@ def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, 
         text = meta.translations[lang]
         return text.name, text.description, text.remediation, True
     return meta.name, finding.description, finding.remediation, lang == "en"
+
+
+def _texts_name(meta: PluginMeta, lang: Lang) -> str:
+    text = meta.translations.get(lang) if lang != "en" else None
+    return meta.name if text is None else text.name
 
 
 def build_report(
@@ -130,4 +138,5 @@ def build_report(
         check_runs=store.check_runs(scan_id),
         tasks=store.tasks(scan_id),
         diff=diff,
+        check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
     )

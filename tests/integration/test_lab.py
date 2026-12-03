@@ -17,6 +17,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -334,6 +335,100 @@ def test_redirects_and_dns_answers_cannot_leave_scope() -> None:
     assert out["http://trap.lab.test/"] == {"denied": "DENIED_HOSTNAME_NOT_LISTED"}
     assert out["http://www.lab.test/"] == {"status": 200, "ip": "172.28.0.11"}
     assert canary_hits() == before
+
+
+def _scan_id(output: str) -> str:
+    return output.split("Scan id    : ", 1)[1].split()[0]
+
+
+def _diff(engagement: str, old: str, new: str) -> dict[str, Any]:
+    out = scanner("sussus", "diff", engagement, old, new, "--json").stdout
+    return dict(json.loads(out))
+
+
+def _entries(diff: dict[str, Any], change: str) -> set[tuple[str, str, str]]:
+    return {
+        (e["host"], e["plugin_id"], e["reason"]) for e in diff["entries"] if e["change"] == change
+    }
+
+
+def test_diff_after_a_connect_rescan_never_calls_unchecked_findings_closed() -> None:
+    """Runs after the nmap and the connect scan above. The connect engine cannot
+    run the NSE checks (SMB, RDP): their findings are not re-tested, not closed."""
+    scans = json.loads(scanner("python", "-c", SCAN_IDS_SQL).stdout)
+    nmap_scan, connect_scan = scans[-2:]
+    diff = _diff("/work/engagement.yaml", nmap_scan, connect_scan)
+    print(json.dumps(diff["counts"]))
+    closed = _entries(diff, "closed")
+    not_retested = _entries(diff, "not_retested")
+    for host, plugin in NMAP_ONLY:
+        assert (host, plugin, "check_not_run") in not_retested, (host, plugin)
+    wrongly_closed = sorted((h, p) for h, p, _ in closed if (h, p) in PLANTED | NMAP_ONLY)
+    assert wrongly_closed == [], f"planted weaknesses reported as fixed: {wrongly_closed}"
+
+
+SCAN_IDS_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-LOCAL-001/*.sqlite")[0])
+print(json.dumps([s for (s,) in db.execute("SELECT id FROM scans ORDER BY rowid")]))
+"""
+DIFF_ID = "LAB-DIFF-001"
+
+
+def test_diff_between_two_lab_states_and_the_report_in_both_languages() -> None:
+    """The phase 5 demo: scan the diff-demo target twice unchanged (ids must be
+    stable), change it, scan again; then report with the changes in nb and en."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", DIFF_ID,
+         "--include", "172.28.0.15"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-diff.yaml").write_text(engagement, encoding="utf-8")
+    before = canary_hits()
+
+    def scan_demo() -> str:
+        out = scanner(
+            "sussus", "scan", "/work/engagement-diff.yaml", "--ports", "80",
+            "--confirm-authorization", DIFF_ID, "--engine", "nmap",
+        ).stdout  # fmt: skip
+        assert "Result     : completed" in out, out
+        return _scan_id(out)
+
+    try:
+        first, second = scan_demo(), scan_demo()
+        compose("exec", "-T", "diff-demo", "sh", "/state", "b")
+        third = scan_demo()
+    finally:
+        compose("exec", "-T", "diff-demo", "sh", "/state", "a")
+    assert canary_hits() == before
+
+    same = _diff("/work/engagement-diff.yaml", first, second)
+    assert same["counts"]["unchanged"] >= 2, same  # exposed .git and missing headers
+    assert (same["counts"]["new"], same["counts"]["closed"]) == (0, 0), same  # stable ids
+    assert same["counts"]["not_retested"] == 0, same
+
+    changed = _diff("/work/engagement-diff.yaml", second, third)
+    print(scanner("sussus", "diff", "/work/engagement-diff.yaml", second, third).stdout)
+    assert _entries(changed, "closed") == {("172.28.0.15", "http-exposed-git", "check_ran")}
+    assert {p for _, p, _ in _entries(changed, "new")} == {"http-exposed-env"}
+    assert "http-security-headers" in {p for _, p, _ in _entries(changed, "unchanged")}
+
+    for lang in ("nb", "en"):
+        scanner(
+            "sussus", "report", "/work/engagement-diff.yaml", "--scan", third,
+            "--baseline", second, "--lang", lang, "--out", "/home/sussus/reports",
+        )  # fmt: skip
+        stem = f"/home/sussus/reports/{DIFF_ID}-{third}-{lang}"
+        html = scanner("cat", f"{stem}.html").stdout
+        document = json.loads(scanner("cat", f"{stem}.json").stdout)
+        rows = scanner("cat", f"{stem}.csv").stdout.splitlines()
+        assert document["language"] == lang
+        assert document["diff"]["counts"]["closed"] == 1
+        assert len(rows) == 1 + len(document["findings"])  # header + one row per finding
+        assert "Content-Security-Policy" in html
+        assert "APP_KEY=lab-only-not-a-secret" not in html  # evidence values are redacted
+        # Kept for a look after the run (lab/work is git-ignored).
+        (LAB / "work" / f"report-demo-{lang}.html").write_text(html, encoding="utf-8")
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

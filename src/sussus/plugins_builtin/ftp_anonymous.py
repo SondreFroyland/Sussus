@@ -14,6 +14,7 @@ import re
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -110,6 +111,24 @@ class FtpAnonymous(Plugin):
             "https://www.rfc-editor.org/rfc/rfc959",
         ),
         applies_to=AppliesTo(services=("ftp",), ports=(21,)),
+        translations={
+            "nb": LocalizedText(
+                name="FTP-server tillater anonym pålogging",
+                description=(
+                    "FTP-serveren godtar kontoen 'anonymous', slik at alle som kan nå den, kan "
+                    "logge inn uten et eget passord og lese filene den gjør tilgjengelige. Anonyme "
+                    "områder inneholder ofte mer enn tiltenkt, og et skrivbart område kan "
+                    "misbrukes til å lagre eller spre filer. FTP sender dessuten alt i klartekst, "
+                    "også påloggingsinformasjon."
+                ),
+                remediation=(
+                    "Slå av anonym pålogging med mindre serveren skal publisere filer til alle "
+                    "(vsftpd: anonymous_enable=NO). Hvis den skal det, hold den anonyme "
+                    "rotkatalogen skrivebeskyttet og begrenset til offentlige filer, og bruk "
+                    "heller HTTPS eller SFTP til alt annet."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

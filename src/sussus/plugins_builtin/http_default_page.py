@@ -19,6 +19,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -67,6 +68,22 @@ class DefaultPage(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Standardside for webserver",
+                description=(
+                    "Webserveren svarer med standardsiden fra en ny installasjon. Serveren er "
+                    "trolig ubrukt, glemt eller ennå ikke konfigurert, noe som ofte betyr at den "
+                    "heller ikke har fått sikkerhetsoppdateringer eller er herdet, og siden "
+                    "avslører hvilken serverprogramvare som kjører."
+                ),
+                remediation=(
+                    "Fjern serveren hvis den ikke trengs. Ellers bør standardsiden erstattes med "
+                    "det tiltenkte innholdet (eller en tom side), og resten av konfigurasjonen "
+                    "gjennomgås."
+                ),
+            )
+        },
     )
 
     @staticmethod

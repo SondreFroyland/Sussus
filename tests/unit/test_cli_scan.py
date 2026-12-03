@@ -175,3 +175,28 @@ def test_resume_refuses_a_changed_engagement_file(tmp_path: Path, http_port: int
     )
     assert unknown.exit_code == 2
     assert EXIT_INCOMPLETE == 5
+
+    # Hosts done before the stop used the first port list: diff relies on it.
+    other_ports = ("--ports", f"{http_port},22", *common[2:])
+    changed = runner.invoke(
+        app,
+        scan_args(
+            tmp_path,
+            file,
+            *other_ports,
+            ENGAGEMENT_ID,
+            "--resume",
+            scan_id,
+            "--accept-scope-change",
+        ),
+    )
+    assert changed.exit_code == 2
+    assert f"started with --ports {http_port}; resume it with the same" in changed.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    info = store.scan_info(scan_id)
+    store.close()
+    assert info["ports"] == str(http_port)
+    assert info["scope_changed_on_resume"] != info["engagement_sha256"]
+    assert info["engagement_yaml"] == file.read_bytes().decode("utf-8")  # as hashed
+    assert info["checks_enabled"] is True

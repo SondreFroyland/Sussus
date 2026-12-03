@@ -1,0 +1,428 @@
+"""Scan-to-scan diff: coverage rules, ordering and output."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.report.diff import (
+    Change,
+    DiffEntry,
+    ScanSnapshot,
+    diff_scans,
+    diff_to_dict,
+    render_diff_text,
+)
+from sussus.store.db import EngagementStore, ScanRecord
+
+NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+HOST = "10.0.0.5"
+
+
+def finding(
+    plugin_id: str = "redis-no-auth",
+    *,
+    host: str = HOST,
+    port: int | None = 6379,
+    proto: str = "tcp",
+    severity: Severity = Severity.HIGH,
+    via: str = "",
+    title: str = "A finding",
+    epss: float | None = None,
+) -> Finding:
+    return Finding(
+        id=Finding.new_id(host, proto, port, plugin_id),
+        host=host,
+        port=port,
+        proto=proto,
+        plugin_id=plugin_id,
+        title=title,
+        severity=severity,
+        severity_source="plugin",
+        confidence=Confidence.CONFIRMED,
+        evidence=Evidence(summary="seen"),
+        via=via,
+        epss=epss,
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+
+
+def run(
+    plugin_id: str = "redis-no-auth",
+    status: CheckStatus = "ran",
+    *,
+    port: int | None = 6379,
+    detail: str = "",
+) -> CheckRun:
+    return CheckRun(host=HOST, port=port, plugin_id=plugin_id, status=status, detail=detail)
+
+
+def host(*ports: int | Service, complete: bool = True, engine: str = "nmap") -> Host:
+    return Host(
+        address=HOST,
+        services=tuple(p if isinstance(p, Service) else Service(port=p) for p in ports),
+        complete=complete,
+        engine=engine,
+    )
+
+
+def snapshot(
+    scan_id: str,
+    *,
+    findings: list[Finding] | None = None,
+    hosts: list[Host] | None = None,
+    runs: list[CheckRun] | None = None,
+    info: dict[str, Any] | None = None,
+    engine: str = "nmap",
+) -> ScanSnapshot:
+    record = ScanRecord(
+        id=scan_id,
+        engagement_id="eng",
+        engagement_sha256="0" * 64,
+        operator="tester",
+        engine=engine,
+        status="completed",
+        started_at=f"2026-12-0{1 if scan_id == 'old' else 2}T10:00:00+00:00",
+        finished_at=None,
+    )
+    return ScanSnapshot(
+        scan=record,
+        info={"checks_enabled": True, "ports": "top-1000"} if info is None else info,
+        hosts=[host(6379)] if hosts is None else hosts,
+        findings=findings or [],
+        check_runs=runs or [],
+    )
+
+
+def only(entries: list[DiffEntry]) -> DiffEntry:
+    assert len(entries) == 1
+    return entries[0]
+
+
+def gone(old: ScanSnapshot, new: ScanSnapshot) -> DiffEntry:
+    return only([e for e in diff_scans(old, new).entries if e.change is not Change.NEW])
+
+
+class TestCoverageRules:
+    def test_check_ran_without_finding_is_closed(self) -> None:
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", runs=[run()]))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_pre_schema_2_newer_scan_has_no_check_data(self) -> None:
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", info={}))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "no_check_data")
+
+    def test_no_checks_scan_is_not_rule_1(self) -> None:
+        # ``--no-checks`` sets the key: there is check data, it just says nothing ran.
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", info={"checks_enabled": False, "ports": "top-1000"}))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        assert entry.detail == "no run recorded"
+
+    def test_host_missing(self) -> None:
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", hosts=[], runs=[run()]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "host_not_scanned")
+
+    def test_host_incomplete(self) -> None:
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", hosts=[host(complete=False)], runs=[run()]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "host_incomplete")
+
+    def test_port_gone_explicit_list_containing_it_is_closed(self) -> None:
+        old = snapshot(
+            "old", findings=[finding()], info={"checks_enabled": True, "ports": "top-1000"}
+        )
+        new = snapshot(
+            "new",
+            hosts=[host(22)],
+            info={"checks_enabled": True, "ports": "22,6000-6500"},
+            engine="connect",
+        )
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
+    def test_port_gone_explicit_list_without_it(self) -> None:
+        old = snapshot("old", findings=[finding()], info={"checks_enabled": True, "ports": "6379"})
+        new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True, "ports": "22"})
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_port_gone_top_n_different_engine_is_not_retested(self) -> None:
+        old = snapshot("old", findings=[finding()], hosts=[host(6379, engine="nmap")])
+        new = snapshot("new", hosts=[host(22, engine="connect")], engine="connect")
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_port_gone_top_n_host_engine_differs_from_scan_record(self) -> None:
+        # A resume can switch to the connect engine under a record that says nmap:
+        # the connect top-N is a different list, so 8443 may never have been probed.
+        old = snapshot("old", findings=[finding(port=8443)], hosts=[host(8443)])
+        new = snapshot("new", hosts=[host(22, engine="connect")], engine="nmap")
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_port_gone_top_n_old_host_missing_is_not_retested(self) -> None:
+        old = snapshot("old", findings=[finding()], hosts=[])
+        entry = gone(old, snapshot("new", hosts=[host(22)]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_port_gone_top_n_same_spec_and_engine_is_closed(self) -> None:
+        old = snapshot(
+            "old", findings=[finding()], info={"checks_enabled": True, "ports": "top-1000"}
+        )
+        new = snapshot(
+            "new", hosts=[host(22)], info={"checks_enabled": True, "ports": " TOP-1000 "}
+        )
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
+    def test_port_gone_without_port_info_is_not_retested(self) -> None:
+        old = snapshot("old", findings=[finding()], info={"checks_enabled": True})
+        new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True})
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_port_gone_with_garbage_port_info_is_not_retested(self) -> None:
+        old = snapshot("old", findings=[finding()], info={"checks_enabled": True, "ports": "x"})
+        new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True, "ports": "x"})
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_udp_port_in_explicit_tcp_list_is_not_closed(self) -> None:
+        old = snapshot("old", findings=[finding(proto="udp", port=161)], info={"ports": "top-10"})
+        new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True, "ports": "161"})
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_connect_rescan_with_nse_check_not_run(self) -> None:
+        old = snapshot("old", findings=[finding("ssl-heartbleed", port=6379)])
+        new = snapshot(
+            "new",
+            hosts=[host(6379, engine="connect")],
+            runs=[run("ssl-heartbleed", "not_run", detail="needs Nmap")],
+            engine="connect",
+        )
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        assert entry.detail == "not_run: needs Nmap"
+
+    def test_check_error_without_detail(self) -> None:
+        old = snapshot("old", findings=[finding()])
+        entry = gone(old, snapshot("new", runs=[run(status="no_result")]))
+        assert (entry.reason, entry.detail) == ("check_not_run", "no_result")
+
+    def test_via_check_not_run(self) -> None:
+        f = finding("js-library-vuln", port=6379, via="http-js-libraries")
+        old = snapshot("old", findings=[f])
+        runs = [run("js-library-vuln"), run("http-js-libraries", "error", detail="timeout")]
+        entry = gone(old, snapshot("new", runs=runs))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        assert entry.detail == "http-js-libraries: error: timeout"
+        entry = gone(old, snapshot("new", runs=runs[:1]))
+        assert entry.detail == "http-js-libraries: no run recorded"
+
+    def test_via_check_ran_is_closed(self) -> None:
+        f = finding("js-library-vuln", port=6379, via="http-js-libraries")
+        runs = [run("js-library-vuln"), run("http-js-libraries")]
+        entry = gone(snapshot("old", findings=[f]), snapshot("new", runs=runs))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_per_host_check_still_reporting_on_another_port_is_not_closed(self) -> None:
+        # 139 opened: the SMB check now answers there and only records "ran" on 445.
+        old = snapshot("old", findings=[finding("smbv1-enabled", port=445)], hosts=[host(445)])
+        runs = [
+            run("smbv1-enabled", port=139),
+            run("smbv1-enabled", port=445, detail="answered for the host on port 139"),
+        ]
+        moved = finding("smbv1-enabled", port=139)
+        new = snapshot("new", findings=[moved], hosts=[host(139, 445)], runs=runs)
+        result = diff_scans(old, new)
+        assert only(result.of(Change.NEW)).finding is moved
+        entry = only(result.of(Change.NOT_RETESTED))
+        assert (entry.reason, entry.detail) == (
+            "check_not_run",
+            "answered for the host on port 139, still reported there",
+        )
+        assert result.of(Change.CLOSED) == []
+
+    def test_per_host_check_silent_on_another_port_is_closed(self) -> None:
+        old = snapshot("old", findings=[finding("smbv1-enabled", port=445)], hosts=[host(445)])
+        runs = [
+            run("smbv1-enabled", port=139),
+            run("smbv1-enabled", port=445, detail="answered for the host on port 139"),
+        ]
+        entry = gone(old, snapshot("new", hosts=[host(139, 445)], runs=runs))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_same_check_on_another_port_does_not_block_a_port_specific_close(self) -> None:
+        old = snapshot("old", findings=[finding("http-exposed-git", port=80)], hosts=[host(80)])
+        still = finding("http-exposed-git", port=8080)
+        runs = [run("http-exposed-git", port=80), run("http-exposed-git", port=8080)]
+        new = snapshot("new", findings=[still], hosts=[host(80, 8080)], runs=runs)
+        entry = gone(old, new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_version_match_without_a_detected_version_is_not_retested(self) -> None:
+        unversioned = "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*"
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            old = snapshot("old", findings=[finding(plugin_id, port=443)], hosts=[host(443)])
+            for service in (Service(port=443), Service(port=443, cpe23=(unversioned,))):
+                new = snapshot("new", hosts=[host(service)], runs=[run(plugin_id, port=443)])
+                entry = gone(old, new)
+                assert (entry.change, entry.reason, entry.detail) == (
+                    Change.NOT_RETESTED,
+                    "check_not_run",
+                    "no version detected",
+                ), (plugin_id, service)
+
+    def test_version_match_with_a_detected_version_is_closed(self) -> None:
+        versioned = Service(port=443, cpe23=("cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*",))
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            old = snapshot("old", findings=[finding(plugin_id, port=443)], hosts=[host(443)])
+            new = snapshot("new", hosts=[host(versioned)], runs=[run(plugin_id, port=443)])
+            entry = gone(old, new)
+            assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran"), plugin_id
+
+    def test_component_match_closes_on_the_via_check_without_a_service_version(self) -> None:
+        f = finding(MATCH_PLUGIN_ID, port=443, via="http-js-libraries")
+        runs = [run(MATCH_PLUGIN_ID, port=443), run("http-js-libraries", port=443)]
+        new = snapshot("new", hosts=[host(443)], runs=runs)
+        entry = gone(snapshot("old", findings=[f], hosts=[host(443)]), new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_portless_finding_matches_portless_run(self) -> None:
+        old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
+        entry = gone(old, snapshot("new", runs=[run("icmp-timestamp", port=None)]))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+        entry = gone(old, snapshot("new", runs=[run("icmp-timestamp", port=6379)]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+
+
+class TestEntries:
+    def test_unchanged_and_new(self) -> None:
+        before = finding(severity=Severity.MEDIUM)
+        after = finding(severity=Severity.CRITICAL)
+        extra = finding("ftp-anonymous", port=21)
+        result = diff_scans(
+            snapshot("old", findings=[before]), snapshot("new", findings=[after, extra])
+        )
+        unchanged = only(result.of(Change.UNCHANGED))
+        assert unchanged.finding is after
+        assert unchanged.previous is before
+        assert only(result.of(Change.NEW)).finding is extra
+
+    def test_ordering(self) -> None:
+        low_new = finding("a-new", port=1, severity=Severity.LOW)
+        high_new = finding("b-new", port=2, severity=Severity.CRITICAL)
+        closed = finding("c-closed", port=6379)
+        retested = finding("d-retest", port=6379)
+        same = finding("e-same", port=6379)
+        old = snapshot("old", findings=[same, retested, closed])
+        new = snapshot("new", findings=[low_new, same, high_new], runs=[run("c-closed")])
+        result = diff_scans(old, new)
+        assert [e.finding.plugin_id for e in result.entries] == [
+            "b-new",
+            "a-new",
+            "c-closed",
+            "d-retest",
+            "e-same",
+        ]
+        assert [e.change for e in result.entries] == [
+            Change.NEW,
+            Change.NEW,
+            Change.CLOSED,
+            Change.NOT_RETESTED,
+            Change.UNCHANGED,
+        ]
+
+    def test_from_store(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "engagement.sqlite")
+        try:
+            ids = []
+            for _ in range(2):
+                scan_id = store.create_scan(
+                    engagement_id="eng", engagement_sha256="0" * 64, operator="t", engine="nmap"
+                )
+                store.update_scan_info(scan_id, checks_enabled=True, ports="top-1000")
+                store.save_host(scan_id, host(6379))
+                ids.append(scan_id)
+            store.save_findings(ids[0], [finding(), finding("icmp-timestamp", port=None)])
+            store.save_check_runs(ids[1], [run(), run("icmp-timestamp", "not_run", port=None)])
+            result = diff_scans(
+                ScanSnapshot.from_store(store, ids[0]), ScanSnapshot.from_store(store, ids[1])
+            )
+        finally:
+            store.close()
+        assert result.old.id == ids[0]
+        assert {(e.finding.plugin_id, e.change, e.reason) for e in result.entries} == {
+            ("redis-no-auth", Change.CLOSED, "check_ran"),
+            ("icmp-timestamp", Change.NOT_RETESTED, "check_not_run"),
+        }
+
+
+class TestOutput:
+    def result(self) -> Any:
+        hostile = finding(
+            "evil", port=6379, title="Banner \x1b[2J\x1b]0;pwned\x07 \x9bok\n" + "x" * 80
+        )
+        before = finding(severity=Severity.MEDIUM)
+        after = finding(severity=Severity.HIGH)
+        gone_one = finding("ssl-heartbleed", port=6379)
+        old = snapshot("old", findings=[before, gone_one])
+        new = snapshot(
+            "new",
+            findings=[after, hostile],
+            runs=[run("ssl-heartbleed", "not_run", detail="needs \x1b[31mNmap")],
+        )
+        return diff_scans(old, new)
+
+    def test_render_text(self) -> None:
+        text = render_diff_text(self.result())
+        assert "\x1b" not in text
+        assert "\x07" not in text
+        assert "\x9b" not in text
+        assert "Old scan old" in text
+        assert "New scan new" in text
+        assert "engine nmap" in text
+        assert "New:           1" in text
+        assert "Not re-tested: 1" in text
+        assert "check did not run (not_run: needs [31mNmap)" in text
+        assert "severity changed: medium -> high" in text
+        title_line = next(line for line in text.splitlines() if " evil " in line)
+        assert title_line.endswith("...")
+        assert "Banner [2J]0;pwned ok" in title_line
+        assert "10.0.0.5:6379/tcp" in text
+
+    def test_dict_is_json_native(self) -> None:
+        data = diff_to_dict(self.result())
+        assert json.loads(json.dumps(data)) == data
+        assert data["counts"] == {"new": 1, "closed": 0, "not_retested": 1, "unchanged": 1}
+        assert data["old"]["id"] == "old"
+        by_change = {e["change"]: e for e in data["entries"]}
+        assert by_change["unchanged"]["previous_severity"] == "medium"
+        assert by_change["unchanged"]["severity"] == "high"
+        assert by_change["new"]["previous_severity"] is None
+        assert by_change["not_retested"]["reason"] == "check_not_run"
+        assert set(by_change["new"]) == {
+            "change",
+            "finding_id",
+            "host",
+            "port",
+            "proto",
+            "plugin_id",
+            "title",
+            "severity",
+            "previous_severity",
+            "reason",
+            "detail",
+        }

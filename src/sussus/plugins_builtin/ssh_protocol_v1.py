@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -176,6 +177,22 @@ class SshProtocolV1(Plugin):
             "https://www.kb.cert.org/vuls/id/13877",
         ),
         applies_to=AppliesTo(services=("ssh",), ports=(22, 2222)),
+        translations={
+            "nb": LocalizedText(
+                name="SSH-server godtar protokollversjon 1",
+                description=(
+                    "SSH-serverens identifikasjonsstreng annonserer protokoll 1: SSH-1.99 betyr at "
+                    "den godtar både protokoll 1 og 2 (RFC 4253 avsnitt 5.1), mens SSH-1.x under "
+                    "dette betyr bare protokoll 1. Protokoll 1 har designsvakheter, blant annet en "
+                    "CRC-32-basert integritetskontroll som lar en angriper injisere data i "
+                    "krypterte sesjoner; OpenSSH fjernet den fra serveren i versjon 7.4."
+                ),
+                remediation=(
+                    "Slå av protokoll 1 (OpenSSH før 7.4: Protocol 2) eller oppgrader til en "
+                    "SSH-server som ikke lenger implementerer den."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

@@ -10,6 +10,7 @@ from __future__ import annotations
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -70,6 +71,16 @@ class TelnetCleartext(Plugin):
             "https://www.rfc-editor.org/rfc/rfc855",
         ),
         applies_to=AppliesTo(services=("telnet",), ports=(23,)),
+        translations={
+            "nb": LocalizedText(
+                name="Telnet-tjeneste (pålogging i klartekst)",
+                description=(
+                    "En Telnet-server kjører. Telnet sender brukernavn, passord og hele sesjonen "
+                    "ukryptert, slik at alle som kan observere trafikken, kan fange dem opp."
+                ),
+                remediation="Slå av Telnet og bruk SSH til fjernadministrasjon.",
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

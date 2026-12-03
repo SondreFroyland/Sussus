@@ -20,6 +20,7 @@ import re
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -70,6 +71,24 @@ class SmbSigningNotRequired(Plugin):
         applies_to=AppliesTo(services=("microsoft-ds", "netbios-ssn"), ports=(445, 139)),
         requires=("nmap",),
         per_host=True,  # one SMB server answers on 139 and 445
+        translations={
+            "nb": LocalizedText(
+                name="SMB-server krever ikke meldingssignering",
+                description=(
+                    "SMB-serveren godtar sesjoner uten meldingssignering. Usignert SMB-trafikk kan "
+                    "endres underveis, og en angriper som kan avskjære eller fremtvinge en "
+                    "NTLM-autentisering, kan videresende den til denne serveren og opptre som "
+                    "offeret (NTLM relay). Signering knytter hver melding til sesjonsnøkkelen og "
+                    "hindrer begge deler."
+                ),
+                remediation=(
+                    "Krev SMB-signering på serveren. Windows: aktiver policyen 'Microsoft network "
+                    "server: Digitally sign communications (always)' (RequireSecuritySignature=1), "
+                    "eller kjør Set-SmbServerConfiguration -RequireSecuritySignature $true. Samba: "
+                    "sett 'server signing = mandatory'."
+                ),
+            )
+        },
     )
 
     @staticmethod

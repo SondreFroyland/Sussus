@@ -20,6 +20,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -82,6 +83,21 @@ class ExposedEnv(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Miljøfil (.env) eksponert av webserveren",
+                description=(
+                    "Webserveren returnerer applikasjonens .env-fil. Slike filer inneholder "
+                    "konfigurasjonen applikasjonen leser ved oppstart, typisk databasepassord, "
+                    "API-nøkler, signeringshemmeligheter og adressene til interne tjenester."
+                ),
+                remediation=(
+                    "Hold .env-filer utenfor dokumentroten, eller avvis alle stier der siste "
+                    "segment begynner med punktum. Betrakt alle hemmeligheter i den eksponerte "
+                    "filen som kompromittert, og bytt dem ut."
+                ),
+            )
+        },
     )
 
     @staticmethod

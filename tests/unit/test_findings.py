@@ -1,10 +1,18 @@
-"""Finding model and stable ids."""
+"""Finding model, stable ids and priority."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sussus.findings.models import Confidence, Evidence, Finding, Severity, finding_id
+from sussus.findings.models import (
+    Confidence,
+    CvssMetric,
+    Evidence,
+    Finding,
+    Severity,
+    finding_id,
+)
+from sussus.findings.priority import priority, sort_key
 
 
 class TestFindings:
@@ -48,3 +56,70 @@ class TestFindings:
         assert again.first_seen == now
         assert again.last_seen == later
         assert again.id == finding.id
+
+
+def _scored(
+    name: str,
+    severity: Severity,
+    score: float | None = None,
+    *,
+    kev: bool = False,
+    epss: float | None = None,
+    confidence: Confidence = Confidence.CONFIRMED,
+) -> Finding:
+    now = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
+    cvss: tuple[CvssMetric, ...] = ()
+    if score is not None:
+        cvss = (CvssMetric(version="3.1", vector="CVSS:3.1/x", base_score=score, source="t"),)
+    return Finding(
+        id=name,
+        host="10.0.0.1",
+        plugin_id=name,
+        title=name,
+        severity=severity,
+        severity_source="test",
+        cvss=cvss,
+        kev=kev,
+        epss=epss,
+        confidence=confidence,
+        evidence=Evidence(summary=name),
+        first_seen=now,
+        last_seen=now,
+    )
+
+
+class TestPriority:
+    def test_formula(self) -> None:
+        # Configuration finding: E = C, so 90 * C.
+        assert priority(_scored("redis", Severity.CRITICAL, 9.8)) == 88.2
+        # CVE: half EPSS, half CVSS.
+        assert priority(_scored("cve", Severity.CRITICAL, 9.8, epss=0.005)) == 44.3
+        # KEV: 90 + 10 * C, whatever the EPSS.
+        assert priority(_scored("kev", Severity.HIGH, 7.5, kev=True, epss=0.0)) == 97.5
+        # No CVSS: the midpoint of the severity band.
+        assert priority(_scored("eol", Severity.HIGH)) == 72.0
+        assert priority(_scored("default-page", Severity.INFO)) == 0.0
+        assert priority(_scored("new-cve", Severity.UNRATED, kev=True)) is None
+
+    def test_unrated_sorts_after_a_high_without_epss(self) -> None:
+        high = _scored("high", Severity.HIGH, 7.0)
+        unrated = _scored("unrated", Severity.UNRATED)
+        below = _scored("below", Severity.CRITICAL, 9.8, epss=0.3)
+        low = _scored("low", Severity.LOW, 3.1)
+        ordered = sorted([low, below, unrated, high], key=sort_key)
+        assert [f.id for f in ordered] == ["high", "unrated", "below", "low"]
+
+    def test_unrated_kev_outranks_every_non_kev(self) -> None:
+        # A KEV entry nobody has scored yet must not drop below the KEV-first rule.
+        docker = _scored("docker-api", Severity.CRITICAL, 10.0)
+        unrated_kev = _scored("unrated-kev", Severity.UNRATED, kev=True)
+        kev_high = _scored("kev-high", Severity.HIGH, 7.0, kev=True)
+        ordered = sorted([docker, unrated_kev, kev_high], key=sort_key)
+        assert [f.id for f in ordered] == ["kev-high", "unrated-kev", "docker-api"]
+
+    def test_confidence_only_breaks_ties(self) -> None:
+        possible_kev = _scored("a", Severity.HIGH, 7.5, kev=True, confidence=Confidence.POSSIBLE)
+        confirmed = _scored("b", Severity.CRITICAL, 10.0)
+        tie = _scored("c", Severity.CRITICAL, 10.0, confidence=Confidence.PROBABLE)
+        ordered = sorted([tie, confirmed, possible_kev], key=sort_key)
+        assert [f.id for f in ordered] == ["a", "b", "c"]

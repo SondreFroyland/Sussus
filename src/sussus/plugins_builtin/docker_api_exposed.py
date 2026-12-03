@@ -14,6 +14,7 @@ import json
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -65,6 +66,21 @@ class DockerApiExposed(Plugin):
             "https://docs.docker.com/reference/api/engine/version/v1.45/",
         ),
         applies_to=AppliesTo(services=("docker", "docker-s"), ports=(2375, 2376)),
+        translations={
+            "nb": LocalizedText(
+                name="Docker Engine API eksponert uten autentisering",
+                description=(
+                    "Docker-daemonen svarer på Engine API over TCP uten å kreve klientsertifikat. "
+                    "Alle som kan nå den, kan opprette en container som monterer vertens "
+                    "filsystem, og dermed få root-tilgang på verten."
+                ),
+                remediation=(
+                    "Ikke eksponer daemonen over TCP. Hvis fjerntilgang er nødvendig, bruk SSH "
+                    "eller TLS med verifisering av klientsertifikat (--tlsverify) på port 2376, og "
+                    "skjerm porten med brannmur."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

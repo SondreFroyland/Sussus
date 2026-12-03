@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -189,6 +190,22 @@ class SshWeakCipher(Plugin):
             "https://www.openssh.org/txt/release-7.4",
         ),
         applies_to=AppliesTo(services=("ssh",), ports=(22, 2222)),
+        translations={
+            "nb": LocalizedText(
+                name="SSH-server tilbyr svake chiffer",
+                description=(
+                    "SSH-serveren tilbyr chiffer som ikke lenger bør brukes: CBC-modus (sårbar for "
+                    "chosen-plaintext-angrep, RFC 4344), RC4/arcfour (må ikke brukes, RFC 8758), "
+                    "64-biters blokkchiffer (fødselsdagsangrep etter tilstrekkelig mye trafikk) "
+                    "eller ingen kryptering. En klient som foretrekker disse, får en svakere "
+                    "sesjon."
+                ),
+                remediation=(
+                    "Tilby bare chacha20-poly1305@openssh.com, aes128/256-gcm@openssh.com og "
+                    "aes128/192/256-ctr (OpenSSH: Ciphers)."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

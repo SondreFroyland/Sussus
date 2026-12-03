@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -208,6 +209,23 @@ class TlsLegacyProtocol(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="Avviklet SSL/TLS-protokollversjon godtas",
+                description=(
+                    "Serveren fullfører starten på et håndtrykk med SSL 3.0, TLS 1.0 eller TLS "
+                    "1.1. SSL 3.0 er forbudt (RFC 7568), og TLS 1.0 og 1.1 er avviklet (RFC 8996): "
+                    "de mangler moderne chiffermoduser og er avhengige av MD5 og SHA-1, og kjente "
+                    "angrep som POODLE og BEAST lar en angriper i kommunikasjonsveien gjenskape "
+                    "deler av trafikken. Kontrolleres på tjenester Nmap markerer som TLS, på "
+                    "TLS-tjenestenavn og på de vanlige TLS-portene."
+                ),
+                remediation=(
+                    "Tillat bare TLS 1.2 og TLS 1.3 (for eksempel ssl_protocols TLSv1.2 TLSv1.3 i "
+                    "nginx, SSLProtocol -all +TLSv1.2 +TLSv1.3 i Apache httpd)."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

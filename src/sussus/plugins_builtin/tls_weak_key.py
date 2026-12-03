@@ -20,6 +20,7 @@ from cryptography.x509.oid import ObjectIdentifier, PublicKeyAlgorithmOID, Signa
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -144,6 +145,24 @@ class TlsWeakKey(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="Svak nøkkel eller signatur i TLS-sertifikat",
+                description=(
+                    "Serverens sertifikat bruker en offentlig nøkkel som er for kort (RSA "
+                    "eller DSA under 2048 biter, elliptisk kurve under 224 biter), eller er "
+                    "signert med MD5, SHA-1 eller en eldre hashfunksjon. Korte nøkler kan "
+                    "faktoriseres eller knekkes av angripere med store ressurser, og "
+                    "hashkollisjoner gjør det mulig å forfalske sertifikater; moderne klienter "
+                    "avviser begge deler."
+                ),
+                remediation=(
+                    "Erstatt sertifikatet med et som har en RSA-nøkkel på minst 2048 biter (eller "
+                    "en ECDSA P-256/P-384-nøkkel) og en signatur med SHA-256 eller sterkere, og "
+                    "generer en ny privat nøkkel."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -84,6 +85,23 @@ class InsecureCookie(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Cookie uten beskyttelse med HttpOnly, Secure eller SameSite",
+                description=(
+                    "Applikasjonen setter cookies uten attributtene som beskytter dem. Uten "
+                    "HttpOnly kan skript som injiseres i en side, lese cookien; uten Secure på et "
+                    "HTTPS-nettsted sender nettleseren den også over ukryptert HTTP, der den kan "
+                    "avlyttes; SameSite=None uten Secure avvises av dagens nettlesere."
+                ),
+                remediation=(
+                    "Sett HttpOnly på alle cookies som skript ikke trenger (alltid på "
+                    "sesjonscookies), Secure på alle cookies på et HTTPS-nettsted, og SameSite=Lax "
+                    "eller Strict med mindre bruk på tvers av nettsteder krever None, som da også "
+                    "krever Secure."
+                ),
+            )
+        },
     )
 
     @staticmethod

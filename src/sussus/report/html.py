@@ -1,0 +1,631 @@
+"""The customer-facing HTML report: one self-contained file.
+
+Much of what the report shows is attacker-controlled (evidence, titles,
+banners, host names, CPEs, reference URLs, check details). Therefore:
+
+* Jinja2 escapes every printed value (``autoescape=True`` set explicitly, not
+  chosen by file extension) and nothing from the scan is ever marked safe;
+* this module turns ``ReportData`` into plain strings, lists and dicts, and the
+  template only loops and prints them. A key missing from an older scan's info
+  is handled here, so ``StrictUndefined`` only catches template mistakes;
+* a reference becomes a link only for an http(s) URL with a host;
+* the page carries a CSP that allows no scripts, no external loads and no forms.
+
+Templates are files of this package, read through ``PackageLoader``; their
+names are literals here, never derived from report data.
+"""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Any
+from urllib.parse import urlsplit
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+
+from sussus.findings.models import CheckRun, Confidence, Severity
+from sussus.findings.priority import priority
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.report.diff import Change, DiffResult
+from sussus.report.i18n import (
+    change_label,
+    confidence_label,
+    format_count,
+    format_datetime,
+    format_number,
+    format_percent,
+    reason_label,
+    severity_label,
+    status_label,
+    t,
+)
+from sussus.report.model import Lang, ReportData, ReportFinding
+
+# Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
+# and no EPSS (inside the KEV range when in KEV), because unrated is not "low".
+SEVERITY_ORDER = (
+    Severity.CRITICAL,
+    Severity.HIGH,
+    Severity.UNRATED,
+    Severity.MEDIUM,
+    Severity.LOW,
+    Severity.INFO,
+)
+# CSS classes come from this fixed table, never from report data.
+_SEVERITY_CSS = {severity: f"sev-{severity.value}" for severity in Severity}
+_KIND_LABEL = {MATCH_PLUGIN_ID: "label_cve_match", EOL_PLUGIN_ID: "label_eol"}
+_LIMITS = (
+    "global_rps",
+    "per_host_rps",
+    "per_host_concurrency",
+    "max_hosts_parallel",
+    "port_scan_pps",
+    "connect_timeout_s",
+    "read_timeout_s",
+    "host_timeout_s",
+)
+_TOP = 5
+
+_ENV = Environment(
+    loader=PackageLoader("sussus.report", "templates"),
+    autoescape=True,
+    undefined=StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+
+def safe_href(url: str) -> str | None:
+    """``url`` if it may become a link (http or https with a host), else None.
+
+    Whitespace or control characters anywhere also rule it out: browsers strip
+    some of them, so what the reader sees could differ from what is checked.
+    """
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return url
+
+
+def render_html(report: ReportData) -> str:
+    """The whole report as one HTML document."""
+    lang = report.lang
+    context = {
+        "lang": lang,
+        "t": partial(t, lang),
+        "client": report.engagement.info.client if report.engagement else "",
+        "engagement_id": report.scan.engagement_id,
+        "cover": _cover(report),
+        "engagement_missing": (
+            t(lang, "engagement_missing", note=report.engagement_note or t(lang, "not_available"))
+            if report.engagement is None
+            else ""
+        ),
+        "counts": [
+            {
+                "label": severity_label(lang, severity),
+                "css": _SEVERITY_CSS[severity],
+                "count": report.count(severity),
+            }
+            for severity in SEVERITY_ORDER
+        ],
+        "total": len(report.findings),
+        "kev": sum(1 for f in report.findings if f.finding.kev),
+        "risk": _risk_statement(report),
+        "scope": _scope(report),
+        "method": _method(report),
+        "method_text": _method_text(report),
+        "checks": _checks(report),
+        "gaps": _gaps(report),
+        "vulndb": _vulndb(report),
+        # Only when CVE text from the database can be in the report.
+        "cve_english": isinstance(report.info.get("vulndb"), list)
+        or any(f.finding.plugin_id == MATCH_PLUGIN_ID for f in report.findings),
+        "limits": _limits(report),
+        "confidence_levels": [
+            (confidence_label(lang, c), t(lang, f"conf_{c.value}_desc")) for c in Confidence
+        ],
+        "findings": [_finding(lang, f) for f in report.findings],
+        "top_count": _TOP,
+        "hosts": _hosts(report),
+        "changes": None if report.diff is None else _changes(report, report.diff),
+        "appendix": _appendix(report),
+        "footer": t(
+            lang,
+            "generated_by",
+            version=report.sussus_version,
+            when=format_datetime(lang, report.generated_at),
+        ),
+    }
+    return _ENV.get_template("report.html.j2").render(context)
+
+
+# --- small helpers -----------------------------------------------------------
+
+
+def _text(value: object) -> str:
+    """A value from ``scan_info`` as display text ('' for None)."""
+    return "" if value is None else str(value)
+
+
+def _target(host: str, port: int | None, proto: str) -> str:
+    shown = f"[{host}]" if ":" in host and port is not None else host
+    return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
+
+
+def _priority_text(lang: Lang, score: float | None) -> str:
+    return t(lang, "unrated_score") if score is None else format_number(lang, score)
+
+
+def _check_names(info: dict[str, Any]) -> dict[str, str]:
+    checks = info.get("checks")
+    names: dict[str, str] = {}
+    if isinstance(checks, list):
+        for check in checks:
+            if isinstance(check, dict) and "id" in check:
+                names[str(check["id"])] = str(check.get("name", ""))
+    return names
+
+
+def _check_label(names: dict[str, str], plugin_id: str) -> str:
+    name = names.get(plugin_id)
+    return f"{name} ({plugin_id})" if name else plugin_id
+
+
+# --- sections ----------------------------------------------------------------
+
+
+def _cover(report: ReportData) -> list[tuple[str, str]]:
+    lang, scan, eng = report.lang, report.scan, report.engagement
+    missing = t(lang, "not_available")
+    rows: list[tuple[str, str]] = []
+    if eng is not None:
+        person = eng.info.authorized_by
+        who = ", ".join(part for part in (person.name, person.role, person.contact) if part)
+        window = t(
+            lang,
+            "window_range",
+            start=format_datetime(lang, eng.info.window.start),
+            end=format_datetime(lang, eng.info.window.end),
+        )
+        rows += [
+            (t(lang, "f_client"), eng.info.client),
+            (t(lang, "f_engagement"), eng.info.id),
+            (t(lang, "f_agreement"), eng.info.agreement_ref),
+            (t(lang, "f_authorized_by"), who),
+        ]
+    else:
+        rows += [
+            (t(lang, "f_client"), missing),
+            (t(lang, "f_engagement"), scan.engagement_id),
+            (t(lang, "f_agreement"), missing),
+            (t(lang, "f_authorized_by"), missing),
+        ]
+        window = missing
+    rows += [
+        (t(lang, "f_operator"), scan.operator),
+        (t(lang, "f_window"), window),
+        (t(lang, "f_scan_id"), scan.id),
+        (t(lang, "f_started"), format_datetime(lang, scan.started_at)),
+        (
+            t(lang, "f_finished"),
+            format_datetime(lang, scan.finished_at)
+            if scan.finished_at
+            else t(lang, "not_finished"),
+        ),
+        (t(lang, "f_status"), status_label(lang, "status", scan.status)),
+        (t(lang, "f_engine"), _engine(report)),
+    ]
+    return rows
+
+
+def _engine(report: ReportData) -> str:
+    engine = report.info.get("engine")
+    return engine if isinstance(engine, str) and engine else report.scan.engine
+
+
+def _risk_statement(report: ReportData) -> list[str]:
+    """Plain sentences derived from the counts only: no claim the data does not carry."""
+    lang = report.lang
+    findings = [f.finding for f in report.findings]
+    sentences: list[str] = []
+    if report.scan.status != "completed":
+        sentences.append(
+            t(lang, "risk_not_completed", status=status_label(lang, "status", report.scan.status))
+        )
+    if not findings:
+        sentences.append(t(lang, "risk_none"))
+    else:
+        sentences.append(
+            t(
+                lang,
+                "risk_total",
+                total=len(findings),
+                hosts=len({f.host for f in findings}),
+                scanned=len(report.hosts),
+            )
+        )
+        kev = sum(1 for f in findings if f.kev)
+        if kev:
+            sentences.append(t(lang, "risk_kev", n=kev))
+        critical = report.count(Severity.CRITICAL)
+        high = report.count(Severity.HIGH)
+        if critical or high:
+            sentences.append(t(lang, "risk_critical_high", critical=critical, high=high))
+        else:
+            sentences.append(t(lang, "risk_no_critical_high"))
+        unrated = report.count(Severity.UNRATED)
+        if unrated:
+            sentences.append(t(lang, "risk_unrated", n=unrated))
+        possible = sum(1 for f in findings if f.confidence is Confidence.POSSIBLE)
+        if possible:
+            sentences.append(t(lang, "risk_possible", n=possible))
+    gaps = sum(1 for run in report.check_runs if run.status != "ran")
+    if gaps:
+        sentences.append(t(lang, "risk_gaps", n=gaps))
+    incomplete = sum(1 for host in report.hosts if not host.complete)
+    if incomplete:
+        sentences.append(t(lang, "risk_incomplete_hosts", n=incomplete))
+    if "vulndb" in report.info and report.info["vulndb"] is None:
+        sentences.append(t(lang, "risk_no_vulndb"))
+    return sentences
+
+
+def _scope(report: ReportData) -> dict[str, Any] | None:
+    eng = report.engagement
+    if eng is None:
+        return None
+    lang = report.lang
+    return {
+        "include": [target.raw for target in eng.scope.include],
+        "exclude": [target.raw for target in eng.scope.exclude],
+        "public": t(lang, "yes") if eng.scope.allow_public else t(lang, "no"),
+    }
+
+
+def _method(report: ReportData) -> list[tuple[str, str]]:
+    lang = report.lang
+    ports = report.info.get("ports")
+    return [
+        (t(lang, "f_ports"), _text(ports) if ports else t(lang, "not_recorded")),
+        (t(lang, "f_engine"), _engine(report)),
+    ]
+
+
+def _method_text(report: ReportData) -> list[str]:
+    """What the scan did, one sentence per step it recorded: nothing it did not record."""
+    lang, info = report.lang, report.info
+    sentences = [t(lang, "method_discovery")]
+    if info.get("checks_enabled") is not False and _check_names(info):
+        sentences.append(t(lang, "method_checks"))
+    if isinstance(info.get("vulndb"), list):
+        sentences.append(t(lang, "method_matching"))
+    sentences.append(t(lang, "method_safety"))
+    return sentences
+
+
+def _checks(report: ReportData) -> dict[str, Any]:
+    lang, info = report.lang, report.info
+    enabled = info.get("checks_enabled")
+    if enabled is False:
+        return {"text": t(lang, "checks_disabled"), "items": []}
+    names = _check_names(info)
+    if enabled is None and not names:
+        return {"text": t(lang, "checks_unknown"), "items": []}
+    items = [{"id": key, "name": value} for key, value in sorted(names.items())]
+    return {"text": t(lang, "checks_loaded", n=len(items)), "items": items}
+
+
+def _gaps(report: ReportData) -> dict[str, Any]:
+    """Checks that did not run or gave no answer, grouped by check, status and detail."""
+    lang = report.lang
+    if not report.check_runs:
+        return {"text": t(lang, "gaps_no_data"), "groups": []}
+    names = _check_names(report.info)
+    grouped: dict[tuple[str, str, str], list[str]] = {}
+    for run in report.check_runs:
+        if run.status != "ran":
+            key = (run.plugin_id, run.status, run.detail)
+            grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
+    if not grouped:
+        return {"text": t(lang, "gaps_none"), "groups": []}
+    groups = [
+        {
+            "check": _check_label(names, plugin_id),
+            "status": status_label(lang, "check", status),
+            "detail": detail,
+            "count": len(targets),
+            "targets": ", ".join(targets),
+        }
+        for (plugin_id, status, detail), targets in sorted(grouped.items())
+    ]
+    return {"text": t(lang, "gaps_intro"), "groups": groups}
+
+
+def _vulndb(report: ReportData) -> dict[str, Any]:
+    lang, info = report.lang, report.info
+    if "vulndb" not in info:
+        return {"text": t(lang, "vulndb_unknown"), "rows": [], "stale": "", "used": False}
+    sources = info["vulndb"]
+    if not isinstance(sources, list):
+        return {"text": t(lang, "vulndb_none"), "rows": [], "stale": "", "used": False}
+    rows = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        last = source.get("last_success")
+        records = source.get("records")
+        rows.append(
+            {
+                "source": _text(source.get("source")),
+                "last": format_datetime(lang, last) if last else t(lang, "never"),
+                "records": format_count(lang, records)
+                if isinstance(records, int) and not isinstance(records, bool)
+                else _text(records),
+            }
+        )
+    stale = info.get("vulndb_stale")
+    stale_text = ""
+    if isinstance(stale, list) and stale:
+        stale_text = t(lang, "vulndb_stale", sources=", ".join(_text(s) for s in stale))
+    return {"text": t(lang, "vulndb_intro"), "rows": rows, "stale": stale_text, "used": True}
+
+
+def _limits(report: ReportData) -> list[tuple[str, str]] | None:
+    if report.engagement is None:
+        return None
+    lang = report.lang
+    limits = report.engagement.limits
+    rows = []
+    for name in _LIMITS:
+        value = float(getattr(limits, name))
+        # The configured value exactly (shortest round-trip form): never rounded.
+        shown = str(int(value)) if value.is_integer() else repr(value)
+        rows.append((t(lang, f"limit_{name}"), shown.replace(".", ",") if lang == "nb" else shown))
+    return rows
+
+
+def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
+    f = item.finding
+    kind = _KIND_LABEL.get(f.plugin_id)
+    return {
+        "id": f.id,
+        "anchor": f"f-{f.id}",
+        "heading": item.name,
+        "kind": t(lang, kind) if kind else "",
+        "stored_title": f.title if f.title != item.name else "",
+        "priority": _priority_text(lang, item.priority),
+        "severity": severity_label(lang, f.severity),
+        "css": _SEVERITY_CSS[f.severity],
+        "severity_source": t(lang, "rated_by", source=f.severity_source)
+        if f.severity_source
+        else "",
+        "confidence": confidence_label(lang, f.confidence),
+        "kev": f.kev,
+        "epss": "" if f.epss is None else format_percent(lang, f.epss),
+        "cvss": [
+            {
+                "score": format_number(lang, m.base_score),
+                "version": m.version,
+                "vector": m.vector,
+                "source": m.source,
+            }
+            for m in f.cvss
+        ],
+        "cve": ", ".join(f.cve),
+        "cwe": ", ".join(f.cwe),
+        "target": _target(f.host, f.port, f.proto),
+        "hostname": f.hostname or "",
+        "first_seen": format_datetime(lang, item.first_seen),
+        "check": f.plugin_id if not f.via else f"{f.plugin_id} ({f.via})",
+        "evidence": {
+            "summary": f.evidence.summary,
+            "excerpt": f.evidence.excerpt,
+            "request": f.evidence.request,
+            "redacted": f.evidence.redacted,
+        },
+        "description": item.description,
+        "remediation": item.remediation,
+        # The plugin's English text in a report in another language.
+        "text_lang": "en" if lang != "en" and not item.translated else "",
+        "references": [
+            {"text": ref.title or ref.url, "url": ref.url, "href": safe_href(ref.url)}
+            for ref in f.references
+        ],
+    }
+
+
+def _hosts(report: ReportData) -> list[dict[str, Any]]:
+    lang = report.lang
+    by_host: dict[str, list[ReportFinding]] = {}
+    for item in report.findings:
+        by_host.setdefault(item.finding.host, []).append(item)
+    views = []
+    for host in report.hosts:
+        views.append(
+            {
+                "address": host.address,
+                "names": ", ".join(host.hostnames),
+                "up": host.up_reason,
+                "complete": host.complete,
+                "note": host.note,
+                "services": [
+                    {
+                        "port": f"{s.port}/{s.proto}",
+                        "name": s.name,
+                        "product": s.product,
+                        "version": " ".join(p for p in (s.version, s.extra_info) if p),
+                        "cpe": ", ".join(s.cpe23),
+                    }
+                    for s in host.services
+                ],
+                "findings": [_host_finding(lang, item) for item in by_host.pop(host.address, [])],
+            }
+        )
+    # Findings on an address with no host record (should not happen; never hide them).
+    for address, items in sorted(by_host.items()):
+        views.append(
+            {
+                "address": address,
+                "names": "",
+                "up": "",
+                "complete": True,
+                "note": "",
+                "services": [],
+                "findings": [_host_finding(lang, item) for item in items],
+            }
+        )
+    return views
+
+
+def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
+    f = item.finding
+    return {
+        "anchor": f"f-{f.id}",
+        "id": f.id,
+        "port": "" if f.port is None else f"{f.port}/{f.proto}",
+        "title": item.name,
+        "severity": severity_label(lang, f.severity),
+        "css": _SEVERITY_CSS[f.severity],
+        "priority": _priority_text(lang, item.priority),
+    }
+
+
+def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
+    lang = report.lang
+    # The report's (localised) name: of this scan's finding, else of its check, else the title.
+    names = {item.finding.id: item.name for item in report.findings}
+    groups = []
+    for change in (Change.NEW, Change.CLOSED, Change.NOT_RETESTED, Change.UNCHANGED):
+        entries = diff.of(change)
+        rows = []
+        for entry in entries:
+            f = entry.finding
+            was = ""
+            if entry.previous is not None and entry.previous.severity is not f.severity:
+                was = t(
+                    lang, "severity_was", severity=severity_label(lang, entry.previous.severity)
+                )
+            reason = reason_label(lang, entry.reason) if entry.reason else ""
+            rows.append(
+                {
+                    "target": _target(f.host, f.port, f.proto),
+                    "title": names.get(f.id) or report.check_names.get(f.plugin_id, f.title),
+                    "severity": severity_label(lang, f.severity),
+                    "css": _SEVERITY_CSS[f.severity],
+                    "priority": _priority_text(lang, priority(f)),
+                    "was": was,
+                    "reason": reason,
+                    "detail": entry.detail,
+                }
+            )
+        groups.append(
+            {
+                "label": change_label(lang, change),
+                "css": f"change-{change.value}",
+                "count": len(entries),
+                "rows": rows,
+                "show_reason": change in (Change.CLOSED, Change.NOT_RETESTED),
+            }
+        )
+    return {
+        "intro": t(
+            lang,
+            "changes_intro",
+            old=diff.old.id,
+            old_start=format_datetime(lang, diff.old.started_at),
+        ),
+        "groups": groups,
+    }
+
+
+def _check_run_row(lang: Lang, names: dict[str, str], run: CheckRun) -> dict[str, str]:
+    return {
+        "target": _target(run.host, run.port, run.proto),
+        "check": _check_label(names, run.plugin_id),
+        "status": status_label(lang, "check", run.status),
+        "detail": run.detail,
+    }
+
+
+def _appendix(report: ReportData) -> dict[str, Any]:
+    lang, info, scan = report.lang, report.info, report.scan
+    notes = info.get("notes")
+    names = _check_names(info)
+    changed = info.get("scope_changed_on_resume")
+    scan_version = info.get("sussus_version")
+    return {
+        "notes": [_text(n) for n in notes] if isinstance(notes, list) else [],
+        "tasks": [
+            {
+                "target": task.target,
+                "stage": task.stage,
+                "key": task.key,
+                "status": status_label(lang, "task", task.status),
+                "detail": task.detail,
+            }
+            for task in report.tasks
+            if task.status != "done"
+        ],
+        "check_runs": [_check_run_row(lang, names, run) for run in report.check_runs],
+        "scan_rows": [
+            (t(lang, "f_scan_id"), scan.id),
+            (t(lang, "f_engagement"), scan.engagement_id),
+            (t(lang, "app_engagement_sha"), report.engagement_sha256 or t(lang, "not_recorded")),
+            (t(lang, "f_operator"), scan.operator),
+            (t(lang, "f_engine"), _engine(report)),
+            (t(lang, "f_status"), status_label(lang, "status", scan.status)),
+            (t(lang, "f_started"), format_datetime(lang, scan.started_at)),
+            (
+                t(lang, "f_finished"),
+                format_datetime(lang, scan.finished_at)
+                if scan.finished_at
+                else t(lang, "not_finished"),
+            ),
+            (
+                t(lang, "app_scan_version"),
+                _text(scan_version) if scan_version else t(lang, "not_recorded"),
+            ),
+            (t(lang, "app_report_version"), report.sussus_version),
+            (t(lang, "app_generated"), format_datetime(lang, report.generated_at)),
+        ],
+        "engagement_note": report.engagement_note,
+        "scope_changed": t(lang, "app_scope_changed", sha=changed)
+        if isinstance(changed, str) and changed
+        else "",
+        "notices": _source_notices(report),
+    }
+
+
+def _source_notices(report: ReportData) -> list[str]:
+    """The notice each data source's terms ask for, taken from the adapter itself.
+
+    One per source in the scan's ``vulndb`` info that held data (a successful
+    sync or records), plus the CVE List notice whenever a finding names a CVE.
+    A source that never synced was not used, and a source name no adapter
+    knows has no notice to print: both are skipped.
+    """
+    # Imported here, as in ``sync``, so only rendering a report loads the adapters.
+    from sussus.vulndb.sync import default_sources
+
+    attribution = {name: source.attribution for name, source in default_sources(None).items()}
+    sources = report.info.get("vulndb")
+    used = [
+        str(s["source"])
+        for s in (sources if isinstance(sources, list) else [])
+        if isinstance(s, dict) and "source" in s and (s.get("last_success") or s.get("records"))
+    ]
+    if any(f.finding.cve for f in report.findings):
+        used.append("cvelist")
+    notices: list[str] = []
+    for name in used:
+        notice = attribution.get(name)
+        if notice and notice not in notices:
+            notices.append(notice)
+    return notices

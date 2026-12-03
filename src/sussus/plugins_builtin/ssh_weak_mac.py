@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -213,6 +214,27 @@ class SshWeakMac(Plugin):
             "https://www.openssh.org/txt/release-7.2",
         ),
         applies_to=AppliesTo(services=("ssh",), ports=(22, 2222)),
+        translations={
+            "nb": LocalizedText(
+                name="SSH-server tilbyr svake MAC-algoritmer",
+                description=(
+                    "SSH-serveren tilbyr svakere meldingsautentiseringskoder (MAC): HMAC-MD5 (RFC "
+                    "6151: ikke for nye design), avkortede 96-biters HMAC-er (ikke i OpenSSHs "
+                    "standardlister: fjernet fra klientens i 7.2, var allerede fjernet fra "
+                    "serverens), UMAC med 64-biters tagg eller ingen MAC i det hele tatt. De gir "
+                    "svakere integritetsbeskyttelse av sesjonen enn alternativene basert på SHA-2 "
+                    "eller med 128 biter. RFC 4418 omtaler 64-biters UMAC-tagger som egnet til "
+                    "mange formål (forfalskningsgrense N/2^60) og 96- eller 128-biters tagger som "
+                    "det konservative valget; standard OpenSSH tilbyr fortsatt umac-64, så "
+                    "standardinstallasjoner av OpenSSH rapporteres med vilje, med lav "
+                    "alvorlighetsgrad."
+                ),
+                remediation=(
+                    "Tilby bare hmac-sha2-256-etm@openssh.com, hmac-sha2-512-etm@openssh.com og "
+                    "umac-128-etm@openssh.com (OpenSSH: MACs), eller AEAD-chiffer."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

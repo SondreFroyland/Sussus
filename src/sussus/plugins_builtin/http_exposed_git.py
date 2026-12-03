@@ -17,6 +17,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -66,6 +67,23 @@ class ExposedGit(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Git-repo eksponert av webserveren",
+                description=(
+                    "Webserveren leverer filer fra en .git-katalog i dokumentroten. .git/HEAD og "
+                    ".git/config er nok til å laste ned hele repoet objekt for objekt: "
+                    "applikasjonens kildekode, historikken og alle hemmeligheter som noen gang er "
+                    "committet eller lagret i en remote-URL."
+                ),
+                remediation=(
+                    "Fjern .git-katalogen fra dokumentroten (rull ut et bygg eller en eksport i "
+                    "stedet for en arbeidskopi), og avvis alle stier som begynner med /.git i "
+                    "webserverkonfigurasjonen. Bytt ut all påloggingsinformasjon som lå i repoet "
+                    "eller i konfigurasjonen."
+                ),
+            )
+        },
     )
 
     @staticmethod

@@ -18,6 +18,7 @@ import struct
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -120,6 +121,23 @@ class DnsOpenResolver(Plugin):
             "https://www.cisa.gov/news-events/alerts/2013/03/29/dns-amplification-attacks",
         ),
         applies_to=AppliesTo(services=("domain",), ports=(53,)),
+        translations={
+            "nb": LocalizedText(
+                name="DNS-server er en åpen resolver",
+                description=(
+                    "Navneserveren utfører rekursive oppslag for alle klienter som kan nå den. "
+                    "Åpne resolvere brukes til å forsterke tjenestenektangrep mot tredjeparter "
+                    "(forfalskede forespørsler, store svar), er utsatt for forsøk på "
+                    "cache-forgiftning og avslører hvilke navn brukerne slår opp."
+                ),
+                remediation=(
+                    "Slå av rekursjon på autoritative servere. På resolvere skal rekursjon bare "
+                    "tillates for virksomhetens egne klienter (BIND: allow-recursion og "
+                    "allow-query-cache; Windows DNS: slå av rekursjon eller bruk recursion "
+                    "scopes)."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

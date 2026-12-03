@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -241,6 +242,25 @@ class TlsWeakCipher(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="Svak TLS-chifferserie godtas",
+                description=(
+                    "Serveren godtar en chifferserie som gir liten eller ingen beskyttelse: NULL "
+                    "(ingen kryptering), anonym (ingen autentisering av serveren), EXPORT "
+                    "(40-biters nøkler), RC4 (forbudt i RFC 7465), enkel DES eller IDEA (RFC 5469) "
+                    "eller 3DES (64-biters blokker, Sweet32). En klient eller angriper som bare "
+                    "tilbyr slike chifferserier, får dem. Anonyme serier og NULL-serier er verre "
+                    "enn alvorlighetsgraden tilsier: de åpner også for at noen utgir seg for å "
+                    "være serveren, eller for manipulering."
+                ),
+                remediation=(
+                    "Tilby bare AEAD-chifferserier med forward secrecy (ECDHE med AES-GCM eller "
+                    "ChaCha20-Poly1305) og TLS 1.3; fjern NULL, aNULL, EXPORT, RC4, DES, IDEA og "
+                    "3DES fra serverens chifferliste."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

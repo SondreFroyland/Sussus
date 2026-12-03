@@ -15,6 +15,7 @@ import struct
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -61,6 +62,20 @@ class VncNoAuth(Plugin):
         ),
         references=("https://www.rfc-editor.org/rfc/rfc6143",),
         applies_to=AppliesTo(services=("vnc",), ports=(5900, 5901, 5902, 5903)),
+        translations={
+            "nb": LocalizedText(
+                name="VNC-server gir tilgang uten autentisering",
+                description=(
+                    "VNC-serveren tilbyr RFB-sikkerhetstypen 'None', slik at alle som kan nå den, "
+                    "kan se og styre det eksterne skrivebordet uten passord."
+                ),
+                remediation=(
+                    "Krev autentisering (for eksempel TigerVNC -SecurityTypes VncAuth,TLSVnc eller "
+                    "systempålogging), og gjør VNC tilgjengelig bare gjennom en SSH-tunnel eller "
+                    "VPN."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

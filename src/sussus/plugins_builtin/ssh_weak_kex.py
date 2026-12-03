@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -201,6 +202,24 @@ class SshWeakKex(Plugin):
             "https://www.rfc-editor.org/rfc/rfc4253#section-7.1",
         ),
         applies_to=AppliesTo(services=("ssh",), ports=(22, 2222)),
+        translations={
+            "nb": LocalizedText(
+                name="SSH-server tilbyr svake nøkkelutvekslingsmetoder",
+                description=(
+                    "SSH-serverens forslag til nøkkelutveksling inneholder metoder som RFC 9142 "
+                    "markerer som avviklet: Diffie-Hellman over 1024-biters group1 (rundt 80 "
+                    "biters sikkerhet), nøkkelutvekslinger som bruker SHA-1, eller rsa1024-sha1. "
+                    "En klient som også støtter dem, kan ende opp med sesjonsnøkler som en "
+                    "angriper med store ressurser kan klare å gjenopprette."
+                ),
+                remediation=(
+                    "Fjern disse metodene fra serverens liste over nøkkelutvekslingsmetoder "
+                    "(OpenSSH: KexAlgorithms), og behold curve25519-sha256, "
+                    "ecdh-sha2-nistp256/384/521, diffie-hellman-group14-sha256 eller "
+                    "group16-sha512, eller en post-kvante-hybrid."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

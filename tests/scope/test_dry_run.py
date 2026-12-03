@@ -520,11 +520,18 @@ class TestCli:
         log.write_bytes(log.read_bytes() + b'{"seq":2}\n')
         assert_clean_error(runner.invoke(app, ["audit", "verify", str(log)]), log.name)
 
-    @pytest.mark.parametrize("command", [["report"], ["diff"]])
-    def test_later_phase_commands_say_so(self, command: list[str]) -> None:
-        result = runner.invoke(app, command)
-        assert result.exit_code == 3
-        assert "not implemented yet" in result.output
+    @pytest.mark.parametrize("command", ["report", "diff"])
+    def test_report_and_diff_need_a_valid_engagement_and_scans(
+        self, command: str, tmp_path: Path
+    ) -> None:
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("engagement: {id: x}\n", encoding="utf-8")
+        assert_clean_error(runner.invoke(app, [command, str(bad)]), "invalid engagement file")
+        engagement = write_engagement(tmp_path)
+        data = tmp_path / "data"
+        result = runner.invoke(app, [command, str(engagement), "--data-dir", str(data)])
+        assert_clean_error(result, "no scans for engagement LAB-2026-001")
+        assert not data.exists()  # no empty database was created
 
 
 class TestDryRunAuditRecord:

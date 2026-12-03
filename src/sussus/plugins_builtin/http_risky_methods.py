@@ -15,6 +15,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -71,6 +72,22 @@ class RiskyMethods(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Risikable HTTP-metoder annonsert",
+                description=(
+                    "Serverens svar på OPTIONS lister opp flere metoder enn et nettsted trenger. "
+                    "PUT, DELETE og WebDAV-metodene kan la klienter opprette, endre eller slette "
+                    "filer når autorisasjon mangler; TRACE sender forespørsler tilbake (cross-site "
+                    "tracing); CONNECT kan gjøre serveren til en proxy."
+                ),
+                remediation=(
+                    "Tillat bare metodene applikasjonen bruker (normalt GET, HEAD, POST og "
+                    "OPTIONS). Slå av TRACE (Apache: TraceEnable Off) og WebDAV der det ikke "
+                    "trengs, og krev autentisering for alle metoder som endrer innhold."
+                ),
+            )
+        },
     )
 
     @staticmethod

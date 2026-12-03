@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -197,6 +198,22 @@ class DnsZoneTransfer(Plugin):
             "https://www.rfc-editor.org/rfc/rfc1035",
         ),
         applies_to=AppliesTo(services=("domain",), ports=(53,)),
+        translations={
+            "nb": LocalizedText(
+                name="DNS-soneoverføring (AXFR) tillatt for alle",
+                description=(
+                    "Navneserveren utleverer en fullstendig kopi av en sone (AXFR) til hvilken som "
+                    "helst klient. Sonen inneholder alle navn og adresser i den, også interne "
+                    "verter som ikke er ment å kunne oppdages, og gir en angriper en ferdig liste "
+                    "over mål."
+                ),
+                remediation=(
+                    "Tillat soneoverføringer bare til de sekundære navneserverne som trenger dem, "
+                    "helst autentisert med TSIG (BIND: allow-transfer { <secondaries>; }; Windows "
+                    "DNS: Zone Transfers 'Only to servers listed on the Name Servers tab')."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

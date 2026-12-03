@@ -9,7 +9,8 @@ Exploitation evidence leads, then likelihood, then impact:
 * In CISA KEV: ``90 + 10 * C``. Otherwise: ``90 * (0.5 * E + 0.5 * C)``.
 
 A KEV finding therefore always outranks a non-KEV one. Unrated findings have no
-score: they are listed directly after the High band and never below Low.
+score: they sort just below a High with no EPSS (inside the KEV range when they
+are in KEV) and never below Low. See docs/priority.md.
 Confidence is shown next to the score and only breaks ties, because a
 "possible" match on an actively exploited CVE still deserves the first look.
 """
@@ -26,7 +27,10 @@ _BAND_MIDPOINT = {
     Severity.INFO: 0.0,
 }
 # Where unrated findings sort: just below the lowest possible High (CVSS 7.0, no EPSS).
+# An unrated KEV finding does the same inside the KEV range, so it still outranks
+# every non-KEV finding (at most 90).
 _UNRATED_POSITION = 90 * 0.7 - 0.001
+_UNRATED_KEV_POSITION = 90 + 10 * 0.7 - 0.001
 _CONFIDENCE_ORDER = {Confidence.CONFIRMED: 0, Confidence.PROBABLE: 1, Confidence.POSSIBLE: 2}
 
 
@@ -44,5 +48,8 @@ def priority(finding: Finding) -> float | None:
 
 def sort_key(finding: Finding) -> tuple[float, int, str]:
     score = priority(finding)
-    position = _UNRATED_POSITION if score is None else score
+    if score is not None:
+        position = score
+    else:
+        position = _UNRATED_KEV_POSITION if finding.kev else _UNRATED_POSITION
     return (-position, _CONFIDENCE_ORDER[finding.confidence], finding.id)

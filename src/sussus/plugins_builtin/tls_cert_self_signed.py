@@ -23,6 +23,7 @@ from cryptography.x509.oid import SignatureAlgorithmOID as Sig
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -154,6 +155,23 @@ class TlsCertSelfSigned(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="Selvsignert TLS-sertifikat",
+                description=(
+                    "Serverens sertifikat er signert med serverens egen nøkkel i stedet for av en "
+                    "sertifiseringsinstans. Klienter kan ikke verifisere at de kommuniserer med "
+                    "den ekte serveren, så de viser enten advarsler som brukerne venner seg til å "
+                    "godta, eller er konfigurert til å hoppe over verifiseringen, og en angriper i "
+                    "kommunikasjonsveien kan da utgi seg for å være serveren."
+                ),
+                remediation=(
+                    "Bruk et sertifikat utstedt av en offentlig CA eller av en intern CA med "
+                    "rotsertifikat distribuert til alle klienter; slå aldri av "
+                    "sertifikatvalidering i klienter."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

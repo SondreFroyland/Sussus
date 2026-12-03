@@ -1,0 +1,173 @@
+# Report formats: JSON and CSV
+
+`sussus report` writes HTML, JSON and CSV from the same data (`ReportData`,
+built by `src/sussus/report/model.py`). This page describes the two
+machine-readable forms, written by `src/sussus/report/exports.py`. The HTML
+report is for people; use JSON for anything a program reads.
+
+Files are named `<engagement id>-<scan id>-<language>.<format>` and written
+with owner-only permissions, by default under `reports/<engagement id>/`.
+
+Text that came from a target (titles, evidence, banners, hostnames) is data in
+both formats: it is never evaluated or used as a format string.
+
+## JSON
+
+UTF-8, indented, non-ASCII characters written as is (no `\u` escapes). Every
+value is JSON-native: string, number, boolean, null, list or object. Times are
+ISO 8601 with a UTC offset.
+
+### Versioning
+
+| Key | Value |
+|---|---|
+| `format` | always `"sussus-report"` |
+| `format_version` | `1`; raised only on a breaking change (a key removed, renamed or given another type) |
+
+Adding a key is not a breaking change. Readers must ignore keys they do not
+know.
+
+### Top level
+
+| Key | Content |
+|---|---|
+| `generated_at` | when the report was made |
+| `sussus_version` | version of Sussus that made the report (the scan's own is `scan.scan_sussus_version`) |
+| `language` | `"nb"` or `"en"`: the language of `report_text` in each finding |
+| `engagement` | the engagement the scan ran under, see below |
+| `scan` | the scan, see below |
+| `summary` | counts, see below |
+| `hosts` | every host the scan recorded |
+| `findings` | every finding, highest priority first |
+| `check_runs` | every check against every service and its outcome |
+| `incomplete_tasks` | scan tasks that did not finish |
+| `diff` | only with `--baseline`: changes since the baseline scan (written by `report/diff.py`) |
+
+### `engagement`
+
+When the scan stored a copy of the engagement file that still parses:
+
+| Key | Content |
+|---|---|
+| `id`, `client`, `agreement_ref`, `operator_contact` | from the engagement file |
+| `authorized_by` | `{name, role, contact}` |
+| `window` | `{start, end}` |
+| `scope` | `{include, exclude, allow_public}`; the entries as written in the file |
+| `sha256` | SHA-256 of the engagement file the scan ran with |
+| `note` | empty string |
+
+Otherwise (a scan from before the copy was stored) only `sha256` and `note`
+are present, and `note` says why the rest is missing.
+
+### `scan`
+
+| Key | Content |
+|---|---|
+| `id`, `status`, `operator`, `started_at`, `finished_at` | the scan record; `status` is `completed` only for a finished scan |
+| `engine` | description of the discovery engine, such as `"Nmap 7.95"` |
+| `ports` | the port specification as given, such as `"top-1000"` or `"22,80"` |
+| `scan_sussus_version` | version of Sussus that ran the scan |
+| `checks_enabled` | whether active checks ran |
+| `checks` | `[{id, name}]` of the checks that were enabled |
+| `vulndb` | `[{source, last_success, records}]`, or null when there was no vulnerability database |
+| `vulndb_stale` | names of the sources that were out of date |
+| `notes` | notes the scan recorded |
+| `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
+
+Older scans may lack any of these; the key is then present with the value
+null. The full engagement file is deliberately not included.
+
+### `summary`
+
+| Key | Content |
+|---|---|
+| `findings` | number of findings |
+| `by_severity` | count per severity: `critical`, `high`, `medium`, `low`, `info`, `unrated` |
+| `kev` | number of findings in CISA KEV |
+| `hosts_scanned` | number of hosts recorded |
+| `hosts_with_findings` | number of hosts with at least one finding |
+
+### `hosts`
+
+Each host as stored (`address`, `hostnames`, `services`, `engine`,
+`up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
+that host, in priority order. `complete` is false when the scan of the host
+stopped early.
+
+### `findings`
+
+Each finding has every field of the finding model (`id`, `host`, `hostname`,
+`port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
+`cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
+`remediation`, `references`, `via`, `first_seen`, `last_seen`), plus:
+
+| Key | Content |
+|---|---|
+| `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
+| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
+| `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
+
+The finding id is stable: the same issue on the same service has the same id in
+every scan. `first_seen`/`last_seen` describe this scan's record of it.
+
+### `check_runs` and `incomplete_tasks`
+
+`check_runs`: `{host, port, proto, plugin_id, status, detail}`, where `status`
+is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
+finding is evidence of absence.
+
+`incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
+status is not `done`. An empty list means the scan did all its work.
+
+## CSV
+
+One row per finding, in the same order as the HTML report and the JSON
+`findings` list: by priority, highest first. Unrated findings have no
+priority; they sort just below a High finding with CVSS 7.0 and no EPSS (and
+inside the KEV range when they are in KEV), so a Medium can sort above them
+and a Critical with a low EPSS below them. Confidence breaks ties. Sorting the
+sheet on the `priority` column loses that placement.
+
+The file is UTF-8 with a byte order mark (so Excel reads the characters
+correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
+
+### Columns
+
+| Column | Content |
+|---|---|
+| `priority` | 0 to 100; empty for an unrated finding |
+| `severity` | `critical`, `high`, `medium`, `low`, `info` or `unrated` |
+| `confidence` | `confirmed`, `probable` or `possible` |
+| `kev` | `true` or `false` |
+| `epss` | 0 to 1; empty when unknown |
+| `host`, `hostname`, `port`, `proto` | where; `hostname` and `port` may be empty |
+| `plugin_id`, `finding_id` | which check, and the stable finding id |
+| `name` | the check's name in the report language |
+| `title` | the finding's own title |
+| `cve`, `cwe` | space-separated lists |
+| `cvss_score`, `cvss_vector` | the highest CVSS 3.1/4.0 base score and its vector; empty when there is none |
+| `severity_source` | where the severity came from |
+| `evidence_summary` | short evidence text |
+| `remediation` | the check's remediation in the report language |
+| `first_seen` | when this finding id was first seen in any scan in the engagement store |
+| `last_seen` | when this scan last saw it |
+
+### Formula guard
+
+A spreadsheet runs a cell that starts with `=`, `+`, `-` or `@` as a formula
+(OWASP "CSV Injection"), and target-controlled text can end up in a cell. Text
+cells are therefore changed before they are written:
+
+- A cell that starts with a formula character, also after leading whitespace,
+  or with a tab, CR or LF, gets a `'` in front.
+- Inside a cell, every formula character that follows `;`, CR or LF (with
+  optional whitespace or `"` in between) gets a `'` in front of it. Excel opens
+  a double-clicked `.csv` with the locale's list separator, which is `;` in
+  Norwegian Windows: it then starts a new cell at every `;` and a new row at
+  every line break, even inside a quoted field.
+- The fullwidth forms (U+FF1D, U+FF0B, U+FF0D, U+FF20) are treated the same,
+  since some spreadsheets fold them to ASCII.
+
+Number cells (`priority`, `epss`, `port`, `cvss_score`) are written as
+numbers and never changed. The guard changes the text: a reader that needs the
+exact target text should use the JSON report.

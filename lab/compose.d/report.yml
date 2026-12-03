@@ -1,0 +1,16 @@
+# Phase 5 (report and diff): a target whose state the integration test changes
+# between two scans, so that `sussus diff` has new, closed and unchanged findings
+# to show. Range .15-.19.
+#
+#   .15 diff-demo   state a: /.git/HEAD exposed     state b: /.git gone, /.env exposed
+#                   both: nginx without security headers (unchanged across states)
+#
+# Switch with: docker compose ... exec -T diff-demo sh /state b   (and back: a)
+services:
+  diff-demo:
+    image: nginx:1.27
+    volumes:
+      - ./report/diff-demo-state.sh:/state:ro
+    command: ["sh", "-c", "sh /state a && exec nginx -g 'daemon off;'"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.15 }

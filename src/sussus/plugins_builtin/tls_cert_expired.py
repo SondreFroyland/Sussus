@@ -15,6 +15,7 @@ from cryptography import x509
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -93,6 +94,21 @@ class TlsCertExpired(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="TLS-sertifikatet er utløpt",
+                description=(
+                    "Sertifikatet serveren presenterer, er utenfor gyldighetsperioden: det er "
+                    "utløpt eller ennå ikke gyldig. Klienter som validerer sertifikater, avviser "
+                    "tilkoblingen; brukere og integrasjoner som likevel godtar feilen, kan ikke "
+                    "lenger skille den ekte serveren fra en som utgir seg for å være den."
+                ),
+                remediation=(
+                    "Installer et sertifikat som er gyldig nå, og automatiser fornyelse (for "
+                    "eksempel med ACME) og overvåking av sertifikatenes utløpsdato."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

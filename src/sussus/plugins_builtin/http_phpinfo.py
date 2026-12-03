@@ -15,6 +15,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -54,6 +55,21 @@ class PhpInfo(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="phpinfo()-side eksponert",
+                description=(
+                    "En side som kaller phpinfo(), er tilgjengelig. Den viser nøyaktig PHP-versjon "
+                    "og bygg, alle innlastede utvidelser og innstillingene deres, filsystemstier "
+                    "og serverens miljøvariabler, som ofte inneholder påloggingsinformasjon og "
+                    "adressene til interne tjenester."
+                ),
+                remediation=(
+                    "Slett phpinfo()-sider fra produksjonsservere. Hvis informasjonen trengs, vis "
+                    "den bare til autentiserte administratorer."
+                ),
+            )
+        },
     )
 
     @staticmethod

@@ -42,6 +42,7 @@ import struct
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -129,6 +130,26 @@ class RdpNoNla(Plugin):
         ),
         applies_to=AppliesTo(services=("ms-wbt-server",), ports=(3389,)),
         requires=("nmap",),
+        translations={
+            "nb": LocalizedText(
+                name="RDP godtar tilkoblinger uten Network Level Authentication",
+                description=(
+                    "RDP-serveren lar klienten velge standard RDP-sikkerhetslag eller TLS uten "
+                    "CredSSP, slik at brukerne autentiseres først etter at en full sesjon er satt "
+                    "opp. Alle som kan nå porten, får et påloggingsbilde og serverressurser før "
+                    "autentisering, noe som gir en større angrepsflate; standard "
+                    "RDP-sikkerhet autentiserer ikke serveren og er sårbar for mellommannsangrep."
+                ),
+                remediation=(
+                    "Krev Network Level Authentication: aktiver 'Allow connections only from "
+                    "computers running Remote Desktop with Network Level Authentication' i Windows "
+                    "(policyen 'Require user authentication for remote connections by using "
+                    "Network Level Authentication'), og sett sikkerhetslaget til SSL/TLS eller "
+                    "Negotiate. Hvis serveren ikke støtter NLA (for eksempel xrdp), begrens "
+                    "tilgangen til VPN eller en bastionvert."
+                ),
+            )
+        },
     )
 
     @staticmethod

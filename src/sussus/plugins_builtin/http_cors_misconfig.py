@@ -18,6 +18,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -64,6 +65,24 @@ class CorsMisconfig(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="CORS-policy tillater alle opphav",
+                description=(
+                    "Serverens CORS-headere (Cross-Origin Resource Sharing) lar en nettside fra "
+                    "hvilket som helst opphav lese svarene. Når påloggingsinformasjon "
+                    "(credentials) også tillates, kan et ondsinnet nettsted som besøkes av en "
+                    "innlogget bruker, lese alt brukeren har tilgang til i applikasjonen, "
+                    "inkludert personopplysninger og anti-CSRF-tokens."
+                ),
+                remediation=(
+                    "Sammenlign Origin-headeren i forespørselen med en fast liste over klarerte "
+                    "opphav, og returner den i Access-Control-Allow-Origin bare ved treff (sammen "
+                    "med Vary: Origin). Speil aldri vilkårlige opphav, tillat aldri 'null', og "
+                    "send Access-Control-Allow-Credentials: true bare til opphav som trenger det."
+                ),
+            )
+        },
     )
 
     @staticmethod

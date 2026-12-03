@@ -126,6 +126,56 @@ modules and `cryptography`. Plugins outside the package are checked for this
 before they are imported (`sussus/plugins/safety.py`). That check stops honest
 mistakes; it is not a sandbox, so only load plugin directories you have read.
 
+## Translations
+
+Reports can be written in Norwegian (bokmål). A plugin gives its Norwegian
+`name`, `description` and `remediation` under `translations`, keyed `nb`; the
+English fields are the fallback when a language is missing. The same limits
+apply (name 3-120 characters, the others 10-2000). Every built-in check has an
+`nb` translation, and `tests/unit/test_plugin_translations.py` keeps it that
+way. Keep configuration directives, commands, file and product names as they
+are; translate the prose. Use the report's own terms: scope is "omfang",
+deprecated is "avviklet" (the test rejects a few known stray words).
+
+In a Python plugin:
+
+```python
+from sussus.plugins.api import AppliesTo, LocalizedText, PluginMeta, Severity
+
+meta = PluginMeta(
+    id="telnet-cleartext",
+    name="Telnet service (clear-text logins)",
+    category="service",
+    severity=Severity.MEDIUM,
+    cvss_v31="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+    description="A Telnet server is running. Telnet sends logins unencrypted.",
+    remediation="Disable Telnet and use SSH for remote administration.",
+    applies_to=AppliesTo(services=("telnet",), ports=(23,)),
+    translations={
+        "nb": LocalizedText(
+            name="Telnet-tjeneste (pålogging i klartekst)",
+            description="En Telnet-server kjører. Telnet sender pålogginger ukryptert.",
+            remediation="Slå av Telnet og bruk SSH til fjernadministrasjon.",
+        )
+    },
+)
+```
+
+In a YAML plugin, under `meta` (YAML files are read as UTF-8):
+
+```yaml
+meta:
+  # id, name, severity, description, remediation, ... as above
+  translations:
+    nb:
+      name: Manglende HTTP-sikkerhetsheadere
+      description: >-
+        Webserverens svar på en forespørsel etter / mangler én eller flere
+        HTTP-responsheadere som beskytter mot XSS og clickjacking.
+      remediation: >-
+        Send Content-Security-Policy og X-Content-Type-Options: nosniff.
+```
+
 ## Testing against the lab
 
 1. Plant the weakness in the lab, and next to it a hardened twin that must

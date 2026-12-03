@@ -24,6 +24,7 @@ import re
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -68,6 +69,25 @@ class Smbv1Enabled(Plugin):
         applies_to=AppliesTo(services=("microsoft-ds", "netbios-ssn"), ports=(445, 139)),
         requires=("nmap",),
         per_host=True,  # one SMB server answers on 139 and 445
+        translations={
+            "nb": LocalizedText(
+                name="SMB-server godtar SMBv1",
+                description=(
+                    "SMB-serveren godtar protokollen SMBv1 (dialekt NT LM 0.12). SMBv1 stammer fra "
+                    "1990-tallet: den mangler integritetsbeskyttelsen før autentisering "
+                    "(pre-authentication integrity) og krypteringen i SMB 3, signerer med MD5 og "
+                    "har vært inngangsporten for sårbarheter som kan spre seg som ormer, for "
+                    "eksempel MS17-010. Microsoft installerer den ikke lenger og fraråder sterkt å "
+                    "bruke den."
+                ),
+                remediation=(
+                    "Slå av SMBv1 på serveren. Windows: Set-SmbServerConfiguration "
+                    "-EnableSMB1Protocol $false, eller fjern funksjonen 'SMB 1.0/CIFS File Sharing "
+                    "Support'. Samba: fjern 'server min protocol = NT1' (standard er SMB2_02). "
+                    "Oppdater eller erstatt klienter som fortsatt trenger SMBv1."
+                ),
+            )
+        },
     )
 
     @staticmethod

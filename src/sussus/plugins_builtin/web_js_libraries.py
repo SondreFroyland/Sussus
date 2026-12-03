@@ -16,6 +16,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Component,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -100,6 +101,19 @@ class WebJsLibraries(Plugin):
         applies_to=AppliesTo(
             services=("http", "https", "http-alt", "http-proxy"), ports=(80, 443, 8080, 8443)
         ),
+        translations={
+            "nb": LocalizedText(
+                name="JavaScript-biblioteker som lastes av nettsiden",
+                description=(
+                    "Oversikt over utbredte JavaScript-biblioteker og versjoner som startsiden "
+                    "laster inn. Kjente sårbarheter i disse versjonene rapporteres som egne funn."
+                ),
+                remediation=(
+                    "Hold klientsidebibliotekene oppdatert, og fjern biblioteker nettstedet ikke "
+                    "lenger bruker."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

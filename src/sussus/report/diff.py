@@ -22,12 +22,19 @@ brackets):
 4. ``f.port`` is set and no longer among the host's services:
    - the newer scan certainly probed that port -> closed [``port_closed``].
      It did when its port list is explicit and contains the port, or when both
-     scans used the same port list *and* the same engine (the older scan found
-     the port, so it was on that list);
+     scans used the same port list *and* scanned the host with the same engine
+     (the older scan found the port, so it was on that list). The engine is
+     the one recorded per host: a resumed scan can switch engines;
    - otherwise -> not re-tested [``port_not_in_scan``].
 5. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
-   ``f.via`` on the same service -> closed [``check_ran``].
+   ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
+   go to rule 6 with a detail:
+   - a per-host check (SMB) that answered on another port of the host only
+     records ``ran`` here; it closes the finding only if it reported nothing
+     on that other port either (otherwise the weakness just moved port);
+   - version matching and end-of-life (no ``via``) only looked when the newer
+     scan saw a version for the service (a versioned CPE).
 6. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -39,12 +46,18 @@ the newer scan are new.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
 from sussus.discovery.models import Host
 from sussus.findings.models import CheckRun, Finding
+from sussus.findings.priority import priority, sort_key
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.eol import versioned_cpes
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, ScanRecord
 
 
@@ -99,7 +112,204 @@ class DiffResult:
         return [entry for entry in self.entries if entry.change is change]
 
 
+_ORDER = {Change.NEW: 0, Change.CLOSED: 1, Change.NOT_RETESTED: 2, Change.UNCHANGED: 3}
+
+type _RunKey = tuple[str, str, int | None, str]
+
+# The detail ``CheckEngine.check_host`` (plugins/engine.py) records for a
+# per-host plugin on the ports after the one it answered on; the text is
+# pinned in tests/unit/test_plugin_framework.py.
+_ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
+_VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+
+
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     """Compare ``old`` with ``new`` by stable finding id. Entries are sorted by
     change (new, closed, not re-tested, unchanged), then by priority."""
-    raise NotImplementedError
+    old_by_id = {f.id: f for f in old.findings}
+    new_by_id = {f.id: f for f in new.findings}
+    runs: dict[_RunKey, CheckRun] = {
+        (r.host, r.proto, r.port, r.plugin_id): r for r in new.check_runs
+    }
+    hosts = {h.address: h for h in new.hosts}
+    found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
+    no_check_data = "checks_enabled" not in new.info and not new.check_runs
+
+    entries: list[DiffEntry] = []
+    for fid, finding in new_by_id.items():
+        if fid in old_by_id:
+            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=old_by_id[fid]))
+        else:
+            entries.append(DiffEntry(Change.NEW, finding))
+    for fid, finding in old_by_id.items():
+        if fid not in new_by_id:
+            entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
+    entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
+    return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _gone(
+    f: Finding,
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+    hosts: dict[str, Host],
+    runs: dict[_RunKey, CheckRun],
+    found: set[_RunKey],
+    no_check_data: bool,
+) -> DiffEntry:
+    """Apply the coverage rules of the module docstring to a finding the newer scan lacks."""
+
+    def not_retested(reason: str, detail: str = "") -> DiffEntry:
+        return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
+
+    if no_check_data:
+        return not_retested("no_check_data")
+    host = hosts.get(f.host)
+    if host is None:
+        return not_retested("host_not_scanned")
+    if not host.complete:
+        return not_retested("host_incomplete")
+    if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
+        if _certainly_probed(f, old, new, host):
+            return DiffEntry(Change.CLOSED, f, reason="port_closed")
+        return not_retested("port_not_in_scan")
+    for plugin_id in (f.plugin_id, f.via) if f.via else (f.plugin_id,):
+        run = runs.get((f.host, f.proto, f.port, plugin_id))
+        prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
+        if run is None:
+            return not_retested("check_not_run", prefix + "no run recorded")
+        if run.status != "ran":
+            what = f"{run.status}: {run.detail}" if run.detail else run.status
+            return not_retested("check_not_run", prefix + what)
+        answered = _ANSWERED_ON.fullmatch(run.detail)
+        if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
+            return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
+    if f.plugin_id in _VERSION_PLUGINS and not f.via:
+        service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
+        if service is None or next(versioned_cpes(service), None) is None:
+            return not_retested("check_not_run", "no version detected")
+    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+    old_raw, new_raw = old.info.get("ports"), new.info.get("ports")
+    if not isinstance(old_raw, str) or not isinstance(new_raw, str):
+        return False
+    try:
+        spec = parse_ports(new_raw)
+    except PlanError:
+        return False
+    # A port list names TCP ports only: it says nothing about a UDP service.
+    if spec.top is None and f.proto == "tcp" and f.port in spec.ports:
+        return True
+    if old_raw.strip().lower() != new_raw.strip().lower():
+        return False
+    # Per host, not the scan record's engine: a resume can switch engines, and
+    # the connect engine's top-N is not Nmap's list.
+    old_host = next((h for h in old.hosts if h.address == f.host), None)
+    return old_host is not None and old_host.engine == new_host.engine
+
+
+_REASONS = {
+    "no_check_data": "newer scan has no check-run data",
+    "host_not_scanned": "host not in newer scan",
+    "host_incomplete": "host scan incomplete",
+    "port_closed": "port closed",
+    "port_not_in_scan": "port not certainly probed",
+    "check_ran": "check ran, no finding",
+    "check_not_run": "check did not run",
+}
+_TITLE_CHARS = 70
+# Titles, details and evidence carry attacker-influenced text (banners): a raw
+# ESC or CSI byte would let a hostile service drive the operator's terminal.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _clean(text: str) -> str:
+    return _CONTROL.sub("", text)
+
+
+def _where(f: Finding) -> str:
+    host = _clean(f.host)
+    if f.port is None:
+        return host
+    host = f"[{host}]" if ":" in host else host
+    return f"{host}:{f.port}/{f.proto}"
+
+
+def _line(entry: DiffEntry) -> str:
+    f = entry.finding
+    score = priority(f)
+    rank = "  -  " if score is None else f"{score:5.1f}"
+    title = _clean(f.title)
+    if len(title) > _TITLE_CHARS:
+        title = title[: _TITLE_CHARS - 3] + "..."
+    line = f"  {rank} {f.severity.value:<8} {_where(f)}  {_clean(f.plugin_id)}  {title}"
+    if entry.change in (Change.CLOSED, Change.NOT_RETESTED):
+        reason = _REASONS.get(entry.reason, _clean(entry.reason))
+        detail = _clean(entry.detail)
+        line += f"\n        {reason}" + (f" ({detail})" if detail else "")
+    elif entry.previous is not None and entry.previous.severity != f.severity:
+        line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"
+    return line
+
+
+def _scan_line(label: str, scan: ScanRecord) -> str:
+    started, engine = _clean(scan.started_at), _clean(scan.engine)
+    return f"{label} scan {_clean(scan.id)}  started {started}  engine {engine}"
+
+
+_HEADINGS = {
+    Change.NEW: "New",
+    Change.CLOSED: "Closed",
+    Change.NOT_RETESTED: "Not re-tested",
+    Change.UNCHANGED: "Unchanged",
+}
+
+
+def render_diff_text(result: DiffResult) -> str:
+    """Plain English text for the terminal; control characters are stripped."""
+    lines = [_scan_line("Old", result.old), _scan_line("New", result.new), ""]
+    lines += [f"{_HEADINGS[c] + ':':<15}{len(result.of(c))}" for c in _ORDER]
+    for change in _ORDER:
+        entries = result.of(change)
+        if entries:
+            lines += ["", f"{_HEADINGS[change]} ({len(entries)})"]
+            lines += [_line(entry) for entry in entries]
+    return "\n".join(lines) + "\n"
+
+
+def diff_to_dict(result: DiffResult) -> dict[str, Any]:
+    """JSON-native form of ``result``."""
+
+    def scan(record: ScanRecord) -> dict[str, Any]:
+        return {
+            "id": record.id,
+            "started_at": record.started_at,
+            "engine": record.engine,
+            "status": record.status,
+        }
+
+    return {
+        "old": scan(result.old),
+        "new": scan(result.new),
+        "counts": {change.value: len(result.of(change)) for change in _ORDER},
+        "entries": [
+            {
+                "change": entry.change.value,
+                "finding_id": entry.finding.id,
+                "host": entry.finding.host,
+                "port": entry.finding.port,
+                "proto": entry.finding.proto,
+                "plugin_id": entry.finding.plugin_id,
+                "title": entry.finding.title,
+                "severity": entry.finding.severity.value,
+                "previous_severity": entry.previous.severity.value
+                if entry.change is Change.UNCHANGED and entry.previous is not None
+                else None,
+                "reason": entry.reason,
+                "detail": entry.detail,
+            }
+            for entry in result.entries
+        ],
+    }

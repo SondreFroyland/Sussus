@@ -27,6 +27,7 @@ from cryptography import x509
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -117,6 +118,26 @@ class TlsCertHostnameMismatch(Plugin):
             "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html",
         ),
         applies_to=AppliesTo(services=TLS_SERVICES, ports=TLS_PORTS),
+        translations={
+            "nb": LocalizedText(
+                name="TLS-sertifikatet samsvarer ikke med vertsnavnet",
+                description=(
+                    "Sertifikatet oppgir ikke navnet verten ble nådd på: ingen av DNS-navnene i "
+                    "subjectAltName (eller, uten dem, Common Name) samsvarer med vertsnavnet etter "
+                    "wildcard-reglene i RFC 9525 (reserveløsningen med Common Name følger den "
+                    "eldre RFC 6125). Klienter som kontrollerer navnet, avviser tilkoblingen; "
+                    "klienter som er konfigurert til å se bort fra avviket, godtar ethvert "
+                    "sertifikat for ethvert navn, noe som lar en angriper i kommunikasjonsveien "
+                    "utgi seg for å være serveren. Kontrolleres bare for vertsnavn som er oppført "
+                    "i omfanget."
+                ),
+                remediation=(
+                    "Utsted sertifikatet slik at subjectAltName inneholder alle navn klientene "
+                    "bruker (et wildcard dekker nøyaktig én etikett lengst til venstre), eller "
+                    "lever riktig sertifikat for hvert navn med SNI."
+                ),
+            )
+        },
     )
 
     def applies(self, service: Service) -> bool:

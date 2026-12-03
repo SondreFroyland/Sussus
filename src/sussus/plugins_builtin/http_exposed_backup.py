@@ -22,6 +22,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -90,6 +91,23 @@ class ExposedBackup(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Sikkerhetskopi eller databasedump eksponert av webserveren",
+                description=(
+                    "Et sikkerhetskopiarkiv, en databasedump eller en kopi av en kildefil kan "
+                    "lastes ned fra dokumentroten. Slike filer inneholder det applikasjonen "
+                    "normalt beskytter: kildekode, konfigurasjon med databasepassord og selve de "
+                    "lagrede dataene."
+                ),
+                remediation=(
+                    "Fjern sikkerhetskopier og dumper fra dokumentroten, og lagre dem et sted "
+                    "webserveren ikke kan levere dem fra. Avvis filendelser for sikkerhetskopier "
+                    "(.bak, .sql, .zip, .tar.gz) i serverkonfigurasjonen, og bytt ut "
+                    "påloggingsinformasjon som lå i de eksponerte filene."
+                ),
+            )
+        },
     )
 
     @staticmethod

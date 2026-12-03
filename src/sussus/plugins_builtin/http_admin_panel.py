@@ -18,6 +18,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -88,6 +89,25 @@ class AdminPanel(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Status- eller administrasjonsside tilgjengelig uten autentisering",
+                description=(
+                    "Et status- eller administrasjonsgrensesnitt på serveren svarer uten å kreve "
+                    "autentisering. Statussider avslører serverens konfigurasjon, modulene den "
+                    "bruker, adressene til tilkoblede klienter og URL-ene de ber om (inkludert "
+                    "tokens i spørrestrenger); administrasjonsgrensesnitt lar hvem som helst endre "
+                    "serveren."
+                ),
+                remediation=(
+                    "Begrens status- og administrasjonsgrensesnitt til administratoradresser og "
+                    "krev autentisering (Apache: Require ip/local i <Location>-blokken; nginx: "
+                    "allow/deny rundt stub_status; Tomcat: behold Manager-applikasjonens "
+                    "RemoteAddrValve eller RemoteCIDRValve som bare slipper til localhost, og "
+                    "Manager-applikasjonens security constraints), eller fjern dem."
+                ),
+            )
+        },
     )
 
     @staticmethod

@@ -82,6 +82,9 @@ ALLOWED_MODULES: Final = frozenset(
         "hmac",
         "io",
         "ipaddress",
+        # The HTML report: templates are package files read through PackageLoader
+        # (which refuses ".." in names); rendering opens no socket or process.
+        "jinja2",
         "json",
         "logging",
         "math",

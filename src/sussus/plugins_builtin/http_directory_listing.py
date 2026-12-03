@@ -22,6 +22,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -61,6 +62,22 @@ class DirectoryListing(Plugin):
             services=("http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"),
             ports=(80, 443, 8000, 8008, 8080, 8443, 8888),
         ),
+        translations={
+            "nb": LocalizedText(
+                name="Katalogvisning aktivert på webserveren",
+                description=(
+                    "Webserveren genererer en liste over filene i en katalog som mangler "
+                    "indeksside. Hvem som helst kan bla gjennom navnene på (og hente innholdet i) "
+                    "filer det aldri er lenket til, som sikkerhetskopier, opplastede filer og "
+                    "konfigurasjonsfiler."
+                ),
+                remediation=(
+                    "Slå av automatisk katalogindeksering (Apache: Options -Indexes; nginx: "
+                    "autoindex off; IIS: slå av Directory Browsing), og legg en indeksside eller "
+                    "en 403-regel på kataloger som fortsatt må være tilgjengelige."
+                ),
+            )
+        },
     )
 
     @staticmethod

@@ -16,6 +16,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     HttpResponse,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -59,6 +60,23 @@ class HstsMissing(Plugin):
             ports=(443, 8443),
             tls=True,
         ),
+        translations={
+            "nb": LocalizedText(
+                name="HTTPS uten HTTP Strict Transport Security",
+                description=(
+                    "HTTPS-nettstedet ber ikke nettlesere om å bruke bare HTTPS, eller ber om det "
+                    "for kort tid. En bruker som skriver inn adressen eller følger en "
+                    "http://-lenke, kobler seg først til over ukryptert HTTP, der en angriper i "
+                    "nettverket kan holde sesjonen på HTTP (SSL stripping) og lese eller endre "
+                    "den."
+                ),
+                remediation=(
+                    "Send Strict-Transport-Security: max-age=31536000 (eller lenger) med alle "
+                    "HTTPS-svar, legg til includeSubDomains når alle underdomener leverer HTTPS, "
+                    "og vurder HSTS-preloading."
+                ),
+            )
+        },
     )
 
     @staticmethod

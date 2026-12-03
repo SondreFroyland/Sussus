@@ -1,0 +1,535 @@
+{#-
+  The customer-facing report. Every value printed here is escaped by Jinja2
+  (autoescape=True). Never use |safe, Markup or {% autoescape false %}: titles,
+  evidence, banners, host names and references come from the scanned systems.
+  Keep every attribute value double-quoted. No external resources of any kind.
+-#}
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t('report_title') }} – {{ engagement_id }}</title>
+<style>
+:root {
+  --ink: #1c2330;
+  --muted: #5a6474;
+  --line: #d8dce3;
+  --soft: #f4f5f7;
+  --accent: #1f3a5f;
+  --critical: #8b1a1a;
+  --high: #c2410c;
+  --unrated: #6b3fa0;
+  --medium: #a16207;
+  --low: #2f6690;
+  --info: #5f6b7a;
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: #fff;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, "Liberation Sans", sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.5;
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2rem 2.5rem 3rem; }
+h1, h2, h3, h4 { color: var(--accent); line-height: 1.25; font-weight: 600; }
+h1 { font-size: 2rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.45rem; margin: 0 0 1rem; padding-bottom: .35rem; border-bottom: 2px solid var(--accent); }
+h3 { font-size: 1.12rem; margin: 1.6rem 0 .5rem; }
+h4 { font-size: .95rem; margin: 1rem 0 .3rem; color: var(--ink); }
+p { margin: .4rem 0 .7rem; }
+a { color: var(--accent); }
+code, pre, .mono { font-family: Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace; font-size: .86em; }
+.mono { overflow-wrap: anywhere; }
+pre {
+  margin: .3rem 0 .8rem;
+  padding: .6rem .75rem;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.muted { color: var(--muted); }
+.small { font-size: .88em; }
+.note { padding: .55rem .8rem; background: #fdf6e7; border-left: 4px solid var(--medium); margin: .6rem 0 1rem; }
+.prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+section.major { margin-top: 2.8rem; }
+
+/* cover */
+.cover { padding-top: 3rem; }
+.cover .label { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--muted); margin: 0 0 1.4rem; }
+.cover .client { font-size: 1.25rem; color: var(--muted); margin: 0 0 2rem; }
+.cover-rule { height: 4px; width: 5rem; background: var(--accent); margin: 0 0 2rem; }
+dl.facts { display: grid; grid-template-columns: 14rem 1fr; gap: .35rem 1.2rem; margin: 0 0 2rem; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+nav.toc ol { margin: .3rem 0 0; padding-left: 1.3rem; }
+nav.toc li { margin: .15rem 0; }
+nav.toc h2 { font-size: 1.05rem; border: 0; margin: 0; padding: 0; }
+
+/* severity */
+.sev-critical { --sev: var(--critical); }
+.sev-high { --sev: var(--high); }
+.sev-unrated { --sev: var(--unrated); }
+.sev-medium { --sev: var(--medium); }
+.sev-low { --sev: var(--low); }
+.sev-info { --sev: var(--info); }
+.badge {
+  display: inline-block;
+  padding: .05rem .5rem;
+  border-radius: 2px;
+  background: var(--sev, var(--info));
+  color: #fff;
+  font-size: .82em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6rem; margin: .5rem 0 1.2rem; }
+.tile { border: 1px solid var(--line); border-top: 5px solid var(--sev, var(--accent)); padding: .55rem .7rem; }
+.tile .n { font-size: 1.7rem; font-weight: 600; line-height: 1.1; }
+.tile .l { color: var(--muted); font-size: .85em; }
+.tile.kev { --sev: var(--critical); background: #fbf1f1; }
+.tile.total { --sev: var(--accent); }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; margin: .4rem 0 1rem; font-size: .92em; }
+th, td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+th { background: var(--soft); color: var(--muted); font-weight: 600; font-size: .9em; }
+td { overflow-wrap: anywhere; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tr { break-inside: avoid; }
+thead { display: table-header-group; }
+table.kv th { width: 16rem; background: none; color: var(--muted); font-weight: 400; }
+
+/* findings */
+article.finding {
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--sev, var(--info));
+  padding: .9rem 1.1rem .6rem;
+  margin: 0 0 1.4rem;
+}
+.finding-head { break-inside: avoid; break-after: avoid; }
+.finding .kind { margin: 0 0 .2rem; font-size: .82em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.finding h3 { margin: 0 0 .2rem; }
+.finding .stored-title { margin: 0 0 .6rem; color: var(--muted); font-size: .92em; }
+.meta { display: grid; grid-template-columns: 9.5rem 1fr 9.5rem 1fr; gap: .2rem .8rem; margin: .6rem 0 .8rem; font-size: .92em; break-inside: avoid; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; overflow-wrap: anywhere; }
+.meta .wide { grid-column: 2 / span 3; }
+.meta dt.row { grid-column: 1; }
+.redacted { display: inline-block; margin-left: .5rem; padding: 0 .4rem; border: 1px solid var(--muted); color: var(--muted); font-size: .8em; text-transform: uppercase; letter-spacing: .05em; }
+ul.refs { margin: .2rem 0 .6rem; padding-left: 1.2rem; }
+ul.refs li { overflow-wrap: anywhere; }
+
+/* hosts and changes */
+.host { margin: 0 0 1.8rem; }
+.host h3 { margin-bottom: .2rem; }
+.flag { display: inline-block; padding: 0 .45rem; background: #fdf6e7; border: 1px solid var(--medium); color: #6b4105; font-size: .8em; margin-left: .5rem; }
+.counts { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 1rem; }
+.counts span { border: 1px solid var(--line); padding: .2rem .6rem; }
+.notice { font-size: .85em; color: var(--muted); border-top: 1px solid var(--line); padding-top: .6rem; }
+footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var(--muted); font-size: .82em; border-top: 1px solid var(--line); }
+
+@page { size: A4; margin: 18mm 16mm 20mm; }
+@media print {
+  body { font-size: 9.5pt; }
+  main { max-width: none; padding: 0; }
+  footer { padding: .5rem 0 0; }
+  section.major { margin-top: 0; break-before: page; }
+  .cover { padding-top: 25mm; }
+  h2, h3, h4 { break-after: avoid; }
+  pre { break-inside: auto; }
+  article.finding { break-inside: auto; }
+  .tiles, .meta, dl.facts { break-inside: avoid; }
+  nav.toc a { text-decoration: none; color: var(--ink); }
+  a[href^="http"]::after { content: " (" attr(href) ")"; color: var(--muted); font-size: .85em; overflow-wrap: anywhere; }
+}
+@media (max-width: 40rem) {
+  main { padding: 1rem; }
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .meta { grid-template-columns: 8rem 1fr; }
+  .meta .wide { grid-column: 2; }
+  .meta dt.row { grid-column: 1; }
+  dl.facts { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<header class="cover">
+  <p class="label">{{ t('confidential') }}</p>
+  <h1>{{ t('report_title') }}</h1>
+  <p class="client">{{ client }}</p>
+  <div class="cover-rule"></div>
+  <dl class="facts">
+  {% for label, value in cover %}
+    <dt>{{ label }}</dt><dd>{{ value }}</dd>
+  {% endfor %}
+  </dl>
+  {% if engagement_missing %}
+  <p class="note">{{ engagement_missing }}</p>
+  {% endif %}
+  <nav class="toc">
+    <h2>{{ t('contents') }}</h2>
+    <ol>
+      <li><a href="#summary">{{ t('sec_summary') }}</a></li>
+      <li><a href="#scope">{{ t('sec_scope') }}</a></li>
+      <li><a href="#findings">{{ t('sec_findings') }}</a></li>
+      <li><a href="#hosts">{{ t('sec_hosts') }}</a></li>
+      {% if changes %}
+      <li><a href="#changes">{{ t('sec_changes') }}</a></li>
+      {% endif %}
+      <li><a href="#appendix">{{ t('sec_appendix') }}</a></li>
+    </ol>
+  </nav>
+</header>
+
+<section id="summary" class="major">
+  <h2>{{ t('sec_summary') }}</h2>
+  <h3>{{ t('counts_heading') }}</h3>
+  <div class="tiles">
+  {% for c in counts %}
+    <div class="tile {{ c.css }}"><div class="n">{{ c.count }}</div><div class="l">{{ c.label }}</div></div>
+  {% endfor %}
+    <div class="tile kev"><div class="n">{{ kev }}</div><div class="l">{{ t('kev_count') }}</div></div>
+    <div class="tile total"><div class="n">{{ total }}</div><div class="l">{{ t('total') }}</div></div>
+  </div>
+
+  <h3>{{ t('risk_heading') }}</h3>
+  {% for sentence in risk %}
+  <p>{{ sentence }}</p>
+  {% endfor %}
+
+  <h3>{{ t('top_heading') }}</h3>
+  {% if findings %}
+  <table>
+    <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('col_title') }}</th><th>{{ t('col_target') }}</th></tr></thead>
+    <tbody>
+    {% for f in findings[:top_count] %}
+      <tr>
+        <td class="num">{{ f.priority }}</td>
+        <td><span class="badge {{ f.css }}">{{ f.severity }}</span>{% if f.kev %} <span class="badge sev-critical">KEV</span>{% endif %}</td>
+        <td><a href="#{{ f.anchor }}">{{ f.heading }}</a></td>
+        <td class="mono">{{ f.target }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t('top_none') }}</p>
+  {% endif %}
+</section>
+
+<section id="scope" class="major">
+  <h2>{{ t('sec_scope') }}</h2>
+
+  <h3>{{ t('scope_heading') }}</h3>
+  {% if scope %}
+  <table class="kv">
+    <tr><th>{{ t('scope_include') }}</th><td class="mono">{{ scope.include | join(', ') }}</td></tr>
+    <tr><th>{{ t('scope_exclude') }}</th><td class="mono">{{ scope.exclude | join(', ') if scope.exclude else t('none') }}</td></tr>
+    <tr><th>{{ t('scope_public') }}</th><td>{{ scope.public }}</td></tr>
+  {% for label, value in method %}
+    <tr><th>{{ label }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+  </table>
+  {% else %}
+  <p class="note">{{ t('scope_unknown') }}</p>
+  <table class="kv">
+  {% for label, value in method %}
+    <tr><th>{{ label }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+  </table>
+  {% endif %}
+
+  <h3>{{ t('method_heading') }}</h3>
+  <p>{{ method_text | join(' ') }}</p>
+
+  <h3>{{ t('checks_heading') }}</h3>
+  <p>{{ checks.text }}</p>
+  {% if checks['items'] %}
+  <table>
+    <thead><tr><th>{{ t('col_check') }}</th><th>ID</th></tr></thead>
+    <tbody>
+    {% for c in checks['items'] %}
+      <tr><td>{{ c.name }}</td><td class="mono">{{ c.id }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h3>{{ t('gaps_heading') }}</h3>
+  <p>{{ gaps.text }}</p>
+  {% if gaps.groups %}
+  <table>
+    <thead><tr><th>{{ t('col_check') }}</th><th>{{ t('col_status') }}</th><th>{{ t('col_detail') }}</th><th class="num">{{ t('col_count') }}</th><th>{{ t('col_services') }}</th></tr></thead>
+    <tbody>
+    {% for g in gaps.groups %}
+      <tr><td>{{ g.check }}</td><td>{{ g.status }}</td><td>{{ g.detail }}</td><td class="num">{{ g.count }}</td><td class="mono">{{ g.targets }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h3>{{ t('vulndb_heading') }}</h3>
+  <p>{{ vulndb.text }}</p>
+  {% if vulndb.rows %}
+  <table>
+    <thead><tr><th>{{ t('col_source') }}</th><th>{{ t('col_last_sync') }}</th><th class="num">{{ t('col_records') }}</th></tr></thead>
+    <tbody>
+    {% for r in vulndb.rows %}
+      <tr><td>{{ r.source }}</td><td>{{ r.last }}</td><td class="num">{{ r.records }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if vulndb.stale %}
+  <p class="note">{{ vulndb.stale }}</p>
+  {% endif %}
+  {% if cve_english %}
+  <p>{{ t('cve_english') }}</p>
+  {% endif %}
+
+  <h3>{{ t('limits_heading') }}</h3>
+  {% if limits %}
+  <table class="kv">
+  {% for label, value in limits %}
+    <tr><th>{{ label }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">{{ t('limits_unknown') }}</p>
+  {% endif %}
+
+  <h3>{{ t('confidence_heading') }}</h3>
+  <table>
+    <thead><tr><th>{{ t('col_level') }}</th><th>{{ t('col_meaning') }}</th></tr></thead>
+    <tbody>
+    {% for label, meaning in confidence_levels %}
+      <tr><td>{{ label }}</td><td>{{ meaning }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>{{ t('priority_heading') }}</h3>
+  <p>{{ t('priority_text_1') }}</p>
+  <p>{{ t('priority_text_2') }}</p>
+  <p>{{ t('priority_text_3') }}</p>
+</section>
+
+<section id="findings" class="major">
+  <h2>{{ t('sec_findings') }}</h2>
+  {% if not findings %}
+  <p class="muted">{{ t('findings_none') }}</p>
+  {% endif %}
+  {% for f in findings %}
+  <article class="finding {{ f.css }}" id="{{ f.anchor }}">
+    <div class="finding-head">
+      {% if f.kind %}<p class="kind">{{ f.kind }}</p>{% endif %}
+      <h3>{{ f.heading }}</h3>
+      {% if f.stored_title %}<p class="stored-title">{{ t('f_stored_title') }}: {{ f.stored_title }}</p>{% endif %}
+      <dl class="meta">
+        <dt>{{ t('f_priority') }}</dt><dd><strong>{{ f.priority }}</strong></dd>
+        <dt>{{ t('f_severity') }}</dt><dd><span class="badge {{ f.css }}">{{ f.severity }}</span>{% if f.severity_source %} <span class="muted small">{{ f.severity_source }}</span>{% endif %}</dd>
+        <dt>{{ t('f_confidence') }}</dt><dd>{{ f.confidence }}</dd>
+        <dt>{{ t('f_kev') }}</dt><dd>{% if f.kev %}<span class="badge sev-critical">{{ t('kev_yes') }}</span>{% else %}{{ t('no') }}{% endif %}</dd>
+        <dt>{{ t('f_target') }}</dt><dd class="mono">{{ f.target }}</dd>
+        <dt>{{ t('f_epss') }}</dt><dd>{{ f.epss if f.epss else '–' }}</dd>
+        {% if f.hostname %}<dt>{{ t('f_hostname') }}</dt><dd class="mono">{{ f.hostname }}</dd>{% endif %}
+        <dt>{{ t('f_first_seen') }}</dt><dd>{{ f.first_seen }}</dd>
+        {% if f.cve %}<dt>{{ t('f_cve') }}</dt><dd class="mono">{{ f.cve }}</dd>{% endif %}
+        {% if f.cwe %}<dt>{{ t('f_cwe') }}</dt><dd class="mono">{{ f.cwe }}</dd>{% endif %}
+        {% for m in f.cvss %}
+        <dt class="row">{{ t('f_cvss') }} {{ m.version }}</dt><dd class="wide">{{ m.score }} <span class="mono small">{{ m.vector }}</span> <span class="muted small">({{ m.source }})</span></dd>
+        {% endfor %}
+        <dt>{{ t('f_check') }}</dt><dd class="mono">{{ f.check }}</dd>
+        <dt>{{ t('f_id') }}</dt><dd class="mono">{{ f.id }}</dd>
+      </dl>
+    </div>
+
+    <h4>{{ t('f_evidence') }}{% if f.evidence.redacted %}<span class="redacted">{{ t('redacted') }}</span>{% endif %}</h4>
+    <p class="prewrap">{{ f.evidence.summary }}</p>
+    {% if f.evidence.excerpt %}
+    <p class="muted small">{{ t('f_excerpt') }}</p>
+    <pre>{{ f.evidence.excerpt }}</pre>
+    {% endif %}
+    {% if f.evidence.request %}
+    <p class="muted small">{{ t('f_request') }}</p>
+    <pre>{{ f.evidence.request }}</pre>
+    {% endif %}
+
+    {% if f.description %}
+    <h4>{{ t('f_description') }}</h4>
+    <div{% if f.text_lang %} lang="{{ f.text_lang }}"{% endif %}><p class="prewrap">{{ f.description }}</p></div>
+    {% endif %}
+    {% if f.remediation %}
+    <h4>{{ t('f_remediation') }}</h4>
+    <div{% if f.text_lang %} lang="{{ f.text_lang }}"{% endif %}><p class="prewrap">{{ f.remediation }}</p></div>
+    {% endif %}
+    {% if f.text_lang %}<p class="muted small">{{ t('text_in_english') }}</p>{% endif %}
+
+    {% if f.references %}
+    <h4>{{ t('f_references') }}</h4>
+    <ul class="refs">
+    {% for r in f.references %}
+      {% if r.href %}
+      <li><a href="{{ r.href }}" rel="noreferrer noopener">{{ r.text }}</a></li>
+      {% else %}
+      <li><span class="mono">{{ r.text }}</span>{% if r.text != r.url %} <span class="mono muted">{{ r.url }}</span>{% endif %}</li>
+      {% endif %}
+    {% endfor %}
+    </ul>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+
+<section id="hosts" class="major">
+  <h2>{{ t('sec_hosts') }}</h2>
+  {% if not hosts %}
+  <p class="muted">{{ t('hosts_none') }}</p>
+  {% endif %}
+  {% for h in hosts %}
+  <div class="host">
+    <h3 class="mono">{{ h.address }}{% if not h.complete %}<span class="flag">{{ t('h_incomplete') }}</span>{% endif %}</h3>
+    {% if h.names %}<p class="small"><span class="muted">{{ t('h_names') }}:</span> <span class="mono">{{ h.names }}</span></p>{% endif %}
+    {% if h.up %}<p class="small"><span class="muted">{{ t('h_up') }}:</span> {{ h.up }}</p>{% endif %}
+    {% if h.note %}<p class="note small">{{ t('h_note') }}: {{ h.note }}</p>{% endif %}
+    {% if h.services %}
+    <table>
+      <thead><tr><th>{{ t('col_port') }}</th><th>{{ t('col_service') }}</th><th>{{ t('col_product') }}</th><th>{{ t('col_version') }}</th><th>{{ t('col_cpe') }}</th></tr></thead>
+      <tbody>
+      {% for s in h.services %}
+        <tr><td class="mono">{{ s.port }}</td><td>{{ s.name }}</td><td>{{ s.product }}</td><td>{{ s.version }}</td><td class="mono small">{{ s.cpe }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted small">{{ t('h_no_services') }}</p>
+    {% endif %}
+    <h4>{{ t('h_findings') }}</h4>
+    {% if h.findings %}
+    <table>
+      <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('col_port') }}</th><th>{{ t('col_title') }}</th><th>{{ t('f_id') }}</th></tr></thead>
+      <tbody>
+      {% for f in h.findings %}
+        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono">{{ f.port }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a></td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted small">{{ t('h_no_findings') }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+{% if changes %}
+<section id="changes" class="major">
+  <h2>{{ t('sec_changes') }}</h2>
+  <p>{{ changes.intro }}</p>
+  <div class="counts">
+  {% for g in changes.groups %}
+    <span>{{ g.label }}: <strong>{{ g.count }}</strong></span>
+  {% endfor %}
+  </div>
+  {% for g in changes.groups %}
+  <h3>{{ g.label }} ({{ g.count }})</h3>
+  {% if g.rows %}
+  <table>
+    <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('col_target') }}</th><th>{{ t('col_title') }}</th>{% if g.show_reason %}<th>{{ t('col_reason') }}</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in g.rows %}
+      <tr>
+        <td class="num">{{ r.priority }}</td>
+        <td><span class="badge {{ r.css }}">{{ r.severity }}</span>{% if r.was %} <span class="muted small">{{ r.was }}</span>{% endif %}</td>
+        <td class="mono">{{ r.target }}</td>
+        <td>{{ r.title }}</td>
+        {% if g.show_reason %}<td>{{ r.reason }}{% if r.detail %} <span class="muted small mono">({{ r.detail }})</span>{% endif %}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t('changes_empty') }}</p>
+  {% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
+<section id="appendix" class="major">
+  <h2>{{ t('sec_appendix') }}</h2>
+
+  <h3>{{ t('app_scan') }}</h3>
+  <table class="kv">
+  {% for label, value in appendix.scan_rows %}
+    <tr><th>{{ label }}</th><td class="mono">{{ value }}</td></tr>
+  {% endfor %}
+  {% if appendix.engagement_note %}
+    <tr><th>{{ t('app_engagement_note') }}</th><td>{{ appendix.engagement_note }}</td></tr>
+  {% endif %}
+  </table>
+  {% if appendix.scope_changed %}
+  <p class="note">{{ appendix.scope_changed }}</p>
+  {% endif %}
+
+  <h3>{{ t('app_notes') }}</h3>
+  {% if appendix.notes %}
+  <ul>
+  {% for n in appendix.notes %}
+    <li class="prewrap">{{ n }}</li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">{{ t('app_notes_none') }}</p>
+  {% endif %}
+
+  <h3>{{ t('app_tasks') }}</h3>
+  {% if appendix.tasks %}
+  <table>
+    <thead><tr><th>{{ t('col_target') }}</th><th>{{ t('col_stage') }}</th><th>{{ t('col_key') }}</th><th>{{ t('col_status') }}</th><th>{{ t('col_detail') }}</th></tr></thead>
+    <tbody>
+    {% for task in appendix.tasks %}
+      <tr><td class="mono">{{ task.target }}</td><td>{{ task.stage }}</td><td class="mono">{{ task.key }}</td><td>{{ task.status }}</td><td>{{ task.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t('app_tasks_none') }}</p>
+  {% endif %}
+
+  <h3>{{ t('app_check_runs') }}</h3>
+  {% if appendix.check_runs %}
+  <table>
+    <thead><tr><th>{{ t('col_target') }}</th><th>{{ t('col_check') }}</th><th>{{ t('col_status') }}</th><th>{{ t('col_detail') }}</th></tr></thead>
+    <tbody>
+    {% for run in appendix.check_runs %}
+      <tr><td class="mono">{{ run.target }}</td><td>{{ run.check }}</td><td>{{ run.status }}</td><td>{{ run.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t('app_check_runs_none') }}</p>
+  {% endif %}
+
+  {% if appendix.notices %}
+  <h3>{{ t('app_data_notice') }}</h3>
+  <div class="notice" lang="en">
+  {% for notice in appendix.notices %}
+    <p>{{ notice }}</p>
+  {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+</main>
+<footer>{{ footer }}</footer>
+</body>
+</html>

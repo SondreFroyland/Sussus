@@ -15,6 +15,7 @@ import re
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -89,6 +90,21 @@ class RsyncModulesListed(Plugin):
             "https://github.com/RsyncProject/rsync/blob/master/clientserver.c",
         ),
         applies_to=AppliesTo(services=("rsync",), ports=(873,)),
+        translations={
+            "nb": LocalizedText(
+                name="rsync-daemon viser modulene sine uten autentisering",
+                description=(
+                    "rsync-daemonen sender modullisten sin til alle klienter. Navnene viser hva "
+                    "som deles, og moduler uten 'auth users' kan leses (eller skrives til) av hvem "
+                    "som helst, noe denne kontrollen ikke tester."
+                ),
+                remediation=(
+                    "Sett 'list = no' på moduler som ikke trenger å annonseres, krev 'auth users' "
+                    "med en secrets-fil på alle moduler, og begrens 'hosts allow' til klientene "
+                    "som trenger daemonen."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

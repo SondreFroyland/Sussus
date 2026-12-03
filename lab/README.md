@@ -39,6 +39,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | Address | Service | Planted for |
 |---|---|---|
 | .12 / .13 / .14 | nginx hardened / nginx with old JS libraries and a WordPress generator tag / PHP 7.2 | Negative control, `web-js-libraries`, `web-app-versions` |
+| .15 | nginx whose content the integration test switches between two states (`compose.d/report.yml`) | `diff` demo: closed `.git`, new `.env`, unchanged headers |
 | .33 | Redis with a password | Negative for `redis-no-auth` |
 | .40 / .41 | nginx TLS 1.0/1.1, NULL and anonymous suites, expired self-signed RSA-1024/SHA-1 certificate / hardened twin | TLS family |
 | .42 (8443) / .43 | CA-issued certificate valid only from 2040, MD5 / plain HTTP on 443 | TLS family negatives and edge cases |

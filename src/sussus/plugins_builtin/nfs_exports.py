@@ -14,6 +14,7 @@ from __future__ import annotations
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -76,6 +77,22 @@ class NfsExports(Plugin):
         ),
         applies_to=AppliesTo(services=("rpcbind", "mountd"), ports=(111,)),
         requires=("nmap",),
+        translations={
+            "nb": LocalizedText(
+                name="NFS-server viser eksportlisten sin",
+                description=(
+                    "NFS-monteringsdaemonen gir eksportlisten sin til alle klienter. Den viser "
+                    "hvilke kataloger som deles, og med hvem. En eksport til '*' kan monteres fra "
+                    "enhver vert som når serveren; NFS uten Kerberos stoler på bruker-ID-ene "
+                    "klienten sender, så filene kan da leses, og ofte skrives, av hvem som helst."
+                ),
+                remediation=(
+                    "Eksporter bare til vertene eller nettverkene som trenger hver enkelt deling "
+                    "(aldri '*'), behold root_squash, bruk sec=krb5p der det er mulig, og skjerm "
+                    "rpcbind (111), mountd og NFS (2049) mot andre nettverk med brannmur."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

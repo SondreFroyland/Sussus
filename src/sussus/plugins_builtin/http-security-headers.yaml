@@ -15,6 +15,16 @@ meta:
   remediation: >-
     Send Content-Security-Policy, X-Content-Type-Options: nosniff and a
     frame-ancestors directive (or X-Frame-Options) on every HTML response.
+  translations:
+    nb:
+      name: Manglende HTTP-sikkerhetsheadere
+      description: >-
+        Webserverens svar på en forespørsel etter / mangler én eller flere
+        HTTP-responsheadere som lar nettlesere håndheve beskyttelse mot cross-site
+        scripting, MIME-type-forveksling og clickjacking.
+      remediation: >-
+        Send Content-Security-Policy, X-Content-Type-Options: nosniff og et
+        frame-ancestors-direktiv (eller X-Frame-Options) med alle HTML-svar.
   references:
     - https://owasp.org/www-project-secure-headers/
     - https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy

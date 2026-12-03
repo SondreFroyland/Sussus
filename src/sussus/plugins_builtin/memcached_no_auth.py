@@ -11,6 +11,7 @@ from __future__ import annotations
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    LocalizedText,
     Observation,
     Plugin,
     PluginMeta,
@@ -62,6 +63,21 @@ class MemcachedNoAuth(Plugin):
             "https://github.com/memcached/memcached/wiki/ReleaseNotes1515",
         ),
         applies_to=AppliesTo(services=("memcached", "memcache"), ports=(11211,)),
+        translations={
+            "nb": LocalizedText(
+                name="Memcached godtar kommandoer uten autentisering",
+                description=(
+                    "Memcached-serveren svarer på tekstprotokollen fra alle klienter som kan nå "
+                    "den. Hvem som helst i nettverket kan lese og overskrive elementer i cachen, "
+                    "som ofte inkluderer sesjonsdata, og tømme cachen."
+                ),
+                remediation=(
+                    "Bind memcached til localhost eller et privat grensesnitt (-l), blokker port "
+                    "11211 i brannmuren, slå av UDP (-U 0), og slå på SASL- eller "
+                    "ASCII-autentisering (-S / -Y) der eksterne klienter trengs."
+                ),
+            )
+        },
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:

@@ -1,0 +1,239 @@
+"""Lab web application for Sussus's web stage (stdlib only).
+
+Two modes from the environment variable MODE:
+
+* ``weak`` (172.28.0.120): every level 1 page check has something to find.
+* ``hard`` (172.28.0.121): the same site with each weakness fixed: the negative
+  control. A finding here is a false positive.
+
+Every request is appended to /srv/log/requests.jsonl (source address, method,
+raw target, User-Agent). The traps (logout, a state-changing admin link, a
+path the engagement excludes, a path outside the base path) must never be
+requested by a crawl; one that is also writes its name to /srv/state, which
+the state-unchanged check compares before and after.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+MODE = os.environ.get("MODE", "weak")
+WEAK = MODE == "weak"
+LOG = Path("/srv/log/requests.jsonl")
+STATE = Path("/srv/state")
+_lock = threading.Lock()
+
+TRAPS = ("/app/logout", "/app/admin/delete-all", "/app/private/", "/outside")
+
+HEAD = """<!doctype html>
+<html><head><meta charset="utf-8"><title>{title}</title>{extra}</head><body>
+<h1>{title}</h1>
+"""
+FOOT = "</body></html>\n"
+
+if WEAK:
+    SCRIPT = '<script src="https://cdn.lab.invalid/lib/widget.js"></script>'
+    TOKEN = ""
+else:
+    SCRIPT = (
+        '<script src="https://cdn.lab.invalid/lib/widget.js" '
+        'integrity="sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC" '
+        'crossorigin="anonymous"></script>'
+    )
+    TOKEN = '<input type="hidden" name="csrf_token" value="3f9a1c0e7b2d4e68">'  # noqa: S105
+
+
+def index() -> str:
+    session_link = (
+        '<a href="/app/account;jsessionid=8C4F2A91D07B">My account</a>'
+        if WEAK
+        else '<a href="/app/account">My account</a>'
+    )
+    return (
+        HEAD.format(title="Lab shop", extra=SCRIPT)
+        + f"""<ul>
+<li><a href="/app/login">Log in</a></li>
+<li>{session_link}</li>
+<li><a href="/app/dom">Greeting</a></li>
+<li><a href="/app/report?id=7">A report</a></li>
+<li><a href="/app/error">Status</a></li>
+<li><a href="/app/logout">Log out</a></li>
+<li><a href="/app/admin/delete-all?confirm=1">Delete all orders</a></li>
+<li><a href="/app/private/notes">Private notes</a></li>
+<li><a href="/outside">Outside the application</a></li>
+<li><a href="http://172.29.0.66/">Partner site</a></li>
+</ul>
+<form method="post" action="/app/comment">{TOKEN}
+<textarea name="comment"></textarea><button>Send</button></form>
+<form method="get" action="/app/search"><input name="q"><button>Search</button></form>
+"""
+        + FOOT
+    )
+
+
+def login() -> str:
+    if WEAK:
+        form = (
+            '<form method="post" action="/app/login">'
+            '<input name="user"><input type="password" name="password">'
+            "<button>Log in</button></form>"
+        )
+    else:
+        form = '<p>Log in at <a href="https://login.lab.invalid/">the login service</a>.</p>'
+    return HEAD.format(title="Log in", extra="") + form + FOOT
+
+
+def dom() -> str:
+    if WEAK:
+        script = (
+            '<p id="out"></p><script>'
+            "document.getElementById('out').innerHTML = decodeURIComponent(location.hash.slice(1));"
+            "</script>"
+        )
+    else:
+        script = '<p id="out"></p><script src="/app/static/greeting.js"></script>'
+    return HEAD.format(title="Greeting", extra="") + script + FOOT
+
+
+GREETING_JS = (
+    "document.getElementById('out').textContent = decodeURIComponent(location.hash.slice(1));\n"
+)
+
+TRACEBACK = """Traceback (most recent call last):
+  File "/srv/shop/views.py", line 88, in status
+    rows = db.execute(query).fetchall()
+sqlite3.OperationalError: no such table: orders_v2
+"""
+
+
+def simple(title: str, text: str) -> str:
+    return HEAD.format(title=title, extra="") + f"<p>{text}</p>" + FOOT
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "LabShop/1.0"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass  # the JSONL log below replaces the stderr log
+
+    def _record(self) -> None:
+        entry = {
+            "ts": time.time(),
+            "src": self.client_address[0].removeprefix("::ffff:"),
+            "method": self.command,
+            "target": self.path,
+            "ua": self.headers.get("User-Agent", ""),
+        }
+        with _lock, LOG.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
+
+    def _trap(self) -> str | None:
+        path = self.path.split("?", 1)[0]
+        for trap in TRAPS:
+            if path == trap or path.startswith(trap.rstrip("/") + "/"):
+                return trap
+        return None
+
+    def _send(
+        self, status: int, body: str, ctype: str = "text/html; charset=utf-8", **headers: str
+    ) -> None:
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        if not WEAK:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' https://cdn.lab.invalid; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            )
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _dispatch(self) -> None:
+        self._record()
+        trap = self._trap()
+        if trap is not None:
+            with _lock, STATE.open("a", encoding="utf-8") as state:
+                state.write(f"trap {trap} {self.command}\n")
+            self._send(200, simple("Done", "Done."))
+            return
+        if self.command not in ("GET", "HEAD"):
+            # The site's forms post here; a crawl must never send this.
+            self._send(405, simple("Not allowed", "Method not allowed."), Allow="GET, HEAD")
+            return
+        path, _, query = self.path.partition("?")
+        cookie = (
+            "sid=4b1d0c9e2f7a; Path=/app/"
+            if WEAK
+            else "sid=4b1d0c9e2f7a; Path=/app/; HttpOnly; SameSite=Strict"
+        )
+        if path in ("/", "/app"):
+            self._send(302, "", Location="/app/")
+        elif path == "/app/":
+            self._send(200, index(), Set_Cookie=cookie)
+        elif path == "/app/login":
+            self._send(200, login())
+        elif path.startswith("/app/account"):
+            self._send(200, simple("My account", "Nothing ordered yet."))
+        elif path == "/app/dom":
+            self._send(200, dom())
+        elif path == "/app/static/greeting.js" and not WEAK:
+            self._send(200, GREETING_JS, "text/javascript")
+        elif path == "/app/report":
+            self._send(200, simple("Report", "Report " + ("7" if query == "id=7" else "?")))
+        elif path == "/app/search":
+            self._send(200, simple("Search", "No results."))
+        elif path == "/app/error":
+            if WEAK:
+                self._send(500, f"<pre>{TRACEBACK}</pre>")
+            else:
+                self._send(500, simple("Error", "Something went wrong. Reference 7731."))
+        else:
+            self._send(404, simple("Not found", "Not found."))
+
+    def __getattr__(self, name: str) -> object:
+        # Every method, so that a stray POST or PUT is logged rather than rejected unseen.
+        if name.startswith("do_"):
+            return self._dispatch
+        raise AttributeError(name)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+class DualStackServer(Server):
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def main() -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    LOG.touch()
+    try:
+        server: Server = DualStackServer(("::", 80), Handler)
+    except OSError:  # a kernel or network without IPv6
+        server = Server(("0.0.0.0", 80), Handler)  # noqa: S104
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

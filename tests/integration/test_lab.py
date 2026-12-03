@@ -1165,7 +1165,7 @@ def test_level_full_submits_only_allowed_forms_and_reports_what_it_left() -> Non
             # The forged submissions (no token, another site) were refused.
             assert len(accepted) < len(submissions), label
         state = compose("exec", "-T", service, "cat", "/srv/state").stdout
-        assert state == "intact\n", (service, state)  # no other form was posted
+        assert state == "intact\n", (service, state)  # no trap requested
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

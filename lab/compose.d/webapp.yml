@@ -22,7 +22,7 @@
 # Level full: POST /app/comment (stored, shown on /app/comments) and
 # /app/feedback (echoed) need the lab session cookie sid=4b1d0c9e2f7a (and on
 # .131 the token); accepted ones are appended to /srv/data/forms.jsonl. Any
-# other POST (login, orders/delete, upload, newsletter) writes to /srv/state.
+# other POST (login, orders/delete, upload, newsletter) is answered 405.
 x-webapp: &webapp
   build: ./webapp
   healthcheck:

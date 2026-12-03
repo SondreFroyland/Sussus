@@ -29,7 +29,8 @@ anti-CSRF token. Each accepted submission is appended to
 /srv/data/forms.jsonl, the "database" the lab test compares with the report's
 data-left-behind list. The other POST forms must never be submitted: a login
 with a password (.130 only), a delete, an upload and a newsletter form outside
-``forms.allow``. Any other POST writes to /srv/state.
+``forms.allow``. Any other POST is answered 405 (the lab test reads the
+request log for those).
 
 Every request is appended to /srv/log/requests.jsonl (source address, method,
 raw target, User-Agent). The traps (logout, a state-changing admin link, a
@@ -578,11 +579,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(status, page)
             return
         if self.command not in ("GET", "HEAD"):
-            if self.command != "OPTIONS":
-                # Only the two forms above may be submitted (level "full"); any
-                # other POST, PUT, DELETE, ... is a request no scan may send.
-                with _lock, STATE.open("a", encoding="utf-8") as state:
-                    state.write(f"{self.command} {path}\n")
+            # Only the two forms above take a POST. Others are answered 405 and
+            # left to the request log: Nmap's -sV probes POST here too (accepted,
+            # decision log phase 6), and so does the browser test's uncontained
+            # positive control. The level "full" lab test reads the log.
             self._send(405, simple("Not allowed", "Method not allowed."), Allow="GET, HEAD")
             return
         params = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}

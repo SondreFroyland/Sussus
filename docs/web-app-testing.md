@@ -775,7 +775,9 @@ content stored, no canary hit, the databases unchanged (`lab_state()`).
 **Version 4 (milestone 7)** adds POST forms to the index. Two may be submitted, and only
 with the lab session cookie `sid=4b1d0c9e2f7a`; on .131 they also check the anti-CSRF token.
 Each accepted submission is appended to `/srv/data/forms.jsonl`, the application's
-"database" for the comparison. Any other POST, PUT or DELETE writes to `/srv/state`.
+"database" for the comparison. Any other POST is answered 405; the test reads the request
+log to show the scan sent none (Nmap's `-sV` probes and the browser test's uncontained
+positive control do POST there).
 
 | Form | Planted case (.130) | Expected |
 |---|---|---|
@@ -792,7 +794,7 @@ The test is
 and nothing sent; then the three findings on .130 and none of them on .131; every POST
 that reached the application is in the data-left-behind list; the new rows in
 `forms.jsonl` are exactly the accepted submissions, with reported markers; the refused
-forms counted by reason; `/srv/state` intact.
+forms counted by reason; the scan's POSTs went to the two allowed forms only.
 
 ## 11. Code map (planned)
 

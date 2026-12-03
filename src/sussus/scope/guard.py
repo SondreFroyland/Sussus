@@ -137,8 +137,33 @@ class Permit:
     tag: bytes = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class SubmissionPermit:
+    """Proof that one form may be submitted (web level ``full``).
+
+    Names the origin (``scheme://host[:port]`` as ``Origin`` writes it), the
+    action path and the form's fingerprint (action path, method and field
+    names). Issued only when the engagement's web level is ``full`` and a web
+    target of that origin lists the path under ``forms.allow``; the HMAC is
+    the guard's, as for :class:`Permit`. It grants no address: every request
+    still needs its own :class:`Permit`.
+    """
+
+    origin: str
+    path: str
+    fingerprint: str
+    expires_at: datetime
+    engagement_sha256: str
+    tag: bytes = field(repr=False)
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def form_allowed(rules: Iterable[str], path: str) -> bool:
+    """Whether a form action path is under one of ``forms.allow`` ("*" for all)."""
+    return any(rule == "*" or path.startswith(rule) for rule in rules)
 
 
 class ScopeGuard:
@@ -329,6 +354,67 @@ class ScopeGuard:
         if not decision.allowed or decision.hostname is None:
             raise OutOfScopeError(decision)
         return decision.hostname
+
+    def _submission_tag(self, origin: str, path: str, fingerprint: str, expires: datetime) -> bytes:
+        message = json.dumps(
+            ["submit", origin, path, fingerprint, expires.isoformat(), self._sha256],
+            separators=(",", ":"),
+        )
+        return hmac.new(self._key, message.encode("ascii"), hashlib.sha256).digest()
+
+    def _submission_refusal(self, origin: str, path: str) -> str | None:
+        web = self._engagement.web
+        if web.level != "full":
+            return "web.level is not 'full'"
+        if not path.startswith("/") or not path.isascii():
+            return "not an absolute path"
+        allowed = [
+            t
+            for t in web.targets
+            if str(t.origin) == origin and path.startswith(t.base_path)
+            and form_allowed(t.forms.allow, path)
+        ]  # fmt: skip
+        if not allowed:
+            return "no web target of this origin lists the path under forms.allow"
+        state = self._window.state(self._clock())
+        if state != "open":
+            return f"time window {state.replace('_', ' ')}"
+        return None
+
+    def authorize_submission(self, origin: str, path: str, fingerprint: str) -> SubmissionPermit:
+        """A permit to submit one form, or :class:`PermitError` saying why not."""
+        refusal = self._submission_refusal(origin, path)
+        if refusal is not None:
+            raise PermitError(f"form submission refused: {refusal}")
+        expires = min(self._clock() + PERMIT_TTL, self._window.end)
+        return SubmissionPermit(
+            origin=origin,
+            path=path,
+            fingerprint=fingerprint,
+            expires_at=expires,
+            engagement_sha256=self._sha256,
+            tag=self._submission_tag(origin, path, fingerprint, expires),
+        )
+
+    def verify_submission(self, permit: SubmissionPermit) -> None:
+        """Re-check a submission permit immediately before the form is sent."""
+        if not isinstance(permit, SubmissionPermit):
+            raise PermitError("not a submission permit")
+        if permit.engagement_sha256 != self._sha256:
+            raise PermitError("permit was issued for a different engagement file")
+        try:
+            expected = self._submission_tag(
+                permit.origin, permit.path, permit.fingerprint, permit.expires_at
+            )
+        except (AttributeError, TypeError, ValueError, UnicodeEncodeError):
+            raise PermitError("permit was not issued by this scope guard") from None
+        if not isinstance(permit.tag, bytes) or not hmac.compare_digest(expected, permit.tag):
+            raise PermitError("permit was not issued by this scope guard")
+        if self._clock() >= permit.expires_at:
+            raise PermitError("permit has expired; authorise again")
+        refusal = self._submission_refusal(permit.origin, permit.path)
+        if refusal is not None:
+            raise PermitError(f"form submission refused: {refusal}")
 
     def verify(self, permit: Permit) -> None:
         """Re-check a permit immediately before it is used."""

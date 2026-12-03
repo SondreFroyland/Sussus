@@ -34,8 +34,9 @@ def engagement_dict(
     *,
     allow_public: bool = False,
     allow_large_public_ranges: bool = False,
+    web: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "engagement": {
             "id": "LAB-2026-001",
             "client": "Lab AS",
@@ -51,6 +52,9 @@ def engagement_dict(
             "allow_large_public_ranges": allow_large_public_ranges,
         },
     }
+    if web is not None:
+        data["web"] = dict(web)
+    return data
 
 
 def load(
@@ -59,12 +63,14 @@ def load(
     *,
     allow_public: bool = False,
     allow_large_public_ranges: bool = False,
+    web: Mapping[str, Any] | None = None,
 ) -> LoadedEngagement:
     data = engagement_dict(
         include,
         exclude,
         allow_public=allow_public,
         allow_large_public_ranges=allow_large_public_ranges,
+        web=web,
     )
     return parse_engagement(yaml.safe_dump(data).encode(), Path("engagement.yaml"))
 
@@ -77,8 +83,9 @@ def make_guard(
     now: datetime = NOW,
     own: Iterable[str] = (),
     decisions: list[ScopeDecision] | None = None,
+    web: Mapping[str, Any] | None = None,
 ) -> ScopeGuard:
-    loaded = load(include, exclude, allow_public=allow_public)
+    loaded = load(include, exclude, allow_public=allow_public, web=web)
     return ScopeGuard(
         loaded.engagement,
         loaded.sha256,

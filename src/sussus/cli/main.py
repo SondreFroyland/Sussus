@@ -28,9 +28,11 @@ from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.discovery.nmap_xml import parse_script_output
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
-from sussus.findings.models import Finding, Severity
+from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.logging import configure_logging
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
@@ -400,12 +402,35 @@ def _report_findings(
     try:
         store = EngagementStore(store_path)
         try:
+            store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
             if vulndb_path.is_file():
                 with VulnDb(vulndb_path, read_only=True) as db:
                     stale = stale_sources(db, now)
+                    states = db.all_sync_states()
                     matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
                 store.save_findings(scan_id, matched)
+                # Matching ran on every service found: absent matches are "not affected".
+                store.save_check_runs(
+                    scan_id,
+                    [
+                        CheckRun(
+                            host=h.address, port=s.port, proto=s.proto, plugin_id=i, status="ran"
+                        )
+                        for h in summary.hosts
+                        for s in h.services
+                        for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
+                    ],
+                )
+                store.update_scan_info(
+                    scan_id,
+                    vulndb=[
+                        {"source": s.source, "last_success": s.last_success, "records": s.records}
+                        for s in states
+                    ],
+                    vulndb_stale=stale,
+                )
             else:
+                store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
                 typer.echo(f"Note       : no vulnerability database at {vulndb_path}; CVE and")
                 typer.echo("             end-of-life findings skipped. Run: sussus db sync")
             found = store.findings(scan_id)
@@ -492,6 +517,20 @@ def _live_scan(
             )
         scan_id = resume
         store.set_scan_status(scan_id, "running")
+        if previous.engagement_sha256 != loaded.sha256:
+            store.update_scan_info(scan_id, scope_changed_on_resume=previous.engagement_sha256)
+    # What the report needs to describe this scan without the engagement file
+    # or the plugin directories at hand. On resume the current file wins: it is
+    # the one enforced from here on.
+    store.update_scan_info(
+        scan_id,
+        engagement_yaml=loaded.raw.decode("utf-8", "replace"),
+        engagement_sha256=loaded.sha256,
+        ports=ports.raw,
+        sussus_version=__version__,
+        checks_enabled=plugins is not None,
+        checks=[{"id": p.meta.id, "name": p.meta.name} for p in plugins or ()],
+    )
 
     have_vulndb = vulndb_path.is_file()
 

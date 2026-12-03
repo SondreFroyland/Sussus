@@ -6,12 +6,13 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 
 import structlog
 
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CvssMetric, Evidence, Finding, Reference
+from sussus.findings.models import CheckRun, CheckStatus, CvssMetric, Evidence, Finding, Reference
 from sussus.plugins.api import Component, Observation, Plugin, ProbeContext, band
 from sussus.plugins.cvss import base_score
 from sussus.ratelimit.limiter import HostDegradedError
@@ -35,6 +36,7 @@ class HostResult:
     findings: list[Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     runs: int = 0
+    checks: list[CheckRun] = field(default_factory=list)
 
 
 def to_finding(
@@ -83,6 +85,26 @@ def to_finding(
     )
 
 
+def _record(
+    into: list[CheckRun],
+    host: Host,
+    service: Service,
+    plugin: Plugin,
+    status: CheckStatus,
+    detail: str = "",
+) -> None:
+    into.append(
+        CheckRun(
+            host=host.address,
+            port=service.port,
+            proto=service.proto,
+            plugin_id=plugin.meta.id,
+            status=status,
+            detail=detail,
+        )
+    )
+
+
 class CheckEngine:
     def __init__(
         self,
@@ -110,14 +132,21 @@ class CheckEngine:
         closed time window) and audit failures propagate: the scan must stop.
         """
         result = HostResult()
-        answered: set[str] = set()  # per-host plugins that already gave an answer
+        answered: dict[str, int] = {}  # per-host plugins that already gave an answer: port
         for service in host.services:
+            record = partial(_record, result.checks, host, service)
             for plugin in self._plugins:
-                if not plugin.applies(service) or plugin.meta.id in answered:
+                if not plugin.applies(service):
+                    continue
+                if plugin.meta.id in answered:
+                    record(
+                        plugin, "ran", f"answered for the host on port {answered[plugin.meta.id]}"
+                    )
                     continue
                 where = f"{plugin.meta.id} on {host.address}:{service.port}"
                 if "nmap" in plugin.meta.requires and not self._nmap:
                     result.notes.append(f"{where}: not run, needs Nmap")
+                    record(plugin, "not_run", "needs Nmap")
                     continue
                 ctx = self._make_context(host, service, plugin)
                 result.runs += 1
@@ -129,18 +158,21 @@ class CheckEngine:
                 except (OSError, TimeoutError) as exc:
                     # Refused, reset, timed out, TLS failed: the check got no answer.
                     result.notes.append(f"{where}: no result ({type(exc).__name__})")
+                    record(plugin, "no_result", type(exc).__name__)
                     continue
                 except Exception as exc:
                     # A bug in the plugin, or an answer it could not handle. Visible,
                     # but one broken check must not stop the others.
                     result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
                     log.warning("plugin_error", check=where, error=repr(exc)[:300])
+                    record(plugin, "error", type(exc).__name__)
                     continue
                 finally:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
                 if plugin.meta.per_host:
-                    answered.add(plugin.meta.id)
+                    answered[plugin.meta.id] = service.port
+                failed = False
                 for obs in observations[:MAX_OBSERVATIONS]:
                     try:
                         finding = to_finding(
@@ -149,8 +181,16 @@ class CheckEngine:
                     except ValueError as exc:  # e.g. an invalid CVSS vector in the observation
                         result.notes.append(f"{where}: plugin error (ValueError)")
                         log.warning("plugin_error", check=where, error=repr(exc)[:300])
+                        failed = True
                         continue
                     result.findings.append(finding)
                     if obs.component is not None and self._on_component is not None:
-                        result.findings += self._on_component(host, service, obs.component)
+                        via = {"via": plugin.meta.id}
+                        result.findings += [
+                            f.model_copy(update=via)
+                            for f in self._on_component(host, service, obs.component)
+                        ]
+                # An observation that could not become a finding is a result lost:
+                # the check cannot vouch for "nothing found".
+                record(plugin, "error" if failed else "ran", "ValueError" if failed else "")
         return result

@@ -16,6 +16,7 @@ Permissions
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import uuid
@@ -23,12 +24,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from sussus.discovery.models import Host
-from sussus.findings.models import Finding
+from sussus.findings.models import CheckRun, Finding
 
-SCHEMA_VERSION = 1
+# Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
+# older database opens and is upgraded in place. Scans made before an upgrade lack
+# the new data; reports say so instead of guessing.
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -71,6 +75,26 @@ CREATE TABLE IF NOT EXISTS findings (
     severity TEXT NOT NULL,
     data TEXT NOT NULL,
     PRIMARY KEY (scan_id, id)
+);
+
+-- Schema 2. What a report needs that the rows above do not hold: the engagement
+-- file as scanned, port list, checks loaded, vulnerability data age (JSON object).
+CREATE TABLE IF NOT EXISTS scan_info (
+    scan_id TEXT PRIMARY KEY REFERENCES scans(id),
+    data TEXT NOT NULL
+);
+
+-- Schema 2. Which check ran against which service, and whether it answered.
+-- ``diff`` calls a finding closed only when its check ran again.
+CREATE TABLE IF NOT EXISTS check_runs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,  -- 0 for a check without a port
+    plugin_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (scan_id, host, proto, port, plugin_id)
 );
 """
 
@@ -121,7 +145,7 @@ class EngagementStore:
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
         self._db.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
         )
         self._db.commit()
@@ -207,6 +231,66 @@ class EngagementStore:
             "SELECT data FROM hosts WHERE scan_id = ? ORDER BY address", (scan_id,)
         ).fetchall()
         return [Host.model_validate_json(row[0]) for row in rows]
+
+    def scans(self, engagement_id: str | None = None) -> list[ScanRecord]:
+        """All scans, oldest first."""
+        query = "SELECT * FROM scans"
+        params: tuple[str, ...] = ()
+        if engagement_id is not None:
+            query, params = query + " WHERE engagement_id = ?", (engagement_id,)
+        rows = self._db.execute(query + " ORDER BY started_at, rowid", params).fetchall()
+        return [ScanRecord(*row) for row in rows]
+
+    def update_scan_info(self, scan_id: str, **values: object) -> None:
+        """Merge JSON-native ``values`` into the scan's info object."""
+        info = {**self.scan_info(scan_id), **values}
+        self._db.execute(
+            "INSERT OR REPLACE INTO scan_info(scan_id, data) VALUES (?, ?)",
+            (scan_id, json.dumps(info, sort_keys=True)),
+        )
+        self._db.commit()
+
+    def scan_info(self, scan_id: str) -> dict[str, Any]:
+        """The scan's info object; empty for a scan made before schema 2."""
+        row = self._db.execute("SELECT data FROM scan_info WHERE scan_id = ?", (scan_id,))
+        found = row.fetchone()
+        data = json.loads(found[0]) if found else {}
+        return data if isinstance(data, dict) else {}
+
+    def save_check_runs(self, scan_id: str, runs: Iterable[CheckRun]) -> None:
+        """Record check runs. A repeated run (a resumed scan) replaces the earlier one."""
+        self._db.executemany(
+            "INSERT OR REPLACE INTO check_runs"
+            "(scan_id, host, proto, port, plugin_id, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, r.host, r.proto, r.port or 0, r.plugin_id, r.status, r.detail)
+                for r in runs
+            ],
+        )
+        self._db.commit()
+
+    def check_runs(self, scan_id: str) -> list[CheckRun]:
+        rows = self._db.execute(
+            "SELECT host, proto, port, plugin_id, status, detail FROM check_runs "
+            "WHERE scan_id = ? ORDER BY host, proto, port, plugin_id",
+            (scan_id,),
+        ).fetchall()
+        return [
+            CheckRun(host=h, proto=p, port=port or None, plugin_id=i, status=s, detail=d)
+            for h, p, port, i, s, d in rows
+        ]
+
+    def first_seen(self, finding_ids: Iterable[str]) -> dict[str, str]:
+        """Earliest ``first_seen`` of each finding id across every scan in this store."""
+        wanted = set(finding_ids)
+        seen: dict[str, datetime] = {}
+        # ponytail: scans every stored finding; one engagement holds thousands, not millions.
+        for key, data in self._db.execute("SELECT id, data FROM findings"):
+            if key in wanted:
+                when = Finding.model_validate_json(data).first_seen
+                if key not in seen or when < seen[key]:
+                    seen[key] = when
+        return {key: when.isoformat() for key, when in seen.items()}
 
     def tasks(self, scan_id: str, status: TaskStatus | None = None) -> list[TaskRecord]:
         query = "SELECT target, stage, key, status, detail FROM tasks WHERE scan_id = ?"

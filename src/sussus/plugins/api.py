@@ -85,6 +85,16 @@ class AppliesTo(BaseModel):
         return service.name in self.services or service.port in self.ports
 
 
+class LocalizedText(BaseModel):
+    """A plugin's report text in one other language."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: Annotated[str, StringConstraints(min_length=3, max_length=120)]
+    description: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
+    remediation: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
+
+
 class PluginMeta(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -105,6 +115,9 @@ class PluginMeta(BaseModel):
     # The check is about the host, not one port (e.g. SMB over 139 and 445):
     # the engine runs it on the first applicable service that gives an answer.
     per_host: bool = False
+    # Report text in other languages, keyed by language ("nb"). English (the
+    # fields above) is the fallback for anything not given.
+    translations: Mapping[Literal["nb"], LocalizedText] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _consistent(self) -> PluginMeta:

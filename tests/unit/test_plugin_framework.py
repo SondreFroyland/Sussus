@@ -13,10 +13,11 @@ import pytest
 from pydantic import ValidationError
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Severity
+from sussus.findings.models import Confidence, Evidence, Finding, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.api import (
     AppliesTo,
+    Component,
     HttpResponse,
     Observation,
     Plugin,
@@ -435,6 +436,80 @@ async def test_a_per_host_check_runs_once_per_host() -> None:
     retried = await engine(FirstPortSilent()).check_host(Host(address="10.20.0.5", services=smb))
     assert [f.port for f in retried.findings] == [445]
     assert retried.runs == 2
+
+
+async def test_every_check_outcome_is_recorded_for_diff() -> None:
+    class NeedsNmap(Finds):
+        meta = meta(id="needs-nmap", requires=["nmap"])
+
+    class PerHost(Finds):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+    class BadRating(Finds):
+        meta = meta(id="bad-rating")
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            return [Observation(summary="x", cvss_v31="CVSS:3.1/AV:X")]
+
+    host = Host(
+        address="10.20.0.5",
+        services=(HTTP, Service(port=139, name="netbios-ssn"), Service(port=445)),
+    )
+    result = await engine(
+        Finds(),
+        Raising(ConnectionRefusedError(), "refused"),
+        Raising(KeyError("x"), "buggy"),
+        NeedsNmap(),
+        PerHost(),
+        BadRating(),
+    ).check_host(host)
+    outcomes = {(r.port, r.plugin_id): (r.status, r.detail) for r in result.checks}
+    assert outcomes == {
+        (80, "test-plugin"): ("ran", ""),
+        (80, "refused"): ("no_result", "ConnectionRefusedError"),
+        (80, "buggy"): ("error", "KeyError"),
+        (80, "needs-nmap"): ("not_run", "needs Nmap"),
+        (80, "bad-rating"): ("error", "ValueError"),  # a finding was lost
+        (139, "per-host"): ("ran", ""),
+        (445, "per-host"): ("ran", "answered for the host on port 139"),
+    }
+
+
+async def test_component_findings_name_the_check_that_found_the_component() -> None:
+    class FindsLibrary(Finds):
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            library = Component(ecosystem="npm", name="jquery", version="3.4.1", seen_at="/")
+            return [Observation(summary="jquery 3.4.1", component=library)]
+
+    def version_match(host: Host, service: Service, part: Component) -> list[Finding]:
+        return [
+            Finding(
+                id="c1",
+                host=host.address,
+                port=service.port,
+                plugin_id="cve-version-match",
+                title=f"{part.name} {part.version}",
+                severity=Severity.MEDIUM,
+                severity_source="test",
+                confidence=Confidence.POSSIBLE,
+                evidence=Evidence(summary="version"),
+                first_seen=NOW,
+                last_seen=NOW,
+            )
+        ]
+
+    checks = CheckEngine(
+        [FindsLibrary()],
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+        on_component=version_match,
+    )
+    result = await checks.check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert [(f.plugin_id, f.via) for f in result.findings] == [
+        ("test-plugin", ""),
+        ("cve-version-match", "test-plugin"),
+    ]
 
 
 async def test_replay_raises_an_error_recorded_mid_session() -> None:

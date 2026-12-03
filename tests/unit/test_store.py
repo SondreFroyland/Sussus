@@ -6,11 +6,13 @@ import os
 import sqlite3
 import stat
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.store.db import EngagementStore
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -213,3 +215,63 @@ class TestStorePermissions:
         with pytest.raises(OSError, match=r"\.sqlite"):
             EngagementStore(link)
         assert not (tmp_path / "missing").exists()
+
+
+def _finding(finding_id: str, when: datetime) -> Finding:
+    return Finding(
+        id=finding_id,
+        host="10.0.0.1",
+        port=80,
+        plugin_id="p",
+        title="t",
+        severity=Severity.LOW,
+        severity_source="test",
+        confidence=Confidence.CONFIRMED,
+        evidence=Evidence(summary="s"),
+        first_seen=when,
+        last_seen=when,
+    )
+
+
+class TestSchema2:
+    def test_scan_info_check_runs_and_first_seen(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        old = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        new = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        assert store.scan_info(old) == {}  # a scan made before schema 2 has none
+        store.update_scan_info(old, ports="top-100", vulndb=None)
+        store.update_scan_info(old, ports="22,80")  # merged, later value wins
+        assert store.scan_info(old) == {"ports": "22,80", "vulndb": None}
+
+        run = CheckRun(host="10.0.0.1", port=80, plugin_id="p", status="no_result")
+        store.save_check_runs(old, [run, run.model_copy(update={"port": None, "plugin_id": "q"})])
+        store.save_check_runs(old, [run.model_copy(update={"status": "ran"})])  # resumed
+        assert [(r.port, r.plugin_id, r.status) for r in store.check_runs(old)] == [
+            (None, "q", "no_result"),
+            (80, "p", "ran"),
+        ]
+        assert store.check_runs(new) == []
+
+        early, late = datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
+        store.save_findings(old, [_finding("f1", early)])
+        store.save_findings(new, [_finding("f1", late), _finding("f2", late)])
+        assert store.first_seen(["f1", "f2", "f3"]) == {
+            "f1": early.isoformat(),
+            "f2": late.isoformat(),
+        }
+        assert [s.id for s in store.scans("E")] == [old, new]
+        assert store.scans("other") == []
+
+    def test_a_schema_1_database_is_upgraded_in_place(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "INSERT INTO meta VALUES ('schema_version', '1');"
+        )
+        db.close()
+        store = EngagementStore(path)
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        store.save_check_runs(scan, [CheckRun(host="h", port=1, plugin_id="p", status="ran")])
+        version = store._db.execute("SELECT value FROM meta WHERE key = 'schema_version'")
+        assert version.fetchone() == ("2",)

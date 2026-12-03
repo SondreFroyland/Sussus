@@ -244,6 +244,7 @@ class LoadedEngagement:
     engagement: Engagement
     sha256: str
     path: Path
+    raw: bytes = b""  # the file as hashed: stored with each scan for its report
 
 
 def _format_errors(exc: ValidationError) -> str:
@@ -312,7 +313,7 @@ def parse_engagement(raw: bytes, path: Path) -> LoadedEngagement:
         engagement = Engagement.model_validate(data)
     except ValidationError as exc:
         raise EngagementError(f"{path}: invalid engagement file:\n{_format_errors(exc)}") from exc
-    return LoadedEngagement(engagement, hashlib.sha256(raw).hexdigest(), path)
+    return LoadedEngagement(engagement, hashlib.sha256(raw).hexdigest(), path, raw)
 
 
 def load_engagement(path: Path) -> LoadedEngagement:

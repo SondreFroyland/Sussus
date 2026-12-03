@@ -51,6 +51,24 @@ class Reference(_Model):
     title: str = ""
 
 
+type CheckStatus = Literal["ran", "no_result", "error", "not_run"]
+
+
+class CheckRun(_Model):
+    """One check against one service, and whether it gave an answer.
+
+    ``ran`` is the only status under which a missing finding means "not
+    present": ``diff`` calls a finding closed only then.
+    """
+
+    host: str
+    port: int | None
+    proto: Literal["tcp", "udp", "icmp"] = "tcp"
+    plugin_id: str
+    status: CheckStatus
+    detail: str = ""
+
+
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
     """Stable id: the same issue on the same service gets the same id in every scan.
 
@@ -80,6 +98,10 @@ class Finding(_Model):
     description: str = ""
     remediation: str = ""
     references: tuple[Reference, ...] = ()
+    # The check whose observation this finding derives from, when that is not
+    # ``plugin_id`` itself: a version match on a component (a JavaScript
+    # library) that check ``via`` found. ``diff`` needs both to have run.
+    via: str = ""
     first_seen: AwareDatetime
     last_seen: AwareDatetime
 

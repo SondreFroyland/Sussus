@@ -290,6 +290,7 @@ class ScanRunner:
                 log.exception("host_checks_failed", host=host.address)
                 return
             self._store.save_findings(self._scan_id, result.findings)
+            self._store.save_check_runs(self._scan_id, result.checks)
             for note in result.notes:
                 if "plugin error" in note or "needs Nmap" in note:
                     self._note(note)

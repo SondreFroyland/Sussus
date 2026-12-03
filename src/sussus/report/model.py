@@ -1,0 +1,133 @@
+"""Everything a report shows about one scan, gathered from the engagement store.
+
+The writers (HTML, JSON, CSV) only format a ``ReportData``; they never query
+the store or the network. Text that depends on the language (plugin names,
+descriptions, remediation) is resolved here, so every writer shows the same
+words.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from sussus import __version__
+from sussus.discovery.models import Host
+from sussus.engagement.models import Engagement, EngagementError, parse_engagement
+from sussus.findings.models import CheckRun, Finding, Severity
+from sussus.findings.priority import priority, sort_key
+from sussus.plugins.api import PluginMeta
+from sussus.report.diff import DiffResult
+from sussus.store.db import EngagementStore, ScanRecord, TaskRecord
+
+type Lang = Literal["nb", "en"]
+LANGUAGES: tuple[Lang, ...] = ("nb", "en")
+
+
+@dataclass(frozen=True, slots=True)
+class ReportFinding:
+    finding: Finding
+    priority: float | None  # None: unrated
+    first_seen: str  # ISO time this finding id was first seen in any scan of the store
+    # In the report's language when the plugin offers a translation, else English.
+    name: str
+    description: str
+    remediation: str
+    translated: bool  # False: the text above is the plugin's English
+
+
+@dataclass(frozen=True, slots=True)
+class ReportData:
+    lang: Lang
+    generated_at: datetime
+    sussus_version: str  # of the report; the scan's own is in ``info``
+    scan: ScanRecord
+    # Parsed from the engagement file stored with the scan. None for a scan made
+    # before schema 2 when no file was given, or when the stored file no longer
+    # parses (``engagement_note`` says why).
+    engagement: Engagement | None
+    engagement_sha256: str
+    engagement_note: str
+    info: dict[str, Any]  # store.scan_info: ports, engine, checks, vulndb, notes, ...
+    hosts: list[Host]
+    findings: list[ReportFinding]  # sorted by priority, highest first
+    check_runs: list[CheckRun]
+    tasks: list[TaskRecord]
+    diff: DiffResult | None = None  # set when the report compares with a baseline scan
+
+    def count(self, severity: Severity) -> int:
+        return sum(1 for f in self.findings if f.finding.severity is severity)
+
+
+def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
+    if meta is None:
+        return finding.title, finding.description, finding.remediation, lang == "en"
+    if lang != "en" and lang in meta.translations:
+        text = meta.translations[lang]
+        return text.name, text.description, text.remediation, True
+    return meta.name, finding.description, finding.remediation, lang == "en"
+
+
+def build_report(
+    store: EngagementStore,
+    scan_id: str,
+    *,
+    lang: Lang,
+    plugins: Mapping[str, PluginMeta],
+    now: datetime,
+    engagement_file: bytes | None = None,
+    diff: DiffResult | None = None,
+) -> ReportData:
+    """Gather the report for ``scan_id``. ``plugins`` maps plugin id to metadata
+    (for translated text); ``engagement_file`` is used only for a scan that has
+    no stored copy (made before schema 2)."""
+    scan = store.get_scan(scan_id)
+    if scan is None:
+        raise KeyError(scan_id)
+    info = store.scan_info(scan_id)
+    findings = sorted(store.findings(scan_id), key=sort_key)
+    first = store.first_seen(f.id for f in findings)
+
+    stored = info.get("engagement_yaml")
+    raw = stored.encode("utf-8") if isinstance(stored, str) else engagement_file
+    engagement: Engagement | None = None
+    note = ""
+    sha = str(info.get("engagement_sha256") or scan.engagement_sha256)
+    if raw is None:
+        note = "no copy of the engagement file is stored with this scan"
+    else:
+        try:
+            loaded = parse_engagement(raw, Path(f"engagement of scan {scan_id}"))
+        except EngagementError as exc:
+            note = str(exc).splitlines()[0]
+        else:
+            engagement = loaded.engagement
+            if loaded.sha256 != scan.engagement_sha256 and stored is None:
+                note = "the engagement file given differs from the one this scan used"
+
+    return ReportData(
+        lang=lang,
+        generated_at=now,
+        sussus_version=__version__,
+        scan=scan,
+        engagement=engagement,
+        engagement_sha256=sha,
+        engagement_note=note,
+        info=info,
+        hosts=store.hosts(scan_id),
+        findings=[
+            ReportFinding(
+                f,
+                priority(f),
+                first.get(f.id, f.first_seen.isoformat()),
+                *_texts(f, plugins.get(f.plugin_id), lang),
+            )
+            for f in findings
+        ],
+        check_runs=store.check_runs(scan_id),
+        tasks=store.tasks(scan_id),
+        diff=diff,
+    )

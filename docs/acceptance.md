@@ -37,6 +37,9 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
   planted weakness found, no false positive on the hardened twins),
   `test_ctrl_c_mid_scan_then_resume_finishes_the_work` (a real SIGINT mid-scan,
   exit 5, resume to completed, the planted weaknesses in range found).
+- Lab: `test_privileged_nmap_scan_finds_the_weaknesses_and_stays_in_scope`: the
+  same as root (SYN scan, UDP scan, ICMP echo requested) against a range that
+  holds the excluded canary.
 - Lab: `test_web_target_saw_only_marked_read_only_paced_requests`: during the
   connect scan nginx's own access log shows only GET/HEAD/OPTIONS, the
   engagement User-Agent with the contact address, and at most `per_host_rps`

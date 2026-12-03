@@ -651,8 +651,19 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   holds 88 findings (68 confirmed, 20 probable), each with evidence, severity source and
   confidence. The resume test stopped a scan of .10-.40 after two hosts with a real SIGINT
   (exit 5); the resume completed it, found the planted weaknesses in the range, and the
-  audit log verified against the printed head. The lab scanner runs as a normal user, so
-  SYN, UDP and ICMP discovery have not run in the lab.
+  audit log verified against the printed head. The lab scanner runs as a normal user; the
+  privileged paths have their own test (next entry).
+- Privileged scan in the lab (`test_privileged_nmap_scan_finds_the_weaknesses_and_stays_in_scope`):
+  `docker compose exec -u root` in the same scanner image (Docker's default `NET_RAW`), its own
+  engagement id and files under `/tmp/root`, against .90-.115, a range that holds the
+  excluded canary. The audit log shows `-sS`, `-PE` and `-sU` and no `-sT`, `53/udp` is
+  found, the planted weaknesses in the range (SMB and RDP included) are found with no false
+  positive on the twins, both canaries stay silent and the targets are unchanged. One gap:
+  on a flat Ethernet segment Nmap as root pings local targets with ARP, not with `-PS`/`-PE`,
+  so the test shows ICMP echo is requested, not that it was sent. Forcing it would need
+  `--disable-arp-ping` on the allow-list, which was not worth it. The FreeRDP lab service now
+  waits up to 30 s for its X display: when WSL restarts every container at once, 10 s was
+  too short.
 - Packaging: CI builds the wheel and installs it alone outside the checkout (`--version`,
   39 checks, a dry run); the quality job runs on Python 3.12 and 3.13. The acceptance
   criteria map to their tests in `docs/acceptance.md`.
@@ -661,6 +672,8 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
   drop instead of reject, and at engagement scale is not verified from here.
+- ICMP echo discovery is requested as root but, on a local Ethernet segment, Nmap uses ARP
+  instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list.
 - The connect engine does not detect TLS and cannot run the Nmap-based checks (SMB, RDP);

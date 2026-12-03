@@ -543,6 +543,63 @@ def test_ctrl_c_mid_scan_then_resume_finishes_the_work() -> None:
     assert found >= in_range, sorted(in_range - found)
 
 
+ROOT_ID = "LAB-ROOT-001"
+ROOT_RANGE = "172.28.0.90-172.28.0.115"  # holds the excluded canary .99
+ROOT_DIRS = ("--audit-dir", "/tmp/root/audit", "--data-dir", "/tmp/root/data")
+
+
+def as_root(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    """In the scanner container as root: Nmap then has raw sockets (Docker's
+    default NET_RAW), so it runs a SYN scan, ICMP discovery and the UDP scan.
+    Its files go to /tmp/root, apart from the normal user's."""
+    return compose("exec", "-T", "-u", "root", "scanner", *args, check=check)
+
+
+def test_privileged_nmap_scan_finds_the_weaknesses_and_stays_in_scope() -> None:
+    """The privileged paths: SYN scan, ICMP echo in discovery, UDP scan. The
+    range holds the excluded canary, which must see nothing, and both canaries
+    must stay silent although ARP and ICMP are now in play."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", ROOT_ID,
+         "--include", ROOT_RANGE],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-root.yaml").write_text(engagement, encoding="utf-8")
+    as_root("rm", "-rf", "/tmp/root")
+    before = canary_hits()
+    out = as_root(
+        "sussus", "scan", "/work/engagement-root.yaml", "--ports", PORTS, "--engine", "nmap",
+        "--confirm-authorization", ROOT_ID, *ROOT_DIRS,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert "(privileged)" in out
+    assert "53/udp" in out  # the lab DNS servers in the range answer on UDP
+    assert "172.28.0.99" not in out.split("Scan id")[1]
+    assert canary_hits() == before, "a privileged scan sent traffic to a canary"
+
+    # The audit log shows the privileged options were really used.
+    log = as_root("cat", f"/tmp/root/audit/{ROOT_ID}.jsonl").stdout
+    runs = [r["data"]["options"] for r in map(json.loads, log.splitlines())
+            if r["event"] == "nmap_start"]  # fmt: skip
+    for option in ("-sS", "-PE", "-sU"):
+        assert any(option in options for options in runs), option
+    assert not any("-sT" in options for options in runs)
+    records, last = _head(out)
+    verified = as_root("sussus", "audit", "verify", f"/tmp/root/audit/{ROOT_ID}.jsonl",
+                       "--expect-records", records, "--expect-hash", last).stdout  # fmt: skip
+    assert "chain intact" in verified
+
+    sql = FINDINGS_SQL.replace(
+        "/home/sussus/engagements/LAB-LOCAL-001", f"/tmp/root/data/{ROOT_ID}"
+    )
+    found = {tuple(pair) for pair in json.loads(as_root("python", "-c", sql).stdout)[-1]}
+    in_range = {(h, p) for h, p in PLANTED | NMAP_ONLY if 90 <= int(h.rsplit(".", 1)[1]) <= 115}
+    assert found >= in_range, sorted(in_range - found)
+    wrong = sorted((h, p) for h, p in found if h in TWINS and p not in TRUE_OF_TWINS)
+    assert wrong == [], f"false positives on hardened twins: {wrong}"
+
+
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:
     """Runs last (file order): all scans and checks above have run against the lab."""
     assert lab_state() == STATE["before"]

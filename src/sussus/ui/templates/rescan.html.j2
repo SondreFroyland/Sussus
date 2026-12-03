@@ -1,6 +1,7 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("new_scan_same") }}{% endblock %}
 {% block content %}
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/engagements/{{ eng.info.id }}">{{ eng.info.id }}</a><span class="sep">›</span><span>{{ t("nav_new") }}</span></nav>
 <h1>{{ t("new_scan_same") }}: {{ eng.info.id }}</h1>
 {% include "_errors.html.j2" %}
 <form method="post" action="/engagements/{{ eng.info.id }}/scan" class="form">

@@ -1,11 +1,16 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("profiles_title") }}{% endblock %}
+{% set nav = "profiles" %}
 {% block content %}
-<h1>{{ t("profiles_title") }}</h1>
-<p class="help">{{ t("profiles_help") }}</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t("profiles_title") }}</h1>
+    <p class="help">{{ t("profiles_help") }}</p>
+  </div>
+  <a class="button primary" href="/profiles/edit">+ {{ t("new_profile") }}</a>
+</div>
 {% if message %}<p class="ok-box">{{ message }}</p>{% endif %}
 {% if problem %}<p class="error-box">{{ problem }}</p>{% endif %}
-<p><a class="button primary" href="/profiles/edit">+ {{ t("new_profile") }}</a></p>
 <table class="list">
 <thead><tr><th>{{ t("profile_name") }}</th><th>{{ t("ports") }}</th><th>{{ t("checks") }}</th><th></th></tr></thead>
 <tbody>

@@ -117,6 +117,10 @@ updated every two seconds; Stop and Resume), the engagement page (rescan with an
 profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
 also be pasted on the dashboard.
 
+A report opened from the UI has a bar at the top with links back to the scan and the
+engagement and the JSON/CSV downloads. The bar is added when the UI serves the page; the
+report file itself is unchanged, and the bar is not printed.
+
 The preview is a dry run: it shows the plan (stages, ports, checks, limits, the
 engagement file) and writes a `dry_run` record with `"via": "web-ui"` to the audit log;
 no packet is sent and the engagement file is not written yet. Start is enabled once you

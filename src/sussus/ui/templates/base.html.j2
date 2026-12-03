@@ -8,19 +8,21 @@
 <script src="/static/app.js" defer></script>
 </head>
 <body>
+{%- set active = nav|default("") %}
 <header class="top">
-  <a class="brand" href="/">Sussus <span class="muted">{{ version }}</span></a>
+  <a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Sussus <span class="muted">{{ version }}</span></a>
   <nav>
-    <a href="/">{{ t("nav_home") }}</a>
-    <a href="/new" class="primary-link">{{ t("nav_new") }}</a>
-    <a href="/profiles">{{ t("nav_profiles") }}</a>
-    <a href="/lang?l={{ 'nb' if lang == 'en' else 'en' }}&amp;next=/" class="muted">{{ t("lang_switch") }}</a>
+    <a href="/"{% if active == "home" %} class="active" aria-current="page"{% endif %}>{{ t("nav_home") }}</a>
+    <a href="/profiles"{% if active == "profiles" %} class="active" aria-current="page"{% endif %}>{{ t("nav_profiles") }}</a>
+    <a href="/new" class="primary-link{% if active == "new" %} active{% endif %}">+ {{ t("nav_new") }}</a>
+    <a href="/lang?l={{ 'nb' if lang == 'en' else 'en' }}&amp;next=/" class="lang">{{ t("lang_switch") }}</a>
   </nav>
 </header>
 {% if job %}
 <div class="banner">
-  {{ t("running_scan") }}: <strong>{{ job.engagement_id }}</strong> ·
-  <a href="/scans/{{ job.engagement_id }}/{{ job.scan_id }}">{{ t("open") }}</a>
+  <span class="spinner" aria-hidden="true"></span>
+  <span>{{ t("running_scan") }}: <strong>{{ job.engagement_id }}</strong></span>
+  <a href="/scans/{{ job.engagement_id }}/{{ job.scan_id }}">{{ t("open") }} →</a>
 </div>
 {% endif %}
 <main>

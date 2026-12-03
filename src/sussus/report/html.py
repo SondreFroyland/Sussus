@@ -583,6 +583,7 @@ _REFUSAL_ORDER = (
     "outside_target",
     "not_urlencoded",
     "no_usable_action",
+    "too_many_forms",
 )
 
 

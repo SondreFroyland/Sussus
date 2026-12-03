@@ -156,7 +156,7 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | Key | Content |
 |---|---|
 | `forms` | the POST forms that were submitted (action URLs, values masked) |
-| `refused` | forms not submitted, by reason (`password_field`, `file_field`, `deny_list`, `method_override`, `not_in_forms_allow`, `outside_target`, `not_urlencoded`, `no_usable_action`) |
+| `refused` | forms not submitted, by reason (`password_field`, `file_field`, `deny_list`, `method_override`, `not_in_forms_allow`, `outside_target`, `not_urlencoded`, `no_usable_action`, `too_many_forms`) |
 | `submitted`, `budget` | submissions sent, and the target's `form_submissions_per_target` |
 | `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
 | `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |

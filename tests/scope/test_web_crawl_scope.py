@@ -167,3 +167,25 @@ async def test_an_out_of_scope_origin_sends_nothing(tmp_path: Path) -> None:
         await crawl(ctx, target, transport_errors=TRANSPORT_ERRORS, budget_error=WebBudgetError)
     audit.close()
     assert backend.http_requests == [] and backend.contacted_hosts == set()
+
+
+async def test_an_ipv6_origin_is_crawled_with_a_bracketed_host(tmp_path: Path) -> None:
+    backend = FakeBackend(handler=handler)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    net = GuardedNet(make_guard(["fd00:28::120"]), fast_limiter(), backend, audit)
+    origin = Origin("http", "fd00:28::120", 80)
+    label = "http://[fd00:28::120]/"
+    ctx = WebContext(GuardedHttpClient(net, UA), net, origin, label=label, budget=50)
+    result = await crawl(
+        ctx,
+        site_target(origin=origin, label=label),
+        transport_errors=TRANSPORT_ERRORS,
+        budget_error=WebBudgetError,
+    )
+    audit.close()
+    assert backend.contacted_hosts == {"fd00:28::120"} and backend.lookups == []
+    assert {r.headers["host"] for r in backend.http_requests} == {"[fd00:28::120]"}
+    assert [p.url.masked for p in result.pages][:2] == [
+        "http://[fd00:28::120]/",
+        "http://[fd00:28::120]/shop/",
+    ]

@@ -16,12 +16,18 @@ dependencies = [
     "typer>=0.15,<1",
 ]
 
+[project.optional-dependencies]
+# Headless Chromium for the web stage's DOM checks (docs/web-app-testing.md 5.10).
+# The browser itself: `playwright install chromium`, or SUSSUS_CHROMIUM=<path>.
+browser = ["playwright>=1.63,<2"]
+
 [project.scripts]
 sussus = "sussus.cli.main:app"
 
 [dependency-groups]
 dev = [
     "mypy>=1.13",
+    "playwright>=1.63,<2",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",

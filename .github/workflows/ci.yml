@@ -32,8 +32,13 @@ jobs:
         run: uv run ruff format --check .
       - name: mypy
         run: uv run mypy
+      - name: Chromium for the browser containment tests
+        run: uv run playwright install --with-deps --no-shell chromium
       - name: Tests
         run: uv run pytest
+        env:
+          # tests/scope/test_browser_containment.py fails instead of skipping.
+          SUSSUS_REQUIRE_BROWSER: "1"
 
   lab:
     runs-on: ubuntu-latest

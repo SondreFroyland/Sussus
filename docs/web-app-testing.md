@@ -796,23 +796,29 @@ that reached the application is in the data-left-behind list; the new rows in
 `forms.jsonl` are exactly the accepted submissions, with reported markers; the refused
 forms counted by reason; the scan's POSTs went to the two allowed forms only.
 
-## 11. Code map (planned)
+## 11. Code map (as built)
 
 ```
+src/sussus/engagement/web.py  the web: section, WebTarget, Origin, WebPlan, limits (validation)
 src/sussus/web/
-  model.py        WebTarget, Page, Link, Form, Field (pure data)
+  model.py        Page, Form, Field (pure data)
   urls.py         normalisation, origin lock, deny list
-  html.py         bounded parser on html.parser.HTMLParser
-  crawl.py        frontier and policy (no I/O; asks WebContext to fetch)
-  context.py      WebContext: fetch() for one origin through GuardedHttpClient
+  html.py         bounded reader on html.parser.HTMLParser (links, forms, field defaults)
+  crawl.py        CrawlTarget, frontier, policy and the fetch loop (asks WebContext to fetch)
+  context.py      WebContext: GET for one origin through GuardedHttpClient, with its budget
+  checks.py       level 1 page checks (pure functions) and the finding builder
   reflect.py      markers, context analysis, breakability table
-  timing.py       timing engine (pure statistics; the clock is injected)
-  pagechecks/     level 1 checks (pure functions)
-  probes/         level 2 and intrusive checks
-  dom.py          DOM XSS driver over the browser handle
-  submit.py       level 3 checks (the only importer of GuardedFormSubmitter)
-src/sussus/net/forms.py     GuardedFormSubmitter (level 3)
-src/sussus/net/browser.py   Chromium launch and request routing
+  probes.py       level 2 probes (Prober), also for POST form fields
+  timing.py       timing engine (pure decisions; the clock is injected)
+  intrusive.py    intrusive probes (IntrusiveProber)
+  dom.py          DOM XSS over the contained browser
+  postform.py     POST forms as probe targets (PostForm, FormParam, FormRequest)
+  submit.py       level 3: which forms, FormContext, stored XSS, CSRF, data left behind
+  session.py      the operator's session file, session end
+  stage.py        WebStage: one target's run, level by level
+src/sussus/scope/guard.py   SubmissionPermit (authorize_submission, verify_submission)
+src/sussus/net/forms.py     GuardedFormSubmitter (level 3; composition roots only)
+src/sussus/net/browser.py   Chromium launch, namespace and request routing
 src/sussus/net/callback.py  callback listener (intrusive)
 ```
 

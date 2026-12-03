@@ -1,9 +1,9 @@
 """``WebContext``: the only way web code sends a request.
 
 One context belongs to one target. It refuses any URL outside the target's
-origin before a request is built, spends a request budget, and sends GET
-through ``GuardedHttpClient`` without following redirects (the crawler
-offers a ``Location`` to its frontier like any link). Scope, DNS rules, the
+origin, and any debug endpoint, before a request is built, spends a request
+budget, and sends GET through ``GuardedHttpClient`` without following
+redirects (the crawler offers a ``Location`` to its frontier like any link). Scope, DNS rules, the
 User-Agent, rate limits and the audit record of each request are the
 client's, unchanged.
 """
@@ -14,11 +14,16 @@ from sussus.engagement.web import Origin
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient, HttpResult
 from sussus.web.crawl import Skip
-from sussus.web.urls import WebUrl
+from sussus.web.urls import WebUrl, debug_endpoint
 
 
 class WebOriginError(ValueError):
     """A URL outside the context's origin; nothing was sent."""
+
+
+class WebRefusedError(ValueError):
+    """A debug endpoint (``sussus.web.urls.debug_endpoint``); nothing was sent.
+    The crawler and the probes never offer one: this is the last line."""
 
 
 class WebBudgetError(Exception):
@@ -53,6 +58,8 @@ class WebContext:
     ) -> HttpResult:
         if url.origin != self.origin:
             raise WebOriginError("URL is outside the web target's origin")
+        if debug_endpoint(url.path):
+            raise WebRefusedError("URL is a debug endpoint")
         if self.requests >= self.budget:
             raise WebBudgetError(f"request budget of {self.budget} spent")
         self.requests += 1

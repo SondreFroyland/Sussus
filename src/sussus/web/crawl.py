@@ -173,6 +173,20 @@ class Frontier:
             return "variants"
         return None
 
+    def may_fetch_sitemap(self, url: WebUrl) -> bool:
+        """Whether a sitemap named in robots.txt (or the default) may be
+        fetched: same origin, a path ending in ``.xml``, and nothing
+        ``deny_reason`` refuses (``Sitemap: /actuator/heapdump;.xml`` would
+        write a heap dump). A refusal is counted and audited like a link's."""
+        if url.origin != self.target.origin or url in self.seen:
+            return False
+        reason = deny_reason(url, self.target.exclude)
+        if reason is not None:
+            self.seen.add(url)
+            self._skip(url, reason)
+            return False
+        return url.path.lower().endswith(".xml")
+
     def pop(self) -> tuple[WebUrl, int] | None:
         if self.head >= len(self.queue):
             return None
@@ -321,7 +335,7 @@ async def _seed_from_well_known(
     sitemaps = [s for s in seeds if s.endswith(".xml")] or ["/sitemap.xml"]
     for sitemap in sitemaps[:3]:
         url = normalize(sitemap, str(origin) + "/")
-        if url is None or url.origin != origin:
+        if url is None or not frontier.may_fetch_sitemap(url):
             continue
         response = await get(url, 512 * 1024)
         if response is not None and response.status == 200:

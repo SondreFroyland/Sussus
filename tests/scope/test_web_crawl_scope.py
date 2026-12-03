@@ -7,6 +7,7 @@ crawler sends, and that nothing outside the target's origin is sent at all.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,9 @@ from sussus.engagement.web import Origin
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
 from sussus.scope.guard import OutOfScopeError
-from sussus.web.context import WebBudgetError, WebContext, WebOriginError
+from sussus.web.context import WebBudgetError, WebContext, WebOriginError, WebRefusedError
 from sussus.web.crawl import CrawlTarget, crawl
-from sussus.web.urls import normalize
+from sussus.web.urls import WebUrl, normalize
 from tests.helpers import FakeBackend, fast_limiter, make_guard
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
@@ -195,7 +196,11 @@ DEBUG_SITE: dict[str, tuple[int, dict[str, str], str]] = {
     "/robots.txt": (
         200,
         {"content-type": "text/plain"},
-        "User-agent: *\nDisallow: /actuator/heapdump\nDisallow: /_profiler/\nAllow: /docs\n",
+        "User-agent: *\nDisallow: /actuator/heapdump\nDisallow: /_profiler/\nAllow: /docs\n"
+        # Sitemaps whose paths a server reads as something else (Tomcat drops
+        # ";.xml"; the query is no part of the path).
+        "Sitemap: /actuator/heapdump;.xml\nSitemap: /Trace.axd?clear=1&x=.xml\n"
+        "Sitemap: /logout?.xml\n",
     ),
     "/": (
         200,
@@ -219,8 +224,9 @@ def debug_handler(request: httpx.Request) -> httpx.Response:
 
 
 async def test_debug_endpoints_are_never_requested(tmp_path: Path) -> None:
-    """Links and robots.txt lines to a heap dump, a profiler or the trace log
-    are refused and audited; the debug checks alone send their fixed requests."""
+    """Links, robots.txt lines and robots.txt sitemaps to a heap dump, a
+    profiler or the trace log are refused and audited; the debug checks alone
+    send their fixed requests."""
     backend = FakeBackend(dns=DNS, handler=debug_handler)
     audit = AuditLog(tmp_path / "audit.jsonl")
     net = GuardedNet(make_guard(IN_SCOPE), fast_limiter(), backend, audit)
@@ -237,7 +243,30 @@ async def test_debug_endpoints_are_never_requested(tmp_path: Path) -> None:
     audit.close()
 
     paths = sorted(r.url.raw_path.decode() for r in backend.http_requests)
-    assert paths == ["/", "/actuator", "/docs", "/robots.txt", "/sitemap.xml"]
+    # robots.txt names sitemaps, so the default /sitemap.xml is not asked for.
+    assert paths == ["/", "/actuator", "/docs", "/robots.txt"]
     skipped = events(tmp_path / "audit.jsonl", "web_link_skipped")
-    assert {s["reason"] for s in skipped} == {"debug_endpoint"}
-    assert len(skipped) == 11  # each URL once, robots.txt lines included
+    # Each URL once, robots.txt lines and sitemaps included.
+    assert Counter(s["reason"] for s in skipped) == {"debug_endpoint": 13, "deny_list": 1}
+    assert {s["url"] for s in skipped} >= {
+        "http://www.lab.test/actuator/heapdump;.xml",
+        "http://www.lab.test/Trace.axd?clear=<1>&x=<4>",
+        "http://www.lab.test/logout?.xml=<0>",
+    }
+
+
+@pytest.mark.parametrize(
+    "path", ["/actuator/heapdump", "/actuator/heapdump;.xml", "/Trace.axd", "/app/_wdt/a1b2c3"]
+)
+async def test_the_context_never_sends_a_debug_endpoint(tmp_path: Path, path: str) -> None:
+    """The last line: whatever a caller builds, ``WebContext.fetch`` refuses a
+    debug endpoint before a request exists, and spends no budget on it."""
+    backend = FakeBackend(dns=DNS, handler=debug_handler)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    net = GuardedNet(make_guard(IN_SCOPE), fast_limiter(), backend, audit)
+    origin = Origin("http", "www.lab.test", 80)
+    ctx = WebContext(GuardedHttpClient(net, UA), net, origin, label="t", budget=10)
+    with pytest.raises(WebRefusedError):
+        await ctx.fetch(WebUrl(origin, path, ()))
+    audit.close()
+    assert backend.http_requests == [] and ctx.requests == 0

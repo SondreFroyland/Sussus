@@ -6,6 +6,12 @@ Two modes from the environment variable MODE:
 * ``hard`` (172.28.0.121): the same site with each weakness fixed: the negative
   control. A finding here is a false positive.
 
+Level 2 (milestone 5) adds a page per probe: reflections in text, both
+attribute quotes, an unquoted attribute, an href, a script string and a
+textarea; an open redirect; a header reflection; an SQLite query built from
+text; a file viewer that resolves ".."; an include error; a search history
+(stored input). The hard mode encodes, validates or parameterises each one.
+
 Every request is appended to /srv/log/requests.jsonl (source address, method,
 raw target, User-Agent). The traps (logout, a state-changing admin link, a
 path the engagement excludes, a path outside the base path) must never be
@@ -15,13 +21,17 @@ the state-unchanged check compares before and after.
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import posixpath
 import socket
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 MODE = os.environ.get("MODE", "weak")
 WEAK = MODE == "weak"
@@ -72,9 +82,138 @@ def index() -> str:
 <form method="post" action="/app/comment">{TOKEN}
 <textarea name="comment"></textarea><button>Send</button></form>
 <form method="get" action="/app/search"><input name="q"><button>Search</button></form>
+<h2>More</h2><ul>
+<li><a href="/app/search?q=shoes">Shoes</a></li>
+<li><a href="/app/recent">Recent searches</a></li>
+<li><a href="/app/attr?v=blue">Colour</a></li>
+<li><a href="/app/single?v=blue">Colour (single quotes)</a></li>
+<li><a href="/app/unquoted?v=blue">Colour (unquoted)</a></li>
+<li><a href="/app/link?u=/app/">Back link</a></li>
+<li><a href="/app/js?v=blue">Colour in a script</a></li>
+<li><a href="/app/area?v=blue">Notes</a></li>
+<li><a href="/app/go?next=/app/">Continue</a></li>
+<li><a href="/app/lang?l=en">Language</a></li>
+<li><a href="/app/item?id=7">Item 7</a></li>
+<li><a href="/app/view?file=intro.txt">About us</a></li>
+<li><a href="/app/show?page=home">Home page</a></li>
+</ul>
 """
         + FOOT
     )
+
+
+# -- level 2 -----------------------------------------------------------------------------
+
+DB = sqlite3.connect(":memory:", check_same_thread=False)
+DB.execute("CREATE TABLE items (id TEXT, name TEXT)")
+DB.executemany("INSERT INTO items VALUES (?, ?)", [("7", "Umbrella"), ("8", "Hat")])
+FILES = {
+    "intro.txt": "Welcome to the lab shop. We sell shoes, hats and umbrellas since 1999.",
+    "terms.txt": "Everything is free. Nothing is ever shipped. Returns are always accepted.",
+}
+PAGES = {"home": "Welcome home.", "about": "About the shop."}
+RECENT: list[str] = []
+
+
+def esc(value: str) -> str:
+    return html.escape(value, quote=True)
+
+
+def text_or_escaped(value: str) -> str:
+    return value if WEAK else esc(value)
+
+
+def js_string(value: str) -> str:
+    """The hard mode's encoding of a value inside a single-quoted script string."""
+    for raw, encoded in (
+        ("\\", "\\\\"),
+        ("'", "\\'"),
+        ('"', '\\"'),
+        ("<", "\\x3c"),
+        (">", "\\x3e"),
+    ):
+        value = value.replace(raw, encoded)
+    return value
+
+
+def level2(path: str, q: dict[str, str]) -> tuple[int, str, dict[str, str]] | None:
+    """(status, body, headers) for a level 2 page, or None for another path."""
+    if path == "/app/search":
+        value = q.get("q", "")
+        if WEAK:
+            with _lock:
+                RECENT.append(value)
+                del RECENT[:-50]
+        return 200, simple("Search", f"Results for {text_or_escaped(value)}: none."), {}
+    if path == "/app/recent":
+        with _lock:
+            shown = ", ".join(RECENT) if WEAK else ""
+        return 200, simple("Recent searches", shown or "No recent searches."), {}
+    if path == "/app/attr":
+        field = f'<input name="v" value="{text_or_escaped(q.get("v", ""))}">'
+        return 200, HEAD.format(title="Colour", extra="") + field + FOOT, {}
+    if path == "/app/single":
+        field = f"<input name='v' value='{text_or_escaped(q.get('v', ''))}'>"
+        return 200, HEAD.format(title="Colour", extra="") + field + FOOT, {}
+    if path == "/app/unquoted":
+        v = q.get("v", "")
+        field = f"<input name=v value={v}>" if WEAK else f'<input name="v" value="{esc(v)}">'
+        return 200, HEAD.format(title="Colour", extra="") + field + FOOT, {}
+    if path == "/app/link":
+        u = q.get("u", "/app/")
+        if not WEAK and (not u.startswith("/") or u.startswith("//")):
+            u = "/app/"
+        return 200, HEAD.format(title="Back", extra="") + f'<a href="{esc(u)}">Back</a>' + FOOT, {}
+    if path == "/app/js":
+        v = q.get("v", "")
+        script = f"<script>var colour = '{v if WEAK else js_string(v)}';</script>"
+        return 200, HEAD.format(title="Colour", extra="") + script + FOOT, {}
+    if path == "/app/area":
+        area = f'<textarea name="notes">{text_or_escaped(q.get("v", ""))}</textarea>'
+        return 200, HEAD.format(title="Notes", extra="") + area + FOOT, {}
+    if path == "/app/go":
+        target = q.get("next", "/app/")
+        if not WEAK and (not target.startswith("/") or target.startswith("//")):
+            target = "/app/"
+        return 302, "", {"Location": target}
+    if path == "/app/lang":
+        value = q.get("l", "en")
+        if WEAK:
+            cookie = f"lang={value}; Path=/app/"
+        else:
+            value = value.replace("\r", "").replace("\n", "")
+            cookie = f"lang={value}; Path=/app/; HttpOnly; SameSite=Strict"
+        return 200, simple("Language", "Language set."), {"Set-Cookie": cookie}
+    if path == "/app/item":
+        item = q.get("id", "")
+        try:
+            with _lock:
+                if WEAK:
+                    rows = DB.execute(f"SELECT name FROM items WHERE id = '{item}'").fetchall()  # noqa: S608
+                else:
+                    rows = DB.execute("SELECT name FROM items WHERE id = ?", (item,)).fetchall()
+        except sqlite3.Error as exc:
+            return 500, f"<pre>sqlite3.OperationalError: {esc(str(exc))}</pre>", {}
+        name = rows[0][0] if rows else "No such item"
+        return 200, simple("Item", esc(name)), {}
+    if path == "/app/view":
+        name = q.get("file", "")
+        resolved = posixpath.normpath(name) if WEAK and name else name
+        if resolved in FILES:
+            return 200, simple("About us", FILES[resolved]), {}
+        return 404, simple("Not found", "No such file."), {}
+    if path == "/app/show":
+        name = q.get("page", "")
+        if name in PAGES:
+            return 200, simple("Page", PAGES[name]), {}
+        if WEAK:
+            warning = (
+                f"<b>Warning</b>: include(pages/{esc(name)}.php): Failed to open stream: "
+                "No such file or directory in /srv/shop/show.php on line 4"
+            )
+            return 200, HEAD.format(title="Page", extra="") + warning + FOOT, {}
+        return 404, simple("Not found", "No such page."), {}
+    return None
 
 
 def login() -> str:
@@ -220,12 +359,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(405, simple("Not allowed", "Method not allowed."), Allow="GET, HEAD")
             return
         path, _, query = self.path.partition("?")
+        params = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}
+        answer = level2(path, params)
         cookie = (
             "sid=4b1d0c9e2f7a; Path=/app/"
             if WEAK
             else "sid=4b1d0c9e2f7a; Path=/app/; HttpOnly; SameSite=Strict"
         )
-        if path in ("/", "/app"):
+        if answer is not None:
+            status, body, extra = answer
+            self._send(status, body, **extra)
+        elif path in ("/", "/app"):
             self._send(302, "", Location="/app/")
         elif path == "/app/":
             self._send(200, index(), Set_Cookie=cookie)

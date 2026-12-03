@@ -101,8 +101,8 @@ stopped early.
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `web_target`, `location`, `first_seen`,
-`last_seen`), plus:
+`remediation`, `references`, `via`, `web_target`, `location`, `parameter`,
+`first_seen`, `last_seen`), plus:
 
 | Key | Content |
 |---|---|
@@ -116,7 +116,8 @@ every scan. `first_seen`/`last_seen` describe this scan's record of it.
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
-strings otherwise.
+strings otherwise. `parameter` is set for the findings of level 2 probes only:
+the query parameter that was probed (`id`).
 
 ### `check_runs` and `incomplete_tasks`
 
@@ -180,6 +181,7 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `first_seen` | when this finding id was first seen in any scan in the engagement store |
 | `last_seen` | when this scan last saw it |
 | `location` | web findings: the page or form, query values masked; empty otherwise |
+| `parameter` | web probe findings: the query parameter probed; empty otherwise |
 
 ### Formula guard
 

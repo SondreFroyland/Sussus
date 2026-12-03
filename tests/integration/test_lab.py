@@ -23,6 +23,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -752,6 +753,96 @@ def test_browser_escape_page_reaches_nothing_but_the_target() -> None:
         assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
     state = compose("exec", "-T", "webapp-weak", "cat", "/srv/state").stdout
     assert state == "intact\n", state
+
+
+PROBE_ID = "LAB-WEB-002"
+PROBE_SECTION = """
+web:
+  level: active
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.120/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.121/app/
+      environment: test
+      exclude: ["/app/private/"]
+  limits:
+    active_requests_per_target: 400
+"""
+# (path, parameter) -> (check, confidence): one planted case per probe on .120.
+PROBE_PLANTED = {
+    ("/app/search", "q"): ("web-xss-reflected", "confirmed"),  # HTML text
+    ("/app/attr", "v"): ("web-xss-reflected", "confirmed"),  # double-quoted attribute
+    ("/app/single", "v"): ("web-xss-reflected", "confirmed"),  # single-quoted attribute
+    ("/app/unquoted", "v"): ("web-xss-reflected", "confirmed"),  # unquoted attribute
+    ("/app/js", "v"): ("web-xss-reflected", "probable"),  # script string
+    ("/app/area", "v"): ("web-xss-reflected", "probable"),  # textarea (RCDATA)
+    ("/app/link", "u"): ("web-xss-reflected", "probable"),  # javascript: in href
+    ("/app/go", "next"): ("web-open-redirect", "confirmed"),
+    ("/app/lang", "l"): ("web-crlf-injection", "confirmed"),  # Set-Cookie
+    ("/app/item", "id"): ("web-sqli-error", "probable"),  # SQLite, query built from text
+    ("/app/view", "file"): ("web-path-traversal", "probable"),
+    ("/app/show", "page"): ("web-file-inclusion", "probable"),
+}
+PROBE_FINDINGS_SQL = WEB_FINDINGS_SQL.replace("LAB-WEB-001", PROBE_ID).replace(
+    "SELECT host, plugin_id FROM findings", "SELECT host, plugin_id, data FROM findings"
+)
+
+
+def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
+    """Level 2 (milestone 5) against lab/webapp: on .120 each probe has a planted
+    case, on .121 the same pages encode, validate or parameterise. Only GET with
+    our User-Agent, within the active budget; no trap requested, no canary hit,
+    the open redirect's .invalid host never looked up, app state unchanged."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", PROBE_ID,
+         "--include", "172.28.0.120", "--include", "172.28.0.121"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-probe.yaml"
+    path.write_text(engagement + PROBE_SECTION, encoding="utf-8")
+    before = canary_hits()
+    seen = {s: len(_webapp_requests(s)) for s in ("webapp-weak", "webapp-hard")}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-probe.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", PROBE_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the probes sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", PROBE_FINDINGS_SQL).stdout)
+    found: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        if host == "172.28.0.120" and finding.get("parameter"):
+            key = (urlsplit(finding["location"]).path, finding["parameter"])
+            found.setdefault(key, set()).add((plugin, finding["confidence"]))
+        assert host != "172.28.0.121" or not plugin.startswith("web-"), (plugin, data)
+    missing = {k: v for k, v in PROBE_PLANTED.items() if v not in found.get(k, set())}
+    assert missing == {}, (missing, found)
+    stored_input = found.get(("/app/search", "q"), set())
+    assert ("web-xss-stored-indicator", "possible") in stored_input, found
+
+    for label, target in stored["targets"].items():
+        probes = target["probes"]
+        assert probes["stopped"] == "" and probes["not_probed"] == 0, (label, probes)
+        assert 0 < probes["requests"] <= 400, (label, probes)
+        assert {"/app/search?q", "/app/item?id", "/app/view?file"} <= set(probes["probed"])
+
+    for service in ("webapp-weak", "webapp-hard"):
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        # Positive control: the probes reached the planted pages with changed values.
+        assert any(r["target"].startswith("/app/item?id=7%27") for r in ours), service
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+            assert "etc/passwd" not in r["target"] and "%3Cscript" not in r["target"], r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

@@ -40,7 +40,7 @@ class CvssMetric(_Model):
 class Evidence(_Model):
     """An excerpt of what the target actually returned."""
 
-    summary: str
+    summary: str = Field(pattern=r"\S")  # every finding states what was seen
     excerpt: str = ""
     request: str = ""
     redacted: bool = False
@@ -87,7 +87,7 @@ class Finding(_Model):
     plugin_id: str
     title: str
     severity: Severity
-    severity_source: str
+    severity_source: str = Field(pattern=r"\S")  # who rated it: "plugin", "nvd", ...
     cvss: tuple[CvssMetric, ...] = ()
     cve: tuple[str, ...] = ()
     cwe: tuple[str, ...] = ()

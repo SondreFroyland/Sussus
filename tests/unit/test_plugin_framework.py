@@ -187,6 +187,12 @@ def test_builtin_plugins_load_and_are_valid() -> None:
     assert len(ids) == len(set(ids))
 
 
+def test_every_builtin_check_cites_a_source() -> None:
+    # A finding's source is its rating (severity_source, enforced by the model)
+    # and the references of the check that found it.
+    assert [p.meta.id for p in load_plugins() if not p.meta.references] == []
+
+
 class TestLoader:
     def test_unsafe_external_plugin_is_refused(self, tmp_path: Path) -> None:
         (tmp_path / "evil.py").write_text("import socket\nPLUGIN = None\n", encoding="utf-8")

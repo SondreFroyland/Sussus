@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+from pydantic import ValidationError
+
 from sussus.findings.models import (
     Confidence,
     CvssMetric,
@@ -16,6 +19,29 @@ from sussus.findings.priority import priority, sort_key
 
 
 class TestFindings:
+    @pytest.mark.parametrize("blank", ["", "  ", "\n"])
+    def test_every_finding_has_evidence_and_a_source(self, blank: str) -> None:
+        now = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
+        fields = {
+            "id": "x",
+            "host": "10.0.0.1",
+            "plugin_id": "p",
+            "title": "t",
+            "severity": Severity.LOW,
+            "severity_source": "plugin",
+            "confidence": Confidence.CONFIRMED,
+            "evidence": {"summary": "seen"},
+            "first_seen": now,
+            "last_seen": now,
+        }
+        Finding.model_validate(fields)
+        with pytest.raises(ValidationError, match="summary"):
+            Finding.model_validate({**fields, "evidence": {"summary": blank}})
+        with pytest.raises(ValidationError, match="severity_source"):
+            Finding.model_validate({**fields, "severity_source": blank})
+        with pytest.raises(ValidationError, match="confidence"):
+            Finding.model_validate({k: v for k, v in fields.items() if k != "confidence"})
+
     def test_id_is_stable_and_discriminating(self) -> None:
         base = finding_id("10.0.0.1", "tcp", 443, "tls-legacy-protocol", "TLSv1.0")
         assert base == finding_id("10.0.0.1", "tcp", 443, "tls-legacy-protocol", "TLSv1.0")

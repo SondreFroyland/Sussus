@@ -13,7 +13,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `matching/`, findings and priority after `scan`. Source facts: `docs/data-sources.md`.
   A synced database for the lab lives at `lab/work/vulndb/vulndb.sqlite` (git-ignored,
   1.5 GB); `tests/integration/test_vulndb_real.py` runs only when it exists.
-- Phase 4 done (2026-12-03, CI green): plugin framework (`sussus/plugins/`), 38 built-in
+- Phase 4 done (2026-12-03, CI green): plugin framework (`sussus/plugins/`), 39 built-in
   checks in `sussus/plugins_builtin/` (reference checks, five families, JS libraries and app
   versions matched against OSV/NVD locally), recordings in `tests/fixtures/plugins/<id>/`,
   lab services per family in `lab/compose.d/<family>.yml` (hosts table in `lab/README.md`),

@@ -537,9 +537,9 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   (NFS, SSL 3.0/RC4/EXPORT acceptance, TLS hostname mismatch, the SMB fixtures, which are
   Nmap output from the lab transplanted into the transcript). Replay fails if a check sends
   anything other than what it sent in the lab.
-- 38 built-in checks: the three reference checks, then five families built in parallel
-  (TLS 6, SSH 4, web 11, unauthenticated services 9, SMB/RDP/DNS 5) and the two inventory
-  checks below. Each family was reviewed adversarially against the whole lab (false
+- 39 built-in checks (corrected in phase 6; this entry first said 38): the three reference
+  checks, five families built in parallel and the two inventory checks below. By family:
+  web 14, services 10, TLS 6, SSH 4, DNS 2, SMB 2, RDP 1. Each family was reviewed adversarially against the whole lab (false
   positives first) and fixed; 28 reviewer findings were real and fixed.
 - Framework changes the families asked for: NSE check runs skip `-sV` (it took 80 s of a 60 s
   budget against an NLA-only RDP server); host-script output reaches checks (SMB scripts
@@ -564,7 +564,7 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
 - State-unchanged test: the lab integration run snapshots every planted service (container
   start time and restart count, data counts, served files and configuration) before the
   scans and compares after.
-- Lab demo (2026-12-03, WSL2, 51 hosts up, 18 ports, all 38 checks): the Nmap engine found
+- Lab demo (2026-12-03, WSL2, 51 hosts up, 18 ports, all 39 checks): the Nmap engine found
   every planted weakness (120 findings), the connect engine all except the four that need
   Nmap (85 findings); hardened twins only showed findings that are true of them (missing
   security headers, self-signed lab certificates, no HSTS). The integration test asserts

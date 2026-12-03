@@ -292,10 +292,28 @@ def _scope(report: ReportData) -> dict[str, Any] | None:
 def _method(report: ReportData) -> list[tuple[str, str]]:
     lang = report.lang
     ports = report.info.get("ports")
-    return [
+    rows = [
         (t(lang, "f_ports"), _text(ports) if ports else t(lang, "not_recorded")),
         (t(lang, "f_engine"), _engine(report)),
     ]
+    profile = _profile_name(report)
+    if profile:
+        rows.insert(0, (t(lang, "f_profile"), profile))
+    return rows
+
+
+def _profile_name(report: ReportData) -> str:
+    """The scan profile as recorded with the scan, in the report language."""
+    profile = report.info.get("profile")
+    if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
+        return ""
+    name = profile.get("name")
+    translations = profile.get("translations")
+    if report.lang != "en" and isinstance(translations, dict):
+        local = translations.get(report.lang)
+        if isinstance(local, dict) and isinstance(local.get("name"), str):
+            name = local["name"]
+    return f"{name} ({profile['id']})" if isinstance(name, str) and name else profile["id"]
 
 
 def _method_text(report: ReportData) -> list[str]:

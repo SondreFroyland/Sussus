@@ -126,6 +126,7 @@ _EN: dict[str, str] = {
         "the systems and no attempt was made to exploit a weakness."
     ),
     "f_ports": "Ports",
+    "f_profile": "Scan profile",
     "checks_heading": "Checks",
     "checks_loaded": "Checks loaded for this scan: {n}.",
     "checks_disabled": "Checks were turned off for this scan.",
@@ -402,6 +403,7 @@ _NB: dict[str, str] = {
         "på systemene og det ble ikke forsøkt å utnytte noen svakhet."
     ),
     "f_ports": "Porter",
+    "f_profile": "Skannmal",
     "checks_heading": "Kontroller",
     "checks_loaded": "Kontroller lastet inn for denne skanningen: {n}.",
     "checks_disabled": "Kontrollene var slått av for denne skanningen.",

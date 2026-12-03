@@ -82,6 +82,8 @@ ALLOWED_MODULES: Final = frozenset(
         "gzip",
         "hashlib",
         "hmac",
+        # html.escape (sussus.web.intrusive): pure string functions.
+        "html",
         # The crawler's HTML reader (sussus.web.html): a pure tokenizer, no I/O.
         "html.parser",
         "io",

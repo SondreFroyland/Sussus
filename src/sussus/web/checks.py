@@ -26,6 +26,7 @@ from sussus.plugins.api import (
     LocalizedText,
     PluginMeta,
     Severity,
+    band,
 )
 from sussus.plugins.cvss import base_score
 from sussus.plugins_builtin.http_insecure_cookie import InsecureCookie
@@ -46,6 +47,9 @@ class Seen:
     excerpt: str = ""
     confidence: Confidence = Confidence.CONFIRMED
     parameter: str = ""  # probes: the query parameter
+    # A CVSS 3.1 base vector (without the prefix) for this observation when it is
+    # worse than the check's own (a file actually read); severity follows it.
+    cvss: str = ""
 
 
 type Analyse = Callable[[Sequence[Page]], list[Seen]]
@@ -798,13 +802,11 @@ def to_web_finding(
     meta: PluginMeta, target: CrawlTarget, ip: str, seen: Seen, now: datetime
 ) -> Finding:
     origin = target.origin
-    score = base_score(meta.cvss_v31) if meta.cvss_v31 else None
+    vector = f"CVSS:3.1/{seen.cvss}" if seen.cvss else meta.cvss_v31
+    score = base_score(vector) if vector else None
+    severity = band(score) if seen.cvss and score is not None else meta.severity
     cvss = (
-        (
-            CvssMetric(
-                version="3.1", vector=meta.cvss_v31, base_score=score, source=f"plugin:{meta.id}"
-            ),
-        )
+        (CvssMetric(version="3.1", vector=vector, base_score=score, source=f"plugin:{meta.id}"),)
         if score is not None
         else ()
     )
@@ -818,7 +820,7 @@ def to_web_finding(
         proto="tcp",
         plugin_id=meta.id,
         title=meta.name,
-        severity=meta.severity,
+        severity=severity,
         severity_source=f"plugin {meta.id}" + (" (CVSS 3.1)" if score is not None else ""),
         cvss=cvss,
         cwe=meta.cwe,

@@ -195,7 +195,10 @@ def same_answer(a: HttpResult, b: HttpResult, drop: Sequence[str] = ()) -> bool:
     return similarity(visible_words(_text(a), drop), visible_words(_text(b), drop)) >= SIMILAR
 
 
-class _Stop(Exception):
+_RANK = {Confidence.POSSIBLE: 0, Confidence.PROBABLE: 1, Confidence.CONFIRMED: 2}
+
+
+class StopProbes(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -241,16 +244,30 @@ class Prober:
         self._baselines: dict[WebUrl, HttpResult] = {p.url: p.result for p in pages if p.status}
         self._issued: dict[str, tuple[str, str]] = {}  # marker -> (parameter key, masked URL)
         self._server_errors = 0
-        self._keys: dict[str, set[str]] = {}  # check id -> discriminators already seen
+        # check id -> discriminator -> index in result.seen[check]
+        self._keys: dict[str, dict[str, int]] = {}
+        self.reflected: set[str] = set()  # parameter keys whose first marker came back
         self.result = ProbeResult()
 
     # -- plumbing -----------------------------------------------------------------------
 
     def _add(self, check: str, seen: Seen) -> None:
-        keys = self._keys.setdefault(check, set())
-        if seen.discriminator not in keys:
-            keys.add(seen.discriminator)
-            self.result.seen.setdefault(check, []).append(seen)
+        """One observation per check and discriminator; a later one replaces an
+        earlier one only with a higher confidence (a probable path traversal
+        that a file read confirmed)."""
+        keys = self._keys.setdefault(check, {})
+        observations = self.result.seen.setdefault(check, [])
+        index = keys.get(seen.discriminator)
+        if index is None:
+            keys[seen.discriminator] = len(observations)
+            observations.append(seen)
+        elif _RANK[seen.confidence] > _RANK[observations[index].confidence]:
+            observations[index] = seen
+
+    def found(self, check: str, key: str) -> Confidence | None:
+        """The confidence of what ``check`` saw for this discriminator, if anything."""
+        index = self._keys.get(check, {}).get(key)
+        return None if index is None else self.result.seen[check][index].confidence
 
     def _found(
         self,
@@ -260,9 +277,11 @@ class Prober:
         *,
         excerpt: str,
         confidence: Confidence = Confidence.CONFIRMED,
+        cvss: str = "",
     ) -> None:
         self._add(
-            check, Seen(param.key, param.url.masked, summary, excerpt, confidence, param.name)
+            check,
+            Seen(param.key, param.url.masked, summary, excerpt, confidence, param.name, cvss),
         )
 
     def _marker(self, param: Param) -> str:
@@ -281,8 +300,8 @@ class Prober:
         self.result.requests += 1
         if response.status >= 500:
             self._server_errors += 1
-            if self._server_errors >= SERVER_ERROR_STOP:
-                raise _Stop("server_errors")
+            if self._server_errors >= SERVER_ERROR_STOP and not await self._still_up():
+                raise StopProbes("server_errors")
         else:
             self._server_errors = 0
         self._look_for_stored(url, response)
@@ -302,6 +321,10 @@ class Prober:
                     confidence=Confidence.PROBABLE,
                 )
         return response
+
+    async def _still_up(self) -> bool:
+        """Whether to go on after three server errors in a row: not at level 2."""
+        return False
 
     def _look_for_stored(self, url: WebUrl, response: HttpResult) -> None:
         sent = str(url)
@@ -340,7 +363,7 @@ class Prober:
                 await self._probe(param)
                 self.result.probed.append(param.key)
             await self._refetch()
-        except _Stop as stop:
+        except StopProbes as stop:
             self.result.stopped = stop.reason
         except Exception as exc:
             if not isinstance(exc, self._budget_error):
@@ -360,6 +383,8 @@ class Prober:
         if response is None:
             return
         text = _text(response)
+        if first in text:
+            self.reflected.add(param.key)
         if _is_html(response) and first in text:
             await self._xss(param, text, first)
         if any(first in value for _, value in response.headers):

@@ -332,6 +332,13 @@ class GuardedHttpClient:
         # replay one vhost's Set-Cookie to other vhosts, ports and checks.
         self._client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
 
+    @property
+    def response_timeout(self) -> float:
+        """Seconds a server may wait before it answers: the shorter of the read
+        and the total timeout."""
+        read = self._timeout.read
+        return self._total_timeout if read is None else min(read, self._total_timeout)
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

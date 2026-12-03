@@ -35,12 +35,14 @@ from sussus.plugins.api import (
 TLS_SERVICES = ("https", "https-alt", "ssl", "smtps", "imaps", "pop3s", "ldapssl")
 TLS_PORTS = (443, 8443, 465, 993, 995, 636)
 # The key type each signature algorithm needs. OIDs from cryptography's constants;
-# md2/md4WithRSAEncryption (pkcs-1 2 and 3) as in tls_weak_key.py. A signature of
+# md2/md4WithRSAEncryption (pkcs-1 2 and 3) and OIW sha1WithRSASignature as in
+# tls_weak_key.py. A signature of
 # another type cannot have been made with the certificate's own key.
 SIGNATURE_FAMILIES = (
     ("rsa", {ObjectIdentifier("1.2.840.113549.1.1.2"), ObjectIdentifier("1.2.840.113549.1.1.3"),
-             Sig.RSA_WITH_MD5, Sig.RSA_WITH_SHA1, Sig._RSA_WITH_SHA1, Sig.RSA_WITH_SHA224,
-             Sig.RSA_WITH_SHA256, Sig.RSA_WITH_SHA384, Sig.RSA_WITH_SHA512, Sig.RSASSA_PSS,
+             ObjectIdentifier("1.3.14.3.2.29"),
+             Sig.RSA_WITH_MD5, Sig.RSA_WITH_SHA1, Sig.RSA_WITH_SHA224, Sig.RSA_WITH_SHA256,
+             Sig.RSA_WITH_SHA384, Sig.RSA_WITH_SHA512, Sig.RSASSA_PSS,
              Sig.RSA_WITH_SHA3_224, Sig.RSA_WITH_SHA3_256, Sig.RSA_WITH_SHA3_384,
              Sig.RSA_WITH_SHA3_512}),
     ("ec", {Sig.ECDSA_WITH_SHA1, Sig.ECDSA_WITH_SHA224, Sig.ECDSA_WITH_SHA256,

@@ -122,9 +122,15 @@ scope and audit errors are recorded as "no result" or "plugin error" for that
 check and the scan goes on.
 
 A Python plugin may import only `sussus.plugins.api`, a few harmless standard
-modules and `cryptography`. Plugins outside the package are checked for this
-before they are imported (`sussus/plugins/safety.py`). That check stops honest
-mistakes; it is not a sandbox, so only load plugin directories you have read.
+modules and the parsing parts of `cryptography` (`x509`, `exceptions`,
+`hazmat.primitives`), always as `from module import name`. It may not touch
+private attributes (`ctx._net`), attributes named after I/O modules
+(`something.sys`, `.socket`, `.asyncio`), frames, or string annotations that
+would be evaluated as code. Plugins outside the package are checked for this
+before they are imported, also by `report` and `plugins list`
+(`sussus/plugins/safety.py`); every built-in check passes the same check.
+That check stops honest mistakes and known tricks; it is not a sandbox, so only
+load plugin directories you have read.
 
 ## Translations
 

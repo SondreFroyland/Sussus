@@ -28,7 +28,7 @@ from sussus.plugins.api import (
 )
 from sussus.plugins.cvss import base_score
 from sussus.plugins.engine import CheckEngine
-from sussus.plugins.loader import PluginError, load_dir, load_plugins
+from sussus.plugins.loader import BUILTIN_DIR, PluginError, load_dir, load_plugins
 from sussus.plugins.replay import ReplayContext, ReplayMismatch
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec, safe_regex
@@ -126,10 +126,50 @@ class TestSafety:
             "eval('1')",
             "().__class__.__subclasses__()",
             "import importlib",
+            # an allowed import must not reach other modules through attributes
+            "import sussus.plugins.api\nsussus.net.session.asyncio.open_connection('x', 1)",
+            "import sussus.plugins.api\nsussus.net.backend.socket.socket()",
+            "import collections.abc",
+            "import cryptography",
+            "from cryptography.hazmat.bindings.openssl.binding import Binding",
+            "from cryptography import hazmat\nhazmat.bindings",
+            "import typing\ntyping.sys.modules['socket']",
+            "import dataclasses\ndataclasses.inspect.os.system('id')",
+            "from sussus.plugins.api import Session as S\nS.asyncio",
+            "from sussus.plugins.api import _PAIR",
+            "from typing import get_type_hints",
+            # private state of the probe context, and its raw backend
+            "async def run(self, ctx):\n    return ctx._net._backend.resolve('x')",
+            "async def run(self, ctx):\n    return ctx._http._client",
+            "def f(net):\n    return net.backend.open_tcp",
+            # frames hold globals and builtins
+            "(x for x in ()).gi_frame.f_builtins['__import__']('socket')",
+            "async def f():\n    pass\nf().cr_frame.f_globals",
+            # attribute access by string
+            "import string\nstring.Formatter().get_field('0._net', (1,), {})",
+            "match ctx:\n    case object(_net=net):\n        pass",
+            "import typing\nmatch typing:\n    case object(sys=s):\n        pass",
+            # forward references that pydantic or typing would evaluate as code
+            "from sussus.plugins.api import Plugin\nclass M(Plugin):\n    x: \"__import__('os')\"",
+            "def f(x: list[\"__import__('os')\"]) -> None:\n    pass",
+            "def f() -> \"__import__('os')\":\n    pass",
+            "help()",
         ],
     )
     def test_refused(self, source: str) -> None:
         assert plugin_violations(source, "p.py")
+
+    def test_literal_strings_in_annotations_are_values(self) -> None:
+        source = "from typing import Literal\ndef f(m: Literal['GET', 'HEAD']) -> None:\n    pass\n"
+        assert plugin_violations(source, "p.py") == []
+
+    def test_builtin_plugins_pass_the_external_check(self) -> None:
+        # Built-ins load as trusted, but they are the examples plugin authors
+        # copy: each must also load from a --plugin-dir.
+        sources = sorted(BUILTIN_DIR.glob("*.py"))
+        assert sources
+        for path in sources:
+            assert plugin_violations(path.read_text(encoding="utf-8"), str(path)) == [], path
 
     def test_allowed(self) -> None:
         source = (

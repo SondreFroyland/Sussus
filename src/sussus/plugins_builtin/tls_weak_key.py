@@ -39,7 +39,7 @@ WEAK_SIGNATURES = {
     ObjectIdentifier("1.2.840.113549.1.1.3"): "MD4 with RSA",
     SignatureAlgorithmOID.RSA_WITH_MD5: "MD5 with RSA",
     SignatureAlgorithmOID.RSA_WITH_SHA1: "SHA-1 with RSA",
-    SignatureAlgorithmOID._RSA_WITH_SHA1: "SHA-1 with RSA",
+    ObjectIdentifier("1.3.14.3.2.29"): "SHA-1 with RSA",  # OIW sha1WithRSASignature
     SignatureAlgorithmOID.DSA_WITH_SHA1: "SHA-1 with DSA",
     SignatureAlgorithmOID.ECDSA_WITH_SHA1: "SHA-1 with ECDSA",
 }

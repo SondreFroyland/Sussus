@@ -812,7 +812,10 @@ Choices:
   method: traffic never leaves through the browser, only through `GuardedHttpClient`.
 - Playwright is an optional extra (`sussus[browser]`) and a dev dependency, so mypy and the
   containment tests have it; CI's `quality` job installs Chromium and sets
-  `SUSSUS_REQUIRE_BROWSER=1`, so those tests fail rather than skip.
+  `SUSSUS_REQUIRE_BROWSER=1`, so those tests fail rather than skip. The first CI run
+  showed what that is for: GitHub's Ubuntu 26.04 runner refuses unprivileged user
+  namespaces (AppArmor), so the `quality` and `lab` jobs set
+  `kernel.apparmor_restrict_unprivileged_userns=0`, as a Debian or WSL2 machine has it.
 - The lab scanner gets Docker's default seccomp profile plus `unshare`
   (`lab/scanner/seccomp.json`, from `moby/profiles` `seccomp/default.json`, 2026-12-03) and
   no added capabilities.

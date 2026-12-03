@@ -116,6 +116,7 @@ def _namespace_command() -> tuple[str, ...]:
     candidates: list[tuple[str, ...]] = [(unshare, "--net", "--map-root-user")]
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         candidates.append((unshare, "--net"))
+    said = ""
     for prefix in candidates:
         probe = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [*prefix, "--", "true"],
@@ -125,9 +126,11 @@ def _namespace_command() -> tuple[str, ...]:
         )
         if probe.returncode == 0:
             return prefix
+        said = said or probe.stderr.decode("utf-8", "replace").strip()[:200]
     raise BrowserUnavailableError(
         "no empty network namespace can be made for the browser (user namespaces are "
-        "disabled, or blocked by seccomp or AppArmor)"
+        "disabled, or blocked by seccomp or AppArmor; on Ubuntu 24.04 and later see "
+        f"kernel.apparmor_restrict_unprivileged_userns): {said or 'unshare failed'}"
     )
 
 

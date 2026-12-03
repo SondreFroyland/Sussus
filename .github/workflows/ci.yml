@@ -32,6 +32,9 @@ jobs:
         run: uv run ruff format --check .
       - name: mypy
         run: uv run mypy
+      - name: Allow unprivileged user namespaces (the browser's empty network namespace)
+        # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Chromium for the browser containment tests
         run: uv run playwright install --with-deps --no-shell chromium
       - name: Tests
@@ -50,6 +53,9 @@ jobs:
           enable-cache: true
       - name: Install (locked)
         run: uv sync --locked --python 3.12
+      - name: Allow unprivileged user namespaces (the browser's empty network namespace)
+        # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Integration tests against the Docker lab
         run: uv run pytest tests/integration
         env:

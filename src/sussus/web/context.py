@@ -34,7 +34,10 @@ class WebContext:
         *,
         label: str,
         budget: int,
+        cookie: str | None = None,
     ) -> None:
+        """``cookie``: the operator's session (a Cookie header value) for this
+        origin, or None. It is sent with every request and never recorded."""
         if budget < 0:
             raise ValueError("budget must not be negative")
         self._http = http
@@ -43,6 +46,7 @@ class WebContext:
         self.label = label
         self.budget = budget
         self.requests = 0
+        self._cookie = cookie
 
     async def fetch(
         self, url: WebUrl, *, max_body: int = 512 * 1024, check: str = "web-crawl"
@@ -52,8 +56,14 @@ class WebContext:
         if self.requests >= self.budget:
             raise WebBudgetError(f"request budget of {self.budget} spent")
         self.requests += 1
+        headers = {"Cookie": self._cookie} if self._cookie else None
         return await self._http.request(
-            "GET", str(url), follow_redirects=False, max_body=max_body, check=check
+            "GET",
+            str(url),
+            headers=headers,
+            follow_redirects=False,
+            max_body=max_body,
+            check=check,
         )
 
     def audit_skip(self, skip: Skip) -> None:

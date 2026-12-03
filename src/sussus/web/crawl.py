@@ -191,7 +191,7 @@ class CrawlResult:
     pages: list[Page] = field(default_factory=list)
     frontier_left: int = 0  # URLs queued but not fetched (page or request budget)
     errors: int = 0  # requests that got no HTTP answer
-    stopped: str = ""  # "", "page_limit", "budget"
+    stopped: str = ""  # "", "page_limit", "budget", or a stop_on reason
 
 
 _SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]{1,2048})\s*</loc>", re.IGNORECASE)
@@ -237,12 +237,15 @@ async def crawl(
     on_page: PageHook | None = None,
     on_skip: Callable[[Skip], None] | None = None,
     budget_error: type[Exception] | None = None,
+    stop_on: Callable[[HttpResult], str] | None = None,
 ) -> CrawlResult:
     """Breadth-first crawl of ``target`` through ``fetcher``.
 
     ``on_skip`` sees each audited skip (``deny_list``, ``excluded``) once.
     ``budget_error`` is the exception the fetcher raises when its request
     budget is spent; the crawl then ends with ``stopped="budget"``.
+    ``stop_on`` sees each answer; a non-empty reason it returns ends the crawl
+    after that page, with ``stopped`` set to the reason ("session_ended").
     """
     frontier = Frontier(target)
     result = CrawlResult(target, frontier)
@@ -281,6 +284,10 @@ async def crawl(
                 continue
             page = _page(url, depth, response)
             result.pages.append(page)
+            reason = stop_on(response) if stop_on is not None else ""
+            if reason:
+                result.stopped = reason
+                break
             next_depth = depth if response.status in REDIRECTS else depth + 1
             for link in _links_of(page, response):
                 frontier.offer(link, page.base or str(url), next_depth)

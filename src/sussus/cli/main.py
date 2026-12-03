@@ -74,6 +74,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.web.session import SessionFileError, read_session_file
 
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
 
@@ -315,6 +316,15 @@ def scan(
             "submission or intrusive probes, by repeating the engagement id.",
         ),
     ] = None,
+    web_session_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--web-session-file",
+            metavar="PATH",
+            help="Session cookie(s) of a test account (name=value, chmod 600) for web targets "
+            "with 'session: cookie'. Sent to those targets only; never stored or logged.",
+        ),
+    ] = None,
     audit_dir: Annotated[
         Path, typer.Option("--audit-dir", help="Directory for audit logs.")
     ] = Path("audit"),
@@ -385,6 +395,12 @@ def scan(
         _fail(exc.message, exc.code)
 
     if not dry_run:
+        web_session = None
+        if web_session_file is not None:
+            try:
+                web_session = read_session_file(web_session_file)
+            except SessionFileError as exc:
+                _fail(f"--web-session-file: {exc}")
         request = ScanRequest(
             loaded=loaded,
             planned=planned,
@@ -401,6 +417,7 @@ def scan(
             accept_scope_change=accept_scope_change,
             profile=profile,
             production_confirmation=confirm_production,
+            web_session=web_session,
         )
         _live_scan(request, confirm_authorization)
         return

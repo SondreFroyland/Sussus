@@ -10,7 +10,7 @@ until its crawl is finished).
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,7 +20,7 @@ from sussus.engagement.web import Origin, WebLimits, WebPlan
 from sussus.findings.models import Finding
 from sussus.net.browser import BrowserInfo, BrowserSession
 from sussus.net.guarded import GuardedNet
-from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
+from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.web.checks import run_page_checks, to_web_finding
 from sussus.web.context import WebBudgetError, WebContext
@@ -30,6 +30,7 @@ from sussus.web.intrusive import SSRF, Callback, IntrusiveProber, intrusive_meta
 from sussus.web.model import Page
 from sussus.web.postform import XSS_POST
 from sussus.web.probes import AnyParam, Prober, collect_params, probe_metas
+from sussus.web.session import session_ended
 from sussus.web.submit import (
     CSRF,
     FormChecks,
@@ -108,6 +109,10 @@ def summary_of(result: CrawlResult, requests: int) -> dict[str, object]:
     }
 
 
+def _session_stop(response: HttpResult) -> str:
+    return "session_ended" if session_ended(response) else ""
+
+
 class WebStage:
     def __init__(
         self,
@@ -123,13 +128,14 @@ class WebStage:
         callbacks: CallbackFactory | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         submitter: Submitter | None = None,
-        sessions: Mapping[str, str] | None = None,
+        session: str | None = None,
     ) -> None:
         """``browser`` is the contained Chromium the composition root found, or
         None with ``browser_problem`` saying why (the DOM check is then not run).
         ``callbacks`` opens the callback listener for the intrusive probes.
         ``submitter`` submits forms (level "full" only; None otherwise).
-        ``sessions``: target label -> the Cookie header the operator gave."""
+        ``session``: the Cookie header from ``--web-session-file``, sent to the
+        targets with ``session: cookie`` only; never recorded."""
         self.plan = plan
         self._limits = limits
         self._http = http
@@ -141,7 +147,7 @@ class WebStage:
         self._callbacks = callbacks
         self._monotonic = monotonic
         self._submitter = submitter
-        self._sessions = dict(sessions or {})
+        self._session_cookie = session
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -166,22 +172,37 @@ class WebStage:
                     found.append(target)
         return found
 
-    async def run(self, target: CrawlTarget) -> WebOutcome:
-        ctx = WebContext(
+    def _session(self, target: CrawlTarget) -> str | None:
+        """The operator's Cookie header for a ``session: cookie`` target."""
+        return self._session_cookie if target.session == "cookie" else None
+
+    def _context(self, target: CrawlTarget, budget: int) -> WebContext:
+        return WebContext(
             self._http,
             self._net,
             target.origin,
             label=target.label,
-            budget=self._limits.max_requests_per_target,
+            budget=budget,
+            cookie=self._session(target),
         )
+
+    async def run(self, target: CrawlTarget) -> WebOutcome:
+        ctx = self._context(target, self._limits.max_requests_per_target)
         result = await crawl(
             ctx,
             target,
             transport_errors=TRANSPORT_ERRORS,
             on_skip=ctx.audit_skip,
             budget_error=WebBudgetError,
+            stop_on=_session_stop if self._session(target) else None,
         )
         notes = []
+        if result.stopped == "session_ended":
+            notes.append(
+                f"{target.label}: the session ended during the crawl (a 401 or a redirect "
+                "to a login page); the crawl stopped and nothing was probed. Log in again "
+                "and start a new scan"
+            )
         if result.stopped == "budget":
             notes.append(
                 f"{target.label}: request budget of {ctx.budget} spent; "
@@ -191,7 +212,11 @@ class WebStage:
         checks = run_page_checks(result.pages, target, now)
         summary = summary_of(result, ctx.requests)
         findings = checks.findings
-        if self.plan.level in ("active", "full") and not target.auto:
+        if (
+            self.plan.level in ("active", "full")
+            and not target.auto
+            and result.stopped != "session_ended"
+        ):
             findings += await self._probe(target, result, checks.runs, summary, notes, now)
             probes = summary.get("probes")
             if isinstance(probes, dict) and probes.get("stopped") == "host_degraded":
@@ -222,13 +247,7 @@ class WebStage:
         answered = [p for p in crawled.pages if p.status > 0]
         if not answered:
             return []
-        ctx = WebContext(
-            self._http,
-            self._net,
-            target.origin,
-            label=target.label,
-            budget=self._limits.active_requests_per_target,
-        )
+        ctx = self._context(target, self._limits.active_requests_per_target)
         prober: Prober
         if self.plan.intrusive:
             prober = IntrusiveProber(
@@ -296,13 +315,7 @@ class WebStage:
         """The intrusive probes, with a request budget of their own and the
         callback listener open while they run. ``key``: where the summary goes
         ("forms_intrusive" for the form fields at level full)."""
-        ctx = WebContext(
-            self._http,
-            self._net,
-            target.origin,
-            label=target.label,
-            budget=self._limits.active_requests_per_target,
-        )
+        ctx = self._context(target, self._limits.active_requests_per_target)
         async with AsyncExitStack() as stack:
             callback: Callback | None = None
             problem = "no listener in this run"
@@ -362,7 +375,7 @@ class WebStage:
         answered = [p for p in crawled.pages if p.status > 0]
         forms, refused = post_forms(answered, target, target.forms_allow)
         params = form_params(forms)
-        cookie = self._sessions.get(target.label) if target.session == "cookie" else None
+        cookie = self._session(target)
         poster = FormContext(
             self._submitter,
             target.origin,
@@ -370,13 +383,7 @@ class WebStage:
             budget=self._limits.form_submissions_per_target,
             cookie=cookie,
         )
-        fetcher = WebContext(
-            self._http,
-            self._net,
-            target.origin,
-            label=target.label,
-            budget=self._limits.active_requests_per_target,
-        )
+        fetcher = self._context(target, self._limits.active_requests_per_target)
         prober: Prober
         if self.plan.intrusive:
             prober = IntrusiveProber(

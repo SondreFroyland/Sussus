@@ -62,6 +62,7 @@ from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.web.session import SessionCookie
 from sussus.web.stage import WebStage
 
 EXIT_INVALID = 2
@@ -243,6 +244,9 @@ class ScanRequest:
     production_confirmation: str | None = None
     # Set by :func:`confirm`: how a production target was confirmed, if one was.
     production_confirmed: str | None = None
+    # ``--web-session-file``, read by the caller: sent to ``session: cookie``
+    # targets only, never recorded (the audit gets the cookie names).
+    web_session: SessionCookie | None = None
 
     @property
     def web(self) -> WebPlan:
@@ -267,6 +271,7 @@ def confirm(
         raise ScanRefused(
             f"the time window is '{request.planned.plan.window_state}': nothing was sent"
         )
+    _check_session(request)
     try:
         confirmed_by = confirm_authorization(eng, supplied=supplied, prompt=prompt)
         request.production_confirmed = confirm_production(
@@ -278,6 +283,24 @@ def confirm(
     except AuthorizationNotConfirmedError as exc:
         raise ScanRefused(str(exc)) from exc
     return confirmed_by
+
+
+def _check_session(request: ScanRequest) -> None:
+    """A ``session: cookie`` target needs the session file, and a session file
+    needs such a target: either half alone would run a scan the operator
+    believes is something it is not."""
+    web = request.web
+    wanting = [t.url for t in web.targets if t.session == "cookie"] if web.enabled else []
+    if wanting and request.web_session is None:
+        raise ScanRefused(
+            f"web target {wanting[0]} has 'session: cookie': give the session with "
+            "--web-session-file (nothing was sent)"
+        )
+    if request.web_session is not None and not wanting:
+        raise ScanRefused(
+            "--web-session-file was given, but no web target in this scan has "
+            "'session: cookie' (nothing was sent)"
+        )
 
 
 def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
@@ -465,6 +488,10 @@ class ScanSession:
                             else {
                                 "web": request.web.record(),
                                 "production_confirmed": request.production_confirmed,
+                                # Names only: the values never leave memory.
+                                "session": None
+                                if request.web_session is None
+                                else request.web_session.record(),
                             }
                         ),
                     },
@@ -566,6 +593,7 @@ class ScanSession:
                 ),
                 # The only sender of POST: built for the effective level "full" only.
                 submitter=GuardedFormSubmitter(http, net) if web.level == "full" else None,
+                session=None if request.web_session is None else request.web_session.header,
             )
         engine_: CheckEngine | None = None
         if plugins:

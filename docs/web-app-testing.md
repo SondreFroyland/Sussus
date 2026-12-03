@@ -423,24 +423,42 @@ The browser is an optional extra (`sussus[browser]`, Playwright, Apache-2.0, wit
 Chromium or `SUSSUS_CHROMIUM`). Without it the browser checks report "not run: needs
 browser", as the Nmap checks do without Nmap.
 
-Containment, from Playwright's own documentation (type definitions of 1.63) and verified by
-a spike before anything is built on it:
+Containment (built in milestone 4 after the spike; owner's decision 2026-12-03,
+`src/sussus/net/browser.py`, outermost layer first):
 
-- `sussus/net/browser.py` is the only code that starts Chromium.
-- Every request goes through `context.route("**/*")` on the browser context (page routes miss
-  the first request of a popup), with `service_workers="block"` (requests handled by a
-  service worker are not routed otherwise) and `route_web_socket` closing every WebSocket.
-- The route handler aborts other origins, answers non-GET/HEAD with a local 405, and
-  otherwise fetches through `GuardedHttpClient` (no redirect following, 1 MiB cap) and
-  fulfils the request with that answer. At most 100 requests per page.
-- Defence in depth for anything routing misses: a dead proxy (`--proxy-server` to a closed
-  loopback port), `--host-resolver-rules="MAP * ~NOTFOUND"`, QUIC off, WebRTC restricted to
-  the proxy, no background networking or component updates; the engagement User-Agent;
-  downloads off; dialogs dismissed.
-- The spike loads an escape page that tries fetch, XHR POST, WebSocket, a service worker,
-  `sendBeacon`, `<img>` on another host, DNS prefetch, WebRTC and a popup; the lab canary and
-  a host on the `outside` network must see nothing. If anything gets out, the browser work
-  stops until it is solved.
+- **No network at all.** Chromium runs in an empty network namespace (`unshare --net`, in a
+  user namespace when Sussus is not root): its only interface is `lo`. Playwright drives it
+  over a pipe, so it needs no network to be controlled. Where such a namespace cannot be
+  made (user namespaces disabled, or blocked by seccomp or AppArmor) the browser is not
+  started and the browser checks report why; there is no weaker fallback.
+- **Every request is ours to make.** `context.route("**/*")` on the browser context (page
+  routes miss the first request of a popup) sees each request of every page, frame, popup
+  and worker. Same origin and GET/HEAD: fetched through `GuardedHttpClient` (no redirect
+  following, 1 MiB cap, check name `web-browser`) and handed back with `route.fulfill`.
+  Another origin: aborted. Another method: answered 405 locally, never sent. At most 100
+  requests per page. Each refusal is audited (`browser_request_refused`, URL without query).
+- **No side channels.** `service_workers="block"` (requests handled by a service worker are
+  not routed otherwise), `route_web_socket` closes every WebSocket, an init script removes
+  the WebRTC API from every frame, popups are closed, downloads are off, dialogs dismissed.
+- **Flags as a last layer.** A dead proxy (`--proxy-server` to a closed loopback port, with
+  loopback no longer bypassed), `--host-resolver-rules="MAP * ~NOTFOUND"`, QUIC off, WebRTC
+  limited to the proxy, no background networking or component updates.
+
+What the spike showed (local Chromium 153, Playwright 1.63 and 1.65): without containment the
+escape page reached the canary 28 times (fetch, XHR, WebSocket, EventSource, beacon, ping,
+service worker, worker, shared worker, popup, form, frame, CSS, font, media, prefetch, a
+redirect out, TLS) plus WebRTC's UDP. Routing and the flags stopped all of it except WebRTC:
+STUN and TURN packets left over UDP despite `--force-webrtc-ip-handling-policy`. The empty
+network namespace stopped that too. Two further facts: a worker's requests are routed like
+a page's, and a 3xx response handed back with `route.fulfill` is not followed by Chromium
+(not even to the same origin), so redirects must be resolved by our own code where the probes
+need them (milestone 5).
+
+Known limits: Chromium's own sandbox is off (Playwright's default), so a renderer exploit in
+a hostile page would run as the scanning user, though without any network. On Ubuntu 24.04
+and later, AppArmor blocks unprivileged user namespaces unless a profile allows them; in
+Docker, the default seccomp profile blocks `unshare` (the lab scanner uses that profile plus
+`unshare`, `lab/scanner/seccomp.json`).
 
 DOM XSS (`web-xss-dom`, CWE-79): an init script wraps the sinks (`innerHTML`/`outerHTML`
 setters, `insertAdjacentHTML`, `document.write`, `eval`, `Function`, string `setTimeout` and

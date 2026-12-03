@@ -793,6 +793,39 @@ Not done yet, stated in `docs/web-app-testing.md`: `http-insecure-cookie` still 
 `GET /`, same-origin JS files are not fetched for `web-dom-xss-sink`, and `web-mixed-content`
 has no lab case (unit tests only).
 
+### Milestone 4 (2026-12-03): contained browser, decision gate
+
+The spike ran an escape page against a canary, first without containment (it reached the
+canary 28 times over TCP, and over UDP through WebRTC), then with the planned containment:
+context-wide routing through `GuardedHttpClient`, blocked service workers, closed WebSockets
+and the flags. That stopped everything except WebRTC, whose STUN/TURN packets left over UDP
+despite `--force-webrtc-ip-handling-policy`. The plan said to stop and report; the owner chose
+the recommendation: Chromium runs in an empty network namespace (`unshare --net`, mapped root
+in a user namespace), which stopped WebRTC too, and the browser is not started where no such
+namespace can be made. Routing, the WebRTC-removing init script and the flags stay as inner
+layers.
+
+Choices:
+- `find_browser` probes `unshare` (a process), so like `find_nmap` it belongs to the
+  composition root; `BrowserSession` launches Chromium through a generated wrapper script
+  (`unshare ... -- chromium "$@"`) passed as Playwright's `executable_path`. No backend
+  method: traffic never leaves through the browser, only through `GuardedHttpClient`.
+- Playwright is an optional extra (`sussus[browser]`) and a dev dependency, so mypy and the
+  containment tests have it; CI's `quality` job installs Chromium and sets
+  `SUSSUS_REQUIRE_BROWSER=1`, so those tests fail rather than skip.
+- The lab scanner gets Docker's default seccomp profile plus `unshare`
+  (`lab/scanner/seccomp.json`, from `moby/profiles` `seccomp/default.json`, 2026-12-03) and
+  no added capabilities.
+
+Verified here: `tests/scope/test_browser_containment.py` (positive control, then the escape
+page against `FakeBackend` with a canary on 127.0.0.1: no canary hit, only GET to the target
+with the engagement User-Agent; the namespace has only `lo`), and `lab_browser.py` against the
+lab web application on a local IPv4 bridge (status 200; 19 other-origin requests, one POST,
+one WebSocket and two popups refused; only GET with the engagement User-Agent reached the
+app; app state unchanged). Docker here can do neither IPv6 nor apt in builds, so the full lab
+test (`test_browser_escape_page_reaches_nothing_but_the_target`, with the canary's own packet
+log and WebRTC's UDP as positive controls) runs in CI's `lab` job only.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

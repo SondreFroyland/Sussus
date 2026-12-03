@@ -158,6 +158,17 @@ def test_exclude_prefixes() -> None:
     assert deny_reason(url, ("/app/adm/",)) is None
 
 
+@pytest.mark.parametrize(
+    "raw", ["/app/..;/admin/users", "/app/x;y/..;/..;/admin/users", "/app/..%2Fadmin/users"]
+)
+def test_an_exclude_cannot_be_escaped_by_a_lenient_spelling(raw: str) -> None:
+    """Milestone 8 review: a server that drops path parameters (Tomcat) or
+    decodes ``%2F`` reads these as ``/admin/users``."""
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert deny_reason(url, ("/admin/",)) == "excluded"
+
+
 def test_skipped_extensions() -> None:
     for path, skipped in [("/a.png", True), ("/a.PDF", True), ("/a.php", False), ("/a", False)]:
         url = normalize(path, BASE)

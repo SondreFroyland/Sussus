@@ -37,10 +37,10 @@ from typing import Protocol
 
 from sussus.engagement.web import Origin
 from sussus.findings.models import Confidence
-from sussus.net.forms import FormField, FormRefusedError, FormSpec
+from sussus.net.forms import FormField, FormRefusedError, FormSpec, method_override
 from sussus.net.http import HttpResult
 from sussus.plugins.api import PluginMeta, Severity
-from sussus.scope.guard import PermitError, SubmissionPermit, form_allowed
+from sussus.scope.guard import PermitError, SubmissionPermit, form_allowed, unusual_path
 from sussus.web.checks import Seen, web_meta
 from sussus.web.context import WebBudgetError, WebOriginError
 from sussus.web.crawl import CrawlTarget
@@ -65,7 +65,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
-from sussus.web.urls import WebUrl, denied_name, deny_reason, inside
+from sussus.web.urls import ACTION_PARAMS, WebUrl, denied_name, deny_reason, inside
 
 STORED_XSS = "web-xss-stored"
 CSRF = "web-csrf-verified"
@@ -109,18 +109,24 @@ def _refusal(form: Form, target: CrawlTarget, allow: Sequence[str]) -> str | Non
         return "not_urlencoded"
     if not inside(action, target.origin, target.base_path):
         return "outside_target"
+    if unusual_path(action.path):
+        return "unusual_path"
     if not form_allowed(allow, action.path):
         return "not_in_forms_allow"
     if form.has_password:
         return "password_field"
     if form.has_file:
         return "file_field"
+    for name, value in [*((f.name, f.value) for f in form.fields), *action.query]:
+        if method_override(name, value) is not None:
+            return "method_override"
     if deny_reason(action, target.exclude) is not None:
         return "deny_list"
     for f in form.fields:
-        if f.name.lower() == "_method" and f.value.strip().upper() not in ("", "POST"):
-            return "method_override"
         if f.name and denied_name(f.name):
+            return "deny_list"
+        # A hidden "action=delete" makes a harmless-looking form a delete.
+        if f.name.lower() in ACTION_PARAMS and denied_name(f.value):
             return "deny_list"
     return None
 

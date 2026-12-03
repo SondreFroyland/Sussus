@@ -9,8 +9,10 @@ one way to change state on a target is narrow and visible:
   optionally some fields left out (the CSRF check drops the token). It never
   builds a body from scratch.
 * ``POST`` with ``application/x-www-form-urlencoded`` only. Forms with a
-  password or file input, and forms whose ``_method`` field asks for anything
-  but ``POST``, are refused here whatever the caller decided.
+  password or file input, and forms whose ``_method`` field or action query
+  asks for anything but ``POST`` (under any name a framework reads for it,
+  PHP's mangled spellings included), are refused here whatever the caller
+  decided.
 * Each submission needs a ``SubmissionPermit`` from ``ScopeGuard``: issued
   only when the engagement's web level is ``full`` and a target of that origin
   lists the action path under ``forms.allow``. It is checked here against the
@@ -33,7 +35,7 @@ import ipaddress
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import DEFAULT_MAX_BODY, GuardedHttpClient, HttpResult
@@ -45,6 +47,26 @@ REFUSED_TYPES = frozenset({"password", "file"})
 # Fields a browser does not send unless clicked, or never sends as typed values.
 UNSENT_TYPES = frozenset({"submit", "button", "image", "reset"})
 _MARKER = re.compile(r"sus[a-z2-7]{10}")
+# Names frameworks read as "treat this POST as another method" (Rails, Laravel,
+# Symfony: _method; others: the header's name as a parameter).
+METHOD_OVERRIDE_NAMES = frozenset(
+    {"_method", "__method", "_httpmethod", "x_http_method_override", "x_http_method",
+     "x_method_override"}
+)  # fmt: skip
+
+
+def method_override(name: str, value: str) -> str | None:
+    """The method a parameter asks for when it overrides POST, else ``None``.
+
+    The name is read as PHP reads it: leading spaces dropped, then spaces,
+    dots and an unclosed ``[`` as ``_`` (`` _method`` and ``.method`` are
+    ``_method`` to Laravel and Symfony); dashes too, for the header-style names.
+    """
+    key = re.sub(r"[ .\-\[]", "_", name.lstrip(" ").lower())
+    if key not in METHOD_OVERRIDE_NAMES:
+        return None
+    method = value.strip().upper()
+    return None if method in ("", "POST") else method
 
 
 class FormRefusedError(ValueError):
@@ -87,9 +109,11 @@ class FormSpec:
             return f"more than {MAX_FIELDS} fields"
         if any(f.type in REFUSED_TYPES for f in self.fields):
             return "it has a password or file input"
-        for f in self.fields:
-            if f.name.lower() == "_method" and f.value.strip().upper() not in ("", "POST"):
-                return f"its _method field asks for {f.value.strip().upper()[:10]!r}"
+        query = parse_qsl(urlsplit(self.action).query, keep_blank_values=True)
+        for name, value in [*((f.name, f.value) for f in self.fields), *query]:
+            method = method_override(name, value)
+            if method is not None:
+                return f"its {name[:20]!r} parameter asks for {method[:10]!r}"
         return None
 
 

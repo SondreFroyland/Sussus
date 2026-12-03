@@ -146,8 +146,9 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS"}),
     # Web level "full": the form value types and the refusal. The submitter
     # itself is the composition root's (below); sussus.web.submit sees it as
-    # its own Submitter protocol.
-    "sussus.net.forms": frozenset({"FormField", "FormRefusedError", "FormSpec"}),
+    # its own Submitter protocol. method_override is a pure function, shared so
+    # that the web stage and the submitter refuse the same overrides.
+    "sussus.net.forms": frozenset({"FormField", "FormRefusedError", "FormSpec", "method_override"}),
     "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.

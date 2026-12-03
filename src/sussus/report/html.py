@@ -579,6 +579,7 @@ _REFUSAL_ORDER = (
     "file_field",
     "deny_list",
     "method_override",
+    "unusual_path",
     "not_in_forms_allow",
     "outside_target",
     "not_urlencoded",

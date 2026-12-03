@@ -282,7 +282,10 @@ def _check_submission(request: httpx.Request, net: GuardedNet) -> None:
     if request.method != "POST" or not isinstance(submission, SubmissionPermit):
         raise PermitError(f"{request.method} request without a submission permit")
     net.guard.verify_submission(submission)
-    if request.url.path != submission.path:
+    # The path as it goes on the wire: httpx's ``url.path`` is decoded, and it
+    # removes dot segments, so only the raw form is compared, byte for byte.
+    raw_path = request.url.raw_path.split(b"?", 1)[0].decode("ascii")
+    if raw_path != submission.path:
         raise PermitError("form POST path does not match its submission permit")
     if request.headers.get("content-type") != FORM_CONTENT_TYPE:
         raise PermitError("form POST must be application/x-www-form-urlencoded")

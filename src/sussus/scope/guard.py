@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -161,9 +162,31 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+_UNUSUAL_PATH = re.compile(r";|\\|//|%(?:2[EeFf5]|5[Cc]|00)")
+
+
+def unusual_path(path: str) -> bool:
+    """Dot segments, path parameters (Tomcat's ``/app/..;/admin``), empty
+    segments, backslashes or encoded separators: spellings a server may read
+    as another path than the one ``forms.allow`` was matched against."""
+    if _UNUSUAL_PATH.search(path):
+        return True
+    return any(segment in (".", "..") for segment in path.split("/"))
+
+
 def form_allowed(rules: Iterable[str], path: str) -> bool:
-    """Whether a form action path is under one of ``forms.allow`` ("*" for all)."""
-    return any(rule == "*" or path.startswith(rule) for rule in rules)
+    """Whether a form action path is under one of ``forms.allow`` ("*" for all).
+
+    A rule allows its own path and the paths below it, on a segment boundary:
+    ``/app/comment`` allows ``/app/comment`` and ``/app/comment/new``, never
+    ``/app/commentadmin``. A rule ending in ``/`` allows what is below it.
+    """
+    for rule in rules:
+        if rule == "*" or path == rule:
+            return True
+        if path.startswith(rule if rule.endswith("/") else rule + "/"):
+            return True
+    return False
 
 
 class ScopeGuard:
@@ -368,6 +391,8 @@ class ScopeGuard:
             return "web.level is not 'full'"
         if not path.startswith("/") or not path.isascii():
             return "not an absolute path"
+        if unusual_path(path):
+            return "the path has dot segments, parameters or encoded separators"
         allowed = [
             t
             for t in web.targets

@@ -59,6 +59,20 @@ def form(action: str, fields: str = '<input name="q">', extra: str = "") -> str:
         (form("/app/x", '<input name="q"><input type="hidden" name="_method" value="DELETE">'),
          "method_override"),
         (form("/app/x", '<input name="logout">'), "deny_list"),
+        # Milestone 8 review: overrides and actions the old checks missed.
+        (form("/app/x?_method=DELETE"), "method_override"),
+        (form("/app/x", '<input name="q"><input type="hidden" name=".method" value="PUT">'),
+         "method_override"),
+        (form("/app/x", '<input name="q"><input type="hidden" name=" _method" value="delete">'),
+         "method_override"),
+        (form("/app/x", '<input name="q"><input type="hidden" name="X-HTTP-Method-Override" '
+                        'value="DELETE">'), "method_override"),
+        (form("/app/x", '<input name="q"><input type="hidden" name="action" value="delete">'),
+         "deny_list"),
+        (form("/app/x", '<input name="q"><input type="hidden" name="op" value="drop_user">'),
+         "deny_list"),
+        (form("/app/..;/admin/x"), "unusual_path"),
+        (form("/app/x;jsessionid=1"), "unusual_path"),
         (form("/other/x"), "outside_target"),
         (form("http://10.0.0.6/app/x"), "outside_target"),
     ],
@@ -69,10 +83,11 @@ def test_forms_that_are_never_submitted(html: str, reason: str) -> None:
 
 
 def test_forms_allow_is_a_path_prefix_list() -> None:
-    html = form("/app/comment") + form("/app/admin/save")
+    html = form("/app/comment") + form("/app/admin/save") + form("/app/commentadmin")
+    html += form("/app/comment/new")
     forms, refused = post_forms([page(html)], TARGET, ("/app/comment",))
-    assert [f.path for f in forms] == ["/app/comment"]
-    assert refused == {"not_in_forms_allow": 1}
+    assert [f.path for f in forms] == ["/app/comment", "/app/comment/new"]
+    assert refused == {"not_in_forms_allow": 2}
 
 
 def test_get_forms_are_left_to_level_2_and_duplicates_are_sent_once() -> None:

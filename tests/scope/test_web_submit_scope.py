@@ -223,3 +223,64 @@ def test_no_permit_outside_the_time_window() -> None:
     spec = comment_form()
     with pytest.raises(PermitError, match="time window ended"):
         late.authorize_submission(spec.origin, spec.path, spec.fingerprint)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/app/commentadmin",  # a prefix without a segment boundary
+        "/app/comment/..;/admin/delete",  # Tomcat: ``..;`` is ``..``
+        "/app/comment;x=1",
+        "/app/comment/%2e%2e/admin",
+        "/app/comment/..%2Fadmin",
+        "/app/comment//x",
+        "/app/comment/./x",
+        "/app/comment\\..\\admin",
+    ],
+)
+async def test_an_allowed_prefix_cannot_be_escaped(tmp_path: Path, path: str) -> None:
+    """Milestone 8 review: ``forms.allow`` matched ``startswith`` on the raw
+    path, so ``..;`` and a longer name slipped past the rule."""
+    submitter, _, backend, audit = make(tmp_path)
+    with pytest.raises(PermitError, match=r"forms\.allow|dot segments"):
+        submitter.permit(comment_form(action=f"http://10.20.0.5{path}"))
+    audit.close()
+    assert backend.http_requests == []
+
+
+async def test_below_an_allowed_path_is_allowed(tmp_path: Path) -> None:
+    submitter, _, _, audit = make(tmp_path)
+    submitter.permit(comment_form(action="http://10.20.0.5/app/comment/new"))
+    audit.close()
+
+
+async def test_a_percent_encoded_action_is_sent(tmp_path: Path) -> None:
+    """Milestone 8 review: the transport compared httpx's decoded path with the
+    permit's raw one, so an action with ``%C3%B8`` crashed the web target
+    after the web_submit record had been written."""
+    submitter, _, backend, audit = make(tmp_path, web(allow=("/app/kommentar",)))
+    spec = comment_form(action="http://10.20.0.5/app/kommentar/s%C3%B8k")
+    result = await submitter.submit(submitter.permit(spec), spec, "name", MARKER)
+    audit.close()
+    assert result.status == 200
+    (request,) = backend.http_requests
+    assert request.url.raw_path == b"/app/kommentar/s%C3%B8k"
+
+
+@pytest.mark.parametrize(
+    ("action", "fields"),
+    [
+        ("http://10.20.0.5/app/comment?_method=DELETE", ()),
+        ("http://10.20.0.5/app/comment", (FormField(".method", "hidden", "PUT"),)),
+        ("http://10.20.0.5/app/comment", (FormField(" _method", "hidden", "patch"),)),
+    ],
+)
+async def test_the_submitter_refuses_every_spelling_of_a_method_override(
+    tmp_path: Path, action: str, fields: tuple[FormField, ...]
+) -> None:
+    submitter, _, backend, audit = make(tmp_path)
+    spec = FormSpec(action, (FormField("name", "text", ""), *fields))
+    with pytest.raises(FormRefusedError, match="asks for"):
+        submitter.permit(spec)
+    audit.close()
+    assert backend.http_requests == []

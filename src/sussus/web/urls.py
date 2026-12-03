@@ -232,6 +232,20 @@ def inside(url: WebUrl, origin: Origin, base_path: str) -> bool:
     return url.origin == origin and url.path.startswith(base_path)
 
 
+def _lenient(path: str) -> str:
+    """The path as a lenient server may read it: path parameters dropped
+    (``/app/..;/admin`` is ``/admin`` to Tomcat), encoded separators decoded,
+    then dot segments removed. Excludes are matched against this too."""
+    segments = [s.split(";", 1)[0] for s in path.split("/")]
+    joined = "/".join(segments)
+    for escape in ("%2F", "%2f", "%5C", "%5c"):
+        joined = joined.replace(escape, "/")
+    joined = joined.replace("\\", "/")
+    while "//" in joined:
+        joined = joined.replace("//", "/")
+    return _remove_dot_segments(joined)
+
+
 def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
 
@@ -239,7 +253,7 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
     ``deny_list``: a path segment or parameter name names a state-changing
     action, or an action parameter's value does.
     """
-    if any(url.path.startswith(prefix) for prefix in exclude):
+    if any(p.startswith(prefix) for p in (url.path, _lenient(url.path)) for prefix in exclude):
         return "excluded"
     for segment in url.path.split("/"):
         if segment and _denied_words(unquote(segment)):

@@ -299,6 +299,9 @@ _EN: dict[str, str] = {
     "form_refused_not_urlencoded": "not a plain urlencoded form (multipart or other)",
     "form_refused_no_usable_action": "no usable action URL",
     "form_refused_too_many_forms": "more allowed forms than the limit per target",
+    "form_refused_unusual_path": (
+        "action path with dot segments, parameters or encoded separators"
+    ),
     "h_incomplete": "The scan of this host is incomplete.",
     "h_note": "Note",
     "h_up": "Reached by",
@@ -653,6 +656,9 @@ _NB: dict[str, str] = {
     "form_refused_not_urlencoded": "ikke et vanlig urlencoded-skjema (multipart eller annet)",
     "form_refused_no_usable_action": "ingen brukbar action-URL",
     "form_refused_too_many_forms": "flere tillatte skjemaer enn grensen per mål",
+    "form_refused_unusual_path": (
+        "action-sti med punktsegmenter, parametere eller kodede skilletegn"
+    ),
     "h_incomplete": "Skanningen av denne verten er ufullstendig.",
     "h_note": "Merknad",
     "h_up": "Nådd via",

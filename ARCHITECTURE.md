@@ -410,6 +410,10 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 5 | Finding ids, dedup, prioritisation, HTML/JSON/CSV, `diff` | Demo: report from lab scan in `nb` and `en`; diff between two lab states shows new/closed/unchanged |
 | 6 | End-to-end test, resume test, README, packaging | All "done when" criteria in the brief demonstrated |
 
+| 7 *(proposed)* | Web testing level 1: crawler, passive page checks (`docs/web-app-testing.md`) | Not approved yet |
+| 8 *(proposed)* | Web testing level 2: inert GET probes (reflected XSS, open redirect, header injection, SQL errors) | Not approved yet |
+| 9 *(proposed)* | Web testing level 3: form submission on listed forms (amends rule 3) | Not approved yet |
+
 Later, not now: authenticated SSH scanning, scheduled scans. (A local web UI was added after
 phase 6 at the owner's request; see the decision log.)
 
@@ -714,6 +718,16 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   refused starts, a full start-scan-report run against 127.0.0.1, profiles and the
   listener; a Playwright walkthrough in Chromium on Linux with the connect engine. Not run:
   the lab through the UI, the Nmap engine through the UI, Windows/WSL, other browsers.
+
+### Proposal (2026-12-03): web application testing, levels 1-3 (not approved)
+
+The owner asked for XSS, CSRF and similar web checks "as OWASP ZAP does, without
+exploiting". The design is in `docs/web-app-testing.md`: a crawler locked to one origin, a
+`web` section in the engagement (`level: off | passive | active | full`, listed targets),
+passive page checks (level 1), inert GET markers in query parameters (level 2) and, as an
+amendment to rule 3, submission of listed forms with a data-left-behind report (level 3).
+Its section 9 holds nine open points for the owner. Nothing is implemented, and rule 3 is
+unchanged until the owner approves level 3.
 
 ## 18. Known limits of what I can verify
 

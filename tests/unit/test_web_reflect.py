@@ -16,7 +16,7 @@ from sussus.web.reflect import (
     contexts,
     excerpt,
     new_marker,
-    raw_after,
+    reflections,
 )
 
 M = "susabcdefghij"
@@ -97,10 +97,17 @@ def test_unclosed_constructs_run_to_the_end() -> None:
     assert contexts(f"<textarea>{M}", M) == [Context("rcdata", tag="textarea")]
 
 
-def test_raw_after() -> None:
-    sent_back = f"<p>{M}'&quot;<>end</p><p>{M}&#39;&quot;&lt;&gt;end</p>"
-    assert raw_after(sent_back, M, "end") == [{"'", "<", ">"}, set()]
-    assert raw_after(f"{M} and no end", M, "end") == [set()]
+def test_reflections() -> None:
+    sent_back = f'<p>{M}\'&quot;<>end</p><input value="{M}&#39;&quot;&lt;&gt;end">'
+    assert reflections(sent_back, M, "end") == [
+        (Context("text"), {"'", "<", ">"}),
+        (Context("attribute", '"', "input", "value", True), set()),
+    ]
+    assert reflections(f"{M} and no end", M, "end") == [(Context("text"), set())]
+
+
+def test_a_marker_in_a_tag_name_is_a_tag_context() -> None:
+    assert contexts(f"<{M}>", M) == [Context("tag", tag=M)]
 
 
 @pytest.mark.parametrize(

@@ -56,7 +56,7 @@ class PageCheck:
     analyse: Analyse
 
 
-def _meta(
+def web_meta(
     id: str,
     name: str,
     severity: Severity,
@@ -541,7 +541,7 @@ def analyse_dom_sinks(pages: Sequence[Page]) -> list[Seen]:
 
 PAGE_CHECKS: tuple[PageCheck, ...] = (
     PageCheck(
-        _meta(
+        web_meta(
             "web-form-no-csrf-token",
             "Form without an anti-CSRF token",
             Severity.MEDIUM,
@@ -571,7 +571,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_csrf,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-csp-weak",
             "Missing or weak Content-Security-Policy",
             Severity.LOW,
@@ -599,7 +599,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_csp,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-clickjacking",
             "Page with a form can be framed (clickjacking)",
             Severity.LOW,
@@ -621,7 +621,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_clickjacking,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-form-cleartext",
             "Password or form sent over plain HTTP",
             Severity.MEDIUM,
@@ -643,7 +643,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_cleartext,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-mixed-content",
             "HTTPS page loads active content over HTTP",
             Severity.LOW,
@@ -663,7 +663,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_mixed_content,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-sri-missing",
             "Script from another origin without Subresource Integrity",
             Severity.INFO,
@@ -685,7 +685,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_sri,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-session-in-url",
             "Session identifier in a URL",
             Severity.MEDIUM,
@@ -706,7 +706,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_session_in_url,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-error-disclosure",
             "Error page discloses internal details",
             Severity.LOW,
@@ -729,7 +729,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_errors,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-dom-xss-sink",
             "Possible DOM-based XSS: URL value passed to an HTML or code sink",
             Severity.LOW,
@@ -756,7 +756,7 @@ PAGE_CHECKS: tuple[PageCheck, ...] = (
         analyse_dom_sinks,
     ),
     PageCheck(
-        _meta(
+        web_meta(
             "web-password-autocomplete",
             "Password field without an autocomplete hint",
             Severity.INFO,

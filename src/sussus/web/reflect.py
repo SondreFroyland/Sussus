@@ -4,7 +4,7 @@ A marker is ``sus`` plus 10 random base32 characters. Markers are inert: the
 probes built from them hold no script, no event handler and never ``</``.
 
 ``contexts`` finds every place a marker landed in an HTML response and says
-where it is (text, an attribute, a script string, ...); ``raw_after`` says
+where it is (text, an attribute, a script string, ...); ``reflections`` adds
 which of ``' " < >`` that followed it came back unencoded; ``breakable`` puts
 the two together. ``confirmed_element`` and ``confirmed_attribute`` parse the
 response with a real HTML parser to see whether a probe became markup.
@@ -105,6 +105,11 @@ def _at(changes: list[tuple[int, str]], position: int) -> str:
 
 def contexts(text: str, marker: str) -> list[Context]:
     """The context of every occurrence of ``marker`` in ``text``, in order."""
+    return [ctx for _, ctx in locate(text, marker)]
+
+
+def locate(text: str, marker: str) -> list[tuple[int, Context]]:
+    """(position, context) of every occurrence of ``marker`` in ``text``, in order."""
     positions = [m.start() for m in re.finditer(re.escape(marker), text)]
     if not positions:
         return []
@@ -142,6 +147,7 @@ def contexts(text: str, marker: str) -> list[Context]:
             i = lt + 1
             continue
         tag = name.group(0).lower()
+        mark(lt, name.end(), Context("tag", tag=tag))
         i = name.end()
         # Inside the tag: attributes until ">".
         while i < n and text[i] != ">":
@@ -199,17 +205,26 @@ def contexts(text: str, marker: str) -> list[Context]:
         else:
             mark(i, stop, Context("style", tag=tag))
         i = stop
-    return [found[p] for p in positions if p in found]
+    # Every position is marked: the loop covers the text from 0 to n.
+    return [(p, found.get(p, Context("text"))) for p in positions]
 
 
-def raw_after(text: str, first: str, last: str) -> list[set[str]]:
-    """For each ``first ... last`` pair (the probe ``first'"<>last``), the probe
-    characters that came back as they were sent, in order of ``first``'s occurrences."""
+def reflections(text: str, first: str, last: str) -> list[tuple[Context, set[str]]]:
+    """For the probe ``first'"<>last``: each place ``first`` landed, with the
+    probe characters that came back raw right after it."""
     out = []
-    for m in re.finditer(re.escape(first), text):
-        end = text.find(last, m.end())
-        between = text[m.end() : end] if end != -1 and end - m.end() <= 200 else ""
-        out.append({c for c in PROBE_CHARS if c in between})
+    for position, ctx in locate(text, first):
+        start = position + len(first)
+        end = text.find(last, start)
+        between = text[start:end] if end != -1 and end - start <= 200 else ""
+        if ctx.kind == "script_string":
+            # In a script string a backslash escapes the quote that follows it.
+            raw = {
+                c for i, c in enumerate(between) if c in PROBE_CHARS and between[i - 1 : i] != "\\"
+            }
+        else:
+            raw = {c for c in PROBE_CHARS if c in between}
+        out.append((ctx, raw))
     return out
 
 

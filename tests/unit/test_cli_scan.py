@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from sussus.audit.log import verify_audit_log
 from sussus.cli.main import EXIT_INCOMPLETE, app
+from sussus.discovery.models import Host
 from sussus.store.db import EngagementStore
 from tests.helpers import engagement_dict
 
@@ -154,6 +155,14 @@ def test_resume_refuses_a_changed_engagement_file(tmp_path: Path, http_port: int
     first = runner.invoke(app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID))
     assert first.exit_code == 0, first.output
     scan_id = first.output.split("Scan id    : ")[1].split()[0]
+    done = runner.invoke(
+        app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--resume", scan_id)
+    )
+    assert done.exit_code == 2
+    assert f"scan {scan_id} is completed" in done.output
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    store.set_scan_status(scan_id, "interrupted")  # as a Ctrl+C would have left it
+    store.close()
 
     file.write_text(file.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
     refused = runner.invoke(
@@ -177,6 +186,9 @@ def test_resume_refuses_a_changed_engagement_file(tmp_path: Path, http_port: int
     assert EXIT_INCOMPLETE == 5
 
     # Hosts done before the stop used the first port list: diff relies on it.
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    store.set_scan_status(scan_id, "interrupted")
+    store.close()
     other_ports = ("--ports", f"{http_port},22", *common[2:])
     changed = runner.invoke(
         app,
@@ -200,3 +212,63 @@ def test_resume_refuses_a_changed_engagement_file(tmp_path: Path, http_port: int
     assert info["scope_changed_on_resume"] != info["engagement_sha256"]
     assert info["engagement_yaml"] == file.read_bytes().decode("utf-8")  # as hashed
     assert info["checks_enabled"] is True
+
+
+def test_ctrl_c_then_resume_through_the_cli(
+    tmp_path: Path, http_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real SIGINT through the CLI's handler, right after the port stage:
+    the scan stops cleanly, the checks stay pending, and the resume runs only
+    them. The audit log verifies against the head printed at the end."""
+    import signal
+
+    from sussus.cli import main
+
+    shown = main._print_host
+
+    def print_then_interrupt(host: Host) -> None:
+        shown(host)
+        signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(main, "_print_host", print_then_interrupt)
+    file = engagement(tmp_path)
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    first = runner.invoke(app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID))
+    assert first.exit_code == EXIT_INCOMPLETE, first.output
+    assert "Stopping cleanly" in first.output
+    assert "Result     : interrupted" in first.output
+    scan_id = first.output.split("Scan id    : ")[1].split()[0]
+    assert f"--resume {scan_id}" in first.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    pending = [(t.target, t.stage) for t in store.tasks(scan_id, "pending")]
+    store.close()
+    assert pending == [("127.0.0.1", "checks")]
+
+    monkeypatch.setattr(main, "_print_host", shown)
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    before = len(log.read_text(encoding="utf-8").splitlines())
+    resumed = runner.invoke(
+        app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--resume", scan_id)
+    )
+    assert resumed.exit_code == 0, resumed.output
+    assert "Result     : completed" in resumed.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    tasks = [(t.target, t.stage, t.status) for t in store.tasks(scan_id)]
+    store.close()
+    assert sorted(tasks) == [
+        ("127.0.0.1", "checks", "done"),
+        ("127.0.0.1", "discovery", "done"),
+        ("127.0.0.1", "ports", "done"),
+    ]
+    records = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    second = [r["event"] for r in records[before:]]
+    assert second[:2] == ["scan_authorized", "scan_resume"]
+    assert "tcp_connect" not in second  # the port stage was not repeated
+    assert "host_checked" in second
+
+    head = resumed.output.split("Audit head : ")[1].splitlines()[0].split()
+    count, last = int(head[0]), head[-1]  # "N record(s), last hash HEX"
+    assert verify_audit_log(log, expect_records=count, expect_hash=last).ok
+    assert not verify_audit_log(log, expect_records=count + 1, expect_hash=last).ok

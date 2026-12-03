@@ -509,6 +509,9 @@ def _live_scan(
         previous = store.get_scan(resume)
         if previous is None or previous.engagement_id != eng.info.id:
             _fail(f"no scan {resume!r} for engagement {eng.info.id} in {store_path}")
+        if previous.status == "completed":
+            # Its findings and diff describe one moment; a later pass belongs in a new scan.
+            _fail(f"scan {resume} is completed; start a new scan instead")
         if previous.engagement_sha256 != loaded.sha256 and not accept_scope_change:
             _fail(
                 "the engagement file changed since this scan started; check the scope and "

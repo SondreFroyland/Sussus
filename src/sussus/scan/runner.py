@@ -91,6 +91,9 @@ class ScanRunner:
         self._on_host = on_host
         self._checks = checks
         self._window_closed = False
+        # Set when a stop cut hostname resolution short: part of the scope has
+        # no tasks yet, so "no pending tasks" does not mean "done".
+        self._unregistered = False
         self._notes: list[str] = []
         self._parallel = guard.engagement.limits.max_hosts_parallel
 
@@ -147,6 +150,7 @@ class ScanRunner:
             if not isinstance(entry, HostnameTarget):
                 continue
             if self._should_stop():
+                self._unregistered = True
                 break
             try:
                 permits = await self._net.authorize_hostname(entry.name, None)
@@ -154,6 +158,8 @@ class ScanRunner:
                 self._note(f"{entry.name}: does not resolve; skipped")
             except OutOfScopeError as exc:
                 self._handle_out_of_scope(exc, f"{entry.name} resolves outside scope; skipped")
+                if exc.decision.reason in _WINDOW_REASONS:
+                    self._unregistered = True  # not resolved, not refused: redo on resume
             else:
                 targets += [ScanTarget(p.ip, entry.name) for p in permits]
         return targets
@@ -185,8 +191,29 @@ class ScanRunner:
             self._scan_id, str(target.address), stage, target.hostname or "", status, detail
         )
 
+    def _in_scope(self, targets: list[ScanTarget], stage: str) -> list[ScanTarget]:
+        """Targets the current engagement still covers; the rest are marked skipped.
+
+        After a resume under a narrowed scope, a task can name a host that is
+        no longer in scope. Discovery is one batch, which the guard refuses as
+        a whole, so such a task would stay pending (and the scan incomplete)
+        forever. The window is the caller's business: it pauses, not skips.
+        """
+        kept: list[ScanTarget] = []
+        for target in targets:
+            decision = self._guard.check(
+                target.address, hostname=target.hostname, ignore_window=True
+            )
+            if decision.allowed:
+                kept.append(target)
+                continue
+            self._audit.write("scope_denied", decision.as_audit())
+            self._note(f"{target.address}: {decision.reason.value}; skipped")
+            self._mark(target, stage, "skipped", decision.reason.value)
+        return kept
+
     async def _discover(self) -> None:
-        pending = self._pending(STAGE_DISCOVERY)
+        pending = self._in_scope(self._pending(STAGE_DISCOVERY), STAGE_DISCOVERY)
         if not pending or self._should_stop():
             return
         if self._skip_discovery:
@@ -312,10 +339,14 @@ class ScanRunner:
             )
 
     async def _run_checks(self) -> None:
-        if self._checks is None or self._should_stop():
+        if self._checks is None:
             return
         hosts = {h.address: h for h in self._store.hosts(self._scan_id) if h.services}
+        # Registered before the stop test: a Ctrl+C right after the port stage
+        # must leave the checks pending, not a "completed" scan without them.
         self._store.add_tasks(self._scan_id, [(a, STAGE_CHECKS, "") for a in hosts])
+        if self._should_stop():
+            return
         pending = [
             hosts[t.target]
             for t in self._store.tasks(self._scan_id, "pending")
@@ -351,8 +382,9 @@ class ScanRunner:
         if outside_window:
             self._window_closed = True
         else:
-            if not resume:
-                await self._register_targets()
+            # Also on resume: a stop during hostname resolution registered only
+            # part of the scope. Registering again only adds what is missing.
+            await self._register_targets()
             await self._discover()
             await self._scan_ports(self._pending(STAGE_PORTS))
             await self._run_checks()
@@ -362,13 +394,14 @@ class ScanRunner:
             self._note(str(warning))
         engine = self._scanner.describe()  # may be more precise after the scan
         pending = len(self._store.tasks(self._scan_id, "pending"))
+        unfinished = pending > 0 or self._unregistered
         status: FinalStatus
-        if outside_window or (self._window_closed and pending):
+        if outside_window or (self._window_closed and unfinished):
             status = "paused"
             self._note("time window is closed: scan paused, resume inside the window")
-        elif self._stop.is_set() and pending:
+        elif self._stop.is_set() and unfinished:
             status = "interrupted"
-        elif pending:
+        elif unfinished:
             status = "interrupted"
             self._note(f"{pending} task(s) did not finish")
         else:

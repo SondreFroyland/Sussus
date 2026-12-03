@@ -241,3 +241,46 @@ async def test_engine_scope_denial_is_recorded_as_skipped(tmp_path: Path) -> Non
     assert summary.status == "completed"
     assert [host.address for host in summary.hosts] == ["10.20.0.2"]
     assert [t.target for t in h.store.tasks(h.scan_id, "skipped")] == ["10.20.0.3"]
+
+
+async def test_stop_before_hostnames_are_resolved_is_not_completed(tmp_path: Path) -> None:
+    # A Ctrl+C before any task was registered must not leave a "completed"
+    # scan of nothing: the resume registers the scope and scans it.
+    h = Harness(
+        tmp_path,
+        ["a.lab.test", "b.lab.test"],
+        up=["10.30.0.1", "10.30.0.2"],
+        dns={"a.lab.test": ["10.30.0.1"], "b.lab.test": ["10.30.0.2"]},
+    )
+    h.stop.set()
+    summary = await h.run()
+    assert summary.status == "interrupted"
+    assert h.backend.contacted_hosts == set()
+
+    h.stop = asyncio.Event()
+    resumed = await h.run(resume=True)
+    assert resumed.status == "completed"
+    assert sorted(h.scanner.scanned) == [("10.30.0.1", "a.lab.test"), ("10.30.0.2", "b.lab.test")]
+
+
+async def test_resume_under_a_narrowed_scope_skips_the_removed_host(tmp_path: Path) -> None:
+    h = Harness(tmp_path, ["10.20.0.2", "10.20.0.3"], up=["10.20.0.2", "10.20.0.3"])
+    h.stop.set()  # stopped before discovery: both discovery tasks pending
+    assert (await h.run()).pending == 2
+
+    # The engagement file now excludes .3; the operator resumed with
+    # --accept-scope-change.
+    h.loaded = load(["10.20.0.2", "10.20.0.3"], ["10.20.0.3"])
+    h.guard = ScopeGuard(h.loaded.engagement, h.loaded.sha256, clock=lambda: h.now)
+    h.net = make_net(h.guard, h.backend)
+    h.stop = asyncio.Event()
+    resumed = await h.run(resume=True)
+
+    assert resumed.status == "completed"
+    assert h.scanner.discover_calls == [["10.20.0.2"]]
+    assert h.scanner.scanned == [("10.20.0.2", None)]
+    assert [(t.target, t.stage) for t in h.store.tasks(h.scan_id, "skipped")] == [
+        ("10.20.0.3", "discovery")
+    ]
+    assert "scope_denied" in h.events()
+    assert any("10.20.0.3" in note for note in resumed.notes)

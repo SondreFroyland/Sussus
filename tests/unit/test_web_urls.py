@@ -199,12 +199,27 @@ def test_skipped_extensions() -> None:
         "/env/spring.datasource.password",  # one property
         "/env.json",  # Spring MVC's suffix match
         "/heapdump.x",
+        "/heapdump.js",  # a heap dump whatever the extension
+        "/env.yaml",  # only static-file extensions are let through
         "/actuator/heapdump.hprof",
         "/sessions",  # Boot 2+ with base-path /
         "/auditevents",
         "/elmah",  # ELMAH.MVC
         "/trace.axd.",  # Windows drops trailing dots and spaces
         "/trace.axd%20",
+        "/_wdt%20/abc",  # ... which only that rule catches
+        "/_profiler%20/x",
+        "/trace.axd%20/x",
+        "/manage/configprops/server",  # a selector below configprops
+        "/configprops/spring.datasource",
+        # nginx decodes %3B before it proxies; Tomcat then drops ";x"
+        "/actuator%3Bx/heapdump%3Bx",
+        "/actuator%3Bx/env%3Bx",
+        "/actuator%3B/threaddump%3B",
+        "/heapdump%3Bx",
+        "/env%3Bx/java.home",
+        "/jolokia%3Bx/read/a",
+        "/_profiler%3Bx/abcdef",
         "/_profiler/",
         "/_profiler/latest",
         "/app/_profiler/phpinfo",
@@ -236,6 +251,10 @@ def test_debug_endpoints_are_never_crawled(raw: str) -> None:
         "/api/sessions",  # only a root /sessions is Actuator's
         "/a.env",
         "/actuator.json",  # the discovery page, by suffix
+        "/assets/env.js",  # a static file, not /env by suffix match
+        "/static/js/env.js",
+        "/docs/trace.html",
+        "/env.css",
     ],
 )
 def test_pages_near_debug_names_are_crawled(raw: str) -> None:
@@ -244,14 +263,16 @@ def test_pages_near_debug_names_are_crawled(raw: str) -> None:
     assert not debug_endpoint(url.path) and deny_reason(url) is None
 
 
-def test_the_browser_refuses_what_it_cannot_judge() -> None:
-    """The browser forwards a URL as the page wrote it: one ``normalize``
-    cannot use is refused, whatever its path (review of the debug checks: the
-    deny list and the excludes were skipped for these)."""
+def test_the_browser_judges_long_urls_and_refuses_what_it_cannot_read() -> None:
+    """The browser forwards a URL as the page wrote it. A long one is judged
+    like any other (a DOM-XSS visit adds a marker to a long query); one that
+    cannot be read at all is refused (review of the debug checks: the deny
+    list and the excludes were skipped for these)."""
     long = "https://app.lab.test/_wdt/abc?" + "x" * (MAX_REQUEST_TARGET + 10)
     assert normalize(long) is None
-    assert request_refusal(long) == "invalid"
-    assert request_refusal("https://app.lab.test/logout?x=" + "a" * 600) == "invalid"
+    assert request_refusal(long) == "debug_endpoint"
+    assert request_refusal("https://app.lab.test/logout?x=" + "a" * 600) == "deny_list"
+    assert request_refusal("https://app.lab.test/app/q?x=" + "a" * 600) is None
     assert request_refusal("https://app.lab.test/logout?a=%ff") == "invalid"
     assert request_refusal("https://app.lab.test/admin/x?%ff", exclude=("/admin",)) == "invalid"
     assert request_refusal("https://app.lab.test/app/logout") == "deny_list"
@@ -284,23 +305,34 @@ MASKED = [
     ("/_profiler%2f1c3375", "/_profiler/<token>"),
     ("/%5Fwdt/abcdef", "/%5Fwdt/<token>"),
     ("/_wdt;x=1/abcdef", "/_wdt;x=1/<token>"),
-    ("/_PROFILER/abcdef/x", "/_PROFILER/<token>/x"),
+    ("/_PROFILER/abcdef/x", "/_PROFILER/<token>/<token>"),  # all that follows
     ("/a%2Fb/c", "/a%2Fb/c"),  # nothing to mask: left as it is
     ("/_profiler/", "/_profiler/"),
     ("/docs/_profilers/x", "/docs/_profilers/x"),
+    # Read as debug_endpoint reads them (review of the debug-endpoint fixes).
+    ("/_profiler//abcdef", "/_profiler//<token>"),
+    ("/_profiler%2F%2Fabcdef", "/_profiler//<token>"),
+    ("/_wdt./abcdef", "/_wdt./<token>"),
+    ("/_profiler%20/abcdef", "/_profiler%20/<token>"),
+    ("/_profiler.php/abcdef", "/_profiler.php/<token>"),
+    ("/_profiler%3Bx/abcdef", "/_profiler%3Bx/<token>"),
+    ("/_profiler/_profiler/abcdef", "/_profiler/<token>/<token>"),
+    ("/_%u0070rofiler/abcdef", "/_profiler/<token>"),
+    ("/_profiler%u002fabcdef", "/_profiler/<token>"),
 ]
 
 
 @pytest.mark.parametrize(("path", "masked"), MASKED)
 def test_encoded_profile_tokens_are_masked(path: str, masked: str) -> None:
-    from sussus.net.browser import _mask_profile_tokens
+    from sussus.net.browser import _loggable
 
     assert mask_profile_tokens(path) == masked
-    assert _mask_profile_tokens(path) == masked
-    # What the crawler would keep of such a link.
+    assert _loggable("http://h" + path) == "http://h" + masked
+    # What the crawler would keep of such a link, when it refuses it.
     url = normalize(path, BASE)
     assert url is not None
-    assert "1c3375" not in url.masked and "abcdef" not in url.masked
+    if debug_endpoint(url.path):
+        assert "1c3375" not in url.masked and "abcdef" not in url.masked
 
 
 def test_a_redirect_to_a_profile_is_stored_masked() -> None:
@@ -310,10 +342,15 @@ def test_a_redirect_to_a_profile_is_stored_masked() -> None:
 
     url = normalize("http://h/debug")
     assert url is not None
-    for location in ("/_profiler/1c3375?panel=request", "http://h/_profiler%2F1c3375"):
+    for location in (
+        "/_profiler/1c3375?panel=request",
+        "http://h/_profiler%2F1c3375",
+        "https://user:1c3375@h/cb",  # credentials
+        "https://h/cb#access_token=1c3375",  # an OAuth implicit-grant callback
+    ):
         result = HttpResult(
             "http://h/debug", "10.0.0.1", 302, (("location", location),), b"", False
         )
         row = page_row(Page(url, 1, result))
         assert "1c3375" not in json.dumps(row), row
-        assert str(row["data"]["redirect"]).endswith("/_profiler/<token>")  # type: ignore[index]
+    assert str(row["data"]["redirect"]) == "https://h/cb"  # type: ignore[index]

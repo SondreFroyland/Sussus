@@ -89,8 +89,15 @@ DEBUG_SEGMENTS = frozenset(
 # Spring Boot 1.x serves its endpoints at the root of the management path, which
 # may sit below a servlet context path or a management.context-path (/app/env,
 # /manage/trace): refused as the last segment at any depth, and as the segment
-# before a property name (/env/<name> reads one property).
+# before a selector (/env/<name> reads one property, /configprops/<prefix>).
 DEBUG_LAST_SEGMENTS = frozenset({"env", "configprops", "dump", "trace", "heapdump", "jolokia"})
+# Static-file extensions: /assets/env.js is a script, not /env by Spring MVC's
+# suffix match. Only DEBUG_LAST_SEGMENTS are judged this way: a heap dump,
+# jolokia or a profiler is refused whatever its extension.
+STATIC_EXTENSIONS = frozenset(
+    {"js", "mjs", "css", "map", "html", "htm", "txt", "md", "png", "jpg", "jpeg", "gif",
+     "svg", "ico", "webp", "woff", "woff2", "ttf"}
+)  # fmt: skip
 # Boot 2+ endpoints with management.endpoints.web.base-path=/ (other users'
 # sessions and audit events): refused at the root only.
 DEBUG_ROOT_PATHS = frozenset({"sessions", "auditevents"})
@@ -185,22 +192,38 @@ def _host_of(netloc_host: str) -> str | None:
 
 _SEPARATOR = re.compile(r"%2f|%5c|\\", re.IGNORECASE)
 _PROFILER_SEGMENTS = frozenset({"_profiler", "_wdt"})
+_PERCENT_U = re.compile(r"%u([0-9a-f]{4})", re.IGNORECASE)
+_USERINFO = re.compile(r"^((?:[a-z][a-z0-9+.-]*:)?//)[^/]*@", re.IGNORECASE)
+
+
+def _decode_percent_u(path: str) -> str:
+    """IIS's ``%uXXXX`` escapes, re-escaped as ordinary percent-escapes."""
+    return _PERCENT_U.sub(lambda m: quote(chr(int(m[1], 16)), safe=""), path)
 
 
 def mask_profile_tokens(path: str) -> str:
-    """``/_profiler/1c3375?..`` -> ``/_profiler/<token>``: the segment after
-    ``/_profiler/`` or ``/_wdt/`` is a Symfony profile token. Also when the
-    separator is encoded (``/_profiler%2F1c3375``: Symfony's router matches the
-    decoded path) or the name is (``/%5Fwdt/...``); such a path is shown with
-    plain slashes. ``sussus.net.browser`` applies the same rule."""
-    parts = _SEPARATOR.sub("/", path).split("/")
-    found = False
-    for i in range(1, len(parts)):
-        name = unquote(parts[i - 1].split(";", 1)[0]).lower()
-        if name in _PROFILER_SEGMENTS and parts[i]:
-            parts[i] = "<token>"
-            found = True
-    return "/".join(parts) if found else path
+    """``/_profiler/1c3375`` -> ``/_profiler/<token>``: what follows a segment
+    that names Symfony's profiler or toolbar holds a profile token, which opens
+    that profile. The segment is read as ``debug_endpoint`` reads it (encoded
+    names and separators, ``%u`` escapes, path parameters, trailing dots, an
+    extension), and every non-empty segment after it is masked. A path with
+    something masked is shown with plain slashes. ``sussus.net.browser`` uses
+    this too."""
+    parts = _SEPARATOR.sub("/", _decode_percent_u(path)).split("/")
+    for i, part in enumerate(parts):
+        if _names(unquote(part).lower()) & _PROFILER_SEGMENTS:
+            rest = ["<token>" if p else p for p in parts[i + 1 :]]
+            if any(rest):
+                return "/".join(parts[: i + 1] + rest)
+            return path
+    return path
+
+
+def masked_location(location: str) -> str:
+    """A ``Location`` header as stored: no query or fragment (an OAuth callback
+    carries its token in either), no credentials, profile tokens masked."""
+    text = re.split(r"[?#]", location.strip(), maxsplit=1)[0]
+    return mask_profile_tokens(_USERINFO.sub(r"\1", text))[:300]
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,12 +273,16 @@ class WebUrl:
         return WebUrl(self.origin, self.path, tuple(query))
 
 
-def normalize(raw: str, base: str | None = None) -> WebUrl | None:
+def normalize(
+    raw: str, base: str | None = None, *, max_target: int | None = MAX_REQUEST_TARGET
+) -> WebUrl | None:
     """Resolve ``raw`` against ``base`` and normalise it; ``None`` when unusable.
 
     Unusable: not http(s), credentials, an invalid host or port, non-ASCII after
-    percent-encoding, or a path and query longer than ``MAX_REQUEST_TARGET``.
-    The fragment is dropped, dot segments are removed, the query is sorted.
+    percent-encoding, or a path and query longer than ``max_target``
+    (``MAX_REQUEST_TARGET``; ``None`` for no cap, to judge a URL the browser was
+    asked for). The fragment is dropped, dot segments are removed, the query is
+    sorted.
     """
     text = raw.strip()
     if not text or len(text) > MAX_URL or any(c in text for c in "\r\n\t\x00"):
@@ -281,7 +308,7 @@ def normalize(raw: str, base: str | None = None) -> WebUrl | None:
         return None
     url = WebUrl(origin, path, tuple(sorted(pairs)))
     target = url.target
-    if len(target) > MAX_REQUEST_TARGET or not target.isascii():
+    if (max_target is not None and len(target) > max_target) or not target.isascii():
         return None
     return url
 
@@ -291,30 +318,37 @@ def inside(url: WebUrl, origin: Origin, base_path: str) -> bool:
     return url.origin == origin and url.path.startswith(base_path)
 
 
-_PERCENT_U = re.compile(r"%u([0-9a-f]{4})", re.IGNORECASE)
-
-
 def _lenient(path: str) -> str:
     """The path as a lenient server may read it: IIS's ``%uXXXX`` escapes
-    decoded, path parameters dropped (``/app/..;/admin`` is ``/admin`` to
-    Tomcat), encoded separators decoded, then dot segments removed. Excludes
-    are matched against this too."""
-    path = _PERCENT_U.sub(lambda m: quote(chr(int(m[1], 16)), safe=""), path)
-    segments = [s.split(";", 1)[0] for s in path.split("/")]
-    joined = "/".join(segments)
-    for escape in ("%2F", "%2f", "%5C", "%5c"):
-        joined = joined.replace(escape, "/")
-    joined = joined.replace("\\", "/")
+    decoded, then every percent-escape decoded once (nginx decodes before it
+    proxies: ``/actuator%3Bx/env`` reaches Tomcat as ``/actuator;x/env``), path
+    parameters dropped (``/app/..;/admin`` is ``/admin`` to Tomcat), backslashes
+    read as slashes, empty segments collapsed, then dot segments removed.
+    Excludes are matched against this too."""
+    decoded = unquote(_decode_percent_u(path)).replace("\\", "/")
+    joined = "/".join(s.split(";", 1)[0] for s in decoded.split("/"))
     while "//" in joined:
         joined = joined.replace("//", "/")
     return _remove_dot_segments(joined)
 
 
 def _names(segment: str) -> set[str]:
-    """A segment as a server may match it: as written, without trailing dots
-    and spaces (Windows drops them), and without an extension."""
-    plain = segment.rstrip(". ")
-    return {segment, plain, plain.split(".", 1)[0]} - {""}
+    """A decoded segment as a server may match it: as written, without path
+    parameters, without trailing dots and spaces (Windows drops them), and
+    without an extension (Spring MVC's suffix match)."""
+    bare = segment.split(";", 1)[0]
+    plain = bare.rstrip(". ")
+    return {segment, bare, plain, plain.split(".", 1)[0]} - {""}
+
+
+def _spring_names(segment: str) -> set[str]:
+    """``_names`` for the Spring Boot 1.x rule: a static file's name is not
+    read without its extension (``env.js`` stays ``env.js``)."""
+    names = _names(segment)
+    plain = segment.split(";", 1)[0].rstrip(". ")
+    if "." in plain and plain.rsplit(".", 1)[1] in STATIC_EXTENSIONS:
+        names.discard(plain.split(".", 1)[0])
+    return names
 
 
 def debug_endpoint(path: str) -> bool:
@@ -323,13 +357,15 @@ def debug_endpoint(path: str) -> bool:
     endpoint, ``DEBUG_ROOT_PATHS`` at the root). Both the path as written and
     as a lenient server reads it count."""
     for candidate in (path, _lenient(path)):
-        segments = [_names(unquote(s).lower()) for s in candidate.split("/") if s]
+        decoded = [unquote(s).lower() for s in candidate.split("/") if s]
+        segments = [_names(d) for d in decoded]
         if any(names & DEBUG_SEGMENTS for names in segments):
             return True
-        if segments and segments[-1] & DEBUG_LAST_SEGMENTS:
+        spring = [_spring_names(d) for d in decoded[-2:]]
+        if spring and spring[-1] & DEBUG_LAST_SEGMENTS:
             return True
-        if len(segments) >= 2 and "env" in segments[-2]:
-            return True  # /env/<name>
+        if len(spring) == 2 and spring[0] & DEBUG_LAST_SEGMENTS:
+            return True  # a selector: /env/<name>, /configprops/<prefix>
         if len(segments) == 1 and segments[0] & DEBUG_ROOT_PATHS:
             return True
         for i, names in enumerate(segments[:-1]):
@@ -365,11 +401,11 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
     """``deny_reason`` for a URL a page asks for in the contained browser.
 
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
-    cannot use (too long, invalid UTF-8 in the query) is refused as
-    ``invalid``, and the path as written is held against the debug endpoints
-    too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS). The browser's origin
-    lock stays in ``sussus.net.browser``."""
-    url = normalize(raw)
+    cannot read even without the length cap (invalid UTF-8 in the query, say)
+    is refused as ``invalid``, and the path as written is held against the
+    debug endpoints too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS). The
+    browser's origin lock stays in ``sussus.net.browser``."""
+    url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
     reason = deny_reason(url, exclude)

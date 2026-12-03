@@ -256,7 +256,14 @@ async def test_debug_endpoints_are_never_requested(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["/actuator/heapdump", "/actuator/heapdump;.xml", "/Trace.axd", "/app/_wdt/a1b2c3"]
+    "path",
+    [
+        "/actuator/heapdump",
+        "/actuator/heapdump;.xml",
+        "/actuator%3Bx/heapdump%3Bx",
+        "/Trace.axd",
+        "/app/_wdt/a1b2c3",
+    ],
 )
 async def test_the_context_never_sends_a_debug_endpoint(tmp_path: Path, path: str) -> None:
     """The last line: whatever a caller builds, ``WebContext.fetch`` refuses a
@@ -270,3 +277,53 @@ async def test_the_context_never_sends_a_debug_endpoint(tmp_path: Path, path: st
         await ctx.fetch(WebUrl(origin, path, ()))
     audit.close()
     assert backend.http_requests == [] and ctx.requests == 0
+
+
+SITEMAP_SITE: dict[str, tuple[int, dict[str, str], str]] = {
+    "/robots.txt": (
+        200,
+        {"content-type": "text/plain"},
+        # nginx decodes %3B before it proxies, and Tomcat then drops ";x": a heap
+        # dump. "/docs?.xml" is no sitemap path. "/real.xml" is a sitemap.
+        "Sitemap: /actuator%3Bx/heapdump%3Bx.xml\nSitemap: /docs?.xml\nSitemap: /real.xml\n",
+    ),
+    "/real.xml": (
+        200,
+        {"content-type": "application/xml"},
+        "<urlset><url><loc>http://www.lab.test/docs</loc></url></urlset>",
+    ),
+    "/": (200, {"content-type": "text/html"}, "<p>home</p>"),
+    "/docs": (200, {"content-type": "text/html"}, "<p>docs</p>"),
+}
+
+
+def sitemap_handler(request: httpx.Request) -> httpx.Response:
+    status, headers, body = SITEMAP_SITE.get(
+        request.url.raw_path.decode(), (404, {"content-type": "text/plain"}, "no")
+    )
+    return httpx.Response(status, headers=headers, text=body)
+
+
+async def test_robots_sitemaps_are_judged_like_links(tmp_path: Path) -> None:
+    """Only a sitemap whose path ends in .xml and that nothing refuses is
+    fetched; a refused one is audited (review of the debug-endpoint fixes)."""
+    backend = FakeBackend(dns=DNS, handler=sitemap_handler)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    net = GuardedNet(make_guard(IN_SCOPE), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    ctx = WebContext(http, net, Origin("http", "www.lab.test", 80), label="t", budget=100)
+    await crawl(
+        ctx,
+        site_target(),
+        transport_errors=TRANSPORT_ERRORS,
+        on_skip=ctx.audit_skip,
+        budget_error=WebBudgetError,
+    )
+    await http.aclose()
+    audit.close()
+    paths = sorted(r.url.raw_path.decode() for r in backend.http_requests)
+    assert paths == ["/", "/docs", "/real.xml", "/robots.txt"]
+    skipped = events(tmp_path / "audit.jsonl", "web_link_skipped")
+    assert [(s["url"], s["reason"]) for s in skipped] == [
+        ("http://www.lab.test/actuator%3Bx/heapdump%3Bx.xml", "debug_endpoint")
+    ]

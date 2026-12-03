@@ -1,6 +1,6 @@
 """Runs INSIDE the lab scanner container (copied to /work by test_lab.py).
 
-Opens the lab web application's escape page (172.28.0.120/app/escape) and
+Opens the lab web application's escape page (172.28.0.130/app/escape) and
 prints the outcome as JSON on the last line:
 
     python lab_browser.py control
@@ -30,7 +30,7 @@ from sussus.net.http import GuardedHttpClient
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.guard import ScopeGuard
 
-ORIGIN = "http://172.28.0.120"
+ORIGIN = "http://172.28.0.130"
 ESCAPE = ORIGIN + "/app/escape"
 
 

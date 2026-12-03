@@ -333,3 +333,70 @@ def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:
     authorized = json.loads(log.read_text(encoding="utf-8").splitlines()[0])["data"]
     assert authorized["profile"] == "web"
     assert authorized["checks"] == [c["id"] for c in info["checks"]]
+
+
+def _production_engagement(tmp_path: Path, port: int) -> Path:
+    path = engagement(tmp_path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["web"] = {
+        "level": "full",
+        "auto_targets": False,
+        "targets": [
+            {
+                "url": f"http://127.0.0.1:{port}/",
+                "environment": "production",
+                "forms": {"allow": ["/comments"]},
+            }
+        ],
+    }
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def test_production_needs_its_own_confirmation(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    result = runner.invoke(app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID))
+    assert result.exit_code == 2, result.output
+    assert "--confirm-production" in result.output
+    _assert_nothing_happened(tmp_path)
+
+    wrong = (*common, ENGAGEMENT_ID, "--confirm-production", "yes")
+    result = runner.invoke(app, scan_args(tmp_path, file, *wrong))
+    assert result.exit_code == 2, result.output
+    assert "does not match" in result.output
+    _assert_nothing_happened(tmp_path)
+
+
+def test_production_confirmed_by_flag_is_audited(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    args = scan_args(
+        tmp_path,
+        file,
+        "--ports",
+        str(http_port),
+        "--skip-discovery",
+        "--confirm-authorization",
+        ENGAGEMENT_ID,
+        "--confirm-production",
+        ENGAGEMENT_ID,
+    )
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    authorized = records[0]["data"]
+    assert records[0]["event"] == "scan_authorized"
+    assert authorized["production_confirmed"] == "flag"
+    assert authorized["web"]["level"] == "full"
+    assert authorized["web"]["targets"][0]["environment"] == "production"
+
+
+def test_dry_run_shows_the_web_plan(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    result = runner.invoke(app, scan_args(tmp_path, file, "--dry-run"))
+    assert result.exit_code == 0, result.output
+    assert "Web        : level full" in result.output
+    assert "web application testing: level full" in result.output
+    assert "PRODUCTION web target(s) get form submission" in result.output
+    assert _Handler.connections == 0

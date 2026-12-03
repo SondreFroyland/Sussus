@@ -98,6 +98,32 @@ _NB: dict[str, str] = {
     "start": "Start skann",
     "back": "Tilbake",
     "public_warning": "Målene inneholder OFFENTLIGE adresser.",
+    "production_warning": (
+        "ADVARSEL: Disse webapplikasjonene er merket som PRODUKSJON og får innsending av "
+        "skjemaer (testdata blir liggende igjen) eller inngripende prober:"
+    ),
+    "production_confirm": "Ja, jeg vil teste disse produksjonssystemene",
+    "web_testing": "Webtesting",
+    "web_off": "av",
+    "web_level_passive": "passiv (gjennomsøk og les sidene)",
+    "web_level_active": "aktiv (ufarlige markører og headless nettleser)",
+    "web_level_full": "full (også innsending av skjemaer)",
+    "web_intrusive": "inngripende prober",
+    "web_help": (
+        "Test webapplikasjoner for XSS, CSRF og lignende. Aktiv og full sendes bare til "
+        "applikasjonene du lister opp, og vertene deres må være med i målene over."
+    ),
+    "web_level": "Nivå",
+    "web_environment": "Miljø",
+    "env_test": "Test",
+    "env_staging": "Staging",
+    "env_production": "Produksjon",
+    "web_targets": "Webapplikasjoner (grunn-URL-er, én per linje)",
+    "web_intrusive_label": (
+        "Inngripende prober (tidsbasert SQL-injeksjon, kommandoinjeksjon, SSRF, path "
+        "traversal, file inclusion)"
+    ),
+    "web_forms_allow": "Skjema-stier som kan sendes inn på nivå full (* for alle)",
     "basis": "Grunnlag",
     "basis_own_system": "Eget system / lab",
     "basis_agreement": "Skriftlig avtale",
@@ -262,6 +288,32 @@ _EN: dict[str, str] = {
     "start": "Start scan",
     "back": "Back",
     "public_warning": "The targets include PUBLIC addresses.",
+    "production_warning": (
+        "WARNING: These web applications are marked PRODUCTION and get form submission "
+        "(test data is left behind) or intrusive probes:"
+    ),
+    "production_confirm": "Yes, I want to test these production systems",
+    "web_testing": "Web testing",
+    "web_off": "off",
+    "web_level_passive": "passive (crawl and read the pages)",
+    "web_level_active": "active (inert markers and a headless browser)",
+    "web_level_full": "full (also form submission)",
+    "web_intrusive": "intrusive probes",
+    "web_help": (
+        "Test web applications for XSS, CSRF and similar. Active and full go only to the "
+        "applications you list, and their hosts must be among the targets above."
+    ),
+    "web_level": "Level",
+    "web_environment": "Environment",
+    "env_test": "Test",
+    "env_staging": "Staging",
+    "env_production": "Production",
+    "web_targets": "Web applications (base URLs, one per line)",
+    "web_intrusive_label": (
+        "Intrusive probes (time-based SQL injection, command injection, SSRF, path "
+        "traversal, file inclusion)"
+    ),
+    "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
     "basis": "Basis",
     "basis_own_system": "Own system / lab",
     "basis_agreement": "Written agreement",

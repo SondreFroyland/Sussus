@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from sussus.engagement.models import Engagement
+from sussus.engagement.web import WebPlan
 
 
 class AuthorizationNotConfirmedError(Exception):
@@ -54,3 +55,60 @@ def confirm_authorization(
     if answer.strip() != expected:
         raise AuthorizationNotConfirmedError("engagement id did not match; nothing was scanned")
     return "interactive"
+
+
+PRODUCTION_YES = frozenset({"yes", "ja"})
+
+
+def confirm_production(
+    engagement: Engagement,
+    plan: WebPlan,
+    *,
+    supplied: str | None,
+    prompt: Callable[[str], str] | None,
+) -> str | None:
+    """Require a separate yes before forms are submitted to, or intrusive probes
+    sent to, a target marked ``environment: production``.
+
+    Returns ``None`` when no production target gets either (nothing to
+    confirm), otherwise how the yes was given: ``"flag"`` for
+    ``--confirm-production <engagement id>``, ``"interactive"`` for a typed
+    ``yes``/``ja``. Called after :func:`confirm_authorization`.
+    """
+    targets = plan.production_targets
+    if not targets:
+        return None
+    expected = engagement.info.id
+    if supplied is not None:
+        if supplied != expected:
+            raise AuthorizationNotConfirmedError(
+                "--confirm-production does not match the engagement id"
+            )
+        return "flag"
+    if prompt is None:
+        raise AuthorizationNotConfirmedError(
+            "a production target needs a separate confirmation: run interactively or pass "
+            "--confirm-production <engagement id>"
+        )
+    answer = prompt(production_warning(plan) + "Type 'yes' (or 'ja') to continue: ")
+    if answer.strip().lower() not in PRODUCTION_YES:
+        raise AuthorizationNotConfirmedError(
+            "production testing was not confirmed; nothing was scanned"
+        )
+    return "interactive"
+
+
+def production_warning(plan: WebPlan) -> str:
+    """The warning text: which production targets, and what will be done to them."""
+    actions = []
+    if plan.level == "full":
+        actions.append("forms will be submitted and test data will be left behind")
+    if plan.intrusive:
+        actions.append(
+            "intrusive probes will make the application sleep, echo, fetch a callback "
+            "URL and read a known file"
+        )
+    lines = ["WARNING: PRODUCTION web application(s) in this scan:"]
+    lines += [f"  - {t.label}" for t in plan.production_targets]
+    lines.append("On these, " + "; ".join(actions) + ".")
+    return "\n".join(lines) + "\n"

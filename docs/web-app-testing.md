@@ -116,11 +116,13 @@ With `auto_targets: true`, every open HTTP(S) service from the port scan becomes
 
 ### 2.3 Profiles
 
-`ScanProfile` gains `web: off | passive | active | full` (default `passive` for the `web`
-and `full` profiles, `off` for the others; a profile cannot switch `intrusive` on, only off
-with `web_intrusive: false`). The effective level is the lower of the profile
-and the engagement. It is stored in `scan_info`, and a resume with a different effective
-level is refused, as with profiles today.
+`ScanProfile` has `web: off | passive | active | full` and `web_intrusive: true | false`.
+A profile only caps what the engagement authorises: the effective level is the lower of the
+two, and `web_intrusive: false` turns intrusive probes off for a run. The default is `full`
+and `true` (the engagement decides), which is what `basic`, `full` and `web` use; `quick` caps
+at `passive`; `discovery`, `tls` and `infrastructure` switch web testing off. The effective
+plan (`WebPlan.record()`) is stored in `scan_info` and in `scan_authorized`, and a resume with
+another effective plan is refused, as with profiles.
 
 ## 3. Crawler (shared by all levels)
 

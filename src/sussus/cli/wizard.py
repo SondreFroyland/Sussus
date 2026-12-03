@@ -54,6 +54,21 @@ TEXT: dict[str, dict[str, str]] = {
         "speed_normal": "Normal (5 forespørsler/s per vert)",
         "speed_fast": "Rask (20 forespørsler/s per vert, for lab)",
         "profile": "Skannmal",
+        "web": "Test av webapplikasjoner (XSS, CSRF og lignende)",
+        "web_off": "Av",
+        "web_passive": "Passiv: gjennomsøk sidene med GET og les dem (anbefalt)",
+        "web_active": "Aktiv: også ufarlige markører i parametere og headless nettleser",
+        "web_full": "Full: også innsending av skjemaer du lister opp (legger igjen testdata)",
+        "web_targets": "Webapplikasjoner (grunn-URL-er, f.eks. https://app.example/)",
+        "web_environment": "Hva slags miljø er dette?",
+        "env_test": "Test",
+        "env_staging": "Staging",
+        "env_production": "Produksjon",
+        "web_intrusive": (
+            "Inngripende prober også (tidsbasert SQL-injeksjon, kommandoinjeksjon, SSRF, "
+            "path traversal og file inclusion)?"
+        ),
+        "web_forms": "Skjema-stier som kan sendes inn (f.eks. /kommentarer, * for alle)",
         "problems": "Dette må rettes:",
         "start_now": "Starte skannet nå?",
         "later": "Kjør det senere med:",
@@ -85,6 +100,21 @@ TEXT: dict[str, dict[str, str]] = {
         "speed_normal": "Normal (5 requests/s per host)",
         "speed_fast": "Fast (20 requests/s per host, for a lab)",
         "profile": "Scan profile",
+        "web": "Web application testing (XSS, CSRF and similar)",
+        "web_off": "Off",
+        "web_passive": "Passive: crawl the pages with GET and read them (recommended)",
+        "web_active": "Active: also inert markers in parameters and a headless browser",
+        "web_full": "Full: also submit the forms you list (leaves test data behind)",
+        "web_targets": "Web applications (base URLs, e.g. https://app.example/)",
+        "web_environment": "What kind of environment is this?",
+        "env_test": "Test",
+        "env_staging": "Staging",
+        "env_production": "Production",
+        "web_intrusive": (
+            "Intrusive probes too (time-based SQL injection, command injection, SSRF, "
+            "path traversal and file inclusion)?"
+        ),
+        "web_forms": "Form paths that may be submitted (e.g. /comments, * for all)",
         "problems": "Please fix:",
         "start_now": "Start the scan now?",
         "later": "Run it later with:",
@@ -136,6 +166,51 @@ def _ask_instant(lang: Lang, key: str) -> datetime:
 
 def _text(lang: Lang, key: str, default: str) -> str:
     return str(typer.prompt(TEXT[lang][key], default=default or None, show_default=bool(default)))
+
+
+def _ask_web(lang: Lang, draft: EngagementDraft) -> None:
+    t = TEXT[lang]
+    draft.web_level = choose(
+        lang,
+        t["web"],
+        [
+            ("off", t["web_off"]),
+            ("passive", t["web_passive"]),
+            ("active", t["web_active"]),
+            ("full", t["web_full"]),
+        ],
+        draft.web_level,
+    )
+    if draft.web_level == "off":
+        return
+    required = draft.web_level in ("active", "full")
+    while True:
+        text = str(
+            typer.prompt(
+                t["web_targets"],
+                default=" ".join(draft.web_targets) or ("" if required else "-"),
+                show_default=bool(draft.web_targets),
+            )
+        )
+        urls = [u for u in split_entries(text) if u != "-"]
+        if urls or not required:
+            draft.web_targets = urls
+            break
+    if draft.web_targets:
+        draft.web_environment = choose(
+            lang,
+            t["web_environment"],
+            [
+                ("test", t["env_test"]),
+                ("staging", t["env_staging"]),
+                ("production", t["env_production"]),
+            ],
+            draft.web_environment,
+        )
+    draft.web_intrusive = required and typer.confirm(t["web_intrusive"], default=False)
+    if draft.web_level == "full":
+        text = str(typer.prompt(t["web_forms"], default=" ".join(draft.web_forms_allow) or "*"))
+        draft.web_forms_allow = split_entries(text)
 
 
 def ask(
@@ -202,6 +277,7 @@ def ask(
             ],
             draft.speed,
         )
+        _ask_web(lang, draft)
         if profile_id is not None and profile_id in profiles:
             profile = profiles[profile_id]
         else:

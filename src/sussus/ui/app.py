@@ -143,6 +143,12 @@ class EngagementEntry:
     scans: list[ScanRecord]
 
 
+def _production(form: dict[str, list[str]]) -> Callable[[str], str]:
+    """The answer to the production warning: the page's checkbox."""
+    ticked = _first(form, "confirm_production") == "on"
+    return lambda _question: "yes" if ticked else ""
+
+
 def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
     values = form.get(name)
     return values[-1].strip() if values else default
@@ -453,6 +459,27 @@ class UiApp:
             speed=speed,
             language="en" if _first(form, "language") == "en" else "nb",
         )
+        level = _first(form, "web_level", "off")
+        draft.web_level = (
+            "passive"
+            if level == "passive"
+            else "active"
+            if level == "active"
+            else "full"
+            if level == "full"
+            else "off"
+        )
+        environment = _first(form, "web_environment", "test")
+        draft.web_environment = (
+            "production"
+            if environment == "production"
+            else "staging"
+            if environment == "staging"
+            else "test"
+        )
+        draft.web_targets = split_entries(_first(form, "web_targets"))
+        draft.web_intrusive = _first(form, "web_intrusive") == "on"
+        draft.web_forms_allow = split_entries(_first(form, "web_forms_allow"))
         if _first(form, "window") == "custom":
             draft.window_start = _local_input(_first(form, "window_start"))
             draft.window_end = _local_input(_first(form, "window_end"))
@@ -500,6 +527,11 @@ class UiApp:
             "ports": "",
             "skip_discovery": "",
             "profile": profile_id,
+            "web_level": "off",
+            "web_targets": "",
+            "web_environment": "test",
+            "web_intrusive": "",
+            "web_forms_allow": "",
         }
         if form is not None:
             values.update({k: v[-1] for k, v in form.items() if k in values})
@@ -616,6 +648,12 @@ class UiApp:
             sha256=loaded.sha256,
             plan=pending.planned.plan,
             scope_rows=self._scope_rows(loaded),
+            production=[
+                t.label
+                for t in loaded.engagement.web.plan(
+                    pending.profile.web, allow_intrusive=pending.profile.web_intrusive
+                ).production_targets
+            ],
             profile_text=pending.profile.text(lang),
             checks=[p.meta for p in pending.plugins or []],
             notes=notes,
@@ -648,7 +686,9 @@ class UiApp:
         typed = _first(form, "confirm")
         try:
             # The operator typed the id on the page: the same check as the CLI prompt.
-            confirmed_by = confirm(request, None, lambda _question: typed)
+            confirmed_by = confirm(
+                request, None, lambda _question: typed, production_prompt=_production(form)
+            )
             if pending.new_file:
                 write_engagement(loaded)
                 if pending.draft is not None:
@@ -780,7 +820,28 @@ class UiApp:
             others=list(reversed(scans)),
             reports=reports,
             errors=errors,
+            production=self._production_labels(engagement_id, scan_id),
         )
+
+    def _production_labels(self, engagement_id: str, scan_id: str) -> list[str]:
+        """Production web targets a resume of this scan would need a yes for."""
+        try:
+            loaded = self._load_engagement(engagement_id)
+            store = EngagementStore.read_only(self._store_path(engagement_id))
+        except (ScanRefused, sqlite3.Error):
+            return []
+        try:
+            profile = store.scan_info(scan_id).get("profile") or {}
+        except sqlite3.Error:
+            profile = {}
+        finally:
+            store.close()
+        cap = profile.get("web", "full")
+        plan = loaded.engagement.web.plan(
+            cap if cap in ("off", "passive", "active", "full") else "full",
+            allow_intrusive=bool(profile.get("web_intrusive", True)),
+        )
+        return [t.label for t in plan.production_targets]
 
     def _stop(self, engagement_id: str, scan_id: str) -> UiResponse:
         job = self.job
@@ -833,7 +894,9 @@ class UiApp:
                 profile=profile,
             )
             typed = _first(form, "confirm")
-            confirmed_by = confirm(request, None, lambda _question: typed)
+            confirmed_by = confirm(
+                request, None, lambda _question: typed, production_prompt=_production(form)
+            )
             session = open_scan(request, confirmed_by)
         except (ScanRefused, sqlite3.Error) as exc:
             message = exc.message if isinstance(exc, ScanRefused) else str(exc)

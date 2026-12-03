@@ -85,6 +85,7 @@ def test_own_system_wizard_then_scan(tmp_path: Path, http_port: int) -> None:
         "ola@example.org",
         "",  # start now, 8 hours
         "",  # normal speed
+        "",  # no web application testing
         "y",  # start now
         "LAB-TEST",  # confirmation
     ]
@@ -122,7 +123,7 @@ def test_own_system_wizard_then_scan(tmp_path: Path, http_port: int) -> None:
 
 def test_wrong_confirmation_sends_nothing(tmp_path: Path, http_port: int) -> None:
     _profile(tmp_path, http_port)
-    answers = ["1", "127.0.0.1", "", "Ola", "ola@example.org", "", "", "y", "nope"]
+    answers = ["1", "127.0.0.1", "", "Ola", "ola@example.org", "", "", "", "y", "nope"]
     result = runner.invoke(app, _args(tmp_path, "--profile", "one-port"), input="\n".join(answers))
     assert result.exit_code == 2
     assert "did not match" in result.output
@@ -145,6 +146,7 @@ def test_agreement_with_public_targets_and_no_scan(tmp_path: Path) -> None:
         "2027-01-05T18:00:00+01:00",
         "2027-01-06T06:00:00+01:00",
         "1",  # gentle
+        "",  # no web application testing
         "5",  # profile 5 (web)
         "y",  # the agreement covers public addresses
         "n",  # do not start now

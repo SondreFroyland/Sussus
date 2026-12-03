@@ -29,8 +29,13 @@ from sussus.discovery.connect_scanner import (
 from sussus.discovery.models import Host, Service
 from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.discovery.nmap_xml import parse_script_output
-from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
+from sussus.engagement.confirm import (
+    AuthorizationNotConfirmedError,
+    confirm_authorization,
+    confirm_production,
+)
 from sussus.engagement.models import LoadedEngagement
+from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -123,10 +128,19 @@ def plan_scan(
             now_state=eng.info.window.state(utc_now()),
             checks=None if checks is None else [p.meta.id for p in checks],
             profile=None if profile is None else profile.id,
+            web=web_plan(loaded, profile).describe() if eng.web.level != "off" else None,
         )
     except PlanError as exc:
         raise ScanRefused(str(exc)) from exc
     return PlannedScan(port_spec, plan, own_addresses)
+
+
+def web_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> WebPlan:
+    """The web part of a scan: the engagement's web section capped by the profile."""
+    web = loaded.engagement.web
+    if profile is None:
+        return web.plan()
+    return web.plan(profile.web, allow_intrusive=profile.web_intrusive)
 
 
 def load_checks(
@@ -187,6 +201,8 @@ def dry_run_record(
     if profile is not None:
         record["profile"] = profile.id
         record["checks"] = None if checks is None else [p.meta.id for p in checks]
+    if loaded.engagement.web.level != "off":
+        record["web"] = web_plan(loaded, profile).record()
     return record
 
 
@@ -219,19 +235,45 @@ class ScanRequest:
     resume: str | None = None
     accept_scope_change: bool = False
     profile: ScanProfile | None = None
+    # ``--confirm-production <engagement id>`` for non-interactive runs.
+    production_confirmation: str | None = None
+    # Set by :func:`confirm`: how a production target was confirmed, if one was.
+    production_confirmed: str | None = None
+
+    @property
+    def web(self) -> WebPlan:
+        return web_plan(self.loaded, self.profile)
 
 
-def confirm(request: ScanRequest, supplied: str | None, prompt: Callable[[str], str] | None) -> str:
-    """Check the time window and the operator's confirmation. Sends and writes nothing."""
+def confirm(
+    request: ScanRequest,
+    supplied: str | None,
+    prompt: Callable[[str], str] | None,
+    *,
+    production_prompt: Callable[[str], str] | None = None,
+) -> str:
+    """Check the time window and the operator's confirmation. Sends and writes nothing.
+
+    A production web target that gets form submission or intrusive probes needs
+    a second answer: ``production_prompt`` when given (the web UI's checkbox),
+    otherwise ``prompt``, or ``request.production_confirmation`` (the flag).
+    """
     eng = request.loaded.engagement
     if request.planned.plan.window_state != "open":
         raise ScanRefused(
             f"the time window is '{request.planned.plan.window_state}': nothing was sent"
         )
     try:
-        return confirm_authorization(eng, supplied=supplied, prompt=prompt)
+        confirmed_by = confirm_authorization(eng, supplied=supplied, prompt=prompt)
+        request.production_confirmed = confirm_production(
+            eng,
+            request.web,
+            supplied=request.production_confirmation,
+            prompt=production_prompt or prompt,
+        )
     except AuthorizationNotConfirmedError as exc:
         raise ScanRefused(str(exc)) from exc
+    return confirmed_by
 
 
 def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
@@ -288,6 +330,15 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
                     f"scan {resume} started with --profile {started_profile}; "
                     "resume it with the same"
                 )
+            # Pages and parameters finished before the stop were tested at the
+            # level the scan started with; another level would mix two scans.
+            started_web = started.get("web")
+            if started_web is not None and started_web != request.web.record():
+                raise ScanRefused(
+                    f"scan {resume} started with other web settings "
+                    f"(level {started_web.get('level')}); resume it with the same "
+                    "engagement web section and profile"
+                )
             scan_id = resume
             store.set_scan_status(scan_id, "running")
             if previous.engagement_sha256 != loaded.sha256:
@@ -305,6 +356,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
+            web=request.web.record(),
         )
     finally:
         # The scan opens its own connection: it may run in another thread.
@@ -401,6 +453,14 @@ class ScanSession:
                                 "checks": None
                                 if request.plugins is None
                                 else [p.meta.id for p in request.plugins],
+                            }
+                        ),
+                        **(
+                            {}
+                            if not request.web.enabled
+                            else {
+                                "web": request.web.record(),
+                                "production_confirmed": request.production_confirmed,
                             }
                         ),
                     },

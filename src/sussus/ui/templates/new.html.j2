@@ -73,6 +73,27 @@
   </div>
 </fieldset>
 
+<fieldset>
+  <legend>{{ t("web_testing") }}</legend>
+  <p class="help">{{ t("web_help") }}</p>
+  <div class="row">
+    <div><label for="web_level">{{ t("web_level") }}</label>
+      <select id="web_level" name="web_level">
+        <option value="off" {% if values.web_level == "off" %}selected{% endif %}>{{ t("web_off") }}</option>
+        {% for level in ("passive", "active", "full") %}<option value="{{ level }}" {% if values.web_level == level %}selected{% endif %}>{{ t("web_level_" ~ level) }}</option>{% endfor %}
+      </select></div>
+    <div><label for="web_environment">{{ t("web_environment") }}</label>
+      <select id="web_environment" name="web_environment">
+        {% for env in ("test", "staging", "production") %}<option value="{{ env }}" {% if values.web_environment == env %}selected{% endif %}>{{ t("env_" ~ env) }}</option>{% endfor %}
+      </select></div>
+  </div>
+  <label for="web_targets">{{ t("web_targets") }}</label>
+  <textarea id="web_targets" name="web_targets" rows="2" class="mono" placeholder="https://app.example/">{{ values.web_targets }}</textarea>
+  <label class="check"><input type="checkbox" name="web_intrusive" {% if values.web_intrusive == "on" %}checked{% endif %}> {{ t("web_intrusive_label") }}</label>
+  <label for="web_forms_allow">{{ t("web_forms_allow") }}</label>
+  <input id="web_forms_allow" name="web_forms_allow" value="{{ values.web_forms_allow }}" class="mono" placeholder="/comments">
+</fieldset>
+
 <details class="panel">
   <summary>{{ t("advanced") }}</summary>
   <div class="row">

@@ -221,6 +221,22 @@ def _describe_scope(loaded: LoadedEngagement) -> list[str]:
             "WARNING    : scope contains PUBLIC addresses. A live scan requires the operator "
             "to confirm the engagement id."
         )
+    web = eng.web
+    if web.level == "off":
+        lines.append("Web        : off")
+    else:
+        extra = ", intrusive probes" if web.intrusive else ""
+        lines.append(f"Web        : level {web.level}{extra}")
+        lines.extend(f"  {t.label:<40} {t.environment}" for t in web.targets)
+        if web.auto_targets:
+            lines.append("  + HTTP services found by the port scan (level passive)")
+        production = web.plan().production_targets
+        if production:
+            lines.append(
+                "WARNING    : PRODUCTION web target(s) get "
+                + ("form submission" if web.level == "full" else "intrusive probes")
+                + ". A live scan asks for a separate yes (or --confirm-production)."
+            )
     return lines
 
 
@@ -288,6 +304,15 @@ def scan(
             "--confirm-authorization",
             metavar="ENGAGEMENT_ID",
             help="Confirm authorisation non-interactively by repeating the engagement id.",
+        ),
+    ] = None,
+    confirm_production: Annotated[
+        str | None,
+        typer.Option(
+            "--confirm-production",
+            metavar="ENGAGEMENT_ID",
+            help="Confirm non-interactively that production web targets may get form "
+            "submission or intrusive probes, by repeating the engagement id.",
         ),
     ] = None,
     audit_dir: Annotated[
@@ -375,6 +400,7 @@ def scan(
             resume=resume,
             accept_scope_change=accept_scope_change,
             profile=profile,
+            production_confirmation=confirm_production,
         )
         _live_scan(request, confirm_authorization)
         return

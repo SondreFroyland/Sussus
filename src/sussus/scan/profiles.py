@@ -27,6 +27,7 @@ from pydantic import (
 )
 
 from sussus.engagement.models import load_strict_yaml
+from sussus.engagement.web import WebLevel
 from sussus.plugins.api import Category, Plugin
 from sussus.scan.plan import PlanError, parse_ports
 
@@ -68,6 +69,12 @@ class ScanProfile(_Model):
     ports: str = "top-1000"
     checks: CheckSelection = CheckSelection()
     skip_discovery: bool = False
+    # Web application testing: the highest level this profile allows. The
+    # engagement's web section decides what is authorised; a profile can only
+    # lower it for one run ("full" leaves the engagement's level as it is).
+    web: WebLevel = "full"
+    # False turns the engagement's intrusive probes off for this run.
+    web_intrusive: bool = True
 
     @field_validator("ports")
     @classmethod
@@ -97,6 +104,7 @@ def _builtin(
     *,
     ports: str,
     checks: CheckSelection,
+    web: WebLevel = "full",
 ) -> ScanProfile:
     return ScanProfile(
         id=id_,
@@ -105,6 +113,7 @@ def _builtin(
         translations={"nb": ProfileText(name=nb_name, description=nb_description)},
         ports=ports,
         checks=checks,
+        web=web,
     )
 
 
@@ -122,6 +131,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "Versjoner sjekkes mot den lokale sårbarhetsdatabasen; ingen sjekker kjøres.",
         ports="top-100",
         checks=CheckSelection(enabled=False),
+        web="off",
     ),
     _builtin(
         "quick",
@@ -131,6 +141,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "De 100 vanligste portene og alle sjekker. En første titt på noen få minutter.",
         ports="top-100",
         checks=CheckSelection(),
+        web="passive",
     ),
     _builtin(
         "basic",
@@ -167,6 +178,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "Porter som vanligvis bruker TLS; bare sjekker av sertifikat, protokoll og chiffer.",
         ports=TLS_PORTS,
         checks=CheckSelection(categories=("tls",)),
+        web="off",
     ),
     _builtin(
         "infrastructure",
@@ -178,6 +190,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "(databaser, cacher, fildeling, fjerntilgang).",
         ports="top-1000",
         checks=CheckSelection(categories=("ssh", "smb", "rdp", "dns", "service")),
+        web="off",
     ),
 )
 BUILTIN_IDS = frozenset(p.id for p in BUILTIN_PROFILES)

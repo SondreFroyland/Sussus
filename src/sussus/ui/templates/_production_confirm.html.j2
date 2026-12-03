@@ -1,0 +1,7 @@
+{% if production %}
+<div class="warn-box">
+  <p><strong>{{ t("production_warning") }}</strong></p>
+  <ul class="tight mono small">{% for label in production %}<li>{{ label }}</li>{% endfor %}</ul>
+  <label class="check"><input type="checkbox" name="confirm_production" required data-confirm-require> {{ t("production_confirm") }}</label>
+</div>
+{% endif %}

@@ -31,10 +31,13 @@ function confirmButtons() {
     const form = input.form;
     const button = form && form.querySelector("[data-confirm-button]");
     if (!button) return;
+    const required = Array.from(form.querySelectorAll("[data-confirm-require]"));
     const update = () => {
-      button.disabled = input.value.trim() !== input.dataset.expect;
+      button.disabled =
+        input.value.trim() !== input.dataset.expect || required.some((box) => !box.checked);
     };
     input.addEventListener("input", update);
+    required.forEach((box) => box.addEventListener("change", update));
     update();
   });
   document.querySelectorAll("[data-back]").forEach((link) => {

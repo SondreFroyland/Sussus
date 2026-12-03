@@ -237,6 +237,8 @@ def lab_state() -> dict[str, object]:
         ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("ssh-hardened", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("tls-weak", "sha256sum /etc/nginx/tls/*"),
+        ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
+        ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state

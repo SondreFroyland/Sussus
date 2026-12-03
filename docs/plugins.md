@@ -121,16 +121,25 @@ seconds. Return an empty list when nothing is wrong. Exceptions other than
 scope and audit errors are recorded as "no result" or "plugin error" for that
 check and the scan goes on.
 
-A Python plugin may import only `sussus.plugins.api`, a few harmless standard
-modules and the parsing parts of `cryptography` (`x509`, `exceptions`,
-`hazmat.primitives`), always as `from module import name`. It may not touch
-private attributes (`ctx._net`), attributes named after I/O modules
-(`something.sys`, `.socket`, `.asyncio`), frames, or string annotations that
-would be evaluated as code. Plugins outside the package are checked for this
-before they are imported, also by `report` and `plugins list`
-(`sussus/plugins/safety.py`); every built-in check passes the same check.
-That check stops honest mistakes and known tricks; it is not a sandbox, so only
-load plugin directories you have read.
+### Python plugins from outside the package
+
+A Python plugin runs inside the scanner process, which can open sockets. So a
+Python file in a `--plugin-dir` is only loaded when the operator passes
+`--trust-plugin-code` (to `scan`, `report` and `plugins list`), after reading
+it. The audit record of each scan lists every external plugin file with its
+SHA-256. YAML plugins need no flag: they only describe one request, and the
+engine sends it.
+
+Before that, every external Python file passes a static check
+(`sussus/plugins/safety.py`), and so does every built-in one. A plugin may
+import only `sussus.plugins.api` (its `__all__`), a few harmless standard
+modules (their public names) and the parsing parts of `cryptography`. It may
+not use a module as a value, touch private or dunder attributes (`ctx._net`,
+`__loader__`), name I/O modules or functions as attributes, build classes with
+`type()` or metaclasses, use class patterns in `match`, subclass pydantic
+models, or write string annotations outside `Literal`. The check was
+red-teamed in phase 6 (ARCHITECTURE.md section 17). It catches mistakes and
+the known tricks; it is not a sandbox, which is why the flag exists.
 
 ## Translations
 

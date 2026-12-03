@@ -32,6 +32,7 @@ __all__ = [
     "Component",
     "Confidence",
     "HttpResponse",
+    "LocalizedText",
     "Observation",
     "Plugin",
     "PluginMeta",

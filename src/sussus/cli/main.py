@@ -263,6 +263,14 @@ def scan(
         list[Path] | None,
         typer.Option("--plugin-dir", help="Extra directory of check plugins (repeatable)."),
     ] = None,
+    trust_plugin_code: Annotated[
+        bool,
+        typer.Option(
+            "--trust-plugin-code",
+            help="Load Python plugins from --plugin-dir: they run with the scanner's network "
+            "access, so read them first. Their file hashes are written to the audit log.",
+        ),
+    ] = False,
     no_checks: Annotated[
         bool, typer.Option("--no-checks", help="Discovery and version matching only.")
     ] = False,
@@ -316,6 +324,12 @@ def scan(
     os_user = _os_user()
     audit_path = audit_dir / f"{eng.info.id}.jsonl"
     if not dry_run:
+        plugin_files: list[tuple[str, str]] = []
+        plugins = (
+            None
+            if no_checks
+            else _load_plugins_or_fail(plugin_dir or [], trust_plugin_code, plugin_files)
+        )
         _live_scan(
             loaded,
             plan,
@@ -328,7 +342,8 @@ def scan(
             engine=engine,
             skip_discovery=skip_discovery,
             resume=resume,
-            plugins=None if no_checks else _load_plugins_or_fail(plugin_dir or []),
+            plugins=plugins,
+            plugin_files=plugin_files,
             record_dir=record_dir,
             accept_scope_change=accept_scope_change,
             vulndb_path=db_path,
@@ -473,6 +488,7 @@ def _live_scan(
     engine: str,
     skip_discovery: bool,
     plugins: list[Plugin] | None,
+    plugin_files: list[tuple[str, str]],
     record_dir: Path | None,
     resume: str | None,
     accept_scope_change: bool,
@@ -691,6 +707,8 @@ def _live_scan(
                     "engagement_sha256": loaded.sha256,
                     "engagement_file": str(loaded.path),
                     "sussus_version": __version__,
+                    # What ran besides the built-in checks, exactly as loaded.
+                    "external_plugins": [{"file": f, "sha256": h} for f, h in plugin_files],
                 },
                 durable=True,
             )
@@ -833,9 +851,11 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
         typer.echo(f"  {name}: {adapter.attribution}")
 
 
-def _load_plugins_or_fail(extra: list[Path]) -> list[Plugin]:
+def _load_plugins_or_fail(
+    extra: list[Path], trust_code: bool = False, files: list[tuple[str, str]] | None = None
+) -> list[Plugin]:
     try:
-        return load_plugins(extra)
+        return load_plugins(extra, trust_code=trust_code, files=files)
     except PluginError as exc:
         _fail(f"plugin not loaded, nothing was scanned: {exc}")
     except (OSError, UnicodeDecodeError) as exc:
@@ -847,9 +867,17 @@ def plugins_list(
     plugin_dir: Annotated[
         list[Path] | None, typer.Option("--plugin-dir", help="Extra plugin directory.")
     ] = None,
+    trust_plugin_code: Annotated[
+        bool,
+        typer.Option(
+            "--trust-plugin-code",
+            help="Load Python plugins from --plugin-dir: they run with the scanner's network "
+            "access, so read them first. Their file hashes are written to the audit log.",
+        ),
+    ] = False,
 ) -> None:
     """List and validate the available checks."""
-    plugins = _load_plugins_or_fail(plugin_dir or [])
+    plugins = _load_plugins_or_fail(plugin_dir or [], trust_plugin_code)
     for plugin in plugins:
         meta = plugin.meta
         score = f"{meta.score:4.1f}" if meta.score is not None else "  - "
@@ -922,6 +950,14 @@ def report(
         list[Path] | None,
         typer.Option("--plugin-dir", help="Extra plugin directory, for its report texts."),
     ] = None,
+    trust_plugin_code: Annotated[
+        bool,
+        typer.Option(
+            "--trust-plugin-code",
+            help="Load Python plugins from --plugin-dir: they run with the scanner's network "
+            "access, so read them first. Their file hashes are written to the audit log.",
+        ),
+    ] = False,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
     """Write HTML, JSON and CSV reports of a scan. Reads local data only; sends nothing."""
@@ -933,7 +969,9 @@ def report(
     language = lang or eng.report.language
     if language not in LANGUAGES:
         _fail(f"--lang must be one of: {', '.join(LANGUAGES)}")
-    plugins = {p.meta.id: p.meta for p in _load_plugins_or_fail(plugin_dir or [])}
+    plugins = {
+        p.meta.id: p.meta for p in _load_plugins_or_fail(plugin_dir or [], trust_plugin_code)
+    }
     store = _open_store(loaded, data_dir)
     try:
         chosen = _scan_or_fail(store, eng.info.id, scan_id)

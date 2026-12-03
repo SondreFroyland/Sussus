@@ -49,6 +49,8 @@ ALLOWED_MODULES: Final = frozenset(
         "ast",
         "asyncio",
         "base64",
+        # Hex and base64 codecs; the plugin import check hands it to plugins.
+        "binascii",
         "bisect",
         "collections.abc",
         "contextlib",

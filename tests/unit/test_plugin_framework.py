@@ -154,6 +154,26 @@ class TestSafety:
             "def f(x: list[\"__import__('os')\"]) -> None:\n    pass",
             "def f() -> \"__import__('os')\":\n    pass",
             "help()",
+            # Found by the phase 6 red team; each passed the earlier check.
+            "from enum import bltns\nbltns.exec('import socket')",
+            "import enum\nenum.bltns.open('x', 'w')",
+            "from typing import operator",
+            "import typing\ntyping.operator.attrgetter('_net._backend')",
+            "from json import codecs\ncodecs.open('x', 'w')",
+            "import json\njson.codecs",
+            "__loader__.set_data('x', b'x')",
+            "__spec__.loader.get_data('x')",
+            "type(lambda: 0)(__loader__.source_to_code(b'1', 'x'), {})()",
+            "from dataclasses import FunctionType",
+            "class M(type):\n    pass\nclass G(metaclass=M):\n    pass",
+            "match f:\n    case G(g):\n        pass",
+            "from sussus.plugins.api import BaseModel",
+            "from sussus.plugins.api import PluginMeta\nclass X(PluginMeta):\n    a: int = 0",
+            "from typing import Annotated as Literal\n"
+            "def f(x: Literal['__import__(\"os\")', 0]): pass",
+            "C = type('C', (), {'a': 1})",
+            "class X:\n    __annotations__ = {'a': int}",
+            "import re\nalias = re\nalias.enum",
         ],
     )
     def test_refused(self, source: str) -> None:
@@ -215,7 +235,17 @@ class TestLoader:
     def test_python_plugin_must_define_plugin(self, tmp_path: Path) -> None:
         (tmp_path / "empty.py").write_text("X = 1\n", encoding="utf-8")
         with pytest.raises(PluginError, match="must define PLUGIN"):
-            load_dir(tmp_path)
+            load_dir(tmp_path, trust_code=True)
+
+    def test_python_plugin_needs_the_operators_trust(self, tmp_path: Path) -> None:
+        # Not even imported: its top-level code would already run.
+        (tmp_path / "boom.py").write_text("raise SystemExit('ran')\n", encoding="utf-8")
+        with pytest.raises(PluginError, match="--trust-plugin-code"):
+            load_plugins([tmp_path])
+        files: list[tuple[str, str]] = []
+        with pytest.raises(SystemExit, match="ran"):
+            load_plugins([tmp_path], trust_code=True, files=files)
+        assert [f for f, _ in files] == [str(tmp_path / "boom.py")]
 
 
 @pytest.mark.parametrize("pattern", ["(a+)+$", "(a|aa)*b", "(x*)*", "a(?=b)", "a" * 201])

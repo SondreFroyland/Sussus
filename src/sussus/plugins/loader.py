@@ -8,6 +8,7 @@ read as "nothing found".
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 from collections.abc import Iterable
@@ -41,11 +42,18 @@ def _yaml(path: Path, text: str) -> Plugin:
         raise PluginError(f"{path}: {problems}") from None
 
 
-def _python(path: Path, text: str, *, trusted: bool) -> Plugin:
+def _python(path: Path, text: str, *, trusted: bool, trust_code: bool = False) -> Plugin:
     if not trusted:
         problems = plugin_violations(text, str(path))
         if problems:
             raise PluginError(f"{path}: refused: {'; '.join(problems)}")
+        if not trust_code:
+            # The static check is a lint, not a sandbox: Python in this process
+            # can reach a socket. The operator vouches for the code, by flag.
+            raise PluginError(
+                f"{path}: a Python plugin runs inside the scanner with its network access; "
+                "read it, then pass --trust-plugin-code (its hash goes into the audit log)"
+            )
     name = f"sussus_plugin_{path.stem.replace('-', '_')}_{abs(hash(path)) & 0xFFFFFF:x}"
     module = sys.modules.get(name)
     if module is None or getattr(module, "__file__", None) != str(path):
@@ -69,32 +77,52 @@ def _python(path: Path, text: str, *, trusted: bool) -> Plugin:
     return plugin
 
 
-def load_dir(directory: Path, *, trusted: bool = False) -> list[Plugin]:
+def load_dir(
+    directory: Path,
+    *,
+    trusted: bool = False,
+    trust_code: bool = False,
+    files: list[tuple[str, str]] | None = None,
+) -> list[Plugin]:
+    """Load every plugin file in ``directory``; ``files`` receives ``(path, sha256)``."""
     plugins: list[Plugin] = []
     for path in sorted(directory.iterdir()):
         if path.name.startswith(("_", ".")) or path.suffix not in (".yaml", ".yml", ".py"):
             continue
         if path.stat().st_size > MAX_PLUGIN_BYTES:
             raise PluginError(f"{path}: larger than {MAX_PLUGIN_BYTES} bytes")
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        if files is not None:
+            # ponytail: the hash is of the bytes checked here; the import reads
+            # the file again. Someone who can rewrite the plugin directory in
+            # between already controls what the operator runs.
+            files.append((str(path), hashlib.sha256(raw).hexdigest()))
         if path.suffix == ".py":
-            plugins.append(_python(path, text, trusted=trusted))
+            plugins.append(_python(path, text, trusted=trusted, trust_code=trust_code))
         else:
             plugins.append(_yaml(path, text))
     return plugins
 
 
-def load_plugins(extra_dirs: Iterable[Path] = ()) -> list[Plugin]:
+def load_plugins(
+    extra_dirs: Iterable[Path] = (),
+    *,
+    trust_code: bool = False,
+    files: list[tuple[str, str]] | None = None,
+) -> list[Plugin]:
     """Built-in plugins plus those in ``extra_dirs``. Raises PluginError on any problem.
 
     Built-in Python plugins are covered by the architecture test of the
-    package; plugins from other directories pass :func:`plugin_violations`.
+    package. Plugins from other directories pass :func:`plugin_violations`,
+    and Python ones also need ``trust_code``. ``files`` receives the path and
+    SHA-256 of every file loaded from ``extra_dirs``.
     """
     plugins = load_dir(BUILTIN_DIR, trusted=True)
     for directory in extra_dirs:
         if not directory.is_dir():
             raise PluginError(f"{directory}: not a directory")
-        plugins += load_dir(directory)
+        plugins += load_dir(directory, trust_code=trust_code, files=files)
     seen: dict[str, str] = {}
     for plugin in plugins:
         if plugin.meta.id in seen:

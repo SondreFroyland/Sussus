@@ -175,6 +175,15 @@ def _host_of(netloc_host: str) -> str | None:
     return name if is_valid_hostname(name) else None
 
 
+_PROFILE_TOKEN = re.compile(r"(/(?:_profiler|_wdt)/)[^/]+", re.IGNORECASE)
+
+
+def mask_profile_tokens(path: str) -> str:
+    """``/_profiler/1c3375?..`` -> ``/_profiler/<token>``: the segment after
+    ``/_profiler/`` or ``/_wdt/`` is a Symfony profile token."""
+    return _PROFILE_TOKEN.sub(r"\1<token>", path)
+
+
 @dataclass(frozen=True, slots=True)
 class WebUrl:
     """A normalised absolute URL: ``origin`` plus ``target`` (path and query)."""
@@ -194,11 +203,13 @@ class WebUrl:
 
     @property
     def masked(self) -> str:
-        """For reports and the store: parameter names kept, values masked."""
+        """For reports and the store: parameter names kept, values masked, and a
+        Symfony profile token in the path masked too (it opens that profile)."""
+        path = mask_profile_tokens(self.path)
         if not self.query:
-            return str(self)
+            return f"{self.origin}{path}"
         pairs = "&".join(f"{quote(k)}=<{len(v)}>" for k, v in self.query)
-        return f"{self.origin}{self.path}?{pairs}"
+        return f"{self.origin}{path}?{pairs}"
 
     @property
     def shape(self) -> tuple[str, tuple[str, ...]]:

@@ -10,6 +10,7 @@ from sussus.web.urls import (
     debug_endpoint,
     deny_reason,
     inside,
+    mask_profile_tokens,
     normalize,
     request_refusal,
     skipped_extension,
@@ -234,3 +235,12 @@ def test_the_browser_refusal_judges_unusable_urls_by_their_path() -> None:
     assert request_refusal("https://app.lab.test/app/?" + "x" * (MAX_REQUEST_TARGET + 10)) is None
     assert request_refusal("https://app.lab.test/app/logout") == "deny_list"
     assert request_refusal("https://app.lab.test/app/x", exclude=("/app/",)) == "excluded"
+
+
+def test_profile_tokens_are_masked_wherever_a_url_is_kept() -> None:
+    url = normalize("http://h/app/_profiler/1c3375?panel=request")
+    assert url is not None
+    assert url.masked == "http://h/app/_profiler/<token>?panel=<7>"
+    assert mask_profile_tokens("/_WDT/abcdef") == "/_WDT/<token>"
+    assert mask_profile_tokens("/_profiler/") == "/_profiler/"
+    assert mask_profile_tokens("/docs/profiler/x") == "/docs/profiler/x"

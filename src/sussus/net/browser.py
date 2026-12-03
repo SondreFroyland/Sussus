@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -226,7 +227,13 @@ def _loggable(url: str) -> str:
         host = f"[{host}]"
     port = f":{parsed.port}" if parsed.port else ""
     path = parsed.raw_path.split(b"?", 1)[0].decode("ascii", "replace")
+    path = _PROFILE_TOKEN.sub(r"\1<token>", path)
     return f"{parsed.scheme}://{host}{port}{path}"[:300]
+
+
+# The segment after /_profiler/ or /_wdt/ is a Symfony profile token, which opens
+# that profile (the same rule as sussus.web.urls.mask_profile_tokens).
+_PROFILE_TOKEN = re.compile(r"(/(?:_profiler|_wdt)/)[^/]+", re.IGNORECASE)
 
 
 def _response_headers(headers: tuple[tuple[str, str], ...]) -> dict[str, str]:

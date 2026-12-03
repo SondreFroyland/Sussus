@@ -406,3 +406,5 @@ async def test_a_page_cannot_make_the_browser_fetch_a_debug_endpoint(
     paths = sorted(r.url.raw_path.decode() for r in backend.http_requests)
     assert paths == ["/app/ok", "/app/start"], paths
     assert visit.refused == {"debug_endpoint": 2, "deny_list": 1}, visit
+    logged_urls = logged(audit_path)
+    assert "/_wdt/<token>" in logged_urls and "a1b2c3" not in logged_urls  # opens a profile

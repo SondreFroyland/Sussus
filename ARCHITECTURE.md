@@ -720,8 +720,10 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   after `<body>` in the response only: the file on disk is the deliverable and stays as
   written. The bar is plain HTML with inline CSS (the report policy allows no script) and
   is hidden when printed.
-- The web UI is English only (owner, 2026-12-03: translated UI text read oddly). The
-  Norwegian catalogue, the language cookie and `/lang` are gone. Reports are unchanged: the
+- The web UI and `sussus new` are English only (owner, 2026-12-03: translated UI text read
+  oddly). The Norwegian catalogues, the UI's language cookie and `/lang`, and `sussus new
+  --lang` are gone; the wizard asks for the report language instead, which `--lang` used to
+  set implicitly. Reports are unchanged: the
   report language is still chosen per report, and profiles keep their `translations.nb`
   for the CLI.
 

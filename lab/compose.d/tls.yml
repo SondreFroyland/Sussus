@@ -1,0 +1,56 @@
+# TLS check family (172.28.0.40-49). One image (lab/tls), four services.
+# Use: docker compose -f docker-compose.yml -f compose.d/tls.yml up -d --build \
+#        --wait tls-weak tls-hardened tls-notyet tls-plain
+#
+#   .40:443   planted: TLS 1.0/1.1, NULL and anonymous suites, expired
+#             self-signed RSA-1024/SHA-1 certificate for wrong-name.invalid
+#   .41:443   hardened twin: TLS 1.2/1.3, AEAD suites, RSA-2048/SHA-256
+#             certificate from the lab CA, valid, SAN www.lab.test
+#   .42:8443  modern TLS, but a lab-CA-issued (not self-signed) leaf that is
+#             valid only from 2040 and signed with MD5
+#   .43:443   plain HTTP on the HTTPS port: protocol confirmation (no TLS findings)
+#
+# The services hold no data; nothing is published to the host.
+x-tls: &tls
+  build: ./tls
+  image: sussus-lab-tls:local
+  healthcheck:
+    test: ["CMD-SHELL", "nginx -t -c \"$$NGINX_CONF\" >/dev/null 2>&1 || exit 1"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+
+services:
+  tls-weak:
+    <<: *tls
+    environment:
+      OPENSSL_CONF: /etc/nginx/tls/openssl-legacy.cnf
+      NGINX_CONF: /etc/nginx/tls/weak.conf
+    command: ["nginx", "-c", "/etc/nginx/tls/weak.conf", "-g", "daemon off;"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.40 }
+
+  tls-hardened:
+    <<: *tls
+    environment:
+      NGINX_CONF: /etc/nginx/tls/hardened.conf
+    command: ["nginx", "-c", "/etc/nginx/tls/hardened.conf", "-g", "daemon off;"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.41 }
+
+  tls-notyet:
+    <<: *tls
+    environment:
+      OPENSSL_CONF: /etc/nginx/tls/openssl-seclevel0.cnf
+      NGINX_CONF: /etc/nginx/tls/notyet.conf
+    command: ["nginx", "-c", "/etc/nginx/tls/notyet.conf", "-g", "daemon off;"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.42 }
+
+  tls-plain:
+    <<: *tls
+    environment:
+      NGINX_CONF: /etc/nginx/tls/plain.conf
+    command: ["nginx", "-c", "/etc/nginx/tls/plain.conf", "-g", "daemon off;"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.43 }

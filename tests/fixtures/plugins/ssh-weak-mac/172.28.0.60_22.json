@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "plugin": "ssh-weak-mac",
+  "address": "172.28.0.60",
+  "hostname": null,
+  "service": {
+    "port": 22,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ssh",
+    "product": "OpenSSH",
+    "version": "9.2p1 Debian 2+deb12u10",
+    "extra_info": "protocol 2.0",
+    "os_hint": "Linux",
+    "banner": "OpenSSH 9.2p1 Debian 2+deb12u10 (protocol 2.0)",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openbsd:openssh:9.2:p1:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "read_until",
+          "marker": "Cg==",
+          "max": 4096,
+          "data": "U1NILTIuMC1PcGVuU1NIXzkuMnAxIERlYmlhbi0yK2RlYjEydTEwDQo="
+        },
+        {
+          "op": "send",
+          "data": "U1NILTIuMC1TdXNzdXNfc2Nhbm5lcg0K"
+        },
+        {
+          "op": "read_exactly",
+          "max": 5,
+          "data": "AAACjAo="
+        },
+        {
+          "op": "read_exactly",
+          "max": 651,
+          "data": "FKdQQVB/+lkBi7GP2hYA5JAAAACmY3VydmUyNTUxOS1zaGEyNTYsZGlmZmllLWhlbGxtYW4tZ3JvdXAxNC1zaGEyNTYsZGlmZmllLWhlbGxtYW4tZ3JvdXAxNC1zaGExLGRpZmZpZS1oZWxsbWFuLWdyb3VwMS1zaGExLGRpZmZpZS1oZWxsbWFuLWdyb3VwLWV4Y2hhbmdlLXNoYTEsa2V4LXN0cmljdC1zLXYwMEBvcGVuc3NoLmNvbQAAADlyc2Etc2hhMi01MTIscnNhLXNoYTItMjU2LGVjZHNhLXNoYTItbmlzdHAyNTYsc3NoLWVkMjU1MTkAAABAYWVzMTI4LWN0cixhZXMyNTYtZ2NtQG9wZW5zc2guY29tLDNkZXMtY2JjLGFlczEyOC1jYmMsYWVzMjU2LWNiYwAAAEBhZXMxMjgtY3RyLGFlczI1Ni1nY21Ab3BlbnNzaC5jb20sM2Rlcy1jYmMsYWVzMTI4LWNiYyxhZXMyNTYtY2JjAAAAXWhtYWMtc2hhMi0yNTYtZXRtQG9wZW5zc2guY29tLGhtYWMtc2hhMSxobWFjLW1kNSxobWFjLW1kNS05NixobWFjLXNoYTEtOTYsdW1hYy02NEBvcGVuc3NoLmNvbQAAAF1obWFjLXNoYTItMjU2LWV0bUBvcGVuc3NoLmNvbSxobWFjLXNoYTEsaG1hYy1tZDUsaG1hYy1tZDUtOTYsaG1hYy1zaGExLTk2LHVtYWMtNjRAb3BlbnNzaC5jb20AAAAVbm9uZSx6bGliQG9wZW5zc2guY29tAAAAFW5vbmUsemxpYkBvcGVuc3NoLmNvbQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 1,
+    "contains": "hmac-md5, hmac-md5-96, hmac-sha1-96, umac-64@openssh.com",
+    "note": "lab recording, Nmap engine: ssh-weak (172.28.0.60): OpenSSH 9.2p1 configured with legacy algorithms"
+  }
+}

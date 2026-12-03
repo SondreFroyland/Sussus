@@ -1,0 +1,340 @@
+{
+ "format": 1,
+ "plugin": "http-directory-listing",
+ "address": "172.28.0.71",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:24 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "615"
+     ],
+     [
+      "last-modified",
+      "Wed, 16 Apr 2025 12:01:11 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"67ff9c07-267\""
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; HttpOnly"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sPgo8aGVhZD4KPHRpdGxlPldlbGNvbWUgdG8gbmdpbnghPC90aXRsZT4KPHN0eWxlPgpodG1sIHsgY29sb3Itc2NoZW1lOiBsaWdodCBkYXJrOyB9CmJvZHkgeyB3aWR0aDogMzVlbTsgbWFyZ2luOiAwIGF1dG87CmZvbnQtZmFtaWx5OiBUYWhvbWEsIFZlcmRhbmEsIEFyaWFsLCBzYW5zLXNlcmlmOyB9Cjwvc3R5bGU+CjwvaGVhZD4KPGJvZHk+CjxoMT5XZWxjb21lIHRvIG5naW54ITwvaDE+CjxwPklmIHlvdSBzZWUgdGhpcyBwYWdlLCB0aGUgbmdpbnggd2ViIHNlcnZlciBpcyBzdWNjZXNzZnVsbHkgaW5zdGFsbGVkIGFuZAp3b3JraW5nLiBGdXJ0aGVyIGNvbmZpZ3VyYXRpb24gaXMgcmVxdWlyZWQuPC9wPgoKPHA+Rm9yIG9ubGluZSBkb2N1bWVudGF0aW9uIGFuZCBzdXBwb3J0IHBsZWFzZSByZWZlciB0bwo8YSBocmVmPSJodHRwOi8vbmdpbngub3JnLyI+bmdpbngub3JnPC9hPi48YnIvPgpDb21tZXJjaWFsIHN1cHBvcnQgaXMgYXZhaWxhYmxlIGF0CjxhIGhyZWY9Imh0dHA6Ly9uZ2lueC5jb20vIj5uZ2lueC5jb208L2E+LjwvcD4KCjxwPjxlbT5UaGFuayB5b3UgZm9yIHVzaW5nIG5naW54LjwvZW0+PC9wPgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/uploads/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/uploads/",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:24 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "153"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+PC9oZWFkPg0KPGJvZHk+DQo8Y2VudGVyPjxoMT40MDQgTm90IEZvdW5kPC9oMT48L2NlbnRlcj4NCjxocj48Y2VudGVyPm5naW54LzEuMjcuNTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/files/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/files/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; HttpOnly"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+SW5kZXggb2YgL2ZpbGVzLzwvdGl0bGU+PC9oZWFkPg0KPGJvZHk+DQo8aDE+SW5kZXggb2YgL2ZpbGVzLzwvaDE+PGhyPjxwcmU+PGEgaHJlZj0iLi4vIj4uLi88L2E+DQo8YSBocmVmPSJvbGQtc2l0ZS1ub3Rlcy50eHQiPm9sZC1zaXRlLW5vdGVzLnR4dDwvYT4gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAwMi1EZWMtMjAyNiAyMjozMyAgICAgICAgICAgICAgICAgIDI0DQo8YSBocmVmPSJwcmljZS1saXN0LnR4dCI+cHJpY2UtbGlzdC50eHQ8L2E+ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDAyLURlYy0yMDI2IDIyOjMzICAgICAgICAgICAgICAgICAgMjQNCjwvcHJlPjxocj48L2JvZHk+DQo8L2h0bWw+DQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/backup/",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "153"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+PC9oZWFkPg0KPGJvZHk+DQo8Y2VudGVyPjxoMT40MDQgTm90IEZvdW5kPC9oMT48L2NlbnRlcj4NCjxocj48Y2VudGVyPm5naW54LzEuMjcuNTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/images/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/images/",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "153"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+PC9oZWFkPg0KPGJvZHk+DQo8Y2VudGVyPjxoMT40MDQgTm90IEZvdW5kPC9oMT48L2NlbnRlcj4NCjxocj48Y2VudGVyPm5naW54LzEuMjcuNTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/static/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.71/static/",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "153"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=300"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+PC9oZWFkPg0KPGJvZHk+DQo8Y2VudGVyPjxoMT40MDQgTm90IEZvdW5kPC9oMT48L2NlbnRlcj4NCjxocj48Y2VudGVyPm5naW54LzEuMjcuNTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "nginx autoindex",
+  "note": "planted: nginx autoindex on /files/"
+ }
+}

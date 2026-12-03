@@ -1,0 +1,113 @@
+# Check family "netsvc" (SMB, RDP, DNS): planted weaknesses and hardened twins.
+# Range 172.28.0.100-172.28.0.119. Use with the base file:
+#   docker compose -f docker-compose.yml -f compose.d/netsvc.yml up -d --build --wait <services>
+#
+#   .100 netsvc-smb-weak          SMBv1 accepted, signing not required   (planted)
+#   .101 netsvc-smb-hardened      SMB 2.1+, signing mandatory            (twin)
+#   .102 netsvc-rdp-rdp           xrdp, standard RDP security only       (planted)
+#   .103 netsvc-rdp-tls           xrdp, TLS without NLA                  (planted)
+#   .104 netsvc-rdp-nla           FreeRDP shadow server, NLA only        (twin)
+#   .110 netsvc-dns-axfr-open     AXFR of netsvc.lab.test to anyone      (planted)
+#   .111 netsvc-dns-axfr-closed   same zone, AXFR refused                (twin)
+#   .112 netsvc-dns-root          fake root + example.com, authoritative (negative for both DNS checks)
+#   .113 netsvc-dns-resolver-open recursion for anyone                   (planted)
+#   .114 netsvc-dns-resolver-closed recursion for localhost only         (twin)
+#   .119 netsvc-scanner           profile "netsvc-tools" only, see below
+#
+# No ports are published, nothing is privileged, no Docker socket.
+x-bind: &bind
+  build: ./netsvc/bind
+
+services:
+  netsvc-smb-weak:
+    build: ./netsvc/samba
+    volumes:
+      - ./netsvc/samba/weak.conf:/etc/samba/smb.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.100 }
+
+  netsvc-smb-hardened:
+    build: ./netsvc/samba
+    volumes:
+      - ./netsvc/samba/hardened.conf:/etc/samba/smb.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.101 }
+
+  netsvc-rdp-rdp:
+    build:
+      context: ./netsvc/xrdp
+      args: { SECURITY_LAYER: rdp }
+    networks:
+      labnet: { ipv4_address: 172.28.0.102 }
+
+  netsvc-rdp-tls:
+    build:
+      context: ./netsvc/xrdp
+      args: { SECURITY_LAYER: tls }
+    networks:
+      labnet: { ipv4_address: 172.28.0.103 }
+
+  netsvc-rdp-nla:
+    build: ./netsvc/freerdp
+    networks:
+      labnet: { ipv4_address: 172.28.0.104 }
+
+  netsvc-dns-axfr-open:
+    <<: *bind
+    volumes:
+      - ./netsvc/bind/axfr-open.conf:/etc/bind/lab/named.conf:ro
+      - ./netsvc/bind/db.netsvc.lab.test:/etc/bind/lab/db.netsvc.lab.test:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.110 }
+
+  netsvc-dns-axfr-closed:
+    <<: *bind
+    volumes:
+      - ./netsvc/bind/axfr-closed.conf:/etc/bind/lab/named.conf:ro
+      - ./netsvc/bind/db.netsvc.lab.test:/etc/bind/lab/db.netsvc.lab.test:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.111 }
+
+  netsvc-dns-root:
+    <<: *bind
+    volumes:
+      - ./netsvc/bind/root.conf:/etc/bind/lab/named.conf:ro
+      - ./netsvc/bind/db.root:/etc/bind/lab/db.root:ro
+      - ./netsvc/bind/db.example.com:/etc/bind/lab/db.example.com:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.112 }
+
+  netsvc-dns-resolver-open:
+    <<: *bind
+    volumes:
+      - ./netsvc/bind/resolver-open.conf:/etc/bind/lab/named.conf:ro
+      - ./netsvc/bind/root.hint:/etc/bind/lab/root.hint:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.113 }
+
+  netsvc-dns-resolver-closed:
+    <<: *bind
+    volumes:
+      - ./netsvc/bind/resolver-closed.conf:/etc/bind/lab/named.conf:ro
+      - ./netsvc/bind/root.hint:/etc/bind/lab/root.hint:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.114 }
+
+  # A second scanner for recordings that need a scope hostname. The shared lab
+  # DNS (dnsmasq) answers only for its own lab.test names, so names under
+  # netsvc.lab.test resolve only through the planted authoritative server.
+  # Uses the already built scanner image as is (never builds or pulls) and
+  # starts only when its profile is named:
+  #   docker compose -f docker-compose.yml -f compose.d/netsvc.yml \
+  #       --profile netsvc-tools up -d --no-build netsvc-scanner
+  netsvc-scanner:
+    image: sussus-lab-scanner:latest
+    pull_policy: never
+    profiles: ["netsvc-tools"]
+    command: ["sleep", "infinity"]
+    dns: [172.28.0.110]
+    volumes:
+      - ./work:/work:ro
+      - ../plugins_dev:/plugins_dev:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.119 }

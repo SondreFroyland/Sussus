@@ -1,0 +1,48 @@
+{
+ "format": 1,
+ "plugin": "http-exposed-env",
+ "address": "172.28.0.70",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/.env",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.70/.env",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/octet-stream"
+     ]
+    ],
+    "body": "S0VZXzA9dmFsdWUwCktFWV8xPXZhbHVlMQpLRVlfMj12YWx1ZTIKS0VZXzM9dmFsdWUzCktFWV80PXZhbHVlNApLRVlfNT12YWx1ZTUKS0VZXzY9dmFsdWU2CktFWV83PXZhbHVlNwpLRVlfOD12YWx1ZTgKS0VZXzk9dmFsdWU5CkVDX1BSSVZBVEVfS0VZPSItLS0tLUJFR0lOIEVDIFBSSVZBVEUgS0VZLS0tLS0KTUhjQ0FRRUVJQnN5bnRoZXRpY1N5bnRoZXRpY1N5bnRoZXRpY1N5bnRoZXRpY0FBb0dDQ3FHU000OQpBd0VIb1VRRFFnQUVzeW50aGV0aWNLRVltYXRlcmlhbFNZTlRIRVRJQ25vdFJFQUxhYmNkZWZnaGlqa2xtbm9wcT09Ci0tLS0tRU5EIEVDIFBSSVZBVEUgS0VZLS0tLS0iCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "dotenv file of 11 KEY=value",
+  "note": "synthetic (built by hand, not recorded): 10 KEY=value lines plus a double-quoted EC private key spanning four lines; the continuation lines must be neither counted nor shown"
+ }
+}

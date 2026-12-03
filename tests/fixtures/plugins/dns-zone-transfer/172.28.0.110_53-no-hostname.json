@@ -1,0 +1,28 @@
+{
+ "format": 1,
+ "plugin": "dns-zone-transfer",
+ "address": "172.28.0.110",
+ "hostname": null,
+ "service": {
+  "port": 53,
+  "proto": "tcp",
+  "state": "open",
+  "name": "domain",
+  "product": "ISC BIND",
+  "version": "9.18.49-1~deb12u3",
+  "extra_info": "Debian Linux",
+  "os_hint": "Linux",
+  "banner": "ISC BIND 9.18.49-1~deb12u3 (Debian Linux)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:isc:bind:9.18.49-1\\~deb12u3:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [],
+ "expect": {
+  "observations": 0,
+  "note": "Live recording without a scope hostname (shared lab scanner): the check sends nothing, even to the planted AXFR-open server."
+ }
+}

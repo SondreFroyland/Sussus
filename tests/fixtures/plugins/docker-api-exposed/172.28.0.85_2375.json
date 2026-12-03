@@ -1,0 +1,71 @@
+{
+ "format": 1,
+ "plugin": "docker-api-exposed",
+ "address": "172.28.0.85",
+ "hostname": null,
+ "service": {
+  "port": 2375,
+  "proto": "tcp",
+  "state": "open",
+  "name": "docker",
+  "product": "Docker",
+  "version": "19.03.12",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Docker 19.03.12",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:docker:docker:19.03.12:*:*:*:*:*:*:*",
+   "cpe:2.3:a:mobyproject:moby:19.03.12:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.85:2375/version",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "Docker/19.03.12 (linux)"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:48:37 GMT"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "content-length",
+      "328"
+     ],
+     [
+      "api-version",
+      "1.40"
+     ],
+     [
+      "ostype",
+      "linux"
+     ]
+    ],
+    "body": "eyJQbGF0Zm9ybSI6IHsiTmFtZSI6ICJEb2NrZXIgRW5naW5lIC0gQ29tbXVuaXR5IChsYWIgc3R1YikifSwgIkNvbXBvbmVudHMiOiBbeyJOYW1lIjogIkVuZ2luZSIsICJWZXJzaW9uIjogIjE5LjAzLjEyIiwgIkRldGFpbHMiOiB7fX1dLCAiVmVyc2lvbiI6ICIxOS4wMy4xMiIsICJBcGlWZXJzaW9uIjogIjEuNDAiLCAiTWluQVBJVmVyc2lvbiI6ICIxLjEyIiwgIkdpdENvbW1pdCI6ICI0OGE2NjIxM2ZlIiwgIkdvVmVyc2lvbiI6ICJnbzEuMTMuMTQiLCAiT3MiOiAibGludXgiLCAiQXJjaCI6ICJhbWQ2NCIsICJLZXJuZWxWZXJzaW9uIjogIjQuMTkuNzYtbGludXhraXQifQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "STUB, not a Docker daemon: lab/services/docker-stub serves the SystemVersion example values of the Engine API spec.",
+  "contains": "Docker 19.03.12"
+ }
+}

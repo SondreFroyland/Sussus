@@ -1,0 +1,32 @@
+# Used only at image build time by make-certs.sh (openssl ca), because
+# "openssl ca" is the OpenSSL 3.0 tool that can set validity dates in the past
+# or the future (-startdate / -enddate).
+[ca]
+default_ca = lab
+
+[lab]
+dir = /tmp/tls-build
+database = $dir/index.txt
+serial = $dir/serial
+new_certs_dir = $dir/new
+policy = policy_any
+default_md = sha256
+unique_subject = no
+copy_extensions = none
+
+[policy_any]
+commonName = supplied
+
+# 172.28.0.40: expired, self-signed, RSA 1024, SHA-1, a name nobody uses.
+[weak_ext]
+basicConstraints = critical, CA:FALSE
+subjectAltName = DNS:wrong-name.invalid
+
+# 172.28.0.42: issued by the lab CA (not self-signed), not yet valid, MD5.
+[notyet_ext]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+subjectAltName = DNS:notyet.lab.test

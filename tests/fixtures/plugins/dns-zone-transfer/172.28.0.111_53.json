@@ -1,0 +1,67 @@
+{
+ "format": 1,
+ "plugin": "dns-zone-transfer",
+ "address": "172.28.0.111",
+ "hostname": "ns2.netsvc.lab.test",
+ "service": {
+  "port": 53,
+  "proto": "tcp",
+  "state": "open",
+  "name": "domain",
+  "product": "ISC BIND",
+  "version": "9.18.49-1~deb12u3",
+  "extra_info": "Debian Linux",
+  "os_hint": "Linux",
+  "banner": "ISC BIND 9.18.49-1~deb12u3 (Debian Linux)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:isc:bind:9.18.49-1\\~deb12u3:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "ACFTdQAAAAEAAAAAAAAGbmV0c3ZjA2xhYgR0ZXN0AAD8AAE="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "ACE="
+    },
+    {
+     "op": "read_exactly",
+     "max": 33,
+     "data": "U3WABQABAAAAAAAABm5ldHN2YwNsYWIEdGVzdAAA/AAB"
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "ACVTdQAAAAEAAAAAAAADbnMyBm5ldHN2YwNsYWIEdGVzdAAA/AAB"
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "ACU="
+    },
+    {
+     "op": "read_exactly",
+     "max": 37,
+     "data": "U3WACQABAAAAAAAAA25zMgZuZXRzdmMDbGFiBHRlc3QAAPwAAQ=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Live recording with scope hostname ns2.netsvc.lab.test: hardened twin, same zone, allow-transfer { none; }. Both candidate zones are refused."
+ }
+}

@@ -1,0 +1,63 @@
+{
+ "format": 1,
+ "plugin": "http-default-page",
+ "address": "172.28.0.70",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "https",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.70:443/",
+    "status": 400,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:38:39 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "content-length",
+      "446"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDAgQmFkIFJlcXVlc3Q8L3RpdGxlPgo8L2hlYWQ+PGJvZHk+CjxoMT5CYWQgUmVxdWVzdDwvaDE+CjxwPllvdXIgYnJvd3NlciBzZW50IGEgcmVxdWVzdCB0aGF0IHRoaXMgc2VydmVyIGNvdWxkIG5vdCB1bmRlcnN0YW5kLjxiciAvPgpSZWFzb246IFlvdSdyZSBzcGVha2luZyBwbGFpbiBIVFRQIHRvIGFuIFNTTC1lbmFibGVkIHNlcnZlciBwb3J0LjxiciAvPgogSW5zdGVhZCB1c2UgdGhlIEhUVFBTIHNjaGVtZSB0byBhY2Nlc3MgdGhpcyBVUkwsIHBsZWFzZS48YnIgLz4KPC9wPgo8aHI+CjxhZGRyZXNzPkFwYWNoZS8yLjQuNjIgKERlYmlhbikgU2VydmVyIGF0IHdlYi13ZWFrLmxhYi50ZXN0IFBvcnQgNDQzPC9hZGRyZXNzPgo8L2JvZHk+PC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: connect engine sends plain HTTP to the TLS port, Apache answers 400"
+ }
+}

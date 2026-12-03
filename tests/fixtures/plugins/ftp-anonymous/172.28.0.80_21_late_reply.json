@@ -1,0 +1,72 @@
+{
+ "format": 1,
+ "plugin": "ftp-anonymous",
+ "address": "172.28.0.80",
+ "hostname": null,
+ "service": {
+  "port": 21,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ftp",
+  "product": "vsftpd",
+  "version": "3.0.3",
+  "extra_info": "",
+  "os_hint": "Unix",
+  "banner": "vsftpd 3.0.3",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:vsftpd:vsftpd:3.0.3:*:*:*:*:*:*:*",
+   "cpe:2.3:a:vsftpd_project:vsftpd:3.0.3:*:*:*:*:*:*:*",
+   "cpe:2.3:a:beasts:vsftpd:3.0.3:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "MjIwICh2c0ZUUGQgMy4wLjMpDQo="
+    },
+    {
+     "op": "send",
+     "data": "VVNFUiBhbm9ueW1vdXMNCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "MzMxIFBsZWFzZSBzcGVjaWZ5IHRoZSBwYXNzd29yZC4NCg=="
+    },
+    {
+     "op": "send",
+     "data": "UEFTUyBzdXNzdXNAc2Nhbi5pbnZhbGlkDQo="
+    },
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": ""
+    },
+    {
+     "op": "send",
+     "data": "UVVJVA0K"
+    },
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "NTMwIExvZ2luIGluY29ycmVjdC4NCjIyMSBHb29kYnllLg0K"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin, earlier recording: the 530 to PASS arrived after the read timeout and only came with the QUIT reply. A missing login reply is never reported."
+ }
+}

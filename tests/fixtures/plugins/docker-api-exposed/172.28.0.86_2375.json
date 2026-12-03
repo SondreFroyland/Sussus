@@ -1,0 +1,59 @@
+{
+ "format": 1,
+ "plugin": "docker-api-exposed",
+ "address": "172.28.0.86",
+ "hostname": null,
+ "service": {
+  "port": 2375,
+  "proto": "tcp",
+  "state": "open",
+  "name": "docker",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.86:2375/version",
+    "status": 401,
+    "headers": [
+     [
+      "server",
+      "Docker/19.03.12 (linux)"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:48:37 GMT"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "content-length",
+      "48"
+     ]
+    ],
+    "body": "eyJtZXNzYWdlIjogImF1dGhvcml6YXRpb24gcmVxdWlyZWQgKGxhYiBzdHViKSJ9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "STUB, not a Docker daemon: the same stub in denied mode answers 401 to every request."
+ }
+}

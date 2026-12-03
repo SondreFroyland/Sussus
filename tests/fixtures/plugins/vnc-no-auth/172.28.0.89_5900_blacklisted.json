@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "plugin": "vnc-no-auth",
+ "address": "172.28.0.89",
+ "hostname": null,
+ "service": {
+  "port": 5900,
+  "proto": "tcp",
+  "state": "open",
+  "name": "vnc",
+  "product": "",
+  "version": "",
+  "extra_info": "protocol 3.8",
+  "os_hint": "",
+  "banner": "RFB 003.008",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_exactly",
+     "max": 12,
+     "data": "UkZCIDAwMy4wMDMK"
+    },
+    {
+     "op": "send",
+     "data": "UkZCIDAwMy4wMDMK"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "The open server after Xvnc blacklisted the scanner (default BlacklistThreshold 5): RFB 3.3 with security type 0. Nothing can be concluded, so nothing is reported."
+ }
+}

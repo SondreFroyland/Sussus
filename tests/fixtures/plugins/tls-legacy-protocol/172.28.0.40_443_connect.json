@@ -1,0 +1,85 @@
+{
+ "format": 1,
+ "plugin": "tls-legacy-protocol",
+ "address": "172.28.0.40",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "https",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMAAEsBAABHAwAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMAAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAGEBAABdAwEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FgMBAFk="
+    },
+    {
+     "op": "read_exactly",
+     "max": 89,
+     "data": "AgAAVQMBgoFYY6aQEGHAhn5+q27V6+WTnvSNZ87iRE9XTkdSRAAgIr3jumJZ4Sn8qoBCeSi14Uax7RioDfk+x/za4/KL7vTAEwAADf8BAAEAAAsABAMAAQI="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMCAGEBAABdAwIAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FgMCAFk="
+    },
+    {
+     "op": "read_exactly",
+     "max": 89,
+     "data": "AgAAVQMCJ0tdXwGSbwfZ42s60EbLIkx/l3fDSGcgRE9XTkdSRAAg5Qi6qKBpwNQnD23Dy09Dh6U3BCZ43xxvdXbHGF7YkOTAEwAADf8BAAEAAAsABAMAAQI="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 2,
+  "contains": "TLS 1.1",
+  "note": "lab, connect engine (service named from the port table, tls=False): TLS 1.0 and 1.1"
+ }
+}

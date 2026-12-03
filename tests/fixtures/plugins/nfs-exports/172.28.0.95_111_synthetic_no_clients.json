@@ -1,0 +1,37 @@
+{
+ "format": 1,
+ "plugin": "nfs-exports",
+ "address": "172.28.0.95",
+ "hostname": null,
+ "service": {
+  "port": 111,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rpcbind",
+  "product": "",
+  "version": "2-4",
+  "extra_info": "RPC #100000",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "nfs-showmount"
+   ],
+   "result": {
+    "nfs-showmount": "/export /data 192.168.1.0/255.255.255.0"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "SYNTHETIC, built by hand from the nfs-showmount script source and @output example (nmap.org/nsedoc/scripts/nfs-showmount.html); no NFS server in the lab (needs kernel support and privileges). An export with an empty client list (Mount.Export adds no group): the plugin treats that as open to everyone.",
+  "contains": "exported to everyone: /export"
+ }
+}

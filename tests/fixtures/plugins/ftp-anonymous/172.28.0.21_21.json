@@ -1,0 +1,63 @@
+{
+ "format": 1,
+ "plugin": "ftp-anonymous",
+ "address": "172.28.0.21",
+ "hostname": null,
+ "service": {
+  "port": 21,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ftp",
+  "product": "vsftpd",
+  "version": "3.0.3",
+  "extra_info": "",
+  "os_hint": "Unix",
+  "banner": "vsftpd 3.0.3",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:vsftpd:vsftpd:3.0.3:*:*:*:*:*:*:*",
+   "cpe:2.3:a:vsftpd_project:vsftpd:3.0.3:*:*:*:*:*:*:*",
+   "cpe:2.3:a:beasts:vsftpd:3.0.3:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "MjIwICh2c0ZUUGQgMy4wLjMpDQo="
+    },
+    {
+     "op": "send",
+     "data": "VVNFUiBhbm9ueW1vdXMNCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "MjMwIExvZ2luIHN1Y2Nlc3NmdWwuDQo="
+    },
+    {
+     "op": "send",
+     "data": "UVVJVA0K"
+    },
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 4096,
+     "data": "MjIxIEdvb2RieWUuDQo="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Base lab vsftpd with anonymous_enable=YES and no_anon_password=YES: USER answers 230 at once, no PASS sent.",
+  "contains": "anonymous account"
+ }
+}

@@ -1,0 +1,645 @@
+{
+ "format": 1,
+ "plugin": "http-exposed-backup",
+ "address": "172.28.0.72",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.62",
+  "extra_info": "(Debian)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.62 ((Debian))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/backup.zip",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.tar.gz",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/backup.tar.gz",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.tgz",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/backup.tgz",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/site.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/site.zip",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/www.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/www.zip",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/backup.sql",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/db.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/db.sql",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/dump.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/dump.sql",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/database.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/database.sql",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/index.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/index.php.bak",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/config.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/config.php.bak",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/wp-config.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/wp-config.php.bak",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/config.inc.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/config.inc.php.bak",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/web.config.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/web.config.bak",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:50 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: hardened Apache, every backup name 404"
+ }
+}

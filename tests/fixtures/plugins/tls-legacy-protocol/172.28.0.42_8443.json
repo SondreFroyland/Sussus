@@ -1,0 +1,88 @@
+{
+ "format": 1,
+ "plugin": "tls-legacy-protocol",
+ "address": "172.28.0.42",
+ "hostname": null,
+ "service": {
+  "port": 8443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMAAEsBAABHAwAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMAAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAGEBAABdAwEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMBAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AkY="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMCAGEBAABdAwIAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMCAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AkY="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "lab, Nmap engine: lab-CA-issued leaf, modern TLS, not valid before 2040 and signed with MD5"
+ }
+}

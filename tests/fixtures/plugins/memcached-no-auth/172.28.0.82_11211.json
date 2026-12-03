@@ -1,0 +1,42 @@
+{
+ "format": 1,
+ "plugin": "memcached-no-auth",
+ "address": "172.28.0.82",
+ "hostname": null,
+ "service": {
+  "port": 11211,
+  "proto": "tcp",
+  "state": "open",
+  "name": "memcache",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "c3RhdHMNCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "RU5EDQo=",
+     "max": 65536,
+     "data": "Q0xJRU5UX0VSUk9SIHVuYXV0aGVudGljYXRlZA0K"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin: memcached 1.6.32 with -Y (ASCII authentication) answers CLIENT_ERROR unauthenticated."
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "format": 1,
+ "plugin": "nfs-exports",
+ "address": "172.28.0.96",
+ "hostname": null,
+ "service": {
+  "port": 111,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rpcbind",
+  "product": "",
+  "version": "2-4",
+  "extra_info": "RPC #100000",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "nfs-showmount"
+   ],
+   "result": {
+    "nfs-showmount": "No NFS mounts available"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "SYNTHETIC, built by hand from the nfs-showmount script source and @output example (nmap.org/nsedoc/scripts/nfs-showmount.html); no NFS server in the lab (needs kernel support and privileges). The script's text when the export list is empty."
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "format": 1,
+ "plugin": "rsync-modules-listed",
+ "address": "172.28.0.88",
+ "hostname": null,
+ "service": {
+  "port": 873,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rsync",
+  "product": "",
+  "version": "",
+  "extra_info": "protocol version 32",
+  "os_hint": "",
+  "banner": "(protocol version 32)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 1024,
+     "data": "QFJTWU5DRDogMzIuMCBtZDUgbWQ0Cg=="
+    },
+    {
+     "op": "send",
+     "data": "QFJTWU5DRDogMzEuMAoK"
+    },
+    {
+     "op": "read_until",
+     "marker": "QFJTWU5DRDogRVhJVAo=",
+     "max": 65536,
+     "data": "TWlycm9yIG9mCWxhYiBmaWxlcwoKQFJTWU5DRDogRVhJVAo="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin: the only module has list = no. Its motd 'Mirror of<TAB>lab files' arrives with the listing read, before the empty line that ends the motd; an earlier version reported it as module 'Mirror of' (a false positive)."
+ }
+}

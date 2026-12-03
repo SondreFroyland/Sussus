@@ -1,0 +1,55 @@
+{
+ "format": 1,
+ "plugin": "elasticsearch-no-auth",
+ "address": "172.28.0.84",
+ "hostname": null,
+ "service": {
+  "port": 9200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rtsp",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.84:9200/",
+    "status": 401,
+    "headers": [
+     [
+      "www-authenticate",
+      "Basic realm=\"security\" charset=\"UTF-8\""
+     ],
+     [
+      "content-type",
+      "application/json; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "381"
+     ]
+    ],
+    "body": "eyJlcnJvciI6eyJyb290X2NhdXNlIjpbeyJ0eXBlIjoic2VjdXJpdHlfZXhjZXB0aW9uIiwicmVhc29uIjoibWlzc2luZyBhdXRoZW50aWNhdGlvbiBjcmVkZW50aWFscyBmb3IgUkVTVCByZXF1ZXN0IFsvXSIsImhlYWRlciI6eyJXV1ctQXV0aGVudGljYXRlIjoiQmFzaWMgcmVhbG09XCJzZWN1cml0eVwiIGNoYXJzZXQ9XCJVVEYtOFwiIn19XSwidHlwZSI6InNlY3VyaXR5X2V4Y2VwdGlvbiIsInJlYXNvbiI6Im1pc3NpbmcgYXV0aGVudGljYXRpb24gY3JlZGVudGlhbHMgZm9yIFJFU1QgcmVxdWVzdCBbL10iLCJoZWFkZXIiOnsiV1dXLUF1dGhlbnRpY2F0ZSI6IkJhc2ljIHJlYWxtPVwic2VjdXJpdHlcIiBjaGFyc2V0PVwiVVRGLThcIiJ9fSwic3RhdHVzIjo0MDF9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin: Elasticsearch 7.17.25 with security enabled answers 401 to GET /."
+ }
+}

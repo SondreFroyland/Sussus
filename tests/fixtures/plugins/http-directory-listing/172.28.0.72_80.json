@@ -1,0 +1,309 @@
+{
+ "format": 1,
+ "plugin": "http-directory-listing",
+ "address": "172.28.0.72",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.62",
+  "extra_info": "(Debian)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.62 ((Debian))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:24 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin,Accept-Encoding"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:32:39 GMT"
+     ],
+     [
+      "etag",
+      "\"138-661ae38729b73\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "312"
+     ],
+     [
+      "set-cookie",
+      "labsession=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgcHJvZHVjdCBjYXRhbG9ndWU8L3RpdGxlPjwvaGVhZD4KPGJvZHk+CjxoMT5MYWIgcHJvZHVjdCBjYXRhbG9ndWU8L2gxPgo8cD5JbmRleCBvZiBvdXIgcHJvZHVjdHMsIHNvcnRlZCBieSBuYW1lLiBJdCB3b3JrcyEgc2F5IG91ciBjdXN0b21lcnMuPC9wPgo8cD5XZWxjb21lIHRvIG5naW54ISBpcyBub3Qgd2hhdCB0aGlzIHBhZ2Ugc2F5czogaXQgaXMgYSBoYXJkZW5lZCBBcGFjaGUuPC9wPgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/uploads/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/uploads/",
+    "status": 403,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:24 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "276"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDMgRm9yYmlkZGVuPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Rm9yYmlkZGVuPC9oMT4KPHA+WW91IGRvbid0IGhhdmUgcGVybWlzc2lvbiB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZS48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/files/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/files/",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/backup/",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/images/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/images/",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/static/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/static/",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:25 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC42MiAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjI4LjAuNzIgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: hardened Apache, Options -Indexes (403 on /uploads/)"
+ }
+}

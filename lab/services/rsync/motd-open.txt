@@ -1,0 +1,2 @@
+Lab rsync mirror (planted weakness: modules are listed)
+Contact        	lab@example.invalid

@@ -1,0 +1,89 @@
+{
+ "format": 1,
+ "plugin": "tls-legacy-protocol",
+ "address": "172.28.0.40",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMAAEsBAABHAwAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMAAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAGEBAABdAwEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FgMBAFk="
+    },
+    {
+     "op": "read_exactly",
+     "max": 89,
+     "data": "AgAAVQMBwFgbSzMGAQ5VJgL/tdW7XaIqtRnTffijRE9XTkdSRAAgUZ0C5KhgTf3nKn7a5N1XnzQVsBmwilqots1LEk4oAxPAEwAADf8BAAEAAAsABAMAAQI="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMCAGEBAABdAwIAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FgMCAFk="
+    },
+    {
+     "op": "read_exactly",
+     "max": 89,
+     "data": "AgAAVQMCHAaNI8IJsckUDMmGBKJr9ZPlRN1nptCQRE9XTkdSRAAgKggZ5Q3vJwxdFjBZr5UB91/we+aAvpLHu9jmjZoOonjAEwAADf8BAAEAAAsABAMAAQI="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 2,
+  "contains": "TLS 1.0",
+  "note": "lab, Nmap engine: TLS 1.0 and 1.1 enabled, SSL 3.0 not (OpenSSL 3.0 has none)"
+ }
+}

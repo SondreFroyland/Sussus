@@ -1,0 +1,40 @@
+{
+ "format": 1,
+ "plugin": "telnet-cleartext",
+ "address": "172.28.0.91",
+ "hostname": null,
+ "service": {
+  "port": 23,
+  "proto": "tcp",
+  "state": "open",
+  "name": "telnet",
+  "product": "BusyBox telnetd",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "BusyBox telnetd",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:busybox:busybox:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read",
+     "max": 1024,
+     "data": "//0B//0f//sB//sD"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "busybox telnetd: opens with IAC DO ECHO, DO NAWS, WILL ECHO, WILL SUPPRESS-GO-AHEAD.",
+  "contains": "option negotiation"
+ }
+}

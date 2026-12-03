@@ -1,0 +1,51 @@
+# Web check family (172.28.0.70-79): planted HTTP weaknesses and hardened
+# twins. Build contexts are relative to lab/, the directory of the first
+# compose file. No ports are published; nothing here touches the Docker host.
+#
+#   .70 web-weak-apache    Apache + PHP: Debian default page, /uploads/ listing,
+#                          .git, .env, backups, phpinfo, server-status/-info,
+#                          TRACE, reflected CORS with credentials, cookie flags,
+#                          HTTPS (443) without HSTS
+#   .71 web-weak-nginx     nginx: welcome page, /files/ autoindex, backups,
+#                          stub_status, DAV methods advertised, CORS "*" with
+#                          credentials, cookie without Secure on TLS, short HSTS
+#   .72 web-hard-apache    hardened twin of .70
+#   .73 web-hard-nginx     hardened twin of .71 that answers 200 to every path
+#   .74 web-tomcat         Tomcat welcome page (8080); Manager is localhost-only
+#   .75 web-stock-httpd    stock httpd image: "It works!" and TRACE
+#   .76 web-tomcat-open    Tomcat whose HTML Manager needs no login (8080)
+services:
+  web-weak-apache:
+    build: { context: ./web/apache, args: { VARIANT: weak } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.70 }
+
+  web-weak-nginx:
+    build: { context: ./web/nginx, args: { VARIANT: weak } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.71 }
+
+  web-hard-apache:
+    build: { context: ./web/apache, args: { VARIANT: hardened } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.72 }
+
+  web-hard-nginx:
+    build: { context: ./web/nginx, args: { VARIANT: hardened } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.73 }
+
+  web-tomcat:
+    build: ./web/tomcat
+    networks:
+      labnet: { ipv4_address: 172.28.0.74 }
+
+  web-stock-httpd:
+    image: httpd:2.4.62
+    networks:
+      labnet: { ipv4_address: 172.28.0.75 }
+
+  web-tomcat-open:
+    build: { context: ./web/tomcat, args: { VARIANT: open } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.76 }

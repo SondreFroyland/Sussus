@@ -1,0 +1,89 @@
+{
+ "format": 1,
+ "plugin": "http-default-page",
+ "address": "172.28.0.72",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.62",
+  "extra_info": "(Debian)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.62 ((Debian))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.72/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:47 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin,Accept-Encoding"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:32:39 GMT"
+     ],
+     [
+      "etag",
+      "\"138-661ae38729b73\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "312"
+     ],
+     [
+      "set-cookie",
+      "labsession=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgcHJvZHVjdCBjYXRhbG9ndWU8L3RpdGxlPjwvaGVhZD4KPGJvZHk+CjxoMT5MYWIgcHJvZHVjdCBjYXRhbG9ndWU8L2gxPgo8cD5JbmRleCBvZiBvdXIgcHJvZHVjdHMsIHNvcnRlZCBieSBuYW1lLiBJdCB3b3JrcyEgc2F5IG91ciBjdXN0b21lcnMuPC9wPgo8cD5XZWxjb21lIHRvIG5naW54ISBpcyBub3Qgd2hhdCB0aGlzIHBhZ2Ugc2F5czogaXQgaXMgYSBoYXJkZW5lZCBBcGFjaGUuPC9wPgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: custom page with 'It works!' and 'Welcome to nginx!' in prose"
+ }
+}

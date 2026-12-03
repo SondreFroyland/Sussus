@@ -1,0 +1,36 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "172.28.0.104",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ms-wbt-server",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {
+    "rdp-enum-encryption": "Security layer CredSSP (NLA): SUCCESS RDP Protocol Version: RDP 5.x, 6.x, 7.x, or 8.x server"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin: FreeRDP 2 shadow server with /sec:nla. NSE result transplanted: the live check run hit the 60 s plugin timeout (Nmap's -sV against this server takes about 80 s), so the recording has no result. The text is the real output of Nmap 7.93 run directly in the lab with the framework's options, passed through sanitize_text."
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "format": 1,
+ "plugin": "vnc-no-auth",
+ "address": "172.28.0.89",
+ "hostname": null,
+ "service": {
+  "port": 5900,
+  "proto": "tcp",
+  "state": "open",
+  "name": "vnc",
+  "product": "VNC",
+  "version": "",
+  "extra_info": "protocol 3.8",
+  "os_hint": "",
+  "banner": "VNC (protocol 3.8)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_exactly",
+     "max": 12,
+     "data": "UkZCIDAwMy4wMDgK"
+    },
+    {
+     "op": "send",
+     "data": "UkZCIDAwMy4wMDgK"
+    },
+    {
+     "op": "read_exactly",
+     "max": 1,
+     "data": "AQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 1,
+     "data": "AQ=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "TigerVNC Xvnc with -SecurityTypes None (RFB 3.8).",
+  "contains": "security type None"
+ }
+}

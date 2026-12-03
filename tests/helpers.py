@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,8 @@ from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
 from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
+from sussus.plugins.api import Plugin
+from sussus.plugins.loader import BUILTIN_DIR, load_dir
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
 from sussus.scope.guard import Permit, ScopeDecision, ScopeGuard
@@ -204,3 +207,12 @@ class FakeSyncClient(SyncClient):
 
     def close(self) -> None:
         pass
+
+
+def builtin_plugins(*patterns: str) -> dict[str, Plugin]:
+    """Built-in plugins whose file name matches one of ``patterns`` (e.g. ``"tls_*.py"``)."""
+    return {
+        p.meta.id: p
+        for p in load_dir(BUILTIN_DIR, trusted=True)
+        if any(Path(inspect.getfile(type(p))).match(pattern) for pattern in patterns)
+    }

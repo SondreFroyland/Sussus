@@ -1,0 +1,84 @@
+{
+ "format": 1,
+ "plugin": "elasticsearch-no-auth",
+ "address": "172.28.0.83",
+ "hostname": null,
+ "service": {
+  "port": 9200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rtsp",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.83:9200/",
+    "status": 200,
+    "headers": [
+     [
+      "x-elastic-product",
+      "Elasticsearch"
+     ],
+     [
+      "content-type",
+      "application/json; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "547"
+     ]
+    ],
+    "body": "ewogICJuYW1lIiA6ICI0ZDExZTM0ZWIzYjMiLAogICJjbHVzdGVyX25hbWUiIDogImRvY2tlci1jbHVzdGVyIiwKICAiY2x1c3Rlcl91dWlkIiA6ICJXMHYtcVRSYlE2eTRrNnpDMkVRU29nIiwKICAidmVyc2lvbiIgOiB7CiAgICAibnVtYmVyIiA6ICI3LjE3LjI1IiwKICAgICJidWlsZF9mbGF2b3IiIDogImRlZmF1bHQiLAogICAgImJ1aWxkX3R5cGUiIDogImRvY2tlciIsCiAgICAiYnVpbGRfaGFzaCIgOiAiZjliNmI1N2QxZDBmNzZlMmQxNDI5MWMwNGZiNTBhYmViNjQyY2ZiZiIsCiAgICAiYnVpbGRfZGF0ZSIgOiAiMjAyNC0xMC0xNlQyMjowNjozNi45MDQ3MzI4MTBaIiwKICAgICJidWlsZF9zbmFwc2hvdCIgOiBmYWxzZSwKICAgICJsdWNlbmVfdmVyc2lvbiIgOiAiOC4xMS4zIiwKICAgICJtaW5pbXVtX3dpcmVfY29tcGF0aWJpbGl0eV92ZXJzaW9uIiA6ICI2LjguMCIsCiAgICAibWluaW11bV9pbmRleF9jb21wYXRpYmlsaXR5X3ZlcnNpb24iIDogIjYuMC4wLWJldGExIgogIH0sCiAgInRhZ2xpbmUiIDogIllvdSBLbm93LCBmb3IgU2VhcmNoIgp9Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_cat/indices?h=index",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.83:9200/_cat/indices?h=index",
+    "status": 200,
+    "headers": [
+     [
+      "x-elastic-product",
+      "Elasticsearch"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "12"
+     ]
+    ],
+    "body": "bGFiLXBsYW50ZWQK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Elasticsearch 7.17.25 with xpack.security.enabled=false and one planted index (Nmap named the port rtsp).",
+  "contains": "listed 1 indices"
+ }
+}

@@ -1,0 +1,58 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "172.28.0.103",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ms-wbt-server",
+  "product": "xrdp",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "xrdp",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:jay_sorg:xrdp:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {
+    "rdp-enum-encryption": "ERROR: Script execution failed (use -d to debug)"
+   }
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AwAAEw7gAAAAAAABAAgAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AwAAEw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 15,
+     "data": "DtAAABI0AAIBCAABAAAA"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "selected TLS without CredSSP",
+  "note": "Live recording (Nmap engine): xrdp 0.9.21 with security_layer=tls (TLS without NLA, planted). Nmap 7.93 rdp-enum-encryption fails here (asn1.lua decodeLength in enum_ciphers), so the check falls back to its own X.224 Connection Request offering only PROTOCOL_SSL; the server's RDP_NEG_RSP selects PROTOCOL_SSL."
+ }
+}

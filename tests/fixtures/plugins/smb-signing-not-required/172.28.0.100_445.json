@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "plugin": "smb-signing-not-required",
+ "address": "172.28.0.100",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb2-security-mode"
+   ],
+   "result": {
+    "smb2-security-mode": "311: Message signing enabled but not required"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "does not require message signing",
+  "note": "NSE result transplanted: the live scan recorded {} because the framework drops <hostscript> output (smb-protocols and smb2-security-mode are hostrule scripts). The text is the real output of Nmap 7.93 run directly in the lab against this host with the framework's options, passed through sanitize_text. Samba 4.17 with server signing = auto (planted)."
+ }
+}

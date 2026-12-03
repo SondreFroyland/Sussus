@@ -1,0 +1,572 @@
+"""Check family "netsvc" (SMB, RDP, DNS): lab recordings and hostile-input parsing.
+
+The plugins live in sussus/plugins_builtin until the family moves to the built-in
+directory. They are loaded the way ``--plugin-dir`` loads them (including the
+safety check), every lab transcript of the family is replayed, and the
+parsers are fed malformed and hostile answers: a target's reply is untrusted.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from sussus.findings.models import Confidence
+from sussus.plugins.api import Plugin
+from sussus.plugins.replay import ReplayContext
+from tests.helpers import builtin_plugins
+
+ROOT = Path(__file__).parents[2]
+PLUGINS: dict[str, Plugin] = builtin_plugins("dns_*.py", "rdp_*.py", "smb*.py")
+FIXTURES = ROOT / "tests" / "fixtures" / "plugins"
+RECORDINGS = sorted(path for pid in PLUGINS for path in (FIXTURES / pid).glob("*.json"))
+DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in RECORDINGS}
+
+
+def module(plugin_id: str) -> ModuleType:
+    return sys.modules[type(PLUGINS[plugin_id]).__module__]
+
+
+AXFR = module("dns-zone-transfer")
+RESOLVER = module("dns-open-resolver")
+
+
+def test_family_has_its_five_plugins() -> None:
+    assert set(PLUGINS) == {
+        "smbv1-enabled",
+        "smb-signing-not-required",
+        "rdp-no-nla",
+        "dns-zone-transfer",
+        "dns-open-resolver",
+    }
+
+
+def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
+    kinds: dict[str, set[bool]] = {pid: set() for pid in PLUGINS}
+    for path in RECORDINGS:
+        assert DATA[path]["plugin"] == path.parent.name
+        kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
+    assert all(k == {True, False} for k in kinds.values()), kinds
+
+
+@pytest.mark.parametrize("path", RECORDINGS, ids=lambda p: f"{p.parent.name}/{p.stem}")
+async def test_replay(path: Path) -> None:
+    data: dict[str, Any] = DATA[path]
+    plugin = PLUGINS[data["plugin"]]
+    ctx = ReplayContext(data)
+    assert plugin.applies(ctx.service)
+    observations = await plugin.run(ctx)
+    ctx.finish()
+    expect = data["expect"]
+    assert len(observations) == expect["observations"], expect.get("note", "")
+    if "contains" in expect:
+        assert any(expect["contains"] in o.summary for o in observations)
+    for observation in observations:
+        assert observation.summary and observation.confidence
+
+
+# --- helpers ------------------------------------------------------------------
+
+
+def service(port: int, name: str) -> dict[str, Any]:
+    return {"port": port, "proto": "tcp", "state": "open", "name": name}
+
+
+def nse_ctx(plugin_id: str, port: int, name: str, script: str, output: str | None) -> ReplayContext:
+    result = {} if output is None else {script: output}
+    events = [{"type": "nse", "scripts": [script], "result": result}]
+    return ReplayContext(
+        {"format": 1, "plugin": plugin_id, "address": "192.0.2.5", "hostname": None,
+         "service": service(port, name), "events": events}
+    )  # fmt: skip
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def tcp_event(sent: bytes, replies: list[bytes]) -> dict[str, Any]:
+    """A TCP session as the DNS plugins read it: a length prefix, then the message."""
+    steps: list[dict[str, Any]] = [{"op": "send", "data": b64(sent)}]
+    for reply in replies:
+        steps.append({"op": "read_exactly", "max": 2, "data": b64(reply[:2])})
+        if len(reply) >= 2:
+            size = struct.unpack("!H", reply[:2])[0]
+            if size >= 12:
+                steps.append({"op": "read_exactly", "max": size, "data": b64(reply[2:])})
+    return {"type": "tcp", "steps": steps}
+
+
+def dns_ctx(plugin_id: str, hostname: str | None, events: list[dict[str, Any]]) -> ReplayContext:
+    return ReplayContext(
+        {"format": 1, "plugin": plugin_id, "address": "192.0.2.53", "hostname": hostname,
+         "service": service(53, "domain"), "events": events}
+    )  # fmt: skip
+
+
+def name(text: str) -> bytes:
+    return b"".join(bytes([len(p)]) + p.encode() for p in text.split(".")) + b"\x00"
+
+
+def rr(owner: bytes, rtype: int, rdata: bytes = b"\x00" * 4) -> bytes:
+    return owner + struct.pack("!HHIH", rtype, 1, 300, len(rdata)) + rdata
+
+
+def message(ident: int, flags: int, question: bytes, answers: list[bytes]) -> bytes:
+    qd = 1 if question else 0
+    body = struct.pack("!6H", ident, flags, qd, len(answers), 0, 0) + question + b"".join(answers)
+    return struct.pack("!H", len(body)) + body
+
+
+ZONE = "netsvc.lab.test"
+AXFR_Q = name(ZONE) + struct.pack("!2H", 252, 1)
+SOA = rr(name(ZONE), 6, b"\x00" * 22)
+
+
+def axfr_reply(answers: list[bytes], *, flags: int = 0x8400, question: bytes = AXFR_Q) -> bytes:
+    return message(AXFR.QUERY_ID, flags, question, answers)
+
+
+def _claims_65535() -> bytes:
+    body = struct.pack("!6H", AXFR.QUERY_ID, 0x8400, 1, 0xFFFF, 0, 0) + AXFR_Q + SOA
+    return struct.pack("!H", len(body)) + body
+
+
+SOA_CLAIMS_65535 = _claims_65535()
+
+
+# --- SMB ----------------------------------------------------------------------
+
+SMB1_LAB = "dialects: NT LM 0.12 (SMBv1) [dangerous, but default] 202 210 300 302 311"
+
+
+def test_smb_dialects_parse_both_spellings() -> None:
+    parse = type(PLUGINS["smbv1-enabled"]).parse  # type: ignore[attr-defined]
+    assert parse(SMB1_LAB) == ["NT LM 0.12", "202", "210", "300", "302", "311"]
+    documented = (
+        "\n  dialects:\n    NT LM 0.12 (SMBv1) [dangerous, but default]\n    2.0.2\n    3.1.1"
+    )
+    assert parse(documented) == ["NT LM 0.12", "2.0.2", "3.1.1"]
+    assert parse("dialects: 210 300 302 311") == ["210", "300", "302", "311"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "ERROR: Script execution failed (use -d to debug)",
+        "No dialects accepted. Something may be blocking the responses",
+        "banner NT LM 0.12 dialects: 311",  # dialect outside the table
+        "dialects:",
+        "dialects: \x00\x01 nothing here",
+        "x" * 100_000 + " dialects: NT LM 0.12",
+    ],
+)
+def test_smb_dialects_refuse_other_text(text: str) -> None:
+    parse = type(PLUGINS["smbv1-enabled"]).parse  # type: ignore[attr-defined]
+    assert parse(text) is None
+
+
+async def test_smbv1_needs_script_output() -> None:
+    ctx = nse_ctx("smbv1-enabled", 445, "microsoft-ds", "smb-protocols", None)
+    assert await PLUGINS["smbv1-enabled"].run(ctx) == []
+    ctx = nse_ctx("smbv1-enabled", 139, "netbios-ssn", "smb-protocols", SMB1_LAB)
+    [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
+    assert "NT LM 0.12, 2.0.2, 2.1, 3.0, 3.0.2, 3.1.1)" in obs.summary
+    assert obs.confidence is Confidence.CONFIRMED
+
+
+@pytest.mark.parametrize(
+    ("text", "reported"),
+    [
+        ("311: Message signing enabled but not required", True),
+        ("3.1.1: Message signing enabled but not required", True),
+        ("202: Message signing is disabled and not required!", True),
+        ("311: Message signing enabled and required", False),
+        ("311: Message signing is disabled!", False),
+        ("311: Message signing enabled but not required trailing", False),
+        ("Couldn't establish a SMBv2 connection.", False),
+        ("ERROR: Script execution failed (use -d to debug)", False),
+        ("", False),
+    ],
+)
+async def test_smb_signing_states(text: str, reported: bool) -> None:
+    ctx = nse_ctx("smb-signing-not-required", 445, "microsoft-ds", "smb2-security-mode", text)
+    observations = await PLUGINS["smb-signing-not-required"].run(ctx)
+    assert len(observations) == int(reported)
+
+
+# --- RDP ----------------------------------------------------------------------
+
+RDP_XRDP = (
+    "Security layer CredSSP (NLA): SUCCESS CredSSP with Early User Auth: SUCCESS "
+    "Native RDP: SUCCESS RDSTLS: SUCCESS SSL: SUCCESS RDP Encryption level: Low "
+    "40-bit RC4: SUCCESS RDP Protocol Version: RDP 5.x, 6.x, 7.x, or 8.x server"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "confidence", "contains"),
+    [
+        (RDP_XRDP, Confidence.CONFIRMED, "only standard RDP security"),
+        ("Security layer CredSSP (NLA): SUCCESS SSL: SUCCESS", Confidence.CONFIRMED, "only TLS"),
+        (
+            "Security layer CredSSP (NLA): Unknown Native RDP: Unknown SSL: Unknown",
+            Confidence.PROBABLE,
+            "no security negotiation data",
+        ),
+        ("Security layer CredSSP (NLA): SUCCESS RDP Protocol Version: RDP 5.x", None, ""),
+        ("Security layer CredSSP (NLA): SUCCESS CredSSP with Early User Auth: SUCCESS", None, ""),
+        ("Security layer", None, ""),
+        ("", None, ""),
+    ],
+)
+async def test_rdp_layers(text: str, confidence: Confidence | None, contains: str) -> None:
+    ctx = nse_ctx("rdp-no-nla", 3389, "ms-wbt-server", "rdp-enum-encryption", text)
+    observations = await PLUGINS["rdp-no-nla"].run(ctx)
+    if confidence is None:
+        assert observations == []
+    else:
+        [obs] = observations
+        assert obs.confidence is confidence and contains in obs.summary
+
+
+RDP = module("rdp-no-nla")
+NSE_ERROR = "ERROR: Script execution failed (use -d to debug)"
+# Live X.224 Connection Confirm PDUs from the lab for the fixed request (PROTOCOL_SSL only).
+CONFIRM_RDP = bytes.fromhex("03 00 00 13 0e d0 00 00 12 34 00 02 01 08 00 00 00 00 00")  # .102
+CONFIRM_SSL = bytes.fromhex("03 00 00 13 0e d0 00 00 12 34 00 02 01 08 00 01 00 00 00")  # .103
+CONFIRM_HYBRID_REQUIRED = bytes.fromhex("03 00 00 13 0e d0 00 00 00 00 00 03 00 08 00 05 00 00 00")
+
+
+def rdp_fallback_ctx(reply: bytes, script_text: str = NSE_ERROR) -> ReplayContext:
+    steps: list[dict[str, Any]] = [
+        {"op": "send", "data": b64(RDP.NEG_REQ_SSL)},
+        {"op": "read_exactly", "max": 4, "data": b64(reply[:4])},
+    ]
+    if len(reply) >= 4 and reply[0] == 3 and 11 <= struct.unpack("!H", reply[2:4])[0] <= 64:
+        size = struct.unpack("!H", reply[2:4])[0] - 4
+        steps.append({"op": "read_exactly", "max": size, "data": b64(reply[4:])})
+    events = [
+        {
+            "type": "nse",
+            "scripts": ["rdp-enum-encryption"],
+            "result": {"rdp-enum-encryption": script_text},
+        },
+        {"type": "tcp", "steps": steps},
+    ]
+    return ReplayContext(
+        {"format": 1, "plugin": "rdp-no-nla", "address": "192.0.2.5", "hostname": None,
+         "service": service(3389, "ms-wbt-server"), "events": events}
+    )  # fmt: skip
+
+
+def test_rdp_request_is_the_documented_one() -> None:
+    # MS-RDPBCGR 4.1.1 layout without the cookie; RDP_NEG_REQ with PROTOCOL_SSL.
+    assert RDP.NEG_REQ_SSL == (
+        b"\x03\x00\x00\x13" + b"\x0e\xe0\x00\x00\x00\x00\x00" + b"\x01\x00\x08\x00\x01\x00\x00\x00"
+    )
+    assert b"mstshash" not in RDP.NEG_REQ_SSL
+
+
+@pytest.mark.parametrize(
+    ("reply", "confidence", "contains"),
+    [
+        (CONFIRM_SSL, Confidence.CONFIRMED, "selected TLS without CredSSP"),
+        (CONFIRM_RDP, Confidence.CONFIRMED, "selected standard RDP security"),
+        (bytes.fromhex("0300000b06d00000123400"), Confidence.PROBABLE, "no security negotiation"),
+        (
+            bytes.fromhex("030000130ed000000000000300080002000000"),  # SSL_NOT_ALLOWED_BY_SERVER
+            Confidence.PROBABLE,
+            "standard RDP security only",
+        ),
+        (CONFIRM_HYBRID_REQUIRED, None, ""),
+        (bytes.fromhex("030000130ed000000000000300080001000000"), None, ""),  # SSL_REQUIRED
+        (bytes.fromhex("030000130ed000000000000200080002000000"), None, ""),  # HYBRID selected
+        (bytes.fromhex("030000130ed000000000000200080008000000"), None, ""),  # HYBRID_EX
+        (bytes.fromhex("030000130ee000000000000200080001000000"), None, ""),  # CR, not CC
+        (bytes.fromhex("030000130ed000000000000400080001000000"), None, ""),  # unknown type
+        (bytes.fromhex("030000130ed000000000000200090001000000"), None, ""),  # length 9
+        (bytes.fromhex("030000130fd000000000000200080001000000"), None, ""),  # LI 15
+        (bytes.fromhex("020000130ed000000000000200080001000000"), None, ""),  # TPKT version 2
+        (bytes.fromhex("030100130ed000000000000200080001000000"), None, ""),  # reserved set
+        (bytes.fromhex("030000140ed00000000000020008000100000000"), None, ""),  # LI vs length
+        (bytes.fromhex("030000130ed0000000000002000800010000"), None, ""),  # truncated body
+        (bytes.fromhex("0300ffff"), None, ""),  # length beyond the cap: body never read
+        (bytes.fromhex("03000005"), None, ""),  # length too short
+        (b"SSH-2.0-OpenSSH\r\n"[:4], None, ""),  # not TPKT
+        (b"\x03\x00", None, ""),  # connection closed
+        (b"", None, ""),
+    ],
+)
+async def test_rdp_x224_fallback(
+    reply: bytes, confidence: Confidence | None, contains: str
+) -> None:
+    ctx = rdp_fallback_ctx(reply)
+    observations = await PLUGINS["rdp-no-nla"].run(ctx)
+    ctx.finish()
+    if confidence is None:
+        assert observations == []
+    else:
+        [obs] = observations
+        assert obs.confidence is confidence and contains in obs.summary
+
+
+async def test_rdp_fallback_only_when_the_script_table_is_missing() -> None:
+    # Empty output (script did not run) and a real table never open a connection.
+    for text in (None, "", RDP_XRDP, "Security layer", "Security layer CredSSP (NLA): SUCCESS"):
+        ctx = nse_ctx("rdp-no-nla", 3389, "ms-wbt-server", "rdp-enum-encryption", text)
+        await PLUGINS["rdp-no-nla"].run(ctx)
+        ctx.finish()
+    for other in ("Failed to connect to server", "Native RDP: SUCCESS", "x" * 10_000):
+        ctx = rdp_fallback_ctx(CONFIRM_SSL, other)
+        [obs] = await PLUGINS["rdp-no-nla"].run(ctx)
+        ctx.finish()
+        assert other[:50] in obs.excerpt and "02 01 08 00 01" in obs.excerpt
+        assert len(obs.excerpt) < 400
+
+
+# --- DNS zone transfer ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("hostname", "zones"),
+    [
+        (None, []),
+        ("", []),
+        ("localhost", []),
+        ("lab.test", ["lab.test"]),
+        ("NS1.Netsvc.Lab.Test.", ["netsvc.lab.test", "ns1.netsvc.lab.test"]),
+        ("10.0.0.1", []),
+    ],
+)
+def test_candidate_zones(hostname: str | None, zones: list[str]) -> None:
+    assert AXFR.candidate_zones(hostname) == zones
+
+
+async def test_axfr_without_hostname_sends_nothing() -> None:
+    ctx = dns_ctx("dns-zone-transfer", None, [])
+    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    ctx.finish()
+
+
+async def test_axfr_stops_after_twenty_records_and_keeps_five_names() -> None:
+    hosts = [rr(name(f"h{i}.{ZONE}"), 1) for i in range(30)]
+    first = axfr_reply([SOA, *hosts[:10]])
+    second = axfr_reply(hosts[10:], question=b"")
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, second])]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert "20 records read (the check stopped after 20 records)" in obs.summary
+    assert obs.excerpt.count(",") == 4 and obs.confidence is Confidence.CONFIRMED
+
+
+async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
+    refused = axfr_reply([], flags=0x8005)
+    own_q = name(f"ns1.{ZONE}") + struct.pack("!2H", 252, 1)
+    soa = rr(name(f"ns1.{ZONE}"), 6, b"\x00" * 22)
+    whole = message(AXFR.QUERY_ID, 0x8400, own_q, [soa, rr(name(f"ns1.{ZONE}"), 1), soa])
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [refused]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [whole]),
+    ]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert "3 records read (the whole zone)" in obs.summary
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        axfr_reply([rr(name(ZONE), 2), SOA]),  # first record is not the SOA
+        axfr_reply([rr(name("other.test"), 6)]),  # SOA of another zone
+        axfr_reply([]),  # no records at all
+        axfr_reply([SOA], flags=0x0400),  # QR clear
+        axfr_reply([SOA], flags=0x8400 | (4 << 11)),  # opcode not QUERY
+        axfr_reply([SOA], flags=0x8009),  # NOTAUTH
+        axfr_reply([SOA], question=name("other.test") + struct.pack("!2H", 252, 1)),
+        axfr_reply([SOA], question=b""),  # first message without the question
+        message(0x1234, 0x8400, AXFR_Q, [SOA]),  # wrong ID
+        axfr_reply([SOA])[:-5],  # record data runs past the message
+        b"\x00\x05hello",  # shorter than a header
+        b"\x00",  # connection closed inside the length prefix
+        b"",  # nothing at all
+        SOA_CLAIMS_65535,  # ANCOUNT 65535 with only the SOA in the message
+    ],
+)
+async def test_axfr_hostile_or_refused_answers(reply: bytes) -> None:
+    # Hostname ns1.<zone>: the zone is tried first, then the name itself (EOF here).
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [reply]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+    ]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    ctx.finish()
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [axfr_reply([SOA]), b""],  # only the SOA, then EOF: what any SOA query returns
+        [axfr_reply([SOA]), b"\x00\x05hello"],  # only the SOA, then a malformed message
+        [axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")],  # SOA, then SERVFAIL
+    ],
+)
+async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes]) -> None:
+    # Regression: one SOA record was reported as a confirmed zone transfer.
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), replies),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+    ]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    ctx.finish()
+
+
+async def test_axfr_compressed_owner_names_are_followed() -> None:
+    # Owner "netsvc.lab.test" as a pointer to the question name at offset 12.
+    soa = b"\xc0\x0c" + SOA[len(name(ZONE)) :]
+    host = b"\x03www\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + b"\x00" * 4
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([soa, host, soa])])]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert f"www.{ZONE}" in obs.excerpt and "the whole zone" in obs.summary
+
+
+async def test_axfr_keeps_records_read_before_a_malformed_message() -> None:
+    first = axfr_reply([SOA, rr(name(f"a.{ZONE}"), 1)])
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, b"\x00\x05hello"])]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert "2 records read (the server ended the transfer early)" in obs.summary
+
+
+async def test_axfr_keeps_records_read_before_an_error_rcode() -> None:
+    # Regression: a SERVFAIL partway through used to discard the records already sent.
+    first = axfr_reply([SOA, *(rr(name(f"h{i}.{ZONE}"), 1) for i in range(5))])
+    servfail = axfr_reply([], flags=0x8402, question=b"")
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, servfail])]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert "6 records read (the server ended the transfer early)" in obs.summary
+    assert obs.confidence is Confidence.CONFIRMED
+
+
+async def test_axfr_empty_zone_is_still_a_transfer() -> None:
+    # SOA, SOA: a complete transfer of a zone with nothing else in it.
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, SOA])])]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert "2 records read (the whole zone)" in obs.summary
+
+
+@pytest.mark.parametrize(
+    ("data", "offset"),
+    [
+        (b"\xc0\x00", 0),  # points at itself
+        (b"\x00" * 12 + b"\xc0\x0e\x00", 12),  # points forward
+        (b"\x00" * 12 + b"\x03abc\xc0\x0c", 12),  # loop through an earlier label
+        (b"\x00" * 12 + b"\x40abc\x00", 12),  # reserved label type 01
+        (b"\x00" * 12 + b"\x80abc\x00", 12),  # reserved label type 10
+        (b"\x00" * 12 + b"\x05ab", 12),  # label runs past the message
+        (b"\x00" * 12 + b"\x03abc", 12),  # no terminating zero
+        (b"\x00" * 12 + b"\xc0", 12),  # truncated pointer
+        (b"\x00" * 12 + (b"\x3f" + b"a" * 63) * 4 + b"\x00", 12),  # longer than 255 octets
+    ],
+)
+def test_read_name_rejects_malformed(data: bytes, offset: int) -> None:
+    with pytest.raises(AXFR.Malformed):
+        AXFR.read_name(data, offset)
+
+
+def test_read_name_escapes_unprintable_bytes() -> None:
+    owner, end = AXFR.read_name(b"\x04a\nb\x00\x04TEST\x00", 0)
+    assert owner == "a\\010b\\000.test" and end == 11
+
+
+def test_axfr_query_is_fixed() -> None:
+    assert AXFR.axfr_query(ZONE) == message(AXFR.QUERY_ID, 0, AXFR_Q, [])
+    with pytest.raises(ValueError):
+        AXFR.encode_name("bad..name")
+    with pytest.raises(ValueError):
+        AXFR.encode_name("æ.test")
+
+
+# --- DNS open resolver ----------------------------------------------------------
+
+Q = RESOLVER.QUESTION
+
+
+def resolver_ctx(reply: bytes) -> ReplayContext:
+    return dns_ctx("dns-open-resolver", None, [tcp_event(RESOLVER.query(), [reply])])
+
+
+def a_record(address: bytes = bytes([192, 0, 2, 1])) -> bytes:
+    return b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + address
+
+
+@pytest.mark.parametrize(
+    ("flags", "answers", "confidence", "contains"),
+    [
+        (0x8180, [a_record()], Confidence.CONFIRMED, "192.0.2.1"),
+        (0x8182, [], Confidence.PROBABLE, "rcode 2"),  # SERVFAIL, RA set
+        (0x8180, [], Confidence.PROBABLE, "rcode 0"),  # NODATA, RA set
+        (0x8580, [a_record()], Confidence.PROBABLE, "authoritatively"),  # AA and RA
+        (0x8100, [a_record()], None, ""),  # RA clear
+        (0x8185, [], None, ""),  # REFUSED with RA set
+        (0x8183, [], None, ""),  # NXDOMAIN
+        (0x0180, [a_record()], None, ""),  # QR clear
+        (0x8180 | (2 << 11), [a_record()], None, ""),  # opcode STATUS
+    ],
+)
+async def test_resolver_flags(
+    flags: int, answers: list[bytes], confidence: Confidence | None, contains: str
+) -> None:
+    reply = message(RESOLVER.QUERY_ID, flags, Q, answers)
+    observations = await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply))
+    if confidence is None:
+        assert observations == []
+    else:
+        [obs] = observations
+        assert obs.confidence is confidence and contains in obs.summary + obs.excerpt
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        message(0x1111, 0x8180, Q, [a_record()]),  # wrong ID
+        message(RESOLVER.QUERY_ID, 0x8180, name("example.org") + Q[-4:], [a_record()]),
+        message(RESOLVER.QUERY_ID, 0x8180, b"", [a_record()]),  # no question
+        message(RESOLVER.QUERY_ID, 0x8180, Q, [a_record()])[:-2],  # truncated message
+        message(RESOLVER.QUERY_ID, 0x8180, Q, [b"\xc0\x30" + a_record()[2:]]),  # forward ptr
+        b"\x00\x04abcd",
+        b"",
+    ],
+)
+async def test_resolver_hostile_answers(reply: bytes) -> None:
+    assert await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply)) == []
+
+
+def test_resolver_question_is_case_insensitive() -> None:
+    upper = b"\x07EXAMPLE\x03COM\x00" + Q[-4:]
+    reply = message(RESOLVER.QUERY_ID, 0x8180, upper, [a_record()])
+    flags, count, addresses = RESOLVER.parse_response(reply[2:])
+    assert (flags, count, addresses) == (0x8180, 1, ["192.0.2.1"])
+
+
+def test_resolver_sends_one_fixed_query() -> None:
+    assert RESOLVER.query() == message(RESOLVER.QUERY_ID, 0x0100, Q, [])

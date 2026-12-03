@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "172.28.0.102",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ms-wbt-server",
+  "product": "xrdp",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "xrdp",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:jay_sorg:xrdp:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {
+    "rdp-enum-encryption": "Security layer CredSSP (NLA): SUCCESS CredSSP with Early User Auth: SUCCESS Native RDP: SUCCESS RDSTLS: SUCCESS SSL: SUCCESS RDP Encryption level: Low 40-bit RC4: SUCCESS RDP Protocol Version: RDP 5.x, 6.x, 7.x, or 8.x server"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "only standard RDP security",
+  "note": "Live recording: xrdp 0.9.21 with security_layer=rdp (planted)."
+ }
+}

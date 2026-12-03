@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "plugin": "ssh-weak-kex",
+  "address": "172.28.0.63",
+  "hostname": null,
+  "service": {
+    "port": 22,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ssh",
+    "product": "OpenSSH",
+    "version": "6.7p1 Debian 5+deb8u8",
+    "extra_info": "protocol 1.5",
+    "os_hint": "Linux",
+    "banner": "OpenSSH 6.7p1 Debian 5+deb8u8 (protocol 1.5)",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openbsd:openssh:6.7:p1:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "read_until",
+          "marker": "Cg==",
+          "max": 4096,
+          "data": "U1NILTEuNS1PcGVuU1NIXzYuN3AxIERlYmlhbi01K2RlYjh1OAo="
+        },
+        {
+          "op": "send",
+          "data": "U1NILTIuMC1TdXNzdXNfc2Nhbm5lcg0K"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 0,
+    "note": "lab recording, Nmap engine: ssh-v1only (172.28.0.63): OpenSSH 6.7p1, Protocol 1 (SSH-1.5); no KEXINIT is read from a protocol-1-only server"
+  }
+}

@@ -1,0 +1,79 @@
+{
+ "format": 1,
+ "plugin": "http-risky-methods",
+ "address": "172.28.0.73",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "OPTIONS",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/",
+    "status": 405,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:51 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "150"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDA1IE5vdCBBbGxvd2VkPC90aXRsZT48L2hlYWQ+DQo8Ym9keT4NCjxjZW50ZXI+PGgxPjQwNSBOb3QgQWxsb3dlZDwvaDE+PC9jZW50ZXI+DQo8aHI+PGNlbnRlcj5uZ2lueDwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: nginx answers OPTIONS with 405 and no Allow header"
+ }
+}

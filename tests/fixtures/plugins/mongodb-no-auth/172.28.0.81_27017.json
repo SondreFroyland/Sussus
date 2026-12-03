@@ -1,0 +1,60 @@
+{
+ "format": 1,
+ "plugin": "mongodb-no-auth",
+ "address": "172.28.0.81",
+ "hostname": null,
+ "service": {
+  "port": 27017,
+  "proto": "tcp",
+  "state": "open",
+  "name": "mongod",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "OAAAAAEAAAAAAAAA3QcAAAAAAAAAIwAAABBidWlsZEluZm8AAQAAAAIkZGIABgAAAGFkbWluAAA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "EwcAABUAAAABAAAA3QcAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 1795,
+     "data": "AAAAAAD+BgAAAnZlcnNpb24ABwAAADQuNC4yOQACZ2l0VmVyc2lvbgApAAAAZjRkZGEzMjlhOTk4MTFjNzA3ZWIwNmQwNWFkMDIzNTk5ZjliZTI2MwAEbW9kdWxlcwAFAAAAAAJhbGxvY2F0b3IACQAAAHRjbWFsbG9jAAJqYXZhc2NyaXB0RW5naW5lAAYAAABtb3pqcwACc3lzSW5mbwALAAAAZGVwcmVjYXRlZAAEdmVyc2lvbkFycmF5ACEAAAAQMAAEAAAAEDEABAAAABAyAB0AAAAQMwAAAAAAAANvcGVuc3NsAFgAAAACcnVubmluZwAcAAAAT3BlblNTTCAxLjEuMWYgIDMxIE1hciAyMDIwAAJjb21waWxlZAAcAAAAT3BlblNTTCAxLjEuMWYgIDMxIE1hciAyMDIwAAADYnVpbGRFbnZpcm9ubWVudAAfBQAAAmRpc3Rtb2QACwAAAHVidW50dTIwMDQAAmRpc3RhcmNoAAcAAAB4ODZfNjQAAmNjADIAAAAvb3B0L21vbmdvZGJ0b29sY2hhaW4vdjMvYmluL2djYzogZ2NjIChHQ0MpIDguNS4wAAJjY2ZsYWdzAHUBAAAtZmZwLWNvbnRyYWN0PW9mZiAtZm5vLW9taXQtZnJhbWUtcG9pbnRlciAtZm5vLXN0cmljdC1hbGlhc2luZyAtZmFzeW5jaHJvbm91cy11bndpbmQtdGFibGVzIC1nZ2RiIC1wdGhyZWFkIC1XYWxsIC1Xc2lnbi1jb21wYXJlIC1Xbm8tdW5rbm93bi1wcmFnbWFzIC1XaW52YWxpZC1wY2ggLVdlcnJvciAtTzIgLVduby11bnVzZWQtbG9jYWwtdHlwZWRlZnMgLVduby11bnVzZWQtZnVuY3Rpb24gLVduby1kZXByZWNhdGVkLWRlY2xhcmF0aW9ucyAtV25vLXVudXNlZC1jb25zdC12YXJpYWJsZSAtV25vLXVudXNlZC1idXQtc2V0LXZhcmlhYmxlIC1Xbm8tbWlzc2luZy1icmFjZXMgLWZzdGFjay1wcm90ZWN0b3Itc3Ryb25nIC1mbm8tYnVpbHRpbi1tZW1jbXAAAmN4eAAyAAAAL29wdC9tb25nb2RidG9vbGNoYWluL3YzL2Jpbi9nKys6IGcrKyAoR0NDKSA4LjUuMAACY3h4ZmxhZ3MATgAAAC1Xb3ZlcmxvYWRlZC12aXJ0dWFsIC1Xbm8tbWF5YmUtdW5pbml0aWFsaXplZCAtZnNpemVkLWRlYWxsb2NhdGlvbiAtc3RkPWMrKzE3AAJsaW5rZmxhZ3MA6QAAAC1wdGhyZWFkIC1XbCwteixub3cgLXJkeW5hbWljIC1XbCwtLWZhdGFsLXdhcm5pbmdzIC1mc3RhY2stcHJvdGVjdG9yLXN0cm9uZyAtZnVzZS1sZD1nb2xkIC1XbCwtLW5vLXRocmVhZHMgLVdsLC0tYnVpbGQtaWQgLVdsLC0taGFzaC1zdHlsZT1nbnUgLVdsLC16LG5vZXhlY3N0YWNrIC1XbCwtLXdhcm4tZXhlY3N0YWNrIC1XbCwteixyZWxybyAtV2wsLXosb3JpZ2luIC1XbCwtLWVuYWJsZS1uZXctZHRhZ3MAAnRhcmdldF9hcmNoAAcAAAB4ODZfNjQAAnRhcmdldF9vcwAGAAAAbGludXgAAmNwcGRlZmluZXMAZQEAAFNBRkVJTlRfVVNFX0lOVFJJTlNJQ1MgMCBQQ1JFX1NUQVRJQyBOREVCVUcgX1hPUEVOX1NPVVJDRSA3MDAgX0dOVV9TT1VSQ0UgX0ZPUlRJRllfU09VUkNFIDIgQk9PU1RfVEhSRUFEX1ZFUlNJT04gNSBCT09TVF9USFJFQURfVVNFU19EQVRFVElNRSBCT09TVF9TWVNURU1fTk9fREVQUkVDQVRFRCBCT09TVF9NQVRIX05PX0xPTkdfRE9VQkxFX01BVEhfRlVOQ1RJT05TIEJPT1NUX0VOQUJMRV9BU1NFUlRfREVCVUdfSEFORExFUiBCT09TVF9MT0dfTk9fU0hPUlRIQU5EX05BTUVTIEJPT1NUX0xPR19VU0VfTkFUSVZFX1NZU0xPRyBCT09TVF9MT0dfV0lUSE9VVF9USFJFQURfQVRUUiBBQlNMX0ZPUkNFX0FMSUdORURfQUNDRVNTAAAQYml0cwBAAAAACGRlYnVnAAAQbWF4QnNvbk9iamVjdFNpemUAAAAAAQRzdG9yYWdlRW5naW5lcwBMAAAAAjAABwAAAGJpZ2dpZQACMQAIAAAAZGV2bnVsbAACMgARAAAAZXBoZW1lcmFsRm9yVGVzdAACMwALAAAAd2lyZWRUaWdlcgAAAW9rAAAAAAAAAPA/AA=="
+    },
+    {
+     "op": "send",
+     "data": "RwAAAAIAAAAAAAAA3QcAAAAAAAAAMgAAABBsaXN0RGF0YWJhc2VzAAEAAAAIbmFtZU9ubHkAAQIkZGIABgAAAGFkbWluAAA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "hQAAABYAAAACAAAA3QcAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 117,
+     "data": "AAAAAABwAAAAAW9rAAAAAAAAAAAAAmVycm1zZwAuAAAAY29tbWFuZCBsaXN0RGF0YWJhc2VzIHJlcXVpcmVzIGF1dGhlbnRpY2F0aW9uABBjb2RlAA0AAAACY29kZU5hbWUADQAAAFVuYXV0aG9yaXplZAAA"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin: MongoDB 4.4 with a root user (--auth): buildInfo answers, listDatabases fails with code 13 Unauthorized."
+ }
+}

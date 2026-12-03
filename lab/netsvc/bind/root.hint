@@ -1,0 +1,3 @@
+; Root hints for the lab resolvers: the fake root at 172.28.0.112.
+.                   3600000 IN NS   a.root.lab.test.
+a.root.lab.test.    3600000 IN A    172.28.0.112

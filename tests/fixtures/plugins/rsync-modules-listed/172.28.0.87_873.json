@@ -1,0 +1,49 @@
+{
+ "format": 1,
+ "plugin": "rsync-modules-listed",
+ "address": "172.28.0.87",
+ "hostname": null,
+ "service": {
+  "port": 873,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rsync",
+  "product": "",
+  "version": "",
+  "extra_info": "protocol version 32",
+  "os_hint": "",
+  "banner": "(protocol version 32)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read_until",
+     "marker": "Cg==",
+     "max": 1024,
+     "data": "QFJTWU5DRDogMzIuMCBtZDUgbWQ0CkxhYiByc3luYyBtaXJyb3IgKHBsYW50ZWQgd2Vha25lc3M6IG1vZHVsZXMgYXJlIGxpc3RlZCkKQ29udGFjdCAgICAgICAgCWxhYkBleGFtcGxlLmludmFsaWQKCg=="
+    },
+    {
+     "op": "send",
+     "data": "QFJTWU5DRDogMzEuMAoK"
+    },
+    {
+     "op": "read_until",
+     "marker": "QFJTWU5DRDogRVhJVAo=",
+     "max": 65536,
+     "data": "cHVibGljICAgICAgICAgCWxhYiBwdWJsaWMgc2hhcmUKYmFja3VwcyAgICAgICAgCWxhYiBiYWNrdXBzCkBSU1lOQ0Q6IEVYSVQK"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "listed 2 modules to an unauthenticated client: public, backups.",
+  "note": "rsync 3.4.3 daemon with two listable modules (one of them with auth users) and a motd whose second line has a TAB at column 15, like a module line; the motd and the empty line that ends it arrive with the greeting. Only the two modules count."
+ }
+}

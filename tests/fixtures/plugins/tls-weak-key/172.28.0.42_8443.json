@@ -1,0 +1,41 @@
+{
+ "format": 1,
+ "plugin": "tls-weak-key",
+ "address": "172.28.0.42",
+ "hostname": null,
+ "service": {
+  "port": 8443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tls",
+   "result": {
+    "version": "TLSv1.3",
+    "cipher": "TLS_AES_256_GCM_SHA384",
+    "bits": 256,
+    "cert_der": "MIIDxTCCAi2gAwIBAgICEAEwDQYJKoZIhvcNAQEEBQAwHDEaMBgGA1UEAwwRU3Vzc3VzIExhYiBUTFMgQ0EwHhcNNDAwMTAxMDAwMDAwWhcNNDEwMTAxMDAwMDAwWjAaMRgwFgYDVQQDDA9ub3R5ZXQubGFiLnRlc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDIR6dinX3VKzsgObuPP1dKx3znRzxGbXXjof9gIFa5ddT9PyN/DLTiGiYFv7eL89mHlcLxSJW8YE92IkPBQvMGA5HME7VyTN3YafAvD7cxkSwphoVmYXOkr2Eyo2hCMLReXUapmio4oYjpHgHxY07U8K9vb/uPWdqNWX+pWxo1xDSLI54eYig93hP4srIfKcBs0UTpLPnniYOQShe+L5OgwBqJp/YuIeeBSM2gS+3OnUtrK+IHyCr+Y+F3eMbKBPDA4yck098ez1QLOgkKJEt3IIOpcbWcWMzzq9KlrxuBSmBZ2vLMzTULchNBsyuy3MSsTROeHm2xpbJHnj7ErKsJAgMBAAGjgZIwgY8wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCBaAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFBQbZkrUXou/cXU43pAR7FRV/+rKMB8GA1UdIwQYMBaAFGhKzjbd+Y/5by6Pou5EN6kdkD7vMBoGA1UdEQQTMBGCD25vdHlldC5sYWIudGVzdDANBgkqhkiG9w0BAQQFAAOCAYEAAULqpT29NGX3l9X+rd+TC00wnvv5r9O71Abmv/mlXFhnaTrGFC0snrb4FSH9Xm2OlT4P9C+bbSQvizsad4Ik9cN9sAD1IMYI5KEi9lMr5RVO5KoddzlBKTMdRLJIurFla8csjrLyoQOh2T5IFp7oFmfSXrJq0QdNtL6ybrRX7A3FQ8POqkcxTlJZWX3bpFLPA0O98USMcl8hI6uCaC/TOw4B7XEoIgR94Fxt9uxZpKjBmu8qiWXv5JcpDcDJNhbBxGUv6J3YtkbWD/3/5gj/xwU4YjiVlgNi5Kdq26gZCUbP2k1RNohhCencpWcChKPFNhjPANn0pgGuE+WpzEUs1ObFAOIOeOFFLwnylgiHs+BIaFBanQxQ4ffEafk3Udh7kd/Tq/n9qbjZIDMmoREgs+zEzARB8Rnux5P2FQQK8Y3APMfkP3dDZV8vw7RnPpECwTqTpwGxotLv6U/bwUTOF2dtLQnVHAhHZEtsvi+/dtf3RTJHpukjC/oLe2RWGZ8W"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "MD5 with RSA",
+  "note": "lab, Nmap engine: lab-CA-issued leaf, modern TLS, not valid before 2040 and signed with MD5: RSA-2048 key is fine, MD5 signature is not"
+ }
+}

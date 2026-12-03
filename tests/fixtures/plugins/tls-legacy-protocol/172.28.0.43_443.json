@@ -1,0 +1,45 @@
+{
+ "format": 1,
+ "plugin": "tls-legacy-protocol",
+ "address": "172.28.0.43",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMAAEsBAABHAwAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "SFRUUC8="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "lab, Nmap engine: plain HTTP on port 443 (nginx answers HTTP/1.1 400): not TLS, so nothing is reported"
+ }
+}

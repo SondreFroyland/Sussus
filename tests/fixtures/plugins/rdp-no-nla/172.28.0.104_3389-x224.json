@@ -1,0 +1,55 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "172.28.0.104",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ms-wbt-server",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {
+    "rdp-enum-encryption": "ERROR: Script execution failed (use -d to debug)"
+   }
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AwAAEw7gAAAAAAABAAgAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AwAAEw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 15,
+     "data": "DtAAAAAAAAMACAAFAAAA"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Hardened twin (FreeRDP 2 shadow server, /sec:nla), fallback path. PARTLY TRANSPLANTED: the NSE error text is the .103 result (a live check run of .104 hits the 60 s plugin timeout because of -sV); the X.224 Connection Confirm bytes were captured live from .104 in the lab with the same fixed request: RDP_NEG_FAILURE HYBRID_REQUIRED_BY_SERVER."
+ }
+}

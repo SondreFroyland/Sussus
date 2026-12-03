@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "plugin": "ssh-weak-kex",
+  "address": "172.28.0.62",
+  "hostname": null,
+  "service": {
+    "port": 22,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ssh",
+    "product": "OpenSSH",
+    "version": "6.7p1 Debian 5+deb8u8",
+    "extra_info": "protocol 1.99",
+    "os_hint": "Linux",
+    "banner": "OpenSSH 6.7p1 Debian 5+deb8u8 (protocol 1.99)",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openbsd:openssh:6.7:p1:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "read_until",
+          "marker": "Cg==",
+          "max": 4096,
+          "data": "U1NILTEuOTktT3BlblNTSF82LjdwMSBEZWJpYW4tNStkZWI4dTgK"
+        },
+        {
+          "op": "send",
+          "data": "U1NILTIuMC1TdXNzdXNfc2Nhbm5lcg0K"
+        },
+        {
+          "op": "read_exactly",
+          "max": 5,
+          "data": "AAADrAQ="
+        },
+        {
+          "op": "read_exactly",
+          "max": 939,
+          "data": "FFwYnKtYJ6qw/KAOx8HQhN4AAACWY3VydmUyNTUxOS1zaGEyNTZAbGlic3NoLm9yZyxlY2RoLXNoYTItbmlzdHAyNTYsZWNkaC1zaGEyLW5pc3RwMzg0LGVjZGgtc2hhMi1uaXN0cDUyMSxkaWZmaWUtaGVsbG1hbi1ncm91cC1leGNoYW5nZS1zaGEyNTYsZGlmZmllLWhlbGxtYW4tZ3JvdXAxNC1zaGExAAAAJ3NzaC1yc2EsZWNkc2Etc2hhMi1uaXN0cDI1Nixzc2gtZWQyNTUxOQAAAGxhZXMxMjgtY3RyLGFlczE5Mi1jdHIsYWVzMjU2LWN0cixhZXMxMjgtZ2NtQG9wZW5zc2guY29tLGFlczI1Ni1nY21Ab3BlbnNzaC5jb20sY2hhY2hhMjAtcG9seTEzMDVAb3BlbnNzaC5jb20AAABsYWVzMTI4LWN0cixhZXMxOTItY3RyLGFlczI1Ni1jdHIsYWVzMTI4LWdjbUBvcGVuc3NoLmNvbSxhZXMyNTYtZ2NtQG9wZW5zc2guY29tLGNoYWNoYTIwLXBvbHkxMzA1QG9wZW5zc2guY29tAAAA1XVtYWMtNjQtZXRtQG9wZW5zc2guY29tLHVtYWMtMTI4LWV0bUBvcGVuc3NoLmNvbSxobWFjLXNoYTItMjU2LWV0bUBvcGVuc3NoLmNvbSxobWFjLXNoYTItNTEyLWV0bUBvcGVuc3NoLmNvbSxobWFjLXNoYTEtZXRtQG9wZW5zc2guY29tLHVtYWMtNjRAb3BlbnNzaC5jb20sdW1hYy0xMjhAb3BlbnNzaC5jb20saG1hYy1zaGEyLTI1NixobWFjLXNoYTItNTEyLGhtYWMtc2hhMQAAANV1bWFjLTY0LWV0bUBvcGVuc3NoLmNvbSx1bWFjLTEyOC1ldG1Ab3BlbnNzaC5jb20saG1hYy1zaGEyLTI1Ni1ldG1Ab3BlbnNzaC5jb20saG1hYy1zaGEyLTUxMi1ldG1Ab3BlbnNzaC5jb20saG1hYy1zaGExLWV0bUBvcGVuc3NoLmNvbSx1bWFjLTY0QG9wZW5zc2guY29tLHVtYWMtMTI4QG9wZW5zc2guY29tLGhtYWMtc2hhMi0yNTYsaG1hYy1zaGEyLTUxMixobWFjLXNoYTEAAAAVbm9uZSx6bGliQG9wZW5zc2guY29tAAAAFW5vbmUsemxpYkBvcGVuc3NoLmNvbQAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 1,
+    "contains": "diffie-hellman-group14-sha1 (MAY, SHA-1)",
+    "note": "lab recording, Nmap engine: ssh-legacy (172.28.0.62): OpenSSH 6.7p1, Protocol 2,1 (SSH-1.99), default algorithms"
+  }
+}

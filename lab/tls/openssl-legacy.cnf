@@ -1,0 +1,15 @@
+# OpenSSL policy for the deliberately weak server (172.28.0.40), selected with
+# OPENSSL_CONF in compose.d/tls.yml. OpenSSL 3.0 applies system_default when
+# a TLS context is created, before nginx loads the certificate; without
+# SECLEVEL=0 it refuses the 1024-bit, SHA-1 certificate and TLS 1.0/1.1.
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+MinProtocol = TLSv1
+CipherString = ALL:eNULL:@SECLEVEL=0

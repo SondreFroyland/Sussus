@@ -1,0 +1,41 @@
+{
+ "format": 1,
+ "plugin": "tls-cert-expired",
+ "address": "172.28.0.40",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tls",
+   "result": {
+    "version": "TLSv1.2",
+    "cipher": "ECDHE-RSA-AES256-GCM-SHA384",
+    "bits": 256,
+    "cert_der": "MIIB/zCCAWigAwIBAgICEAAwDQYJKoZIhvcNAQEFBQAwHTEbMBkGA1UEAwwSd3JvbmctbmFtZS5pbnZhbGlkMB4XDTIwMDEwMTAwMDAwMFoXDTIxMDEwMTAwMDAwMFowHTEbMBkGA1UEAwwSd3JvbmctbmFtZS5pbnZhbGlkMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCzzaYNydq5tWZSfTazWgvObDQ20VAtfKcwWzv3M591RmIT4s3F0oZHtJ6Wy1GJ1lgHbB+JODm2+5uw+AzR2NTpRkRPa2PTRb1YT2bD/pWaXQhtdpdx5V6Nhi9cY3jAg/ekK4eNtlWOLQ5grEK02Vgl9XPVOTsHlM84DLoEoBmSfwIDAQABo04wTDAMBgNVHRMBAf8EAjAAMB0GA1UdEQQWMBSCEndyb25nLW5hbWUuaW52YWxpZDAdBgNVHQ4EFgQUS5fTvgDK8oPufHkihEl8mf9P7dAwDQYJKoZIhvcNAQEFBQADgYEAXO0MSDijy5zcuaSlVVYZATxcd4TMocJolCg275NQLrNcqUHBg/4SUa9iK4ZmYMBIxd816WEqHxhkmHRRAEiUlqAhhpnoR1bRUAB1+WV4rGnh+0/Xz0UDPij1ZuKajPTMxyNnWjj0u95lQZRHuhrkeMC+XIhzOUX0v4zcDE3Li0g="
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "expired on 2021-01-01",
+  "note": "lab, Nmap engine: self-signed certificate valid 2020-01-01 to 2021-01-01"
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "format": 1,
+ "plugin": "telnet-cleartext",
+ "address": "172.28.0.92",
+ "hostname": null,
+ "service": {
+  "port": 23,
+  "proto": "tcp",
+  "state": "open",
+  "name": "telnet",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read",
+     "max": 1024,
+     "data": ""
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Negative control: busybox httpd on port 23 (named telnet by Nmap's port table) sends nothing."
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "format": 1,
+ "plugin": "dns-open-resolver",
+ "address": "172.28.0.112",
+ "hostname": null,
+ "service": {
+  "port": 53,
+  "proto": "tcp",
+  "state": "open",
+  "name": "domain",
+  "product": "ISC BIND",
+  "version": "9.18.49-1~deb12u3",
+  "extra_info": "Debian Linux",
+  "os_hint": "Linux",
+  "banner": "ISC BIND 9.18.49-1~deb12u3 (Debian Linux)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:isc:bind:9.18.49-1\\~deb12u3:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AB1TcwEAAAEAAAAAAAAHZXhhbXBsZQNjb20AAAEAAQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AC0="
+    },
+    {
+     "op": "read_exactly",
+     "max": 45,
+     "data": "U3OFAAABAAEAAAAAB2V4YW1wbGUDY29tAAABAAHADAABAAEAAAEsAASsHABw"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Live recording: authoritative server for example.com with recursion no (AA set, RA clear)."
+ }
+}

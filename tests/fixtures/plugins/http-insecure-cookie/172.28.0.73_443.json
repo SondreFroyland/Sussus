@@ -1,0 +1,95 @@
+{
+ "format": 1,
+ "plugin": "http-insecure-cookie",
+ "address": "172.28.0.73",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.28.0.73/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:31 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: hardened nginx, Secure; HttpOnly; SameSite=Lax over HTTPS"
+ }
+}

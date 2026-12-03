@@ -1,0 +1,927 @@
+{
+ "format": 1,
+ "plugin": "http-exposed-backup",
+ "address": "172.28.0.73",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/backup.zip",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.tar.gz",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/backup.tar.gz",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.tgz",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/backup.tgz",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/site.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/site.zip",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/www.zip",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/www.zip",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/backup.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/backup.sql",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/db.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/db.sql",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/dump.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/dump.sql",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/database.sql",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/database.sql",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/index.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/index.php.bak",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/config.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/config.php.bak",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/wp-config.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/wp-config.php.bak",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/config.inc.php.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/config.inc.php.bak",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/web.config.bak",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.73/web.config.bak",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:50 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:01 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "etag",
+      "\"6b109c9d-155\""
+     ],
+     [
+      "access-control-allow-origin",
+      "https://app.lab.test"
+     ],
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "set-cookie",
+      "labcart=lab-dummy-not-a-secret; Path=/; Secure; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=63072000; includeSubDomains"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+PG1ldGEgY2hhcnNldD0idXRmLTgiPjx0aXRsZT5MYWIgc2luZ2xlLXBhZ2UgYXBwPC90aXRsZT48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJhcHAiPgo8aDE+TGFiIHNpbmdsZS1wYWdlIGFwcDwvaDE+CjxwPkluZGV4IG9mIC8gaXMgd2hlcmUgb3VyIGRvY3Mgc3RhcnQuIHJlZjogcmVmcy9oZWFkcy9tYWluIGlzIGEgZ2l0IHRlcm0uPC9wPgo8cD5Ob3RlczogW2NvcmVdIHNldHRpbmdzLCBQSyBhbmQgREJfUEFTU1dPUkQ9ZXhhbXBsZSBhcHBlYXIgaGVyZSBvbmx5IGFzIHByb3NlLjwvcD4KPC9kaXY+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: soft-404 answering 200 text/html for every backup name"
+ }
+}

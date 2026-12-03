@@ -1,0 +1,40 @@
+{
+ "format": 1,
+ "plugin": "tls-cert-hostname-mismatch",
+ "address": "172.28.0.41",
+ "hostname": "WWW.Lab.Test.",
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tls",
+   "result": {
+    "version": "TLSv1.3",
+    "cipher": "TLS_AES_256_GCM_SHA384",
+    "bits": 256,
+    "cert_der": "MIID0jCCAjqgAwIBAgICIAEwDQYJKoZIhvcNAQELBQAwHDEaMBgGA1UEAwwRU3Vzc3VzIExhYiBUTFMgQ0EwHhcNMjYxMjAyMjIzMzI3WhcNNDYxMTI3MjIzMzI3WjAXMRUwEwYDVQQDDAx3d3cubGFiLnRlc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQC3wP0mcKStCgSMRrOFKaGUgwur4DJmclHrO80A4WZjb6aD8HYIbYgEKsX48Y9Yak9fAmJtNSlxXn4s/YffuoM0G3tl4s5SOzN9r7+8sQi3wUHKCReKgx9xGwWXNQrOnpntRqdJUyV0N1ul9QqhUfBKOsr0A3sPNYjIuu5Q+v05tz72TLyDdPEu4xHuG5O9Bhveec3pWUk0wjHgqHCUhS9dYykM4aGAPmAn/5Sme5LqTffJvul3WJ8HokynVVVbsLnGGx1+w0DcwuDlgodbp8ikjcdl0CE+0t3oDvt92oqoFAe4tPDmiTykjGSc7jFI6Jw6YX3kh6hzDvMO8E67yflVAgMBAAGjgaIwgZ8wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCBaAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFJxJYtYKVJKTb2H1KOWbtvoQ0QcOMB8GA1UdIwQYMBaAFGhKzjbd+Y/5by6Pou5EN6kdkD7vMCoGA1UdEQQjMCGCDHd3dy5sYWIudGVzdIIRdGxzLWdvb2QubGFiLnRlc3QwDQYJKoZIhvcNAQELBQADggGBADalYbUaflBgwHLC47biy7pVPHFmbNG+ZyaNuah2Uhdt4CixO6yPS3iYTqYZJJHD/W9cNVNd5FewYFBLFKC6tuDX3r/CLM9pt7q9jeazm8rJoPW1QAA6FPKHgTpeT5D2mIhsDyzPs329oi55emFUS9oexnFCwZF7BRhENNQGR00hNwTpBg+3DaSF+IgAQwQvDNUnNdkfkfJc6IOsD+txTZrM2xieR/AaTkF+/QCrkH0kVmY+LLlvE1d4lnnAhjrOS+IehE5P97PHGnTPPWeS0g0wA9wwqAKMXSWMiseAVEG2LJPhdwiHoYVWAbwybxzWjTXvjd63R/km/aQa6atK1sGjzrQvSdc6wh0Qne/R7pA3ZVnNA8KTd9gJTWQr6l91n8AiYf5JI4xqb6iTQKBtD19XxyIl9wtW/VaF3Y2pZb76YrqeLXwFUtyhoOyyn9zNfIDVoCV1r6ChNxJuOyke1Ci7HTQGRFw3HW5bjRqp/O4Inhd/yHPnSLlEX4tutcboeQ=="
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "synthetic: hostname set by hand on the handshake recorded with 172.28.0.41; matches SAN www.lab.test case-insensitively, trailing dot ignored"
+ }
+}

@@ -1,0 +1,82 @@
+{
+ "format": 1,
+ "plugin": "http-exposed-env",
+ "address": "172.28.0.70",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.62",
+  "extra_info": "(Debian)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.62 ((Debian))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/.env",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.70/.env",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Thu, 03 Dec 2026 00:07:27 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Debian)"
+     ],
+     [
+      "last-modified",
+      "Wed, 02 Dec 2026 22:33:15 GMT"
+     ],
+     [
+      "etag",
+      "\"ae-661ae3a93868a\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "174"
+     ],
+     [
+      "set-cookie",
+      "labsession=lab-dummy-not-a-secret; Path=/"
+     ],
+     [
+      "set-cookie",
+      "labprefs=dark; Path=/; SameSite=None"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "IyBTdXNzdXMgbGFiOiBkdW1teSB2YWx1ZXMgb25seQpBUFBfRU5WPWxhYgpBUFBfS0VZPWJhc2U2NDpiR0ZpTFdSMWJXMTVMVzV2ZEMxaExYTmxZM0psZEE9PQpEQl9IT1NUPWRiLmxhYi50ZXN0CkRCX1VTRVJOQU1FPWxhYl9kdW1teV91c2VyCkRCX1BBU1NXT1JEPWxhYi1kdW1teS1ub3QtYS1zZWNyZXQK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "dotenv file of 5",
+  "note": "planted: .env with dummy values in the web root"
+ }
+}

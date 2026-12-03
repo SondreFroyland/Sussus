@@ -1,0 +1,30 @@
+; Zone served by the AXFR-open server (172.28.0.110) and its hardened twin
+; (172.28.0.111). More than 20 records, so the check's 20-record cap is used.
+; Every address is inside the netsvc range of the lab.
+$TTL 300
+@               IN SOA  ns1.netsvc.lab.test. hostmaster.netsvc.lab.test. (
+                        2026120201 3600 600 86400 300 )
+@               IN NS   ns1.netsvc.lab.test.
+@               IN NS   ns2.netsvc.lab.test.
+ns1             IN A    172.28.0.110
+ns2             IN A    172.28.0.111
+files           IN A    172.28.0.100
+files-hardened  IN A    172.28.0.101
+rdp             IN A    172.28.0.102
+rdp-tls         IN A    172.28.0.103
+root-dns        IN A    172.28.0.112
+resolver        IN A    172.28.0.113
+resolver-closed IN A    172.28.0.114
+intranet        IN A    172.28.0.105
+vpn             IN A    172.28.0.106
+backup          IN A    172.28.0.107
+mail            IN A    172.28.0.108
+wiki            IN A    172.28.0.109
+build           IN A    172.28.0.115
+db01            IN A    172.28.0.116
+db02            IN A    172.28.0.117
+legacy          IN A    172.28.0.118
+printer         IN A    172.28.0.105
+erp             IN A    172.28.0.106
+hr              IN A    172.28.0.107
+@               IN TXT  "lab zone for the netsvc checks"

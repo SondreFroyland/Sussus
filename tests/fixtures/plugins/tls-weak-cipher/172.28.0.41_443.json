@@ -1,0 +1,145 @@
+{
+ "format": 1,
+ "plugin": "tls-weak-cipher",
+ "address": "172.28.0.41",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "nginx 1.27.5",
+  "tls": true,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAG8BAABrAwMAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAEgABAAIAO8ABwAbAC8AQwBUA/wEAADAACgAKAAgAHQAXABgAGQALAAIBAAANABgAFgQBBQEGAQQDBQMGAwgECAUIBgIBAgM="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMDAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAH0BAAB5AwMAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIAA0ADoAbABtAKYApwBGAIkAGAAaABvAFsAXwBjAGQD/AQAAMAAKAAoACAAdABcAGAAZAAsAAgEAAA0AGAAWBAEFAQYBBAMFAwYDCAQIBQgGAgECAw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMDAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAFUBAABRAwEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAFAADAAYACAALAA4AEQAUABcAGQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMBAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AkY="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAGsBAABnAwMAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAADgAEAAXAAsAHwAzAEQD/AQAAMAAKAAoACAAdABcAGAAZAAsAAgEAAA0AGAAWBAEFAQYBBAMFAwYDCAQIBQgGAgECAw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMDAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAE8BAABLAwIAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAADgAHAAkADAAPABIAFQD/AQAAFAAKAAoACAAdABcAGAAZAAsAAgEA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMCAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AkY="
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMBAHEBAABtAwMAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAFAAKAA0AEAATABbAA8AIwA3AEgD/AQAAMAAKAAoACAAdABcAGAAZAAsAAgEAAA0AGAAWBAEFAQYBBAMFAwYDCAQIBQgGAgECAw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "FQMDAAI="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "Aig="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "lab, Nmap engine: hardened twin: TLS 1.2/1.3 only, AEAD suites, valid RSA-2048/SHA-256 cert from the lab CA; handshake_failure alerts"
+ }
+}

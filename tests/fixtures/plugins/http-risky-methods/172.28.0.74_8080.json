@@ -1,0 +1,61 @@
+{
+ "format": 1,
+ "plugin": "http-risky-methods",
+ "address": "172.28.0.74",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache Tomcat",
+  "version": "9.0.97",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Apache Tomcat 9.0.97",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:tomcat:9.0.97:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "OPTIONS",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.74:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "allow",
+      "GET, HEAD, POST, OPTIONS"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:51 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "negative control: Tomcat defaults (TRACE disabled)"
+ }
+}

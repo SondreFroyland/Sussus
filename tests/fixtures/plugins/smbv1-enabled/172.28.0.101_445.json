@@ -1,0 +1,38 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "172.28.0.101",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "4.6.2",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Samba smbd 4.6.2",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:4.6.2:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {
+    "smb-protocols": "dialects: 210 300 302 311"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "NSE result transplanted: the live scan recorded {} because the framework drops <hostscript> output (smb-protocols and smb2-security-mode are hostrule scripts). The text is the real output of Nmap 7.93 run directly in the lab against this host with the framework's options, passed through sanitize_text. Hardened twin: server min protocol = SMB2_10."
+ }
+}

@@ -1,0 +1,15 @@
+# Lab only. OpenSSH 6.7 has no sshd_config.d, so this is the whole file.
+Port 22
+Protocol 2,1
+HostKey /etc/ssh/ssh_host_key
+HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_ed25519_key
+UsePrivilegeSeparation yes
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+PubkeyAuthentication no
+RSAAuthentication no
+RhostsRSAAuthentication no
+PermitRootLogin no
+UsePAM no

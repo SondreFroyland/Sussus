@@ -1,0 +1,120 @@
+# Check family "services" (unauthenticated access), range 172.28.0.80-98.
+#
+# Planted weaknesses in the base lab used by this family: anonymous vsftpd
+# .21, MongoDB without auth .31, Memcached without auth .32. The rest are
+# here, each next to a hardened twin that must NOT be reported.
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/services.yml up -d --build --wait <svc-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+x-es: &es
+  image: docker.elastic.co/elasticsearch/elasticsearch:7.17.25
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+  mem_limit: 1g
+
+services:
+  svc-ftp-noanon:
+    build: ./services/ftp-noanon
+    ulimits:
+      nofile: { soft: 1024, hard: 1024 }  # see the base ftp service
+    networks:
+      labnet: { ipv4_address: 172.28.0.80 }
+
+  svc-mongo-auth:
+    image: mongo:4.4.29
+    environment:
+      # Setting a root user makes the image start mongod with --auth.
+      MONGO_INITDB_ROOT_USERNAME: labadmin
+      MONGO_INITDB_ROOT_PASSWORD: lab-only-not-a-secret
+    networks:
+      labnet: { ipv4_address: 172.28.0.81 }
+
+  svc-memcached-auth:
+    image: memcached:1.6.32
+    # -Y: ASCII protocol authentication (memcached 1.5.15+); also turns off
+    # UDP and the binary protocol. Unauthenticated commands get CLIENT_ERROR.
+    command: ["memcached", "-Y", "/etc/memcached/authfile"]
+    volumes:
+      - ./services/memcached-auth/authfile:/etc/memcached/authfile:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.82 }
+
+  svc-es-open:
+    <<: *es
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms256m -Xmx256m
+      ingest.geoip.downloader.enabled: "false"
+    # Plants one index (lab-planted) on first start, then only reads.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs localhost:9200/lab-planted >/dev/null || curl -fs -XPUT localhost:9200/lab-planted >/dev/null"]
+      interval: 5s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.83 }
+
+  svc-es-secured:
+    <<: *es
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      ELASTIC_PASSWORD: lab-only-not-a-secret
+      ES_JAVA_OPTS: -Xms256m -Xmx256m
+      ingest.geoip.downloader.enabled: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs -u elastic:lab-only-not-a-secret localhost:9200/lab-planted >/dev/null || curl -fs -u elastic:lab-only-not-a-secret -XPUT localhost:9200/lab-planted >/dev/null"]
+      interval: 5s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.84 }
+
+  # STUBS, not Docker daemons: they serve a fixed /version body (see the Dockerfile).
+  svc-docker-open:
+    build: ./services/docker-stub
+    environment: { STUB_MODE: open }
+    networks:
+      labnet: { ipv4_address: 172.28.0.85 }
+
+  svc-docker-denied:
+    build: ./services/docker-stub
+    environment: { STUB_MODE: denied }
+    networks:
+      labnet: { ipv4_address: 172.28.0.86 }
+
+  svc-rsync-open:
+    build: ./services/rsync
+    environment: { RSYNC_CONF: /etc/rsyncd-open.conf }
+    networks:
+      labnet: { ipv4_address: 172.28.0.87 }
+
+  svc-rsync-closed:
+    build: ./services/rsync
+    environment: { RSYNC_CONF: /etc/rsyncd-closed.conf }
+    networks:
+      labnet: { ipv4_address: 172.28.0.88 }
+
+  svc-vnc-open:
+    build: ./services/vnc
+    environment: { VNC_SECURITY: None }
+    networks:
+      labnet: { ipv4_address: 172.28.0.89 }
+
+  svc-vnc-password:
+    build: ./services/vnc
+    environment: { VNC_SECURITY: VncAuth }
+    networks:
+      labnet: { ipv4_address: 172.28.0.90 }
+
+  svc-telnet:
+    build: ./services/telnet
+    networks:
+      labnet: { ipv4_address: 172.28.0.91 }
+
+  # Negative control: a web server on the Telnet port, no Telnet negotiation.
+  svc-port23-http:
+    build: ./services/telnet
+    command: ["busybox-extras", "httpd", "-f", "-p", "23", "-h", "/srv/www"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.92 }

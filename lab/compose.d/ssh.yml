@@ -1,0 +1,29 @@
+# SSH check family (ssh-weak-kex, ssh-weak-cipher, ssh-weak-mac,
+# ssh-protocol-v1): planted weaknesses and their hardened twin, 172.28.0.60-.64.
+# Build contexts are relative to lab/, the directory of the first compose file.
+# No ports are published; nobody can log in to any of these servers.
+services:
+  # Current OpenSSH offering legacy key exchange, CBC ciphers and weak MACs.
+  ssh-weak:
+    build: ./ssh/weak
+    networks:
+      labnet: { ipv4_address: 172.28.0.60 }
+
+  # Hardened twin: the same OpenSSH with modern algorithms only.
+  ssh-hardened:
+    build: ./ssh/hardened
+    networks:
+      labnet: { ipv4_address: 172.28.0.61 }
+
+  # OpenSSH 6.7 with protocol 1 and 2: identifies as SSH-1.99.
+  ssh-legacy:
+    build: ./ssh/legacy
+    networks:
+      labnet: { ipv4_address: 172.28.0.62 }
+
+  # The same image speaking protocol 1 only: identifies as SSH-1.5.
+  ssh-v1only:
+    build: ./ssh/legacy
+    command: ["/usr/sbin/sshd", "-D", "-e", "-o", "Protocol=1"]
+    networks:
+      labnet: { ipv4_address: 172.28.0.63 }

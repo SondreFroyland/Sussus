@@ -1,0 +1,41 @@
+{
+ "format": 1,
+ "plugin": "tls-legacy-protocol",
+ "address": "172.28.0.43",
+ "hostname": null,
+ "service": {
+  "port": 443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "https",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "FgMAAEsBAABHAwAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHwAAIMATwBTACcAKADMAOQAvADXAEgAWAArAEQAFAAQACQD/AQA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 5,
+     "data": "SFRUUC8="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "lab, connect engine (service named from the port table, tls=False): plain HTTP on port 443 (nginx answers HTTP/1.1 400): not TLS, so nothing is reported"
+ }
+}

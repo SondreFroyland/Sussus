@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "plugin": "ssh-protocol-v1",
+  "address": "172.28.0.61",
+  "hostname": null,
+  "service": {
+    "port": 22,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ssh",
+    "product": "OpenSSH",
+    "version": "9.2p1 Debian 2+deb12u10",
+    "extra_info": "protocol 2.0",
+    "os_hint": "Linux",
+    "banner": "OpenSSH 9.2p1 Debian 2+deb12u10 (protocol 2.0)",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openbsd:openssh:9.2:p1:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "read_until",
+          "marker": "Cg==",
+          "max": 4096,
+          "data": "U1NILTIuMC1PcGVuU1NIXzkuMnAxIERlYmlhbi0yK2RlYjEydTEwDQo="
+        },
+        {
+          "op": "send",
+          "data": "U1NILTIuMC1TdXNzdXNfc2Nhbm5lcg0K"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 0,
+    "note": "lab recording, Nmap engine: ssh-hardened (172.28.0.61): OpenSSH 9.2p1, modern algorithms only (SSH-2.0)"
+  }
+}

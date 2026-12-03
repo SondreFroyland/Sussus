@@ -1,0 +1,78 @@
+{
+ "format": 1,
+ "plugin": "http-default-page",
+ "address": "172.28.0.75",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.62",
+  "extra_info": "(Unix)",
+  "os_hint": "",
+  "banner": "Apache httpd 2.4.62 ((Unix))",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.75/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Wed, 02 Dec 2026 22:37:47 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.62 (Unix)"
+     ],
+     [
+      "last-modified",
+      "Mon, 11 Jun 2007 18:53:14 GMT"
+     ],
+     [
+      "etag",
+      "\"2d-432a5e4a73a80\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "45"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ]
+    ],
+    "body": "PGh0bWw+PGJvZHk+PGgxPkl0IHdvcmtzITwvaDE+PC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Apache httpd default",
+  "note": "planted: stock httpd image 'It works!' page"
+ }
+}

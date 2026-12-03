@@ -235,3 +235,38 @@ def test_the_namespace_has_no_network_but_loopback(info: BrowserInfo) -> None:
     ).stdout
     interfaces = {line.split(":", 1)[0].strip() for line in out.splitlines()[2:]}
     assert interfaces == {"lo"}, out
+
+
+async def test_the_operator_session_goes_with_every_browser_request(
+    info: BrowserInfo, audit_path: Path
+) -> None:
+    """``session: cookie``: the browser's requests to the target carry the
+    operator's cookie (before any the page set itself), and it is never logged."""
+    page = (
+        '<!doctype html><html><body><script>document.cookie = "page=2; path=/";'
+        'fetch("/app/ok").then(r => r.text()).then(t => { document.title = t; });'
+        "</script></body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/app/ok":
+            return httpx.Response(200, headers={"content-type": "text/plain"}, text="ok")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=handler)
+    audit = AuditLog(audit_path)
+    net = GuardedNet(make_guard(["10.20.0.0/24", "www.lab.test"]), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    secret = "sid=0p3r4t0r"
+    async with BrowserSession(
+        info, http, net, SITE, label=SITE + "/app/", user_agent=UA, cookie=secret
+    ) as b:
+        visit = await b.visit(SITE + "/app/start", settle=2)
+    await http.aclose()
+    audit.close()
+
+    assert visit.status == 200, visit
+    cookies = {r.url.path: r.headers.get("cookie", "") for r in backend.http_requests}
+    assert cookies["/app/start"] == secret
+    assert cookies["/app/ok"] == f"{secret}; page=2"  # the page's own cookie kept after it
+    assert "0p3r4t0r" not in audit_path.read_text("utf-8")

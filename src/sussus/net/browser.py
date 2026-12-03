@@ -217,7 +217,10 @@ class BrowserSession:
         user_agent: str,
         page_budget: int = PAGE_REQUEST_BUDGET,
         init_scripts: Sequence[str] = (),
+        cookie: str | None = None,
     ) -> None:
+        """``cookie``: the operator's session (a Cookie header value) for the
+        origin, added to every request the browser makes there; never recorded."""
         allowed = _origin(origin)
         if allowed is None:
             raise ValueError("origin must be an http(s) URL")
@@ -229,6 +232,7 @@ class BrowserSession:
         self._user_agent = user_agent
         self._page_budget = page_budget
         self._init_scripts = tuple(init_scripts)
+        self._cookie = cookie
         self._visit: BrowserVisit | None = None
         self._opening = False  # our own new_page() is not a popup
         self._tasks: set[asyncio.Future[Any]] = set()
@@ -337,7 +341,10 @@ class BrowserSession:
             await route.abort("blockedbyclient")
             return
         visit.fetched += 1
-        headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARDED}
+        headers = {k.lower(): v for k, v in request.headers.items() if k.lower() in FORWARDED}
+        if self._cookie:
+            own = headers.pop("cookie", "")
+            headers["cookie"] = f"{self._cookie}; {own}" if own else self._cookie
         try:
             result = await self._http.request(
                 method,

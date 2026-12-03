@@ -1,0 +1,17 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("nav_new") }}{% endblock %}
+{% block content %}
+<h1>{{ t("choose_profile") }}</h1>
+<p class="help">{{ t("choose_profile_help") }}</p>
+{% if problem %}<p class="error-box">{{ problem }}</p>{% endif %}
+<div class="cards">
+{% for c in cards %}
+  <a class="card" href="/new?profile={{ c.profile.id }}">
+    <h3>{{ c.text.name }}</h3>
+    <p>{{ c.text.description }}</p>
+    <p class="small muted">{{ t("ports") }}: {{ c.profile.ports }} · {{ c.checks }}{% if not c.builtin %} · {{ t("custom") }}{% endif %}</p>
+    <span class="button">{{ t("use_profile") }} →</span>
+  </a>
+{% endfor %}
+</div>
+{% endblock %}

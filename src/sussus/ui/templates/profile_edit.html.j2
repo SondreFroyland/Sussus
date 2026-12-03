@@ -1,0 +1,41 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("profiles_title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("edit") if values.editing else t("new_profile") }}</h1>
+{% include "_errors.html.j2" %}
+<form method="post" action="/profiles/save" class="form">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="editing" value="{{ '1' if values.editing else '0' }}">
+<fieldset>
+  <div class="row">
+    <div><label for="id">{{ t("profile_id") }}</label>
+      <input id="id" name="id" value="{{ values.id }}" pattern="[a-z0-9][a-z0-9\-]{1,39}" required {% if values.editing %}readonly{% endif %}>
+      <p class="help">{{ t("profile_id_help") }}</p></div>
+    <div><label for="name">{{ t("profile_name") }}</label><input id="name" name="name" value="{{ values.name }}" required></div>
+    <div><label for="ports">{{ t("ports") }}</label><input id="ports" name="ports" value="{{ values.ports }}" class="mono" required>
+      <p class="help">top-100, top-1000, 1-65535, 22,80,443</p></div>
+  </div>
+  <label for="description">{{ t("profile_description") }}</label>
+  <input id="description" name="description" value="{{ values.description }}">
+  <label class="check"><input type="checkbox" name="skip_discovery" {% if values.skip_discovery %}checked{% endif %}> {{ t("skip_discovery") }}</label>
+</fieldset>
+<fieldset>
+  <legend>{{ t("checks") }}</legend>
+  <label class="check"><input type="checkbox" name="checks_enabled" {% if values.checks_enabled %}checked{% endif %}> {{ t("checks_enabled") }}</label>
+  <div class="check-groups">
+  {% for category, metas in groups %}
+    <div class="group" data-group>
+      <label class="check group-head"><input type="checkbox" data-select-all> <strong>{{ category }}</strong> <span class="muted small">({{ t("category_all") }})</span></label>
+      {% for m in metas %}
+      <label class="check small"><input type="checkbox" name="check" value="{{ m.id }}" {% if m.id in values.selected %}checked{% endif %}> {{ m.name }} <span class="muted">· {{ m.severity.value }}</span></label>
+      {% endfor %}
+    </div>
+  {% endfor %}
+  </div>
+</fieldset>
+<div class="actions">
+  <a class="button" href="/profiles">{{ t("back") }}</a>
+  <button type="submit" class="primary">{{ t("save") }}</button>
+</div>
+</form>
+{% endblock %}

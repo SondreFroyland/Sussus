@@ -1,0 +1,33 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("new_scan_same") }}{% endblock %}
+{% block content %}
+<h1>{{ t("new_scan_same") }}: {{ eng.info.id }}</h1>
+{% include "_errors.html.j2" %}
+<form method="post" action="/engagements/{{ eng.info.id }}/scan" class="form">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<fieldset>
+  <legend>{{ t("choose_profile") }}</legend>
+  <div class="choices">
+  {% for pid, name, description, checks in profiles %}
+    <label class="choice"><input type="radio" name="profile" value="{{ pid }}" {% if pid == selected %}checked{% endif %}>
+      <strong>{{ name }}</strong><span class="help">{{ description }} ({{ checks }})</span></label>
+  {% endfor %}
+  </div>
+</fieldset>
+<fieldset>
+  <legend>{{ t("operator") }}</legend>
+  <label for="operator_name">{{ t("operator_name") }}</label>
+  <input id="operator_name" name="operator_name" value="{{ operator }}">
+</fieldset>
+<details class="panel">
+  <summary>{{ t("advanced") }}</summary>
+  <label for="ports">{{ t("ports_override") }}</label><input id="ports" name="ports">
+  <p class="help">{{ t("ports_override_help") }}</p>
+  <label class="check"><input type="checkbox" name="skip_discovery"> {{ t("skip_discovery") }}</label>
+</details>
+<div class="actions">
+  <a class="button" href="/engagements/{{ eng.info.id }}">{{ t("back") }}</a>
+  <button type="submit" class="primary">{{ t("preview") }} →</button>
+</div>
+</form>
+{% endblock %}

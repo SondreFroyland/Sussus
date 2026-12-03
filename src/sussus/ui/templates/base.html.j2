@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ t("app_title") }}{% endblock %} · Sussus</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Sussus <span class="muted">{{ version }}</span></a>
+  <nav>
+    <a href="/">{{ t("nav_home") }}</a>
+    <a href="/new" class="primary-link">{{ t("nav_new") }}</a>
+    <a href="/profiles">{{ t("nav_profiles") }}</a>
+    <a href="/lang?l={{ 'nb' if lang == 'en' else 'en' }}&amp;next=/" class="muted">{{ t("lang_switch") }}</a>
+  </nav>
+</header>
+{% if job %}
+<div class="banner">
+  {{ t("running_scan") }}: <strong>{{ job.engagement_id }}</strong> ·
+  <a href="/scans/{{ job.engagement_id }}/{{ job.scan_id }}">{{ t("open") }}</a>
+</div>
+{% endif %}
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>{{ t("authorised_only") }}</footer>
+</body>
+</html>

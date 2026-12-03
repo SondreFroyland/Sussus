@@ -304,11 +304,12 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             checks_enabled=request.plugins is not None,
             checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
             profile=None if request.profile is None else request.profile.record(),
+            skip_discovery=request.skip_discovery,
         )
-    except BaseException:
+    finally:
+        # The scan opens its own connection: it may run in another thread.
         store.close()
-        raise
-    return ScanSession(request, store, scan_id, info, confirmed_by)
+    return ScanSession(request, scan_id, info, confirmed_by)
 
 
 def start_scan(
@@ -338,7 +339,6 @@ class ScanSession:
     def __init__(
         self,
         request: ScanRequest,
-        store: EngagementStore,
         scan_id: str,
         nmap: NmapInfo | None,
         confirmed_by: str,
@@ -346,7 +346,6 @@ class ScanSession:
         self.request = request
         self.scan_id = scan_id
         self.confirmed_by = confirmed_by
-        self._store = store
         self._nmap = nmap
         self._stop_requested = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -365,9 +364,6 @@ class ScanSession:
         if loop is not None and stop is not None:
             loop.call_soon_threadsafe(stop.set)
 
-    def close(self) -> None:
-        self._store.close()
-
     def run(self, *, on_host: Callable[[Host], None] | None = None) -> ScanOutcome:
         """Run the scan to its end (completed, interrupted or paused). Closes the store.
 
@@ -378,6 +374,9 @@ class ScanSession:
         request = self.request
         loaded = request.loaded
         eng = loaded.engagement
+        # Opened here, in the thread that runs the scan (SQLite connections
+        # belong to the thread that made them).
+        self._store = EngagementStore(request.store_path)
         try:
             with AuditLog(request.audit_path) as audit:
                 audit.write(

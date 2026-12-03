@@ -1,0 +1,41 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("nav_home") }}{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>{{ t("tagline") }}</h1>
+  <a class="button primary big" href="/new">+ {{ t("nav_new") }}</a>
+</section>
+<h2>{{ t("engagements") }}</h2>
+{% if not engagements %}
+<p class="muted">{{ t("no_engagements") }}</p>
+{% else %}
+<table class="list">
+<thead><tr><th>{{ t("engagement") }}</th><th>{{ t("client") }}</th><th>{{ t("window") }}</th><th>{{ t("last_scan") }}</th><th>{{ t("scans") }}</th></tr></thead>
+<tbody>
+{% for e in engagements %}
+<tr>
+  <td><a href="/engagements/{{ e.id }}">{{ e.id }}</a></td>
+  {% if e.loaded %}
+  <td>{{ e.loaded.engagement.info.client }}{% if e.loaded.engagement.info.basis == "own_system" %} <span class="tag">lab</span>{% endif %}</td>
+  <td class="small">{{ e.loaded.engagement.info.window.start.strftime("%Y-%m-%d %H:%M") }} → {{ e.loaded.engagement.info.window.end.strftime("%Y-%m-%d %H:%M") }}</td>
+  {% else %}
+  <td colspan="2" class="bad">{{ t("broken_engagement") }}</td>
+  {% endif %}
+  <td>{% if e.scans %}{% set s = e.scans[-1] %}<a href="/scans/{{ e.id }}/{{ s.id }}">{{ s.started_at[:16].replace("T", " ") }}</a> {% set st = shown_status(s) %}<span class="status status-{{ st }}">{{ t("status_" ~ st) }}</span>{% else %}–{% endif %}</td>
+  <td>{{ e.scans|length }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<details class="panel">
+  <summary>{{ t("import_title") }}</summary>
+  {% with errors=import_errors %}{% include "_errors.html.j2" %}{% endwith %}
+  <form method="post" action="/engagements/import">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="help">{{ t("import_help") }}</p>
+    <textarea name="yaml" rows="12" class="mono" required></textarea>
+    <button type="submit">{{ t("import_button") }}</button>
+  </form>
+</details>
+{% endblock %}

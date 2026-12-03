@@ -1,0 +1,6 @@
+{% if errors %}
+<div class="error-box">
+  <strong>{{ t("fix_these") }}</strong>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}

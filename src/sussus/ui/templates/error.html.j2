@@ -1,0 +1,7 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p class="error-box">{{ message }}</p>
+<p><a href="/">{{ t("nav_home") }}</a></p>
+{% endblock %}

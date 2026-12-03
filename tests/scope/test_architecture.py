@@ -163,6 +163,9 @@ COMPOSITION_ROOT_NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
 # a process ("nmap --version") to learn what is installed.
 COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.nmap": frozenset({"find_nmap"}),
+    # The web UI's listener (127.0.0.1 only) and the browser launcher: started
+    # by the CLI, never by code that handles requests.
+    "sussus.net.ui_server": frozenset({"UiServer", "open_browser"}),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
 # that path from ``NmapInfo``, so both must come out of ``sussus.net`` only.

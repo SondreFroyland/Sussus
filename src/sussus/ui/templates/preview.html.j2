@@ -1,0 +1,42 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("preview_title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("preview_title") }}</h1>
+<p class="help">{{ t("preview_help") }}</p>
+{% include "_errors.html.j2" %}
+{% for n in notes %}<p class="note">{{ n }}</p>{% endfor %}
+<div class="two">
+<section class="panel">
+  {% include "_engagement_summary.html.j2" %}
+  <details><summary>engagement.yaml</summary><pre class="mono small">{{ yaml_text }}</pre></details>
+</section>
+<section class="panel">
+  <dl class="facts">
+    <dt>{{ t("profile") }}</dt><dd><strong>{{ profile_text.name }}</strong></dd>
+    <dt>{{ t("ports") }}</dt><dd>{{ plan.ports.describe() }}</dd>
+    <dt>{{ t("engine") }}</dt><dd>{{ plan.engine }}</dd>
+    <dt>{{ t("stages") }}</dt><dd><ol class="tight">{% for s in plan.stages %}<li>{{ s }}</li>{% endfor %}</ol></dd>
+    <dt>{{ t("checks") }}</dt><dd>{% if checks %}<details><summary>{{ t("n_checks", n=checks|length) }}</summary><ul class="tight small">{% for c in checks %}<li>{{ c.name }} <span class="muted">({{ c.id }})</span></li>{% endfor %}</ul></details>{% else %}{{ t("no_checks") }}{% endif %}</dd>
+    <dt>{{ t("would_scan") }}</dt><dd>{{ plan.targets|length }} {{ t("addresses") }}
+      {% if plan.targets %}<details><summary>…</summary><ul class="tight small mono">{% for x in plan.targets[:500] %}<li>{{ x.address }}</li>{% endfor %}</ul></details>{% endif %}</dd>
+    {% if plan.skipped %}<dt>{{ t("skipped") }}</dt><dd>{% for s in plan.skipped[:50] %}<span class="mono small">{{ s.address }}</span> <span class="small muted">{{ s.reason }}</span><br>{% endfor %}</dd>{% endif %}
+    {% if plan.deferred %}<dt>{{ t("deferred") }}</dt><dd>{% for d in plan.deferred %}<span class="mono small">{{ d.entry }}</span><br>{% endfor %}</dd>{% endif %}
+    {% if audit_head %}<dt>{{ t("audit_head") }}</dt><dd class="small mono">{{ audit_head[0] }} · {{ audit_head[1][:16] }}…</dd>{% endif %}
+  </dl>
+</section>
+</div>
+{% if plan.window_state != "open" %}
+<p class="warn-box">{{ t("window_state_not_open", state=plan.window_state) }}</p>
+{% else %}
+<form method="post" action="/start" class="panel confirm">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="pending" value="{{ pending.id }}">
+  <label for="confirm">{{ t("confirm_own", id=eng.info.id) if eng.info.basis == "own_system" else t("confirm_label", id=eng.info.id) }}</label>
+  <input id="confirm" name="confirm" autocomplete="off" spellcheck="false" class="mono" required data-expect="{{ eng.info.id }}">
+  <div class="actions">
+    <a class="button" href="/" data-back>{{ t("back") }}</a>
+    <button type="submit" class="primary danger" data-confirm-button>{{ t("start") }}</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

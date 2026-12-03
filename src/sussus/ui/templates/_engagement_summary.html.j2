@@ -1,0 +1,14 @@
+<dl class="facts">
+  <dt>{{ t("engagement") }}</dt><dd><strong>{{ eng.info.id }}</strong></dd>
+  <dt>{{ t("basis") }}</dt><dd>{{ t("basis_own_system") if eng.info.basis == "own_system" else t("basis_agreement") }}</dd>
+  <dt>{{ t("client") }}</dt><dd>{{ eng.info.client }}</dd>
+  <dt>{{ t("authorised_by") }}</dt><dd>{{ eng.info.authorized_by.name }}{% if eng.info.authorized_by.role %}, {{ eng.info.authorized_by.role }}{% endif %} &lt;{{ eng.info.authorized_by.contact }}&gt;</dd>
+  <dt>{{ t("agreement") }}</dt><dd>{{ eng.info.agreement_ref }}</dd>
+  <dt>{{ t("window") }}</dt><dd>{{ eng.info.window.start.isoformat() }} → {{ eng.info.window.end.isoformat() }}</dd>
+  <dt>{{ t("include") }}</dt><dd>{% for raw, kind in scope_rows %}<code>{{ raw }}</code> <span class="small muted">{{ kind }}</span><br>{% endfor %}</dd>
+  <dt>{{ t("exclude") }}</dt><dd>{% for x in eng.scope.exclude %}<code>{{ x.raw }}</code><br>{% else %}–{% endfor %}</dd>
+  <dt>{{ t("limits") }}</dt><dd>{{ eng.limits.global_rps }} / {{ eng.limits.per_host_rps }} req/s, {{ eng.limits.per_host_concurrency }} conn/host</dd>
+  <dt>{{ t("user_agent") }}</dt><dd class="small mono">{{ eng.user_agent }}</dd>
+  <dt>SHA-256</dt><dd class="small mono">{{ sha256 }}</dd>
+</dl>
+{% if eng.scope.has_public %}<p class="warn-box">{{ t("public_warning") }}</p>{% endif %}

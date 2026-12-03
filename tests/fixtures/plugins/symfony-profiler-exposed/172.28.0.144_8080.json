@@ -1,0 +1,128 @@
+{
+ "format": 1,
+ "plugin": "symfony-profiler-exposed",
+ "address": "172.28.0.144",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.144:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "host",
+      "172.28.0.144:8080"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "cache-control",
+      "no-cache, private"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:54 GMT"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "x-debug-token",
+      "f746b9"
+     ],
+     [
+      "x-robots-tag",
+      "noindex"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sPjxoZWFkPjx0aXRsZT5zeW1mb255IGxhYjwvdGl0bGU+PC9oZWFkPjxib2R5PjxoMT5zeW1mb255IGxhYjwvaDE+PGEgaHJlZj0iL19wcm9maWxlci9sYXRlc3QiPmxhdGVzdCBwcm9maWxlPC9hPiA8YSBocmVmPSIvX3Byb2ZpbGVyL3BocGluZm8iPnBocGluZm88L2E+IDxhIGhyZWY9Ii9fd2R0L2FiY2RlZiI+dG9vbGJhcjwvYT48L2JvZHk+PC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_profiler/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.144:8080/_profiler/",
+    "status": 404,
+    "headers": [
+     [
+      "host",
+      "172.28.0.144:8080"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "x-debug-exception",
+      "No%20route%20found%20for%20%22GET%20http%3A%2F%2F172.28.0.144%3A8080%2F_profiler%2F%22"
+     ],
+     [
+      "x-debug-exception-file",
+      "%2Fusr%2Fshare%2Fphp%2FSymfony%2FComponent%2FHttpKernel%2FEventListener%2FRouterListener.php:127"
+     ],
+     [
+      "cache-control",
+      "no-cache, private"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:55 GMT"
+     ],
+     [
+      "x-debug-token",
+      "aee7f1"
+     ],
+     [
+      "x-robots-tag",
+      "noindex"
+     ],
+     [
+      "x-previous-debug-token",
+      "fff043"
+     ]
+    ],
+    "body": "PCEtLSBObyByb3V0ZSBmb3VuZCBmb3IgJnF1b3Q7R0VUIGh0dHA6Ly8xNzIuMjguMC4xNDQ6ODA4MC9fcHJvZmlsZXIvJnF1b3Q7ICg0MDQgTm90IEZvdW5kKSAtLT4KPCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KICAgIDxoZWFkPgogICAgICAgIDxtZXRhIGNoYXJzZXQ9IlVURi04IiAvPgogICAgICAgIDxtZXRhIG5hbWU9InJvYm90cyIgY29udGVudD0ibm9pbmRleCxub2ZvbGxvdyIgLz4KICAgICAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSIgLz4KICAgICAgICA8dGl0bGU+Tm8gcm91dGUgZm91bmQgZm9yICZxdW90O0dFVCBodHRwOi8vMTcyLjI4LjAuMTQ0OjgwODAvX3Byb2ZpbGVyLyZxdW90OyAoNDA0IE5vdCBGb3VuZCk8L3RpdGxlPgogICAgICAgIDxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBocmVmPSJkYXRhOmltYWdlL3BuZztiYXNlNjQsaVZCT1J3MEtHZ29BQUFBTlNVaEVVZ0FBQUJ3QUFBQWdDQVlBQUFBQnRSaENBQUFEVlVsRVFWUkl4ODJYWDBqVFVSVEhMWVB5cVpkZWZReDY2Q0VvODArYVlwb0lrcXpVaWt6Nlo1a2xRb1dVV1lSSUpZRVVHcFErbElyOVU1ZE9UTGRDdGttV1ppczNyYm5DNWZ3L25lWVcwMDIzMDdtWC9jWnZQMy83bzFQd3dPZGg5NXg3dm5mMzl6dm5kMjlBZ0JlcjJ4TzZEY2xBWGlNcVpBcXhJaU5JTi9JWVNVUzJCUGhqbUdBVGNoVXhJK0FEV2lSaHBXSzdIS3VIRlZCRmRtVTVZdm5JNGdyRkdDYVJlRi9FQkg0S3NabEdnajJKQlR1Q1lCV1JJWUY4WW9FT0o2d0J0L2dFczdtQmJ5T2pRWHJ1UExTZE9nUENpRWlQU1VVSERvTDhVZzVJVW85Qi9kNXdydCtHN09BS05yT0RQdVZkQjZ2UkNJek42U2RCbHBXOVJJZ2svMUZlQVhhYnpSbHJVUFZDUy9KaGJtd3VkenRuR2VlSDlBeVhCSXd0bU0zd0xpblpKWkhpZmpIdzJWK05Cb1JoKzlpeFFyYmdibmFTSWNsN2NHZWE2aG9YUWJOZTd6YTI0MW9lTzVaMHA0Mk00QlYyRXFQMkQ1MHdvKzZIenZ3QzZDNHNBcE5PUjhjbU9ydGNuaHRqMmtZUnlDOWVCdlh6S3JCWnJYU3M3MmtGZDF0M01vS1ZiTWVrUWtFblNOS09POGZhYzNMcG1LNmwxVGxHdHN4bXNkS0ZzZWNQWWd3eHN0MGN3Uk9NWURYYm9Tb3RnMFdMQlJxalk1MWpMWWNFTkVsWHdXMlhKS1B5ZHZvSTJHTjlUOHJCdHJBQXJZSVVydUJKWGtGaGVDUVlsQ3BRUDZ1azVkQVFGUU5hVVJPTVNHVlFGeExta29Rc3hESnJoTGJUWitudlZzRVJNRTlNZ1BKUktWLzU4QXN5b21UU3pFODEzV0xGdldLKytxSTB4U2ZRbDhrOFBnNDZzWVJ1djV0NmRTKzRScXhEd2FhNEJHallIK05UUXZLU2NJcDkrWUwvaG9aaDNqRHRMUkh0dDJDM2c2Ym1oWCtDcHNGQldnN2lsRFNQZ2owbEQybmNyNWV2L0JQOFZ2eUFKaHFWeVplVWhQT3JFaEVGeGdFdGpmdDg0NlovZ3VRVE5UODlRNVA5ZmxNTG90aDRGNzgwOHdLdFdXS3pBd05RSHhyaC8xdmFpZDJGK1hwWVRTYlFmMVhBMk1jT21PcFJPbnZwdk1FQTR0U2pxMWNXMHN3czJnQ1l4c3dZNlRLa3Z6WW5KcTFOSFpMblJVNEJYKzRVMHVidXJ2dXN1OEt2OGlIWTdxZWZrTTRJRm5nSkhFT1VYbUxFUGdpR3NJOFlubFpJTGl0M3ZTU0xSVFFlL01QSVp2YTVwc2hOSUVteUZRbEN2cnVKS1hQa0NFZm1lUHprcGhYSGR6Wk5RZG9SSTlLUGxCQXhsai9JOFU5N0VSUFM1YmpHYldERmJFZHFIVmU1Y2FUQmVaWngySC9JTXZ6ZU4xNXlvUUFBQUFCSlJVNUVya0pnZ2c9PSIgLz4KICAgICAgICA8c3R5bGU+LyogVGhpcyBmaWxlIGlzIGJhc2VkIG9uIFdlYlByb2ZpbGVyQnVuZGxlL1Jlc291cmNlcy92aWV3cy9Qcm9maWxlci9wcm9maWxlci5jc3MudHdpZy4KICAgSWYgeW91IG1ha2UgYW55IGNoYW5nZSBpbiB0aGlzIGZpbGUsIHZlcmlmeSB0aGUgc2FtZSBjaGFuZ2UgaXMgbmVlZGVkIGluIHRoZSBvdGhlciBmaWxlLiAqLwo6cm9vdCB7CiAgICAtLWZvbnQtc2Fucy1zZXJpZjogSGVsdmV0aWNhLCBBcmlhbCwgc2Fucy1zZXJpZjsKICAgIC0tcGFnZS1iYWNrZ3JvdW5kOiAjZjlmOWY5OwogICAgLS1jb2xvci10ZXh0OiAjMjIyOwogICAgLyogd2hlbiB1cGRhdGluZyBhbnkgb2YgdGhlc2UgY29sb3JzLCBkbyB0aGUgc2FtZSBpbiB0b29sYmFyLmNzcy50d2lnICovCiAgICAtLWNvbG9yLXN1Y2Nlc3M6ICM0ZjgwNWQ7CiAgICAtLWNvbG9yLXdhcm5pbmc6ICNhNDZhMWY7CiAgICAtLWNvbG9yLWVycm9yOiAjYjA0MTNlOwogICAgLS1jb2xvci1tdXRlZDogIzk5OTsKICAgIC0tdGFiLWJhY2tncm91bmQ6ICNmMGYwZjA7CiAgICAtLXRhYi1ib3JkZXItY29sb3I6ICNlNWU1ZTU7CiAgICAtLXRhYi1hY3RpdmUtYm9yZGVyLWNvbG9yOiAjZDRkNGQ0OwogICAgLS10YWItY29sb3I6ICM0NDQ7CiAgICAtLXRhYi1hY3RpdmUtYmFja2dyb3VuZDogI2ZmZjsKICAgIC0tdGFiLWFjdGl2ZS1jb2xvcjogdmFyKC0tY29sb3ItdGV4dCk7CiAgICAtLXRhYi1kaXNhYmxlZC1iYWNrZ3JvdW5kOiAjZjVmNWY1OwogICAgLS10YWItZGlzYWJsZWQtY29sb3I6ICM5OTk7CiAgICAtLXNlbGVjdGVkLWJhZGdlLWJhY2tncm91bmQ6ICNlNWU1ZTU7CiAgICAtLXNlbGVjdGVkLWJhZGdlLWNvbG9yOiAjNTI1MjUyOwogICAgLS1zZWxlY3RlZC1iYWRnZS1zaGFkb3c6IGluc2V0IDAgMCAwIDFweCAjZDRkNGQ0OwogICAgLS1zZWxlY3RlZC1iYWRnZS13YXJuaW5nLWJhY2tncm91bmQ6ICNmZGU0OTY7CiAgICAtLXNlbGVjdGVkLWJhZGdlLXdhcm5pbmctY29sb3I6ICM3ODViMDI7CiAgICAtLXNlbGVjdGVkLWJhZGdlLXdhcm5pbmctc2hhZG93OiBpbnNldCAwIDAgMCAxcHggI2U2YWYwNTsKICAgIC0tc2VsZWN0ZWQtYmFkZ2UtZGFuZ2VyLWJhY2tncm91bmQ6ICNGQ0U5RUQ7CiAgICAtLXNlbGVjdGVkLWJhZGdlLWRhbmdlci1jb2xvcjogIzgzMTIyQTsKICAgIC0tc2VsZWN0ZWQtYmFkZ2UtZGFuZ2VyLXNoYWRvdzogaW5zZXQgMCAwIDAgMXB4ICNGNUI4QzU7CiAgICAtLW1ldHJpYy12YWx1ZS1iYWNrZ3JvdW5kOiAjZmZmOwogICAgLS1tZXRyaWMtdmFsdWUtY29sb3I6IGluaGVyaXQ7CiAgICAtLW1ldHJpYy11bml0LWNvbG9yOiAjOTk5OwogICAgLS1tZXRyaWMtbGFiZWwtYmFja2dyb3VuZDogI2UwZTBlMDsKICAgIC0tbWV0cmljLWxhYmVsLWNvbG9yOiBpbmhlcml0OwogICAgLS10YWJsZS1ib3JkZXI6ICNlMGUwZTA7CiAgICAtLXRhYmxlLWJhY2tncm91bmQ6ICNmZmY7CiAgICAtLXRhYmxlLWhlYWRlcjogI2UwZTBlMDsKICAgIC0tdHJhY2Utc2VsZWN0ZWQtYmFja2dyb3VuZDogI0Y3RTVBMTsKICAgIC0tdHJlZS1hY3RpdmUtYmFja2dyb3VuZDogI0Y3RTVBMTsKICAgIC0tZXhjZXB0aW9uLXRpdGxlLWNvbG9yOiB2YXIoLS1iYXNlLTIpOwogICAgLS1zaGFkb3c6IDBweCAwcHggMXB4IHJnYmEoMTI4LCAxMjgsIDEyOCwgLjIpOwogICAgLS1ib3JkZXI6IDFweCBzb2xpZCAjZTBlMGUwOwogICAgLS1iYWNrZ3JvdW5kLWVycm9yOiB2YXIoLS1jb2xvci1lcnJvcik7CiAgICAtLWhpZ2hsaWdodC1jb21tZW50OiAjOTY5ODk2OwogICAgLS1oaWdobGlnaHQtZGVmYXVsdDogIzIyMjIyMjsKICAgIC0taGlnaGxpZ2h0LWtleXdvcmQ6ICNhNzFkNWQ7CiAgICAtLWhpZ2hsaWdodC1zdHJpbmc6ICMxODM2OTE7CiAgICAtLWJhc2UtMDogI2ZmZjsKICAgIC0tYmFzZS0xOiAjZjVmNWY1OwogICAgLS1iYXNlLTI6ICNlMGUwZTA7CiAgICAtLWJhc2UtMzogI2NjYzsKICAgIC0tYmFzZS00OiAjNjY2OwogICAgLS1iYXNlLTU6ICM0NDQ7CiAgICAtLWJhc2UtNjogIzIyMjsKfQoKLnRoZW1lLWRhcmsgewogICAgLS1wYWdlLWJhY2tncm91bmQ6ICMzNjM5M2U7CiAgICAtLWNvbG9yLXRleHQ6ICNlMGUwZTA7CiAgICAtLWNvbG9yLW11dGVkOiAjNzc3OwogICAgLS1jb2xvci1lcnJvcjogI2Q0MzkzNDsKICAgIC0tdGFiLWJhY2tncm91bmQ6ICM0MDQwNDA7CiAgICAtLXRhYi1ib3JkZXItY29sb3I6ICM3MzczNzM7CiAgICAtLXRhYi1hY3RpdmUtYm9yZGVyLWNvbG9yOiAjMTcxNzE3OwogICAgLS10YWItY29sb3I6IHZhcigtLWNvbG9yLXRleHQpOwogICAgLS10YWItYWN0aXZlLWJhY2tncm91bmQ6ICNkNGQ0ZDQ7CiAgICAtLXRhYi1hY3RpdmUtY29sb3I6ICMyNjI2MjY7CiAgICAtLXRhYi1kaXNhYmxlZC1iYQ==",
+    "truncated": true,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "the Symfony profiler stores every request",
+  "note": "Symfony 6.4.5 in dev: the profiler collects, its routes are not imported (lab .144)."
+ }
+}

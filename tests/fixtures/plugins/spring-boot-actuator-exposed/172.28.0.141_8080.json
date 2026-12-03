@@ -1,0 +1,59 @@
+{
+ "format": 1,
+ "plugin": "spring-boot-actuator-exposed",
+ "address": "172.28.0.141",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/actuator",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.141:8080/actuator",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/vnd.spring-boot.actuator.v3+json"
+     ],
+     [
+      "content-length",
+      "252"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:54 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJfbGlua3MiOnsic2VsZiI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MTo4MDgwL2FjdHVhdG9yIiwidGVtcGxhdGVkIjpmYWxzZX0sImhlYWx0aC1wYXRoIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQxOjgwODAvYWN0dWF0b3IvaGVhbHRoL3sqcGF0aH0iLCJ0ZW1wbGF0ZWQiOnRydWV9LCJoZWFsdGgiOnsiaHJlZiI6Imh0dHA6Ly8xNzIuMjguMC4xNDE6ODA4MC9hY3R1YXRvci9oZWFsdGgiLCJ0ZW1wbGF0ZWQiOmZhbHNlfX19",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Spring Boot 4.2.0 with Actuator's defaults: the discovery page lists health only (lab .141)."
+ }
+}

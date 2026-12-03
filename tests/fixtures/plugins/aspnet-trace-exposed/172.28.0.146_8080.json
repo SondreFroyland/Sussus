@@ -1,0 +1,75 @@
+{
+ "format": 1,
+ "plugin": "aspnet-trace-exposed",
+ "address": "172.28.0.146",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.24.0",
+  "extra_info": "",
+  "os_hint": "Ubuntu",
+  "banner": "HTTP/1.1 200 OK Server: nginx/1.24.0 (Ubuntu)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.24.0:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/trace.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.146:8080/trace.axd",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:49 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "3699"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-aspnet-version",
+      "4.0.30319"
+     ],
+     [
+      "cache-control",
+      "private"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPCFET0NUWVBFIGh0bWwgUFVCTElDICItLy9XM0MvL0RURCBYSFRNTCAxLjAgVHJhbnNpdGlvbmFsLy9FTiIgImh0dHA6Ly93d3cudzMub3JnL1RSL3hodG1sMS9EVEQveGh0bWwxLXRyYW5zaXRpb25hbC5kdGQiPgo8aHRtbCB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMTk5OS94aHRtbCI+CjxoZWFkPgo8c3R5bGUgdHlwZT0idGV4dC9jc3MiPgpib2R5IHsgYmFja2dyb3VuZC1jb2xvcjogI0ZGRkZGRjsgZm9udC1zaXplOiAuNzVlbTsgZm9udC1mYW1pbHk6IFZlcmRhbmEsIEhlbHZldGljYSwgU2Fucy1TZXJpZjsgbWFyZ2luOiAwOyBwYWRkaW5nOiAwOwljb2xvcjogIzY5Njk2OTsgfQphOmxpbmsgeyBjb2xvcjogIzAwMDAwMDsgdGV4dC1kZWNvcmF0aW9uOiB1bmRlcmxpbmU7IH0KYTp2aXNpdGVkIHsgY29sb3I6ICMwMDAwMDA7IH0KYTpob3ZlciB7IGNvbG9yOiAjMDAwMDAwOyB0ZXh0LWRlY29yYXRpb246IG5vbmU7IH0KYTphY3RpdmUgeyBjb2xvcjogIzEyZWI4NzsgfQpwLCB1bCB7CW1hcmdpbi1ib3R0b206IDIwcHg7IGxpbmUtaGVpZ2h0OiAxLjZlbTsgfQpwcmUgeyBmb250LXNpemU6IDEuMmVtOwltYXJnaW4tbGVmdDogMjBweDsgbWFyZ2luLXRvcDogMHB4OyB9CmgxLCBoMiwgaDMsIGg0LCBoNSwgaDYgeyBmb250LXNpemU6IDEuNmVtOyBjb2xvcjogIzAwMDsJZm9udC1mYW1pbHk6IEFyaWFsLCBIZWx2ZXRpY2EsIHNhbnMtc2VyaWY7IH0KaDEgeyBmb250LXdlaWdodDogYm9sZDsJbWFyZ2luLWJvdHRvbTogMDsgbWFyZ2luLXRvcDogMDsgcGFkZGluZy1ib3R0b206IDA7IH0KaDIgeyBmb250LXNpemU6IDFlbTsgcGFkZGluZzogMCAwIDBweCAwOyBjb2xvcjogIzY5Njk2OTsgZm9udC13ZWlnaHQ6IG5vcm1hbDsgbWFyZ2luLXRvcDogMDsgbWFyZ2luLWJvdHRvbTogMjBweDsgfQpoMi5leGNlcHRpb25NZXNzYWdlIHsgd2hpdGUtc3BhY2U6IHByZTsgfQpoMyB7IGZvbnQtc2l6ZTogMS4yZW07IH0KaDQgeyBmb250LXNpemU6IDEuMWVtOyB9Cmg1LCBoNiB7IGZvbnQtc2l6ZTogMWVtOyB9CiNoZWFkZXIgeyBwb3NpdGlvbjogcmVsYXRpdmU7IG1hcmdpbi1ib3R0b206IDBweDsgY29sb3I6ICMwMDA7IHBhZGRpbmc6IDA7IGJhY2tncm91bmQtY29sb3I6ICM1Yzg3YjI7IGhlaWdodDogMzhweDsgcGFkZGluZy1sZWZ0OiAxMHB4OyB9CiNoZWFkZXIgaDEgeyBmb250LXdlaWdodDogYm9sZDsJcGFkZGluZzogNXB4IDA7CW1hcmdpbjogMDsgY29sb3I6ICNmZmY7CWJvcmRlcjogbm9uZTsgbGluZS1oZWlnaHQ6IDJlbTsJZm9udC1mYW1pbHk6IEFyaWFsLCBIZWx2ZXRpY2EsIHNhbnMtc2VyaWY7IGZvbnQtc2l6ZTogMzJweCAhaW1wb3J0YW50OyB9CiNoZWFkZXItaW1hZ2UgeyBmbG9hdDogbGVmdDsgcGFkZGluZzogM3B4OyBtYXJnaW4tbGVmdDogMXB4OyBtYXJnaW4tcmlnaHQ6IDFweDsgfQojaGVhZGVyLXRleHQgeyBjb2xvcjogI2ZmZjsgZm9udC1zaXplOiAxLjRlbTsgbGluZS1oZWlnaHQ6IDM4cHg7IGZvbnQtd2VpZ2h0OiBib2xkOyB9CiNtYWluIHsJcGFkZGluZzogMjBweCAyMHB4IDE1cHggMjBweDsgYmFja2dyb3VuZC1jb2xvcjogI2ZmZjsgX2hlaWdodDogMXB4OyB9CiNmb290ZXIgeyBjb2xvcjogIzk5OTsgcGFkZGluZzogNXB4IDA7IHRleHQtYWxpZ246IGxlZnQ7IGxpbmUtaGVpZ2h0OiBub3JtYWw7IG1hcmdpbjogMjBweCAwcHggMHB4IDBweDsJZm9udC1zaXplOiAuOWVtOyBib3JkZXItdG9wOiBzb2xpZCAxcHggIzVDODdCMjsgfQojZm9vdGVyLXBvd2VyZWQtYnkgeyBmbG9hdDogcmlnaHQ7IH0KLmRldGFpbHMgeyBmb250LWZhbWlseTogbW9ub3NwYWNlOyBib3JkZXI6IHNvbGlkIDFweCAjZThlZWY0OyB3aGl0ZS1zcGFjZTogcHJlOyBmb250LXNpemU6IDEuMmVtOyBvdmVyZmxvdzogYXV0bzsgcGFkZGluZzogNnB4OyBtYXJnaW4tdG9wOiA2cHg7IGJhY2tncm91bmQtY29sb3I6ICNlZWVlZmY7IGNvbG9yOiA1NTU1NTUgfQouZGV0YWlscy13cmFwcGVkIHsgd2hpdGUtc3BhY2U6IG5vcm1hbCB9Ci5kZXRhaWxzLWhlYWRlciB7IG1hcmdpbi10b3A6IDEuNWVtIH0KLmRldGFpbHMtaGVhZGVyIGEgeyBmb250LXdlaWdodDogYm9sZDsgdGV4dC1kZWNvcmF0aW9uOiBub25lIH0KcCB7IG1hcmdpbi1ib3R0b206IDAuM2VtOyBtYXJnaW4tdG9wOiAwLjFlbSB9Ci5zb3VyY2VFcnJvckxpbmUgeyBjb2xvcjogIzc3MDAwMDsgZm9udC13ZWlnaHQ6IGJvbGQ7IH0KPC9zdHlsZT4KPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiPgoJdmFyIGhpZGVFbGVtZW50c0J5SWQgPSBuZXcgQXJyYXkgKCk7Cgl3aW5kb3cub25sb2FkID0gZnVuY3Rpb24gKCkgewoJCWlmICghaGlkZUVsZW1lbnRzQnlJZCB8fCBoaWRlRWxlbWVudHNCeUlkLmxlbmd0aCA8IDEpCgkJCXJldHVybjsKCQlmb3IgKGluZGV4IGluIGhpZGVFbGVtZW50c0J5SWQpCgkJCXRvZ2dsZSAoaGlkZUVsZW1lbnRzQnlJZCBbaW5kZXhdKTsKCX0KCQoJZnVuY3Rpb24gdG9nZ2xlIChkaXZJZCkKCXsKCQl2YXIgZSA9IGRvY3VtZW50LmdldEVsZW1lbnRCeUlkIChkaXZJZCk7CgkJaWYgKCFlKQoJCQlyZXR1cm47CgkJdmFyIGggPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCAoZGl2SWQgKyAiSGludCIpOwoJCWlmIChlLnN0eWxlLmRpc3BsYXkgPT0gImJsb2NrIiB8fCBlLnN0eWxlLmRpc3BsYXkgPT0gIiIpIHsKCQkJZS5zdHlsZS5kaXNwbGF5ID0gIm5vbmUiOwoJCQlpZiAoaCkKCQkJCWguaW5uZXJIVE1MID0gIiAoY2xpY2sgdG8gc2hvdykiOwoJCX0gZWxzZSB7CgkJCWUuc3R5bGUuZGlzcGxheSA9ICJibG9jayI7CgkJCWlmIChoKQoJCQkJaC5pbm5lckhUTUwgPSAiIChjbGljayB0byBoaWRlKSI7CgkJfQoJfQo8L3NjcmlwdD4KPHRpdGxlPkVycm9yIDQwMzwvdGl0bGU+CjwvaGVhZD4KPGJvZHk+CjxkaXYgY2xhc3M9InBhZ2UiPgo8ZGl2IGlkPSJoZWFkZXIiPgo8ZGl2IGlkPSJoZWFkZXItdGV4dCI+QXBwbGljYXRpb24gRXhjZXB0aW9uPC9kaXY+CjwvZGl2Pgo8ZGl2IGlkPSJtYWluIj4KICA8aDE+UnVudGltZSBlcnJvcjwvaDE+CiAgPGgyIGNsYXNzPSJleGNlcHRpb25NZXNzYWdlIj5UcmFjZSBFcnJvcjwvaDI+CiAgPHA+PHN0cm9uZz5EZXNjcmlwdGlvbjo8L3N0cm9uZz4gSFRUUCA0MDMuVHJhY2UgaXMgbm90IGVuYWJsZWQgZm9yIHJlbW90ZSBjbGllbnRzLjwvcD48cD48c3Ryb25nPkRldGFpbHM6PC9zdHJvbmc+IFRyYWNlIGlzIG5vdCBlbmFibGVkIGZvciByZW1vdGUgY2xpZW50cy48L3A+CjxkaXY+PHN0cm9uZz5FeGNlcHRpb24gc3RhY2sgdHJhY2U6PC9zdHJvbmc+PC9kaXY+CjxkaXYgY2xhc3M9ImRldGFpbHMiPjwvZGl2PjxkaXYgaWQ9ImZvb3RlciI+CiAgPGRpdiBzdHlsZT0iY29sb3I6QmxhY2s7Ij48c3Ryb25nPlZlcnNpb24gSW5mb3JtYXRpb246PC9zdHJvbmc+IDx0dD42LjguMC4xMDUgKERlYmlhbiA2LjguMC4xMDUrZGZzZy0zLjZ1YnVudHUyIFN1biBNYXIgMzEgMDI6NTU6MjggVVRDIDIwMjQpPC90dD47IEFTUC5ORVQgVmVyc2lvbjogPHR0PjQuMC4zMDMxOS40MjAwMDwvdHQ+PC9kaXY+CiAgPGRpdiBpZD0iZm9vdGVyLXBvd2VyZWQtYnkiPlBvd2VyZWQgYnkgPGEgaHJlZj0iaHR0cDovL21vbm8tcHJvamVjdC5jb20vIj5Nb25vPC9hPjwvZGl2Pgo8L2Rpdj4KPC9kaXY+CjwvZGl2Pgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "The same app with localOnly=\"true\": remote clients get 403 Trace Error (lab .146)."
+ }
+}

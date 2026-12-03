@@ -1,0 +1,63 @@
+{
+ "format": 1,
+ "plugin": "aspnet-trace-exposed",
+ "address": "172.28.0.141",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/trace.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.141:8080/trace.axd",
+    "status": 404,
+    "headers": [
+     [
+      "content-disposition",
+      "inline;filename=f.txt"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:49 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTAzVDIyOjU3OjQ5LjMwN1oiLCJzdGF0dXMiOjQwNCwiZXJyb3IiOiJOb3QgRm91bmQiLCJwYXRoIjoiL3RyYWNlLmF4ZCJ9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Not ASP.NET: Spring Boot answers /trace.axd with 404 (lab .141)."
+ }
+}

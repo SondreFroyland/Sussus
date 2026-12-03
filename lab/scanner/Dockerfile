@@ -1,8 +1,9 @@
 # Scanner image for the lab and for CI integration tests. Build context: repo root.
+# libatomic1: Playwright's node driver needs it (also to run its own install).
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends nmap \
+    && apt-get install -y --no-install-recommends nmap libatomic1 \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv
 

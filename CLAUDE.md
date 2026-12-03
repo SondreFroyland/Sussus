@@ -5,7 +5,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 
 ## Status (2026-12-03)
 
-- Phases 0-2 done. Phase 1 was reviewed adversarially and hardened (see decision log).
+- Phases 0-6 done. Phase 1 was reviewed adversarially and hardened (see decision log).
 - Phase 2: `sussus scan` runs live (Nmap engine, connect-scanner fallback), with operator
   confirmation, resume and clean stop. Docker lab in `lab/` with canaries; integration tests
   in `tests/integration` pass on WSL2.
@@ -23,10 +23,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (coverage rules in the `report/diff.py` docstring). Norwegian check text lives in each
   check's `PluginMeta.translations`. Lab diff demo: target .15 (`lab/compose.d/report.yml`,
   states via `lab/report/diff-demo-state.sh`); demo reports land in `lab/work/report-demo-*.html`.
-- Next: phase 6 (end-to-end, docs, packaging).
+- Phase 6 done (2026-12-03): plugin import check red-teamed (`plugins/safety.py`, an
+  allow-list); external Python plugins need `--trust-plugin-code`; resume fixes; refusal
+  matrix; lab resume/report/access-log tests; README rewritten; CI job `package` and a
+  Python 3.12/3.13 matrix. Criteria -> tests: `docs/acceptance.md`.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest) and job `lab` (integration tests, about 16 minutes).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job
+  `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

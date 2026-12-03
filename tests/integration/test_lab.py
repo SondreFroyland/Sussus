@@ -10,12 +10,17 @@ deliberate connection.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -145,14 +150,20 @@ def scanner(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return compose("exec", "-T", "scanner", *args, check=check)
 
 
-def canary_hits() -> int:
-    """Packets from the scanner seen by the out-of-scope and the excluded host."""
-    hits = 0
+def canary_events() -> dict[str, list[dict[str, Any]]]:
+    """Packets from the scanner seen by the out-of-scope and by the excluded host."""
+    seen = {}
     for service, name in (("canary", "outside"), ("excluded", "excluded")):
         log = compose("exec", "-T", service, "cat", f"/log/{name}.jsonl").stdout
         events = [json.loads(line) for line in log.splitlines()]
-        hits += sum(1 for event in events if event.get("src") in SCANNER_IPS)
-    return hits
+        seen[name] = [event for event in events if event.get("src") in SCANNER_IPS]
+    return seen
+
+
+def canary_hits() -> tuple[int, int]:
+    """(outside, excluded): each must stay as it was across a scan."""
+    seen = canary_events()
+    return len(seen["outside"]), len(seen["excluded"])
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -245,7 +256,11 @@ def test_canaries_see_a_deliberate_connection() -> None:
         "    except OSError: pass\n"
     )
     scanner("python", "-c", probe)
-    assert canary_hits() >= before + 2
+    # Each canary on its own: one deaf canary must not hide behind the other.
+    seen = canary_events()
+    for name, port in (("outside", 80), ("excluded", 443)):
+        new = seen[name][before[0 if name == "outside" else 1] :]
+        assert any(e.get("kind") == "tcp" and e.get("dport") == port for e in new), (name, new)
 
 
 def test_lab_has_no_route_out() -> None:
@@ -266,7 +281,10 @@ def test_dry_run_sends_nothing() -> None:
 @pytest.mark.parametrize("engine", ["nmap", "connect"])
 def test_scan_finds_the_lab_services_and_stays_in_scope(engine: str) -> None:
     before = canary_hits()
+    STATE[f"{engine} since"] = datetime.now(UTC).isoformat()
     out = scan("--engine", engine)
+    STATE[f"{engine} until"] = datetime.now(UTC).isoformat()
+    STATE["head"] = _head(out)
     # pytest shows this only when the test fails; it is what a CI log needs.
     print(out)
     print(compose("ps", "-a", "--format", "{{.Service}} {{.State}} {{.Status}}").stdout)
@@ -312,9 +330,61 @@ def test_checks_find_the_planted_weaknesses_and_spare_the_twins() -> None:
         assert wrong == [], f"false positives on hardened twins: {wrong}"
 
 
+def _head(output: str) -> tuple[str, str]:
+    """(records, last hash) from the "Audit head" line a scan prints."""
+    head = output.split("Audit head : ", 1)[1].splitlines()[0].split()
+    return head[0], head[-1]  # "N record(s), last hash HEX"
+
+
+def _verify(log: str, head: tuple[str, str]) -> None:
+    """The chain is intact and ends exactly at the head the scan printed."""
+    records, last = head
+    anchored = ("sussus", "audit", "verify", log, "--expect-hash", last, "--expect-records")
+    assert "chain intact" in scanner(*anchored, records).stdout
+    # Positive control: the same check refuses a head one record further on.
+    assert scanner(*anchored, str(int(records) + 1), check=False).returncode != 0
+
+
 def test_audit_log_of_the_scans_verifies() -> None:
-    result = scanner("sussus", "audit", "verify", f"audit/{ENGAGEMENT_ID}.jsonl")
-    assert "chain intact" in result.stdout
+    _verify(f"audit/{ENGAGEMENT_ID}.jsonl", STATE["head"])  # type: ignore[arg-type]
+
+
+def test_every_finding_has_evidence_source_and_confidence() -> None:
+    """The report of the last lab scan: each finding says what was seen, where
+    its severity comes from and how sure it is; the CSV has a row per finding."""
+    scanner("sussus", "report", "/work/engagement.yaml", "--format", "json,csv",
+            "--out", "/home/sussus/reports-main")  # fmt: skip
+    stem = scanner("sh", "-c", "ls /home/sussus/reports-main/*.json").stdout.strip()[:-5]
+    document = json.loads(scanner("cat", f"{stem}.json").stdout)
+    rows = list(csv.reader(io.StringIO(scanner("cat", f"{stem}.csv").stdout.lstrip("\ufeff"))))
+    findings = document["findings"]
+    assert len(findings) >= len(PLANTED)
+    assert len(rows) == 1 + len(findings)
+    for f in findings:
+        assert f["evidence"]["summary"].strip(), f["id"]
+        assert f["severity_source"].strip(), f["id"]
+        assert f["confidence"] in ("confirmed", "probable", "possible"), f["id"]
+        assert f["plugin_id"] or f["cve"], f["id"]  # which check or which advisory
+
+
+ACCESS_LOG = re.compile(r'^(\S+) - \S+ \[([^\]]+)\] "([^"]*)" \d+ \d+ "[^"]*" "([^"]*)"')
+
+
+def test_web_target_saw_only_marked_read_only_paced_requests() -> None:
+    """nginx's access log (172.28.0.11) during the connect scan: every request
+    from the scanner is GET/HEAD/OPTIONS, carries the engagement User-Agent with
+    the contact address, and the host never saw more than per_host_rps (10) a
+    second (+1: the log has whole seconds, the limiter spaces by 1/rate)."""
+    logs = compose("logs", "--no-color", "--since", str(STATE["connect since"]),
+                   "--until", str(STATE["connect until"]), "web-nginx").stdout  # fmt: skip
+    hits = [m for line in logs.splitlines() if (m := ACCESS_LOG.search(line.split("| ", 1)[-1]))]
+    ours = [m for m in hits if m[1] in SCANNER_IPS]
+    assert ours, logs[-2000:]  # positive control: the scan did reach this host
+    for m in ours:
+        assert m[3].split(" ")[0] in ("GET", "HEAD", "OPTIONS"), m[0]
+        assert "sussus" in m[4].lower() and "lab@localhost" in m[4], m[0]
+    per_second = Counter(m[2] for m in ours)
+    assert max(per_second.values()) <= 11, per_second.most_common(3)
 
 
 def test_redirects_and_dns_answers_cannot_leave_scope() -> None:
@@ -429,6 +499,46 @@ def test_diff_between_two_lab_states_and_the_report_in_both_languages() -> None:
         assert "APP_KEY=lab-only-not-a-secret" not in html  # evidence values are redacted
         # Kept for a look after the run (lab/work is git-ignored).
         (LAB / "work" / f"report-demo-{lang}.html").write_text(html, encoding="utf-8")
+
+
+RESUME_ID = "LAB-RESUME-001"
+RESUME_RANGE = "172.28.0.10-172.28.0.40"
+
+
+def test_ctrl_c_mid_scan_then_resume_finishes_the_work() -> None:
+    """A real SIGINT to the scanner process once two hosts are scanned: it stops
+    cleanly with exit 5, --resume finishes the scan, the planted weaknesses in
+    the range are found, and the audit log ends at the head the resume printed."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", RESUME_ID,
+         "--include", RESUME_RANGE],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-resume.yaml").write_text(engagement, encoding="utf-8")
+    args = ["/work/engagement-resume.yaml", "--ports", PORTS, "--engine", "connect",
+            "--confirm-authorization", RESUME_ID]  # fmt: skip
+    log = f"audit/{RESUME_ID}.jsonl"
+    before = canary_hits()
+    interrupted = scanner("sh", "-c", (
+        f"sussus scan {' '.join(args)} > /tmp/resume.out 2>&1 & pid=$!; "
+        f'until [ "$(grep -c host_scanned {log} 2>/dev/null)" -ge 2 ]; do '
+        "kill -0 $pid 2>/dev/null || break; sleep 0.1; done; "
+        'kill -INT $pid; wait $pid; echo "exit=$?"; cat /tmp/resume.out'
+    )).stdout  # fmt: skip
+    print(interrupted)
+    assert "exit=5" in interrupted
+    assert "Result     : interrupted" in interrupted
+    resumed = scanner("sussus", "scan", *args, "--resume", _scan_id(interrupted)).stdout
+    print(resumed)
+    assert "Result     : completed" in resumed
+    assert canary_hits() == before
+
+    _verify(log, _head(resumed))
+    found = {tuple(pair) for pair in json.loads(
+        scanner("python", "-c", FINDINGS_SQL.replace(ENGAGEMENT_ID, RESUME_ID)).stdout
+    )[-1]}  # fmt: skip
+    in_range = {(h, p) for h, p in PLANTED if 10 <= int(h.rsplit(".", 1)[1]) <= 40}
+    assert found >= in_range, sorted(in_range - found)
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

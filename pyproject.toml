@@ -37,6 +37,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/sussus"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [".claude"]  # local tool state, not part of the project
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

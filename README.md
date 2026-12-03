@@ -16,63 +16,125 @@ Sussus detects and reports; it never exploits.
 
 ## Status
 
-Phase 3 of 6 (see [ARCHITECTURE.md](ARCHITECTURE.md)): engagement files, scope
-enforcement, audit log, rate limiting, `--dry-run`, discovery of hosts, ports
-and services, and a local vulnerability database with version-based CVE and
-end-of-life findings. Active checks and reports arrive in phases 4 and 5.
+Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
+engagement files and scope enforcement, discovery, a local vulnerability
+database, 39 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+and scan-to-scan diffs. How each acceptance criterion is shown:
+[docs/acceptance.md](docs/acceptance.md).
 
-## Install (development)
+## Install
 
-Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+Python 3.12 or newer. From a checkout, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv sync            # creates .venv from uv.lock
-uv run sussus --help
+uv sync                  # development: creates .venv from uv.lock
+uv build                 # or build a wheel and install it anywhere:
+pip install dist/sussus-0.1.0-py3-none-any.whl
+sussus --version
 ```
 
-## Use
+Nmap is optional. With Nmap installed (`--engine auto`, the default) Sussus
+uses it for ports, versions and the SMB/RDP checks; as root it runs a SYN scan,
+otherwise a TCP connect scan (a capability such as `CAP_NET_RAW` on the binary
+is not used). Without Nmap the built-in connect engine names services from a
+port table and banners, and checks that need Nmap are recorded as not run.
 
-Write an engagement file (see [examples/engagement.example.yaml](examples/engagement.example.yaml)):
+## A scan, step by step
+
+1. **Write the engagement file** (start from
+   [examples/engagement.example.yaml](examples/engagement.example.yaml)): who
+   authorised the test and under which agreement, the targets and exclusions,
+   the time window, the rate limits and the report language. Public addresses
+   need `allow_public: true`; Sussus refuses to start on a missing or invalid
+   file, outside the window, or on a target that is not listed.
+2. **Look before sending anything:**
+
+   ```sh
+   sussus scope validate engagement.yaml   # how each scope entry is read
+   sussus scan engagement.yaml --dry-run   # exactly what would be scanned; sends no packet
+   ```
+
+3. **Scan.** Sussus prints the engagement and asks you to type its id
+   (`--confirm-authorization ID` for unattended runs, after reading it):
+
+   ```sh
+   sussus scan engagement.yaml [--ports top-1000|22,80,443] [--engine auto|nmap|connect]
+   ```
+
+   Ctrl+C stops cleanly: work in flight finishes, the rest stays pending, and
+   the exit code is 5. A second Ctrl+C aborts. Resume with
+   `sussus scan engagement.yaml --resume SCAN_ID`, using the same `--ports`.
+   A resume re-checks the engagement file: if it changed, pass
+   `--accept-scope-change` to continue under the current file (targets no
+   longer in scope are skipped and logged). A completed scan cannot be resumed.
+4. **Report and compare:**
+
+   ```sh
+   sussus report engagement.yaml [--scan ID] [--baseline ID] [--lang nb|en] [--format html,json,csv]
+   sussus diff engagement.yaml [OLD NEW] [--json]
+   ```
+
+   Findings are sorted by priority (CVSS, EPSS and CISA KEV, then
+   confidence; see [docs/priority.md](docs/priority.md)). Every finding carries evidence, the
+   source of its severity and a confidence (`confirmed`, `probable`,
+   `possible`). A diff only calls a finding *closed* when the new scan ran the
+   same check on the same service; otherwise it is *not re-tested*. Formats:
+   [docs/report-format.md](docs/report-format.md).
+5. **Verify the audit log.** Each scan appends to a hash-chained JSONL log
+   (`audit/<engagement id>.jsonl`) and prints its *head* (record count and last
+   hash) at the end. Keep the head somewhere other than the scan host:
+
+   ```sh
+   sussus audit verify audit/ID.jsonl --expect-records N --expect-hash HEX
+   ```
+
+Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
+4 a data source could not be synced, 5 the scan stopped and can be resumed.
+
+## Vulnerability data
 
 ```sh
-uv run sussus scope validate engagement.yaml   # how the scope is interpreted
-uv run sussus scan engagement.yaml --dry-run   # exactly what would be scanned; sends nothing
-uv run sussus scan engagement.yaml             # asks you to type the engagement id first
-uv run sussus scan engagement.yaml --resume <scan-id>   # continue a stopped scan
-uv run sussus audit verify audit/<engagement-id>.jsonl --expect-records N --expect-hash HEX
-```
-
-### Vulnerability data
-
-```sh
-uv run sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
-uv run sussus db status   # what is loaded, how old it is, and the source notices
+sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
+sussus db status   # what is loaded, how old it is, and the source notices
 ```
 
 The database holds public data only (CVE List, NVD, CISA KEV, EPSS,
-endoflife.date) and is synced as whole datasets. A scan looks products up
-locally, so nothing about a target is ever sent to a third party. After a
-scan, findings are listed by priority. A finding based only on a version
-number is marked `possible`: distributions back-port fixes without changing
-the version.
+endoflife.date, OSV for JavaScript libraries) and is synced as whole datasets.
+A scan looks products up locally, so nothing about a target is ever sent to a
+third party. A finding based only on a version number is `possible`:
+distributions back-port fixes without changing the version. Sources:
+[docs/data-sources.md](docs/data-sources.md).
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
-A scan prints the audit log *head* (record count and last hash) when it ends.
-Keep it somewhere other than the scan host: `audit verify` needs it to detect
-a log whose end was removed or rewritten.
+## Checks and plugins
 
-Ctrl+C stops a scan cleanly and leaves it resumable; a second Ctrl+C aborts.
-Scan data is kept per engagement under `engagements/<id>/`.
+`sussus plugins list` validates and lists every check. New checks go in a
+directory passed with `--plugin-dir`, no core change needed; see
+[docs/plugins.md](docs/plugins.md). YAML checks describe one fixed request.
+A Python check runs inside the scanner process, so an external one is only
+loaded with `--trust-plugin-code`, after you have read it; its file hash goes
+into the audit log.
+
+## Known limits
+
+- The connect engine does not detect TLS (TLS checks run on the usual TLS
+  ports only) and cannot run the SMB and RDP checks (they need Nmap). A diff
+  against an Nmap scan calls the findings it could not re-test *not
+  re-tested*, never fixed.
+- The static check on Python plugins catches mistakes and known tricks; it is
+  not a sandbox. `--trust-plugin-code` is the control.
+- UDP is not scanned (SNMP would need community-string guessing).
+- Version-based findings cannot see back-ported fixes; they stay `possible`.
 
 ## Lab
 
-`lab/` holds a Docker Compose lab with deliberately weak services on an
-isolated network, plus two canary hosts that log every packet they receive.
-See [lab/README.md](lab/README.md).
+`lab/` holds a Docker Compose lab with deliberately weak services and hardened
+twins on an isolated network, plus two canary hosts that log every packet they
+receive. See [lab/README.md](lab/README.md).
 
 ```sh
-SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; takes about ten minutes
+SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 15 minutes
 ```
 
 ## Safety properties

@@ -16,13 +16,16 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
       - name: Install (locked)
-        run: uv sync --locked --python 3.12
+        run: uv sync --locked --python ${{ matrix.python }}
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
@@ -32,13 +35,12 @@ jobs:
       - name: Tests
         run: uv run pytest
 
-  # Not yet run on GitHub: verified locally on Docker 26 in WSL2 only.
   lab:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
       - name: Install (locked)
@@ -47,3 +49,27 @@ jobs:
         run: uv run pytest tests/integration
         env:
           SUSSUS_LAB: "1"
+
+  # The built wheel, installed on its own, outside the checkout.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Wheel carries the report template, YAML checks and py.typed
+        run: |
+          unzip -l dist/*.whl > wheel-files.txt
+          grep -q 'sussus/py.typed' wheel-files.txt
+          grep -q 'sussus/report/templates/report.html.j2' wheel-files.txt
+          grep -q 'sussus/plugins_builtin/http-security-headers.yaml' wheel-files.txt
+      - name: Installed wheel runs outside the checkout
+        run: |
+          uv venv "$RUNNER_TEMP/venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/venv/bin/sussus" --version
+          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '39 plugin(s) loaded and valid.'
+          "$RUNNER_TEMP/venv/bin/sussus" scan "$GITHUB_WORKSPACE/examples/engagement.example.yaml" --dry-run

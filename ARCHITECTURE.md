@@ -302,7 +302,8 @@ Borderline checks that I want you to approve explicitly are listed in section 15
   hash) + evidence extractor. Regexes are compiled with length limits to avoid ReDoS on
   hostile responses.
 - **Python plugins**: subclass `Plugin`, implement `async def run(ctx: ProbeContext) -> list[Finding]`.
-- Loader discovers the built-in directory plus `--plugin-dir`; every plugin is validated at
+- Loader discovers the built-in directory plus `--plugin-dir` (Python files there only with
+  `--trust-plugin-code`); every plugin is validated at
   start-up (schema, unique id, forbidden methods, references resolvable) and the scan refuses
   to start on an invalid plugin.
 - **Replay harness**: `ProbeContext` is an interface; tests inject a recorded-transcript
@@ -605,11 +606,47 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   baseline; the test checks the CSP, the language, the CSV rows and that the `.env` secret
   value is redacted.
 
+### Phase 6 (2026-12-03): end to end, resume, packaging
+
+- The plugin import check was red-teamed (an adversarial review wrote plugins meant to
+  get past it). The first version was a deny-list and lost: a module used as a value,
+  `from enum import bltns`, `typing.get_type_hints` on a string annotation, a pydantic
+  model's string annotations, class patterns in `match`, `type()` with three arguments and
+  frame attributes each reached code or the raw network. It is now an allow-list per module
+  (its `__all__`, never a module as a value), with string annotations allowed only inside
+  `Literal`. A static check of Python is still not a sandbox, so an external Python plugin
+  loads only with `--trust-plugin-code` and `scan_authorized` records each file's SHA-256.
+  YAML plugins need no flag: the engine sends their one request. Real isolation (a child
+  process without network, the probe context over a pipe) is left for later.
+- Resume, reviewed against real stops: targets are registered on every run, so a stop
+  before hostnames were resolved no longer ends as `completed`; pending discovery tasks for
+  targets no longer in scope are skipped with a `scope_denied` audit record; check tasks are
+  registered before the stop check, so a stop between the port and the check stage leaves
+  the checks pending instead of lost; a completed scan cannot be resumed.
+- Refusals are tested as a matrix: six commands that take an engagement file, fifteen kinds
+  of unusable file, each with exit 2, no request and no audit log. Blank authoriser fields,
+  agreement reference and client are invalid (they name nobody), and so is a finding with a
+  blank evidence summary or severity source.
+- Lab additions: the canary control checks each canary on its own (one count over both
+  could pass with one deaf canary), a real SIGINT to the scanner process mid-scan followed by
+  a resume, the JSON/CSV report of the lab scan field by field, the audit chain anchored to
+  the printed head (with a wrong head refused), and nginx's own access log: only
+  GET/HEAD/OPTIONS, the engagement User-Agent, at most `per_host_rps` a second.
+- Packaging: CI builds the wheel and installs it alone outside the checkout (`--version`,
+  39 checks, a dry run); the quality job runs on Python 3.12 and 3.13. The acceptance
+  criteria map to their tests in `docs/acceptance.md`.
+
 ## 18. Known limits of what I can verify
 
-- Until WSL, Docker and Nmap are installed on this machine, I can run unit tests (Phase 1)
-  but not the lab.
-- Privileged scan paths (SYN, UDP, ARP) will be tested in the lab container with
-  `CAP_NET_RAW`; behaviour on real switched networks cannot be verified from here.
+- The lab is one Docker host. Behaviour on real switched networks, through firewalls that
+  drop instead of reject, and at engagement scale is not verified from here.
+- Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
+  as unprivileged because `--privileged` is not on the option allow-list.
+- The connect engine does not detect TLS and cannot run the Nmap-based checks (SMB, RDP);
+  the diff marks what it could not re-test instead of closing it.
+- A trusted Python plugin runs in the scanner process. The guarded context is its only
+  sanctioned way out, and the import check refuses the known ways around it, but a
+  determined author could still reach the raw backend; `--trust-plugin-code` is the
+  control.
 - Source documentation marked "still to verify" above is not yet confirmed and nothing will be
   implemented from memory.

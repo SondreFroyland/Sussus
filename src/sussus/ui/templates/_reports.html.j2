@@ -1,0 +1,13 @@
+<ul class="reports">
+{% for g in reports %}
+  {%- set label = t("report") ~ " " ~ g.scan_id if g.scan_id else g.stem %}
+  <li title="{{ g.stem }}">
+    <span class="name">
+      {%- if g.files.get("html") %}<a href="/reports/{{ engagement_id }}/{{ g.files.get("html") }}">{{ label }}</a>{% else %}{{ label }}{% endif %}
+      {%- if g.lang %} <span class="tag">{{ t("report_lang_" ~ g.lang) }}</span>{% endif %}
+    </span>
+    {%- if g.files.get("html") %} <a class="button small primary" href="/reports/{{ engagement_id }}/{{ g.files.get("html") }}">{{ t("open_report") }}</a>{% endif %}
+    {%- for kind in ("json", "csv") %}{% if g.files.get(kind) %} <a class="button small" href="/reports/{{ engagement_id }}/{{ g.files.get(kind) }}">{{ kind|upper }}</a>{% endif %}{% endfor %}
+  </li>
+{% endfor %}
+</ul>

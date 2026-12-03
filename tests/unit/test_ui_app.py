@@ -322,6 +322,14 @@ def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: in
     assert report.status == 200
     assert "script-src" not in (report.header("Content-Security-Policy") or "")
     assert engagement_id in body(report)
+    # The served report has a way back into the UI; the file on disk stays clean.
+    assert f'href="/scans/{engagement_id}/{scan_id}"' in body(report)
+    report_file = tmp_path / "reports" / engagement_id / report_url.rsplit("/", 1)[1]
+    assert "sussus-ui-bar" in body(report)
+    assert "sussus-ui-bar" not in report_file.read_text(encoding="utf-8")
+    # The scan and engagement pages list the report with its downloads.
+    for page in (location, f"/engagements/{engagement_id}"):
+        assert report_url in body(get(ui, page))
     json_name = report_url.rsplit("/", 1)[1].removesuffix(".html") + ".json"
     exported = get(ui, f"/reports/{engagement_id}/{json_name}")
     assert exported.status == 200
@@ -329,6 +337,18 @@ def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: in
 
     # The operator's answers are remembered for the next form.
     assert "Ola Tester" in body(get(ui, "/new?profile=web"))
+
+
+def test_report_with_unknown_name_links_back_to_the_engagement(ui: UiApp, tmp_path: Path) -> None:
+    directory = tmp_path / "reports" / "X-1"
+    directory.mkdir(parents=True)
+    (directory / "handmade.html").write_text("<html><body><p>hi</p></body></html>")
+    (directory / "nobody.html").write_text("<p>no body tag</p>")
+    page = body(get(ui, "/reports/X-1/handmade.html"))
+    assert 'href="/engagements/X-1"' in page
+    assert "/scans/" not in page
+    assert page.index("sussus-ui-bar") < page.index("<p>hi</p>")
+    assert body(get(ui, "/reports/X-1/nobody.html")) == "<p>no body tag</p>"
 
 
 def test_import_a_pasted_engagement(ui: UiApp, tmp_path: Path) -> None:

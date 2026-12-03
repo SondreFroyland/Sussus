@@ -245,7 +245,7 @@ class UiApp:
             case ["scans", eid, sid, "report"] if post:
                 return self._report(lang, self._engagement_id(eid), self._scan_id(sid), form)
             case ["reports", eid, name] if get:
-                return self._report_file(self._engagement_id(eid), name)
+                return self._report_file(lang, self._engagement_id(eid), name)
             case ["profiles"] if get:
                 return self._profiles_page(lang, request.query.get("msg", ""))
             case ["profiles", "edit"] if get:
@@ -688,7 +688,7 @@ class UiApp:
                 lang, "error.html.j2", 422, title=t(lang, "error"), message=exc.message
             )
         scans = self._scans(engagement_id)
-        reports = self._report_files(engagement_id)
+        reports = _report_groups(engagement_id, self._report_files(engagement_id))
         return self._render(
             lang,
             "engagement.html.j2",
@@ -767,9 +767,10 @@ class UiApp:
     ) -> UiResponse:
         data = self._progress(engagement_id, scan_id)
         scans = [s for s in self._scans(engagement_id) if s.id != scan_id]
-        stem = {lng: report_stem(engagement_id, scan_id, lng) for lng in ("nb", "en")}
         reports = [
-            r for r in self._report_files(engagement_id) if r.startswith(tuple(stem.values()))
+            g
+            for g in _report_groups(engagement_id, self._report_files(engagement_id))
+            if g["scan_id"] == scan_id
         ]
         return self._render(
             lang,
@@ -884,7 +885,7 @@ class UiApp:
         html_path = next(p for p in written.paths if p.suffix == ".html")
         return redirect(f"/reports/{engagement_id}/{html_path.name}")
 
-    def _report_file(self, engagement_id: str, name: str) -> UiResponse:
+    def _report_file(self, lang: Lang, engagement_id: str, name: str) -> UiResponse:
         if not _REPORT_FILE.fullmatch(name):
             raise _HttpError(404, "not_found")
         path = self._reports_dir(engagement_id) / name
@@ -896,9 +897,38 @@ class UiApp:
             ".csv": "text/csv; charset=utf-8",
         }[path.suffix]
         headers = [("Content-Type", kind)]
-        if path.suffix != ".html":
+        body = path.read_bytes()
+        if path.suffix == ".html":
+            body = self._with_back_bar(lang, engagement_id, name, body)
+        else:
             headers.append(("Content-Disposition", f'attachment; filename="{name}"'))
-        return UiResponse(200, path.read_bytes(), headers)
+        return UiResponse(200, body, headers)
+
+    def _with_back_bar(self, lang: Lang, engagement_id: str, name: str, body: bytes) -> bytes:
+        """Put a bar with links back into the UI at the top of a served HTML report.
+
+        Only the response changes: the file on disk is the deliverable and stays as written.
+        The bar has no script (the report's policy allows none) and is hidden when printed.
+        """
+        marker = b"<body>"
+        at = body.find(marker)
+        if at < 0:
+            return body
+        stem = name.removesuffix(".html")
+        group = _report_group(engagement_id, stem)
+        siblings = set(self._report_files(engagement_id))
+        bar = (
+            _ENV.get_template("_report_bar.html.j2")
+            .render(
+                t=lambda key, **kw: t(lang, key, **kw),
+                engagement_id=engagement_id,
+                scan_id=group["scan_id"],
+                downloads=[f for f in (stem + ".json", stem + ".csv") if f in siblings],
+            )
+            .encode("utf-8")
+        )
+        end = at + len(marker)
+        return body[:end] + bar + body[end:]
 
     def _diff(self, lang: Lang, engagement_id: str, query: dict[str, str]) -> UiResponse:
         scans = self._scans(engagement_id)
@@ -1071,3 +1101,23 @@ class UiApp:
                 lang, "error.html.j2", 400, title=t(lang, "error"), message=str(exc)
             )
         return redirect("/profiles?msg=deleted")
+
+
+def _report_group(engagement_id: str, stem: str) -> dict[str, str | None]:
+    """Split a report file stem (see ``report_stem``) into its scan id and language."""
+    prefix = engagement_id + "-"
+    for report_lang in ("nb", "en"):
+        middle = stem.removeprefix(prefix).removesuffix("-" + report_lang)
+        if _SCAN_ID.fullmatch(middle) and report_stem(engagement_id, middle, report_lang) == stem:
+            return {"stem": stem, "scan_id": middle, "lang": report_lang}
+    return {"stem": stem, "scan_id": None, "lang": None}
+
+
+def _report_groups(engagement_id: str, files: list[str]) -> list[dict[str, Any]]:
+    """Group report files by stem: one entry per report with the formats written."""
+    groups: dict[str, dict[str, Any]] = {}
+    for name in files:
+        stem, _, suffix = name.rpartition(".")
+        entry = groups.setdefault(stem, {**_report_group(engagement_id, stem), "files": {}})
+        entry["files"][suffix] = name
+    return sorted(groups.values(), key=lambda g: g["stem"])

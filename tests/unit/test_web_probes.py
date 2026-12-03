@@ -129,6 +129,8 @@ class App:
             if weak:
                 return page(f"Warning: include({self.esc(name)}.php): Failed to open stream")
             return 404, {}, "<p>Not found</p>"
+        if path == "/app/picky":  # a number column: anything else is a 500
+            return (200, {}, "<p>Seven</p>") if q.get("n") == "7" else (500, {}, "error")
         if path == "/app/boom":
             return 500, {}, "error"
         return 404, {}, "not found"
@@ -254,6 +256,15 @@ async def test_three_server_errors_in_a_row_stop_the_probes() -> None:
     result = await probe(App(), paths)
     assert result.stopped == "server_errors"
     assert "/app/search?q" not in result.probed
+
+
+async def test_server_errors_go_on_while_the_original_value_answers() -> None:
+    app = App()
+    result = await probe(app, ("/app/picky?n=7", "/app/search?q=x"))
+    assert result.stopped == ""
+    assert result.probed == ["/app/picky?n", "/app/search?q"]
+    rechecks = [u for u in app.sent if u.path == "/app/picky" and dict(u.query)["n"] == "7"]
+    assert rechecks  # the original value was asked again
 
 
 async def test_transport_errors_are_counted_and_skipped() -> None:

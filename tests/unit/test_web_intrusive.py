@@ -373,3 +373,50 @@ async def test_a_server_that_stays_down_stops_the_run() -> None:
     r = await run(hard=True, down_after=level2 + 5)
     assert r.result.stopped == "server_errors"
     assert r.result.requests <= 5 + 3 + 1  # three 500s, one recheck
+
+
+async def test_found_shells_get_no_sql_and_found_sql_gets_no_shell() -> None:
+    r = await run()
+
+    def values(path: str) -> list[str]:
+        return [v for u in r.app.sent if u.path == path for _, v in u.query]
+
+    for path in ("/app/ping", "/app/blind"):
+        assert not [v for v in values(path) if re.search(r"SLEEP\(|pg_sleep|WAITFOR", v)], path
+    for path in ("/app/item", "/app/user"):
+        assert not [v for v in values(path) if re.search(r"sleep \d|ping -n", v)], path
+
+
+class Degraded(Exception):
+    pass
+
+
+async def test_a_host_given_up_on_ends_the_run_and_keeps_the_findings() -> None:
+    fake = FakeCallback()
+    app = App(fake)
+    clock = Clock()
+    pages = crawled(app)
+    prober = IntrusiveProber(
+        Fetcher(app, clock),
+        TARGET,
+        pages,
+        transport_errors=(Transport,),
+        budget_error=Budget,
+        clock=clock,
+        response_timeout=10.0,
+        time_budget=TimeBudget(120),
+        stop_errors=(Degraded,),
+    )
+    params = collect_params(pages, TARGET)
+    await prober.run(params)
+
+    class Failing(Fetcher):
+        async def fetch(self, url: WebUrl, *, max_body: int = 0, check: str = "") -> HttpResult:
+            if self.sent >= 40:
+                raise Degraded
+            return await super().fetch(url, max_body=max_body, check=check)
+
+    result = await prober.run_intrusive(params, Failing(app, clock), callback=fake)
+    assert result.stopped == "host_degraded"
+    assert prober.result.seen  # level 2 and the first intrusive findings are kept
+    assert len(result.probed) < result.params

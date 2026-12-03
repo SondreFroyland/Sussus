@@ -24,7 +24,8 @@ Per parameter, in order, each step only when the one before says so:
 
 The engine takes a ``ProbeFetcher`` (in a scan, a ``WebContext`` with the
 target's active budget), so it is tested without a socket. Three 5xx answers
-in a row stop a target's probes.
+in a row stop a target's probes, unless the parameter's original value still
+gets a good answer (rechecked at most ten times per parameter).
 """
 
 from __future__ import annotations
@@ -57,7 +58,8 @@ from sussus.web.urls import ACTION_PARAMS, WebUrl, deny_reason, inside, skipped_
 
 PROBE_BODY = 512 * 1024
 MAX_PARAMS = 500  # parameters collected per target
-SERVER_ERROR_STOP = 3  # 5xx answers in a row that stop a target's probes
+SERVER_ERROR_STOP = 3  # 5xx answers in a row that stop a target's probes ...
+MAX_RECHECKS = 10  # ... unless the parameter's original value still answers (per parameter)
 SIMILAR = 0.98  # visible-text similarity that counts as "the same answer"
 
 REDIRECT_NAMES = frozenset(
@@ -235,15 +237,21 @@ class Prober:
         *,
         transport_errors: tuple[type[Exception], ...],
         budget_error: type[Exception],
+        stop_errors: tuple[type[Exception], ...] = (),
     ) -> None:
+        """``stop_errors``: what ends the probes but keeps what they found (the
+        rate limiter giving up on a host that stopped answering)."""
         self._fetcher = fetcher
         self._target = target
         self._pages = list(pages)
         self._transport_errors = transport_errors
         self._budget_error = budget_error
+        self._stop_errors = stop_errors
         self._baselines: dict[WebUrl, HttpResult] = {p.url: p.result for p in pages if p.status}
         self._issued: dict[str, tuple[str, str]] = {}  # marker -> (parameter key, masked URL)
         self._server_errors = 0
+        self._current: Param | None = None  # the parameter being probed
+        self._rechecks = 0
         # check id -> discriminator -> index in result.seen[check]
         self._keys: dict[str, dict[str, int]] = {}
         self.reflected: set[str] = set()  # parameter keys whose first marker came back
@@ -322,9 +330,28 @@ class Prober:
                 )
         return response
 
+    def _start(self, param: Param) -> None:
+        self._current, self._rechecks = param, 0
+
     async def _still_up(self) -> bool:
-        """Whether to go on after three server errors in a row: not at level 2."""
-        return False
+        """Whether to go on after three server errors in a row. A value that
+        breaks a statement may well get a 500 (a number column given text); go
+        on while the parameter's original value still gets a good answer, at
+        most ``MAX_RECHECKS`` times per parameter."""
+        param = self._current
+        if param is None or self._rechecks >= MAX_RECHECKS:
+            return False
+        self._rechecks += 1
+        try:
+            response = await self._fetcher.fetch(param.url, check="web-probe-baseline")
+        except self._transport_errors:
+            self.result.errors += 1
+            return False
+        self.result.requests += 1
+        if response.status >= 500:
+            return False
+        self._server_errors = 0
+        return True
 
     def _look_for_stored(self, url: WebUrl, response: HttpResult) -> None:
         sent = str(url)
@@ -360,16 +387,23 @@ class Prober:
         self.result.params = len(params)
         try:
             for param in params:
+                self._start(param)
                 await self._probe(param)
                 self.result.probed.append(param.key)
             await self._refetch()
         except StopProbes as stop:
             self.result.stopped = stop.reason
         except Exception as exc:
-            if not isinstance(exc, self._budget_error):
-                raise
-            self.result.stopped = "budget"
+            self.result.stopped = self._stop_reason(exc)
         return self.result
+
+    def _stop_reason(self, exc: Exception) -> str:
+        """Why a run ended early; anything unexpected is raised again."""
+        if isinstance(exc, self._budget_error):
+            return "budget"
+        if isinstance(exc, self._stop_errors):
+            return "host_degraded"
+        raise exc
 
     async def _refetch(self) -> None:
         for page in self._pages:

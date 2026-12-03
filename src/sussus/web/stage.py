@@ -21,6 +21,7 @@ from sussus.findings.models import Finding
 from sussus.net.browser import BrowserInfo, BrowserSession
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
+from sussus.ratelimit.limiter import HostDegradedError
 from sussus.web.checks import run_page_checks, to_web_finding
 from sussus.web.context import WebBudgetError, WebContext
 from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
@@ -174,7 +175,10 @@ class WebStage:
         findings = checks.findings
         if self.plan.level in ("active", "full") and not target.auto:
             findings += await self._probe(target, result, checks.runs, summary, notes, now)
-            if self.plan.browser:
+            probes = summary.get("probes")
+            if isinstance(probes, dict) and probes.get("stopped") == "host_degraded":
+                pass  # the host stopped answering: no browser visits on top
+            elif self.plan.browser:
                 findings += await self._dom(target, result, checks.runs, summary, notes, now)
         summary["checks"] = checks.runs
         return WebOutcome(
@@ -215,6 +219,7 @@ class WebStage:
                 clock=self._monotonic,
                 response_timeout=self._http.response_timeout,
                 time_budget=TimeBudget(self._limits.time_probe_seconds),
+                stop_errors=(HostDegradedError,),
             )
         else:
             prober = Prober(
@@ -223,6 +228,7 @@ class WebStage:
                 answered,
                 transport_errors=TRANSPORT_ERRORS,
                 budget_error=WebBudgetError,
+                stop_errors=(HostDegradedError,),
             )
         params = collect_params(answered, target)
         probed = await prober.run(params)
@@ -238,6 +244,11 @@ class WebStage:
         elif probed.stopped == "server_errors":
             notes.append(
                 f"{target.label}: probes stopped after three server errors in a row; "
+                f"{probed.params - len(probed.probed)} parameter(s) not probed"
+            )
+        elif probed.stopped == "host_degraded":
+            notes.append(
+                f"{target.label}: probes stopped: the host stopped answering; "
                 f"{probed.params - len(probed.probed)} parameter(s) not probed"
             )
         ip = answered[0].result.ip

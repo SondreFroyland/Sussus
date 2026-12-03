@@ -24,8 +24,10 @@ Per parameter, each check stops at its first positive answer.
   ``&&``, a newline, in backticks and in ``$()``, and a Windows ``&echo``; the
   hit is ``M42x``, which the value does not contain.
 * Timing, last and one request at a time (``sussus.web.timing``): SQL delays
-  for MySQL/MariaDB, PostgreSQL and SQL Server, then ``sleep`` and
-  ``ping -n N 127.0.0.1`` for commands. The delays charge the target's time
+  for MySQL/MariaDB, PostgreSQL and SQL Server, and ``sleep`` and
+  ``ping -n N 127.0.0.1`` for commands. SQL goes first where an SQL error or
+  condition was seen, commands first otherwise; once one kind is found (an
+  echo included) the other is not sent. The delays charge the target's time
   budget (``web.limits.time_probe_seconds``).
 
 A parameter counts as probed (``summary["intrusive"]["probed"]``) only when
@@ -60,6 +62,7 @@ from sussus.web.probes import (
     _text,
     same_answer,
 )
+from sussus.web.probes import SQLI as SQLI_ERROR
 from sussus.web.timing import (
     DELAY,
     Baseline,
@@ -79,7 +82,6 @@ INTRUSIVE_CHECKS = (SSRF, SSTI, SQLI, COMMAND, TRAVERSAL, INCLUSION)
 
 CALLBACK_WAIT = 3.0  # seconds to wait for the target to call back
 MAX_CALLBACK_PARAMS = 20  # callback probes per target (each may wait)
-MAX_RECHECKS = 10  # server-error rechecks of one parameter's original value
 
 SSRF_NAMES = frozenset(
     {
@@ -232,37 +234,24 @@ class IntrusiveProber(Prober):
         response_timeout: float,
         time_budget: TimeBudget,
         callback_wait: float = CALLBACK_WAIT,
+        stop_errors: tuple[type[Exception], ...] = (),
     ) -> None:
         super().__init__(
-            fetcher, target, pages, transport_errors=transport_errors, budget_error=budget_error
+            fetcher,
+            target,
+            pages,
+            transport_errors=transport_errors,
+            budget_error=budget_error,
+            stop_errors=stop_errors,
         )
         self._clock = clock
         self._response_timeout = response_timeout
         self._time = time_budget
         self._callback: Callback | None = None
         self._callback_wait = callback_wait
-        self._current: Param | None = None
-        self._rechecks = 0
         self.intrusive = IntrusiveResult(time_budget=time_budget.seconds)
 
     # -- plumbing -----------------------------------------------------------------------
-
-    async def _still_up(self) -> bool:
-        """Payloads that break a statement may well get 500s; go on while the
-        parameter's original value still gets a good answer."""
-        param = self._current
-        if param is None or self._rechecks >= MAX_RECHECKS:
-            return False
-        self._rechecks += 1
-        try:
-            response = await self._fetcher.fetch(param.url, check="web-probe-baseline")
-        except self._transport_errors:
-            return False
-        self.result.requests += 1
-        if response.status >= 500:
-            return False
-        self._server_errors = 0
-        return True
 
     async def _measure(self, param: Param, value: str, check: str) -> float | None:
         start = self._clock()
@@ -296,7 +285,7 @@ class IntrusiveProber(Prober):
         done: list[str] = []
         try:
             for param in params:
-                self._current, self._rechecks = param, 0
+                self._start(param)
                 await self._file_read(param)
                 await self._via_callback(param)
                 await self._ssti(param)
@@ -304,15 +293,13 @@ class IntrusiveProber(Prober):
                 await self._echo(param)
                 done.append(param.key)
             for param in params:
-                self._current, self._rechecks = param, 0
+                self._start(param)
                 if await self._timing(param):
                     result.probed.append(param.key)
         except StopProbes as stop:
             result.stopped = stop.reason
         except Exception as exc:
-            if not isinstance(exc, self._budget_error):
-                raise
-            result.stopped = "budget"
+            result.stopped = self._stop_reason(exc)
         result.requests = self.result.requests - before
         result.time_spent = self._time.spent
         return result
@@ -472,28 +459,39 @@ class IntrusiveProber(Prober):
             skipped[param.key] = "slow"
             return False
         marker = self._marker(param)
-        if self.found(SQLI, param.key) != Confidence.CONFIRMED:
-            for database, template in _sql_time_templates(param.value, marker):
+        groups = [
+            (SQLI, "delay", _sql_time_templates(param.value, marker)),
+            (COMMAND, "", _command_time_templates(param.value)),
+        ]
+        # The kind with evidence already goes first; once one kind is found
+        # the other is not sent (no SQL to a shell, no shell syntax to SQL).
+        sql_seen = self.found(SQLI, param.key) or self.found(SQLI_ERROR, param.key)
+        if not sql_seen:
+            groups.reverse()
+        for check, suffix, templates in groups:
+            if self.found(COMMAND, param.key) or self.found(SQLI, param.key) == (
+                Confidence.CONFIRMED
+            ):
+                break
+            for label, template in templates:
                 verdict = await try_template(measure, template, base, self._time)
                 if verdict is None:
                     skipped[param.key] = "time_budget"
                     return False
                 if verdict.positive:
-                    self._delayed(SQLI, param, f"{database} delay", verdict, template)
-                    break
-        if self.found(COMMAND, param.key) is None:
-            for label, template in _command_time_templates(param.value):
-                verdict = await try_template(measure, template, base, self._time)
-                if verdict is None:
-                    skipped[param.key] = "time_budget"
-                    return False
-                if verdict.positive:
-                    self._delayed(COMMAND, param, label, verdict, template)
+                    name = f"{label} {suffix}".strip()
+                    self._delayed(check, param, name, verdict, template, marker)
                     break
         return True
 
     def _delayed(
-        self, check: str, param: Param, label: str, verdict: Verdict, template: Template
+        self,
+        check: str,
+        param: Param,
+        label: str,
+        verdict: Verdict,
+        template: Template,
+        marker: str,
     ) -> None:
         times = f"{verdict.probe:.1f} s / {verdict.control:.1f} s / {verdict.repeat:.1f} s"
         what = "an SQL statement" if check == SQLI else "a shell"
@@ -503,7 +501,7 @@ class IntrusiveProber(Prober):
             f"The parameter {param.name!r} reaches {what}: a {label} of {DELAY} s and "
             f"{2 * DELAY} s delayed the answer by as much, a delay of 0 did not "
             f"({times}).",
-            excerpt=f"value ({DELAY} s): {_shown(template(DELAY), param)!r}; "
+            excerpt=f"value ({DELAY} s): {_shown(template(DELAY), param, marker)!r}; "
             f"probe/control/repeat: {times}",
         )
 

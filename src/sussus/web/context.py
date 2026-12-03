@@ -1,0 +1,63 @@
+"""``WebContext``: the only way web code sends a request.
+
+One context belongs to one target. It refuses any URL outside the target's
+origin before a request is built, spends a request budget, and sends GET
+through ``GuardedHttpClient`` without following redirects (the crawler
+offers a ``Location`` to its frontier like any link). Scope, DNS rules, the
+User-Agent, rate limits and the audit record of each request are the
+client's, unchanged.
+"""
+
+from __future__ import annotations
+
+from sussus.engagement.web import Origin
+from sussus.net.guarded import GuardedNet
+from sussus.net.http import GuardedHttpClient, HttpResult
+from sussus.web.crawl import Skip
+from sussus.web.urls import WebUrl
+
+
+class WebOriginError(ValueError):
+    """A URL outside the context's origin; nothing was sent."""
+
+
+class WebBudgetError(Exception):
+    """The target's request budget is spent; nothing was sent."""
+
+
+class WebContext:
+    def __init__(
+        self,
+        http: GuardedHttpClient,
+        net: GuardedNet,
+        origin: Origin,
+        *,
+        label: str,
+        budget: int,
+    ) -> None:
+        if budget < 0:
+            raise ValueError("budget must not be negative")
+        self._http = http
+        self._net = net
+        self.origin = origin
+        self.label = label
+        self.budget = budget
+        self.requests = 0
+
+    async def fetch(
+        self, url: WebUrl, *, max_body: int = 512 * 1024, check: str = "web-crawl"
+    ) -> HttpResult:
+        if url.origin != self.origin:
+            raise WebOriginError("URL is outside the web target's origin")
+        if self.requests >= self.budget:
+            raise WebBudgetError(f"request budget of {self.budget} spent")
+        self.requests += 1
+        return await self._http.request(
+            "GET", str(url), follow_redirects=False, max_body=max_body, check=check
+        )
+
+    def audit_skip(self, skip: Skip) -> None:
+        """One audit record for a link the crawler refused to request."""
+        self._net.audit(
+            "web_link_skipped", {"target": self.label, "url": skip.url, "reason": skip.reason}
+        )

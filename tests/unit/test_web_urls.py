@@ -1,0 +1,164 @@
+"""URL normalisation, the origin lock and the deny list (sussus.web.urls)."""
+
+from __future__ import annotations
+
+import pytest
+
+from sussus.engagement.web import Origin
+from sussus.web.urls import (
+    MAX_REQUEST_TARGET,
+    deny_reason,
+    inside,
+    normalize,
+    skipped_extension,
+    words,
+)
+
+BASE = "https://app.lab.test/app/index.html"
+ORIGIN = Origin("https", "app.lab.test", 443)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("HTTPS://App.Lab.Test:443/app/", "https://app.lab.test/app/"),
+        ("http://app.lab.test:80", "http://app.lab.test/"),
+        ("http://app.lab.test:8080/x", "http://app.lab.test:8080/x"),
+        ("page?b=2&a=1#frag", "https://app.lab.test/app/page?a=1&b=2"),
+        ("../x/./y/../z", "https://app.lab.test/x/z"),
+        ("/a/%7euser/%41", "https://app.lab.test/a/~user/A"),
+        ("/a%2fb", "https://app.lab.test/a%2Fb"),  # an escaped slash stays a byte
+        ("/%2e%2e/etc", "https://app.lab.test/etc"),  # dot segments after decoding
+        ("/søk", "https://app.lab.test/s%C3%B8k"),
+        ("/a b", "https://app.lab.test/a%20b"),
+        ("?q=a+b", "https://app.lab.test/app/index.html?q=a%20b"),
+        ("http://[FD00:20::10]:8080/", "http://[fd00:20::10]:8080/"),
+        ("//other.lab.test/x", "https://other.lab.test/x"),
+        ("http://app.lab.test./", "http://app.lab.test/"),
+    ],
+)
+def test_normalize(raw: str, expected: str) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert str(url) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "javascript:alert(1)",
+        "mailto:a@b.test",
+        "data:text/html,x",
+        "ftp://app.lab.test/",
+        "https://user:pw@app.lab.test/",
+        "https://app.lab.test:0/",
+        "https://app.lab.test:99999/",
+        "https://bücher.lab.test/",
+        "https://-x-.lab.test/",
+        "/a\r\nSet-Cookie: x=1",
+        "/a\tb",
+        "",
+        "   ",
+        "/" + "a" * MAX_REQUEST_TARGET,
+        "/?x=%ff",  # not UTF-8
+    ],
+)
+def test_unusable_urls_are_dropped(raw: str) -> None:
+    assert normalize(raw, BASE) is None
+
+
+def test_one_url_one_spelling() -> None:
+    a = normalize("/app/p?x=1&y=2", BASE)
+    b = normalize("HTTPS://APP.lab.test:443/app/./p?y=2&x=1#top", BASE)
+    assert a == b and a is not None and hash(a) == hash(b)
+
+
+def test_masked_never_shows_values() -> None:
+    url = normalize("/app/p?token=s3cret&id=12345", BASE)
+    assert url is not None
+    assert url.masked == "https://app.lab.test/app/p?id=<5>&token=<6>"
+    assert "s3cret" not in url.masked
+
+
+def test_with_param_replaces_one_value() -> None:
+    url = normalize("/app/p?a=1&b=2", BASE)
+    assert url is not None
+    assert str(url.with_param("a", "<x>")) == "https://app.lab.test/app/p?a=%3Cx%3E&b=2"
+    assert str(url.with_param("c", "3")).endswith("?a=1&b=2&c=3")
+
+
+@pytest.mark.parametrize(
+    ("raw", "ok"),
+    [
+        ("https://app.lab.test/app/x", True),
+        ("https://app.lab.test/app/", True),
+        ("https://app.lab.test/apple", False),  # prefix of the segment only
+        ("https://app.lab.test/other/", False),
+        ("http://app.lab.test/app/", False),  # scheme is part of the origin
+        ("https://app.lab.test:8443/app/", False),
+        ("https://www.lab.test/app/", False),
+    ],
+)
+def test_origin_lock(raw: str, ok: bool) -> None:
+    url = normalize(raw)
+    assert url is not None
+    assert inside(url, ORIGIN, "/app/") is ok
+
+
+def test_words() -> None:
+    assert words("deleteUser") == ["delete", "user"]
+    assert words("log-out") == ["log", "out"]
+    assert words("SIGN_OFF.php") == ["sign", "off", "php"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/app/logout",
+        "/app/Log-Out",
+        "/app/sign_out.php",
+        "/app/user/deleteAccount",
+        "/app/delete-all",
+        "/app/%64elete",  # percent-encoded "d"
+        "/app/a?resetToken=1",
+        "/app/a?action=delete&id=4",
+        "/app/a?do=Remove",
+        "/app/a?method=transfer",
+        "/app/shutdown",
+        "/app/cart/checkout",
+    ],
+)
+def test_deny_list(raw: str) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert deny_reason(url) == "deny_list"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/app/catalog",
+        "/app/sender-info",  # "sender" is not "send": whole words only
+        "/app/orders-help",  # "orders" is not "order"
+        "/app/a?q=delete",  # a value is only judged for action parameters
+        "/app/a?action=view",
+        "/app/blog/the-payment-story",
+    ],
+)
+def test_allowed_links(raw: str) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert deny_reason(url) is None
+
+
+def test_exclude_prefixes() -> None:
+    url = normalize("/app/admin/users", BASE)
+    assert url is not None
+    assert deny_reason(url, ("/app/admin/",)) == "excluded"
+    assert deny_reason(url, ("/app/adm/",)) is None
+
+
+def test_skipped_extensions() -> None:
+    for path, skipped in [("/a.png", True), ("/a.PDF", True), ("/a.php", False), ("/a", False)]:
+        url = normalize(path, BASE)
+        assert url is not None and skipped_extension(url) is skipped

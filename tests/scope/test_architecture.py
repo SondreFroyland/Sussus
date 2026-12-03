@@ -82,6 +82,8 @@ ALLOWED_MODULES: Final = frozenset(
         "gzip",
         "hashlib",
         "hmac",
+        # The crawler's HTML reader (sussus.web.html): a pure tokenizer, no I/O.
+        "html.parser",
         "io",
         "ipaddress",
         # The HTML report: templates are package files read through PackageLoader

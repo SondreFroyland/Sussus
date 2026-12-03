@@ -728,6 +728,18 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   refused starts, a full start-scan-report run against 127.0.0.1, profiles and the
   listener; a Playwright walkthrough in Chromium on Linux with the connect engine. Not run:
   the lab through the UI, the Nmap engine through the UI, Windows/WSL, other browsers.
+- UI polish (2026-12-03, owner asked for a nicer look and a way back from a report): CSS
+  and markup only (breadcrumbs, active menu item, severity tiles, report list with formats).
+  A served HTML report gets a bar with links back to the scan and engagement, inserted
+  after `<body>` in the response only: the file on disk is the deliverable and stays as
+  written. The bar is plain HTML with inline CSS (the report policy allows no script) and
+  is hidden when printed.
+- The web UI and `sussus new` are English only (owner, 2026-12-03: translated UI text read
+  oddly). The Norwegian catalogues, the UI's language cookie and `/lang`, and `sussus new
+  --lang` are gone; the wizard asks for the report language instead, which `--lang` used to
+  set implicitly. Reports are unchanged: the
+  report language is still chosen per report, and profiles keep their `translations.nb`
+  for the CLI.
 
 ### Web application testing (2026-12-03): proposal and approval
 

@@ -1,14 +1,17 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("scan") }} {{ scan_id }}{% endblock %}
 {% block content %}
-<h1>{{ t("scan") }} <span class="mono">{{ scan_id }}</span>
-  <span class="muted">· <a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a></span></h1>
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a><span class="sep">›</span><span>{{ t("scan") }}</span></nav>
+<div class="page-head">
+  <h1>{{ t("scan") }} <span class="mono subtitle">{{ scan_id }}</span></h1>
+  <a class="button" href="/engagements/{{ engagement_id }}">← {{ t("back_to_engagement") }}</a>
+</div>
 {% include "_errors.html.j2" %}
 <div id="progress" data-url="/api/scans/{{ engagement_id }}/{{ scan_id }}"
      data-running="{{ 'yes' if data.running else 'no' }}"
      data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}"}'>
 <section class="panel">
-  <p><strong>{{ t("status") }}:</strong> <span class="status status-{{ data.status }}" data-field="status">{{ t("status_" ~ data.status) }}</span>
+  <p class="status-line"><strong>{{ t("status") }}</strong> <span class="status status-{{ data.status }}" data-field="status">{{ t("status_" ~ data.status) }}</span>
   {% if data.running %}<span class="spinner" aria-hidden="true"></span>{% endif %}</p>
   <div class="stages">
   {% for name in ("discovery", "ports", "checks") %}
@@ -22,7 +25,7 @@
   </div>
   <div class="severity">
   {% for sev, n in data.findings.items() %}
-    <span class="sev sev-{{ sev }}"><span data-sev="{{ sev }}">{{ n }}</span> {{ sev }}</span>
+    <span class="sev sev-{{ sev }}"><span data-sev="{{ sev }}">{{ n }}</span>{{ sev }}</span>
   {% endfor %}
   </div>
   {% if data.error %}<p class="error-box">{{ data.error }}</p>{% endif %}
@@ -30,7 +33,7 @@
 </section>
 
 {% if data.running %}
-<form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/stop" class="inline">
+<form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/stop" class="stop-row">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit" class="danger">{{ t("stop") }}</button> <span class="help">{{ t("stop_help") }}</span>
 </form>
@@ -66,13 +69,13 @@
   <form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/report" class="row">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div><label for="rlang">{{ t("report_language") }}</label>
-      <select id="rlang" name="lang"><option value="nb" {% if lang == "nb" %}selected{% endif %}>Norsk</option><option value="en" {% if lang == "en" %}selected{% endif %}>English</option></select></div>
+      <select id="rlang" name="lang"><option value="nb" {% if report_language == "nb" %}selected{% endif %}>Norwegian</option><option value="en" {% if report_language == "en" %}selected{% endif %}>English</option></select></div>
     <div><label for="baseline">{{ t("baseline") }}</label>
       <select id="baseline" name="baseline"><option value="">{{ t("none") }}</option>
       {% for s in others %}<option value="{{ s.id }}">{{ s.id }} · {{ s.started_at[:16].replace("T", " ") }}</option>{% endfor %}</select></div>
     <div class="end"><button type="submit" class="primary">{{ t("make_report") }}</button></div>
   </form>
-  {% if reports %}<ul class="tight">{% for r in reports %}<li><a href="/reports/{{ engagement_id }}/{{ r }}">{{ r }}</a></li>{% endfor %}</ul>{% endif %}
+  {% if reports %}{% include "_reports.html.j2" %}{% endif %}
 </section>
 {% endif %}
 {% endblock %}

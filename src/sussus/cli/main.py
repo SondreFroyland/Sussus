@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, NoReturn
 
 import typer
 
@@ -562,9 +562,6 @@ def _live_scan(
 
 @app.command()
 def new(
-    lang: Annotated[
-        str, typer.Option("--lang", help="Language of the questions: nb or en.")
-    ] = "nb",
     profile_id: Annotated[
         str | None,
         typer.Option("--profile", help="Scan profile; asked for when not given."),
@@ -589,11 +586,8 @@ def new(
     ] = None,
 ) -> None:
     """Set up a scan by answering questions: no YAML to write. Can start it right away."""
-    if lang not in ("nb", "en"):
-        _fail("--lang must be nb or en")
     if engine not in ("auto", "nmap", "connect"):
         _fail("--engine must be auto, nmap or connect")
-    language: Literal["nb", "en"] = "nb" if lang == "nb" else "en"
     profiles = _profiles_or_fail(profiles_dir)
     if profile_id is not None and profile_id not in profiles:
         _fail(f"unknown profile {profile_id!r}; choose from: {', '.join(profiles)}")
@@ -605,7 +599,7 @@ def new(
     def check(draft: EngagementDraft) -> None:
         built.append(build_in(data_dir, draft, now))
 
-    draft, profile = wizard.ask(language, settings, profiles, profile_id=profile_id, check=check)
+    draft, profile = wizard.ask(settings, profiles, profile_id=profile_id, check=check)
     loaded = built[-1]
     try:
         path = write_engagement(loaded)
@@ -620,7 +614,7 @@ def new(
     except OSError as exc:
         typer.echo(f"note: answers not remembered ({exc})", err=True)
     typer.echo("")
-    typer.echo(f"{wizard.TEXT[language]['written']} {path}")
+    typer.echo(f"{wizard.TEXT['written']} {path}")
 
     eng = loaded.engagement
     os_user = _os_user()
@@ -644,8 +638,8 @@ def new(
         + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
         + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
     )
-    if not typer.confirm(wizard.TEXT[language]["start_now"], default=False):
-        typer.echo(f"{wizard.TEXT[language]['later']} {command}")
+    if not typer.confirm(wizard.TEXT["start_now"], default=False):
+        typer.echo(f"{wizard.TEXT['later']} {command}")
         return
     request = ScanRequest(
         loaded=loaded,

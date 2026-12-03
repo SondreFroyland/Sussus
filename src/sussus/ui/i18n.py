@@ -1,4 +1,4 @@
-"""Text of the web UI in Norwegian bokmål (nb, the default) and English (en)."""
+"""Text of the web UI. The UI is English only; reports can still be written in Norwegian."""
 
 from __future__ import annotations
 
@@ -6,207 +6,12 @@ from typing import Literal
 
 type Lang = Literal["nb", "en"]
 
-_NB: dict[str, str] = {
-    "app_title": "Sussus",
-    "tagline": "Sårbarhetsskanner for autorisert testing",
-    "nav_home": "Oversikt",
-    "nav_new": "Nytt skann",
-    "nav_profiles": "Skannmaler",
-    "lang_switch": "English",
-    "authorised_only": "Bare for systemer du eier eller har skriftlig tillatelse til å teste.",
-    # dashboard
-    "engagements": "Oppdrag",
-    "no_engagements": "Ingen oppdrag ennå. Start med «Nytt skann».",
-    "running_scan": "Skann pågår",
-    "open": "Åpne",
-    "engagement": "Oppdrag",
-    "client": "Kunde",
-    "scans": "Skann",
-    "last_scan": "Siste skann",
-    "window": "Tidsvindu",
-    "import_title": "Importer en eksisterende oppdragsfil",
-    "import_help": "Lim inn innholdet i en engagement.yaml. Den lagres i oppdragsmappen.",
-    "import_button": "Importer",
-    "broken_engagement": "Kan ikke leses",
-    # templates (profiles)
-    "choose_profile": "Velg skanntype",
-    "choose_profile_help": "Velg hva slags test du vil kjøre. Du kan endre porter og "
-    "sjekker under «Avansert» i neste steg.",
-    "ports": "Porter",
-    "checks": "Sjekker",
-    "no_checks": "ingen sjekker",
-    "n_checks": "{n} sjekker",
-    "use_profile": "Bruk denne",
-    "custom": "Egendefinert",
-    "builtin": "Innebygd",
-    # new scan form
-    "new_title": "Nytt skann",
-    "step_what": "Hva skal testes?",
-    "mode_own": "Eget system eller lab",
-    "mode_own_help": "Systemer du eier eller drifter selv. Bare private adresser.",
-    "mode_agreement": "Kundeoppdrag",
-    "mode_agreement_help": "Testing for en kunde med skriftlig avtale.",
-    "targets": "Mål",
-    "targets_help": "IP-adresser, nett (10.0.0.0/24), områder (10.0.0.10-10.0.0.20) eller "
-    "vertsnavn. Én per linje eller skilt med komma. En lenke blir til vertsnavnet.",
-    "exclusions": "Unntak",
-    "exclusions_help": "Adresser eller nett som aldri skal røres (valgfritt).",
-    "operator": "Operatør (deg)",
-    "operator_name": "Navn",
-    "operator_contact": "Kontaktadresse",
-    "operator_contact_help": "Sendes i User-Agent slik at målet ser hvem som skanner.",
-    "authorisation": "Autorisasjon",
-    "client_name": "Kunde",
-    "auth_name": "Autorisert av",
-    "auth_role": "Rolle",
-    "auth_contact": "Kontakt",
-    "agreement_ref": "Avtalereferanse",
-    "agreement_ref_help": "F.eks. «SoW 2026-014, signert 2026-11-20».",
-    "allow_public": "Avtalen dekker offentlige adresser i målene",
-    "engagement_id": "Oppdrags-id",
-    "engagement_id_help": "Tom: lages automatisk.",
-    "when": "Når",
-    "window_now": "Start nå",
-    "window_hours": "Varighet (timer)",
-    "window_custom": "Eget tidsvindu",
-    "window_start": "Fra",
-    "window_end": "Til",
-    "speed": "Hastighet",
-    "speed_gentle": "Skånsom (2 forespørsler/s per vert)",
-    "speed_normal": "Normal (5 forespørsler/s per vert)",
-    "speed_fast": "Rask (20 forespørsler/s per vert, for lab)",
-    "report_language": "Rapportspråk",
-    "advanced": "Avansert",
-    "profile": "Skannmal",
-    "ports_override": "Andre porter",
-    "ports_override_help": "Tom: malens porter. F.eks. top-100 eller 22,80,443,8000-8100.",
-    "skip_discovery": "Hopp over ping (skann alle mål som om de er oppe)",
-    "preview": "Forhåndsvis",
-    "fix_these": "Dette må rettes:",
-    # preview
-    "preview_title": "Forhåndsvisning",
-    "preview_help": "Ingenting er sendt ennå. Slik vil skannet gå:",
-    "would_scan": "Vil skanne",
-    "skipped": "Hoppes over",
-    "deferred": "Løses opp ved skanning",
-    "addresses": "adresse(r)",
-    "stages": "Trinn",
-    "engine": "Motor",
-    "window_state_not_open": "Tidsvinduet er ikke åpent nå ({state}); skannet kan ikke startes.",
-    "confirm_label": "Skriv oppdrags-id-en {id} for å bekrefte at du har tillatelse",
-    "confirm_own": "Skriv oppdrags-id-en {id} for å bekrefte at du eier eller drifter alle målene",
-    "start": "Start skann",
-    "back": "Tilbake",
-    "public_warning": "Målene inneholder OFFENTLIGE adresser.",
-    "production_warning": (
-        "ADVARSEL: Disse webapplikasjonene er merket som PRODUKSJON og får innsending av "
-        "skjemaer (testdata blir liggende igjen) eller inngripende prober:"
-    ),
-    "production_confirm": "Ja, jeg vil teste disse produksjonssystemene",
-    "web_testing": "Webtesting",
-    "web_off": "av",
-    "web_level_passive": "passiv (gjennomsøk og les sidene)",
-    "web_level_active": "aktiv (ufarlige markører og headless nettleser)",
-    "web_level_full": "full (også innsending av skjemaer)",
-    "web_intrusive": "inngripende prober",
-    "web_help": (
-        "Test webapplikasjoner for XSS, CSRF og lignende. Aktiv og full sendes bare til "
-        "applikasjonene du lister opp, og vertene deres må være med i målene over."
-    ),
-    "web_level": "Nivå",
-    "web_environment": "Miljø",
-    "env_test": "Test",
-    "env_staging": "Staging",
-    "env_production": "Produksjon",
-    "web_targets": "Webapplikasjoner (grunn-URL-er, én per linje)",
-    "web_intrusive_label": (
-        "Inngripende prober (tidsbasert SQL-injeksjon, kommandoinjeksjon, SSRF, path "
-        "traversal, file inclusion)"
-    ),
-    "web_forms_allow": "Skjema-stier som kan sendes inn på nivå full (* for alle)",
-    "basis": "Grunnlag",
-    "basis_own_system": "Eget system / lab",
-    "basis_agreement": "Skriftlig avtale",
-    "authorised_by": "Autorisert av",
-    "agreement": "Avtale",
-    "include": "Inkludert",
-    "exclude": "Unntatt",
-    "user_agent": "User-Agent",
-    "limits": "Fartsgrenser",
-    # scan page
-    "scan": "Skann",
-    "status": "Status",
-    "stage": "Trinn nå",
-    "stage_discovery": "Vertsoppdagelse",
-    "stage_ports": "Portskann",
-    "stage_checks": "Sjekker",
-    "hosts": "Verter",
-    "services": "Tjenester",
-    "findings": "Funn",
-    "notes": "Merknader",
-    "stop": "Stopp skannet",
-    "stop_help": "Stopper rent; ferdig arbeid beholdes og skannet kan gjenopptas.",
-    "resume": "Gjenoppta",
-    "resume_help": "Skannet fortsetter der det stoppet, med samme porter og sjekker.",
-    "accept_scope_change": "Oppdragsfilen er endret; fortsett under den nye filen",
-    "report": "Rapport",
-    "make_report": "Lag rapport",
-    "baseline": "Sammenlign med",
-    "none": "ingen",
-    "reports_written": "Rapporter",
-    "audit_head": "Audit-hode",
-    "audit_head_help": "Noter dette utenfor maskinen: det viser senere at loggen ikke er avkortet.",
-    "no_hosts_yet": "Ingen verter ferdig ennå.",
-    "status_running": "pågår",
-    "status_stopping": "stopper",
-    "status_starting": "starter",
-    "status_completed": "fullført",
-    "status_interrupted": "avbrutt (kan gjenopptas)",
-    "status_paused": "pauset (utenfor tidsvinduet)",
-    "status_failed": "feilet",
-    "status_lost": "stoppet uventet (kan gjenopptas)",
-    "new_scan_same": "Nytt skann av dette oppdraget",
-    "diff": "Sammenlign skann",
-    "diff_old": "Eldre",
-    "diff_new": "Nyere",
-    "compare": "Sammenlign",
-    "started": "Startet",
-    "finished": "Ferdig",
-    # profiles
-    "profiles_title": "Skannmaler",
-    "profiles_help": "Innebygde maler kan ikke endres, men du kan lage dine egne.",
-    "new_profile": "Ny mal",
-    "edit": "Endre",
-    "copy": "Kopier",
-    "delete": "Slett",
-    "save": "Lagre",
-    "profile_id": "Id",
-    "profile_id_help": "Små bokstaver, tall og bindestrek, f.eks. «min-web».",
-    "profile_name": "Navn",
-    "profile_description": "Beskrivelse",
-    "checks_enabled": "Kjør sjekker (av: bare porter, tjenester og versjonsmatching)",
-    "category_all": "Hele kategorien",
-    "saved": "Lagret.",
-    "deleted": "Slettet.",
-    # errors
-    "forbidden_title": "Ingen tilgang",
-    "forbidden": "Åpne lenken som «sussus ui» skrev ut i terminalen. Den inneholder en "
-    "hemmelig nøkkel som gir tilgang.",
-    "bad_host": "Ugyldig Host-header. Bruk adressen som ble skrevet ut i terminalen.",
-    "bad_post": "Skjemaet kom ikke fra denne siden. Last siden på nytt og prøv igjen.",
-    "not_found": "Fant ikke siden.",
-    "expired": "Forhåndsvisningen er utløpt. Fyll ut skjemaet på nytt.",
-    "busy": "Et annet skann pågår. Vent til det er ferdig, eller stopp det først.",
-    "error": "Feil",
-}
-
 _EN: dict[str, str] = {
     "app_title": "Sussus",
     "tagline": "Vulnerability scanner for authorised testing",
     "nav_home": "Overview",
     "nav_new": "New scan",
     "nav_profiles": "Scan profiles",
-    "lang_switch": "Norsk",
     "authorised_only": "Only for systems you own or hold written permission to test.",
     "engagements": "Engagements",
     "no_engagements": "No engagements yet. Start with “New scan”.",
@@ -288,32 +93,6 @@ _EN: dict[str, str] = {
     "start": "Start scan",
     "back": "Back",
     "public_warning": "The targets include PUBLIC addresses.",
-    "production_warning": (
-        "WARNING: These web applications are marked PRODUCTION and get form submission "
-        "(test data is left behind) or intrusive probes:"
-    ),
-    "production_confirm": "Yes, I want to test these production systems",
-    "web_testing": "Web testing",
-    "web_off": "off",
-    "web_level_passive": "passive (crawl and read the pages)",
-    "web_level_active": "active (inert markers and a headless browser)",
-    "web_level_full": "full (also form submission)",
-    "web_intrusive": "intrusive probes",
-    "web_help": (
-        "Test web applications for XSS, CSRF and similar. Active and full go only to the "
-        "applications you list, and their hosts must be among the targets above."
-    ),
-    "web_level": "Level",
-    "web_environment": "Environment",
-    "env_test": "Test",
-    "env_staging": "Staging",
-    "env_production": "Production",
-    "web_targets": "Web applications (base URLs, one per line)",
-    "web_intrusive_label": (
-        "Intrusive probes (time-based SQL injection, command injection, SSRF, path "
-        "traversal, file inclusion)"
-    ),
-    "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
     "basis": "Basis",
     "basis_own_system": "Own system / lab",
     "basis_agreement": "Written agreement",
@@ -343,6 +122,14 @@ _EN: dict[str, str] = {
     "baseline": "Compare with",
     "none": "none",
     "reports_written": "Reports",
+    "back_to_scan": "Back to the scan",
+    "back_to_engagement": "Back to the engagement",
+    "download": "Download",
+    "open_report": "Open",
+    "report_lang_nb": "Norwegian",
+    "report_lang_en": "English",
+    "tagline_sub": "Pick an engagement below, or start a new scan.",
+    "breadcrumb_home": "Overview",
     "audit_head": "Audit head",
     "audit_head_help": "Note this outside this machine: it later shows the log was not cut short.",
     "no_hosts_yet": "No host finished yet.",
@@ -385,11 +172,35 @@ _EN: dict[str, str] = {
     "expired": "The preview has expired. Fill in the form again.",
     "busy": "Another scan is running. Wait for it to finish, or stop it first.",
     "error": "Error",
+    "production_warning": (
+        "WARNING: These web applications are marked PRODUCTION and get form submission "
+        "(test data is left behind) or intrusive probes:"
+    ),
+    "production_confirm": "Yes, I want to test these production systems",
+    "web_testing": "Web testing",
+    "web_off": "off",
+    "web_level_passive": "passive (crawl and read the pages)",
+    "web_level_active": "active (inert markers and a headless browser)",
+    "web_level_full": "full (also form submission)",
+    "web_intrusive": "intrusive probes",
+    "web_help": (
+        "Test web applications for XSS, CSRF and similar. Active and full go only to the "
+        "applications you list, and their hosts must be among the targets above."
+    ),
+    "web_level": "Level",
+    "web_environment": "Environment",
+    "env_test": "Test",
+    "env_staging": "Staging",
+    "env_production": "Production",
+    "web_targets": "Web applications (base URLs, one per line)",
+    "web_intrusive_label": (
+        "Intrusive probes (time-based SQL injection, command injection, SSRF, path "
+        "traversal, file inclusion)"
+    ),
+    "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
 }
 
-CATALOGUES: dict[Lang, dict[str, str]] = {"nb": _NB, "en": _EN}
 
-
-def t(lang: Lang, key: str, **values: object) -> str:
-    text = CATALOGUES[lang].get(key) or CATALOGUES["en"].get(key) or key
+def t(key: str, **values: object) -> str:
+    text = _EN.get(key) or key
     return text.format(**values) if values else text

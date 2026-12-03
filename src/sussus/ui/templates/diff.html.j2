@@ -1,12 +1,16 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("diff") }}{% endblock %}
 {% block content %}
-<h1>{{ t("diff") }} <span class="muted">· <a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a></span></h1>
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a><span class="sep">›</span><span>{{ t("diff") }}</span></nav>
+<div class="page-head">
+  <h1>{{ t("diff") }}</h1>
+  <a class="button" href="/engagements/{{ engagement_id }}">← {{ t("back") }}</a>
+</div>
 <form method="get" action="/engagements/{{ engagement_id }}/diff" class="row panel">
   <div><label for="old">{{ t("diff_old") }}</label><select id="old" name="old">{% for s in scans %}<option value="{{ s.id }}" {% if s.id == old %}selected{% endif %}>{{ s.id }} · {{ s.started_at[:16].replace("T", " ") }}</option>{% endfor %}</select></div>
   <div><label for="new">{{ t("diff_new") }}</label><select id="new" name="new">{% for s in scans %}<option value="{{ s.id }}" {% if s.id == new %}selected{% endif %}>{{ s.id }} · {{ s.started_at[:16].replace("T", " ") }}</option>{% endfor %}</select></div>
   <div class="end"><button type="submit">{{ t("compare") }}</button></div>
 </form>
 {% if error %}<p class="error-box">{{ error }}</p>{% endif %}
-{% if result %}<pre class="mono panel">{{ result }}</pre>{% endif %}
+{% if result %}<pre class="mono">{{ result }}</pre>{% endif %}
 {% endblock %}

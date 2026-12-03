@@ -49,7 +49,6 @@ from sussus.scan.profiles import (
     DEFAULT_PROFILE,
     CheckSelection,
     ProfileError,
-    ProfileText,
     ScanProfile,
     delete_profile,
     load_profiles,
@@ -180,9 +179,8 @@ class UiApp:
         return self.handle(request)
 
     def handle(self, request: UiRequest) -> UiResponse:
-        lang = self._lang(request)
         if not self.gate.host_ok(request):
-            return harden(self._error(lang, 400, "bad_host"))
+            return harden(self._error(400, "bad_host"))
         if request.method not in ("GET", "POST"):
             return harden(UiResponse(405, b"", [("Allow", "GET, POST")]))
         path = request.path
@@ -190,90 +188,77 @@ class UiApp:
             return harden(self._static(path.removeprefix("/static/")))
         if path == "/" and request.method == "GET" and "token" in request.query:
             if not self.gate.token_ok(request.query["token"]):
-                return harden(self._error(lang, 403, "forbidden", title="forbidden_title"))
+                return harden(self._error(403, "forbidden", title="forbidden_title"))
             response = redirect("/")
             response.headers.append(("Set-Cookie", self.gate.session_cookie()))
             return harden(response)
         if not self.gate.signed_in(request):
-            return harden(self._error(lang, 403, "forbidden", title="forbidden_title"))
+            return harden(self._error(403, "forbidden", title="forbidden_title"))
         form: dict[str, list[str]] = {}
         if request.method == "POST":
             form = request.form()
             if not self.gate.post_ok(request, form):
-                return harden(self._error(lang, 403, "bad_post"))
+                return harden(self._error(403, "bad_post"))
         try:
-            response = self._route(request, form, lang)
+            response = self._route(request, form)
         except _HttpError as exc:
-            response = self._error(lang, exc.status, exc.key)
+            response = self._error(exc.status, exc.key)
         if path.startswith("/reports/") and response.status == 200:
             return harden(response, csp=REPORT_CSP)
         return harden(response)
 
-    def _route(self, request: UiRequest, form: dict[str, list[str]], lang: Lang) -> UiResponse:
+    def _route(self, request: UiRequest, form: dict[str, list[str]]) -> UiResponse:
         method, parts = request.method, [p for p in request.path.split("/") if p]
         get, post = method == "GET", method == "POST"
         match parts:
             case [] if get:
-                return self._dashboard(lang)
-            case ["lang"] if get:
-                chosen = "en" if request.query.get("l") == "en" else "nb"
-                response = redirect(request.query.get("next", "/"))
-                response.headers.append(
-                    ("Set-Cookie", f"sussus_lang={chosen}; SameSite=Strict; Path=/")
-                )
-                return response
+                return self._dashboard()
             case ["new"] if get:
                 if "profile" in request.query:
-                    return self._new_form(lang, request.query["profile"], None, [])
-                return self._choose_profile(lang)
+                    return self._new_form(request.query["profile"], None, [])
+                return self._choose_profile()
             case ["new"] if post:
-                return self._new_preview(lang, form)
+                return self._new_preview(form)
             case ["start"] if post:
-                return self._start(lang, form)
+                return self._start(form)
             case ["engagements", "import"] if post:
-                return self._import(lang, form)
+                return self._import(form)
             case ["engagements", eid] if get:
-                return self._engagement_page(lang, self._engagement_id(eid))
+                return self._engagement_page(self._engagement_id(eid))
             case ["engagements", eid, "scan"] if get:
-                return self._rescan_form(lang, self._engagement_id(eid), [])
+                return self._rescan_form(self._engagement_id(eid), [])
             case ["engagements", eid, "scan"] if post:
-                return self._rescan_preview(lang, self._engagement_id(eid), form)
+                return self._rescan_preview(self._engagement_id(eid), form)
             case ["engagements", eid, "diff"] if get:
-                return self._diff(lang, self._engagement_id(eid), request.query)
+                return self._diff(self._engagement_id(eid), request.query)
             case ["scans", eid, sid] if get:
-                return self._scan_page(lang, self._engagement_id(eid), self._scan_id(sid), [])
+                return self._scan_page(self._engagement_id(eid), self._scan_id(sid), [])
             case ["api", "scans", eid, sid] if get:
                 return json_response(self._progress(self._engagement_id(eid), self._scan_id(sid)))
             case ["scans", eid, sid, "stop"] if post:
                 return self._stop(self._engagement_id(eid), self._scan_id(sid))
             case ["scans", eid, sid, "resume"] if post:
-                return self._resume(lang, self._engagement_id(eid), self._scan_id(sid), form)
+                return self._resume(self._engagement_id(eid), self._scan_id(sid), form)
             case ["scans", eid, sid, "report"] if post:
-                return self._report(lang, self._engagement_id(eid), self._scan_id(sid), form)
+                return self._report(self._engagement_id(eid), self._scan_id(sid), form)
             case ["reports", eid, name] if get:
                 return self._report_file(self._engagement_id(eid), name)
             case ["profiles"] if get:
-                return self._profiles_page(lang, request.query.get("msg", ""))
+                return self._profiles_page(request.query.get("msg", ""))
             case ["profiles", "edit"] if get:
-                return self._profile_form(lang, request.query.get("id"), request.query, [])
+                return self._profile_form(request.query.get("id"), request.query, [])
             case ["profiles", "save"] if post:
-                return self._profile_save(lang, form)
+                return self._profile_save(form)
             case ["profiles", pid, "delete"] if post:
-                return self._profile_delete(lang, pid)
+                return self._profile_delete(pid)
         raise _HttpError(404, "not_found")
 
     # -- helpers ------------------------------------------------------------------
 
-    def _lang(self, request: UiRequest) -> Lang:
-        return "en" if request.cookies().get("sussus_lang") == "en" else "nb"
-
-    def _render(self, lang: Lang, template: str, status: int = 200, **values: Any) -> UiResponse:
-        def tr(key: str, **kw: object) -> str:
-            return t(lang, key, **kw)
-
+    def _render(self, template: str, status: int = 200, **values: Any) -> UiResponse:
         page = _ENV.get_template(template).render(
-            t=tr,
-            lang=lang,
+            t=t,
+            lang="en",
             csrf=self.gate.csrf,
             version=__version__,
             job=self._job_summary(),
@@ -282,10 +267,8 @@ class UiApp:
         )
         return html(page, status)
 
-    def _error(self, lang: Lang, status: int, key: str, *, title: str = "error") -> UiResponse:
-        return self._render(
-            lang, "error.html.j2", status, title=t(lang, title), message=t(lang, key)
-        )
+    def _error(self, status: int, key: str, *, title: str = "error") -> UiResponse:
+        return self._render("error.html.j2", status, title=t(title), message=t(key))
 
     def _static(self, name: str) -> UiResponse:
         kind = _STATIC.get(name)
@@ -315,12 +298,12 @@ class UiApp:
         except ProfileError as exc:
             return load_profiles(None), str(exc)
 
-    def _checks_label(self, lang: Lang, profile: ScanProfile) -> str:
+    def _checks_label(self, profile: ScanProfile) -> str:
         try:
             chosen = select_plugins(self._plugins_all(), profile)
         except ProfileError as exc:
             return str(exc)
-        return t(lang, "no_checks") if chosen is None else t(lang, "n_checks", n=len(chosen))
+        return t("no_checks") if chosen is None else t("n_checks", n=len(chosen))
 
     def _settings(self) -> OperatorSettings:
         return OperatorSettings.load(self.config.settings_path)
@@ -398,15 +381,14 @@ class UiApp:
 
     # -- dashboard -------------------------------------------------------------------
 
-    def _dashboard(self, lang: Lang, *, import_errors: list[str] | None = None) -> UiResponse:
+    def _dashboard(self, *, import_errors: list[str] | None = None) -> UiResponse:
         return self._render(
-            lang,
             "dashboard.html.j2",
             engagements=self._engagements(),
             import_errors=import_errors or [],
         )
 
-    def _import(self, lang: Lang, form: dict[str, list[str]]) -> UiResponse:
+    def _import(self, form: dict[str, list[str]]) -> UiResponse:
         raw = _first(form, "yaml").replace("\r\n", "\n").encode("utf-8") + b"\n"
         try:
             probe = parse_engagement(raw, Path("pasted.yaml"))
@@ -415,27 +397,27 @@ class UiApp:
             )
             write_engagement(loaded)
         except EngagementError as exc:
-            return self._dashboard(lang, import_errors=str(exc).splitlines())
+            return self._dashboard(import_errors=str(exc).splitlines())
         except DraftError as exc:
-            return self._dashboard(lang, import_errors=exc.problems)
+            return self._dashboard(import_errors=exc.problems)
         except RecursionError:
-            return self._dashboard(lang, import_errors=["nested too deeply"])
+            return self._dashboard(import_errors=["nested too deeply"])
         return redirect(f"/engagements/{loaded.engagement.info.id}")
 
     # -- new scan ----------------------------------------------------------------------
 
-    def _choose_profile(self, lang: Lang) -> UiResponse:
+    def _choose_profile(self) -> UiResponse:
         profiles, problem = self._profiles()
         cards = [
             {
                 "profile": p,
-                "text": p.text(lang),
-                "checks": self._checks_label(lang, p),
+                "text": p.text("en"),
+                "checks": self._checks_label(p),
                 "builtin": p.id in BUILTIN_IDS,
             }
             for p in profiles.values()
         ]
-        return self._render(lang, "choose.html.j2", cards=cards, problem=problem)
+        return self._render("choose.html.j2", cards=cards, problem=problem)
 
     def _draft_from(self, form: dict[str, list[str]]) -> EngagementDraft:
         mode: Mode = "agreement" if _first(form, "mode") == "agreement" else "own_system"
@@ -496,7 +478,6 @@ class UiApp:
 
     def _new_form(
         self,
-        lang: Lang,
         profile_id: str,
         form: dict[str, list[str]] | None,
         errors: list[str],
@@ -523,7 +504,7 @@ class UiApp:
             "window_start": "",
             "window_end": "",
             "speed": settings.speed if settings.speed in ("gentle", "normal", "fast") else "normal",
-            "language": lang,
+            "language": settings.language,
             "ports": "",
             "skip_discovery": "",
             "profile": profile_id,
@@ -536,16 +517,15 @@ class UiApp:
         if form is not None:
             values.update({k: v[-1] for k, v in form.items() if k in values})
         return self._render(
-            lang,
             "new.html.j2",
             values=values,
             errors=errors + ([problem] if problem else []),
-            profiles=[(p.id, p.text(lang).name) for p in profiles.values()],
+            profiles=[(p.id, p.text("en").name) for p in profiles.values()],
             profile=profiles[profile_id] if profile_id in profiles else profiles[DEFAULT_PROFILE],
-            profile_text=profiles[profile_id].text(lang),
+            profile_text=profiles[profile_id].text("en"),
         )
 
-    def _new_preview(self, lang: Lang, form: dict[str, list[str]]) -> UiResponse:
+    def _new_preview(self, form: dict[str, list[str]]) -> UiResponse:
         profile_id = _first(form, "profile", DEFAULT_PROFILE)
         profiles, _ = self._profiles()
         draft = self._draft_from(form)
@@ -562,13 +542,12 @@ class UiApp:
         ):
             errors.append("window: give both start and end")
         if errors:
-            return self._new_form(lang, profile_id, form, errors)
+            return self._new_form(profile_id, form, errors)
         try:
             loaded = build_in(self.config.data_dir, draft, datetime.now(UTC))
         except DraftError as exc:
-            return self._new_form(lang, profile_id, form, exc.problems)
+            return self._new_form(profile_id, form, exc.problems)
         return self._preview(
-            lang,
             loaded,
             profiles[profile_id],
             ports=_first(form, "ports"),
@@ -582,7 +561,6 @@ class UiApp:
 
     def _preview(
         self,
-        lang: Lang,
         loaded: LoadedEngagement,
         profile: ScanProfile,
         *,
@@ -609,7 +587,7 @@ class UiApp:
                 | {"via": "web-ui"},
             )
         except ScanRefused as exc:
-            return back(lang, *back_args, [exc.message])
+            return back(*back_args, [exc.message])
         pending = Pending(
             id=secrets.token_urlsafe(16),
             loaded=loaded,
@@ -628,11 +606,10 @@ class UiApp:
             while len(self._pending) >= MAX_PENDING:
                 del self._pending[next(iter(self._pending))]
             self._pending[pending.id] = pending
-        return self._render_preview(lang, pending, notes=notes, errors=[], audit_head=head)
+        return self._render_preview(pending, notes=notes, errors=[], audit_head=head)
 
     def _render_preview(
         self,
-        lang: Lang,
         pending: Pending,
         *,
         notes: list[str],
@@ -641,7 +618,6 @@ class UiApp:
     ) -> UiResponse:
         loaded = pending.loaded
         return self._render(
-            lang,
             "preview.html.j2",
             pending=pending,
             eng=loaded.engagement,
@@ -654,7 +630,7 @@ class UiApp:
                     pending.profile.web, allow_intrusive=pending.profile.web_intrusive
                 ).production_targets
             ],
-            profile_text=pending.profile.text(lang),
+            profile_text=pending.profile.text("en"),
             checks=[p.meta for p in pending.plugins or []],
             notes=notes,
             errors=errors,
@@ -662,13 +638,13 @@ class UiApp:
             yaml_text=loaded.raw.decode("utf-8", "replace"),
         )
 
-    def _start(self, lang: Lang, form: dict[str, list[str]]) -> UiResponse:
+    def _start(self, form: dict[str, list[str]]) -> UiResponse:
         with self._lock:
             pending = self._pending.get(_first(form, "pending"))
         if pending is None:
             raise _HttpError(410, "expired")
         if self.job is not None and self.job.alive:
-            return self._render_preview(lang, pending, notes=[], errors=[t(lang, "busy")])
+            return self._render_preview(pending, notes=[], errors=[t("busy")])
         loaded = pending.loaded
         eng = loaded.engagement
         request = ScanRequest(
@@ -695,9 +671,9 @@ class UiApp:
                     self._remember(pending.draft, pending.profile.id)
             session = open_scan(request, confirmed_by)
         except ScanRefused as exc:
-            return self._render_preview(lang, pending, notes=[], errors=[exc.message])
+            return self._render_preview(pending, notes=[], errors=[exc.message])
         except DraftError as exc:
-            return self._render_preview(lang, pending, notes=[], errors=exc.problems)
+            return self._render_preview(pending, notes=[], errors=exc.problems)
         with self._lock:
             self._pending.pop(pending.id, None)
         self._launch(session, eng.info.id)
@@ -720,17 +696,14 @@ class UiApp:
 
     # -- existing engagements ----------------------------------------------------------
 
-    def _engagement_page(self, lang: Lang, engagement_id: str) -> UiResponse:
+    def _engagement_page(self, engagement_id: str) -> UiResponse:
         try:
             loaded = self._load_engagement(engagement_id)
         except ScanRefused as exc:
-            return self._render(
-                lang, "error.html.j2", 422, title=t(lang, "error"), message=exc.message
-            )
+            return self._render("error.html.j2", 422, title=t("error"), message=exc.message)
         scans = self._scans(engagement_id)
-        reports = self._report_files(engagement_id)
+        reports = _report_groups(engagement_id, self._report_files(engagement_id))
         return self._render(
-            lang,
             "engagement.html.j2",
             eng=loaded.engagement,
             sha256=loaded.sha256,
@@ -740,21 +713,18 @@ class UiApp:
             yaml_text=loaded.raw.decode("utf-8", "replace"),
         )
 
-    def _rescan_form(self, lang: Lang, engagement_id: str, errors: list[str]) -> UiResponse:
+    def _rescan_form(self, engagement_id: str, errors: list[str]) -> UiResponse:
         try:
             loaded = self._load_engagement(engagement_id)
         except ScanRefused as exc:
-            return self._render(
-                lang, "error.html.j2", 422, title=t(lang, "error"), message=exc.message
-            )
+            return self._render("error.html.j2", 422, title=t("error"), message=exc.message)
         profiles, problem = self._profiles()
         settings = self._settings()
         return self._render(
-            lang,
             "rescan.html.j2",
             eng=loaded.engagement,
             profiles=[
-                (p.id, p.text(lang).name, p.text(lang).description, self._checks_label(lang, p))
+                (p.id, p.text("en").name, p.text("en").description, self._checks_label(p))
                 for p in profiles.values()
             ],
             selected=settings.profile if settings.profile in profiles else DEFAULT_PROFILE,
@@ -762,23 +732,20 @@ class UiApp:
             errors=errors + ([problem] if problem else []),
         )
 
-    def _rescan_preview(
-        self, lang: Lang, engagement_id: str, form: dict[str, list[str]]
-    ) -> UiResponse:
+    def _rescan_preview(self, engagement_id: str, form: dict[str, list[str]]) -> UiResponse:
         try:
             loaded = self._load_engagement(engagement_id)
         except ScanRefused as exc:
-            return self._rescan_form(lang, engagement_id, [exc.message])
+            return self._rescan_form(engagement_id, [exc.message])
         profiles, _ = self._profiles()
         profile_id = _first(form, "profile", DEFAULT_PROFILE)
         if profile_id not in profiles:
-            return self._rescan_form(lang, engagement_id, [f"unknown profile {profile_id!r}"])
+            return self._rescan_form(engagement_id, [f"unknown profile {profile_id!r}"])
 
-        def back(lang_: Lang, eid: str, errors: list[str]) -> UiResponse:
-            return self._rescan_form(lang_, eid, errors)
+        def back(eid: str, errors: list[str]) -> UiResponse:
+            return self._rescan_form(eid, errors)
 
         return self._preview(
-            lang,
             loaded,
             profiles[profile_id],
             ports=_first(form, "ports"),
@@ -802,18 +769,17 @@ class UiApp:
             data["status"] = "stopping"
         return data
 
-    def _scan_page(
-        self, lang: Lang, engagement_id: str, scan_id: str, errors: list[str]
-    ) -> UiResponse:
+    def _scan_page(self, engagement_id: str, scan_id: str, errors: list[str]) -> UiResponse:
         data = self._progress(engagement_id, scan_id)
         scans = [s for s in self._scans(engagement_id) if s.id != scan_id]
-        stem = {lng: report_stem(engagement_id, scan_id, lng) for lng in ("nb", "en")}
         reports = [
-            r for r in self._report_files(engagement_id) if r.startswith(tuple(stem.values()))
+            g
+            for g in _report_groups(engagement_id, self._report_files(engagement_id))
+            if g["scan_id"] == scan_id
         ]
         return self._render(
-            lang,
             "scan.html.j2",
+            report_language=self._settings().language,
             engagement_id=engagement_id,
             scan_id=scan_id,
             data=data,
@@ -849,11 +815,9 @@ class UiApp:
             job.stop()
         return redirect(f"/scans/{engagement_id}/{scan_id}")
 
-    def _resume(
-        self, lang: Lang, engagement_id: str, scan_id: str, form: dict[str, list[str]]
-    ) -> UiResponse:
+    def _resume(self, engagement_id: str, scan_id: str, form: dict[str, list[str]]) -> UiResponse:
         if self.job is not None and self.job.alive:
-            return self._scan_page(lang, engagement_id, scan_id, [t(lang, "busy")])
+            return self._scan_page(engagement_id, scan_id, [t("busy")])
         try:
             loaded = self._load_engagement(engagement_id)
             store = EngagementStore.read_only(self._store_path(engagement_id))
@@ -900,7 +864,7 @@ class UiApp:
             session = open_scan(request, confirmed_by)
         except (ScanRefused, sqlite3.Error) as exc:
             message = exc.message if isinstance(exc, ScanRefused) else str(exc)
-            return self._scan_page(lang, engagement_id, scan_id, [message])
+            return self._scan_page(engagement_id, scan_id, [message])
         self._launch(session, engagement_id)
         return redirect(f"/scans/{engagement_id}/{scan_id}")
 
@@ -915,9 +879,7 @@ class UiApp:
             return []
         return sorted(p.name for p in directory.iterdir() if _REPORT_FILE.fullmatch(p.name))
 
-    def _report(
-        self, lang: Lang, engagement_id: str, scan_id: str, form: dict[str, list[str]]
-    ) -> UiResponse:
+    def _report(self, engagement_id: str, scan_id: str, form: dict[str, list[str]]) -> UiResponse:
         report_lang: Lang = "en" if _first(form, "lang") == "en" else "nb"
         baseline = _first(form, "baseline") or None
         if baseline is not None:
@@ -943,7 +905,7 @@ class UiApp:
                 store.close()
         except (ScanRefused, ReportError, sqlite3.Error) as exc:
             message = exc.message if isinstance(exc, ScanRefused) else str(exc)
-            return self._scan_page(lang, engagement_id, scan_id, [message])
+            return self._scan_page(engagement_id, scan_id, [message])
         html_path = next(p for p in written.paths if p.suffix == ".html")
         return redirect(f"/reports/{engagement_id}/{html_path.name}")
 
@@ -959,11 +921,40 @@ class UiApp:
             ".csv": "text/csv; charset=utf-8",
         }[path.suffix]
         headers = [("Content-Type", kind)]
-        if path.suffix != ".html":
+        body = path.read_bytes()
+        if path.suffix == ".html":
+            body = self._with_back_bar(engagement_id, name, body)
+        else:
             headers.append(("Content-Disposition", f'attachment; filename="{name}"'))
-        return UiResponse(200, path.read_bytes(), headers)
+        return UiResponse(200, body, headers)
 
-    def _diff(self, lang: Lang, engagement_id: str, query: dict[str, str]) -> UiResponse:
+    def _with_back_bar(self, engagement_id: str, name: str, body: bytes) -> bytes:
+        """Put a bar with links back into the UI at the top of a served HTML report.
+
+        Only the response changes: the file on disk is the deliverable and stays as written.
+        The bar has no script (the report's policy allows none) and is hidden when printed.
+        """
+        marker = b"<body>"
+        at = body.find(marker)
+        if at < 0:
+            return body
+        stem = name.removesuffix(".html")
+        group = _report_group(engagement_id, stem)
+        siblings = set(self._report_files(engagement_id))
+        bar = (
+            _ENV.get_template("_report_bar.html.j2")
+            .render(
+                t=t,
+                engagement_id=engagement_id,
+                scan_id=group["scan_id"],
+                downloads=[f for f in (stem + ".json", stem + ".csv") if f in siblings],
+            )
+            .encode("utf-8")
+        )
+        end = at + len(marker)
+        return body[:end] + bar + body[end:]
+
+    def _diff(self, engagement_id: str, query: dict[str, str]) -> UiResponse:
         scans = self._scans(engagement_id)
         ids = [s.id for s in scans]
         old, new = query.get("old", ""), query.get("new", "")
@@ -989,7 +980,6 @@ class UiApp:
                 except (sqlite3.Error, ValueError) as exc:
                     error = str(exc)
         return self._render(
-            lang,
             "diff.html.j2",
             engagement_id=engagement_id,
             scans=list(reversed(scans)),
@@ -1001,28 +991,26 @@ class UiApp:
 
     # -- profiles --------------------------------------------------------------------------
 
-    def _profiles_page(self, lang: Lang, message: str) -> UiResponse:
+    def _profiles_page(self, message: str) -> UiResponse:
         profiles, problem = self._profiles()
         rows = [
             {
                 "profile": p,
-                "text": p.text(lang),
-                "checks": self._checks_label(lang, p),
+                "text": p.text("en"),
+                "checks": self._checks_label(p),
                 "builtin": p.id in BUILTIN_IDS,
             }
             for p in profiles.values()
         ]
         return self._render(
-            lang,
             "profiles.html.j2",
             rows=rows,
             problem=problem,
-            message=t(lang, message) if message in ("saved", "deleted") else "",
+            message=t(message) if message in ("saved", "deleted") else "",
         )
 
     def _profile_form(
         self,
-        lang: Lang,
         profile_id: str | None,
         query: dict[str, str],
         errors: list[str],
@@ -1042,8 +1030,8 @@ class UiApp:
             editing = source is not None and profile_id is not None and source.id not in BUILTIN_IDS
             values = {
                 "id": source.id if editing and source else "",
-                "name": source.text(lang).name if source else "",
-                "description": source.text(lang).description if source else "",
+                "name": source.text("en").name if source else "",
+                "description": source.text("en").description if source else "",
                 "ports": source.ports if source else "top-1000",
                 "checks_enabled": source.checks.enabled if source else True,
                 "skip_discovery": source.skip_discovery if source else False,
@@ -1055,11 +1043,9 @@ class UiApp:
             for cat in CATEGORIES
             if any(p.meta.category == cat for p in plugins)
         ]
-        return self._render(
-            lang, "profile_edit.html.j2", values=values, groups=groups, errors=errors
-        )
+        return self._render("profile_edit.html.j2", values=values, groups=groups, errors=errors)
 
-    def _profile_save(self, lang: Lang, form: dict[str, list[str]]) -> UiResponse:
+    def _profile_save(self, form: dict[str, list[str]]) -> UiResponse:
         plugins = self._plugins_all()
         selected = {v for v in form.get("check", []) if v}
         values: dict[str, Any] = {
@@ -1085,16 +1071,15 @@ class UiApp:
         )
         errors: list[str] = []
         if not _PROFILE_ID.fullmatch(values["id"]):
-            errors.append(t(lang, "profile_id") + ": " + t(lang, "profile_id_help"))
-            return self._profile_form(lang, None, {}, errors, values)
+            errors.append(t("profile_id") + ": " + t("profile_id_help"))
+            return self._profile_form(None, {}, errors, values)
         name = values["name"] or values["id"]
-        text = ProfileText(name=name, description=values["description"])
         try:
             profile = ScanProfile(
                 id=values["id"],
                 name=name,
                 description=values["description"],
-                translations={"nb": text} if lang == "nb" else {},
+                translations={},
                 ports=values["ports"],
                 checks=CheckSelection(
                     enabled=values["checks_enabled"],
@@ -1109,28 +1094,46 @@ class UiApp:
             errors += [
                 f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in exc.errors()
             ]
-            return self._profile_form(lang, None, {}, errors, values)
+            return self._profile_form(None, {}, errors, values)
         except ProfileError as exc:
-            return self._profile_form(lang, None, {}, [str(exc)], values)
+            return self._profile_form(None, {}, [str(exc)], values)
         if profile.id in BUILTIN_IDS:
             errors.append(f"{profile.id!r} is a built-in profile; choose another id")
         elif not values["editing"] and profile.id in self._profiles()[0]:
             errors.append(f"a profile {profile.id!r} already exists")
         if errors:
-            return self._profile_form(lang, None, {}, errors, values)
+            return self._profile_form(None, {}, errors, values)
         try:
             save_profile(self.config.profiles_dir, profile)
         except (ProfileError, OSError) as exc:
-            return self._profile_form(lang, None, {}, [str(exc)], values)
+            return self._profile_form(None, {}, [str(exc)], values)
         return redirect("/profiles?msg=saved")
 
-    def _profile_delete(self, lang: Lang, profile_id: str) -> UiResponse:
+    def _profile_delete(self, profile_id: str) -> UiResponse:
         if not _PROFILE_ID.fullmatch(profile_id):
             raise _HttpError(404, "not_found")
         try:
             delete_profile(self.config.profiles_dir, profile_id)
         except ProfileError as exc:
-            return self._render(
-                lang, "error.html.j2", 400, title=t(lang, "error"), message=str(exc)
-            )
+            return self._render("error.html.j2", 400, title=t("error"), message=str(exc))
         return redirect("/profiles?msg=deleted")
+
+
+def _report_group(engagement_id: str, stem: str) -> dict[str, str | None]:
+    """Split a report file stem (see ``report_stem``) into its scan id and language."""
+    prefix = engagement_id + "-"
+    for report_lang in ("nb", "en"):
+        middle = stem.removeprefix(prefix).removesuffix("-" + report_lang)
+        if _SCAN_ID.fullmatch(middle) and report_stem(engagement_id, middle, report_lang) == stem:
+            return {"stem": stem, "scan_id": middle, "lang": report_lang}
+    return {"stem": stem, "scan_id": None, "lang": None}
+
+
+def _report_groups(engagement_id: str, files: list[str]) -> list[dict[str, Any]]:
+    """Group report files by stem: one entry per report with the formats written."""
+    groups: dict[str, dict[str, Any]] = {}
+    for name in files:
+        stem, _, suffix = name.rpartition(".")
+        entry = groups.setdefault(stem, {**_report_group(engagement_id, stem), "files": {}})
+        entry["files"][suffix] = name
+    return sorted(groups.values(), key=lambda g: g["stem"])

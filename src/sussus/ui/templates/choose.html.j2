@@ -1,6 +1,8 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("nav_new") }}{% endblock %}
+{% set nav = "new" %}
 {% block content %}
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><span>{{ t("nav_new") }}</span></nav>
 <h1>{{ t("choose_profile") }}</h1>
 <p class="help">{{ t("choose_profile_help") }}</p>
 {% if problem %}<p class="error-box">{{ problem }}</p>{% endif %}

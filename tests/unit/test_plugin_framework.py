@@ -35,6 +35,7 @@ from sussus.scope.guard import OutOfScopeError, Reason, ScopeDecision
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
 HTTP = Service(port=80, name="http", product="nginx", version="1.18.0")
+MEDIUM = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
 REDIS = Service(port=6379, name="redis")
 
 
@@ -389,3 +390,61 @@ async def test_engine_skips_plugins_that_need_nmap() -> None:
     result = await engine(NeedsNmap()).check_host(Host(address="10.20.0.5", services=(HTTP,)))
     assert result.findings == []
     assert result.notes == ["needs-nmap on 10.20.0.5:80: not run, needs Nmap"]
+
+
+async def test_an_observation_can_carry_its_own_rating() -> None:
+    class Rates(Finds):
+        meta = meta(id="rates", severity="medium", cvss_v31=MEDIUM)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            low = "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+            return [
+                Observation(summary="plain", discriminator="a"),
+                Observation(summary="worse", discriminator="b", cvss_v31=meta().cvss_v31),
+                Observation(summary="milder", discriminator="c", cvss_v31=low),
+                Observation(summary="broken", discriminator="d", cvss_v31="CVSS:3.1/AV:X"),
+            ]
+
+    result = await engine(Rates()).check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    ratings = [(f.evidence.summary, f.severity, f.cvss[0].base_score) for f in result.findings]
+    assert ratings == [
+        ("plain", Severity.MEDIUM, 5.3),
+        ("worse", Severity.CRITICAL, 9.8),
+        ("milder", Severity.LOW, 3.1),
+    ]
+    assert result.notes == ["rates on 10.20.0.5:80: plugin error (ValueError)"]
+
+
+async def test_a_per_host_check_runs_once_per_host() -> None:
+    smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
+
+    class PerHost(Finds):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+    result = await engine(PerHost()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [f.port for f in result.findings] == [139]
+    assert result.runs == 1
+
+    class FirstPortSilent(PerHost):
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port == 139:
+                raise ConnectionResetError
+            return await super().run(ctx)
+
+    # A port that gives no answer does not count: the next one is tried.
+    retried = await engine(FirstPortSilent()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [f.port for f in retried.findings] == [445]
+    assert retried.runs == 2
+
+
+async def test_replay_raises_an_error_recorded_mid_session() -> None:
+    data = recorded(b"PING\r\n")
+    data["events"][0]["steps"][1] = {
+        "op": "read_until",
+        "marker": data["events"][0]["steps"][1]["marker"],
+        "max": 100,
+        "error": "ConnectionResetError",
+    }
+    ctx = ReplayContext(data)
+    with pytest.raises(OSError, match="ConnectionResetError"):
+        await TranscriptPlugin(b"PING\r\n").run(ctx)

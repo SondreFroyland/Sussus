@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from sussus.discovery.models import Service
 from sussus.net.guarded import GuardedNet
-from sussus.net.http import GuardedHttpClient, HttpResult
+from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
 from sussus.plugins.api import HttpResponse, Session
 
@@ -100,14 +100,19 @@ class LiveProbeContext:
         scheme = "https" if self._service.tls else "http"
         authority = f"[{self._address}]" if ":" in self._address else self._address
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
-        result = await self._http.request(
-            method,
-            url,
-            headers=headers,
-            follow_redirects=follow_redirects,
-            max_body=max_body,
-            check=self._check,
-        )
+        try:
+            result = await self._http.request(
+                method,
+                url,
+                headers=headers,
+                follow_redirects=follow_redirects,
+                max_body=max_body,
+                check=self._check,
+            )
+        except TRANSPORT_ERRORS as exc:
+            # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
+            # port): the check got no usable answer, like a failed TCP session.
+            raise ConnectionError(type(exc).__name__) from exc
         return _response(result)
 
     async def tls(self) -> TlsResult:
@@ -126,28 +131,36 @@ class _RecordingSession:
         self._inner = inner
         self._steps = steps
 
+    async def _record(self, step: dict[str, Any], call: Awaitable[bytes | None]) -> bytes | None:
+        # A failure (reset, timeout) is recorded on the step it hit, so that
+        # replay raises it at the same point.
+        self._steps.append(step)
+        try:
+            data = await call
+        except OSError as exc:
+            step["error"] = type(exc).__name__
+            raise
+        if data is not None:
+            step["data"] = _b64(data)
+        return data
+
     async def send(self, data: bytes) -> None:
-        self._steps.append({"op": "send", "data": _b64(data)})
-        await self._inner.send(data)
+        await self._record({"op": "send", "data": _b64(data)}, self._inner.send(data))
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
-        data = await self._inner.read(max_bytes, wait=wait)
-        self._steps.append({"op": "read", "max": max_bytes, "data": _b64(data)})
-        return data
+        step = {"op": "read", "max": max_bytes}
+        return await self._record(step, self._inner.read(max_bytes, wait=wait)) or b""
 
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
-        data = await self._inner.read_exactly(count, wait=wait)
-        self._steps.append({"op": "read_exactly", "max": count, "data": _b64(data)})
-        return data
+        step = {"op": "read_exactly", "max": count}
+        return await self._record(step, self._inner.read_exactly(count, wait=wait)) or b""
 
     async def read_until(
         self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
     ) -> bytes:
-        data = await self._inner.read_until(marker, max_bytes, wait=wait)
-        self._steps.append(
-            {"op": "read_until", "marker": _b64(marker), "max": max_bytes, "data": _b64(data)}
-        )
-        return data
+        step = {"op": "read_until", "marker": _b64(marker), "max": max_bytes}
+        call = self._inner.read_until(marker, max_bytes, wait=wait)
+        return await self._record(step, call) or b""
 
 
 class RecordingContext:

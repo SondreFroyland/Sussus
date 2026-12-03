@@ -47,15 +47,22 @@ def _python(path: Path, text: str, *, trusted: bool) -> Plugin:
         if problems:
             raise PluginError(f"{path}: refused: {'; '.join(problems)}")
     name = f"sussus_plugin_{path.stem.replace('-', '_')}_{abs(hash(path)) & 0xFFFFFF:x}"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise PluginError(f"{path}: cannot be imported")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    try:
-        spec.loader.exec_module(module)
-    except (ValidationError, ValueError) as exc:
-        raise PluginError(f"{path}: invalid metadata: {exc}") from None
+    module = sys.modules.get(name)
+    if module is None or getattr(module, "__file__", None) != str(path):
+        # ponytail: a file loaded once is reused for the life of the process
+        # (one module object per plugin); restart to pick up an edited plugin.
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise PluginError(f"{path}: cannot be imported")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException as exc:
+            del sys.modules[name]
+            if isinstance(exc, ValidationError | ValueError):
+                raise PluginError(f"{path}: invalid metadata: {exc}") from None
+            raise
     plugin = getattr(module, "PLUGIN", None)
     if not isinstance(plugin, Plugin) or not hasattr(plugin, "meta"):
         raise PluginError(f"{path}: must define PLUGIN = <a Plugin instance with meta>")

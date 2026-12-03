@@ -109,7 +109,7 @@ def build(
     return build_command(
         info,
         mode=mode,
-        ports=ports if mode == "ports" else None,
+        ports=ports if mode in ("ports", "scripts") else None,
         ipv6=ipv6,
         max_rate=max_rate,
         host_timeout_s=host_timeout_s,
@@ -655,6 +655,19 @@ class TestScriptsInCommands:
         monkeypatch.setattr(nmap, "ALLOWED_NSE_SCRIPTS", frozenset({"ssh2-enum-algos"}))
         with pytest.raises(NmapOptionError, match="discovery"):
             build(info, mode="discovery", scripts=["ssh2-enum-algos"])
+
+    def test_a_script_run_skips_version_detection(
+        self, info: NmapInfo, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(nmap, "ALLOWED_NSE_SCRIPTS", frozenset({"ssh2-enum-algos"}))
+        command = build(
+            info, mode="scripts", ports=parse_ports("3389"), scripts=["ssh2-enum-algos"]
+        )
+        assert "-sV" not in command.options
+        assert value_of(command, "--script") == "ssh2-enum-algos"
+        assert "-sV" in build(info, mode="ports", scripts=["ssh2-enum-algos"]).options
+        with pytest.raises(NmapOptionError, match="at least one script"):
+            build(info, mode="scripts", ports=parse_ports("3389"))
 
     def test_a_single_string_is_not_a_list_of_scripts(self, info: NmapInfo) -> None:
         with pytest.raises(NmapOptionError):

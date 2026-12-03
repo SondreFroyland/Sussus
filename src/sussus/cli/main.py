@@ -549,7 +549,7 @@ def _live_scan(
                 ) -> dict[str, str]:
                     command = build_command(
                         nmap_info,
-                        mode="ports",
+                        mode="scripts",
                         ports=parse_ports(str(port)),
                         ipv6=":" in address,
                         max_rate=max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),

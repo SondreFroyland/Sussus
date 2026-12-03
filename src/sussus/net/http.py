@@ -80,6 +80,11 @@ class ForbiddenMethodError(ValueError):
     """An HTTP method outside the read-only allow-list was requested."""
 
 
+# What a request raises when the server gave no usable HTTP answer. Callers
+# outside sussus.net catch these without importing httpx.
+TRANSPORT_ERRORS: tuple[type[Exception], ...] = (httpx.TransportError,)
+
+
 class HttpDeadlineError(TimeoutError):
     """The total deadline for one request (send and body read) expired."""
 

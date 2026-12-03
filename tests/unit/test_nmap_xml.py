@@ -747,3 +747,19 @@ class TestSanitizeText:
 
     def test_work_is_bounded_by_the_limit(self) -> None:
         assert sanitize_text("\x00" * 10_000_000 + "tail", 16) == ""
+
+
+def test_script_output_includes_host_scripts_of_the_wanted_host() -> None:
+    xml = b"""<?xml version="1.0"?><nmaprun>
+<host><address addr="172.28.0.100" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="445"><state state="open"/>
+<script id="port-script" output="on 445"/></port>
+<port protocol="tcp" portid="139"><script id="other-port" output="on 139"/></port></ports>
+<hostscript><script id="smb-protocols" output="dialects: NT LM 0.12"/></hostscript></host>
+<host><address addr="172.28.0.101" addrtype="ipv4"/>
+<hostscript><script id="smb2-security-mode" output="not ours"/></hostscript></host>
+</nmaprun>"""
+    assert nmap_xml.parse_script_output(xml, "172.28.0.100", 445) == {
+        "port-script": "on 445",
+        "smb-protocols": "dialects: NT LM 0.12",
+    }

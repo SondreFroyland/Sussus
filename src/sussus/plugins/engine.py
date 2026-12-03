@@ -12,7 +12,8 @@ import structlog
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CvssMetric, Evidence, Finding, Reference
-from sussus.plugins.api import Component, Observation, Plugin, ProbeContext
+from sussus.plugins.api import Component, Observation, Plugin, ProbeContext, band
+from sussus.plugins.cvss import base_score
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -45,11 +46,13 @@ def to_finding(
     hostname: str | None,
 ) -> Finding:
     meta = plugin.meta
-    score = meta.score
+    vector = obs.cvss_v31 or meta.cvss_v31
+    score = base_score(vector) if vector else None  # a bad vector is a plugin error
+    severity = band(score) if obs.cvss_v31 and score is not None else meta.severity
     cvss: tuple[CvssMetric, ...] = ()
     if score is not None:
         metric = CvssMetric(
-            version="3.1", vector=meta.cvss_v31, base_score=score, source=f"plugin:{meta.id}"
+            version="3.1", vector=vector, base_score=score, source=f"plugin:{meta.id}"
         )
         cvss = (metric,)
     return Finding(
@@ -60,7 +63,7 @@ def to_finding(
         proto=service.proto,
         plugin_id=meta.id,
         title=(obs.title or meta.name)[:200],
-        severity=meta.severity,
+        severity=severity,
         severity_source=f"plugin {meta.id}" + (" (CVSS 3.1)" if score is not None else ""),
         cvss=cvss,
         cve=meta.cve,
@@ -107,9 +110,10 @@ class CheckEngine:
         closed time window) and audit failures propagate: the scan must stop.
         """
         result = HostResult()
+        answered: set[str] = set()  # per-host plugins that already gave an answer
         for service in host.services:
             for plugin in self._plugins:
-                if not plugin.applies(service):
+                if not plugin.applies(service) or plugin.meta.id in answered:
                     continue
                 where = f"{plugin.meta.id} on {host.address}:{service.port}"
                 if "nmap" in plugin.meta.requires and not self._nmap:
@@ -135,10 +139,18 @@ class CheckEngine:
                 finally:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
+                if plugin.meta.per_host:
+                    answered.add(plugin.meta.id)
                 for obs in observations[:MAX_OBSERVATIONS]:
-                    result.findings.append(
-                        to_finding(plugin, host, service, obs, self._clock(), ctx.hostname)
-                    )
+                    try:
+                        finding = to_finding(
+                            plugin, host, service, obs, self._clock(), ctx.hostname
+                        )
+                    except ValueError as exc:  # e.g. an invalid CVSS vector in the observation
+                        result.notes.append(f"{where}: plugin error (ValueError)")
+                        log.warning("plugin_error", check=where, error=repr(exc)[:300])
+                        continue
+                    result.findings.append(finding)
                     if obs.component is not None and self._on_component is not None:
                         result.findings += self._on_component(host, service, obs.component)
         return result

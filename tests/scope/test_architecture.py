@@ -54,6 +54,19 @@ ALLOWED_MODULES: Final = frozenset(
         "contextlib",
         "contextvars",
         "cryptography",
+        # Certificate parsing for the TLS checks (no I/O).
+        "cryptography.exceptions",
+        "cryptography.hazmat.primitives",
+        "cryptography.hazmat.primitives.hashes",
+        "cryptography.hazmat.primitives.asymmetric",
+        "cryptography.hazmat.primitives.asymmetric.dsa",
+        "cryptography.hazmat.primitives.asymmetric.ec",
+        "cryptography.hazmat.primitives.asymmetric.ed25519",
+        "cryptography.hazmat.primitives.asymmetric.ed448",
+        "cryptography.hazmat.primitives.asymmetric.padding",
+        "cryptography.hazmat.primitives.asymmetric.rsa",
+        "cryptography.x509",
+        "cryptography.x509.oid",
         "csv",
         "dataclasses",
         "datetime",
@@ -85,6 +98,7 @@ ALLOWED_MODULES: Final = frozenset(
         "structlog",
         "structlog.dev",
         "structlog.processors",
+        "struct",
         "sys",
         "threading",
         "time",
@@ -114,8 +128,9 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"NmapCommand"}),
     "sussus.net.guarded": frozenset({"GuardedNet", "UnresolvableHostError"}),
     "sussus.net.local": frozenset({"local_addresses"}),
-    # Checks talk HTTP through the guarded client; these are its types.
-    "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult"}),
+    # Checks talk HTTP through the guarded client; these are its types (and the
+    # exception classes it raises when a server gives no usable answer).
+    "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS"}),
     "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.

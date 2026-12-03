@@ -412,8 +412,10 @@ MAX_SCRIPT_OUTPUT: Final = 16 * 1024
 def parse_script_output(data: bytes, address: str, port: int) -> dict[str, str]:
     """NSE script outputs for one port of one host: ``{script id: output text}``.
 
-    Used for check runs, which scan a single port of a single host. Output
-    is sanitised and capped; anything for another host or port is ignored.
+    Used for check runs, which scan a single port of a single host. Host
+    scripts (``hostrule``, e.g. smb-protocols) are included: the run covers
+    only this port, so their output is about the service being checked.
+    Output is sanitised and capped; anything for another host or port is ignored.
     """
     try:
         wanted = str(normalize_ip(address))
@@ -431,8 +433,10 @@ def parse_script_output(data: bytes, address: str, port: int) -> dict[str, str]:
                         current = str(normalize_ip(element.get("addr", "")))
                     except InvalidAddressError:
                         current = None
-            elif event == "end" and element.tag == "port":
-                if current == wanted and element.get("portid") == str(port):
+            elif event == "end" and element.tag in ("port", "hostscript"):
+                if current == wanted and (
+                    element.tag == "hostscript" or element.get("portid") == str(port)
+                ):
                     for script in element.iter("script"):
                         name = script.get("id", "")
                         if name and len(found) < 16:

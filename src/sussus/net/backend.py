@@ -121,7 +121,9 @@ class LiveBackend:
         context.verify_mode = ssl.CERT_NONE
         context.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
         with contextlib.suppress(ssl.SSLError):
-            context.set_ciphers("ALL:@SECLEVEL=0")
+            # Anonymous suites excluded: a server preferring one would send no
+            # certificate, and the certificate checks would silently see nothing.
+            context.set_ciphers("ALL:!aNULL:@SECLEVEL=0")
         async with asyncio.timeout(handshake_timeout):
             # SNI only for a hostname from scope; an IP literal gets none.
             _, writer = await asyncio.open_connection(

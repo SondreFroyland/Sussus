@@ -102,6 +102,9 @@ class PluginMeta(BaseModel):
     references: tuple[Url, ...] = ()
     applies_to: AppliesTo
     requires: tuple[Literal["nmap"], ...] = ()
+    # The check is about the host, not one port (e.g. SMB over 139 and 445):
+    # the engine runs it on the first applicable service that gives an answer.
+    per_host: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> PluginMeta:
@@ -150,6 +153,9 @@ class Observation:
     title: str = ""  # overrides the plugin name when set
     redacted: bool = False
     component: Component | None = None  # also matched against known vulnerabilities
+    # A CVSS 3.1 vector for this case when it differs from the plugin's
+    # (an open Tomcat Manager is worse than a status page); severity follows it.
+    cvss_v31: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +243,8 @@ class Plugin:
         raise NotImplementedError
 
 
-_PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+?)\s*$")
+# Greedy value on a right-stripped line: a lazy "(.+?)\s*$" is quadratic in line length.
+_PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+)$")
 
 
 def fingerprint(data: bytes) -> str:
@@ -253,7 +260,7 @@ def redact_pairs(text: str, *, max_lines: int = 40) -> str:
     """
     out: list[str] = []
     for line in text.splitlines()[:max_lines]:
-        match = _PAIR.match(line)
+        match = _PAIR.match(line.rstrip())
         if match is None:
             continue
         value = match.group(2)

@@ -57,6 +57,8 @@ class _ReplaySession:
         step = self._steps.pop(0)
         if step["op"] != op or any(step.get(k) != v for k, v in expected.items()):
             raise ReplayMismatch(f"plugin did {op} {expected}, recording has {step}")
+        if "error" in step:
+            raise ReplayedError(step["error"])
         return step
 
     async def send(self, data: bytes) -> None:

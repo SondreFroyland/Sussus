@@ -38,9 +38,9 @@ from sussus.net.backend import NmapCommand
 from sussus.scan.plan import PortSpec
 from sussus.scope.addresses import IPNetwork
 
-type NmapMode = Literal["discovery", "ports", "udp"]
+type NmapMode = Literal["discovery", "ports", "scripts", "udp"]
 
-_MODES: Final[frozenset[str]] = frozenset({"discovery", "ports", "udp"})
+_MODES: Final[frozenset[str]] = frozenset({"discovery", "ports", "scripts", "udp"})
 
 # TCP ports probed during host discovery. A host counts as up when any of them
 # answers, open (SYN/ACK) or closed (RST). The list is fixed so that discovery
@@ -630,7 +630,8 @@ def build_command(
 
     ``discovery`` finds hosts that are up, ``ports`` scans TCP ports of a host
     already known to be up and identifies services, ``udp`` does the same for
-    the short fixed UDP list and needs raw sockets.
+    the short fixed UDP list and needs raw sockets. ``scripts`` runs NSE
+    scripts against known open TCP ports, without version detection.
 
     ``max_parallelism`` (port scans only) caps how many probes Nmap keeps
     outstanding at once. ``--max-rate`` does not do that: it limits the port
@@ -674,10 +675,16 @@ def build_command(
         options += ["-sn", "-PS" + ",".join(str(p) for p in DISCOVERY_TCP_PORTS)]
         if info.privileged:
             options.append("-PE")
-    elif mode == "ports":
+    elif mode in ("ports", "scripts"):
         if ports is None:
             raise NmapOptionError("a port scan needs a port specification")
-        options += ["-Pn", "-sS" if info.privileged else "-sT", "-sV"]
+        if mode == "scripts" and not scripts:
+            raise NmapOptionError("a script run needs at least one script")
+        # A script run checks a service that is already identified: version
+        # detection again would only add probes (and once took 80 s of a
+        # check's 60 s budget against an NLA-only RDP server).
+        version = ["-sV"] if mode == "ports" else []
+        options += ["-Pn", "-sS" if info.privileged else "-sT", *version]
         options += ["--host-timeout", host_timeout, *parallelism]
         options += ["--open", *_port_options(ports)]
     else:

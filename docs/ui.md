@@ -117,6 +117,9 @@ updated every two seconds; Stop and Resume), the engagement page (rescan with an
 profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
 also be pasted on the dashboard.
 
+The web UI is in English only. The report language (Norwegian or English) is still a
+choice in the form and on the scan page.
+
 A report opened from the UI has a bar at the top with links back to the scan and the
 engagement and the JSON/CSV downloads. The bar is added when the UI serves the page; the
 report file itself is unchanged, and the bar is not printed.

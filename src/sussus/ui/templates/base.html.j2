@@ -15,7 +15,6 @@
     <a href="/"{% if active == "home" %} class="active" aria-current="page"{% endif %}>{{ t("nav_home") }}</a>
     <a href="/profiles"{% if active == "profiles" %} class="active" aria-current="page"{% endif %}>{{ t("nav_profiles") }}</a>
     <a href="/new" class="primary-link{% if active == "new" %} active{% endif %}">+ {{ t("nav_new") }}</a>
-    <a href="/lang?l={{ 'nb' if lang == 'en' else 'en' }}&amp;next=/" class="lang">{{ t("lang_switch") }}</a>
   </nav>
 </header>
 {% if job %}

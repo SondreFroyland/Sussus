@@ -426,16 +426,10 @@ def test_builtin_profiles_cannot_be_deleted(ui: UiApp) -> None:
     assert post(ui, "/profiles/basic/delete", {}).status == 400
 
 
-def test_english_pages(ui: UiApp) -> None:
-    response = get(ui, "/lang?l=en&next=/profiles")
-    assert response.status == 303 and response.header("Location") == "/profiles"
-    headers = _headers(ui)
-    headers["cookie"] += "; sussus_lang=en"
-    page = body(ui.handle(UiRequest("GET", "/new", headers)))
+def test_pages_are_english_only(ui: UiApp) -> None:
+    page = body(get(ui, "/new"))
     assert 'lang="en"' in page
-
-
-def test_lang_redirect_stays_on_this_site(ui: UiApp) -> None:
-    for target in ("//evil.example/", "http://evil.example/"):
-        response = get(ui, "/lang?" + urlencode({"l": "en", "next": target}))
-        assert response.header("Location") == "/"
+    assert "/lang?" not in page
+    assert get(ui, "/lang?l=nb&next=/").status == 404
+    # Reports can still be written in Norwegian.
+    assert '<option value="nb"' in body(get(ui, "/new?profile=quick"))

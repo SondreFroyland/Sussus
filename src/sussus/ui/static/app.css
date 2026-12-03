@@ -35,7 +35,6 @@ h3 { margin: 0 0 0.4rem; font-size: 1.02rem; }
 .top nav a.active { color: #fff; background: rgba(255, 255, 255, 0.12); }
 .top nav .primary-link { background: var(--accent); color: #fff; margin: 0 0.35rem; }
 .top nav .primary-link:hover, .top nav .primary-link.active { background: #2f6fd6; }
-.top nav .lang { color: #98a2b3; font-size: 0.85rem; }
 .banner { display: flex; align-items: center; gap: 0.6rem; background: #fffaeb; border-bottom: 1px solid #fedf89;
   padding: 0.5rem 1.5rem; font-size: 0.95rem; }
 footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 1.25rem; border-top: 1px solid var(--line); }

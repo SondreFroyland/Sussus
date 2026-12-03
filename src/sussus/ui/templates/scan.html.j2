@@ -68,7 +68,7 @@
   <form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/report" class="row">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div><label for="rlang">{{ t("report_language") }}</label>
-      <select id="rlang" name="lang"><option value="nb" {% if lang == "nb" %}selected{% endif %}>Norsk</option><option value="en" {% if lang == "en" %}selected{% endif %}>English</option></select></div>
+      <select id="rlang" name="lang"><option value="nb" {% if report_language == "nb" %}selected{% endif %}>Norwegian</option><option value="en" {% if report_language == "en" %}selected{% endif %}>English</option></select></div>
     <div><label for="baseline">{{ t("baseline") }}</label>
       <select id="baseline" name="baseline"><option value="">{{ t("none") }}</option>
       {% for s in others %}<option value="{{ s.id }}">{{ s.id }} · {{ s.started_at[:16].replace("T", " ") }}</option>{% endfor %}</select></div>

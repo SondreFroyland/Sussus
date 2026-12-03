@@ -9,14 +9,16 @@ until its crawl is finished).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from sussus.discovery.models import Host, Service
 from sussus.engagement.web import Origin, WebLimits, WebPlan
 from sussus.findings.models import Finding
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
+from sussus.web.checks import run_page_checks
 from sussus.web.context import WebBudgetError, WebContext
 from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
 from sussus.web.model import Page
@@ -85,12 +87,18 @@ def summary_of(result: CrawlResult, requests: int) -> dict[str, object]:
 
 class WebStage:
     def __init__(
-        self, plan: WebPlan, limits: WebLimits, http: GuardedHttpClient, net: GuardedNet
+        self,
+        plan: WebPlan,
+        limits: WebLimits,
+        http: GuardedHttpClient,
+        net: GuardedNet,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.plan = plan
         self._limits = limits
         self._http = http
         self._net = net
+        self._clock = clock
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -136,8 +144,12 @@ class WebStage:
                 f"{target.label}: request budget of {ctx.budget} spent; "
                 f"{result.frontier_left} URL(s) not fetched"
             )
+        checks = run_page_checks(result.pages, target, self._clock())
+        summary = summary_of(result, ctx.requests)
+        summary["checks"] = checks.runs
         return WebOutcome(
-            summary=summary_of(result, ctx.requests),
+            summary=summary,
             pages=[page_row(p) for p in result.pages],
+            findings=checks.findings,
             notes=notes,
         )

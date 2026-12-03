@@ -102,6 +102,10 @@ class Finding(_Model):
     # ``plugin_id`` itself: a version match on a component (a JavaScript
     # library) that check ``via`` found. ``diff`` needs both to have run.
     via: str = ""
+    # Web findings only: the web target (origin and base path) and the page or
+    # form the finding is about, query values masked. ``diff`` uses both.
+    web_target: str = ""
+    location: str = ""
     first_seen: AwareDatetime
     last_seen: AwareDatetime
 

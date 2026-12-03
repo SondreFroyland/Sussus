@@ -47,7 +47,7 @@ from sussus.web.submit import (
     post_forms,
 )
 from sussus.web.timing import TimeBudget
-from sussus.web.urls import request_refusal
+from sussus.web.urls import mask_profile_tokens, request_refusal
 
 # Service names that the port stage gives a web server (as the HTTP checks use).
 HTTP_SERVICES = frozenset({"http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"})
@@ -102,7 +102,8 @@ def page_row(page: Page) -> dict[str, object]:
     }
     location = page.result.header("location")
     if page.status in (301, 302, 303, 307, 308) and location:
-        data["redirect"] = location.split("?", 1)[0][:300]  # a query may carry a token
+        # A query may carry a token, and so may a profiler path.
+        data["redirect"] = mask_profile_tokens(location.split("?", 1)[0])[:300]
     return {
         "url": page.url.masked,
         "depth": page.depth,

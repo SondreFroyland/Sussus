@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
+from urllib.parse import unquote
 
 import httpx
 
@@ -227,13 +228,25 @@ def _loggable(url: str) -> str:
         host = f"[{host}]"
     port = f":{parsed.port}" if parsed.port else ""
     path = parsed.raw_path.split(b"?", 1)[0].decode("ascii", "replace")
-    path = _PROFILE_TOKEN.sub(r"\1<token>", path)
-    return f"{parsed.scheme}://{host}{port}{path}"[:300]
+    return f"{parsed.scheme}://{host}{port}{_mask_profile_tokens(path)}"[:300]
 
 
 # The segment after /_profiler/ or /_wdt/ is a Symfony profile token, which opens
-# that profile (the same rule as sussus.web.urls.mask_profile_tokens).
-_PROFILE_TOKEN = re.compile(r"(/(?:_profiler|_wdt)/)[^/]+", re.IGNORECASE)
+# that profile: the same rule as sussus.web.urls.mask_profile_tokens (a test
+# holds the two to the same answers), kept here so that sussus.net does not
+# import the web package.
+_SEPARATOR = re.compile(r"%2f|%5c|\\", re.IGNORECASE)
+
+
+def _mask_profile_tokens(path: str) -> str:
+    parts = _SEPARATOR.sub("/", path).split("/")
+    found = False
+    for i in range(1, len(parts)):
+        name = unquote(parts[i - 1].split(";", 1)[0]).lower()
+        if name in ("_profiler", "_wdt") and parts[i]:
+            parts[i] = "<token>"
+            found = True
+    return "/".join(parts) if found else path
 
 
 def _response_headers(headers: tuple[tuple[str, str], ...]) -> dict[str, str]:

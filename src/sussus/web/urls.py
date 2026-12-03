@@ -91,6 +91,11 @@ _PATH_SAFE = frozenset("/:@!$&'()*+,;=")
 _HEX = frozenset(string.hexdigits)
 
 
+def denied_name(text: str) -> bool:
+    """Whether a name (a form field, say) names a state-changing action."""
+    return _denied_words(text)
+
+
 def _normalize_path(path: str) -> str:
     """One spelling per path (RFC 3986 section 6.2.2): unreserved characters
     decoded, other escapes upper-cased and kept (``%2F`` stays a byte of a

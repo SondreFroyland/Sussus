@@ -23,7 +23,10 @@ Per parameter, in order, each step only when the one before says so:
   it was stored (possible).
 
 The engine takes a ``ProbeFetcher`` (in a scan, a ``WebContext`` with the
-target's active budget), so it is tested without a socket. Three 5xx answers
+target's active budget), so it is tested without a socket. At web level
+``full`` the same probes run on the free-text fields of allowed POST forms
+(``sussus.web.postform.FormParam``), sent through a ``FormPoster``; reflected
+XSS there is ``web-xss-reflected-post``. Three 5xx answers
 in a row stop a target's probes, unless the parameter's original value still
 gets a good answer (rechecked at most ten times per parameter).
 """
@@ -42,6 +45,7 @@ from sussus.web.checks import ERROR_SIGNATURES, Seen, web_meta
 from sussus.web.crawl import REDIRECTS, CrawlTarget
 from sussus.web.html import decode_body
 from sussus.web.model import HTML_TYPES, Form, Page, media_type
+from sussus.web.postform import XSS_POST, FormParam, FormRequest
 from sussus.web.reflect import (
     PROBE_CHARS,
     attribute_value_starts,
@@ -107,6 +111,10 @@ class ProbeFetcher(Protocol):
     async def fetch(self, url: WebUrl, *, max_body: int = ..., check: str = ...) -> HttpResult: ...
 
 
+class FormPoster(Protocol):
+    async def post(self, request: FormRequest, *, max_body: int, check: str) -> HttpResult: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Param:
     """One query parameter of one URL: the request with its original values."""
@@ -124,6 +132,22 @@ class Param:
 
     def with_value(self, value: str) -> WebUrl:
         return self.url.with_param(self.name, value)
+
+    @property
+    def original(self) -> WebUrl:
+        return self.url
+
+    @property
+    def location(self) -> str:
+        return self.url.masked
+
+    @property
+    def request_line(self) -> str:
+        return f"GET {self.url.masked}"
+
+
+type AnyParam = Param | FormParam
+type ProbeRequest = WebUrl | FormRequest
 
 
 def _form_url(form: Form) -> WebUrl | None:
@@ -238,19 +262,24 @@ class Prober:
         transport_errors: tuple[type[Exception], ...],
         budget_error: type[Exception],
         stop_errors: tuple[type[Exception], ...] = (),
+        poster: FormPoster | None = None,
     ) -> None:
         """``stop_errors``: what ends the probes but keeps what they found (the
-        rate limiter giving up on a host that stopped answering)."""
+        rate limiter giving up on a host that stopped answering). ``poster``
+        sends the probes of form fields; without one they send nothing."""
         self._fetcher = fetcher
+        self._poster = poster
         self._target = target
         self._pages = list(pages)
         self._transport_errors = transport_errors
         self._budget_error = budget_error
         self._stop_errors = stop_errors
-        self._baselines: dict[WebUrl, HttpResult] = {p.url: p.result for p in pages if p.status}
+        self._baselines: dict[ProbeRequest, HttpResult] = {
+            p.url: p.result for p in pages if p.status
+        }
         self._issued: dict[str, tuple[str, str]] = {}  # marker -> (parameter key, masked URL)
         self._server_errors = 0
-        self._current: Param | None = None  # the parameter being probed
+        self._current: AnyParam | None = None  # the parameter being probed
         self._rechecks = 0
         # check id -> discriminator -> index in result.seen[check]
         self._keys: dict[str, dict[str, int]] = {}
@@ -280,7 +309,7 @@ class Prober:
     def _found(
         self,
         check: str,
-        param: Param,
+        param: AnyParam,
         summary: str,
         *,
         excerpt: str,
@@ -289,17 +318,35 @@ class Prober:
     ) -> None:
         self._add(
             check,
-            Seen(param.key, param.url.masked, summary, excerpt, confidence, param.name, cvss),
+            Seen(
+                param.key,
+                param.location,
+                summary,
+                excerpt,
+                confidence,
+                param.name,
+                cvss,
+                request=param.request_line,
+            ),
         )
 
-    def _marker(self, param: Param) -> str:
+    def _marker(self, param: AnyParam) -> str:
         marker = new_marker()
-        self._issued[marker] = (param.key, param.url.masked)
+        self._issued[marker] = (param.key, param.location)
         return marker
 
-    async def _send(self, url: WebUrl, check: str) -> HttpResult | None:
+    async def _request(self, request: ProbeRequest, check: str, max_body: int) -> HttpResult:
+        """A GET, or a form POST through the poster. ``ValueError`` (nothing
+        sent) for a form without a poster."""
+        if isinstance(request, FormRequest):
+            if self._poster is None:
+                raise ValueError("no form poster: form fields are not probed")
+            return await self._poster.post(request, max_body=max_body, check=check)
+        return await self._fetcher.fetch(request, max_body=max_body, check=check)
+
+    async def _send(self, url: ProbeRequest, check: str) -> HttpResult | None:
         try:
-            response = await self._fetcher.fetch(url, max_body=PROBE_BODY, check=check)
+            response = await self._request(url, check, PROBE_BODY)
         except self._transport_errors:
             self.result.errors += 1
             return None
@@ -315,10 +362,10 @@ class Prober:
         self._look_for_stored(url, response)
         return response
 
-    async def _get(self, param: Param, value: str, check: str) -> HttpResult | None:
+    async def _get(self, param: AnyParam, value: str, check: str) -> HttpResult | None:
         response = await self._send(param.with_value(value), check)
         if response is not None and _INCLUDE_ERROR.search(_text(response)):
-            base = self._baselines.get(param.url)
+            base = self._baselines.get(param.original)
             if base is None or not _INCLUDE_ERROR.search(_text(base)):
                 self._found(
                     INCLUSION,
@@ -330,7 +377,7 @@ class Prober:
                 )
         return response
 
-    def _start(self, param: Param) -> None:
+    def _start(self, param: AnyParam) -> None:
         self._current, self._rechecks = param, 0
 
     async def _still_up(self) -> bool:
@@ -343,9 +390,11 @@ class Prober:
             return False
         self._rechecks += 1
         try:
-            response = await self._fetcher.fetch(param.url, check="web-probe-baseline")
+            response = await self._request(param.original, "web-probe-baseline", PROBE_BODY)
         except self._transport_errors:
             self.result.errors += 1
+            return False
+        except ValueError:  # refused before sending
             return False
         self.result.requests += 1
         if response.status >= 500:
@@ -353,7 +402,7 @@ class Prober:
         self._server_errors = 0
         return True
 
-    def _look_for_stored(self, url: WebUrl, response: HttpResult) -> None:
+    def _look_for_stored(self, url: ProbeRequest, response: HttpResult) -> None:
         sent = str(url)
         for marker in set(_MARKER.findall(_text(response))):
             origin = self._issued.get(marker)
@@ -363,27 +412,28 @@ class Prober:
             self._add(
                 STORED,
                 Seen(
-                    f"{key} -> {url.path}",
+                    f"{key} -> {_path(url)}",
                     where,
                     f"A marker sent in the parameter {key.split('?', 1)[1]!r} of {where} "
-                    f"came back in a later answer for {url.masked}: the input was stored.",
-                    excerpt=f"seen on: {url.masked}",
+                    f"came back in a later answer for {_masked(url)}: the input was stored.",
+                    excerpt=f"seen on: {_masked(url)}",
                     confidence=Confidence.POSSIBLE,
                     parameter=key.split("?", 1)[1],
                 ),
             )
 
-    async def _baseline(self, param: Param) -> HttpResult | None:
-        if param.url not in self._baselines:
-            response = await self._send(param.url, "web-probe-baseline")
+    async def _baseline(self, param: AnyParam) -> HttpResult | None:
+        original = param.original
+        if original not in self._baselines:
+            response = await self._send(original, "web-probe-baseline")
             if response is None:
                 return None
-            self._baselines[param.url] = response
-        return self._baselines[param.url]
+            self._baselines[original] = response
+        return self._baselines[original]
 
     # -- the run ------------------------------------------------------------------------
 
-    async def run(self, params: Sequence[Param]) -> ProbeResult:
+    async def run(self, params: Sequence[AnyParam]) -> ProbeResult:
         self.result.params = len(params)
         try:
             for param in params:
@@ -411,9 +461,9 @@ class Prober:
                 await self._send(page.url, STORED)
                 self.result.refetched += 1
 
-    async def _probe(self, param: Param) -> None:
+    async def _probe(self, param: AnyParam) -> None:
         first = self._marker(param)
-        response = await self._get(param, first, XSS)
+        response = await self._get(param, first, _xss_id(param))
         if response is None:
             return
         text = _text(response)
@@ -431,9 +481,10 @@ class Prober:
 
     # -- the probes ---------------------------------------------------------------------
 
-    async def _xss(self, param: Param, first_text: str, first: str) -> None:
+    async def _xss(self, param: AnyParam, first_text: str, first: str) -> None:
+        xss = _xss_id(param)
         m2, m3 = self._marker(param), self._marker(param)
-        response = await self._get(param, m2 + PROBE_CHARS + m3, XSS)
+        response = await self._get(param, m2 + PROBE_CHARS + m3, xss)
         found = []
         if response is not None and _is_html(response):
             text = _text(response)
@@ -445,7 +496,7 @@ class Prober:
             probe = confirm_probe(ctx, m4, m5)
             confirmed = False
             if probe is not None:
-                third = await self._get(param, probe, XSS)
+                third = await self._get(param, probe, xss)
                 if third is not None and _is_html(third):
                     t3 = _text(third)
                     if ctx.kind == "text":
@@ -459,7 +510,7 @@ class Prober:
                 else "the characters to leave it came back unencoded"
             )
             self._found(
-                XSS,
+                xss,
                 param,
                 f"The parameter {param.name!r} is reflected in {ctx.describe()}; {how} "
                 f"(raw: {chars}).",
@@ -473,13 +524,13 @@ class Prober:
         if not starts:
             return
         m6 = self._marker(param)
-        response = await self._get(param, f"javascript:{m6}", XSS)
+        response = await self._get(param, f"javascript:{m6}", xss)
         if response is None or not _is_html(response):
             return
         text = _text(response)
         if attribute_value_starts(text, starts[0].attribute, f"javascript:{m6}"):
             self._found(
-                XSS,
+                xss,
                 param,
                 f"The parameter {param.name!r} sets the start of a {starts[0].attribute} "
                 "attribute, and a javascript: URL is kept as it is.",
@@ -487,7 +538,7 @@ class Prober:
                 confidence=Confidence.PROBABLE,
             )
 
-    async def _crlf(self, param: Param) -> None:
+    async def _crlf(self, param: AnyParam) -> None:
         m8, m9 = self._marker(param), self._marker(param)
         response = await self._get(param, f"{m8}\r\nSus-Probe: {m9}", CRLF)
         if response is None:
@@ -501,7 +552,7 @@ class Prober:
                 excerpt=f"Sus-Probe: {m9}",
             )
 
-    async def _redirect(self, param: Param) -> None:
+    async def _redirect(self, param: AnyParam) -> None:
         host = f"{self._marker(param)}.example.invalid"
         response = await self._get(param, f"https://{host}/", REDIRECT)
         if response is None:
@@ -526,7 +577,7 @@ class Prober:
                 excerpt=f"redirect to: https://{host}/",
             )
 
-    async def _sqli(self, param: Param) -> None:
+    async def _sqli(self, param: AnyParam) -> None:
         base = await self._baseline(param)
         response = await self._get(param, param.value + "'", SQLI)
         if base is None or response is None:
@@ -544,7 +595,7 @@ class Prober:
                 )
                 return
 
-    async def _traversal(self, param: Param) -> None:
+    async def _traversal(self, param: AnyParam) -> None:
         value = param.value
         if not value:
             return
@@ -573,6 +624,18 @@ class Prober:
             excerpt=f"probes: ./<value>, <marker>/../<value>, <marker>.x (HTTP {base.status})",
             confidence=Confidence.PROBABLE,
         )
+
+
+def _xss_id(param: AnyParam) -> str:
+    return XSS_POST if isinstance(param, FormParam) else XSS
+
+
+def _masked(request: ProbeRequest) -> str:
+    return request.masked if isinstance(request, WebUrl) else f"POST {request.form.action.masked}"
+
+
+def _path(request: ProbeRequest) -> str:
+    return request.path if isinstance(request, WebUrl) else request.form.path
 
 
 # -- metadata -------------------------------------------------------------------------------

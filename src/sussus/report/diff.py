@@ -253,16 +253,32 @@ def _web_gone(
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.parameter:
         # A probe finding: closed only when the same path and parameter were
-        # probed to the end again (a budget cut leaves some unprobed).
-        probes = summary.get("intrusive" if _intrusive(f) else "probes")
+        # probed to the end again (a budget cut leaves some unprobed). A form
+        # field (level full) is keyed "POST <action path>?<field>" and looked
+        # up in the forms' own sections.
+        posted = _posted_path(f)
+        if posted is None:
+            section = "intrusive" if _intrusive(f) else "probes"
+            key = f"{urlsplit(f.location).path}?{f.parameter}"
+        else:
+            section = "forms_intrusive" if _intrusive(f) else "forms"
+            key = f"POST {posted}?{f.parameter}"
+        probes = summary.get(section)
         probed = probes.get("probed") if isinstance(probes, dict) else None
-        key = f"{urlsplit(f.location).path}?{f.parameter}"
         if not isinstance(probed, list) or key not in probed:
             return not_retested("parameter_not_probed", "")
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.location not in new.web_pages.get(f.web_target, frozenset()):
         return not_retested("page_not_crawled", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _posted_path(f: Finding) -> str | None:
+    """The action path of a finding made by submitting a form, else None."""
+    request = f.evidence.request
+    if not request.startswith("POST "):
+        return None
+    return urlsplit(request[5:].split(" ", 1)[0]).path or "/"
 
 
 def _intrusive(f: Finding) -> bool:

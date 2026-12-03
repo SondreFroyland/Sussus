@@ -10,7 +10,7 @@ until its crawl is finished).
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -28,7 +28,19 @@ from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
 from sussus.web.dom import DOM, DOM_META, SINK_HOOKS, dom_xss
 from sussus.web.intrusive import SSRF, Callback, IntrusiveProber, intrusive_metas
 from sussus.web.model import Page
-from sussus.web.probes import Param, Prober, collect_params, probe_metas
+from sussus.web.postform import XSS_POST
+from sussus.web.probes import AnyParam, Prober, collect_params, probe_metas
+from sussus.web.submit import (
+    CSRF,
+    FormChecks,
+    FormContext,
+    Submitter,
+    check_csrf,
+    confirm_stored,
+    form_metas,
+    form_params,
+    post_forms,
+)
 from sussus.web.timing import TimeBudget
 
 # Service names that the port stage gives a web server (as the HTTP checks use).
@@ -110,10 +122,14 @@ class WebStage:
         user_agent: str = "",
         callbacks: CallbackFactory | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        submitter: Submitter | None = None,
+        sessions: Mapping[str, str] | None = None,
     ) -> None:
         """``browser`` is the contained Chromium the composition root found, or
         None with ``browser_problem`` saying why (the DOM check is then not run).
-        ``callbacks`` opens the callback listener for the intrusive probes."""
+        ``callbacks`` opens the callback listener for the intrusive probes.
+        ``submitter`` submits forms (level "full" only; None otherwise).
+        ``sessions``: target label -> the Cookie header the operator gave."""
         self.plan = plan
         self._limits = limits
         self._http = http
@@ -124,6 +140,8 @@ class WebStage:
         self._user_agent = user_agent
         self._callbacks = callbacks
         self._monotonic = monotonic
+        self._submitter = submitter
+        self._sessions = dict(sessions or {})
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -177,9 +195,12 @@ class WebStage:
             findings += await self._probe(target, result, checks.runs, summary, notes, now)
             probes = summary.get("probes")
             if isinstance(probes, dict) and probes.get("stopped") == "host_degraded":
-                pass  # the host stopped answering: no browser visits on top
-            elif self.plan.browser:
-                findings += await self._dom(target, result, checks.runs, summary, notes, now)
+                pass  # the host stopped answering: no browser visits or forms on top
+            else:
+                if self.plan.browser:
+                    findings += await self._dom(target, result, checks.runs, summary, notes, now)
+                if self.plan.level == "full":
+                    findings += await self._forms(target, result, checks.runs, summary, notes, now)
         summary["checks"] = checks.runs
         return WebOutcome(
             summary=summary,
@@ -264,15 +285,17 @@ class WebStage:
     async def _intrusive(
         self,
         prober: IntrusiveProber,
-        params: Sequence[Param],
+        params: Sequence[AnyParam],
         target: CrawlTarget,
         ip: str,
         runs: dict[str, str],
         summary: dict[str, object],
         notes: list[str],
+        key: str = "intrusive",
     ) -> None:
         """The intrusive probes, with a request budget of their own and the
-        callback listener open while they run."""
+        callback listener open while they run. ``key``: where the summary goes
+        ("forms_intrusive" for the form fields at level full)."""
         ctx = WebContext(
             self._http,
             self._net,
@@ -293,6 +316,7 @@ class WebStage:
             )
         for check in intrusive_metas():
             runs[check] = "ran"
+        what = "intrusive probes" if key == "intrusive" else "intrusive probes of forms"
         if callback is None:
             runs[SSRF] = f"not_run: no callback listener ({problem})"[:200]
             notes.append(
@@ -304,11 +328,11 @@ class WebStage:
                 f"{target.label}: no target called the listener back; SSRF is not "
                 "detected, which a firewall on the way back can also explain"
             )
-        summary["intrusive"] = result.summary()
+        summary[key] = result.summary()
         left = result.params - len(result.probed)
         if result.stopped:
             notes.append(
-                f"{target.label}: intrusive probes stopped ({result.stopped}); "
+                f"{target.label}: {what} stopped ({result.stopped}); "
                 f"{left} parameter(s) not fully probed"
             )
         skipped = result.timing_skipped
@@ -319,6 +343,116 @@ class WebStage:
                 f"({reasons}); time budget {result.time_budget:g} s, spent "
                 f"{result.time_spent:.0f} s"
             )
+
+    async def _forms(
+        self,
+        target: CrawlTarget,
+        crawled: CrawlResult,
+        runs: dict[str, str],
+        summary: dict[str, object],
+        notes: list[str],
+        now: datetime,
+    ) -> list[Finding]:
+        """Level "full": the allowed POST forms, with the form budget."""
+        metas = form_metas()
+        if self._submitter is None:
+            for check in metas:
+                runs[check] = "not_run: no form submitter in this run"
+            return []
+        answered = [p for p in crawled.pages if p.status > 0]
+        forms, refused = post_forms(answered, target, target.forms_allow)
+        params = form_params(forms)
+        cookie = self._sessions.get(target.label) if target.session == "cookie" else None
+        poster = FormContext(
+            self._submitter,
+            target.origin,
+            label=target.label,
+            budget=self._limits.form_submissions_per_target,
+            cookie=cookie,
+        )
+        fetcher = WebContext(
+            self._http,
+            self._net,
+            target.origin,
+            label=target.label,
+            budget=self._limits.active_requests_per_target,
+        )
+        prober: Prober
+        if self.plan.intrusive:
+            prober = IntrusiveProber(
+                fetcher,
+                target,
+                answered,
+                transport_errors=TRANSPORT_ERRORS,
+                budget_error=WebBudgetError,
+                clock=self._monotonic,
+                response_timeout=self._http.response_timeout,
+                time_budget=TimeBudget(self._limits.time_probe_seconds),
+                stop_errors=(HostDegradedError,),
+                poster=poster,
+            )
+        else:
+            prober = Prober(
+                fetcher,
+                target,
+                answered,
+                transport_errors=TRANSPORT_ERRORS,
+                budget_error=WebBudgetError,
+                stop_errors=(HostDegradedError,),
+                poster=poster,
+            )
+        probed = await prober.run(params)
+        all_metas = probe_metas() | metas
+        ip = answered[0].result.ip if answered else ""
+        if isinstance(prober, IntrusiveProber) and not probed.stopped and params:
+            all_metas |= intrusive_metas()
+            await self._intrusive(
+                prober, params, target, ip, runs, summary, notes, key="forms_intrusive"
+            )
+        checks = FormChecks()
+        if not probed.stopped:
+            try:
+                await confirm_stored(prober, params, answered, fetcher, poster, checks)
+                if cookie:
+                    await check_csrf(forms, poster, checks)
+            except WebBudgetError:
+                probed.stopped = "budget"
+            except HostDegradedError:
+                probed.stopped = "host_degraded"
+        for check in (XSS_POST, *metas):
+            runs[check] = "ran"
+        if not cookie:
+            runs[CSRF] = "not_run: needs a session (session: cookie and --web-session-file)"
+        summary["forms"] = {
+            **probed.summary(),
+            "forms": [f.action.masked for f in forms],
+            "refused": refused,
+            "submitted": poster.requests,
+            "budget": poster.budget,
+            "session": bool(cookie),
+            "stored_confirmed": checks.stored_confirmed,
+            "csrf_tested": checks.csrf_tested,
+            "submissions": [s.record() for s in poster.submissions],
+        }
+        if probed.stopped:
+            notes.append(
+                f"{target.label}: form probes stopped ({probed.stopped}) after "
+                f"{poster.requests} submission(s); {len(params) - len(probed.probed)} form "
+                "field(s) not probed"
+            )
+        if poster.submissions:
+            notes.append(
+                f"{target.label}: {poster.requests} form submission(s) may have left data "
+                "in the application (listed under data left behind)"
+            )
+        seen = {**probed.seen}
+        for check, observations in checks.seen.items():
+            seen.setdefault(check, []).extend(observations)
+        return [
+            to_web_finding(all_metas[check], target, ip, s, now)
+            for check, observations in seen.items()
+            for s in observations
+        ]
 
     async def _dom(
         self,

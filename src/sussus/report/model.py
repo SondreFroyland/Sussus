@@ -26,6 +26,7 @@ from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
 from sussus.web.intrusive import intrusive_metas
 from sussus.web.probes import probe_metas
+from sussus.web.submit import form_metas
 
 type Lang = Literal["nb", "en"]
 LANGUAGES: tuple[Lang, ...] = ("nb", "en")
@@ -107,6 +108,7 @@ def build_report(
         **page_check_metas(),
         **probe_metas(),
         **intrusive_metas(),
+        **form_metas(),
         DOM_META.id: DOM_META,
         **plugins,
     }

@@ -47,6 +47,8 @@ class CrawlTarget:
     max_depth: int
     exclude: tuple[str, ...] = ()
     auto: bool = False
+    forms_allow: tuple[str, ...] = ()  # level "full": form action paths to submit
+    session: str = "none"  # "cookie": the operator gives a session at run time
 
     @property
     def start(self) -> WebUrl:
@@ -62,6 +64,8 @@ class CrawlTarget:
             max_pages=target.max_pages,
             max_depth=target.max_depth,
             exclude=target.exclude,
+            forms_allow=target.forms.allow,
+            session=target.session,
         )
 
     @classmethod

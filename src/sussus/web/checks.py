@@ -50,6 +50,7 @@ class Seen:
     # A CVSS 3.1 base vector (without the prefix) for this observation when it is
     # worse than the check's own (a file actually read); severity follows it.
     cvss: str = ""
+    request: str = ""  # probes: method and masked URL; "" means "GET <location>"
 
 
 type Analyse = Callable[[Sequence[Page]], list[Seen]]
@@ -828,7 +829,7 @@ def to_web_finding(
         evidence=Evidence(
             summary=seen.summary[:1000],
             excerpt=seen.excerpt[:4000],
-            request=f"GET {seen.location}"[:500],
+            request=(seen.request or f"GET {seen.location}")[:500],
         ),
         description=meta.description,
         remediation=meta.remediation,

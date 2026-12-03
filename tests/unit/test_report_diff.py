@@ -591,3 +591,37 @@ def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -
     # A probable path traversal is a level 2 finding.
     entry = _intrusive_entry("web-path-traversal", "probable", probes=key, intrusive=None)
     assert entry.change == Change.CLOSED
+
+
+def _form_entry(check: str, sections: dict[str, list[str]]) -> DiffEntry:
+    """A finding made by submitting a form (level full): location is the page
+    the form is on, the request names the action."""
+    found = web_finding(check).model_copy(
+        update={"location": "https://app.lab.test/shop/", "parameter": "text"}
+    )
+    found = found.model_copy(
+        update={
+            "evidence": found.evidence.model_copy(
+                update={"request": "POST https://app.lab.test/shop/comment (text)"}
+            )
+        }
+    )
+    new = web_scan("new", checks={check: "ran"})
+    for section, probed in sections.items():
+        new.web_targets[WEB_TARGET][section] = {"probed": probed}
+    (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+    return entry
+
+
+def test_a_form_finding_closes_only_when_that_form_field_was_probed_again() -> None:
+    form_key = ["POST /shop/comment?text"]
+    entry = _form_entry("web-xss-stored", {"forms": form_key})
+    assert entry.change == Change.CLOSED, entry
+    # A query parameter of the same name on the action path is another input.
+    entry = _form_entry("web-xss-stored", {"probes": ["/shop/comment?text"], "forms": []})
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    # Intrusive findings of a form need the forms' intrusive section.
+    entry = _form_entry("web-sqli", {"forms": form_key})
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    entry = _form_entry("web-sqli", {"forms": form_key, "forms_intrusive": form_key})
+    assert entry.change == Change.CLOSED

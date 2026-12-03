@@ -55,7 +55,8 @@ from sussus.web.probes import (
     FILE_NAMES,
     INCLUSION,
     TRAVERSAL,
-    Param,
+    AnyParam,
+    FormPoster,
     ProbeFetcher,
     Prober,
     StopProbes,
@@ -235,6 +236,7 @@ class IntrusiveProber(Prober):
         time_budget: TimeBudget,
         callback_wait: float = CALLBACK_WAIT,
         stop_errors: tuple[type[Exception], ...] = (),
+        poster: FormPoster | None = None,
     ) -> None:
         super().__init__(
             fetcher,
@@ -243,6 +245,7 @@ class IntrusiveProber(Prober):
             transport_errors=transport_errors,
             budget_error=budget_error,
             stop_errors=stop_errors,
+            poster=poster,
         )
         self._clock = clock
         self._response_timeout = response_timeout
@@ -253,7 +256,7 @@ class IntrusiveProber(Prober):
 
     # -- plumbing -----------------------------------------------------------------------
 
-    async def _measure(self, param: Param, value: str, check: str) -> float | None:
+    async def _measure(self, param: AnyParam, value: str, check: str) -> float | None:
         start = self._clock()
         response = await self._send(param.with_value(value), check)
         if response is None:
@@ -264,7 +267,7 @@ class IntrusiveProber(Prober):
 
     async def run_intrusive(
         self,
-        params: Sequence[Param],
+        params: Sequence[AnyParam],
         fetcher: ProbeFetcher,
         *,
         callback: Callback | None,
@@ -306,7 +309,7 @@ class IntrusiveProber(Prober):
 
     # -- file read, callback, template ----------------------------------------------------
 
-    async def _file_read(self, param: Param) -> None:
+    async def _file_read(self, param: AnyParam) -> None:
         checks = [c for c in (TRAVERSAL, INCLUSION) if self.found(c, param.key) is not None]
         if not checks:
             return
@@ -336,7 +339,7 @@ class IntrusiveProber(Prober):
                 )
             return
 
-    async def _via_callback(self, param: Param) -> None:
+    async def _via_callback(self, param: AnyParam) -> None:
         callback = self._callback
         if callback is None:
             return
@@ -376,7 +379,7 @@ class IntrusiveProber(Prober):
                 excerpt=f"call from: {source or 'not seen'}; answer shown: {shown}",
             )
 
-    async def _ssti(self, param: Param) -> None:
+    async def _ssti(self, param: AnyParam) -> None:
         if param.key not in self.reflected:
             return
         for form in ("{{7*191}}", "${7*191}"):
@@ -394,7 +397,7 @@ class IntrusiveProber(Prober):
 
     # -- boolean SQL --------------------------------------------------------------------
 
-    async def _boolean_sqli(self, param: Param) -> None:
+    async def _boolean_sqli(self, param: AnyParam) -> None:
         base = await self._baseline(param)
         if base is None or base.status >= 500:
             return
@@ -419,7 +422,7 @@ class IntrusiveProber(Prober):
                 )
                 return
 
-    async def _differs(self, param: Param, base: HttpResult, true: str, false: str) -> bool:
+    async def _differs(self, param: AnyParam, base: HttpResult, true: str, false: str) -> bool:
         drop = (*_sent_forms(param.value), *_sent_forms(true), *_sent_forms(false))
         yes = await self._get(param, true, SQLI)
         if yes is None or not same_answer(base, yes, drop):
@@ -429,7 +432,7 @@ class IntrusiveProber(Prober):
 
     # -- commands -----------------------------------------------------------------------
 
-    async def _echo(self, param: Param) -> None:
+    async def _echo(self, param: AnyParam) -> None:
         for value in _echo_templates(param.value, marker := self._marker(param)):
             response = await self._get(param, value, COMMAND)
             if response is not None and f"{marker}42x" in _text(response):
@@ -444,7 +447,7 @@ class IntrusiveProber(Prober):
 
     # -- timing -------------------------------------------------------------------------
 
-    async def _timing(self, param: Param) -> bool:
+    async def _timing(self, param: AnyParam) -> bool:
         """SQL and command delays; whether every template that applies ran."""
         skipped = self.intrusive.timing_skipped
 
@@ -487,7 +490,7 @@ class IntrusiveProber(Prober):
     def _delayed(
         self,
         check: str,
-        param: Param,
+        param: AnyParam,
         label: str,
         verdict: Verdict,
         template: Template,
@@ -506,7 +509,7 @@ class IntrusiveProber(Prober):
         )
 
 
-def _shown(value: str, param: Param, *markers: str) -> str:
+def _shown(value: str, param: AnyParam, *markers: str) -> str:
     """A sent value for the evidence: the original value (it may be a token)
     and the markers replaced by placeholders."""
     if param.value:

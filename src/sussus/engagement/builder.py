@@ -12,7 +12,7 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -221,6 +221,21 @@ def build(draft: EngagementDraft, now: datetime, path: Path) -> LoadedEngagement
 
 def engagement_file(data_dir: Path, engagement_id: str) -> Path:
     return data_dir / engagement_id / "engagement.yaml"
+
+
+def build_in(data_dir: Path, draft: EngagementDraft, now: datetime) -> LoadedEngagement:
+    """:func:`build` with the file placed in ``data_dir``. A generated id that is
+    already taken gets a suffix (``-2``, ``-3``, ...); a chosen one is kept."""
+    chosen = draft.engagement_id.strip()
+    base = chosen or generate_id(draft, _local(now))
+    engagement_id = base
+    number = 1
+    while not chosen and engagement_file(data_dir, engagement_id).exists():
+        number += 1
+        engagement_id = f"{base}-{number}"
+    final = replace(draft, engagement_id=engagement_id)
+    # The id is checked by the model before the path is ever used.
+    return build(final, now, engagement_file(data_dir, engagement_id))
 
 
 def write_engagement(loaded: LoadedEngagement) -> Path:

@@ -24,6 +24,7 @@ from sussus.report.diff import DiffResult
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord
 from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
+from sussus.web.intrusive import intrusive_metas
 from sussus.web.probes import probe_metas
 
 type Lang = Literal["nb", "en"]
@@ -102,7 +103,13 @@ def build_report(
         raise KeyError(scan_id)
     # The page checks and probes are not plugins; their text comes from the same
     # metadata model.
-    plugins = {**page_check_metas(), **probe_metas(), DOM_META.id: DOM_META, **plugins}
+    plugins = {
+        **page_check_metas(),
+        **probe_metas(),
+        **intrusive_metas(),
+        DOM_META.id: DOM_META,
+        **plugins,
+    }
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
     first = store.first_seen(f.id for f in findings)

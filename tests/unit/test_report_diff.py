@@ -555,3 +555,39 @@ def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again()
         new.web_targets[WEB_TARGET]["dom"] = {"visited": visited}
         (entry,) = diff_scans(web_scan("old", findings=[dom]), new).entries
         assert entry.change == change, entry
+
+
+def _intrusive_entry(
+    check: str, confidence: str, *, probes: list[str], intrusive: list[str] | None
+) -> DiffEntry:
+    found = web_finding(check).model_copy(
+        update={
+            "location": "https://app.lab.test/shop/item?id=<1>",
+            "parameter": "id",
+            "confidence": Confidence(confidence),
+        }
+    )
+    new = web_scan("new", checks={check: "ran"})
+    new.web_targets[WEB_TARGET]["probes"] = {"probed": probes}
+    if intrusive is not None:
+        new.web_targets[WEB_TARGET]["intrusive"] = {"probed": intrusive}
+    (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+    return entry
+
+
+def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -> None:
+    key = ["/shop/item?id"]
+    for check, confidence in (
+        ("web-sqli", "confirmed"),
+        ("web-command-injection", "confirmed"),
+        ("web-path-traversal", "confirmed"),  # a file read
+        ("web-file-inclusion", "confirmed"),  # a remote include
+    ):
+        entry = _intrusive_entry(check, confidence, probes=key, intrusive=key)
+        assert entry.change == Change.CLOSED, entry
+        # Level 2 alone probed it again: not enough for what only intrusive probes find.
+        entry = _intrusive_entry(check, confidence, probes=key, intrusive=None)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    # A probable path traversal is a level 2 finding.
+    entry = _intrusive_entry("web-path-traversal", "probable", probes=key, intrusive=None)
+    assert entry.change == Change.CLOSED

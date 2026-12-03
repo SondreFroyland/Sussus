@@ -254,12 +254,15 @@ async def run(
         clock=clock,
         response_timeout=10.0,
         time_budget=TimeBudget(seconds),
-        callback=fake if callback else None,
-        callback_problem="" if callback else "no route to the target",
     )
     params = collect_params(pages, TARGET)
     await prober.run(params)
-    result = await prober.run_intrusive(params, Fetcher(app, clock, budget=budget))
+    result = await prober.run_intrusive(
+        params,
+        Fetcher(app, clock, budget=budget),
+        callback=fake if callback else None,
+        callback_problem="" if callback else "no route to the target",
+    )
     return Run(prober, result, app, fake)
 
 
@@ -277,7 +280,7 @@ async def test_every_planted_case_is_found() -> None:
     assert r.by_key(SSRF) == {"/app/fetch?url": Confidence.CONFIRMED}
     assert r.by_key(TRAVERSAL) == {"/app/view?file": Confidence.CONFIRMED}
     assert r.by_key(INCLUSION) == {"/app/show?page": Confidence.CONFIRMED}
-    assert r.result.stopped == ""
+    assert r.result.stopped == "" and r.result.callback == CALLBACK
     assert r.result.probed == [p.key for p in collect_params(crawled(r.app), TARGET)]
     # fetch?url, ping?host (by name), view?file, show?page; two called back.
     assert r.result.callbacks == 2 and r.result.callback_probes == 4

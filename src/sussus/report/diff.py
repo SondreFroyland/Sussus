@@ -19,7 +19,12 @@ brackets):
    - ``web-xss-dom``: the page was not loaded in the browser to the end
      again -> not re-tested [``page_not_crawled``];
    - a probe finding (``f.parameter`` set): the same path and parameter were
-     not probed to the end again -> not re-tested [``parameter_not_probed``];
+     not probed to the end again -> not re-tested [``parameter_not_probed``].
+     For an intrusive check (``web-sqli``, ``web-command-injection``,
+     ``web-ssti``, ``web-ssrf``) and for a confirmed path traversal or file
+     inclusion (a file read, a remote include), "probed" means by the
+     intrusive probes (``summary["intrusive"]["probed"]``), so a newer scan
+     without them does not close it;
    - any other web finding: the page ``f.location`` was not crawled again
      -> not re-tested [``page_not_crawled``];
    - otherwise -> closed [``check_ran``].
@@ -69,13 +74,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, ScanRecord
+from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
+from sussus.web.probes import INCLUSION, TRAVERSAL
 
 
 class Change(StrEnum):
@@ -247,7 +254,7 @@ def _web_gone(
     if f.parameter:
         # A probe finding: closed only when the same path and parameter were
         # probed to the end again (a budget cut leaves some unprobed).
-        probes = summary.get("probes")
+        probes = summary.get("intrusive" if _intrusive(f) else "probes")
         probed = probes.get("probed") if isinstance(probes, dict) else None
         key = f"{urlsplit(f.location).path}?{f.parameter}"
         if not isinstance(probed, list) or key not in probed:
@@ -256,6 +263,12 @@ def _web_gone(
     if f.location not in new.web_pages.get(f.web_target, frozenset()):
         return not_retested("page_not_crawled", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _intrusive(f: Finding) -> bool:
+    if f.plugin_id in (SQLI, COMMAND, SSTI, SSRF):
+        return True
+    return f.plugin_id in (TRAVERSAL, INCLUSION) and f.confidence == Confidence.CONFIRMED
 
 
 def _service(hosts: list[Host], f: Finding) -> Service | None:

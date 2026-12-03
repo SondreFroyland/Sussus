@@ -1,4 +1,5 @@
-"""The web UI's listening socket: loopback only, and the only listener in Sussus.
+"""The web UI's listening socket: loopback only. (The other listener, for the
+intrusive web probes, is sussus.net.callback.)
 
 The address is fixed to 127.0.0.1 in code; there is no option to bind it
 anywhere else, so the UI is never reachable from the network. Other users

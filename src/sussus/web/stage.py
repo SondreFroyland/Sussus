@@ -9,7 +9,9 @@ until its crawl is finished).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -23,13 +25,18 @@ from sussus.web.checks import run_page_checks, to_web_finding
 from sussus.web.context import WebBudgetError, WebContext
 from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
 from sussus.web.dom import DOM, DOM_META, SINK_HOOKS, dom_xss
+from sussus.web.intrusive import SSRF, Callback, IntrusiveProber, intrusive_metas
 from sussus.web.model import Page
-from sussus.web.probes import Prober, collect_params, probe_metas
+from sussus.web.probes import Param, Prober, collect_params, probe_metas
+from sussus.web.timing import TimeBudget
 
 # Service names that the port stage gives a web server (as the HTTP checks use).
 HTTP_SERVICES = frozenset({"http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"})
 MAX_SKIPS_KEPT = 200
 MAX_OTHER_ORIGINS = 50
+
+# Target address -> the callback listener for it (raises OSError without one).
+type CallbackFactory = Callable[[str], AbstractAsyncContextManager[Callback]]
 
 
 def is_web_service(service: Service) -> bool:
@@ -100,9 +107,12 @@ class WebStage:
         browser: BrowserInfo | None = None,
         browser_problem: str = "",
         user_agent: str = "",
+        callbacks: CallbackFactory | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """``browser`` is the contained Chromium the composition root found, or
-        None with ``browser_problem`` saying why (the DOM check is then not run)."""
+        None with ``browser_problem`` saying why (the DOM check is then not run).
+        ``callbacks`` opens the callback listener for the intrusive probes."""
         self.plan = plan
         self._limits = limits
         self._http = http
@@ -111,6 +121,8 @@ class WebStage:
         self._browser = browser
         self._browser_problem = browser_problem
         self._user_agent = user_agent
+        self._callbacks = callbacks
+        self._monotonic = monotonic
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         """Listed targets first, then a passive crawl of each web service found
@@ -192,14 +204,28 @@ class WebStage:
             label=target.label,
             budget=self._limits.active_requests_per_target,
         )
-        prober = Prober(
-            ctx,
-            target,
-            answered,
-            transport_errors=TRANSPORT_ERRORS,
-            budget_error=WebBudgetError,
-        )
-        probed = await prober.run(collect_params(answered, target))
+        prober: Prober
+        if self.plan.intrusive:
+            prober = IntrusiveProber(
+                ctx,
+                target,
+                answered,
+                transport_errors=TRANSPORT_ERRORS,
+                budget_error=WebBudgetError,
+                clock=self._monotonic,
+                response_timeout=self._http.response_timeout,
+                time_budget=TimeBudget(self._limits.time_probe_seconds),
+            )
+        else:
+            prober = Prober(
+                ctx,
+                target,
+                answered,
+                transport_errors=TRANSPORT_ERRORS,
+                budget_error=WebBudgetError,
+            )
+        params = collect_params(answered, target)
+        probed = await prober.run(params)
         metas = probe_metas()
         for check in metas:
             runs[check] = "ran"
@@ -215,11 +241,73 @@ class WebStage:
                 f"{probed.params - len(probed.probed)} parameter(s) not probed"
             )
         ip = answered[0].result.ip
+        if isinstance(prober, IntrusiveProber) and not probed.stopped:
+            metas |= intrusive_metas()
+            await self._intrusive(prober, params, target, ip, runs, summary, notes)
         return [
             to_web_finding(metas[check], target, ip, seen, now)
             for check, observations in probed.seen.items()
             for seen in observations
         ]
+
+    async def _intrusive(
+        self,
+        prober: IntrusiveProber,
+        params: Sequence[Param],
+        target: CrawlTarget,
+        ip: str,
+        runs: dict[str, str],
+        summary: dict[str, object],
+        notes: list[str],
+    ) -> None:
+        """The intrusive probes, with a request budget of their own and the
+        callback listener open while they run."""
+        ctx = WebContext(
+            self._http,
+            self._net,
+            target.origin,
+            label=target.label,
+            budget=self._limits.active_requests_per_target,
+        )
+        async with AsyncExitStack() as stack:
+            callback: Callback | None = None
+            problem = "no listener in this run"
+            if self._callbacks is not None:
+                try:
+                    callback = await stack.enter_async_context(self._callbacks(ip))
+                except OSError as exc:
+                    problem = str(exc)[:200]
+            result = await prober.run_intrusive(
+                params, ctx, callback=callback, callback_problem=problem
+            )
+        for check in intrusive_metas():
+            runs[check] = "ran"
+        if callback is None:
+            runs[SSRF] = f"not_run: no callback listener ({problem})"[:200]
+            notes.append(
+                f"{target.label}: no callback listener ({problem}); SSRF and remote "
+                "file inclusion were not tested"
+            )
+        elif result.callback_probes and not result.callbacks:
+            notes.append(
+                f"{target.label}: no target called the listener back; SSRF is not "
+                "detected, which a firewall on the way back can also explain"
+            )
+        summary["intrusive"] = result.summary()
+        left = result.params - len(result.probed)
+        if result.stopped:
+            notes.append(
+                f"{target.label}: intrusive probes stopped ({result.stopped}); "
+                f"{left} parameter(s) not fully probed"
+            )
+        skipped = result.timing_skipped
+        if skipped:
+            reasons = ", ".join(f"{n} {r}" for r, n in sorted(_count(skipped.values()).items()))
+            notes.append(
+                f"{target.label}: timing probes skipped for {len(skipped)} parameter(s) "
+                f"({reasons}); time budget {result.time_budget:g} s, spent "
+                f"{result.time_spent:.0f} s"
+            )
 
     async def _dom(
         self,
@@ -266,3 +354,10 @@ class WebStage:
             )
         ip = answered[0].result.ip
         return [to_web_finding(DOM_META, target, ip, seen, now) for seen in result.seen]
+
+
+def _count(values: Iterable[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return counts

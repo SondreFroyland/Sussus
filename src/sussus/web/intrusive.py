@@ -231,8 +231,6 @@ class IntrusiveProber(Prober):
         clock: Callable[[], float],
         response_timeout: float,
         time_budget: TimeBudget,
-        callback: Callback | None,
-        callback_problem: str = "",
         callback_wait: float = CALLBACK_WAIT,
     ) -> None:
         super().__init__(
@@ -241,14 +239,11 @@ class IntrusiveProber(Prober):
         self._clock = clock
         self._response_timeout = response_timeout
         self._time = time_budget
-        self._callback = callback
+        self._callback: Callback | None = None
         self._callback_wait = callback_wait
         self._current: Param | None = None
         self._rechecks = 0
-        self.intrusive = IntrusiveResult(
-            callback="" if callback is not None else f"none: {callback_problem or 'not set up'}",
-            time_budget=time_budget.seconds,
-        )
+        self.intrusive = IntrusiveResult(time_budget=time_budget.seconds)
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -279,11 +274,23 @@ class IntrusiveProber(Prober):
     # -- the run ------------------------------------------------------------------------
 
     async def run_intrusive(
-        self, params: Sequence[Param], fetcher: ProbeFetcher
+        self,
+        params: Sequence[Param],
+        fetcher: ProbeFetcher,
+        *,
+        callback: Callback | None,
+        callback_problem: str = "",
     ) -> IntrusiveResult:
-        """``fetcher`` carries the intrusive phase's own request budget."""
+        """``fetcher`` carries the intrusive phase's own request budget;
+        without ``callback``, SSRF and remote inclusion are not tested."""
         self._fetcher = fetcher
+        self._callback = callback
         result = self.intrusive
+        result.callback = (
+            callback.url("")
+            if callback is not None
+            else f"none: {callback_problem or 'not set up'}"
+        )
         result.params = len(params)
         before = self.result.requests
         done: list[str] = []

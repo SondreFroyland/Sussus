@@ -176,6 +176,9 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.ui_server": frozenset({"UiServer", "open_browser"}),
     # find_browser starts "unshare ... true" to test the empty network namespace.
     "sussus.net.browser": frozenset({"BrowserUnavailableError", "find_browser"}),
+    # The callback listener of the intrusive web probes: a socket that listens.
+    # The web stage gets only a factory typed with sussus.web.intrusive.Callback.
+    "sussus.net.callback": frozenset({"CallbackPool"}),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
 # that path from ``NmapInfo``, so both must come out of ``sussus.net`` only.

@@ -42,6 +42,7 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
+from sussus.net.callback import CallbackPool
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
@@ -555,6 +556,13 @@ class ScanSession:
                 browser=browser,
                 browser_problem=browser_problem,
                 user_agent=eng.user_agent,
+                callbacks=(
+                    CallbackPool(
+                        net, address=eng.web.callback.address, port=eng.web.callback.port
+                    ).open
+                    if web.intrusive
+                    else None
+                ),
             )
         engine_: CheckEngine | None = None
         if plugins:

@@ -68,7 +68,8 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
 - Everything else goes through `GuardedNet` / `GuardedHttpClient`. `ScopeGuard.authorize`
   takes IP addresses only; only hostnames listed in scope are resolved
   (`authorize_lookup`). Never let a library follow redirects or resolve DNS.
-- HTTP methods are limited to GET/HEAD/OPTIONS. No state-changing requests, no credential
+- Sussus's own HTTP client is limited to GET/HEAD/OPTIONS (Nmap's -sV version scripts are
+  accepted as they are: decision log, phase 6). No state-changing requests, no credential
   guessing (this is why UDP/161 is not scanned), no evasion techniques.
 - Audit records take JSON-native values only (str/int/float/bool/None/list/dict).
 - Unit tests never touch the network except 127.0.0.1. New network code gets a

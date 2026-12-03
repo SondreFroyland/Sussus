@@ -125,7 +125,9 @@ into the audit log.
   re-tested*, never fixed.
 - The static check on Python plugins catches mistakes and known tricks; it is
   not a sandbox. `--trust-plugin-code` is the control.
-- UDP is not scanned (SNMP would need community-string guessing).
+- UDP covers only a short fixed list (53, 111, 123, 2049, 11211), and only with
+  Nmap running as root. UDP/161 is never scanned: SNMP would need
+  community-string guessing.
 - Version-based findings cannot see back-ported fixes; they stay `possible`.
 
 ## Lab

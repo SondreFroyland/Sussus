@@ -647,6 +647,12 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   and version detection still works) and then dropped after that decision; it is the way
   back if that decision changes. The `snmp-info` version script never runs because
   UDP/161 is not scanned.
+- Lab run (2026-12-03, WSL2): all 18 integration tests green. The connect scan's report
+  holds 88 findings (68 confirmed, 20 probable), each with evidence, severity source and
+  confidence. The resume test stopped a scan of .10-.40 after two hosts with a real SIGINT
+  (exit 5); the resume completed it, found the planted weaknesses in the range, and the
+  audit log verified against the printed head. The lab scanner runs as a normal user, so
+  SYN, UDP and ICMP discovery have not run in the lab.
 - Packaging: CI builds the wheel and installs it alone outside the checkout (`--version`,
   39 checks, a dry run); the quality job runs on Python 3.12 and 3.13. The acceptance
   criteria map to their tests in `docs/acceptance.md`.

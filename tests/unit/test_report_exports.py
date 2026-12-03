@@ -189,6 +189,7 @@ class TestJson:
             "hosts",
             "findings",
             "check_runs",
+            "web_targets",
             "incomplete_tasks",
         ]
         assert data["format"] == "sussus-report"

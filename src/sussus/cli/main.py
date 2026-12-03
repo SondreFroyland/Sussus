@@ -446,6 +446,26 @@ def _print_host(host: Host) -> None:
         typer.echo(f"  note: {host.note}")
 
 
+def _print_web(store_path: Path, scan_id: str) -> None:
+    """One line per web application crawled (details are in the report)."""
+    try:
+        store = EngagementStore.read_only(store_path)
+    except sqlite3.Error:
+        return
+    try:
+        targets = store.web_targets(scan_id)
+    finally:
+        store.close()
+    for target in targets:
+        stopped = f", stopped: {target['stopped']}" if target.get("stopped") else ""
+        skips = target.get("skip_counts") or {}
+        denied = skips.get("deny_list", 0) + skips.get("excluded", 0)
+        typer.echo(
+            f"Web        : {target.get('label')}  {target.get('pages', 0)} page(s), "
+            f"{target.get('requests', 0)} request(s), {denied} link(s) refused{stopped}"
+        )
+
+
 def _report_findings(
     summary: ScanSummary, scan_id: str, store_path: Path, vulndb_path: Path
 ) -> None:
@@ -473,9 +493,10 @@ def _report_findings(
         score = priority(finding)
         marks = " KEV" if finding.kev else ""
         marks += f" EPSS {finding.epss:.2f}" if finding.epss is not None else ""
+        where = finding.location or f"{finding.host}:{finding.port}"
         typer.echo(
             f"  {'  n/a' if score is None else f'{score:5.1f}'} {finding.severity.value:<8} "
-            f"{finding.confidence.value:<9} {finding.host}:{finding.port} "
+            f"{finding.confidence.value:<9} {where} "
             f"{finding.title[:70]}{marks}"
         )
     if len(found) > 15:
@@ -529,6 +550,7 @@ def _live_scan(
     )
     for note in summary.notes:
         typer.echo(f"Note       : {note}")
+    _print_web(request.store_path, scan_id)
     _report_findings(summary, scan_id, request.store_path, request.vulndb_path)
     typer.echo(f"Audit log  : {request.audit_path}")
     typer.echo(f"Audit head : {head_records} record(s), last hash {head_hash}")

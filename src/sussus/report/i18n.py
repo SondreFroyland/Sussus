@@ -228,6 +228,41 @@ _EN: dict[str, str] = {
     "label_eol": "Unsupported software",
     # hosts
     "hosts_none": "No hosts were found.",
+    "sec_web": "Web applications",
+    "web_intro": (
+        "Each web application was crawled with GET requests inside its origin and base "
+        "path. Links that could change data (logout, delete and similar), excluded paths "
+        "and other origins were not requested; the counts below show what was left out."
+    ),
+    "web_environment": "Environment",
+    "web_env_production": "production",
+    "web_env_staging": "staging",
+    "web_env_test": "test",
+    "web_env_unknown": "found web service (not listed in the engagement)",
+    "web_auto": "crawled because the port scan found a web server",
+    "web_pages": "Pages crawled",
+    "web_requests": "Requests sent",
+    "web_errors": "Requests without an answer",
+    "web_checks": "Page checks run",
+    "web_checks_failed": "failed",
+    "web_stopped_page_limit": "The crawl stopped at the page limit.",
+    "web_stopped_budget": "The crawl stopped when the request budget was spent.",
+    "web_not_fetched": "{n} queued URL(s) were not fetched.",
+    "web_skips": "Links not requested",
+    "web_reason": "Reason",
+    "web_count": "Count",
+    "web_skip_deny_list": "could change data (deny list)",
+    "web_skip_excluded": "excluded in the engagement",
+    "web_skip_outside_base": "outside the base path",
+    "web_skip_other_origin": "another origin",
+    "web_skip_too_deep": "deeper than the depth limit",
+    "web_skip_variants": "more variants of a known page",
+    "web_skip_extension": "not a page (image, archive, ...)",
+    "web_skip_invalid": "not a usable http(s) URL",
+    "web_skipped_list": "Links not requested because they could change data or are excluded:",
+    "web_other_origins": "Links to other origins (not requested)",
+    "web_page": "Page",
+    "web_findings": "Findings in this application",
     "h_incomplete": "The scan of this host is incomplete.",
     "h_note": "Note",
     "h_up": "Reached by",
@@ -507,6 +542,41 @@ _NB: dict[str, str] = {
     "label_cve_match": "Kjent sårbarhet (versjonstreff)",
     "label_eol": "Programvare uten støtte",
     "hosts_none": "Det ble ikke funnet noen verter.",
+    "sec_web": "Webapplikasjoner",
+    "web_intro": (
+        "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
+        "basesti. Lenker som kunne endre data (utlogging, sletting og lignende), utelatte "
+        "stier og andre origins ble ikke hentet; tallene under viser hva som ble utelatt."
+    ),
+    "web_environment": "Miljø",
+    "web_env_production": "produksjon",
+    "web_env_staging": "staging",
+    "web_env_test": "test",
+    "web_env_unknown": "funnet webtjeneste (ikke listet i engagement-filen)",
+    "web_auto": "crawlet fordi portskanningen fant en webserver",
+    "web_pages": "Sider crawlet",
+    "web_requests": "Forespørsler sendt",
+    "web_errors": "Forespørsler uten svar",
+    "web_checks": "Sidesjekker kjørt",
+    "web_checks_failed": "feilet",
+    "web_stopped_page_limit": "Crawlingen stoppet ved sidegrensen.",
+    "web_stopped_budget": "Crawlingen stoppet da forespørselsbudsjettet var brukt opp.",
+    "web_not_fetched": "{n} URL-er i køen ble ikke hentet.",
+    "web_skips": "Lenker som ikke ble hentet",
+    "web_reason": "Årsak",
+    "web_count": "Antall",
+    "web_skip_deny_list": "kunne endre data (avvisningsliste)",
+    "web_skip_excluded": "utelatt i engagement-filen",
+    "web_skip_outside_base": "utenfor basestien",
+    "web_skip_other_origin": "en annen origin",
+    "web_skip_too_deep": "dypere enn dybdegrensen",
+    "web_skip_variants": "flere varianter av en kjent side",
+    "web_skip_extension": "ikke en side (bilde, arkiv, ...)",
+    "web_skip_invalid": "ikke en brukbar http(s)-URL",
+    "web_skipped_list": "Lenker som ikke ble hentet fordi de kunne endre data eller er utelatt:",
+    "web_other_origins": "Lenker til andre origins (ikke hentet)",
+    "web_page": "Side",
+    "web_findings": "Funn i denne applikasjonen",
     "h_incomplete": "Skanningen av denne verten er ufullstendig.",
     "h_note": "Merknad",
     "h_up": "Nådd via",
@@ -602,6 +672,11 @@ _MONTHS: dict[Lang, tuple[str, ...]] = {
 def t(lang: Lang, key: str, **params: object) -> str:
     """The catalogue text ``key`` in ``lang``, with ``{name}`` fields filled from ``params``."""
     return CATALOGUES[lang][key].format(**params)
+
+
+def label(lang: Lang, prefix: str, value: str) -> str:
+    """The catalogue text ``prefix_value``, or ``value`` itself for an unknown code."""
+    return _label(lang, prefix, value)
 
 
 def _label(lang: Lang, prefix: str, value: str) -> str:

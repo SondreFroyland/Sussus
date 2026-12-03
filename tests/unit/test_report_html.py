@@ -645,3 +645,80 @@ def test_unrated_ordering_matches_the_priority_explanation() -> None:
         assert "rett etter funnene" not in catalogue["priority_text_3"]
     assert "CVSS 7.0 and no EPSS" in CATALOGUES["en"]["priority_text_3"]
     assert "CVSS 7,0 og uten EPSS" in CATALOGUES["nb"]["priority_text_3"]
+
+
+# -- web applications -------------------------------------------------------------------------
+
+WEB_LABEL = "https://app.lab.test/shop/"
+
+
+def _web_store(tmp_path: Path) -> tuple[EngagementStore, str]:
+    from sussus.web.checks import page_check_metas
+
+    store, scan_id = _store(tmp_path, findings=[])
+    meta = page_check_metas()["web-form-no-csrf-token"]
+    finding = Finding(
+        id=Finding.new_id("app.lab.test", "tcp", 443, meta.id, "fp1"),
+        host="10.20.0.5",
+        hostname="app.lab.test",
+        port=443,
+        plugin_id=meta.id,
+        title=meta.name,
+        severity=meta.severity,
+        severity_source="plugin",
+        confidence=Confidence.PROBABLE,
+        evidence=Evidence(summary=f"A POST form {SCRIPT}"),
+        web_target=WEB_LABEL,
+        location=f"{WEB_LABEL}comment?id=<2>",
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    store.save_findings(scan_id, [finding])
+    summary = {
+        "label": WEB_LABEL,
+        "environment": "production",
+        "auto": False,
+        "pages": 12,
+        "requests": 14,
+        "errors": 1,
+        "stopped": "budget",
+        "not_fetched": 3,
+        "skip_counts": {"deny_list": 2, "other_origin": 5, "mystery": 1},
+        "skipped": [
+            {"url": f"{WEB_LABEL}logout", "reason": "deny_list"},
+            {"url": f"{WEB_LABEL}x{SCRIPT}", "reason": "deny_list"},
+            {"url": f"{WEB_LABEL}deep", "reason": "too_deep"},
+        ],
+        "other_origins": {f"cdn{ATTR_BREAK}.test": 5},
+        "checks": {"web-form-no-csrf-token": "ran", "web-csp-weak": "error: KeyError"},
+    }
+    store.save_web_target(scan_id, WEB_LABEL, summary, [])
+    return store, scan_id
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_web_section(tmp_path: Path, lang: Lang) -> None:
+    store, scan_id = _web_store(tmp_path)
+    try:
+        report = build_report(store, scan_id, lang=lang, plugins={}, now=NOW)
+    finally:
+        store.close()
+    document = render_html(report)
+    assert SCRIPT not in document and ATTR_BREAK not in document  # escaped
+    web = document.split('id="web"', 1)[1].split('id="appendix"', 1)[0]
+    assert 'href="#web"' in document
+    assert f"{WEB_LABEL}comment?id=&lt;2&gt;" in web
+    assert f"{WEB_LABEL}logout" in web and f"{WEB_LABEL}deep" not in web
+    assert "web-csp-weak" in web and "mystery" not in web  # unknown reason codes not counted
+    nb = lang == "nb"
+    assert ("produksjon" if nb else "production") in web
+    assert ("Skjema uten anti-CSRF-token" if nb else "Form without an anti-CSRF token") in document
+    assert ("budsjettet" if nb else "request budget") in web
+    # A web finding is listed under its application, not under the host.
+    hosts = document.split('id="hosts"', 1)[1].split('id="web"', 1)[0]
+    assert "anti-CSRF" not in hosts
+
+
+def test_no_web_section_without_web_targets(tmp_path: Path) -> None:
+    document = render_html(_report(tmp_path, "en"))
+    assert 'id="web"' not in document and 'href="#web"' not in document

@@ -1,6 +1,8 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("profiles_title") }}{% endblock %}
+{% set nav = "profiles" %}
 {% block content %}
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/profiles">{{ t("profiles_title") }}</a></nav>
 <h1>{{ t("edit") if values.editing else t("new_profile") }}</h1>
 {% include "_errors.html.j2" %}
 <form method="post" action="/profiles/save" class="form">

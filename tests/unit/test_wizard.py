@@ -85,12 +85,11 @@ def test_own_system_wizard_then_scan(tmp_path: Path, http_port: int) -> None:
         "ola@example.org",
         "",  # start now, 8 hours
         "",  # normal speed
+        "",  # report language: the remembered one (Norwegian by default)
         "y",  # start now
         "LAB-TEST",  # confirmation
     ]
-    result = runner.invoke(
-        app, _args(tmp_path, "--profile", "one-port", "--lang", "en"), input="\n".join(answers)
-    )
+    result = runner.invoke(app, _args(tmp_path, "--profile", "one-port"), input="\n".join(answers))
     assert result.exit_code == 0, result.output
     assert "host bits set" in result.output
     assert "DRY RUN" in result.output
@@ -122,7 +121,7 @@ def test_own_system_wizard_then_scan(tmp_path: Path, http_port: int) -> None:
 
 def test_wrong_confirmation_sends_nothing(tmp_path: Path, http_port: int) -> None:
     _profile(tmp_path, http_port)
-    answers = ["1", "127.0.0.1", "", "Ola", "ola@example.org", "", "", "y", "nope"]
+    answers = ["1", "127.0.0.1", "", "Ola", "ola@example.org", "", "", "", "y", "nope"]
     result = runner.invoke(app, _args(tmp_path, "--profile", "one-port"), input="\n".join(answers))
     assert result.exit_code == 2
     assert "did not match" in result.output
@@ -145,6 +144,7 @@ def test_agreement_with_public_targets_and_no_scan(tmp_path: Path) -> None:
         "2027-01-05T18:00:00+01:00",
         "2027-01-06T06:00:00+01:00",
         "1",  # gentle
+        "2",  # report in English
         "5",  # profile 5 (web)
         "y",  # the agreement covers public addresses
         "n",  # do not start now
@@ -159,6 +159,7 @@ def test_agreement_with_public_targets_and_no_scan(tmp_path: Path) -> None:
     assert eng.info.client == "ACME AS"
     assert eng.scope.allow_public
     assert eng.limits.per_host_rps == 2
+    assert eng.report.language == "en"
     assert eng.info.window.state(eng.info.window.start) == "open"
     # Only the dry run is on record.
     log = tmp_path / "audit" / "LAB-TEST.jsonl"

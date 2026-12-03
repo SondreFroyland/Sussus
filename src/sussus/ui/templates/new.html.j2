@@ -1,6 +1,8 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("new_title") }}{% endblock %}
+{% set nav = "new" %}
 {% block content %}
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/new">{{ t("nav_new") }}</a><span class="sep">›</span><span>{{ profile_text.name }}</span></nav>
 <h1>{{ t("new_title") }}: {{ profile_text.name }}</h1>
 <p class="help">{{ profile_text.description }}</p>
 {% include "_errors.html.j2" %}
@@ -67,7 +69,7 @@
       </select></div>
     <div><label for="language">{{ t("report_language") }}</label>
       <select id="language" name="language">
-        <option value="nb" {% if values.language == "nb" %}selected{% endif %}>Norsk</option>
+        <option value="nb" {% if values.language == "nb" %}selected{% endif %}>Norwegian</option>
         <option value="en" {% if values.language == "en" %}selected{% endif %}>English</option>
       </select></div>
   </div>

@@ -1,13 +1,20 @@
 {% extends "base.html.j2" %}
 {% block title %}{{ t("nav_home") }}{% endblock %}
+{% set nav = "home" %}
 {% block content %}
 <section class="hero">
-  <h1>{{ t("tagline") }}</h1>
+  <div>
+    <h1>{{ t("tagline") }}</h1>
+    <p>{{ t("tagline_sub") }}</p>
+  </div>
   <a class="button primary big" href="/new">+ {{ t("nav_new") }}</a>
 </section>
 <h2>{{ t("engagements") }}</h2>
 {% if not engagements %}
-<p class="muted">{{ t("no_engagements") }}</p>
+<div class="panel empty">
+  <p>{{ t("no_engagements") }}</p>
+  <a class="button primary" href="/new">+ {{ t("nav_new") }}</a>
+</div>
 {% else %}
 <table class="list">
 <thead><tr><th>{{ t("engagement") }}</th><th>{{ t("client") }}</th><th>{{ t("window") }}</th><th>{{ t("last_scan") }}</th><th>{{ t("scans") }}</th></tr></thead>

@@ -1,0 +1,27 @@
+{#- Put at the top of an HTML report only when the UI serves it; never written to the file.
+    The report's policy allows inline style and no script. Hidden when printed. -#}
+<style>
+.sussus-ui-bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center;
+  gap: .4rem 1.2rem; padding: .55rem 1.2rem; background: #101828; color: #d0d5dd;
+  font: 500 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.sussus-ui-bar a { color: #fff; text-decoration: none; }
+.sussus-ui-bar a:hover { text-decoration: underline; }
+.sussus-ui-bar .back { background: #1f5fbf; padding: .3rem .8rem; border-radius: 6px; }
+.sussus-ui-bar .back:hover { background: #174a96; text-decoration: none; }
+.sussus-ui-bar .sep { color: #667085; }
+.sussus-ui-bar .right { margin-left: auto; display: flex; gap: .8rem; }
+@media print { .sussus-ui-bar { display: none; } }
+</style>
+<nav class="sussus-ui-bar" aria-label="Sussus">
+{%- if scan_id %}
+  <a class="back" href="/scans/{{ engagement_id }}/{{ scan_id }}">← {{ t("back_to_scan") }}</a>
+  <a href="/engagements/{{ engagement_id }}">{{ engagement_id }}</a>
+{%- else %}
+  <a class="back" href="/engagements/{{ engagement_id }}">← {{ t("back_to_engagement") }}</a>
+{%- endif %}
+  <a href="/">{{ t("breadcrumb_home") }}</a>
+{%- if downloads %}
+  <span class="right"><span class="sep">{{ t("download") }}:</span>
+  {%- for f in downloads %} <a href="/reports/{{ engagement_id }}/{{ f }}">{{ f.rsplit(".", 1)[1]|upper }}</a>{% endfor %}</span>
+{%- endif %}
+</nav>

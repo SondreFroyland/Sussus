@@ -155,7 +155,45 @@ def _logs_of_stopped(base: list[str]) -> str:
             check=False,
         )
         logs += f"\n--- logs of {service} ---\n{tail.stdout[-3000:]}{tail.stderr[-1000:]}"
-    return logs
+        ids = subprocess.run(
+            [*base, "ps", "-a", "-q", service], capture_output=True, text=True, timeout=60
+        ).stdout.split()
+        for container in ids:
+            state = subprocess.run(
+                ["docker", "inspect", "-f", "{{json .State}}", container],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            logs += f"--- state of {service} ---\n{state.stdout.strip()}\n"
+    return logs + _host_state()
+
+
+def _host_state() -> str:
+    """Memory and kernel OOM lines of the Docker host: a container killed for
+    memory says nothing in its own log. ``sudo -n`` works on CI runners and
+    fails quietly elsewhere."""
+    out = ""
+    for label, command in (
+        ("free -m", ["free", "-m"]),
+        ("kernel", ["sudo", "-n", "dmesg", "--ctime"]),
+    ):
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=60, check=False
+            )
+        except OSError as exc:
+            out += f"\n--- {label}: {exc} ---\n"
+            continue
+        text = result.stdout
+        if label == "kernel":
+            wanted = ("oom", "killed process", "segfault", "out of memory")
+            text = "\n".join(
+                line for line in text.splitlines() if any(w in line.lower() for w in wanted)
+            )[-3000:]
+        out += f"\n--- {label} ---\n{text}{result.stderr[-500:]}"
+    return out
 
 
 def scanner(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

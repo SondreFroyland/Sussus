@@ -18,4 +18,5 @@ while [ ! -s "$ready" ]; do
     sleep 0.1
     i=$((i + 1))
 done
+echo "Xvfb ready after $i polls of 0.1 s"
 exec freerdp-shadow-cli /port:3389 /sec:nla

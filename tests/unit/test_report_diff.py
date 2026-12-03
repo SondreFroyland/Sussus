@@ -526,3 +526,23 @@ def test_web_snapshot_from_store(tmp_path: Path) -> None:
     snap = ScanSnapshot.from_store(store, scan)
     assert snap.web_pages == {WEB_TARGET: frozenset({PAGE})}
     assert snap.web_targets[WEB_TARGET]["checks"] == {}
+
+
+def _probe_entry(probed: list[str] | None, *, pages: tuple[str, ...] = ()) -> DiffEntry:
+    probe = web_finding("web-xss-reflected").model_copy(
+        update={"location": "https://app.lab.test/shop/search?q=<5>", "parameter": "q"}
+    )
+    new = web_scan("new", checks={"web-xss-reflected": "ran"}, pages=pages)
+    if probed is not None:
+        new.web_targets[WEB_TARGET]["probes"] = {"probed": probed}
+    (entry,) = diff_scans(web_scan("old", findings=[probe]), new).entries
+    return entry
+
+
+def test_probe_finding_closes_only_when_its_parameter_was_probed_again() -> None:
+    # The page itself need not be crawled again: the parameter's probes decide.
+    entry = _probe_entry(["/shop/search?q"])
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    for probed in (["/shop/search?other"], [], None):
+        entry = _probe_entry(probed, pages=("https://app.lab.test/shop/search?q=<5>",))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")

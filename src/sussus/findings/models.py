@@ -106,6 +106,8 @@ class Finding(_Model):
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""
     location: str = ""
+    # Web probe findings only (level 2 and up): the query parameter probed.
+    parameter: str = ""
     first_seen: AwareDatetime
     last_seen: AwareDatetime
 

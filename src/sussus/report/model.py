@@ -23,6 +23,7 @@ from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord
 from sussus.web.checks import page_check_metas
+from sussus.web.probes import probe_metas
 
 type Lang = Literal["nb", "en"]
 LANGUAGES: tuple[Lang, ...] = ("nb", "en")
@@ -98,8 +99,9 @@ def build_report(
     scan = store.get_scan(scan_id)
     if scan is None:
         raise KeyError(scan_id)
-    # The page checks are not plugins; their text comes from the same metadata model.
-    plugins = {**page_check_metas(), **plugins}
+    # The page checks and probes are not plugins; their text comes from the same
+    # metadata model.
+    plugins = {**page_check_metas(), **probe_metas(), **plugins}
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
     first = store.first_seen(f.id for f in findings)

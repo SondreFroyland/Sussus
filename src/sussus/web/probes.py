@@ -252,6 +252,19 @@ class Prober:
             keys.add(seen.discriminator)
             self.result.seen.setdefault(check, []).append(seen)
 
+    def _found(
+        self,
+        check: str,
+        param: Param,
+        summary: str,
+        *,
+        excerpt: str,
+        confidence: Confidence = Confidence.CONFIRMED,
+    ) -> None:
+        self._add(
+            check, Seen(param.key, param.url.masked, summary, excerpt, confidence, param.name)
+        )
+
     def _marker(self, param: Param) -> str:
         marker = new_marker()
         self._issued[marker] = (param.key, param.url.masked)
@@ -280,16 +293,13 @@ class Prober:
         if response is not None and _INCLUDE_ERROR.search(_text(response)):
             base = self._baselines.get(param.url)
             if base is None or not _INCLUDE_ERROR.search(_text(base)):
-                self._add(
+                self._found(
                     INCLUSION,
-                    Seen(
-                        param.key,
-                        param.url.masked,
-                        f"A probe of the parameter {param.name!r} got an include error "
-                        f"(HTTP {response.status}): the value is used as a file to include.",
-                        excerpt="signature: include error",
-                        confidence=Confidence.PROBABLE,
-                    ),
+                    param,
+                    f"A probe of the parameter {param.name!r} got an include error "
+                    f"(HTTP {response.status}): the value is used as a file to include.",
+                    excerpt="signature: include error",
+                    confidence=Confidence.PROBABLE,
                 )
         return response
 
@@ -309,6 +319,7 @@ class Prober:
                     f"came back in a later answer for {url.masked}: the input was stored.",
                     excerpt=f"seen on: {url.masked}",
                     confidence=Confidence.POSSIBLE,
+                    parameter=key.split("?", 1)[1],
                 ),
             )
 
@@ -388,16 +399,13 @@ class Prober:
                 if confirmed
                 else "the characters to leave it came back unencoded"
             )
-            self._add(
+            self._found(
                 XSS,
-                Seen(
-                    param.key,
-                    param.url.masked,
-                    f"The parameter {param.name!r} is reflected in {ctx.describe()}; {how} "
-                    f"(raw: {chars}).",
-                    excerpt=excerpt(text, m2),
-                    confidence=Confidence.CONFIRMED if confirmed else Confidence.PROBABLE,
-                ),
+                param,
+                f"The parameter {param.name!r} is reflected in {ctx.describe()}; {how} "
+                f"(raw: {chars}).",
+                excerpt=excerpt(text, m2),
+                confidence=Confidence.CONFIRMED if confirmed else Confidence.PROBABLE,
             )
             return
         starts = [
@@ -411,16 +419,13 @@ class Prober:
             return
         text = _text(response)
         if attribute_value_starts(text, starts[0].attribute, f"javascript:{m6}"):
-            self._add(
+            self._found(
                 XSS,
-                Seen(
-                    param.key,
-                    param.url.masked,
-                    f"The parameter {param.name!r} sets the start of a {starts[0].attribute} "
-                    "attribute, and a javascript: URL is kept as it is.",
-                    excerpt=excerpt(text, m6),
-                    confidence=Confidence.PROBABLE,
-                ),
+                param,
+                f"The parameter {param.name!r} sets the start of a {starts[0].attribute} "
+                "attribute, and a javascript: URL is kept as it is.",
+                excerpt=excerpt(text, m6),
+                confidence=Confidence.PROBABLE,
             )
 
     async def _crlf(self, param: Param) -> None:
@@ -429,15 +434,12 @@ class Prober:
         if response is None:
             return
         if any(m9 in value for value in response.header_values("sus-probe")):
-            self._add(
+            self._found(
                 CRLF,
-                Seen(
-                    param.key,
-                    param.url.masked,
-                    f"A CR LF in the parameter {param.name!r} started a new response header "
-                    "(Sus-Probe) in the answer.",
-                    excerpt=f"Sus-Probe: {m9}",
-                ),
+                param,
+                f"A CR LF in the parameter {param.name!r} started a new response header "
+                "(Sus-Probe) in the answer.",
+                excerpt=f"Sus-Probe: {m9}",
             )
 
     async def _redirect(self, param: Param) -> None:
@@ -457,15 +459,12 @@ class Prober:
         ):
             how = "a meta refresh"
         if how:
-            self._add(
+            self._found(
                 REDIRECT,
-                Seen(
-                    param.key,
-                    param.url.masked,
-                    f"The parameter {param.name!r} sends the visitor to any site: an "
-                    f"outside URL came back as {how}.",
-                    excerpt=f"redirect to: https://{host}/",
-                ),
+                param,
+                f"The parameter {param.name!r} sends the visitor to any site: an "
+                f"outside URL came back as {how}.",
+                excerpt=f"redirect to: https://{host}/",
             )
 
     async def _sqli(self, param: Param) -> None:
@@ -476,16 +475,13 @@ class Prober:
         before, after = _text(base), _text(response)
         for name, pattern in _SQL_ERRORS:
             if pattern.search(after) and not pattern.search(before):
-                self._add(
+                self._found(
                     SQLI,
-                    Seen(
-                        param.key,
-                        param.url.masked,
-                        f"A single quote added to the parameter {param.name!r} produced a "
-                        f"{name} (HTTP {response.status}) that the original request did not.",
-                        excerpt=f"signature: {name}",
-                        confidence=Confidence.PROBABLE,
-                    ),
+                    param,
+                    f"A single quote added to the parameter {param.name!r} produced a "
+                    f"{name} (HTTP {response.status}) that the original request did not.",
+                    excerpt=f"signature: {name}",
+                    confidence=Confidence.PROBABLE,
                 )
                 return
 
@@ -510,16 +506,13 @@ class Prober:
         response = await self._get(param, missing, TRAVERSAL)
         if response is None or same_answer(base, response, drop):
             return
-        self._add(
+        self._found(
             TRAVERSAL,
-            Seen(
-                param.key,
-                param.url.masked,
-                f"The parameter {param.name!r} is resolved as a path: './' and a '..' step "
-                "give the same answer as the original value, a missing name does not.",
-                excerpt=f"probes: ./<value>, <marker>/../<value>, <marker>.x (HTTP {base.status})",
-                confidence=Confidence.PROBABLE,
-            ),
+            param,
+            f"The parameter {param.name!r} is resolved as a path: './' and a '..' step "
+            "give the same answer as the original value, a missing name does not.",
+            excerpt=f"probes: ./<value>, <marker>/../<value>, <marker>.x (HTTP {base.status})",
+            confidence=Confidence.PROBABLE,
         )
 
 

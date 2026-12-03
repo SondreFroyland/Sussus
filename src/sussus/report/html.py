@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
-from sussus.findings.models import CheckRun, Confidence, Severity
+from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -442,7 +442,7 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
         ],
         "cve": ", ".join(f.cve),
         "cwe": ", ".join(f.cwe),
-        "target": f.location or _target(f.host, f.port, f.proto),
+        "target": _where(f),
         "hostname": f.hostname or "",
         "first_seen": format_datetime(lang, item.first_seen),
         "check": f.plugin_id if not f.via else f"{f.plugin_id} ({f.via})",
@@ -577,13 +577,22 @@ def _dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _web_location(f: Finding) -> str:
+    """The page or form, and for a probe finding the parameter probed."""
+    return f"{f.location} [{f.parameter}]" if f.parameter else f.location
+
+
+def _where(f: Finding) -> str:
+    return _web_location(f) or _target(f.host, f.port, f.proto)
+
+
 def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
     f = item.finding
     return {
         "anchor": f"f-{f.id}",
         "id": f.id,
         "port": "" if f.port is None else f"{f.port}/{f.proto}",
-        "location": f.location,
+        "location": _web_location(f),
         "title": item.name,
         "severity": severity_label(lang, f.severity),
         "css": _SEVERITY_CSS[f.severity],
@@ -609,7 +618,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
             reason = reason_label(lang, entry.reason) if entry.reason else ""
             rows.append(
                 {
-                    "target": f.location or _target(f.host, f.port, f.proto),
+                    "target": _where(f),
                     "title": names.get(f.id) or report.check_names.get(f.plugin_id, f.title),
                     "severity": severity_label(lang, f.severity),
                     "css": _SEVERITY_CSS[f.severity],

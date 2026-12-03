@@ -16,8 +16,10 @@ brackets):
    - the newer scan did not finish that web target -> not re-tested
      [``web_target_not_scanned``];
    - the check did not run on it -> not re-tested [``check_not_run``];
-   - the page ``f.location`` was not crawled again -> not re-tested
-     [``page_not_crawled``];
+   - a probe finding (``f.parameter`` set): the same path and parameter were
+     not probed to the end again -> not re-tested [``parameter_not_probed``];
+   - any other web finding: the page ``f.location`` was not crawled again
+     -> not re-tested [``page_not_crawled``];
    - otherwise -> closed [``check_ran``].
 1. The newer scan has no check-run data (made before schema 2)
    -> not re-tested [``no_check_data``].
@@ -62,6 +64,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Finding
@@ -232,6 +235,15 @@ def _web_gone(
     status = checks.get(f.plugin_id) if isinstance(checks, dict) else None
     if status != "ran":
         return not_retested("check_not_run", str(status or "no run recorded"))
+    if f.parameter:
+        # A probe finding: closed only when the same path and parameter were
+        # probed to the end again (a budget cut leaves some unprobed).
+        probes = summary.get("probes")
+        probed = probes.get("probed") if isinstance(probes, dict) else None
+        key = f"{urlsplit(f.location).path}?{f.parameter}"
+        if not isinstance(probed, list) or key not in probed:
+            return not_retested("parameter_not_probed", "")
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.location not in new.web_pages.get(f.web_target, frozenset()):
         return not_retested("page_not_crawled", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
@@ -274,6 +286,7 @@ _REASONS = {
     "check_not_run": "check did not run",
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
+    "parameter_not_probed": "parameter not probed in newer scan",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw

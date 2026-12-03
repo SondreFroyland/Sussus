@@ -45,6 +45,7 @@ class Seen:
     summary: str
     excerpt: str = ""
     confidence: Confidence = Confidence.CONFIRMED
+    parameter: str = ""  # probes: the query parameter
 
 
 type Analyse = Callable[[Sequence[Page]], list[Seen]]
@@ -116,7 +117,9 @@ class _Once:
             n = self.count[key]
             if n > 1:
                 summary = f"{seen.summary} Seen on {n} pages; the first is shown."
-                seen = Seen(key, seen.location, summary, seen.excerpt, seen.confidence)
+                seen = Seen(
+                    key, seen.location, summary, seen.excerpt, seen.confidence, seen.parameter
+                )
             out.append(seen)
         return out
 
@@ -830,6 +833,7 @@ def to_web_finding(
         references=tuple(Reference(url=u) for u in meta.references),
         web_target=target.label,
         location=seen.location,
+        parameter=seen.parameter,
         first_seen=now,
         last_seen=now,
     )

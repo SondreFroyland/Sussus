@@ -151,6 +151,7 @@ CSV_HEADER = (
     "first_seen",
     "last_seen",
     "location",
+    "parameter",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -211,6 +212,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         rf.first_seen,
         f.last_seen.isoformat(),
         f.location,
+        f.parameter,
     ]
     return [guard_cell(cell) for cell in cells]
 

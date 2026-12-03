@@ -18,10 +18,11 @@ from sussus.engagement.web import Origin, WebLimits, WebPlan
 from sussus.findings.models import Finding
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient
-from sussus.web.checks import run_page_checks
+from sussus.web.checks import run_page_checks, to_web_finding
 from sussus.web.context import WebBudgetError, WebContext
 from sussus.web.crawl import CrawlResult, CrawlTarget, crawl
 from sussus.web.model import Page
+from sussus.web.probes import Prober, collect_params, probe_metas
 
 # Service names that the port stage gives a web server (as the HTTP checks use).
 HTTP_SERVICES = frozenset({"http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"})
@@ -144,12 +145,65 @@ class WebStage:
                 f"{target.label}: request budget of {ctx.budget} spent; "
                 f"{result.frontier_left} URL(s) not fetched"
             )
-        checks = run_page_checks(result.pages, target, self._clock())
+        now = self._clock()
+        checks = run_page_checks(result.pages, target, now)
         summary = summary_of(result, ctx.requests)
+        findings = checks.findings
+        if self.plan.level in ("active", "full") and not target.auto:
+            findings += await self._probe(target, result, checks.runs, summary, notes, now)
         summary["checks"] = checks.runs
         return WebOutcome(
             summary=summary,
             pages=[page_row(p) for p in result.pages],
-            findings=checks.findings,
+            findings=findings,
             notes=notes,
         )
+
+    async def _probe(
+        self,
+        target: CrawlTarget,
+        crawled: CrawlResult,
+        runs: dict[str, str],
+        summary: dict[str, object],
+        notes: list[str],
+        now: datetime,
+    ) -> list[Finding]:
+        """Level 2: the GET probes, with the target's own active request budget."""
+        answered = [p for p in crawled.pages if p.status > 0]
+        if not answered:
+            return []
+        ctx = WebContext(
+            self._http,
+            self._net,
+            target.origin,
+            label=target.label,
+            budget=self._limits.active_requests_per_target,
+        )
+        prober = Prober(
+            ctx,
+            target,
+            answered,
+            transport_errors=TRANSPORT_ERRORS,
+            budget_error=WebBudgetError,
+        )
+        probed = await prober.run(collect_params(answered, target))
+        metas = probe_metas()
+        for check in metas:
+            runs[check] = "ran"
+        summary["probes"] = probed.summary()
+        if probed.stopped == "budget":
+            notes.append(
+                f"{target.label}: active request budget of {ctx.budget} spent; "
+                f"{probed.params - len(probed.probed)} parameter(s) not probed"
+            )
+        elif probed.stopped == "server_errors":
+            notes.append(
+                f"{target.label}: probes stopped after three server errors in a row; "
+                f"{probed.params - len(probed.probed)} parameter(s) not probed"
+            )
+        ip = answered[0].result.ip
+        return [
+            to_web_finding(metas[check], target, ip, seen, now)
+            for check, observations in probed.seen.items()
+            for seen in observations
+        ]

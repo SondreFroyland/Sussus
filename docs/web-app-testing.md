@@ -1,21 +1,23 @@
-# Web application testing: design proposal (levels 1-3)
+# Web application testing: design (levels 1-3)
 
-Status: **proposal, not approved** (2026-12-03). Nothing here is implemented. Every point in
-section 9 needs the owner's answer before the matching phase starts, and level 3 changes
-rule 3 of `ARCHITECTURE.md` section 2, so it needs an explicit amendment of that rule.
+Status: **approved by the owner on 2026-12-03**, with the changes recorded in section 9
+(production allowed with a warning, the headless browser now, and five intrusive probe
+families added). Implementation follows the phases in section 10; this document is updated
+as each phase lands. Rule 3 of `ARCHITECTURE.md` section 2 is amended accordingly.
 
-The owner asked whether Sussus can test web applications for XSS, CSRF and similar
-weaknesses the way OWASP ZAP does, without exploiting them. This document proposes three
-levels, each a separate opt-in that the authoriser signs in the engagement file:
+The owner asked for web application tests for XSS, CSRF and similar weaknesses the way
+OWASP ZAP does, without exploiting them. There are three levels and one extra switch, each an
+opt-in that the authoriser signs in the engagement file:
 
 | Level | Name in the engagement | What Sussus sends | Rule changes |
 |---|---|---|---|
 | 1 | `passive` | GET requests that follow links inside one origin (a crawl); no input of its own | none |
-| 2 | `active` | level 1, plus GET requests with inert markers in query parameters | wording of section 5 ("fixed payloads") |
-| 3 | `full` | level 2, plus POST submissions of forms found on the target, listed in the engagement | rule 3 amended |
+| 2 | `active` | level 1, plus GET requests with inert markers in query parameters, and a headless browser that loads pages with markers (section 5.10) | wording of section 5 ("fixed payloads") |
+| 2+ | `active` with `intrusive: true` | level 2, plus fixed probes that make the target do something: sleep, echo, fetch our callback URL, read a known harmless file (section 5.8) | rule 3 amended |
+| 3 | `full` | level 2 (and 2+ when `intrusive` is set), plus POST submissions of forms found on the target and listed in the engagement | rule 3 amended |
 
 Each level includes the one below. A scan profile can lower the level for one run, never
-raise it above what the engagement allows.
+raise it above what the engagement allows. `intrusive` has no effect at level 1.
 
 ## 1. Goals and non-goals
 
@@ -26,19 +28,22 @@ Goals:
   applications that are in scope, with evidence a developer can act on.
 - Keep every existing guarantee: scope in code, only `sussus.net` touches the network, the
   engagement User-Agent, rate limits, the audit log, resume, redacted evidence.
-- Each payload is **inert**: it proves that input reaches the page unencoded, never runs code
-  in a browser, never reads data that was not already served, never changes data at levels
-  1 and 2.
+- Each level-2 payload is **inert**: it proves that input reaches the page unencoded, never
+  runs code in a browser, never reads data that was not already served, never changes data.
+- Each intrusive probe (2+) does the least that proves the weakness: `SLEEP`/`sleep` of a
+  few seconds, `echo` of a computed marker, a fetch of Sussus's own callback URL, or reading a
+  known, world-readable file whose content is matched by a signature and never stored.
 
-Non-goals (not proposed at any level; section 8):
+Non-goals (at any level; section 8):
 
-- Exploitation, data extraction, proof-of-concept scripts (`alert(1)` or similar).
-- Time-based or out-of-band payloads (SQL `SLEEP`, DNS callbacks, SSRF to third parties).
-- Command injection, path traversal that reads files, XXE, deserialisation payloads.
+- Exploitation, data extraction, proof-of-concept scripts (`alert(1)` or similar), shells,
+  commands other than `echo`, `sleep` and `ping 127.0.0.1`.
+- Out-of-band payloads towards third parties: the only callback target is Sussus itself.
+- XXE, deserialisation payloads, `UNION`/stacked-query extraction.
 - Credential guessing, login forms, account creation, password reset flows.
 - WAF evasion (encodings chosen to slip past filters, case tricks, header tricks).
 - Coverage equal to ZAP or Burp. Sussus stays a network scanner with a careful web module.
-  The report says what was not covered (section 6.4).
+  The report says what was not covered (section 7.1).
 
 ## 2. Web targets
 
@@ -52,7 +57,12 @@ not services.
 ```yaml
 web:
   level: passive            # off | passive | active | full    (default: off)
+  intrusive: false          # level 2 and 3: the probes of section 5.8 (default: false)
+  browser: true             # level 2 and 3: use a headless browser when installed (5.10)
   auto_targets: true        # level 1 only: crawl HTTP services found by the port scan
+  callback:                 # intrusive only: where targets reach Sussus (section 5.9)
+    address: auto           # auto = the scanner's own address on the route to the target
+    port: 0                 # 0 = a free port chosen at start
   targets:                  # required for levels 2 and 3
     - url: https://intranet.acme.example/app/
       environment: production      # production | staging | test   (required)
@@ -60,12 +70,13 @@ web:
       max_depth: 4                 # default 3, at most 10
       exclude: ["/app/logout", "/app/admin/"]   # path prefixes never requested
       session: none                # none | cookie   (section 7.3)
-      forms:                       # level 3 only (section 5.1)
+      forms:                       # level 3 only (section 6.1)
         allow: ["/app/profile", "/app/comments"]
   limits:
     max_requests_per_target: 1000  # crawl + probes, all levels together
     active_requests_per_target: 400
     form_submissions_per_target: 50
+    time_probe_seconds: 120        # total induced delay per target (section 5.8.4)
 ```
 
 Validation (in `engagement/models.py`, so the wizard, the web UI and hand-written files get
@@ -76,11 +87,26 @@ the same rules):
   hosts are refused, as in the HTTP client.
 - `level: active` or `full` needs at least one listed target. Levels 2 and 3 never apply to
   `auto_targets`: an operator must name every application that gets payloads.
-- `level: full` needs `forms.allow` on at least one target, and is refused on targets with
-  `environment: production` (open point 6).
+- `level: full` needs `forms.allow` on at least one target.
 - `web` is part of the engagement file, so it is in the SHA-256, in `scan_authorized` and in
   the confirmation prompt: "Web testing: level ACTIVE on 2 targets (listed below)". With
-  `full` the prompt also says "Forms will be submitted; data will be left behind".
+  `full` the prompt also says "Forms will be submitted; data will be left behind", and with
+  `intrusive` "Intrusive probes: the targets will sleep, echo, fetch a callback URL".
+
+### 2.1.1 Production targets (owner's decision 2026-12-03)
+
+A target with `environment: production` may be tested at level `full` or with `intrusive`,
+but the operator must say yes to a separate warning after the engagement id:
+
+- CLI: a warning lists the production targets and what will be done to them; the operator
+  types `ja` (nb) or `yes` (en). Without a terminal, `--confirm-production <engagement-id>`
+  is required, as `--confirm-authorization` is for the id.
+- Web UI: a warning box and a checkbox; the start button stays disabled until both the id is
+  typed and the box is ticked, and `_start`/`_resume` refuse on the server without the box.
+- Wizard: a yes/no question that defaults to no.
+- The audit record `scan_authorized` carries `production_confirmed: interactive|flag`.
+
+The warning is not shown when no production target gets level `full` or intrusive probes.
 
 ### 2.2 Auto targets (level 1 only)
 
@@ -91,7 +117,8 @@ With `auto_targets: true`, every open HTTP(S) service from the port scan becomes
 ### 2.3 Profiles
 
 `ScanProfile` gains `web: off | passive | active | full` (default `passive` for the `web`
-and `full` profiles, `off` for the others). The effective level is the lower of the profile
+and `full` profiles, `off` for the others; a profile cannot switch `intrusive` on, only off
+with `web_intrusive: false`). The effective level is the lower of the profile
 and the engagement. It is stored in `scan_info`, and a resume with a different effective
 level is refused, as with profiles today.
 
@@ -204,6 +231,8 @@ query parameter changed; nothing else is changed. Parameters come from links and
 with `method=get` (their fields become query parameters, as a browser would send them).
 Path segments, headers and cookies are not probed.
 
+Level 2 probes run only on listed targets.
+
 ### 5.1 Markers
 
 - A marker is `sus` plus 10 random base32 characters (lower case, digits 2-7), unique per
@@ -262,7 +291,7 @@ response; the unique URL means a cache cannot serve it to anyone else.
 One request with the original value followed by a single `'`. Reported when the response
 holds a database error signature (fixed list per engine, matched with the bounded regex rules
 of the YAML engine) that the baseline did not hold. Probable, since an error proves broken
-quoting, not exploitability. No boolean or time-based probes at this level (open point 4).
+quoting, not exploitability. Boolean and time-based probes are intrusive (section 5.8).
 
 ### 5.6 Stored reflections
 
@@ -272,7 +301,145 @@ URL than where it was sent is `web-xss-stored-indicator` (CWE-79, possible): inp
 GET request was stored and rendered elsewhere (search history, "recent" lists, logs shown in
 an admin page). The finding names both URLs.
 
-### 5.7 Budget and gentleness
+### 5.7 Path traversal by comparison (`web-path-traversal`, CWE-22, part 1)
+
+For parameters whose value looks like a file name or path (an extension, a `/`, or a name
+such as `file`, `path`, `page`, `doc`, `template`, `include`, `lang`): three requests, no file
+outside the application is named.
+
+1. `./v` and `M/../v`, where `v` is the original value. Both must give the baseline answer
+   (same status, body hash or a similarity of at least 0.98 over the visible text).
+2. `M.x` (a name that cannot exist) must give a different answer.
+
+When all three hold, the parameter is a path that the server resolves with `..` and is
+reported as probable. Confirmation reads a known file and is intrusive (5.8.1). Include
+errors (`failed to open stream`, `include(`, `require_once(`, `Failed opening`) in any
+answer are reported as `web-file-inclusion` (CWE-98, probable).
+
+### 5.8 Intrusive probes (`intrusive: true`)
+
+Each family below has a fixed list of templates, reviewed like NSE scripts. The only variable
+part is the marker `M` (or the delay `d`). Probes run in this order per target, after the
+level-2 probes, and stop for a parameter at the first positive result.
+
+#### 5.8.1 Path traversal and local file inclusion, confirmed
+
+At most 6 requests per parameter that passed 5.7 or showed include errors:
+`../` x 8 + `etc/passwd`, `/etc/passwd`, `..%2f` x 8 + `etc%2fpasswd`, the same with a
+trailing `%00` only when the value had an extension, and `..\` x 8 + `windows\win.ini`.
+A hit is the signature `root:[^:\n]*:0:0:` (passwd) or `[fonts]`/`; for 16-bit app support`
+(win.ini) in an answer whose baseline lacked it. Evidence holds the signature's name, the
+template and the SHA-256 of the answer; the content is never stored (`redacted: true`).
+Reported as `web-path-traversal` (confirmed), and as `web-file-inclusion` (confirmed) when
+the same parameter showed include errors.
+
+#### 5.8.2 Remote file inclusion and SSRF (callback)
+
+- SSRF (`web-ssrf`, CWE-918): parameters whose value is a URL, or whose name is `url`, `uri`,
+  `link`, `src`, `dest`, `callback`, `webhook`, `feed`, `image`, `img`, `proxy`, `fetch`,
+  `load`, `remote`, `endpoint`. One request with `http://<callback>/M`. Confirmed when the
+  callback listener (5.9) receives `M`; the finding names the source address of that
+  connection, which may be another host than the target (a back end).
+- RFI (`web-file-inclusion`, CWE-98): for the file-like parameters of 5.7, one request with
+  `http://<callback>/M.txt`. The listener answers with the inert text `M-rfi-ok` (no `<?php`,
+  no markup). That text in the target's answer confirms remote inclusion without running any
+  code; a callback alone is reported as SSRF.
+- Targets are never pointed at internal addresses, metadata services or third parties. If no
+  callback arrives (for example a firewall), the report says "not detected", not "not
+  vulnerable".
+
+#### 5.8.3 SSTI (`web-ssti`, CWE-1336)
+
+Two requests: `M{{7*191}}x` and `M${7*191}x`. Confirmed when `M1337x` appears and the baseline
+lacked it.
+
+#### 5.8.4 Timing engine
+
+Shared by time-based SQL injection and blind command injection:
+
+- Baseline: three requests with the original value; skip the parameter (with a note) when
+  the spread exceeds 1.5 s.
+- Delay `d` = 2 s; the probe must take at least `median + d - 0.5` s, a control template
+  with delay 0 must stay within the baseline, and a repeat with `2d` must take at least
+  `median + 2d - 0.5` s. Anything else is no finding.
+- `d` plus the slowest baseline must fit under `limits.read_timeout_s`; otherwise skipped.
+- One timing probe at a time per host, in a phase of their own after all other probes, so
+  other traffic does not distort the timing.
+- `limits.time_probe_seconds` (default 120) caps the induced delay per target; the report
+  states how many parameters were not tried.
+
+#### 5.8.5 SQL injection, boolean and time based (`web-sqli`, CWE-89)
+
+- Boolean (moved here from level 3): `v' AND 'M'='M` and `v' AND 'M'='N` (and the numeric
+  forms `v AND 1=1` / `v AND 1=2`). Probable when the first matches the baseline, the second
+  differs, and a repeat agrees.
+- Time: templates that make the database sleep once per statement, not once per row:
+  - MySQL/MariaDB: `v' AND (SELECT 1 FROM (SELECT SLEEP(d))M) AND 'M'='M` (a derived table is
+    evaluated once);
+  - PostgreSQL: `v' AND (SELECT 1 FROM pg_sleep(d)) IS NOT NULL AND 'M'='M` (an uncorrelated
+    subquery is an init plan, evaluated once);
+  - MSSQL: `v';WAITFOR DELAY '0:0:d'--`;
+  - numeric forms without the quotes.
+  The lab holds a table of many rows behind a vulnerable query and the test requires the
+  measured delay to stay under `2d`, which shows the "once" claim on MariaDB and PostgreSQL.
+  MSSQL is not in the lab and is marked unverified. SQLite (no sleep function) and Oracle
+  are not covered.
+- Confirmed when the timing engine accepts the result.
+
+#### 5.8.6 Command injection (`web-command-injection`, CWE-78)
+
+- Echo first, which needs no timing: `v;echo M$((40+2))x`, the same after `|`, `&&`,
+  `%0a`, inside `` `...` `` and `$(...)`, and for Windows `v&echo M^42x`. Confirmed when `M42x`
+  appears: the payload itself does not contain `42`, so a plain reflection cannot match.
+- Then time: `v;sleep d`, `v|sleep d`, `` v`sleep d` ``, `v$(sleep d)`, and for Windows
+  `v&ping -n d+1 127.0.0.1`.
+- At most 14 requests per parameter. No other command is ever sent.
+
+### 5.9 Callback listener
+
+- `sussus/net/callback.py`, started only when the effective level has intrusive probes and
+  stopped when the web stage ends. It is the second listener in Sussus, beside the web UI's
+  loopback listener.
+- It binds the scanner's own address on the route to the targets (or `web.callback.address`
+  and `port`), accepts only `GET /M` and `GET /M.txt` for markers issued in this scan, answers
+  with fixed text, takes at most 200 connections and 1 KiB per request, and closes idle
+  connections after 5 s.
+- Each connection leaves an audit record (`web_callback`) with the source address, the marker
+  and whether it was known.
+
+### 5.10 Headless browser and DOM XSS (owner's decision: now)
+
+The browser is an optional extra (`sussus[browser]`, Playwright, Apache-2.0, with its
+Chromium or `SUSSUS_CHROMIUM`). Without it the browser checks report "not run: needs
+browser", as the Nmap checks do without Nmap.
+
+Containment, from Playwright's own documentation (type definitions of 1.63) and verified by
+a spike before anything is built on it:
+
+- `sussus/net/browser.py` is the only code that starts Chromium.
+- Every request goes through `context.route("**/*")` on the browser context (page routes miss
+  the first request of a popup), with `service_workers="block"` (requests handled by a
+  service worker are not routed otherwise) and `route_web_socket` closing every WebSocket.
+- The route handler aborts other origins, answers non-GET/HEAD with a local 405, and
+  otherwise fetches through `GuardedHttpClient` (no redirect following, 1 MiB cap) and
+  fulfils the request with that answer. At most 100 requests per page.
+- Defence in depth for anything routing misses: a dead proxy (`--proxy-server` to a closed
+  loopback port), `--host-resolver-rules="MAP * ~NOTFOUND"`, QUIC off, WebRTC restricted to
+  the proxy, no background networking or component updates; the engagement User-Agent;
+  downloads off; dialogs dismissed.
+- The spike loads an escape page that tries fetch, XHR POST, WebSocket, a service worker,
+  `sendBeacon`, `<img>` on another host, DNS prefetch, WebRTC and a popup; the lab canary and
+  a host on the `outside` network must see nothing. If anything gets out, the browser work
+  stops until it is solved.
+
+DOM XSS (`web-xss-dom`, CWE-79): an init script wraps the sinks (`innerHTML`/`outerHTML`
+setters, `insertAdjacentHTML`, `document.write`, `eval`, `Function`, string `setTimeout` and
+`setInterval`, `createContextualFragment`). Each page is loaded with markers in
+`location.hash`, in each query parameter, in `document.referrer` and in `window.name`.
+Confirmed when the inert element `<M>` exists in the DOM; probable when the marker reaches a
+sink unencoded. The browser also confirms level-2 reflected XSS with a real HTML parser.
+
+### 5.11 Budget and gentleness
 
 - At most `active_requests_per_target` probe requests; parameters are probed breadth-first
   across pages, so a budget cut leaves a shallow but even coverage, and the report states
@@ -328,8 +495,7 @@ all enforced in code.
 | `web-xss-reflected-post` | Section 5.2 with the probe in a form field | at most 3 per free-text field | confirmed / probable |
 | `web-xss-stored` | Submit a marker in each free-text field, then re-crawl (GET) and look for it raw; confirm with `<M>` in the same field | 2 per field + re-crawl | confirmed / probable |
 | `web-csrf-verified` | Only with a session (7.3): submit the form once normally, then once with the token field removed and `Origin`/`Referer` set to `https://example.invalid`; vulnerable if the second answer matches the first (status and page structure) and is not an error | 2 | confirmed |
-| `web-sqli-boolean` | Compare `v' AND '1'='1` and `v' AND '1'='2` with the baseline (GET parameters and form fields); vulnerable when the first matches the baseline and the second differs consistently on a repeat | 4 | probable |
-| `web-ssti` | Value `M{{7*191}}M` and `M${7*191}M`; vulnerable if `M1337M` appears | 2 | confirmed |
+| POST variants of 5.2-5.8 | The same templates in one form field at a time; the intrusive ones only with `intrusive: true` | as in section 5 | as in section 5 |
 
 `web-csrf-verified` performs the form's action twice. That is why it runs only on allowed
 forms and only with a session the operator supplied for a test account.
@@ -374,51 +540,52 @@ with a note. No username or password is ever handled.
 ### 7.4 Rule wording
 
 - Section 5 ("fixed, reviewed payloads"): becomes "fixed, reviewed payload templates; the
-  only variable part is a random marker of `[a-z2-7]`".
-- Rule 3, if level 3 is approved: "Detection only. Sussus sends read requests only, except
-  that with `web.level: full` it may submit forms it found, on targets and form paths the
-  engagement lists, with inert markers; every submission is reported as data left behind."
+  only variable parts are a random marker of `[a-z2-7]` and the delay of a timing probe".
+- Rule 3: "Detection only: no exploitation and no data extraction. Sussus sends read requests
+  only, except what the engagement's `web` section switches on: inert markers (level 2),
+  intrusive probes from fixed templates (`intrusive`), and submission of forms it found on
+  listed targets and form paths (level 3). Every such request is audited, and every
+  submission is reported as data left behind."
 
-## 8. Not proposed, and why
+## 8. Not included, and why
 
-- **Confirmed DOM XSS in a headless browser.** It needs Chromium (a process spawned from
-  `sussus.net`) running the target's own JavaScript, which makes requests Sussus did not
-  choose. It can be made safe: Chromium started with `--proxy-server` pointing at an
-  in-process proxy that sends every request through `GuardedHttpClient` (and refuses
-  non-GET below level 3) and `--host-resolver-rules="MAP * ~NOTFOUND"` so it cannot resolve
-  names itself. That is a phase of its own; proposed for later.
 - **Running ZAP as an engine**, as Nmap is. ZAP's own traffic would not pass `ScopeGuard`
   unless forced through the same proxy, and its active rules include payloads that this
   document excludes. Running ZAP next to Sussus, separately authorised, is the better answer
   when full coverage is needed.
-- Time-based SQL injection, command injection, path traversal, XXE, SSRF, deserialisation,
-  brute force: they load the target, reach third parties, or prove the weakness by reading
-  or executing something, which is exploitation.
+- XXE, deserialisation, `UNION` or stacked-query extraction, out-of-band callbacks to
+  anything but Sussus, brute force: they extract data, reach third parties or run code of
+  our choosing, which is exploitation.
+- Time-based SQL injection on SQLite (no sleep function; the alternatives burn CPU) and
+  Oracle (needs privileges the application rarely has).
 
-## 9. Open points for the owner
+## 9. Owner's decisions (2026-12-03)
 
-1. **Default level**: `off` (existing engagement files behave as now) or `passive`?
-   Recommendation: `off`; the wizard and web UI offer `passive` as the suggested choice.
-2. **`auto_targets` for level 1**: crawl every HTTP service found, by IP, with the default
-   budget? Recommendation: yes, at most 50 pages each.
-3. **Inert confirmation probes in level 2** (`<susxxxx>` element, `sus=` attribute): OK?
-   Recommendation: yes; severity medium, high when the page has a password field or no CSP.
-4. **SQL error probe in level 2** (one `'`): OK, or move it to level 3? Recommendation: level 2.
-5. **Header injection probe in level 2**: OK? Recommendation: yes.
-6. **Level 3 and production**: refuse `environment: production` for `full`?
-   Recommendation: refuse in v1.
-7. **Authenticated testing with a session cookie** from level 1: OK? Recommendation: yes, test
-   accounts only, cookie from a file at run time.
-8. **Headless browser for DOM XSS**: later, as its own phase? Recommendation: later.
-9. **robots.txt and sitemap.xml** as link sources only, not as limits? Recommendation: yes.
+1. Default level `off`; the wizard and web UI suggest `passive`. **Approved.**
+2. `auto_targets` for level 1, at most 50 pages each. **Approved.**
+3. Inert confirmation probes in level 2; severity medium, high when the page has a password
+   field or no CSP. **Approved.**
+4. SQL error probe (one `'`) in level 2. **Approved.**
+5. Header injection probe in level 2. **Approved.**
+6. Level 3 and production: **changed.** Allowed, with a warning and a separate yes
+   (section 2.1.1). The same applies to intrusive probes on production.
+7. Authenticated testing with a session cookie from a file, test accounts only. **Approved.**
+8. Headless browser for DOM XSS: **changed, now** (section 5.10).
+9. robots.txt and sitemap.xml as link sources only. **Approved.**
+
+Added by the owner: path traversal, time-based SQL injection, command injection, SSRF and
+file inclusion. They are the intrusive probes of section 5.8, behind `intrusive: true` so the
+authoriser signs them separately from the inert markers.
 
 ## 10. Phases
 
 | Phase | Content | Done when |
 |---|---|---|
-| 7 | `web` engagement section and validation, profiles' `web` field, crawler (`sussus/web/`, `WebContext`), store schema 3 (`web_pages`), page checks of level 1, report section, lab web application (below), docs | Lab demo: every planted level-1 issue found, twins silent; the trap URLs are never requested (access log); nginx and app logs show only GET with the engagement User-Agent; app state unchanged; resume of a stopped crawl |
-| 8 | Level 2: markers, context analyser, `web-xss-reflected`, `web-open-redirect`, `web-crlf-injection`, `web-sqli-error`, stored indicator, budgets | Lab demo: each reflection context found with the right confidence; encoded twins silent; budget respected; only GET; app state unchanged |
-| 9 | Level 3 (after the rule 3 amendment): submission permit, `GuardedFormSubmitter`, level-3 checks, session cookie, data-left-behind report | Lab demo: only allowed forms submitted; password, file and denied forms never posted; the app's database difference equals the reported list; `production` refused |
+| 7 | `web` engagement section and validation, production confirmation, profiles' `web` field, crawler (`sussus/web/`, `WebContext`), store schema 3, page checks of level 1, report section, lab web application (below), docs | Lab demo: every planted level-1 issue found, twins silent; the trap URLs are never requested (access log); app logs show only GET with the engagement User-Agent; app state unchanged; resume of a stopped crawl |
+| 8a | Browser spike: `net/browser.py` containment and the escape page | Nothing from the escape page reaches the canary or the `outside` network, after a positive control |
+| 8b | Level 2: markers, context analyser, `web-xss-reflected`, `web-open-redirect`, `web-crlf-injection`, `web-sqli-error`, path traversal by comparison, include errors, stored indicator, DOM XSS, budgets | Lab demo: each reflection context found with the right confidence; encoded twins silent; budget respected; only GET; app state unchanged |
+| 8c | Intrusive probes: callback listener, SSRF, RFI, SSTI, timing engine, SQL injection (boolean and time), command injection, confirmed path traversal and LFI | Lab demo: each planted case found, twins silent; the delay stays under `2d` on a table of many rows (MariaDB, PostgreSQL); only `echo`, `sleep` and `ping 127.0.0.1` reach the lab app's shell log |
+| 9 | Level 3: submission permit, `GuardedFormSubmitter`, POST variants, stored XSS, CSRF verification, session cookie, data-left-behind report | Lab demo: only allowed forms submitted; password, file and denied forms never posted; the app's database difference equals the reported list; production needs the extra yes |
 
 ### Lab application
 
@@ -428,7 +595,10 @@ case and a safe twin for each check: reflections in text, both attribute quotes,
 attribute, `href`, script string and `<textarea>`, each also in an encoded twin; POST forms
 with and without a token; an open redirect and a checked twin; a header reflection; a SQLite
 query with and without parameters; a guestbook (stored XSS, level 3); a DOM sink page; a CSP
-and framing matrix. It holds **trap URLs** (`/admin/delete-all?confirm=1`, `/logout`, a link
+and framing matrix; a file viewer with and without a base-directory check; a URL fetcher
+(SSRF) and an include of a remote URL (RFI); a template rendered from input (SSTI); a
+"ping" form that passes input to a shell; MariaDB and PostgreSQL queries over a table of many
+rows; an escape page for the browser spike. It holds **trap URLs** (`/admin/delete-all?confirm=1`, `/logout`, a link
 excluded in the lab engagement) that act as canaries: a request to any of them fails the
 test. The app logs every request and exposes its database checksum for the state snapshot.
 
@@ -442,10 +612,14 @@ src/sussus/web/
   crawl.py        frontier and policy (no I/O; asks WebContext to fetch)
   context.py      WebContext: fetch() for one origin through GuardedHttpClient
   reflect.py      markers, context analysis, breakability table
+  timing.py       timing engine (pure statistics; the clock is injected)
   pagechecks/     level 1 checks (pure functions)
-  probes/         level 2 checks
+  probes/         level 2 and intrusive checks
+  dom.py          DOM XSS driver over the browser handle
   submit.py       level 3 checks (the only importer of GuardedFormSubmitter)
-src/sussus/net/forms.py   GuardedFormSubmitter (level 3)
+src/sussus/net/forms.py     GuardedFormSubmitter (level 3)
+src/sussus/net/browser.py   Chromium launch and request routing
+src/sussus/net/callback.py  callback listener (intrusive)
 ```
 
 Tests: unit tests for URL normalisation, the deny list (including percent-encoded and

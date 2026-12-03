@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list |
+| 3 | Detection only: no exploitation, no data extraction | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -178,6 +178,16 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   `malware`.
 - Lab acceptance: integration tests snapshot each lab service's state before and after a scan
   and require them to be identical.
+- **Web testing** (`docs/web-app-testing.md`, approved 2026-12-03) is the one place where
+  Sussus sends input of its own choosing to an application, and only as far as the
+  engagement's `web` section allows, signed by the authoriser: inert markers in GET
+  parameters (level `active`), intrusive probes from fixed templates (`intrusive: true`:
+  `sleep`/`echo`/`ping 127.0.0.1`, a fetch of Sussus's own callback URL, a known harmless
+  file matched by signature and never stored), and submission of forms found on listed
+  targets and form paths (level `full`). The only variable parts of a template are a random
+  marker of `[a-z2-7]` and a delay. `ALLOWED_METHODS` of the HTTP client is unchanged; a form
+  is sent only by `GuardedFormSubmitter` with its own permit. Every such request is audited,
+  and every submission is reported as data left behind.
 
 Borderline checks that I want you to approve explicitly are listed in section 15.
 
@@ -410,9 +420,9 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 5 | Finding ids, dedup, prioritisation, HTML/JSON/CSV, `diff` | Demo: report from lab scan in `nb` and `en`; diff between two lab states shows new/closed/unchanged |
 | 6 | End-to-end test, resume test, README, packaging | All "done when" criteria in the brief demonstrated |
 
-| 7 *(proposed)* | Web testing level 1: crawler, passive page checks (`docs/web-app-testing.md`) | Not approved yet |
-| 8 *(proposed)* | Web testing level 2: inert GET probes (reflected XSS, open redirect, header injection, SQL errors) | Not approved yet |
-| 9 *(proposed)* | Web testing level 3: form submission on listed forms (amends rule 3) | Not approved yet |
+| 7 | Web testing: engagement `web` section, production confirmation, crawler, passive page checks (`docs/web-app-testing.md`) | See `docs/web-app-testing.md` section 10 |
+| 8 | Web testing: browser containment spike, level 2 probes and DOM XSS, intrusive probes and the callback listener | See `docs/web-app-testing.md` section 10 |
+| 9 | Web testing level 3: form submission on listed forms (amends rule 3) | See `docs/web-app-testing.md` section 10 |
 
 Later, not now: authenticated SSH scanning, scheduled scans. (A local web UI was added after
 phase 6 at the owner's request; see the decision log.)
@@ -719,15 +729,23 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   listener; a Playwright walkthrough in Chromium on Linux with the connect engine. Not run:
   the lab through the UI, the Nmap engine through the UI, Windows/WSL, other browsers.
 
-### Proposal (2026-12-03): web application testing, levels 1-3 (not approved)
+### Web application testing (2026-12-03): proposal and approval
 
 The owner asked for XSS, CSRF and similar web checks "as OWASP ZAP does, without
 exploiting". The design is in `docs/web-app-testing.md`: a crawler locked to one origin, a
 `web` section in the engagement (`level: off | passive | active | full`, listed targets),
 passive page checks (level 1), inert GET markers in query parameters (level 2) and, as an
 amendment to rule 3, submission of listed forms with a data-left-behind report (level 3).
-Its section 9 holds nine open points for the owner. Nothing is implemented, and rule 3 is
-unchanged until the owner approves level 3.
+The owner approved it the same day with three changes: level `full` is allowed on
+`environment: production` behind a warning and a separate yes (CLI `ja`/`yes` or
+`--confirm-production`, a checkbox in the web UI); the headless browser for DOM XSS is built
+now (Playwright as an optional extra, every request routed through `GuardedHttpClient`, a
+containment spike first); and path traversal, time-based SQL injection, command injection,
+SSRF and file inclusion are added. Those five make the target do something (sleep, echo,
+fetch a callback, read a known file), so they sit behind a separate `intrusive: true` that
+the authoriser signs, and the only callback target is Sussus's own listener. Rule 3 now reads
+"Detection only: no exploitation, no data extraction", and section 5 says what web testing
+may send.
 
 ## 18. Known limits of what I can verify
 

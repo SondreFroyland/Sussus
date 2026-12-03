@@ -21,6 +21,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainValidator,
+    StringConstraints,
     ValidationError,
     model_validator,
 )
@@ -114,10 +115,15 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
 
+# Who authorised the test and under which agreement is the point of the file:
+# a value of only spaces names nobody.
+Named = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class Person(_Model):
-    name: str = Field(min_length=1)
+    name: Named
     role: str = ""
-    contact: str = Field(min_length=1)
+    contact: Named
 
 
 class Window(_Model):
@@ -140,9 +146,9 @@ class Window(_Model):
 
 class EngagementInfo(_Model):
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-    client: str = Field(min_length=1)
+    client: Named
     authorized_by: Person
-    agreement_ref: str = Field(min_length=1)
+    agreement_ref: Named
     # Sent in the User-Agent of every HTTP request, so it must be header-safe.
     operator_contact: str = Field(pattern=r"^[\x21-\x7e]{3,128}$")
     window: Window

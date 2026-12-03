@@ -26,6 +26,11 @@ ENGAGEMENT_ID = "LAB-2026-001"
 class _Handler(http.server.BaseHTTPRequestHandler):
     server_version = "LabHTTP/1.0"
     seen: list[str] = []  # noqa: RUF012 (shared on purpose: one server per test)
+    connections = 0  # every accepted TCP connection, request or not
+
+    def setup(self) -> None:
+        _Handler.connections += 1
+        super().setup()
 
     def do_HEAD(self) -> None:
         _Handler.seen.append(self.headers.get("User-Agent", ""))
@@ -39,6 +44,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def http_port() -> Iterator[int]:
     _Handler.seen = []
+    _Handler.connections = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -74,14 +80,20 @@ def scan_args(tmp_path: Path, file: Path, *extra: str) -> list[str]:
     ]
 
 
+def _assert_nothing_happened(tmp_path: Path) -> None:
+    """A refused scan connects to nothing and leaves no audit or scan data."""
+    assert _Handler.connections == 0
+    assert not (tmp_path / "audit").exists()
+    assert not (tmp_path / "data").exists()
+
+
 def test_refuses_without_confirmation(tmp_path: Path, http_port: int) -> None:
     result = runner.invoke(
         app, scan_args(tmp_path, engagement(tmp_path), "--ports", str(http_port))
     )
     assert result.exit_code == 2
     assert "authorisation must be confirmed" in result.output
-    assert _Handler.seen == []
-    assert not (tmp_path / "data").exists()
+    _assert_nothing_happened(tmp_path)
 
 
 def test_refuses_wrong_confirmation(tmp_path: Path, http_port: int) -> None:
@@ -90,7 +102,8 @@ def test_refuses_wrong_confirmation(tmp_path: Path, http_port: int) -> None:
     )
     result = runner.invoke(app, args)
     assert result.exit_code == 2
-    assert _Handler.seen == []
+    assert "does not match" in result.output
+    _assert_nothing_happened(tmp_path)
 
 
 def test_refuses_outside_the_time_window(tmp_path: Path, http_port: int) -> None:
@@ -105,7 +118,23 @@ def test_refuses_outside_the_time_window(tmp_path: Path, http_port: int) -> None
     result = runner.invoke(app, args)
     assert result.exit_code == 2
     assert "time window is 'not_started'" in result.output
-    assert _Handler.seen == []
+    _assert_nothing_happened(tmp_path)
+
+
+def test_refuses_after_the_time_window(tmp_path: Path, http_port: int) -> None:
+    data = engagement_dict(["127.0.0.1"])
+    now = datetime.now(UTC)
+    data["engagement"]["window"] = {
+        "start": (now - timedelta(hours=3)).isoformat(),
+        "end": (now - timedelta(hours=1)).isoformat(),
+    }
+    file = tmp_path / "engagement.yaml"
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    args = scan_args(tmp_path, file, "--ports", str(http_port), "--confirm-authorization")
+    result = runner.invoke(app, [*args, ENGAGEMENT_ID])
+    assert result.exit_code == 2
+    assert "time window is 'ended'" in result.output
+    _assert_nothing_happened(tmp_path)
 
 
 def test_live_scan_end_to_end(tmp_path: Path, http_port: int) -> None:
@@ -126,8 +155,11 @@ def test_live_scan_end_to_end(tmp_path: Path, http_port: int) -> None:
     assert f"{http_port}/tcp" in result.output
     assert "Result     : completed: 1 address(es) probed, 1 up, 1 scanned" in result.output
 
-    # A port outside the plain-HTTP set is never written to, so the server saw nothing.
+    # A port outside the plain-HTTP set is never written to, so the server saw
+    # no request; the port scan did connect (the positive control for the
+    # refusal tests above, which see no connection at all).
     assert _Handler.seen == []
+    assert _Handler.connections > 0
 
     log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
     assert verify_audit_log(log).ok

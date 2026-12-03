@@ -484,10 +484,6 @@ class TestCli:
         assert result.exit_code == 2
         assert "allow_public" in result.output
 
-    def test_live_scan_outside_the_window_is_refused(self, tmp_path: Path) -> None:
-        result = runner.invoke(app, ["scan", str(write_engagement(tmp_path))])
-        assert result.exit_code == 2
-
     def test_scope_validate(self, tmp_path: Path, no_network: list[str]) -> None:
         result = runner.invoke(app, ["scope", "validate", str(write_engagement(tmp_path))])
         assert result.exit_code == 0, result.output
@@ -697,6 +693,52 @@ class TestDryRunAuditRecord:
         assert json.loads(log.read_bytes())["data"]["operator"] == "ol\udce5"
 
 
+def _drop(*path: str) -> Callable[[dict[str, Any]], None]:
+    def edit(data: dict[str, Any]) -> None:
+        node = data
+        for key in path[:-1]:
+            node = node[key]
+        del node[path[-1]]
+
+    return edit
+
+
+def _set(value: object, *path: str) -> Callable[[dict[str, Any]], None]:
+    def edit(data: dict[str, Any]) -> None:
+        node = data
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+
+    return edit
+
+
+# Engagement files that parse as YAML but must not authorise anything, and the
+# words the error has to contain.
+BAD_CONTENT: dict[str, Callable[[dict[str, Any]], None]] = {
+    "no authoriser": _drop("engagement", "authorized_by"),
+    "blank authoriser": _set(" ", "engagement", "authorized_by", "name"),
+    "no agreement reference": _drop("engagement", "agreement_ref"),
+    "public without allow_public": _set(["10.20.0.1", "8.8.8.8"], "scope", "include"),
+    "large public range": lambda data: data["scope"].update(
+        include=["8.0.0.0/16"], allow_public=True
+    ),
+    "window ends before it starts": _set(
+        {"start": "2026-12-06T06:00:00+00:00", "end": "2026-12-05T18:00:00+00:00"},
+        "engagement",
+        "window",
+    ),
+}
+BAD_CONTENT_SAYS = {
+    "no authoriser": "authorized_by",
+    "blank authoriser": "name",
+    "no agreement reference": "agreement_ref",
+    "public without allow_public": "allow_public",
+    "large public range": "allow_large_public_ranges",
+    "window ends before it starts": "after",
+}
+
+
 class TestCliErrors:
     """Every expected failure ends as ``error: ...`` with exit code 2, never a traceback."""
 
@@ -711,24 +753,65 @@ class TestCliErrors:
             path.write_bytes(b"a: " + b"[" * 5000 + b"]" * 5000 + b"\n")
         elif kind == "empty":
             path.write_bytes(b"")
+        elif kind == "YAML syntax error":
+            path.write_bytes(b"engagement: [unclosed\n")
+        elif kind == "duplicate key":
+            text = yaml.safe_dump(engagement_dict(["10.20.0.0/29"]))
+            path.write_text(text + "scope: {include: [10.99.0.0/16]}\n", encoding="utf-8")
+        elif kind == "merge key":
+            path.write_bytes(b"base: &b {include: [10.20.0.1]}\nscope:\n  <<: *b\n")
+        elif kind == "python tag":
+            path.write_bytes(b"engagement: !!python/object/apply:os.system ['true']\n")
+        elif kind in BAD_CONTENT:
+            data = engagement_dict(["10.20.0.0/29"])
+            BAD_CONTENT[kind](data)
+            path.write_text(yaml.safe_dump(data), encoding="utf-8")
         return path
 
     @pytest.mark.parametrize(
-        "kind", ["missing", "directory", "not UTF-8", "nested too deeply", "empty"]
+        "kind",
+        [
+            "missing",
+            "directory",
+            "not UTF-8",
+            "nested too deeply",
+            "empty",
+            "YAML syntax error",
+            "duplicate key",
+            "merge key",
+            "python tag",
+            *BAD_CONTENT,
+        ],
     )
-    @pytest.mark.parametrize("command", [["scope", "validate"], ["scan", "--dry-run"]])
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["scope", "validate"],
+            ["scan", "--dry-run"],
+            ["scan", "--confirm-authorization", "LAB-2026-001"],
+            ["scan", "--confirm-authorization", "LAB-2026-001", "--resume", "abc"],
+            ["report"],
+            ["diff"],
+        ],
+        ids=["validate", "dry-run", "scan", "resume", "report", "diff"],
+    )
     def test_unusable_engagement_file(
         self, tmp_path: Path, command: list[str], kind: str, no_network: list[str]
     ) -> None:
         path = self.bad_engagement(tmp_path, kind)
-        audit_dir = tmp_path / "audit"
-        args = [*command, str(path)]
+        audit_dir, data_dir = tmp_path / "audit", tmp_path / "data"
+        verb = 2 if command[0] == "scope" else 1
+        args = [*command[:verb], str(path), *command[verb:]]
         if command[0] == "scan":
-            args += ["--audit-dir", str(audit_dir)]
+            args += ["--audit-dir", str(audit_dir), "--engine", "connect"]
+        if command[0] in ("scan", "report", "diff"):
+            args += ["--data-dir", str(data_dir)]
         result = runner.invoke(app, args)
         assert_clean_error(result, "engagement.yaml")
+        assert BAD_CONTENT_SAYS.get(kind, "") in result.stderr
         assert result.stdout == ""
         assert not audit_dir.exists()
+        assert not data_dir.exists()
         assert no_network == []
 
     @pytest.mark.parametrize(

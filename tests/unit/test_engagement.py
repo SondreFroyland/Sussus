@@ -122,7 +122,26 @@ def test_required_fields(path: tuple[str, ...]) -> None:
     for key in path[:-1]:
         node = node[key]
     del node[path[-1]]
-    with pytest.raises(EngagementError):
+    with pytest.raises(EngagementError, match=path[-1]):
+        parse(data)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("engagement", "authorized_by", "name"),
+        ("engagement", "authorized_by", "contact"),
+        ("engagement", "agreement_ref"),
+        ("engagement", "client"),
+    ],
+)
+def test_blank_authorisation_fields_name_nobody(path: tuple[str, ...]) -> None:
+    data = engagement_dict(["10.0.0.0/24"])
+    node = data
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = "  	 "
+    with pytest.raises(EngagementError, match=path[-1]):
         parse(data)
 
 

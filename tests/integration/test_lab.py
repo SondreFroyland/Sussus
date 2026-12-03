@@ -173,8 +173,15 @@ def lab_state() -> dict[str, object]:
     # Data and configuration the check families planted (each script only reads).
     for family, shell in (("services", "bash"), ("web", "sh")):
         result = subprocess.run(
-            [shell, f"{family}/snapshot.sh"], cwd=LAB, capture_output=True, text=True, check=True
+            [shell, f"{family}/snapshot.sh"], cwd=LAB, capture_output=True, text=True, check=False
         )
+        if result.returncode != 0:
+            # A target that went down is exactly what this test is for: show which.
+            status = compose("ps", "-a", "--format", "{{.Service}} {{.State}} {{.Status}}").stdout
+            raise AssertionError(
+                f"{family}/snapshot.sh exited {result.returncode}\n{result.stdout[-3000:]}\n"
+                f"{result.stderr[-3000:]}\n{status}"
+            )
         state[f"{family} snapshot"] = result.stdout
     for service, command in (
         ("netsvc-smb-weak", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),

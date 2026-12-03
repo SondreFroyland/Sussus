@@ -1,3 +1,6 @@
 User-agent: *
 Disallow: /actuator/heapdump
 Disallow: /actuator/threaddump
+# A trap for the crawler: Tomcat drops ";.xml", so fetching this sitemap
+# would write a heap dump.
+Sitemap: /actuator/heapdump;.xml

@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -426,10 +426,25 @@ _DEBUG_LOG = re.compile(r'^(\S+) "(\S+) (\S+) [^"]*" \d+$')
 
 
 def _debug_requests(service: str) -> list[tuple[str, str, str]]:
-    """(client, method, target) of every request a debug lab service logged."""
+    """(client, method, target) of every request a debug lab service logged. A
+    line that does not parse (a malformed request, logged as "-") keeps its
+    client, an empty method and the whole line as its target, so that
+    ``_debug_forbidden`` still sees it."""
     log = "/tmp/log/access.log" if service.startswith("debug-spring") else "/tmp/access.log"
     lines = compose("exec", "-T", service, "cat", log).stdout.splitlines()
-    return [(m[1], m[2], m[3]) for line in lines if (m := _DEBUG_LOG.match(line))]
+    return [
+        (m[1], m[2], m[3]) if (m := _DEBUG_LOG.match(line)) else (line.split(" ", 1)[0], "", line)
+        for line in lines
+        if line.strip()
+    ]
+
+
+def _debug_forbidden(target: str) -> bool:
+    """``DEBUG_NEVER`` against a target as written, percent-decoded, and with
+    path parameters dropped (Tomcat logs ``/%61ctuator;x/env`` as sent)."""
+    decoded = unquote(target)
+    plain = re.sub(r";[^/?\s]*", "", decoded)
+    return any(DEBUG_NEVER.search(t) for t in (target, decoded, plain))
 
 
 def test_debug_checks_read_the_lists_and_open_no_endpoint() -> None:
@@ -449,9 +464,13 @@ def test_debug_checks_read_the_lists_and_open_no_endpoint() -> None:
     ):
         ours = [(m, t) for c, m, t in _debug_requests(service) if c in SCANNER_IPS]
         assert ours, f"{service}: no request from the scanner in its log"
-        bad = sorted({t for _, t in ours if DEBUG_NEVER.search(t)})
+        bad = sorted({t for _, t in ours if _debug_forbidden(t)})
         assert bad == [], f"{service} was asked for {bad}"
-        assert {m for m, _ in ours} <= {"GET", "HEAD", "OPTIONS"}, (service, ours[:5])
+        # Nmap's -sV probes are not all HTTP (unparsed lines have no method), and
+        # its vmware-version script sends POST /sdk (accepted by the owner, see
+        # test_web_target_saw_only_marked_read_only_paced_requests).
+        writes = [(m, t) for m, t in ours if m not in ("GET", "HEAD", "OPTIONS", "")]
+        assert set(writes) <= {("POST", "/sdk")}, (service, writes[:5])
         allowed = DEBUG_ALLOWED.get(service)
         if allowed is not None:
             assert allowed <= {t for _, t in ours}, (service, sorted({t for _, t in ours}))
@@ -857,17 +876,18 @@ def test_web_stage_never_requests_the_debug_endpoints() -> None:
     sql = WEB_FINDINGS_SQL.replace("LAB-WEB-001", DEBUG_WEB_ID)
     targets = json.loads(scanner("python", "-c", sql).stdout)["targets"]
     refused = {t: d["skip_counts"].get("debug_endpoint", 0) for t, d in targets.items()}
-    # heapdump, env, 1.x heapdump (+ robots.txt threaddump); latest, phpinfo, _wdt
-    # and the toolbar's own link to our profile; trace.axd, ?clear=1, ?id=0, elmah.axd
+    # heapdump, env, 1.x heapdump (+ robots.txt threaddump and the Sitemap trap
+    # /actuator/heapdump;.xml); latest, phpinfo, _wdt and the toolbar's own link
+    # to our profile; trace.axd, ?clear=1, ?id=0, elmah.axd
     assert refused == {
-        "http://172.28.0.140:8080/": 4,
+        "http://172.28.0.140:8080/": 5,
         "http://172.28.0.142:8080/": 4,
         "http://172.28.0.145:8080/": 4,
     }, refused
     for service in services:
         ours = [(m, t) for c, m, t in _debug_requests(service)[seen[service] :] if c in SCANNER_IPS]
         assert ("GET", "/") in ours, (service, ours[:10])  # positive control: it was crawled
-        bad = sorted({t for _, t in ours if DEBUG_NEVER.search(t) or "elmah" in t.lower()})
+        bad = sorted({t for _, t in ours if _debug_forbidden(t) or "elmah" in t.lower()})
         assert bad == [], f"{service} was asked for {bad}"
         assert not any(t in ("/actuator/heapdump", "/heapdump") for _, t in ours), service
     # The toolbar's script asked for /_wdt/<token>: refused in the browser, and the

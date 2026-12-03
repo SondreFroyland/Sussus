@@ -56,10 +56,21 @@ jobs:
       - name: Allow unprivileged user namespaces (the browser's empty network namespace)
         # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Free disk space (the lab's images outgrew what the runner leaves free)
+        # Toolchains the lab does not use; the debug family's Maven, PHP and Mono
+        # images ran the runner out of space (2026-12-03).
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Integration tests against the Docker lab
         run: uv run pytest tests/integration
         env:
           SUSSUS_LAB: "1"
+      - name: Disk use after the lab
+        if: always()
+        run: df -h / && docker system df
 
   # The built wheel, installed on its own, outside the checkout.
   package:

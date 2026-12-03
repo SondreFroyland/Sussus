@@ -994,7 +994,7 @@ Verified here:
   lab run of `test_level_full_submits_only_allowed_forms_and_reports_what_it_left` is CI's.
 - Not verified: the POST variants of the intrusive probes against a real application,
   Windows and WSL, and the web UI (it has no session file field; `session: cookie` is
-  refused there).
+  refused by the shared `confirm()`, untested through the UI).
 
 ## 18. Known limits of what I can verify
 

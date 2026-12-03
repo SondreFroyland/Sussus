@@ -646,7 +646,9 @@ such a target. The session counts as ended on a 401 or a redirect to a path that
 a login (`login`, `logon`, `signin`, `sign-in`, `auth`, `sso`); the crawl then stops for
 that target (`stopped: session_ended`) and nothing is probed. Not built: noticing the end
 of the session during the probes (the answers then just stop showing the logged-in pages).
-The web UI has no session file field yet: a `session: cookie` target is refused there.
+The web UI has no session file field yet: its engagement builder writes no `session: cookie`
+target, and the shared `service.scan.confirm` refuses one without a session (no UI test of
+that path).
 
 ### 7.4 Rule wording
 

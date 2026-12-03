@@ -948,6 +948,54 @@ Verified here:
 Merge of `main` (2026-12-03): the devops family took .120-.129, so the lab web application
 moved to .130 (`fd00:28::130`) and .131. Addresses in the entries above are as they were then.
 
+### Milestone 7 (2026-12-03): level 3, form submission
+
+Built as designed in `docs/web-app-testing.md` section 6 and 7.3 (as built: 6.5 and 7.3):
+- `SubmissionPermit` from `ScopeGuard.authorize_submission` (level `full`, a target of that
+  origin listing the path under `forms.allow`, the window open), and `GuardedFormSubmitter`
+  in `sussus.net`, which only the composition roots build, at effective level `full`. The
+  HTTP client's transport refuses every method but GET/HEAD/OPTIONS unless the request
+  carries a permit it verifies for that path: a second lock behind the submitter's.
+- `web/submit.py` and `web/postform.py`: allowed POST forms once each, the level 2 (and
+  intrusive) probes in their free-text fields, `web-xss-reflected-post`, `web-xss-stored`
+  and `web-csrf-verified`; the form budget; the data-left-behind list in each target's
+  `forms` summary, and the report section "Data left behind by this scan".
+- `--web-session-file`: a test account's cookie, sent with every GET (crawl, probes,
+  browser) and POST to `session: cookie` targets. Never stored; the audit gets its names.
+- The HTML reader now gives fields the values a browser would send (checked boxes, the
+  selected option, textarea text).
+
+Choices:
+- **Every form submission is listed, even a failed one.** A request that left but got no
+  answer may still have been stored; only a refusal before sending is left out.
+- **The session file and the target go together.** A `session: cookie` target without the
+  file, or the file without such a target, refuses the scan: either alone would run a scan
+  that is not what the operator thinks.
+- **A session that ends stops the crawl.** A 401 or a redirect to a login-like path ends the
+  crawl for that target with a note, and nothing is probed: probing a logged-out
+  application would report on pages the operator did not mean to test.
+- **`forms.allow: "*"` is not listed before the scan.** The forms are known only after the
+  crawl; the report lists what was submitted and what was refused, by reason.
+
+Verified here:
+- Unit and `FakeBackend` scope tests: the permit (no permit below `full`, for an unlisted
+  path, after the window, forged, for another form), the transport lock, the submitter (the
+  exact form, defaults kept, password/file/`_method` forms never sent), the stage against a
+  stateful simulated application (allowed forms only, stored and reflected XSS, budget,
+  data left behind = POSTs = `web_submit` records), the session (only to the target, never
+  in the audit log or the outcome, CSRF with and without a token, the crawl stopping when
+  the session ends, the browser sending it before the page's own cookies, with Chromium),
+  the CLI refusals and the report section in both languages.
+- The lab app (version 4) run outside Docker on 127.0.0.1 and scanned at level `full` with
+  the lab session: refused without `--confirm-production`, nothing sent; on the weak mode 14
+  submissions, 14 stored rows, all markers reported, stored XSS, XSS in a form and CSRF
+  confirmed; on the hard mode 12 submissions, the 2 forged ones refused (403), 10 stored
+  rows, none of those findings; level 2 on the hard mode still finds nothing. The Docker
+  lab run of `test_level_full_submits_only_allowed_forms_and_reports_what_it_left` is CI's.
+- Not verified: the POST variants of the intrusive probes against a real application,
+  Windows and WSL, and the web UI (it has no session file field; `session: cookie` is
+  refused there).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

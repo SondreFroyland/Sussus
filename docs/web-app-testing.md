@@ -581,6 +581,31 @@ path, field and marker, so the client can find and remove it (every marker start
 `sus`). The lab test compares the application's database before and after and requires the
 difference to be exactly that list.
 
+### 6.5 As built (milestone 7)
+
+- `scope/guard.py`: `SubmissionPermit` (HMAC over origin, path, fingerprint, expiry and the
+  engagement hash; 60 s, never past the window's end) from `authorize_submission`, checked
+  again by `verify_submission`. `form_allowed` reads `forms.allow` as path prefixes, `"*"`
+  as everything under the target's base path.
+- `net/forms.py`: `GuardedFormSubmitter`, built by the composition roots only, at effective
+  level `full` only. It refuses a form with more than 100 fields, a password or file field,
+  or a `_method` other than POST, and a permit for another form. It writes one `web_submit`
+  audit record (field names and markers, no values). The transport refuses any method but
+  GET/HEAD/OPTIONS unless the request carries a verified permit for that path, as
+  `application/x-www-form-urlencoded`. A form submission never follows a redirect.
+- `web/submit.py`: which forms (`post_forms`: one per fingerprint, at most 50 per target,
+  each refusal counted by reason), `FormContext` (origin lock, the form budget, the
+  data-left-behind list, which also holds a submission that failed after it was sent),
+  `confirm_stored` and `check_csrf`. The level 2 probes (and with `intrusive` the intrusive
+  ones) run on form fields through the same `Prober`, with `FormContext` as its poster.
+- Data left behind is the `forms` summary of each web target (`submissions`), not a table
+  of its own; the report shows it per application (`docs/report-format.md`).
+- **Changed from 6.1:** with `"*"` the confirmation cannot list the forms it matches,
+  because the forms are known only after the crawl. The report lists every form that was
+  submitted and every one refused, by reason.
+- Not verified in the lab: the POST variants of the intrusive probes (the lab forms do not
+  reach a shell or a database; `FakeBackend` scope tests cover them).
+
 ## 7. Cross-cutting
 
 ### 7.1 Findings and diff
@@ -610,6 +635,18 @@ a session was used and the cookie names. The cookie is sent only to the target's
 client already keeps caller headers to the first origin). Logout links are on the deny list,
 and a crawl that sees the session end (a redirect to a login page) stops for that target
 with a note. No username or password is ever handled.
+
+As built (milestone 7): `web/session.py` reads the file (`name=value` per line or separated
+by `;`, as a browser's developer tools copy them; at most 8 KiB and 50 cookies; on POSIX
+the file must not be readable by group or others). The cookie goes with every GET of the
+crawl, the probes and the contained browser, and with every form submission, to targets
+with `session: cookie` only. `scan_authorized` records the cookie names. A `session:
+cookie` target without `--web-session-file` refuses the scan, as does the file without
+such a target. The session counts as ended on a 401 or a redirect to a path that reads like
+a login (`login`, `logon`, `signin`, `sign-in`, `auth`, `sso`); the crawl then stops for
+that target (`stopped: session_ended`) and nothing is probed. Not built: noticing the end
+of the session during the probes (the answers then just stop showing the logged-in pages).
+The web UI has no session file field yet: a `session: cookie` target is refused there.
 
 ### 7.4 Rule wording
 
@@ -732,6 +769,28 @@ parameterises.
 (engagement `LAB-WEB-003`): every planted case found, nothing on .131, each delay about 2 s
 and 4 s (once, not once per row), the shells ran only `echo`, `sleep` and `ping`, no file
 content stored, no canary hit, the databases unchanged (`lab_state()`).
+
+**Version 4 (milestone 7)** adds POST forms to the index. Two may be submitted, and only
+with the lab session cookie `sid=4b1d0c9e2f7a`; on .131 they also check the anti-CSRF token.
+Each accepted submission is appended to `/srv/data/forms.jsonl`, the application's
+"database" for the comparison. Any other POST, PUT or DELETE writes to `/srv/state`.
+
+| Form | Planted case (.130) | Expected |
+|---|---|---|
+| `/app/comment` (`comment`) | stored, shown raw on `/app/comments` | stored XSS, confirmed; CSRF, confirmed |
+| `/app/feedback` (`msg`) | echoed raw | XSS in a form, confirmed; CSRF, confirmed |
+| `/app/login` | password field (.130 only) | refused: `password_field` |
+| `/app/orders/delete` | a delete | refused: `deny_list` |
+| `/app/upload` | multipart with a file | refused: `not_urlencoded` |
+| `/app/newsletter` | not in `forms.allow` | refused: `not_in_forms_allow` |
+
+The test is
+`tests/integration/test_lab.py::test_level_full_submits_only_allowed_forms_and_reports_what_it_left`
+(engagement `LAB-WEB-004`, .130 as `production`): refused without `--confirm-production`
+and nothing sent; then the three findings on .130 and none of them on .131; every POST
+that reached the application is in the data-left-behind list; the new rows in
+`forms.jsonl` are exactly the accepted submissions, with reported markers; the refused
+forms counted by reason; `/srv/state` intact.
 
 ## 11. Code map (planned)
 

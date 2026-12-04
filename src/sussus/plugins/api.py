@@ -26,6 +26,7 @@ from sussus.discovery.models import Service
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
+from sussus.web.urls import debug_endpoint, denied_name
 
 __all__ = [
     "AppliesTo",
@@ -42,6 +43,8 @@ __all__ = [
     "Severity",
     "TlsResult",
     "band",
+    "debug_endpoint",
+    "denied_name",
     "fingerprint",
     "redact_pairs",
 ]

@@ -1,4 +1,4 @@
-# Check family "infra" (data stores and cluster services), range 172.28.0.150-160.
+# Check family "infra" (data stores and cluster services), range 172.28.0.150-160 and .170.
 #
 #   .150 infra-couchdb-party     CouchDB 2.3.1 without an admin (admin party), database
 #                                "labdb" with one canary document (5984)
@@ -23,6 +23,9 @@
 #                                lifecycle APIs on, scraping only its own loopback (9090)
 #   .160 infra-prometheus-auth   the same configuration, admin/lifecycle off, basic auth
 #                                via --web.config.file (lab user labadmin)
+#   .170 infra-prometheus-prefix Prometheus 3.16.0 without authentication under
+#                                --web.route-prefix=/prom (GET / -> 302 /prom; root API
+#                                paths 404), admin/lifecycle off
 #
 # Use: docker compose -f docker-compose.yml -f compose.d/infra.yml up -d --build --wait <infra-...>
 # Paths are relative to lab/, the directory of the first compose file.
@@ -73,7 +76,8 @@ x-prometheus: &prometheus
   mem_limit: 256m
   healthcheck:
     # Healthy once the planted configuration is loaded and the self-scrape is up and, on
-    # the auth twin, an anonymous request gets 401 (lab/infra/prometheus/health.sh).
+    # the auth twin, an anonymous request gets 401, and on the prefix twin the root API
+    # paths answer 404 and GET / redirects to /prom (lab/infra/prometheus/health.sh).
     test: ["CMD", "/lab/health.sh"]
     interval: 2s
     retries: 60
@@ -146,3 +150,9 @@ services:
     build: { context: ./infra/prometheus, args: { LAB_MODE: auth } }
     networks:
       labnet: { ipv4_address: 172.28.0.160 }
+
+  infra-prometheus-prefix:
+    <<: *prometheus
+    build: { context: ./infra/prometheus, args: { LAB_MODE: prefix } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.170 }

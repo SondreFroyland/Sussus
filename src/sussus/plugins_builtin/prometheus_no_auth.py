@@ -51,20 +51,52 @@ flags say they are enabled. Identified but targets and
 configuration both refused (e.g. a proxy filtering paths) is probable. 401,
 403 or no markers is nothing.
 
+Route prefix: with ``--web.route-prefix=/x``, or ``--web.external-url`` with a
+path and no ``--web.route-prefix=/``, the API moves under the prefix: the root
+API paths answer 404 and ``GET /`` answers 302 with ``Location: /x``
+(web/web.go: ``http.Redirect(w, r, o.RoutePrefix, http.StatusFound)``;
+cmd/prometheus/main.go makes the prefix ``"/" + strings.Trim(prefix, "/")``,
+so there is no trailing slash; observed on 3.16.0 and 2.55.1, also ``/a/b``).
+Only when the root buildinfo answers 404, ``GET /`` is sent (1 KiB of body,
+redirects not followed). Its answer names a prefix only when it is 301, 302,
+303, 307 or 308 with exactly one ``Location`` that is a path of one to four
+unreserved segments (letters, digits, ``.``, ``_``, ``~``, ``-``; not ``.`` or
+``..``), with an optional trailing slash, no query or fragment, at most 100
+characters, or an absolute URL with that path whose scheme and authority are
+the service's own as the check addresses it (``http://<ip>:<port>``, the port
+left out when it is the scheme's default, IPv6 in brackets; nginx's
+``absolute_redirect`` makes a reverse proxy's redirect absolute). A prefix is
+not used when the web stage's debug-endpoint rule refuses ``prefix + "/"`` or
+``prefix + "/api/v1/status/buildinfo"`` (e.g. ``/actuator``, ``/debug/pprof``,
+``/_profiler``, ``/env``), when a segment names a state-changing action by the
+web stage's deny list (``/logout``, ``/logout.php``, ``/install.php``,
+``/admin/reset``: on a PATH_INFO stack ``GET /logout.php/api/...`` runs the
+script), or when it starts with one of Prometheus's own route trees (``/-/``,
+``/debug/``, ``/api/v1/``). Then every request above is sent under the prefix,
+and the prefixed buildinfo must identify Prometheus as above. Any other answer
+to ``GET /`` ends the check: a service on 9090 that is not Prometheus costs at
+most two more requests (``GET /`` and the prefixed buildinfo), three when the
+prefixed buildinfo looks like Prometheus (Thanos: the flags then refuse it).
+The evidence names the prefixed paths and how the prefix was
+learned; the prefix keeps observations apart (``discriminator``; empty for the
+root, so earlier findings keep their ids).
+
 Why it is read-only: these four routes are registered with ``r.Get`` and only
 return state (web/api/v1/api.go: serveBuildInfo, serveFlags, targets,
-serveConfig). Never requested: ``/-/quit``, ``/-/reload``,
-``/api/v1/admin/*``, ``/debug/*`` (pprof), query endpoints,
+serveConfig). Never requested, at the root or under a discovered prefix:
+``/-/quit``, ``/-/reload``, ``/api/v1/admin/*``, ``/debug/*`` (pprof), query endpoints,
 ``/api/v1/status/runtimeinfo`` (host name and working directory). HEAD is not
 used: the API answers it 405 ``Allow: GET, OPTIONS``.
 
 What is stored: version, revision (12 characters) and Go version (control
 characters removed; a version that is empty after that is not identified),
 the five booleans, status codes and counts. Never target names, URLs, labels, errors,
-the YAML, paths or the flags map. The version is matched against the local
-vulnerability database as ``prometheus:prometheus`` (the NVD CPE spelling as
-the nuclei-templates and endoflife.date data give it; not checked against a
-synced database).
+the YAML, paths or the flags map. A finding carries the version as
+the component ``prometheus:prometheus``, so it is matched against known
+vulnerabilities. That is NVD's CPE (CVE-2019-3826, CVE-2021-29622,
+CVE-2026-42151 in the NVD feed of 2026-12-04), the spelling the GitHub CNA
+writes (vendor and product "prometheus") and endoflife.date's identifier. Not
+checked against a fully synced database, only against those records.
 
 Sources (read 2026-12-04, from github.com/prometheus): prometheus v3.16.0
 web/api/v1/api.go, web/web.go, cmd/prometheus/main.go, docs/querying/api.md,
@@ -75,14 +107,21 @@ with admin and lifecycle flags, basic auth) in the lab and, by the research,
 v2.55.1, agent mode, a TLS-only web configuration, VictoriaMetrics v1.157.0
 and Thanos v0.42.5.
 
-Not covered: ``--web.route-prefix`` or ``--web.external-url`` with a path
-(the API moves under the prefix and the root paths answer 404); versions
-before 2.14 (no buildinfo); other ports than 9090; Cortex, Mimir and other
+Covered without discovery: ``--web.external-url`` with a path together with
+``--web.route-prefix=/`` (a reverse proxy that strips the path) keeps the API
+at the root (observed on 3.16.0: buildinfo 200, ``GET /`` -> 302 to
+``/<path>/query``).
+
+Not covered: a prefixed server whose ``GET /`` does not redirect to the
+prefix (e.g. a reverse proxy whose root answers 404, or a cross-origin
+redirect); versions before 2.14 (no buildinfo); other ports than 9090
+(including a reverse-proxy subpath on 80 or 443); Cortex, Mimir and other
 API-compatible products were not run (the flag keys should refuse them).
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass
@@ -98,6 +137,8 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    debug_endpoint,
+    denied_name,
 )
 
 BUILDINFO = "/api/v1/status/buildinfo"
@@ -106,6 +147,24 @@ TARGETS = "/api/v1/targets?state=active"
 CONFIG = "/api/v1/status/config"
 BIG_BODY = 4 * 1024 * 1024
 CPE = "prometheus:prometheus"
+ROOT = "/"
+ROOT_MAX_BODY = 1024
+REDIRECTS = frozenset({301, 302, 303, 307, 308})
+MAX_PREFIX = 100
+# Prometheus's own route trees (web/web.go: /-/quit, /-/reload, /api/v1/admin/...,
+# /debug/pprof/...): a real route prefix never starts there, and a prefix that did
+# would put the next requests inside them.
+RESERVED_PREFIXES = (("-",), ("debug",), ("api", "v1"))
+# A root redirect's Location: an optional absolute origin, then 1-4 unreserved segments
+# and an optional trailing slash. No userinfo, query, fragment, percent-escape or
+# backslash can match; "." and ".." segments are refused separately.
+_PREFIX_LOCATION = re.compile(
+    r"(?:(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<authority>[^/?#\\]*))?"
+    r"(?P<path>(?:/[A-Za-z0-9._~-]{1,40}){1,4})/?"
+)
+_AUTHORITY = re.compile(
+    r"(?:\[(?P<v6>[0-9A-Fa-f:.]{2,45})\]|(?P<v4>[0-9.]{7,15}))(?::(?P<port>[0-9]{1,5}))?"
+)
 
 _VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:{}/A:{}"
 ADMIN_VECTOR = _VECTOR.format("H", "H")
@@ -282,8 +341,65 @@ def _n(count: int | None, noun: str, *, more: bool = False) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _targets_line(response: HttpResponse, targets: Targets | None) -> str:
-    line = f"GET {TARGETS}: HTTP {response.status}"
+def _same_origin(scheme: str, authority: str, *, tls: bool, address: str, port: int) -> bool:
+    """Whether an absolute Location's scheme and authority are the service's own, as
+    ``ctx.http`` addresses it: the IP literal (IPv6 in brackets) and the port, which
+    may be left out only when it is the scheme's default."""
+    own_scheme = "https" if tls else "http"
+    if scheme.lower() != own_scheme:
+        return False
+    match = _AUTHORITY.fullmatch(authority)
+    if match is None:
+        return False
+    host = match["v6"] if ":" in address else match["v4"]
+    if host is None:
+        return False
+    try:
+        if ipaddress.ip_address(host) != ipaddress.ip_address(address):
+            return False
+    except ValueError:
+        return False
+    if match["port"] is None:
+        return port == (443 if tls else 80)
+    return match["port"] == str(port)
+
+
+def route_prefix(
+    status: int, locations: list[str], *, tls: bool, address: str, port: int
+) -> str | None:
+    """The route prefix a root redirect names (``/prom``), or None.
+
+    Only a redirect status with exactly one short same-origin Location of plain
+    path segments counts, and only a prefix that the debug-endpoint rule lets
+    through, that names no state-changing action (the web stage's deny list:
+    ``/logout``, ``/install.php``) and that is not one of Prometheus's own route
+    trees (``RESERVED_PREFIXES``).
+    """
+    if status not in REDIRECTS or len(locations) != 1:
+        return None
+    match = _PREFIX_LOCATION.fullmatch(locations[0])
+    if match is None:
+        return None
+    if match["scheme"] is not None and not _same_origin(
+        match["scheme"], match["authority"], tls=tls, address=address, port=port
+    ):
+        return None
+    prefix = match["path"]
+    segments = prefix.split("/")[1:]
+    if len(prefix) > MAX_PREFIX or any(seg in (".", "..") for seg in segments):
+        return None
+    if debug_endpoint(prefix + "/") or debug_endpoint(prefix + BUILDINFO):
+        return None
+    if any(denied_name(seg) for seg in segments):
+        return None  # GET /logout.php/api/... runs logout.php on a PATH_INFO stack
+    lowered = tuple(seg.lower() for seg in segments)
+    if any(lowered[: len(tree)] == tree for tree in RESERVED_PREFIXES):
+        return None
+    return prefix
+
+
+def _targets_line(path: str, response: HttpResponse, targets: Targets | None) -> str:
+    line = f"GET {path}: HTTP {response.status}"
     if targets is None:
         return line
     if targets.truncated:
@@ -297,8 +413,8 @@ def _targets_line(response: HttpResponse, targets: Targets | None) -> str:
     )
 
 
-def _config_line(response: HttpResponse, config: Config | None) -> str:
-    line = f"GET {CONFIG}: HTTP {response.status}"
+def _config_line(path: str, response: HttpResponse, config: Config | None) -> str:
+    line = f"GET {path}: HTTP {response.status}"
     if config is None:
         return line
     if config.truncated:
@@ -327,8 +443,9 @@ def _readable(targets: Targets | None, config: Config | None) -> str:
     return " and ".join(parts) + f" {verb} readable"
 
 
-def escalation(flags: dict[str, str]) -> tuple[str, list[str]]:
-    """The observation's CVSS vector ("" for the plugin's own) and sentences about the flags."""
+def escalation(flags: dict[str, str], flags_path: str = FLAGS) -> tuple[str, list[str]]:
+    """The observation's CVSS vector ("" for the plugin's own) and sentences about the flags
+    (read from ``flags_path``, which carries the route prefix)."""
     admin = flags.get("web.enable-admin-api") == "true"
     lifecycle = flags.get("web.enable-lifecycle") == "true"
     agent = flags.get("agent") == "true"
@@ -365,7 +482,7 @@ def escalation(flags: dict[str, str]) -> tuple[str, list[str]]:
     if flags.get("web.enable-otlp-receiver") == "true":
         notes.append("The OTLP receiver is on: anyone can push metrics into it.")
     if (admin and not agent) or lifecycle or receiver:
-        notes.append("This was read from /api/v1/status/flags; those endpoints were not called.")
+        notes.append(f"This was read from {flags_path}; those endpoints were not called.")
     if receiver:
         integrity = "H" if admin and not agent else "L"
         availability = "H" if (admin and not agent) or lifecycle else "N"
@@ -441,31 +558,61 @@ class PrometheusNoAuth(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        sent = [BUILDINFO]
+        learned: list[str] = []  # how the prefix was learned, for the excerpt
+        prefix = ""
         build = await ctx.http("GET", BUILDINFO)
+        if build.status == 404:
+            # Maybe a route prefix: Prometheus redirects / to it (see the docstring).
+            root = await ctx.http("GET", ROOT, max_body=ROOT_MAX_BODY)
+            sent.append(ROOT)
+            locations = root.header_values("location")
+            named = route_prefix(
+                root.status,
+                locations,
+                tls=ctx.service.tls,
+                address=ctx.address,
+                port=ctx.service.port,
+            )
+            if named is None:
+                return []  # not a redirect to a usable prefix
+            prefix = named
+            learned.append(
+                f"GET {BUILDINFO}: HTTP 404; GET {ROOT} -> {root.status} Location: {locations[0]}"
+            )
+            sent.append(prefix + BUILDINFO)
+            build = await ctx.http("GET", prefix + BUILDINFO)
         info = build_info(build.body) if build.status == 200 else None
         if info is None:
             return []  # 401 with basic auth, a front proxy, or not Prometheus
-        flags_response = await ctx.http("GET", FLAGS)
+        flags_path, targets_path, config_path = (prefix + p for p in (FLAGS, TARGETS, CONFIG))
+        sent += [flags_path, targets_path, config_path]
+        flags_response = await ctx.http("GET", flags_path)
         flags = server_flags(flags_response.body) if flags_response.status == 200 else None
         if flags is None:
             return []  # not a Prometheus server (Thanos, VictoriaMetrics, ...)
-        targets_response = await ctx.http("GET", TARGETS, max_body=BIG_BODY)
+        targets_response = await ctx.http("GET", targets_path, max_body=BIG_BODY)
         targets = active_targets(targets_response)
-        config_response = await ctx.http("GET", CONFIG, max_body=BIG_BODY)
+        config_response = await ctx.http("GET", config_path, max_body=BIG_BODY)
         config = loaded_config(config_response)
 
         flag_text = ", ".join(f"{key}={value}" for key, value in flags.items())
         excerpt = "\n".join(
             (
+                *learned,
                 f"version: {info.version} (revision {info.revision}, {info.go_version})",
                 f"flags: {flag_text}",
-                _targets_line(targets_response, targets),
-                _config_line(config_response, config),
+                _targets_line(targets_path, targets_response, targets),
+                _config_line(config_path, config_response, config),
             )
         )
-        component = Component("cpe", CPE, info.version, BUILDINFO)
-        request = f"GET {BUILDINFO}; GET {FLAGS}; GET {TARGETS}; GET {CONFIG}"
+        component = Component(
+            "cpe", CPE, info.version, prefix + BUILDINFO, display_name="Prometheus"
+        )
+        request = "; ".join(f"GET {path}" for path in sent)
         node = f"Prometheus {info.version}"
+        if prefix:
+            node += f" under the route prefix {prefix}"
         if targets is None and config is None:
             return [
                 Observation(
@@ -478,9 +625,10 @@ class PrometheusNoAuth(Plugin):
                     request=request,
                     confidence=Confidence.PROBABLE,
                     component=component,
+                    discriminator=prefix,
                 )
             ]
-        vector, notes = escalation(flags)
+        vector, notes = escalation(flags, flags_path)
         readable = _readable(targets, config)
         summary = " ".join([f"{node} answered its API without credentials: {readable}.", *notes])
         return [
@@ -492,6 +640,7 @@ class PrometheusNoAuth(Plugin):
                 redacted=True,
                 component=component,
                 cvss_v31=vector,
+                discriminator=prefix,
             )
         ]
 

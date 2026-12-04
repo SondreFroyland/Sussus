@@ -6,14 +6,14 @@ import os
 import sqlite3
 import stat
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
-from sussus.store.db import EngagementStore
+from sussus.store.db import SCHEMA_VERSION, EngagementStore, TriageRecord
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 
@@ -274,7 +274,7 @@ class TestSchema2:
         scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
         store.save_check_runs(scan, [CheckRun(host="h", port=1, plugin_id="p", status="ran")])
         version = store._db.execute("SELECT value FROM meta WHERE key = 'schema_version'")
-        assert version.fetchone() == ("3",)
+        assert version.fetchone() == (str(SCHEMA_VERSION),)
         assert store.web_targets(scan) == []
 
 
@@ -312,3 +312,70 @@ class TestSchema3:
         db.close()
         store = EngagementStore.read_only(path)
         assert store.web_targets("s") == [] and store.web_pages("s", "t") == []
+
+
+class TestSchema4Triage:
+    """Triage decisions live with the engagement, not with one scan: the same
+    finding id keeps its decision across rescans."""
+
+    def test_set_read_expiry_and_clear(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        assert store.triage() == {}
+        accepted = TriageRecord(
+            finding_id="f1",
+            state="accepted_risk",
+            reason="compensating control",
+            until="2027-01-31",
+            operator="ola",
+            decided_at="2026-12-04T10:00:00+00:00",
+        )
+        store.set_triage(accepted)
+        store.set_triage(
+            TriageRecord(
+                finding_id="f2",
+                state="false_positive",
+                reason="not that product",
+                until=None,
+                operator="ola",
+                decided_at="2026-12-04T10:00:00+00:00",
+            )
+        )
+        stored = store.triage()
+        assert stored["f1"] == accepted
+        assert stored["f2"].state == "false_positive"
+
+        # An expiry is inclusive: the decision holds through its last day.
+        assert stored["f1"].active(date(2027, 1, 31))
+        assert not stored["f1"].active(date(2027, 2, 1))
+        assert stored["f2"].active(date(2099, 1, 1))  # no expiry
+
+        # A second decision on the same finding replaces the first.
+        store.set_triage(accepted.replace(reason="renewed", until=None))
+        assert store.triage()["f1"].reason == "renewed"
+
+        assert store.clear_triage("f1") is True
+        assert store.clear_triage("f1") is False  # nothing left to clear
+        assert set(store.triage()) == {"f2"}
+
+    def test_unparsable_expiry_counts_as_active(self, tmp_path: Path) -> None:
+        # The CLI validates the date; a hand-edited database must not crash a
+        # report, and "cannot tell" is never silently "no longer suppressed".
+        store = EngagementStore(tmp_path / "e.sqlite")
+        store.set_triage(
+            TriageRecord(
+                finding_id="f1",
+                state="accepted_risk",
+                reason="r",
+                until="whenever",
+                operator="o",
+                decided_at="2026-12-04T10:00:00+00:00",
+            )
+        )
+        assert store.triage()["f1"].active(date(2099, 1, 1))
+
+    def test_a_read_only_store_before_schema_4_reads_as_empty(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).triage() == {}

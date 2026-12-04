@@ -8,14 +8,14 @@ import os
 import signal
 import sqlite3
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 import typer
 
 from sussus import __version__
-from sussus.audit.log import verify_audit_log
+from sussus.audit.log import AuditError, AuditLog, verify_audit_log
 from sussus.cli import wizard
 from sussus.discovery.models import Host
 from sussus.engagement.builder import (
@@ -69,7 +69,7 @@ from sussus.service.scan import (
     store_path_for,
     write_dry_run,
 )
-from sussus.store.db import EngagementStore
+from sussus.store.db import EngagementStore, TriageRecord, TriageState
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
@@ -92,11 +92,16 @@ db_app = typer.Typer(no_args_is_help=True, help="Local vulnerability database.")
 plugins_app = typer.Typer(no_args_is_help=True, help="Check plugins.")
 audit_app = typer.Typer(no_args_is_help=True, help="Audit log tools.")
 profiles_app = typer.Typer(no_args_is_help=True, help="Scan profiles (kinds of scan).")
+triage_app = typer.Typer(
+    no_args_is_help=True,
+    help="Record what the owner decided about a finding: accepted risk or false positive.",
+)
 app.add_typer(scope_app, name="scope")
 app.add_typer(db_app, name="db")
 app.add_typer(plugins_app, name="plugins")
 app.add_typer(audit_app, name="audit")
 app.add_typer(profiles_app, name="profiles")
+app.add_typer(triage_app, name="triage")
 
 EngagementArg = Annotated[Path, typer.Argument(help="Path to engagement.yaml", show_default=False)]
 ProfilesDirOption = Annotated[
@@ -1082,3 +1087,221 @@ def diff(
         typer.echo(json.dumps(diff_to_dict(result), indent=2, ensure_ascii=False))
     else:
         typer.echo(render_diff_text(result))
+
+
+# -- triage -------------------------------------------------------------------
+#
+# A decision belongs to the engagement, not to a scan: it is keyed by finding
+# id, which is stable for the same weakness on the same service, so it carries
+# over to the next scan. Nothing is deleted. Reports move a suppressed finding
+# into its own section, with the reason, and still count it on the cover.
+
+TriageIdArg = Annotated[
+    str, typer.Argument(metavar="FINDING_ID", help="Finding id (see the report or a scan).")
+]
+ReasonOption = Annotated[str, typer.Option("--reason", help="Why. Goes into the report.")]
+UntilOption = Annotated[
+    str | None,
+    typer.Option("--until", metavar="YYYY-MM-DD", help="Last day it holds (default: no end)."),
+]
+OperatorOption = Annotated[
+    str | None, typer.Option("--operator", help="Who decided (default: the account running this).")
+]
+AuditDirOption = Annotated[Path, typer.Option("--audit-dir", help="Directory for audit logs.")]
+
+
+def _triage_store(file: Path, data_dir: Path) -> tuple[LoadedEngagement, EngagementStore]:
+    loaded = _load(file)
+    return loaded, _open_store(loaded, data_dir)
+
+
+def _audit_triage(audit_dir: Path, engagement_id: str, event: str, data: dict[str, Any]) -> None:
+    """Record the decision in the hash-chained log, and print the new head.
+
+    The head moves, so a head stored after the last scan no longer verifies:
+    the operator needs this one.
+    """
+    path = audit_path_for(audit_dir, engagement_id)
+    try:
+        with AuditLog(path) as audit:
+            audit.write(event, data, durable=True)
+            records, digest = audit.head
+    except (AuditError, OSError) as exc:
+        _fail(f"cannot write audit log: {exc}")
+    typer.echo(f"Audit log  : {path}")
+    typer.echo(f"Audit head : {records} record(s), last hash {digest}")
+    typer.echo(f"             {_HEAD_ADVICE}")
+    typer.echo(
+        f"             Check it later with: sussus audit verify {_shell_argument(path)} "
+        f"--expect-records {records} --expect-hash {digest}"
+    )
+
+
+def _until_or_fail(until: str | None, today: date) -> str | None:
+    if until is None:
+        return None
+    try:
+        parsed = date.fromisoformat(until)
+    except ValueError:
+        _fail("--until must be a date, as YYYY-MM-DD")
+    if parsed < today:
+        _fail(f"--until {until} is in the past: such a decision would change nothing")
+    return parsed.isoformat()
+
+
+def _decide(
+    file: Path,
+    finding_id: str,
+    state: TriageState,
+    reason: str,
+    until: str | None,
+    operator: str | None,
+    data_dir: Path,
+    audit_dir: Path,
+) -> None:
+    if len(reason.strip()) < 3:
+        _fail("--reason must say why; a report shows it to the client")
+    now = _utc_now()
+    expiry = _until_or_fail(until, now.date())
+    loaded, store = _triage_store(file, data_dir)
+    try:
+        if not store.first_seen([finding_id]):
+            eid = loaded.engagement.info.id
+            _fail(f"no finding {finding_id!r} in the scans of engagement {eid}")
+        record = TriageRecord(
+            finding_id=finding_id,
+            state=state,
+            reason=reason.strip(),
+            until=expiry,
+            operator=operator or _os_user(),
+            decided_at=now.isoformat(),
+        )
+        store.set_triage(record)
+    except sqlite3.Error as exc:
+        _fail(f"cannot store the decision: {exc}")
+    finally:
+        store.close()
+    _audit_triage(
+        audit_dir,
+        loaded.engagement.info.id,
+        "triage",
+        {
+            "engagement": loaded.engagement.info.id,
+            "finding_id": finding_id,
+            "state": state,
+            "reason": record.reason,
+            "until": record.until,
+            "operator": record.operator,
+            "os_user": _os_user(),
+        },
+    )
+    end = "no end date" if record.until is None else f"through {record.until}"
+    typer.echo(f"{finding_id}: {state} ({end}). Reports list it as suppressed, with the reason.")
+
+
+@triage_app.command("accept")
+def triage_accept(
+    file: EngagementArg,
+    finding_id: TriageIdArg,
+    reason: ReasonOption,
+    until: UntilOption = None,
+    operator: OperatorOption = None,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: AuditDirOption = Path("audit"),
+) -> None:
+    """Accepted risk: the weakness is real and the owner chose to live with it."""
+    _decide(file, finding_id, "accepted_risk", reason, until, operator, data_dir, audit_dir)
+
+
+@triage_app.command("false-positive")
+def triage_false_positive(
+    file: EngagementArg,
+    finding_id: TriageIdArg,
+    reason: ReasonOption,
+    until: UntilOption = None,
+    operator: OperatorOption = None,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: AuditDirOption = Path("audit"),
+) -> None:
+    """False positive: the finding is wrong. Say what was checked and how."""
+    _decide(file, finding_id, "false_positive", reason, until, operator, data_dir, audit_dir)
+
+
+@triage_app.command("clear")
+def triage_clear(
+    file: EngagementArg,
+    finding_id: TriageIdArg,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: AuditDirOption = Path("audit"),
+) -> None:
+    """Undo a decision: the finding counts as open again."""
+    loaded, store = _triage_store(file, data_dir)
+    try:
+        if not store.clear_triage(finding_id):
+            _fail(f"no decision stored for finding {finding_id!r}")
+    except sqlite3.Error as exc:
+        _fail(f"cannot clear the decision: {exc}")
+    finally:
+        store.close()
+    _audit_triage(
+        audit_dir,
+        loaded.engagement.info.id,
+        "triage_cleared",
+        {
+            "engagement": loaded.engagement.info.id,
+            "finding_id": finding_id,
+            "os_user": _os_user(),
+        },
+    )
+    typer.echo(f"{finding_id}: decision removed; it counts as open again.")
+
+
+@triage_app.command("list")
+def triage_list(
+    file: EngagementArg,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """Show every decision in this engagement, and whether it still holds."""
+    _, store = _triage_store(file, data_dir)
+    try:
+        records = store.triage()
+        targets = store.finding_targets(records)
+    except sqlite3.Error as exc:
+        _fail(f"cannot read the decisions: {exc}")
+    finally:
+        store.close()
+    today = _utc_now().date()
+    rows = [
+        {
+            "finding_id": r.finding_id,
+            "state": r.state,
+            "reason": r.reason,
+            "until": r.until,
+            "active": r.active(today),
+            "operator": r.operator,
+            "decided_at": r.decided_at,
+            "target": _triage_target(targets.get(r.finding_id)),
+        }
+        for r in sorted(records.values(), key=lambda r: (r.decided_at, r.finding_id))
+    ]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, ensure_ascii=False))
+        return
+    if not rows:
+        typer.echo("No decisions recorded.")
+        return
+    for row in rows:
+        end = "no end date" if row["until"] is None else f"through {row['until']}"
+        if not row["active"]:
+            end += " (expired: it counts as open again)"
+        typer.echo(f"{row['finding_id']}  {row['state']}  {end}")
+        typer.echo(f"    {row['target']}  decided by {row['operator']} on {row['decided_at']}")
+        typer.echo(f"    {row['reason']}")
+
+
+def _triage_target(target: tuple[str, int | None, str] | None) -> str:
+    if target is None:
+        return "no scan in this store holds that finding any more"
+    host, port, plugin_id = target
+    return f"{host}{'' if port is None else f':{port}'} {plugin_id}"

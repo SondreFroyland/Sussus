@@ -90,7 +90,11 @@ DEBUG_SEGMENTS = frozenset(
 # may sit below a servlet context path or a management.context-path (/app/env,
 # /manage/trace): refused as the last segment at any depth, and as the segment
 # before a selector (/env/<name> reads one property, /configprops/<prefix>).
-DEBUG_LAST_SEGMENTS = frozenset({"env", "configprops", "dump", "trace", "heapdump", "jolokia"})
+# auditevents lists logins with their session ids (checked on Boot 1.5.22 under
+# management.context-path=/manage).
+DEBUG_LAST_SEGMENTS = frozenset(
+    {"env", "configprops", "dump", "trace", "heapdump", "jolokia", "auditevents"}
+)
 # Static-file extensions: /assets/env.js is a script, not /env by Spring MVC's
 # suffix match. Only DEBUG_LAST_SEGMENTS are judged this way: a heap dump,
 # jolokia or a profiler is refused whatever its extension.
@@ -98,9 +102,10 @@ STATIC_EXTENSIONS = frozenset(
     {"js", "mjs", "css", "map", "html", "htm", "txt", "md", "png", "jpg", "jpeg", "gif",
      "svg", "ico", "webp", "woff", "woff2", "ttf"}
 )  # fmt: skip
-# Boot 2+ endpoints with management.endpoints.web.base-path=/ (other users'
-# sessions and audit events): refused at the root only.
-DEBUG_ROOT_PATHS = frozenset({"sessions", "auditevents"})
+# Boot 2+ with management.endpoints.web.base-path=/: sessions (other users'
+# sessions) is refused at the root, and at any depth when asked with a
+# username, as Actuator's sessions endpoint is (deny_reason).
+DEBUG_ROOT_PATHS = frozenset({"sessions"})
 # Below /actuator/ only the discovery page itself may be fetched.
 ACTUATOR_SEGMENT = "actuator"
 
@@ -193,12 +198,37 @@ def _host_of(netloc_host: str) -> str | None:
 _SEPARATOR = re.compile(r"%2f|%5c|\\", re.IGNORECASE)
 _PROFILER_SEGMENTS = frozenset({"_profiler", "_wdt"})
 _PERCENT_U = re.compile(r"%u([0-9a-f]{4})", re.IGNORECASE)
-_USERINFO = re.compile(r"^((?:[a-z][a-z0-9+.-]*:)?//)[^/]*@", re.IGNORECASE)
+_LOCATION_HEAD = re.compile(r"^([a-z][a-z0-9+.-]*:)?([/\\]*)", re.IGNORECASE)
+_C0_AND_SPACE = "".join(chr(c) for c in range(0x21))
+
+
+def _percent_u(match: re.Match[str]) -> str:
+    code = int(match[1], 16)
+    if 0xD800 <= code <= 0xDFFF:
+        return match[0]  # a lone surrogate: no character, left as written
+    return quote(chr(code), safe="")
 
 
 def _decode_percent_u(path: str) -> str:
     """IIS's ``%uXXXX`` escapes, re-escaped as ordinary percent-escapes."""
-    return _PERCENT_U.sub(lambda m: quote(chr(int(m[1], 16)), safe=""), path)
+    return _PERCENT_U.sub(_percent_u, path)
+
+
+def _mask_view(text: str) -> str | None:
+    parts = text.split("/")
+    for i, part in enumerate(parts):
+        decoded = unquote(part).lower()
+        found = _names(decoded) & _PROFILER_SEGMENTS
+        if not found:
+            continue
+        rest = ["<token>" if p else p for p in parts[i + 1 :]]
+        if any(rest):
+            return "/".join(parts[: i + 1] + rest)
+        if decoded in _PROFILER_SEGMENTS:
+            return None  # "/_profiler/": no token
+        # More than the name in one segment ("_wdt.\\c0ffee" read leniently).
+        return "/".join([*parts[:i], min(found), "<token>"])
+    return None
 
 
 def mask_profile_tokens(path: str) -> str:
@@ -207,23 +237,33 @@ def mask_profile_tokens(path: str) -> str:
     that profile. The segment is read as ``debug_endpoint`` reads it (encoded
     names and separators, ``%u`` escapes, path parameters, trailing dots, an
     extension), and every non-empty segment after it is masked. A path with
-    something masked is shown with plain slashes. ``sussus.net.browser`` uses
-    this too."""
-    parts = _SEPARATOR.sub("/", _decode_percent_u(path)).split("/")
-    for i, part in enumerate(parts):
-        if _names(unquote(part).lower()) & _PROFILER_SEGMENTS:
-            rest = ["<token>" if p else p for p in parts[i + 1 :]]
-            if any(rest):
-                return "/".join(parts[: i + 1] + rest)
-            return path
+    something masked is shown with plain slashes; one found only as a lenient
+    server reads it (``%255Fwdt``) is shown that way. ``sussus.net.browser``
+    uses this too."""
+    for view in (_SEPARATOR.sub("/", _decode_percent_u(path)), _lenient(path)):
+        masked = _mask_view(view)
+        if masked is not None:
+            return masked
     return path
 
 
 def masked_location(location: str) -> str:
     """A ``Location`` header as stored: no query or fragment (an OAuth callback
-    carries its token in either), no credentials, profile tokens masked."""
-    text = re.split(r"[?#]", location.strip(), maxsplit=1)[0]
-    return mask_profile_tokens(_USERINFO.sub(r"\1", text))[:300]
+    carries its token in either), no credentials, profile tokens masked.
+
+    Credentials are dropped the way a browser would find them: tabs and
+    newlines removed, control characters trimmed, any run of slashes and
+    backslashes after an optional scheme, and an ``@`` before the next one
+    (``http:\\\\user:pw@h/``, ``https:user:pw@h/``)."""
+    text = location.translate({9: None, 10: None, 13: None}).strip(_C0_AND_SPACE)
+    text = re.split(r"[?#]", text, maxsplit=1)[0]
+    head = _LOCATION_HEAD.match(text)
+    prefix = head[0] if head else ""
+    rest = text[len(prefix) :]
+    authority = re.split(r"[/\\]", rest, maxsplit=1)[0]
+    if "@" in authority:
+        rest = rest[authority.rindex("@") + 1 :]
+    return mask_profile_tokens(prefix + rest)[:300]
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,10 +422,18 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
     ``deny_list``: a path segment or parameter name names a state-changing
     action, or an action parameter's value does.
     """
-    if any(p.startswith(prefix) for p in (url.path, _lenient(url.path)) for prefix in exclude):
-        return "excluded"
+    lenient = _lenient(url.path)
+    for prefix in exclude:
+        if url.path.startswith(prefix) or lenient.startswith(prefix):
+            return "excluded"
+        # An exclude written with escapes (/my%20files/), read the same way.
+        if lenient.startswith(_lenient(prefix)):
+            return "excluded"
     if debug_endpoint(url.path):
         return "debug_endpoint"
+    last = lenient.rstrip("/").rsplit("/", 1)[-1].lower()
+    if last == "sessions" and any(k.lower() == "username" for k, _ in url.query):
+        return "debug_endpoint"  # Actuator's sessions endpoint, at any base path
     for segment in url.path.split("/"):
         if segment and _denied_words(unquote(segment)):
             return "deny_list"

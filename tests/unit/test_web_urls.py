@@ -13,6 +13,7 @@ from sussus.web.urls import (
     deny_reason,
     inside,
     mask_profile_tokens,
+    masked_location,
     normalize,
     request_refusal,
     skipped_extension,
@@ -354,3 +355,101 @@ def test_a_redirect_to_a_profile_is_stored_masked() -> None:
         row = page_row(Page(url, 1, result))
         assert "1c3375" not in json.dumps(row), row
     assert str(row["data"]["redirect"]) == "https://h/cb"  # type: ignore[index]
+
+
+# Third review of the debug-endpoint rules.
+
+
+@pytest.mark.parametrize("path", ["/%uD800", "/_wdt/%uDFFF", "/%uD83D", "/a%udc00b"])
+def test_lone_surrogate_escapes_never_raise(path: str) -> None:
+    """A redirect to "/%uD800" once failed the whole web target."""
+    from sussus.net.browser import _loggable
+    from sussus.net.http import HttpResult
+    from sussus.web.model import Page
+    from sussus.web.stage import page_row
+
+    debug_endpoint(path)
+    mask_profile_tokens(path)
+    masked_location(path)
+    request_refusal("http://h" + path)
+    assert "<token>" in _loggable("http://h/_wdt/%uDFFF")
+    url = normalize("http://h/go")
+    assert url is not None
+    result = HttpResult("http://h/go", "10.0.0.1", 302, (("location", path),), b"", False)
+    assert page_row(Page(url, 1, result))["data"]["redirect"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        ("/manage/auditevents", "debug_endpoint"),  # Boot 1.x: logins with session ids
+        ("/manage/auditevents.json", "debug_endpoint"),
+        ("/app/auditevents", "debug_endpoint"),
+        ("/app/sessions?username=alice", "debug_endpoint"),  # Actuator's sessions
+        ("/sessions", "debug_endpoint"),
+        ("/api/sessions", None),
+    ],
+)
+def test_audit_events_and_sessions(raw: str, reason: str | None) -> None:
+    url = normalize(raw, BASE)
+    assert url is not None
+    assert deny_reason(url) == reason
+
+
+@pytest.mark.parametrize(
+    ("path", "masked"),
+    [
+        ("/%255Fprofiler/c0ffee", "/%5Fprofiler/<token>"),  # as a lenient server reads it
+        ("/app/%255Fwdt/c0ffee", "/app/%5Fwdt/<token>"),
+        ("/_profiler%253Bx/c0ffee", "/_profiler%3Bx/<token>"),
+        ("/_wdt%252e/c0ffee", "/_wdt%2e/<token>"),
+        ("/_wdt%252E%255Cc0ffee", "/_wdt/<token>"),
+        ("/%u00255Fwdt/c0ffee", "/%5Fwdt/<token>"),
+    ],
+)
+def test_double_encoded_profile_tokens_are_masked(path: str, masked: str) -> None:
+    from sussus.net.browser import _loggable
+
+    assert debug_endpoint(path)
+    assert mask_profile_tokens(path) == masked
+    assert _loggable("http://h" + path) == "http://h" + masked
+    url = normalize(path, BASE)
+    if url is not None and debug_endpoint(url.path):
+        assert "c0ffee" not in url.masked
+
+
+@pytest.mark.parametrize(
+    ("location", "stored"),
+    [
+        # Each of these is user:pw@h to a WHATWG URL parser.
+        ("http:\\\\user:pw@h/x", "http:\\\\h/x"),
+        ("\\\\user:pw@h/x", "\\\\h/x"),
+        ("/\\user:pw@h/x", "/\\h/x"),
+        ("http:///user:pw@h/x", "http:///h/x"),
+        ("https:user:pw@h/x", "https:h/x"),
+        ("ht\ttp://user:pw@h/x", "http://h/x"),
+        ("\x01http://user:pw@h/x", "http://h/x"),
+        ("https://u:p@h/cb#access_token=t", "https://h/cb"),
+        ("/profile/@me", "/profile/@me"),  # an @ in the path is no userinfo
+    ],
+)
+def test_a_stored_location_keeps_no_credentials(location: str, stored: str) -> None:
+    assert masked_location(location) == stored
+
+
+@pytest.mark.parametrize(
+    ("raw", "exclude"),
+    [
+        ("http://h/my%20files;jsessionid=ABC/report", "/my%20files/"),
+        ("http://h/caf%C3%A9;jsessionid=1/x", "/caf%C3%A9/"),
+        ("http://h/x/..;/caf%C3%A9/admin", "/caf%C3%A9/"),
+        ("http://h/caf%C3%A9%2Fadmin", "/caf%C3%A9/"),
+    ],
+)
+def test_excludes_written_with_escapes_still_match(raw: str, exclude: str) -> None:
+    url = normalize(raw)
+    assert url is not None
+    assert deny_reason(url, (exclude,)) == "excluded"
+    assert request_refusal(raw, (exclude,)) == "excluded"
+    other = normalize("http://h/cafe/x")
+    assert other is not None and deny_reason(other, (exclude,)) is None

@@ -1872,6 +1872,16 @@ The owner asked to fix three known limits and to verify what had not been verifi
   also those that only request `/` (hence the port probe); and on a TLS 1.2 mTLS port the
   certificate checks' failed handshakes skipped the protocol and cipher checks, which need
   only the ServerHello (hence no skipping for `tls`).
+
+  The Consul repro was scanned again with the final code (six Consul and CouchDB twins on
+  .200-.205, plain and TLS ports). Connect engine: no host degraded; on the
+  `verify_incoming` port 8501 three checks got a TLS alert, the port probe (`HEAD /`) got
+  one too, the other 18 HTTP checks were not sent, all six `tls-*` checks ran, and 8500 on
+  the same host kept its critical `consul-anonymous-access`; the other four hosts gave the
+  same 188 check runs and 20 findings as before the fix. Nmap with mTLS on 443 and plain
+  8500 (the scan that once ended with no check runs at all): two findings, the critical one
+  on 8500 and a self-signed certificate on 443. Lab state unchanged; Consul's own log of
+  `/v1/` requests matched the audit.
 - **Nmap on Windows.** Nmap sets `isr00t = 1` on Windows (`NmapOps.cc`), so with Npcap it
   would send raw SYN and ARP although Sussus describes an unprivileged scan there. Sussus
   now passes `--unprivileged` whenever it does not run Nmap privileged (`nmap.cc` clears
@@ -1887,7 +1897,8 @@ The owner asked to fix three known limits and to verify what had not been verifi
   the same finding as the connect engine. A second run with the fixes below passed
   everything except one loopback test that asserted too much (the client alone keeping a
   TLS 1.3 mTLS host out of the breaker; on Windows the rejection arrives as a reset more
-  often), now limited to TLS 1.2.
+  often), now limited to TLS 1.2. A third run on the final code passed every job (both
+  Windows images, both Pythons, WSL2 and IIS).
 - **WSL2**: Debian 13.5 under WSL2 (kernel 6.18) booted on windows-2025; Python 3.13.5,
   Nmap 7.95. Two failures: the RCDATA one above and `sussus scan` dying because
   Playwright's Node driver lacked `libatomic.so.1`; `find_browser` now reports a driver

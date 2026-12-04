@@ -1433,14 +1433,18 @@ Versions matched against known vulnerabilities:
   string"; agent/config/runtime.go), and Enterprise builds set the metadata to "ent" or
   "ent.<...>" (version/version.go `IsEnterprise`). `1.15.2+ent` would not compare as a
   version, so the check splits it: version 1.15.2, edition `enterprise`. No metadata is
-  `community` from 1.12.1 on, other metadata an unknown edition. Before 1.12.1 the field
-  is plain `config.Version` (v1.8.4, v1.11.0, v1.12.0, and the later v1.10.12, v1.11.7
-  and v1.11.11), and the 1.12.1 release note calls that a bug ("api: agent/self now
-  returns version with +ent suffix for Enterprise Consul", `.changelog/12961.txt`): an
-  older Enterprise agent reports a plain version. So a plain version below 1.12.1 (or one
-  that does not parse) has an unknown edition, and Enterprise-only CVEs (CVE-2020-25201,
-  CVE-2021-28156, CVE-2021-41805) stay conditional matches with the edition note instead
-  of being dropped. The evidence still shows the version as reported.
+  `community`, other metadata an unknown edition. Older Enterprise agents said `+ent` as
+  well: the fix (commit 346b68a4, PR 12961; release note "api: agent/self now returns
+  version with +ent suffix for Enterprise Consul") says tools "expect something like
+  1.12.0+ent for enterprise and simply 1.12.0 for OSS. This was accidentally broken during
+  the runup to 1.12.x", and Nomad 1.2.0 (November 2021, before Consul 1.12.0) tells
+  Enterprise from the `ent` metadata of this field (command/agent/consul/self.go `SKU`).
+  So only a plain 1.12.0 (and its pre-releases), or a version that does not parse, has an
+  unknown edition; there Enterprise-only CVEs stay conditional matches with the edition
+  note. A plain 1.8.4 is Community, and CVE-2020-25201 (enterprise 1.7.0-1.8.4 only) is
+  dropped. Not verified: the OSS tree cannot show what Enterprise 1.10.x and 1.11.x patch
+  releases built after May 2022 report (the fix went into 1.12.1). The evidence still
+  shows the version as reported.
 - Matcher, sw_edition: NVD lists some Consul versions for one edition only (e.g.
   CVE-2020-25201 only `consul:*:*:*:*:enterprise` 1.7.0-1.8.4; CVE-2024-10005 community
   1.4.1-<1.20.1 but enterprise 1.9.0-<1.15.15), and the matcher ignored the attribute. Now
@@ -1523,8 +1527,10 @@ Versions matched against known vulnerabilities:
   rare, and visible in the newer scan's evidence.
 
 Each change was reviewed adversarially: the prefix until a round found nothing new (one
-round of fixes); versions and matcher in three rounds, each with fixes, the last (the diff
-rule above) not re-reviewed. Not verified: a fully synced vulnerability database
+round of fixes); versions and matcher in three rounds, each with fixes; then a final review
+of the whole change in three rounds, each with fixes (the web-js-libraries exception to the
+diff rule, its wording, and the edition of plain Consul versions), followed by confirming
+rounds. Not verified: a fully synced vulnerability database
 (the Apache alias and the "all versions" rule on Nmap's httpd and Tomcat matches), a real
 Consul Enterprise agent, Solr 8.1-8.4, 8.6.0-8.6.2 and SolrCloud on 8.x, unprivileged Nmap
 (`-sT`) and Nmap 7.95, the full lab test with .170 (locally and in CI: `PLANTED`,
@@ -1657,9 +1663,15 @@ from the application's (it reads no message), and running it first would not hel
 Nmap or the web stage, so the verdict stays: a list with entries is High. The summary and
 excerpt of every non-empty list now say that the count may include errors this scan
 caused, so the log may have been empty before the scan. The 5.3 verdict applies only when
-nothing logged an error first, in practice a scan with a profile that runs this check
-alone (the empty-log recording was made with one, `checks.include: [elmah-log-exposed]`);
-the default-scan case is recorded as `172.28.0.166_8080_after-other-checks.json`.
+nothing logged an error first, in practice a connect-engine scan (`--engine connect`; a
+profile has no engine setting and `auto` means Nmap when it is installed) with no `web:`
+stage and a profile that runs this check alone, `checks: {categories: [], include:
+[elmah-log-exposed]}` (`include` alone adds to the default `categories: all`). Under Nmap
+the -sV probes (`GET /nmaplowercheck...`, `/HNAP1`, `/evox/about`, `POST /sdk`) are logged
+first; a reviewer found an ELMAH entry for each on .161. The empty-log recording was made
+with the connect engine and `categories: [smb]` plus that `include`, so nothing else
+reached 8080; the default-scan case is recorded as
+`172.28.0.166_8080_after-other-checks.json`.
 
 Adversarial review, round 4: the headline count was forgeable on ElmahCore 1.x. The summary
 took the number of errors listed from the distinct detail links between the table start and

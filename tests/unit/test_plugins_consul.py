@@ -533,13 +533,13 @@ def test_component_splits_off_the_build_metadata() -> None:
     assert component("") is None
 
 
-def test_plain_versions_before_1_12_1_have_no_known_edition() -> None:
-    # agent/self only says "+ent" from 1.12.1 (.changelog/12961.txt, a bug fix there), so
-    # an older plain version may be Enterprise: unknown edition, conditional matches.
-    for version in ("1.8.3", "1.11.11", "1.12.0", "1.12", "1.12.1.0", "dev"):
+def test_only_a_plain_1_12_0_has_no_known_edition() -> None:
+    # Enterprise agents said "+ent" before and after; only the runup to 1.12.x lost it
+    # (commit 346b68a4, fixed in 1.12.1): a plain 1.12.0 may be Enterprise.
+    for version in ("1.12.0", "1.12.0-rc1", "1.12", "1.12.1.0", "dev"):
         part = component(version)
         assert part is not None and (part.version, part.edition) == (version, "")
-    for version in ("1.12.1", "1.12.1-rc1", "1.13.0", "2.0.0"):
+    for version in ("1.8.3", "1.11.11", "1.12.1", "1.12.1-rc1", "1.13.0", "2.0.0"):
         part = component(version)
         assert part is not None and part.edition == "community"
     ent = component("1.8.3+ent")

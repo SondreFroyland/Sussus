@@ -56,8 +56,12 @@ probes and the web stage run before the checks stage: an ELMAH host logs those
 404s and 500s. In a default scan an empty log is therefore reported as High,
 listing the scan's own entries; the summary and excerpt say that the count may
 include them. The empty-log recording (``172.28.0.166_8080_empty.json``) was
-made with a scan profile that ran this check alone (``checks.include:
-[elmah-log-exposed]``); the default-scan recording
+made with the connect engine (``--engine connect``: a profile has no engine
+setting, and ``auto`` means Nmap when it is installed), no ``web:`` stage and
+a scan profile that ran no other check on port 8080 (``checks: {categories:
+[smb], include: [elmah-log-exposed]}``; ``categories: []`` with the same
+``include`` runs it alone, while ``include`` by itself adds to the default
+``categories: all``); the default-scan recording
 (``172.28.0.166_8080_after-other-checks.json``) shows the High with two such
 entries. Running this check first was rejected: Nmap and the web stage would
 still come before it.

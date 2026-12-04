@@ -85,14 +85,18 @@ CVE matching: a finding with agent/self carries the version as the component
 version to be part of the reported version string"): Enterprise builds set the
 metadata to "ent" or "ent.<...>" (version/version.go, IsEnterprise), so
 1.15.2+ent is matched as 1.15.2 with the edition "enterprise", a version without
-metadata from 1.12.1 on as "community" (NVD lists some versions for one edition
-only), and other metadata with the edition unknown. Before 1.12.1 the version is
-plain ``config.Version`` (v1.8.4, v1.11.0, v1.12.0, and the later v1.10.12,
-v1.11.7 and v1.11.11), and the 1.12.1 release note calls that a bug ("api:
-agent/self now returns version with +ent suffix for Enterprise Consul",
-.changelog/12961.txt): an Enterprise agent before 1.12.1 says no "+ent", so a
-plain version below 1.12.1 has the edition unknown, and Enterprise-only CVEs
-stay conditional matches instead of being dropped.
+metadata as "community" (NVD lists some versions for one edition only), and
+other metadata with the edition unknown. Older Enterprise agents said "+ent"
+too: the fix (commit 346b68a4, PR 12961, release note "api: agent/self now
+returns version with +ent suffix for Enterprise Consul") says tools "expect
+something like 1.12.0+ent for enterprise and simply 1.12.0 for OSS. This was
+accidentally broken during the runup to 1.12.x", and Nomad 1.2.0 (before Consul
+1.12.0) tells Enterprise from the "ent" metadata of this field
+(command/agent/consul/self.go ``SKU``). So only a plain 1.12.0 (and its
+pre-releases) has the edition unknown, and Enterprise-only CVEs stay
+conditional matches there; a plain version that does not parse is unknown too.
+Not verified: the OSS tree cannot show what Enterprise 1.10.x and 1.11.x patch
+releases built after May 2022 report.
 A hardened agent (no finding) is not matched, and ``sussus diff`` keeps the older
 scan's matches "not re-tested" then (rule 6 in ``report/diff.py``).
 
@@ -201,10 +205,10 @@ def component(version: str) -> Component | None:
     if plus:
         edition = "enterprise" if metadata.startswith("ent") else ""
     else:
-        # Before 1.12.1 Enterprise agents reported no "+ent" (1.12.1 release note).
+        # Only 1.12.0 Enterprise lost its "+ent" (commit 346b68a4, fixed in 1.12.1).
         numbers = _RELEASE.match(release)
-        known = numbers is not None and tuple(map(int, numbers.groups())) >= (1, 12, 1)
-        edition = "community" if known else ""
+        broken = numbers is None or tuple(map(int, numbers.groups())) == (1, 12, 0)
+        edition = "" if broken else "community"
     name = "Consul Enterprise" if edition == "enterprise" else "Consul"
     return Component("cpe", CPE, release, AGENT_SELF, edition=edition, display_name=name)
 

@@ -1231,6 +1231,95 @@ This round found nothing blocking, so the loop of reviews ends here.
 The lab job on 07a355e ran the GitHub runner out of disk (the family's Maven, PHP and Mono
 images). The job now removes toolchains the lab does not use before it starts.
 
+### Infra checks (2026-12-04): CouchDB, Solr, Consul, etcd, Prometheus
+
+The owner said go on with the list the debug entry ended with. Each product was researched
+by one agent from primary sources (the projects' docs and code on
+raw.githubusercontent.com; solr.apache.org, etcd.io and NVD were not reachable) and from
+real containers. A second agent then tried to refute each proposal; its verified
+corrections changed the design. Each check was built with its lab twins and recordings and
+reviewed by two more agents, one looking at safety and secrets and one at false positives
+and negatives. About 45 verified findings were fixed. Five checks, category `service`, GET
+only, evidence keeps versions, status codes and counts:
+
+- `couchdb-no-auth` (5984, 6984): `GET /` must be Apache CouchDB's welcome document.
+  Couchbase Sync Gateway's lookalike and the Couchbase and Cloudant vendors are refused.
+  Then three verdicts:
+  - Admin party: `GET /_session` without credentials returns the `_admin` role. Critical,
+    and nothing more is requested. 3.x refuses to start without an admin, but deleting the
+    last admin at runtime gives admin party again (shown on 3.5.1).
+  - Open databases: `GET /_all_dbs?limit=100` lists databases, and `GET /<db>` is sent for
+    at most 20 listed names. Excluded are `_*`, `userdb-*` and names with `/`: a decoding
+    proxy turns `/a%2Fb` into a document read. High (7.5) when a readable database holds
+    documents.
+  - Listing only: medium.
+
+  Database names are counted and hashed, never stored.
+- `solr-no-auth` (8983): `GET /solr/admin/info/system?wt=json`, then CoreAdmin `STATUS`
+  with `indexInfo=false`, the one read-only action. It never sends another action or calls
+  logging, auth or config handlers.
+  - No authentication plugin: critical, every API is open. `{"tls": false}` on SolrCloud
+    and Solr 10 still means no plugin.
+  - A plugin with `blockUnknown: false` and the core list readable: medium. Which actions
+    are open depends on the authorization rules, which are not tried.
+  - Before 8.6 there is no `security` block (a reviewer saw this on 5.5, 6.6 and 7.7). An
+    anonymous core list there is critical: both possible setups normally leave everything
+    open.
+  - A 401 or 403 on STATUS gives nothing, as in `elasticsearch-no-auth`.
+- `consul-anonymous-access` (8500, 8501): `GET /v1/agent/self`, `/v1/catalog/services` and
+  `/v1/kv/?keys&separator=/`. The KV request returns top-level prefixes only, never values.
+  - ACLs off on a server agent: critical. The text says when remote script checks are on,
+    the configuration Consul itself logs as DANGEROUS. No check is ever registered.
+  - Client agents: a reviewer showed that a client without ACLs, joined to servers that
+    enforce them, looked open. Now `GET /v1/agent/members` is read for such an agent, and
+    the servers' `acls` serf tag decides.
+  - Catalog-only exposure gives nothing: anonymous service and node read is usually granted
+    on purpose for DNS.
+  - Service and KV names are not even hashed: they are short and guessable.
+- `etcd-no-auth` (2379): three requests.
+  - `GET /version`.
+  - `GET /metrics`: `etcd_debugging_auth_revision` 1 means v3 RBAC was never set up. Enabling
+    it needs a root user, and every user or role change commits a new revision.
+  - `GET /v3/kv/range`: a GET to a POST-only gateway route. 405 or 501 shows the gateway is
+    mounted. 3.3 uses `/v3beta` and 3.2 `/v3alpha`.
+
+  Below 3.6 it also sends `GET /v2/auth/enable`. The critic caught that the proposed
+  `GET /v2/keys` returns the top-level values, so it is never sent. A catch-all server that
+  copies `/version` is refused. A rare false positive is documented: auth enabled on 3.0
+  and no user changed since.
+- `prometheus-no-auth` (9090): `GET /api/v1/status/buildinfo` and `/status/flags`. The flags
+  must have `config.file`, `storage.tsdb.path` and the two `web.enable-*` keys, which
+  refuses Thanos and VictoriaMetrics. Then targets and config, up to 4 MiB each, are read
+  for counts only.
+  - Base medium (5.3): Prometheus's security model expects untrusted readers, and typed
+    secrets come back as `<secret>`.
+  - The flags raise the vector without calling those endpoints: the admin API outside agent
+    mode 9.4, lifecycle 8.2, remote-write or OTLP receiver at least `I:L`.
+  - The version goes to local CVE matching as CPE `prometheus:prometheus`. That spelling was
+    not checked against NVD (not reachable): check it against the synced database.
+
+Also fixed in the web stage: Prometheus, Consul and etcd link to Go's `/debug/pprof/`,
+whose `profile?debug=1` runs a 30-second CPU profile. `pprof` joined `DEBUG_SEGMENTS`.
+
+Lab (`lab/compose.d/infra.yml`, .150-.160, IPv4 only): CouchDB 2.3.1 admin party, 3.5.1
+hardened, 3.5.1 with open databases; Solr 9.11.0 open and with BasicAuth; Consul 1.22.7
+without ACLs (with script checks) and with deny; etcd 3.6.17 open and with RBAC; Prometheus
+3.16.0 open (admin and lifecycle on) and with basic auth. Every healthcheck passes only
+once the planted data is in place and an anonymous client sees the promised state.
+`lab_state()` reads each twin's data, revisions and (Prometheus) the request counters of
+the admin, lifecycle, debug and query handlers, so a call to one of them would show. Run
+from the merged compose file on a Docker network from this host (connect engine, all ports
+of the lab test, twice):
+- the six planted findings were found;
+- no twin had a finding other than the general HTTP ones;
+- every state was unchanged;
+- the Prometheus canary user name was in no report.
+
+Not verified: Nmap's names and TLS detection for these ports (Nmap is not installed here;
+the checks match by port), CouchDB 6984 and Consul 8501 over TLS, Solr 8.0-8.5, older
+Consul and etcd versions beyond those run in scratch containers (listed in each module's
+docstring), Prometheus behind a route prefix (not covered), Windows/WSL.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

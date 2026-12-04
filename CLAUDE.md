@@ -41,7 +41,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`lab/compose.d/debug.yml`; Symfony from Ubuntu's packages, ASP.NET on Mono). The web
   stage never requests debug endpoints (`debug_endpoint` in `web/urls.py`, also in the
   browser, robots.txt sitemaps and `WebContext.fetch`). Reviewed adversarially (decision
-  log). Next: CouchDB, Solr, Consul, etcd, Prometheus; ELMAH has no check yet.
+  log). ELMAH has no check yet.
+- Infra checks (2026-12-04, same branch): `couchdb-no-auth`, `solr-no-auth`,
+  `consul-anonymous-access`, `etcd-no-auth`, `prometheus-no-auth` (50 checks), lab
+  .150-.160 (`lab/compose.d/infra.yml`, sources in `lab/infra/<product>/`). Researched,
+  challenged and reviewed adversarially (decision log); `pprof` is a debug segment now.
+  Not run under Nmap (not installed in the cloud sessions) or on Windows/WSL.
 - Web application testing, milestones 0-8 done (2026-12-03, branch
   `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
   `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page

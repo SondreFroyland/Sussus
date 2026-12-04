@@ -49,7 +49,12 @@ from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
 from sussus.plugins.api import Component, Plugin, ProbeContext
-from sussus.plugins.context import LiveProbeContext, NseRunner, RecordingContext
+from sussus.plugins.context import (
+    LiveProbeContext,
+    NseRunner,
+    RecordingContext,
+    port_answers,
+)
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
 from sussus.plugins.replay import transcript
@@ -658,6 +663,7 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
+                port_answers=lambda host, service: port_answers(net, http, host, service),
             )
 
         stop = asyncio.Event()

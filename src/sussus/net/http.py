@@ -274,14 +274,22 @@ def _tls_alert(exc: BaseException, handled_by_caller: BaseException | None) -> b
     Go's ``RequireAndVerifyClientCert``) sends "certificate required" or
     "handshake failure": the host answered, so this is no sign of a host that
     is struggling. An EOF or a reset during the handshake is not an alert and
-    still counts. The walk is the one in ``_was_refused``.
+    still counts, and so does a timeout: a read that waits for TLS data is
+    cancelled inside an ``ssl.SSLWantReadError`` handler, so the walk stops at
+    the first timeout or cancellation. Only a plain ``ssl.SSLError`` (or a
+    certificate verification error) is an alert. The walk is the one in
+    ``_was_refused``.
     """
+    if isinstance(exc, httpx.TimeoutException):
+        return False
     cause: BaseException | None = exc
     for _ in range(8):
         if cause is None or cause is handled_by_caller:
             return False
+        if isinstance(cause, TimeoutError | asyncio.CancelledError):
+            return False
         if isinstance(cause, ssl.SSLError):
-            return not isinstance(cause, ssl.SSLEOFError | ssl.SSLSyscallError)
+            return type(cause) in (ssl.SSLError, ssl.SSLCertVerificationError)
         cause = cause.__cause__ or cause.__context__
     return False
 

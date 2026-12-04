@@ -653,3 +653,53 @@ async def test_a_host_that_stops_answering_keeps_what_was_found() -> None:
         (80, "late", "no_result", "host stopped answering"),
     ]
     assert result.notes[-1] == "10.20.0.5: stopped answering; remaining checks not run"
+
+
+class _RejectedOn8443(Finds):
+    def __init__(self, plugin_id: str, category: str = "web") -> None:
+        self.meta = meta(id=plugin_id, category=category)
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        if ctx.service.port == 8443:
+            raise ConnectionResetError
+        return await super().run(ctx)
+
+
+async def test_a_port_that_answers_the_probe_keeps_its_checks() -> None:
+    asked: list[int] = []
+
+    async def answers(host: Host, service: Service) -> bool:
+        asked.append(service.port)
+        return True
+
+    checks = CheckEngine(
+        [_RejectedOn8443(f"check-{n}") for n in range(6)],
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+        port_answers=answers,
+    )
+    https = Service(port=8443, name="http", tls=True)
+    result = await checks.check_host(Host(address="10.20.0.5", services=(https,)))
+    assert asked == [8443]  # once, however many checks fail after it
+    assert result.runs == 6
+    assert {r.detail for r in result.checks} == {"ConnectionResetError"}
+
+
+async def test_handshake_only_checks_are_never_skipped() -> None:
+    async def silent(host: Host, service: Service) -> bool:
+        return False
+
+    plugins = [_RejectedOn8443(f"web-{n}") for n in range(3)]
+    plugins += [_RejectedOn8443(f"tls-{n}", category="tls") for n in range(4)]
+    checks = CheckEngine(
+        plugins,
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+        port_answers=silent,
+    )
+    https = Service(port=8443, name="http", tls=True)
+    result = await checks.check_host(Host(address="10.20.0.5", services=(https,)))
+    assert result.runs == 7
+    assert NO_ANSWER_DETAIL not in {r.detail for r in result.checks}

@@ -26,7 +26,7 @@ from sussus.discovery.models import Service
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
-from sussus.web.urls import debug_endpoint, denied_name
+from sussus.web.urls import debug_endpoint, denied_name, request_refusal
 
 __all__ = [
     "AppliesTo",
@@ -47,6 +47,7 @@ __all__ = [
     "denied_name",
     "fingerprint",
     "redact_pairs",
+    "request_refusal",
 ]
 
 Category = Literal["tls", "ssh", "web", "service", "smb", "rdp", "dns", "other"]

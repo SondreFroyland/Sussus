@@ -103,5 +103,9 @@ docker compose -f lab/docker-compose.yml exec scanner \
 docker compose -f lab/docker-compose.yml down -v
 ```
 
+With every `compose.d/*.yml`, start the lab in two waves on a small machine, as the
+integration test does: first every service except `infra-*`, then everything. Building
+and starting all of it at once left MariaDB too little time to start on a CI runner.
+
 Never add `ports:` mappings to the compose file: the lab services must not be
 reachable from outside the Docker host.

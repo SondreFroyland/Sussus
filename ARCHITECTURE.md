@@ -1195,6 +1195,25 @@ verifier), confirmed one more blocking gap and five smaller ones:
 - Tests that only one rule can satisfy now cover the trailing-dot rule and the sitemap's
   `.xml` requirement.
 
+A third round (same shape) confirmed one blocking finding and four smaller ones, all
+fixed with tests:
+
+- Blocking: a lone surrogate escape (`Location: /%uD800`) made the new `%u` decoding
+  raise, so one redirect failed the whole web target, and the browser lost audit records.
+  Surrogates are now left as written.
+- `/manage/auditevents` (Boot 1.x below a management context path) lists logins with
+  their session ids. A verifier built a Boot 1.5.22 app and took over a session with one.
+  `auditevents` now joins the names refused at any depth. Actuator's `sessions` is refused
+  at the root, and at any depth when asked with a `username`.
+- Double-encoded profiler paths (`%255Fwdt`) were refused but stored unmasked. The masker
+  now also reads the path as a lenient server does.
+- A stored `Location` kept credentials in shapes a browser reads as userinfo
+  (`http:\\user:pw@h`, `https:user:pw@h`, a tab in the scheme). Credentials are now
+  dropped from any `@` before the first path separator.
+- Excludes written with escapes (`/my%20files/`) stopped matching paths with
+  `;jsessionid=` once the lenient reading decoded the path. The exclude is now read the
+  same way.
+
 The lab job on 07a355e ran the GitHub runner out of disk (the family's Maven, PHP and Mono
 images). The job now removes toolchains the lab does not use before it starts.
 

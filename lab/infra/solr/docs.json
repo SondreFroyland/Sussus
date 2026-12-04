@@ -1,0 +1,5 @@
+[
+  { "id": "lab-1", "title_s": "Lab invoice 1001", "customer_s": "Example Customer A" },
+  { "id": "lab-2", "title_s": "Lab invoice 1002", "customer_s": "Example Customer B" },
+  { "id": "lab-3", "title_s": "Lab invoice 1003", "customer_s": "Example Customer C" }
+]

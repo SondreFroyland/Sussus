@@ -1,0 +1,296 @@
+name: Verify on Windows
+
+# Throwaway verification, not CI. Push to the branch below (or start it by hand),
+# read the artifacts, then delete the branch and this file. Three jobs:
+#   dev       Sussus on Windows the way the owner runs it (python -m uv; a checkout
+#             under a directory with "å"): sync, ruff, mypy, pytest, a dry run, and
+#             real scans of a local HTTP server with the connect and Nmap engines.
+#   iis-elmah The ELMAH check against IIS 10 and .NET Framework 4.8 in Windows
+#             containers (lab/windows/iis-elmah), driven by lab/windows/winlab.py.
+#   wsl-probe Whether WSL2 starts on a hosted runner at all (nested virtualisation is
+#             "not officially supported" there), and if so the Linux tests inside it.
+# Facts this relies on (checked 2026-12-04): windows-2022 has Docker 29.7.2 and caches
+# mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2022 at
+# sha256:ec04e733...; windows-2025 lists WSL2 3.0.5.0; Windows runners run as an
+# administrator with UAC off; a private repository's Windows runner has 2 CPUs,
+# 8 GB and a 14 GB SSD, and its minutes count double.
+
+on:
+  push:
+    branches: [claude/verify-windows-1796411035]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.13"
+  # The newest Nmap with a public Windows zip: from 7.95 on the zip is only built for
+  # the OEM edition (nmap commit 3fa1e58a, "Avoid building Win32 zipfile for non-OEM",
+  # 2024-01-29), and the non-OEM installer refuses /S unless Npcap is already there
+  # (mswin32/nsis/Nmap.nsi). The zip has no Npcap, so Nmap runs in connect() mode.
+  NMAP_VERSION: "7.94"
+
+jobs:
+  dev:
+    name: Sussus on ${{ matrix.os }}, Python ${{ matrix.python }} (${{ matrix.dir }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # windows-2025 has the kernel of Windows 11 24H2 (build 26100).
+          - { os: windows-2025, python: "3.12", dir: "Sårbarhetsscanner" }
+          - { os: windows-2025, python: "3.13", dir: "Sårbarhetsscanner" }
+          - { os: windows-2022, python: "3.12", dir: "Sussus" }
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ matrix.dir }}
+    env:
+      OUT: ${{ github.workspace }}\out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ matrix.dir }}
+      - name: Runner facts
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force $env:OUT | Out-Null
+          cmd /c ver
+          python --version
+          Get-Location
+          Get-Volume -DriveLetter ($PWD.Path.Substring(0, 1)) | Format-List FileSystemType, SizeRemaining
+      - name: Install uv as a Python module (the owner's setup)
+        run: python -m pip install --disable-pip-version-check "uv==$env:UV_VERSION"
+      - name: python -m uv sync
+        run: python -m uv sync --locked --python ${{ matrix.python }}
+      - name: Ruff lint
+        id: ruff
+        continue-on-error: true
+        run: python -m uv run --locked ruff check .
+      - name: Ruff format
+        id: format
+        continue-on-error: true
+        run: python -m uv run --locked ruff format --check .
+      - name: mypy
+        id: mypy
+        continue-on-error: true
+        run: python -m uv run --locked mypy
+      - name: pytest
+        id: pytest
+        continue-on-error: true
+        run: >-
+          python -m uv run --locked pytest -p no:cacheprovider -rs --durations=25
+          --junitxml "$env:OUT\junit.xml"
+      - name: Dry run of the example engagement
+        id: dryrun
+        continue-on-error: true
+        run: python -m uv run --locked sussus scan examples/engagement.example.yaml --dry-run
+      - name: Nmap ${{ env.NMAP_VERSION }} (zip, no Npcap)
+        id: nmap
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: |
+          $zip = "nmap-$env:NMAP_VERSION-win32.zip"
+          Invoke-WebRequest "https://nmap.org/dist/$zip" -OutFile $zip
+          Invoke-WebRequest "https://nmap.org/dist/sigs/$zip.digest.txt" -OutFile "$zip.digest.txt"
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          # The digest file groups the hex digits with spaces and lines: compare without them.
+          $digests = (Get-Content -Raw "$zip.digest.txt") -replace '\s', ''
+          if ($digests -notmatch $hash) {
+            Get-Content "$zip.digest.txt"
+            throw "sha256 $hash of $zip is not in $zip.digest.txt"
+          }
+          Expand-Archive $zip -DestinationPath .
+          $dir = Join-Path $PWD "nmap-$env:NMAP_VERSION"
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
+          & "$dir\nmap.exe" --version
+          if ($LASTEXITCODE) { throw "nmap --version exited $LASTEXITCODE" }
+      - name: Scan a local HTTP server (connect and Nmap engines)
+        id: localscan
+        continue-on-error: true
+        run: |
+          $server = Start-Process -PassThru -NoNewWindow python `
+            -ArgumentList '-m', 'http.server', '8080', '--bind', '127.0.0.1', '--directory', $env:RUNNER_TEMP
+          try {
+            Start-Sleep -Seconds 2
+            python -m uv run --locked python lab/windows/winlab.py localscan --port 8080 --out "$env:OUT\localscan"
+            if ($LASTEXITCODE) { throw "winlab.py localscan exited $LASTEXITCODE" }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dev-${{ matrix.os }}-py${{ matrix.python }}
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
+      - name: Verdict
+        if: always()
+        env:
+          OUTCOMES: >-
+            ruff=${{ steps.ruff.outcome }} format=${{ steps.format.outcome }}
+            mypy=${{ steps.mypy.outcome }} pytest=${{ steps.pytest.outcome }}
+            dryrun=${{ steps.dryrun.outcome }} nmap=${{ steps.nmap.outcome }}
+            localscan=${{ steps.localscan.outcome }}
+        run: |
+          "$env:OUTCOMES" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+          if ("$env:OUTCOMES" -match '=(failure|cancelled|skipped)') { exit 1 }
+
+  iis-elmah:
+    name: ELMAH on IIS and .NET Framework 4.8 (Windows containers)
+    # Process isolation needs the host's build (20348): ltsc2022 images on windows-2022.
+    # windows-2025 (26100) would need Hyper-V isolation, i.e. nested virtualisation.
+    runs-on: windows-2022
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BASE: mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2022@sha256:ec04e733695f49a0dc9132184f6b06704866b34f422004093c1972512c86259e
+      OUT: ${{ github.workspace }}\out
+    steps:
+      - uses: actions/checkout@v7
+      - name: Docker engine running (Windows containers)
+        run: |
+          $service = Get-Service docker
+          if ($service.Status -ne 'Running') { Start-Service docker }
+          (Get-Service docker).Status
+      - name: Runner and Docker facts
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force $env:OUT | Out-Null
+          cmd /c ver
+          docker version
+          docker info
+          docker images --digests
+          docker network ls
+      - name: Base image is cached (otherwise the build pulls about 2.4 GB)
+        continue-on-error: true
+        run: |
+          docker image inspect --format '{{.Id}} {{json .Config.Entrypoint}} {{.OsVersion}}' $env:BASE
+          if ($LASTEXITCODE) { throw "not cached: $env:BASE" }
+      - name: Install uv and sync
+        run: |
+          python -m pip install --disable-pip-version-check "uv==$env:UV_VERSION"
+          python -m uv sync --locked --python 3.12
+          if ($LASTEXITCODE) { throw "uv sync exited $LASTEXITCODE" }
+      - name: Nmap ${{ env.NMAP_VERSION }} (zip, no Npcap)
+        id: nmap
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: |
+          $zip = "nmap-$env:NMAP_VERSION-win32.zip"
+          Invoke-WebRequest "https://nmap.org/dist/$zip" -OutFile $zip
+          Invoke-WebRequest "https://nmap.org/dist/sigs/$zip.digest.txt" -OutFile "$zip.digest.txt"
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          $digests = (Get-Content -Raw "$zip.digest.txt") -replace '\s', ''
+          if ($digests -notmatch $hash) {
+            Get-Content "$zip.digest.txt"
+            throw "sha256 $hash of $zip is not in $zip.digest.txt"
+          }
+          Expand-Archive $zip -DestinationPath .
+          $dir = Join-Path $PWD "nmap-$env:NMAP_VERSION"
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
+          & "$dir\nmap.exe" --version
+          if ($LASTEXITCODE) { throw "nmap --version exited $LASTEXITCODE" }
+      - name: NuGet packages for the image (sha256-pinned)
+        run: |
+          python -m uv run --locked python lab/windows/winlab.py packages --out lab/windows/iis-elmah/pkg
+          if ($LASTEXITCODE) { throw "winlab.py packages exited $LASTEXITCODE" }
+      - name: Build the IIS image
+        run: |
+          $took = Measure-Command {
+            docker build -t sussus-iis-elmah:ci lab/windows/iis-elmah | Out-Host
+          }
+          if ($LASTEXITCODE) { throw "docker build exited $LASTEXITCODE" }
+          "docker build took $([int]$took.TotalSeconds) s" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+      - name: Plant, record, probe and scan
+        id: elmah
+        run: |
+          python -m uv run --locked python lab/windows/winlab.py elmah --image sussus-iis-elmah:ci --out "$env:OUT\elmah"
+          if ($LASTEXITCODE) { throw "winlab.py elmah exited $LASTEXITCODE" }
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker ps -a
+          foreach ($c in (docker ps -aq --filter name=winlab-)) { docker logs $c }
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: iis-elmah
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
+
+  wsl-probe:
+    name: WSL2 on windows-2025 (probe)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    # GitHub: nested virtualisation is "technically possible" but "not officially
+    # supported"; any result here is informational and never fails the run.
+    continue-on-error: true
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Sårbarhetsscanner
+      - name: Virtualisation facts
+        run: |
+          Get-CimInstance Win32_ComputerSystem | Format-List Model, HypervisorPresent
+          Get-CimInstance Win32_Processor | Format-List Name, VirtualizationFirmwareEnabled, SecondLevelAddressTranslationExtensions
+          wsl --version
+          wsl --status
+          wsl --list --verbose
+          exit 0
+      - name: Install Debian under WSL2
+        id: install
+        timeout-minutes: 10
+        run: |
+          wsl --set-default-version 2
+          wsl --install --distribution Debian --no-launch --web-download
+          if ($LASTEXITCODE) { throw "wsl --install exited $LASTEXITCODE" }
+          wsl --list --verbose
+      - name: Boot it (as root, no first-run user)
+        id: boot
+        timeout-minutes: 5
+        run: |
+          wsl --distribution Debian --user root -- sh -c 'uname -a; cat /etc/os-release; cat /proc/version'
+          if ($LASTEXITCODE) { throw "wsl exited $LASTEXITCODE" }
+          wsl --list --verbose
+      - name: Linux tests inside WSL2, the owner's way (uv in ~/.local/bin, venv off /mnt)
+        if: steps.boot.outcome == 'success'
+        timeout-minutes: 25
+        run: |
+          # D:\a\x -> /mnt/d/a/x, done here: wslpath's output would come back through the
+          # console code page, which mangles "å".
+          function ConvertTo-WslPath([string]$Path) {
+            '/mnt/' + $Path.Substring(0, 1).ToLower() + ($Path.Substring(2) -replace '\\', '/')
+          }
+          $repo = ConvertTo-WslPath "$env:GITHUB_WORKSPACE\Sårbarhetsscanner"
+          $script = @'
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq && apt-get install -y -qq python3 python3-venv nmap >/dev/null
+          python3 -m venv /root/.uvenv && /root/.uvenv/bin/pip install -q "uv==UV_VERSION"
+          mkdir -p /root/.local/bin && ln -sf /root/.uvenv/bin/uv /root/.local/bin/uv
+          export PATH="/root/.local/bin:$PATH" UV_PROJECT_ENVIRONMENT=/root/.venvs/sussus UV_LINK_MODE=copy
+          cd "REPO"
+          python3 --version; nmap --version | head -1
+          uv run --locked pytest -p no:cacheprovider -q
+          '@
+          $script = $script.Replace('UV_VERSION', $env:UV_VERSION).Replace('REPO', $repo)
+          # A file with LF endings: a multi-line argument does not survive wsl.exe.
+          $file = Join-Path $env:RUNNER_TEMP 'wsl-tests.sh'
+          [IO.File]::WriteAllText($file, $script.Replace("`r`n", "`n"))
+          wsl --distribution Debian --user root -- bash (ConvertTo-WslPath $file)
+          if ($LASTEXITCODE) { throw "tests in WSL exited $LASTEXITCODE" }

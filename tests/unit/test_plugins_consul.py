@@ -197,7 +197,7 @@ async def test_client_agent_with_remote_script_checks_and_filtered_cluster() -> 
     assert observation.confidence is Confidence.CONFIRMED
     assert observation.cvss_v31 == ""
     assert "DANGEROUS" in observation.summary and "Its servers enforce ACLs" in observation.summary
-    assert "1 server(s), servers' ACLs: enabled" in observation.excerpt
+    assert "1 server, servers' ACLs: enabled" in observation.excerpt
     assert "10.231.56" not in observation.excerpt and "consul-0" not in observation.excerpt
     assert observation.request.endswith(f"GET {MEMBERS}")
 
@@ -226,7 +226,7 @@ async def test_client_agent_script_checks_behind_allow_write_http_from_is_probab
     data = _case((200, _agent(server=False, debug=debug)), b"{}", b"[]", members=(403, b""))
     [observation] = await _run(data)
     assert observation.confidence is Confidence.PROBABLE
-    assert "DANGEROUS" not in observation.summary and "1 network(s)" in observation.summary
+    assert "DANGEROUS" not in observation.summary and "1 network in" in observation.summary
     assert "could not be read" in observation.summary
     assert "10.0.0.0" not in observation.summary + observation.excerpt
 
@@ -235,7 +235,7 @@ async def test_client_agent_of_an_open_cluster_is_open() -> None:
     # A 1.22.7 client without ACLs joined to the open lab server: its serf tag says acls=0.
     data = _case((200, CLIENT), DNS, b'["config/","lab/"]', members=(200, _members("0", "0")))
     [observation] = await _run(data)
-    assert "has ACLs disabled, and so do its 2 server(s)" in observation.summary
+    assert "has ACLs disabled, and so do its 2 servers" in observation.summary
     assert observation.title == "" and observation.cvss_v31 == ""
     assert observation.confidence is Confidence.CONFIRMED
 
@@ -266,7 +266,7 @@ async def test_server_with_allow_write_http_from() -> None:
     [observation] = await _run(_case((200, _agent(debug=debug)), b'{"consul":[]}', b"[]"))
     assert observation.confidence is Confidence.CONFIRMED  # reads are never limited
     assert observation.cvss_v31 == READ  # writes are limited to networks not seen from here
-    assert "limited to the 1 network(s)" in observation.summary
+    assert "limited to the 1 network in" in observation.summary
     assert "DANGEROUS" not in observation.summary
     assert "10.0.0.0" not in observation.excerpt
 

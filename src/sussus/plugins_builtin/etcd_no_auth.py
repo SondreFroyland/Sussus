@@ -1,4 +1,4 @@
-"""etcd serves its client API without a client certificate and with v3 RBAC off.
+"""etcd serves its client API without a client certificate, with v3 RBAC off or v2 open.
 
 GET requests only, never a key or a value:
 
@@ -231,10 +231,13 @@ class EtcdNoAuth(Plugin):
         cvss_v31="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
         cwe=("CWE-306",),
         description=(
-            "The etcd client API answers without a client certificate and v3 role-based access "
-            "control (RBAC) is off. Anyone who can reach the port can read every key (often "
-            "Kubernetes state, configuration and secrets), write and delete keys, and run "
-            "maintenance operations such as defragmentation, alarms and member changes."
+            "The etcd client API answers without a client certificate, and keys can be read "
+            "and written without credentials: either v3 role-based access control (RBAC) is "
+            "off, or (etcd 3.5 and older) the v2 API is on without v2 authentication. With v3 "
+            "RBAC off, anyone who can reach the port can read every key (often Kubernetes "
+            "state, configuration and secrets), write and delete keys, and run maintenance "
+            "operations such as defragmentation, alarms and member changes. An open v2 API "
+            "lets anyone read and write the v2 store, even when v3 RBAC is on."
         ),
         remediation=(
             "Serve the client URLs only over https:// with --cert-file, --key-file, "
@@ -256,11 +259,14 @@ class EtcdNoAuth(Plugin):
             "nb": LocalizedText(
                 name="etcd godtar klienter uten autentisering",
                 description=(
-                    "Klient-API-et til etcd svarer uten klientsertifikat, og v3-rollebasert "
-                    "tilgangskontroll (RBAC) er slått av. Alle som kan nå porten, kan lese alle "
-                    "nøkler (ofte Kubernetes-tilstand, konfigurasjon og hemmeligheter), skrive "
-                    "og slette nøkler og kjøre vedlikeholdsoperasjoner som defragmentering, "
-                    "alarmer og endringer av medlemmer."
+                    "Klient-API-et til etcd svarer uten klientsertifikat, og nøkler kan leses "
+                    "og skrives uten påloggingsinformasjon: enten er v3-rollebasert "
+                    "tilgangskontroll (RBAC) slått av, eller (etcd 3.5 og eldre) v2-API-et er "
+                    "slått på uten v2-autentisering. Når v3-RBAC er av, kan alle som kan nå "
+                    "porten, lese alle nøkler (ofte Kubernetes-tilstand, konfigurasjon og "
+                    "hemmeligheter), skrive og slette nøkler og kjøre vedlikeholdsoperasjoner "
+                    "som defragmentering, alarmer og endringer av medlemmer. Et åpent v2-API lar "
+                    "alle lese og skrive i v2-lageret, også når v3-RBAC er på."
                 ),
                 remediation=(
                     "La klient-URL-ene bare bruke https://, med --cert-file, --key-file, "

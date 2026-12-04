@@ -132,6 +132,14 @@ def test_listing_parser_keeps_complete_names_of_a_cut_off_body() -> None:
     assert database_names(b'{"a": 1', truncated=True) is None
 
 
+def test_cut_off_listing_with_a_deeply_nested_element_keeps_the_names_before_it() -> None:
+    # A 64 KiB cut-off body (the listing's cap) whose second element nests too deep for
+    # json to decode: RecursionError must not escape run(), or the readable listing is lost.
+    body = (b'["db1", ' + b"[" * 70_000)[:65_536]
+    assert database_names(body, truncated=True) == ["db1"]
+    assert database_names(body, truncated=False) is None
+
+
 def test_database_path_encodes_every_reserved_character() -> None:
     assert database_path("a$(b)+c-d_e") == "/a%24%28b%29%2Bc-d_e"
     # Never a name with "/": CouchDB keeps %2F in the name, but a proxy that
@@ -179,6 +187,7 @@ async def test_admin_party_on_3x_after_the_last_admin_was_deleted() -> None:
     assert "CouchDB 3.5.1 is in admin party" in observation.summary
     assert observation.cvss_v31 == ""  # the metadata's critical vector
     assert PLUGIN.meta.severity is Severity.CRITICAL
+    assert not observation.redacted  # userCtx.name is null: nothing was withheld
 
 
 async def test_admin_role_for_a_named_user_without_credentials_is_critical() -> None:
@@ -190,6 +199,7 @@ async def test_admin_role_for_a_named_user_without_credentials_is_critical() -> 
     assert "gives requests without credentials the server-admin role" in observation.summary
     assert observation.cvss_v31 == ""
     assert '"admin"' not in observation.excerpt and "name set (withheld)" in observation.excerpt
+    assert observation.redacted  # the user name was withheld
 
 
 async def test_listing_without_a_readable_database_is_medium() -> None:

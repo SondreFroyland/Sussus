@@ -263,7 +263,7 @@ async def test_cut_off_core_listing_counts_what_it_saw() -> None:
     [observation] = await _run(data)
     assert "listed 3 or more cores" in observation.summary
     assert "listing cut off, names not hashed" in observation.excerpt
-    assert not observation.redacted
+    assert observation.redacted  # the names that were read are left out
     # A cut-off 200 that is not a listing proves nothing.
     _set(data, 1, b"<html><body>" + b"x" * 100, truncated=True)
     assert await _run(data) == []

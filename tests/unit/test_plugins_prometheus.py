@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from sussus.plugins_builtin.prometheus_no_auth import (
     BIG_BODY,
     BUILDINFO,
     CONFIG,
+    CONFIG_PREFIX,
     FLAGS,
     LIFECYCLE_VECTOR,
     PLUGIN,
@@ -356,9 +358,40 @@ async def test_one_readable_answer_is_enough() -> None:
     (obs,) = await run(server(targets=(404, b"404 page not found\n", False)))
     assert obs.confidence is Confidence.CONFIRMED
     assert "loaded configuration" in obs.summary and "scrape targets" not in obs.summary
+    assert "shown as <secret>) was readable." in obs.summary
     (obs,) = await run(server(config=(403, b"Forbidden", False)))
     assert obs.confidence is Confidence.CONFIRMED
     assert "scrape targets" in obs.summary and "loaded configuration" not in obs.summary
+    assert "on 3 hosts) were readable." in obs.summary
+    (obs,) = await run(server())
+    assert "shown as <secret>) were readable." in obs.summary  # targets and configuration
+
+
+def _config_body(yaml: str) -> bytes:
+    return json.dumps({"status": "success", "data": {"yaml": yaml}}, separators=(",", ":")).encode()
+
+
+def test_job_count_is_linear_on_a_hostile_config_body() -> None:
+    # 4 MiB of blanks without job_name: the old "-?[ \t]*" next to "[ \t]*" backtracked
+    # quadratically here (hours), blocking the event loop the engine's timeout cannot stop.
+    yaml = "scrape_configs:\n" + " " * (BIG_BODY - 64)
+    body = _config_body(yaml)
+    assert body.startswith(CONFIG_PREFIX) and len(body) < BIG_BODY
+    for response in (
+        _response(CONFIG, 200, body),
+        _response(CONFIG, 200, body[:-3], truncated=True),
+    ):
+        start = time.perf_counter()
+        config = loaded_config(response)
+        elapsed = time.perf_counter() - start
+        assert config is not None and config.jobs == 0
+        assert elapsed < 1.0, elapsed
+    # The same jobs are still counted, with or without a list dash.
+    body = _config_body("scrape_configs:\n  - job_name: a\n  -   job_name: b\n    job_name: c\n")
+    complete = loaded_config(_response(CONFIG, 200, body))
+    assert complete is not None and complete.jobs == 3
+    cut = loaded_config(_response(CONFIG, 200, body[:-4], truncated=True))
+    assert cut is not None and cut.jobs == 3
 
 
 async def test_cut_off_bodies_still_confirm() -> None:

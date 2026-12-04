@@ -318,7 +318,7 @@ class SolrNoAuth(Plugin):
                 excerpt=excerpt,
                 request=REQUEST,
                 confidence=Confidence.CONFIRMED,
-                redacted=bool(digest),
+                redacted=names is None or bool(names),  # names hashed or left out
                 cvss_v31=vector,
             )
         ]

@@ -232,6 +232,12 @@ async def test_35_v2_open_is_confirmed_even_with_v3_rbac_on() -> None:
     assert observation.confidence is Confidence.CONFIRMED
     assert "serves the v2 API without v2 authentication" in observation.summary
     assert "RBAC is probably on" in observation.summary
+    # The check's text holds for this verdict too: it never says flatly that v3 RBAC is off.
+    texts = [PLUGIN.meta.description, PLUGIN.meta.translations["nb"].description]
+    for text in texts:
+        assert "RBAC) is off." not in text and "(RBAC) er slått av." not in text
+    assert "the v2 API is on without v2 authentication" in texts[0]
+    assert "v2-API-et er slått på uten v2-autentisering" in texts[1]
 
 
 async def test_35_without_v2_and_rbac_on_is_nothing() -> None:

@@ -39,16 +39,19 @@ report ``acls`` "0": critical. If ``EnableRemoteScriptChecks`` is on and
 ``AllowWriteHTTPFrom`` empty, the agent runs the configuration Consul logs as
 DANGEROUS (anyone who can reach the API can register a check that runs a
 command); a non-empty ``AllowWriteHTTPFrom`` limits writes to those networks,
-which the scanner cannot see from outside, so only the reads are scored (7.5).
+which the scanner cannot see from outside, so an agent whose reads are confirmed
+(a server, or a client of acls=0 servers) is scored on its reads only (7.5).
 A client agent with ACLs off forwards catalog and KV requests to its servers,
 and when they enforce ACLs it shows what they let the anonymous token see (seen
 with 1.22.7: a DNS-style read policy shows the ``consul`` service, and KV
 writes through the client are refused). So the visible ``consul`` service proves
 nothing about the cluster. Such a client is reported with remote script checks
-on (the local agent registers checks without ACLs: critical), or with KV
-prefixes listed (7.5, as on a server with default deny); its other local
-endpoints are not reported. When the member list does not say what the servers
-do, a visible ``consul`` service or KV listing is probable critical.
+on (the local agent registers checks without ACLs: critical; probable critical
+when ``AllowWriteHTTPFrom`` is non-empty, since it has no confirmed reads to
+score and the write was not tried), or with KV prefixes listed (7.5, as on a
+server with default deny); its other local endpoints are not reported. When the
+member list does not say what the servers do, a visible ``consul`` service or KV
+listing is probable critical.
 ACLs on: the default policy "allow" with something readable is critical
 (``Stats``/``ACLDatacenter`` alone can say "on" in old versions), except on a
 client agent: there the policy is the client's own and covers only its local
@@ -210,8 +213,14 @@ class Listing:
     more: bool = False
 
     def describe(self, one: str, many: str) -> str:
-        count = len(self.names)
-        return f"{count}{' or more' if self.more else ''} {one if count == 1 else many}"
+        if self.more:
+            return f"{len(self.names)} or more {many}"
+        return _plural(len(self.names), one, many)
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    """``1 server``, ``2 servers``."""
+    return f"{count} {one if count == 1 else many}"
 
 
 def _strings(body: bytes) -> Iterator[re.Match[bytes]]:
@@ -345,17 +354,20 @@ def _scripts(agent: Agent) -> str:
     return ""
 
 
+def _networks(agent: Agent) -> str:
+    return _plural(agent.write_from, "network", "networks")
+
+
 def _open_summary(agent: Agent, lists: Lists, servers: Servers | None) -> str:
     cluster = ""
     if servers is not None and servers.acls is False:
-        cluster = (
-            f", and so do its {servers.count} server(s) (serf tag acls=0 in /v1/agent/members)"
-        )
+        count = _plural(servers.count, "server", "servers")
+        cluster = f", and so do its {count} (serf tag acls=0 in /v1/agent/members)"
     if agent.write_from:
         access = (
             "reads are open to anyone who can reach the port; HTTP writes are limited to the "
-            f"{agent.write_from} network(s) in allow_write_http_from, and whether this scanner "
-            "is inside them was not tested"
+            f"{_networks(agent)} in allow_write_http_from, and whether this scanner is inside "
+            "them was not tested"
         )
     else:
         access = "reads and writes are open to anyone who can reach the port"
@@ -383,7 +395,7 @@ def _servers_text(servers: Servers | None) -> str:
 def _client_summary(agent: Agent, lists: Lists, servers: Servers | None) -> str:
     if agent.write_from:
         limit = (
-            f"; registering one is a write, limited to the {agent.write_from} network(s) in "
+            f"; registering one is a write, limited to the {_networks(agent)} in "
             "allow_write_http_from, and whether this scanner is inside them was not tested"
         )
     else:
@@ -398,7 +410,7 @@ def _client_summary(agent: Agent, lists: Lists, servers: Servers | None) -> str:
 
 def _local_allow_summary(agent: Agent, lists: Lists) -> str:
     limit = (
-        f" HTTP writes are limited to the {agent.write_from} network(s) in "
+        f" HTTP writes are limited to the {_networks(agent)} in "
         "allow_write_http_from; whether this scanner is inside them was not tested."
         if agent.write_from
         else ""
@@ -475,7 +487,7 @@ def _excerpt(
     if agent is not None:
         lines.append(
             f"remote script checks: {'on' if agent.remote_scripts else 'off'}; "
-            f"allow_write_http_from: {agent.write_from} network(s)"
+            f"allow_write_http_from: {_networks(agent)}"
         )
     # Counts only: service names and KV prefixes are guessable, so even a hash of
     # them would give them away.
@@ -493,7 +505,8 @@ def _excerpt(
     if members is not None:
         line = f"GET {MEMBERS}: HTTP {members.status}" + (" (cut off)" if members.truncated else "")
         if servers is not None:
-            line += f", {servers.count} server(s), servers' ACLs: {state[servers.acls]}"
+            count = _plural(servers.count, "server", "servers")
+            line += f", {count}, servers' ACLs: {state[servers.acls]}"
         lines.append(line + " (names and addresses withheld)")
     return "\n".join(lines)
 

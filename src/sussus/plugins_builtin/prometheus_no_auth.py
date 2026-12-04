@@ -131,8 +131,10 @@ TARGETS_PREFIX = b'{"status":"success","data":{"activeTargets":['
 CONFIG_PREFIX = b'{"status":"success","data":{"yaml":"'
 # A key, never string content: a quote inside a JSON string is escaped.
 _SCRAPE_URL_KEY = b'"scrapeUrl":"'
-_JOB = re.compile(r"^[ \t]*-?[ \t]*job_name:[ \t]", re.M)
-_JOB_ESCAPED = re.compile(rb"\\n[ \t]*-?[ \t]*job_name:[ \t]")
+# "(?:-[ \t]*)?", not "-?[ \t]*": two adjacent blank runs backtrack quadratically on a
+# long line of blanks, and the body can be 4 MiB.
+_JOB = re.compile(r"^[ \t]*(?:-[ \t]*)?job_name:[ \t]", re.M)
+_JOB_ESCAPED = re.compile(rb"\\n[ \t]*(?:-[ \t]*)?job_name:[ \t]")
 _SECRET_ESCAPED = re.compile(rb"\\u003csecret\\u003e|<secret>")
 
 
@@ -311,6 +313,7 @@ def _config_line(response: HttpResponse, config: Config | None) -> str:
 
 
 def _readable(targets: Targets | None, config: Config | None) -> str:
+    """What was readable, with the verb: "... were readable" or "... was readable"."""
     parts = []
     if targets is not None:
         hosts = "" if targets.hosts is None else f" on {_n(targets.hosts, 'host')}"
@@ -320,7 +323,8 @@ def _readable(targets: Targets | None, config: Config | None) -> str:
         jobs = _n(config.jobs, "scrape job", more=config.truncated)
         secrets = _n(config.secrets, "secret", more=config.truncated)
         parts.append(f"the loaded configuration ({jobs}, {secrets} shown as <secret>)")
-    return " and ".join(parts)
+    verb = "was" if targets is None else "were"  # the targets phrase is plural
+    return " and ".join(parts) + f" {verb} readable"
 
 
 def escalation(flags: dict[str, str]) -> tuple[str, list[str]]:
@@ -410,21 +414,21 @@ class PrometheusNoAuth(Plugin):
                 name="Prometheus svarer på API-et sitt uten autentisering",
                 description=(
                     "HTTP-API-et til Prometheus svarer uten påloggingsinformasjon. Alle som kan "
-                    "nå det, kan lese den innlastede konfigurasjonen (typede hemmeligheter vises "
-                    "som <secret>, men interne vertsnavn, brukernavn, URL-er og alt som ligger "
-                    "utenfor hemmelighetsfelt, står i klartekst), scrape-målene (den interne "
-                    "topologien) og byggedetaljer, og, hvis den ikke kjører i agent-modus, "
+                    "nå det, kan lese den innlastede konfigurasjonen (verdier i hemmelighetsfelt "
+                    "vises som <secret>, men interne vertsnavn, brukernavn, URL-er og alt som "
+                    "ligger utenfor hemmelighetsfelt, står i klartekst), scrape-målene (den "
+                    "interne topologien) og byggedetaljer, og, hvis den ikke kjører i agent-modus, "
                     "spørre mot alle lagrede tidsserier og kjøre tunge spørringer. Med "
                     "--web.enable-admin-api kan alle også slette serier og lage snapshots; med "
                     "--web.enable-lifecycle kan alle stoppe serveren. Prometheus forutsetter at "
-                    "upålitelige brukere kan nå dette endepunktet, så bare plasseringen i "
+                    "ikke-klarerte brukere kan nå dette endepunktet, så bare plasseringen i "
                     "nettverket eller et autentiseringslag beskytter det."
                 ),
                 remediation=(
                     "Slå på autentisering: start Prometheus med --web.config.file som peker på "
                     "en web-konfigurasjon med basic_auth_users (bcrypt-hasher) og "
                     "tls_server_config (basic auth uten TLS sender passordet i klartekst), eller "
-                    "sett en reverse proxy med autentisering foran og bind Prometheus til en "
+                    "sett en omvendt proxy med autentisering foran og bind Prometheus til en "
                     "intern adresse (--web.listen-address). La --web.enable-admin-api og "
                     "--web.enable-lifecycle være av hvis de ikke trengs, begrens "
                     "--web.cors.origin (standard '.*'), tillat TCP 9090 bare fra vertene som "
@@ -478,9 +482,7 @@ class PrometheusNoAuth(Plugin):
             ]
         vector, notes = escalation(flags)
         readable = _readable(targets, config)
-        summary = " ".join(
-            [f"{node} answered its API without credentials: {readable} were readable.", *notes]
-        )
+        summary = " ".join([f"{node} answered its API without credentials: {readable}.", *notes])
         return [
             Observation(
                 summary=summary,

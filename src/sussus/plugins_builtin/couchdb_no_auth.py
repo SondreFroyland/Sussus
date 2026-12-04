@@ -154,8 +154,8 @@ def database_names(body: bytes, *, truncated: bool) -> list[str] | None:
             pos += 1
         try:
             value, pos = decoder.raw_decode(text, pos)
-        except ValueError:
-            return names  # the cut is here
+        except (ValueError, RecursionError):
+            return names  # the cut is here (or an element nested too deep to decode)
         if not isinstance(value, str):
             return None
         names.append(value)
@@ -211,8 +211,8 @@ class CouchdbNoAuth(Plugin):
         ),
         remediation=(
             "Define a server admin and keep it defined: CouchDB 3.x refuses to start without "
-            "one, but deleting the last admin at runtime still gives admin party; 2.x is end of "
-            "life, upgrade to a supported 3.x release. Never let a proxy add admin credentials "
+            "one, but deleting the last admin at runtime still gives admin party. 2.x is end of "
+            "life: upgrade to a supported 3.x release. Never let a proxy add admin credentials "
             "to requests it forwards. Keep [chttpd] admin_only_all_dbs = true "
             "and [couchdb] default_security = admin_only (the 3.x defaults), give every database "
             "a _security object with members, consider [chttpd] require_valid_user = true, and "
@@ -229,22 +229,22 @@ class CouchdbNoAuth(Plugin):
             "nb": LocalizedText(
                 name="CouchDB tilgjengelig uten autentisering",
                 description=(
-                    "Apache CouchDB svarer anonyme forespørsler med mer enn velkomstdokumentet. "
-                    "I «admin party» er ingen serveradministrator definert, så alle klienter er "
-                    "administrator: alle som når porten, kan lese, endre og slette alle "
-                    "databaser og endre serverkonfigurasjonen. En omvendt proxy som legger en "
-                    "administrators påloggingsdata til hver forespørsel, har samme virkning. "
-                    "Ellers kan anonyme brukere liste "
-                    "databasene og lese dem som har et _security-objekt uten medlemmer; anonyme "
-                    "brukere kan også skrive dokumenter i slike databaser, med mindre en "
-                    "validate_doc_update-funksjon nekter det (sjekken prøver ikke)."
+                    "Apache CouchDB svarer på anonyme forespørsler med mer enn "
+                    "velkomstdokumentet. I «admin party» er ingen serveradministrator definert, "
+                    "så alle klienter er administrator: alle som når porten, kan lese, endre og "
+                    "slette alle databaser og endre serverkonfigurasjonen. En omvendt proxy som "
+                    "legger en administrators påloggingsinformasjon til hver forespørsel, har "
+                    "samme virkning. Ellers kan anonyme brukere liste databasene og lese de "
+                    "databasene som har et _security-objekt uten medlemmer; anonyme brukere kan "
+                    "også skrive dokumenter i slike databaser, med mindre en "
+                    "validate_doc_update-funksjon nekter det (kontrollen prøver ikke dette)."
                 ),
                 remediation=(
                     "Definer en serveradministrator og behold den: CouchDB 3.x nekter å starte "
                     "uten, men sletter man den siste administratoren mens serveren kjører, blir "
-                    "det admin party igjen; 2.x får ikke lenger oppdateringer, oppgrader til en "
+                    "det admin party igjen. 2.x har ikke lenger støtte, så oppgrader til en "
                     "støttet 3.x-versjon. La aldri en proxy legge administratorens "
-                    "påloggingsdata til forespørsler den sender videre. Behold [chttpd] "
+                    "påloggingsinformasjon til forespørsler den sender videre. Behold [chttpd] "
                     "admin_only_all_dbs = true og [couchdb] "
                     "default_security = admin_only (standard i 3.x), gi hver database et "
                     "_security-objekt med medlemmer, vurder [chttpd] require_valid_user = true, "
@@ -373,6 +373,7 @@ def _admin_observation(version: str, how: str) -> Observation:
         ),
         request="GET /; GET /_session",
         confidence=Confidence.CONFIRMED,
+        redacted=how == PROXIED,  # the user name is withheld
     )
 
 

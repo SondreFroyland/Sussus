@@ -73,6 +73,14 @@ The score is computed from the vector (`sussus/plugins/cvss.py`), never typed by
 hand, and the severity must match its band. Run `sussus plugins list` to
 validate.
 
+Service names in `applies_to.services` are the names discovery gives, as Nmap writes them
+in its XML (`http` with TLS for what Nmap's normal output shows as `ssl/http`) or as the
+connect engine reads them from a banner. When Nmap's `-sV` finds no match, the name comes
+from Nmap's port table (`fmtp` for 8500, `zeus-admin` for 9090, `unknown` when the table
+has none); if the fingerprint shows an HTTP/1.x status line, the parser names the service
+`http` instead and keeps Nmap's name in its extra info (ARCHITECTURE.md, decision log
+2026-12-04). A check for one product on a known port should still list that port.
+
 ## YAML plugins
 
 For one fixed request and literal matchers. See

@@ -243,6 +243,12 @@ Borderline checks that I want you to approve explicitly are listed in section 15
   - `ConnectScanner`: asyncio connect scan + banner grab, used when Nmap is missing. Less
     accurate service detection; the report states which engine was used.
 - Nmap is called as an external process (no GPL Python bindings linked in).
+- When `-sV` finds no match, Nmap names a TCP port from its port table (`unknown` if the
+  table has nothing). If the service fingerprint (`servicefp`) shows a probe answer that
+  starts with an HTTP/1.x status line, the parser names the service `http` (TLS kept from
+  `tunnel="ssl"`), so the checks that select web servers by name run on it, as they do
+  under the connect engine. Nmap's own name is kept in `extra_info` (decision log,
+  2026-12-04).
 - Service → **CPE 2.3**: Nmap's CPE 2.2 URIs are converted; a small curated mapping covers
   products where Nmap gives a name but no CPE. Anything unmapped is kept as "unidentified
   product" and reported, not silently dropped.
@@ -1332,6 +1338,50 @@ the checks match by port), CouchDB 6984 and Consul 8501 over TLS, Solr 8.0-8.5, 
 Consul and etcd versions beyond those run in scratch containers (listed in each module's
 docstring), Prometheus behind a route prefix (not covered), Windows/WSL.
 
+**2026-12-04, HTTP services Nmap does not recognise.** Under `--engine nmap` the generic
+HTTP checks and the web stage skipped Solr 8.5.2 and later on 8983 (`unknown`), Consul on
+8500 (`fmtp`) and Prometheus with basic auth on 9090 (`zeus-admin`): `-sV` found no
+match, so the name came from Nmap's port table, and those checks select by name. The
+connect engine names the same ports `http` from the status line it reads, so the two
+engines ran different checks against the same lab.
+
+- `nmap_xml._parse_service` now looks at the `servicefp` attribute when the method is
+  `table` (Nmap gives no match that way: `portlist.cc`, `setServiceProbeResults`, sets
+  `SERVICE_DETECTION_TABLE` and confidence 3 for no match) and the port is TCP. If any
+  probe answer in it starts with `HTTP/1.0` or `HTTP/1.1`, a space and a code from 100 to
+  599, the service is named `http`, `detection` becomes `banner` and `confidence` 7 (what
+  the connect engine gives a bare status line), `banner` holds the status line (`HTTP/1.1
+  302`) and `extra_info` keeps Nmap's name (`no Nmap version match (Nmap name: fmtp)`;
+  the field is free for this: Nmap writes no extra info without a match). `tunnel="ssl"`
+  still sets `tls`.
+- The name is `http`, not `ssl/http`: Nmap's XML never writes `ssl/http` (that is the
+  normal output's way of showing `tunnel="ssl"`), and a probed HTTPS service already
+  arrives here as `http` with `tls`. Product and version stay empty, so nothing new is
+  matched against the vulnerability database.
+- A version match (`method="probed"`, which includes soft matches) is never overridden,
+  although a soft match may also carry a fingerprint (`service_scan.cc`,
+  `shouldWePrintFingerprint`). UDP is left alone (no fingerprint at the UDP intensity of
+  2 anyway). A status line inside an answer, `RTSP/1.0` or `SIP/2.0` lines and codes
+  outside 100-599 do not count.
+- Format, from Nmap's source rather than from memory: `nmap.dtd` declares `servicefp
+  CDATA #IMPLIED` on `<service>`; `service_scan.cc` (`addToServiceFingerprint`) writes
+  each answer as `%r(<probe>,<length in hex>,"<bytes>")`, letters and digits as they are,
+  `.` as `\.`, a space as `\x20`; `output.cc` (`servicefp_sf_remove`) drops the `\nSF:`
+  line breaks from the XML attribute. Nmap prints the fingerprint only at version
+  intensity 7 or more; Sussus's TCP scan uses the default (7). The parser reads at most
+  8 KiB of the attribute (Nmap stops adding answers at about 2 200 characters).
+- Verified with Nmap 7.94SVN `-sT -sV`, installed in a cloud container, against the lab's
+  own images run there on Docker's default bridge (the lab network could not be created:
+  no IPv6 in that container): Solr 9.11.0 (`unknown`), Consul 1.22.7 (`fmtp`) and
+  Prometheus 3.16.0 with basic auth (`zeus-admin`), all `method="table"` with HTTP status
+  lines in the fingerprint; plus two loopback stubs for TLS with a bare 302
+  (`ssl/unknown`) and a non-HTTP line protocol (`sw-orion`). Both recordings are in
+  `tests/fixtures/nmap/recorded/` and in the unit tests, which also check that the
+  generic HTTP checks, the infra checks and the web stage select the renamed services.
+  Not verified: the full lab test under Nmap with this change (the generic HTTP checks
+  and the web stage now also run on the infra hosts under Nmap, as they did under the
+  connect engine, whose run passed), Solr 8.x, Windows/WSL.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
@@ -1342,6 +1392,11 @@ docstring), Prometheus behind a route prefix (not covered), Windows/WSL.
   as unprivileged because `--privileged` is not on the option allow-list.
 - The connect engine does not detect TLS and cannot run the Nmap-based checks (SMB, RDP);
   the diff marks what it could not re-test instead of closing it.
+- A web server that Nmap does not recognise is named `http` only when its fingerprint
+  shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
+  answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its
+  port-table name, and the checks that select by name skip it unless it is on one of
+  their ports.
 - A trusted Python plugin runs in the scanner process. The guarded context is its only
   sanctioned way out, and the import check refuses the known ways around it, but a
   determined author could still reach the raw backend; `--trust-plugin-code` is the

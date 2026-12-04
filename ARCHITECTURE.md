@@ -1214,6 +1214,20 @@ fixed with tests:
   `;jsessionid=` once the lenient reading decoded the path. The exclude is now read the
   same way.
 
+A fourth round, on the third round's fixes, found nothing blocking. It confirmed four
+smaller faults, all fixed with tests, and none of them leaked a token:
+
+- `masked_location` sent a whole absolute URL through the lenient view, so a redirect to
+  another host was stored as a path on the crawled one. Now only the path is masked.
+- A token inside the profiler segment (`/_wdt%252E%255Ct/x`, `/_profiler;t/x`) was kept
+  when another segment followed it.
+- `/@alice/settings` lost its first segment as if it were userinfo. An authority now needs
+  a scheme or two leading slashes, as in a WHATWG parser.
+- An exclude such as `/..;/` read leniently became `/` and excluded the whole target. An
+  exclude is now percent-decoded only.
+
+This round found nothing blocking, so the loop of reviews ends here.
+
 The lab job on 07a355e ran the GitHub runner out of disk (the family's Maven, PHP and Mono
 images). The job now removes toolchains the lab does not use before it starts.
 

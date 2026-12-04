@@ -7,8 +7,8 @@ papered over:
 * a full TCP handshake per port (no SYN scan), TCP only,
 * services are recognised from what they say first (see
   ``sussus.discovery.banners``), otherwise only named after the port number,
-* no TLS detection: that needs the ``ssl`` module, which only ``sussus.net``
-  may use, so ``Service.tls`` is always False here,
+* TLS is only recognised on the ports that get one of the two probes below
+  (see ``_detect_tls``); a TLS port elsewhere stays ``tls=False``,
 * "top-N" is the first N ports of a curated list, not Nmap's frequency data.
 
 Safety rules this module is built around:
@@ -16,10 +16,15 @@ Safety rules this module is built around:
 * Every connection goes through ``GuardedNet.connect_tcp``, which authorises
   the address with the scope guard, applies the rate limiter and writes the
   audit record. There is no other way to reach the network from here.
-* The scanner listens. It sends nothing at all, with one exception: a single
-  ``HEAD / HTTP/1.0`` request, carrying the engagement User-Agent, to a silent
-  port from a fixed set of plain-HTTP ports. Arbitrary bytes can upset
-  fragile services, and raw-print ports put whatever they receive on paper.
+* The scanner listens. It sends nothing at all, with two exceptions, both
+  only to a silent port from a fixed set:
+  - on a conventional plain-HTTP port (``PLAIN_HTTP_PORTS``), a single
+    ``HEAD / HTTP/1.0`` request carrying the engagement User-Agent, and, when
+    that is answered with a bare ``400``, one TLS handshake;
+  - on a conventional HTTPS port (``TLS_HTTP_PORTS``), one TLS handshake.
+  Handshakes go through ``GuardedNet.tls_handshake``, like every check's.
+  Arbitrary bytes can upset fragile services, and raw-print ports put
+  whatever they receive on paper.
 * Everything read from a target is capped in size and bounded in time.
 
 The ``GuardedNet`` this engine is given must carry a limiter made by
@@ -45,6 +50,8 @@ from sussus.discovery.banners import (
     MAX_HTTP_HEAD_BYTES,
     http_summary,
     identify,
+    is_bad_request,
+    plain_http_refusal,
     sanitize_banner,
 )
 from sussus.discovery.base import ScanTarget
@@ -54,6 +61,7 @@ from sussus.discovery.ports import (
     COMMON_TCP_PORTS,
     NEVER_SEND_PORTS,
     PLAIN_HTTP_PORTS,
+    TLS_HTTP_PORTS,
     resolve_ports,
 )
 from sussus.engagement.models import Limits
@@ -186,6 +194,7 @@ class ConnectScanner:
         user_agent: str,
         *,
         http_ports: Collection[int] = PLAIN_HTTP_PORTS,
+        tls_ports: Collection[int] = TLS_HTTP_PORTS,
         discovery_ports: Sequence[int] = DISCOVERY_PORTS,
     ) -> None:
         if (
@@ -196,13 +205,14 @@ class ConnectScanner:
             # A line break here would let the configured value inject extra
             # header lines into the one request this engine sends.
             raise ValueError("user agent must be a short, printable, single-line string")
-        forbidden = NEVER_SEND_PORTS & frozenset(http_ports)
+        forbidden = NEVER_SEND_PORTS & (frozenset(http_ports) | frozenset(tls_ports))
         if forbidden:
             raise ValueError(f"ports that must never be written to: {sorted(forbidden)}")
         self._net = net
         self._limits = limits
         self._user_agent = user_agent
         self._http_ports = frozenset(http_ports)
+        self._tls_ports = frozenset(tls_ports)
         self._discovery_ports = tuple(discovery_ports)
         self._banner_wait = min(limits.read_timeout_s, BANNER_WAIT_S)
         self._http_wait = min(limits.read_timeout_s, HTTP_WAIT_S)
@@ -220,9 +230,10 @@ class ConnectScanner:
         )
         return (
             f"asyncio TCP connect scan of {count} with passive banner identification "
-            "and one HTTP HEAD request on silent plain-HTTP ports "
-            "(fallback engine for when Nmap is not installed: no TLS detection, no UDP, "
-            "no OS detection; "
+            "and one HTTP HEAD request on silent plain-HTTP ports, one TLS handshake on "
+            "silent HTTPS ports "
+            "(fallback engine for when Nmap is not installed: TLS is recognised only on "
+            "those ports; no UDP, no OS detection; "
             f"'top-N' means the first N of a curated list of {len(COMMON_TCP_PORTS)} ports, "
             "not Nmap's frequency data)"
         )
@@ -404,12 +415,18 @@ class ConnectScanner:
             return "filtered", None
         try:
             banner, peer_closed = await self._read_banner(reader)
+            silent = not banner and not peer_closed
             http_head: bytes | None = None
-            if not banner and not peer_closed and port in self._http_ports:
+            if silent and port in self._http_ports:
                 http_head = await self._http_head(reader, writer, target, port)
         finally:
             await _close(writer)
-        return "open", self._service(port, banner, http_head)
+        tls = False
+        if http_head:
+            tls = await self._detect_tls(target, port, http_head)
+        elif silent and port in self._tls_ports:
+            tls = await self._handshake_decides(target, port, "silent HTTPS port")
+        return "open", self._service(port, banner, http_head, tls=tls)
 
     async def _connect(
         self, target: ScanTarget, port: int
@@ -470,7 +487,11 @@ class ConnectScanner:
             async with asyncio.timeout(self._http_wait):
                 writer.write(self._head_request(target, port))
                 await writer.drain()
-                while len(received) < MAX_HTTP_HEAD_BYTES and not _headers_complete(received):
+                while len(received) < MAX_HTTP_HEAD_BYTES and not (
+                    # A 400 is read to its end (the server closes after it):
+                    # its body may say that the port wanted TLS.
+                    _headers_complete(received) and not is_bad_request(received)
+                ):
                     chunk = await reader.read(MAX_HTTP_HEAD_BYTES - len(received))
                     if not chunk:
                         break
@@ -479,6 +500,68 @@ class ConnectScanner:
             # Timeout or reset: whatever arrived before it is still evidence.
             pass
         return bytes(received) or None
+
+    async def _detect_tls(self, target: ScanTarget, port: int, http_head: bytes) -> bool:
+        """Whether the answer to plain HTTP shows that ``port`` speaks TLS.
+
+        A known "plain HTTP sent to an HTTPS port" answer (Go, Apache mod_ssl,
+        nginx with a body) is the server saying so: no further traffic. A bare
+        ``400`` is what nginx sends to a HEAD request on its TLS port, but also
+        what any HTTP server may say, so it is only believed when one TLS
+        handshake to the port completes.
+        """
+        refusal = plain_http_refusal(http_head)
+        if refusal is not None:
+            self._audit_tls(target, port, True, f"plain HTTP refused ({refusal})")
+            return True
+        if is_bad_request(http_head):
+            return await self._handshake_decides(target, port, "plain HTTP answered 400")
+        return False
+
+    async def _handshake_decides(self, target: ScanTarget, port: int, why: str) -> bool:
+        """One TLS handshake settles whether ``port`` speaks TLS; audited."""
+        tls = await self._tls_handshake(target, port)
+        self._audit_tls(
+            target, port, tls, f"{why}; TLS handshake " + ("completed" if tls else "failed")
+        )
+        return tls
+
+    def _audit_tls(self, target: ScanTarget, port: int, tls: bool, evidence: str) -> None:
+        self._net.audit(
+            "tls_detect",
+            {
+                "ip": str(target.address),
+                "port": port,
+                "check": CHECK,
+                "tls": tls,
+                "evidence": evidence,
+            },
+        )
+
+    async def _tls_handshake(self, target: ScanTarget, port: int) -> bool:
+        """One TLS handshake to ``port``; True when it completed."""
+        await self._pace.acquire()
+        for _ in range(_PERMIT_ATTEMPTS):
+            try:
+                await self._net.tls_handshake(
+                    target.address,
+                    port,
+                    hostname=target.hostname,
+                    check=CHECK,
+                    handshake_timeout=self._http_wait,
+                )
+            except PermitError:
+                # Expired in the limiter queue, as in ``_connect``.
+                continue
+            except OSError:
+                # Refused, reset, timed out or not TLS (ssl.SSLError is an
+                # OSError): no TLS was seen.
+                return False
+            return True
+        # As in ``_connect``: a closed window must still surface as
+        # OutOfScopeError; otherwise the port is simply left unconfirmed.
+        self._net.authorize(target.address, port, hostname=target.hostname)
+        return False
 
     def _head_request(self, target: ScanTarget, port: int) -> bytes:
         address = target.address
@@ -499,7 +582,9 @@ class ConnectScanner:
         )
         return request.encode("utf-8")
 
-    def _service(self, port: int, banner: bytes, http_head: bytes | None) -> Service:
+    def _service(
+        self, port: int, banner: bytes, http_head: bytes | None, *, tls: bool = False
+    ) -> Service:
         found = identify(port, banner, http_head)
         if banner:
             text = sanitize_banner(banner)
@@ -517,8 +602,8 @@ class ConnectScanner:
             extra_info=found.extra_info,
             os_hint=found.os_hint,
             banner=text,
-            # Not detected by this engine; see the module docstring.
-            tls=False,
+            # Only from the HEAD answer or a handshake; see ``_probe_port``.
+            tls=tls,
             cpe23=service_cpes((), found.product, found.version) if found.product else (),
             detection=found.detection,
             confidence=found.confidence,

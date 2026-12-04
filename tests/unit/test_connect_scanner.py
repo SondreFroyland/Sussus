@@ -11,7 +11,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+import socket
+import ssl
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -38,6 +43,7 @@ from sussus.scan.plan import PortSpec, parse_ports
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import Permit
 from tests.helpers import FakeBackend, fast_limiter, make_guard, make_net
+from tests.unit.test_net_session import self_signed
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
 LOOPBACK = ScanTarget(normalize_ip("127.0.0.1"))
@@ -308,9 +314,11 @@ class RecordingScanner(ConnectScanner):
         super().__init__(net, limits, UA, http_ports=http_ports)
         self.read: list[tuple[int, bytes, bytes | None]] = []
 
-    def _service(self, port: int, banner: bytes, http_head: bytes | None) -> Service:
+    def _service(
+        self, port: int, banner: bytes, http_head: bytes | None, *, tls: bool = False
+    ) -> Service:
         self.read.append((port, banner, http_head))
-        return super()._service(port, banner, http_head)
+        return super()._service(port, banner, http_head, tls=tls)
 
 
 class TestLoopbackScan:
@@ -338,7 +346,7 @@ class TestLoopbackScan:
         assert [s.port for s in host.services] == sorted([ssh_port, web_port, quiet_port])
         by_port = {s.port: s for s in host.services}
         assert all(s.state == "open" and s.proto == "tcp" for s in host.services)
-        # TLS is not detected by this engine, and it must not pretend otherwise.
+        # Nothing here speaks TLS, and nothing may be claimed to.
         assert all(s.tls is False for s in host.services)
 
         ssh_service = by_port[ssh_port]
@@ -483,6 +491,146 @@ class TestLoopbackScan:
         assert host.complete is True
 
 
+GO_TLS_REFUSAL = (
+    b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+)
+# What nginx answers to HEAD on its TLS port: a 400 without the 497 page.
+NGINX_HEAD_REFUSAL = (
+    b"HTTP/1.1 400 Bad Request\r\nServer: nginx/1.27.3\r\nContent-Type: text/html\r\n"
+    b"Content-Length: 255\r\nConnection: close\r\n\r\n"
+)
+
+
+@contextlib.contextmanager
+def tls_port(context: ssl.SSLContext, plain_reply: bytes) -> Iterator[tuple[int, list[str]]]:
+    """A TLS listener that answers plain HTTP the way Go and nginx do.
+
+    It peeks at the first bytes of each connection: an HTTP request gets
+    ``plain_reply``, anything else a TLS handshake. The list says, per
+    connection, which of the two happened ("plain", "tls" or "error").
+    """
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(0.05)
+    seen: list[str] = []
+    stop = threading.Event()
+
+    def peek(conn: socket.socket) -> bytes:
+        deadline = time.monotonic() + 5
+        first = b""
+        while len(first) < 5 and time.monotonic() < deadline:
+            first = conn.recv(5, socket.MSG_PEEK)
+            if not first:
+                break
+            if len(first) < 5:
+                time.sleep(0.01)
+        return first
+
+    def answer(conn: socket.socket) -> None:
+        conn.settimeout(5)
+        try:
+            first = peek(conn)
+            if first.startswith(b"HEAD "):
+                request = b""
+                while b"\r\n\r\n" not in request and (chunk := conn.recv(4096)):
+                    request += chunk
+                seen.append("plain")
+                conn.sendall(plain_reply)
+            elif first:
+                with context.wrap_socket(conn, server_side=True):
+                    seen.append("tls")
+        except OSError:
+            seen.append("error")
+
+    def run() -> None:
+        while not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            with conn:
+                answer(conn)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield listener.getsockname()[1], seen
+    finally:
+        stop.set()
+        thread.join(5)
+        listener.close()
+
+
+def server_context(tmp_path: Path) -> ssl.SSLContext:
+    cert_path, key_path, _ = self_signed(tmp_path)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    return context
+
+
+class TestLoopbackTlsDetection:
+    async def test_go_refusal_is_enough_and_nothing_else_is_sent(self, tmp_path: Path) -> None:
+        with tls_port(server_context(tmp_path), GO_TLS_REFUSAL) as (port, seen):
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+
+        (service,) = host.services
+        assert (service.name, service.tls) == ("http", True)
+        assert service.banner == "HTTP/1.0 400 Bad Request"
+        assert seen == ["plain"]
+
+    async def test_bare_400_from_a_tls_port_is_confirmed_by_a_real_handshake(
+        self, tmp_path: Path
+    ) -> None:
+        with tls_port(server_context(tmp_path), NGINX_HEAD_REFUSAL) as (port, seen):
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+
+        (service,) = host.services
+        assert (service.name, service.product, service.version) == ("http", "nginx", "1.27.3")
+        assert service.tls is True
+        assert seen == ["plain", "tls"]
+
+    async def test_silent_https_port_is_confirmed_by_a_handshake_alone(
+        self, tmp_path: Path
+    ) -> None:
+        with tls_port(server_context(tmp_path), b"") as (port, seen):
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports=(), tls_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+
+        (service,) = host.services
+        assert service.tls is True
+        assert service.banner == ""
+        # One connection for the banner wait (nothing sent), one handshake.
+        assert seen == ["tls"]
+
+    async def test_silent_plain_port_on_the_https_list_stays_plain(self) -> None:
+        quiet = Recorder()
+        async with serve(silent(quiet)) as port:
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports=(), tls_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+            await quiet.wait_for(2)
+
+        assert host.services[0].tls is False
+        # Nothing on the first connection; a ClientHello on the second.
+        assert quiet.received[0] == b""
+        assert quiet.received[1].startswith(b"\x16\x03")
+
+    async def test_bare_400_from_a_plain_http_server_stays_plain(self) -> None:
+        web = Recorder()
+        bad_request = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+        async with serve(http_server(web, bad_request)) as port:
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+            await web.wait_for(2)
+
+        (service,) = host.services
+        assert (service.name, service.tls) == ("http", False)
+        # The HEAD request, then the handshake attempt, and nothing more.
+        assert web.received[0].startswith(b"HEAD / HTTP/1.0\r\n")
+        assert web.received[1].startswith(b"\x16\x03")
+        assert len(web.received) == 2
+
+
 class TestLoopbackDiscovery:
     async def test_accepted_connection_means_up_and_sends_nothing(self) -> None:
         quiet = Recorder()
@@ -512,7 +660,7 @@ class TestWithoutNetwork:
         scanner = ConnectScanner(make_net(make_guard(["10.20.0.0/24"]), FakeBackend()), LIMITS, UA)
         text = scanner.describe()
         assert "connect scan" in text
-        assert "no TLS detection" in text
+        assert "TLS is recognised only on those ports" in text
         assert "no UDP" in text
         assert "curated" in text
         assert "\n" not in text
@@ -527,6 +675,8 @@ class TestWithoutNetwork:
         net = make_net(make_guard(["10.20.0.0/24"]), FakeBackend())
         with pytest.raises(ValueError, match="never be written to"):
             ConnectScanner(net, LIMITS, UA, http_ports={80, port})
+        with pytest.raises(ValueError, match="never be written to"):
+            ConnectScanner(net, LIMITS, UA, tls_ports={443, port})
 
     @pytest.mark.parametrize(
         "user_agent", ["", "Sussus\r\nX-Injected: 1", "Sussus\x00", "x" * 2000]

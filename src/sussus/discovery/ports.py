@@ -197,6 +197,11 @@ _EXTRA_NAMES: Final[Mapping[int, str]] = MappingProxyType(
         8880: "http",
         9001: "http",
         27019: "mongodb",
+        # CouchDB's HTTPS port (CouchDB docs, config/http.rst, "[ssl] enable").
+        6984: "https",
+        # Consul's HTTPS API, disabled by default (Consul docs, reference/
+        # architecture/ports: "HTTPS ... 8501 ... Disabled").
+        8501: "https",
     }
 )
 
@@ -227,6 +232,14 @@ PLAIN_HTTP_PORTS: Final[frozenset[int]] = frozenset(
         9200,
         15672,
     }
+)
+
+# Ports where the connect scanner may try one TLS handshake when the server
+# stays silent: by convention they carry HTTPS, so a ClientHello is what any
+# client sends there first. A completed handshake sets ``Service.tls``, and
+# the checks then speak HTTPS to the port instead of plain HTTP.
+TLS_HTTP_PORTS: Final[frozenset[int]] = frozenset(
+    port for port, name in PORT_NAMES.items() if name == "https"
 )
 
 # Ports that must never receive a single byte from a scanner that does not

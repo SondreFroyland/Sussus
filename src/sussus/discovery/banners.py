@@ -640,6 +640,54 @@ def _http(head: bytes) -> Identified | None:
     )
 
 
+# --- plain HTTP sent to a TLS port -------------------------------------------------
+#
+# Some HTTPS servers answer a plain-HTTP request on their TLS port with an HTTP
+# error instead of a TLS alert. The texts below were copied from the servers'
+# source code on 2026-12-04, not written from memory:
+#
+# * Go net/http, src/net/http/server.go (conn.serve): when the first five bytes
+#   look like HTTP ("HEAD " does, see tlsRecordHeaderLooksLikeHTTP) it writes
+#   "HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS
+#   server.\n" and closes, whatever the method. The body is always there.
+# * Apache httpd mod_ssl, modules/ssl/ssl_engine_kernel.c: the request is
+#   replaced by a fake "GET / HTTP/1.0" (ssl_engine_io.c), so the 400 page is
+#   sent with its body even for HEAD, and that page carries this reason.
+# * nginx, src/http/ngx_http_special_response.c (ngx_http_error_497_page):
+#   status 400 with this page. For HEAD the body is not sent (header_only, set
+#   in ngx_http_header_filter_module.c), so the HEAD answer from nginx is a
+#   bare 400; the phrase only shows up when a body does.
+#
+# A phrase is only believed after a 400 status line, and only in the bytes the
+# scanner already read; nothing here asks the server for more.
+_BAD_REQUEST: Final = re.compile(rb"HTTP/\d\.\d 400(?:[ \r\n]|$)")
+_TLS_REFUSALS: Final[tuple[tuple[bytes, str], ...]] = (
+    (b"Client sent an HTTP request to an HTTPS server.", "Go net/http"),
+    (b"The plain HTTP request was sent to HTTPS port", "nginx"),
+    (b"You're speaking plain HTTP to an SSL-enabled server port.", "Apache httpd mod_ssl"),
+)
+
+
+def is_bad_request(head: bytes | bytearray) -> bool:
+    """Whether an HTTP answer has status 400."""
+    return _BAD_REQUEST.match(head[:MAX_HTTP_HEAD_BYTES]) is not None
+
+
+def plain_http_refusal(head: bytes) -> str | None:
+    """The server family whose "this port wants TLS" answer ``head`` is, if any.
+
+    ``head`` is a server's answer to plain HTTP. A match means the server said,
+    in words its source code uses for exactly this case, that it expected TLS.
+    """
+    capped = head[:MAX_HTTP_HEAD_BYTES]
+    if _BAD_REQUEST.match(capped) is None:
+        return None
+    for phrase, server in _TLS_REFUSALS:
+        if phrase in capped:
+            return server
+    return None
+
+
 def http_summary(head: bytes) -> str:
     """Status line and ``Server`` header of a response, as banner text.
 

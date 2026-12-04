@@ -7,7 +7,10 @@ means that no packet would have been sent to it.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import cast
 
 import pytest
 
@@ -16,6 +19,7 @@ from sussus.discovery.connect_scanner import DISCOVERY_PORTS, ConnectScanner
 from sussus.engagement.models import Limits
 from sussus.net.backend import TcpStream
 from sussus.net.guarded import GuardedNet
+from sussus.net.session import TlsResult
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import parse_ports
 from sussus.scope.addresses import normalize_ip
@@ -270,3 +274,187 @@ class TestDiscover:
         with pytest.raises(OutOfScopeError):
             await scanner.discover([target("10.20.0.5"), target("10.20.0.6")])
         assert backend.tcp_connects == [("10.20.0.5", DISCOVERY_PORTS[0])]
+
+
+# --- TLS recognised from the answer to the HEAD request ----------------------------
+
+GO_REFUSAL = b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+# nginx on its TLS port answers HEAD with a 400 and no body (see banners.py).
+BARE_400 = b"HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nConnection: close\r\n\r\n"
+PLAIN_200 = b"HTTP/1.1 200 OK\r\nServer: nginx\r\nConnection: close\r\n\r\n"
+WEB_PORT = 8080
+# Short banner wait: these servers are silent until they get a request.
+TLS_LIMITS = Limits(read_timeout_s=0.05, port_scan_pps=10000)
+
+
+class _AnsweringWriter:
+    """The write side of a fake connection: the first write gets ``reply``."""
+
+    def __init__(self, reader: asyncio.StreamReader, reply: bytes, on_write: Callable[[], None]):
+        self._reader = reader
+        self._reply = reply
+        self._on_write = on_write
+        self.written = bytearray()
+
+    def write(self, data: bytes) -> None:
+        if not self.written:
+            self._on_write()
+            self._reader.feed_data(self._reply)
+            self._reader.feed_eof()
+        self.written += data
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+class HttpReplyBackend(FakeBackend):
+    """Every port is open and silent; a request is answered with ``reply``.
+
+    TLS handshakes are recorded like every other attempt and complete when
+    ``tls_ok`` is set. ``after_request`` runs when the HEAD request is written.
+    """
+
+    def __init__(
+        self,
+        reply: bytes,
+        *,
+        tls_ok: bool = True,
+        after_request: Callable[[], None] = lambda: None,
+    ) -> None:
+        super().__init__()
+        self.reply = reply
+        self.tls_ok = tls_ok
+        self.after_request = after_request
+        self.writers: list[_AnsweringWriter] = []
+
+    async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
+        self.tcp_connects.append((str(permit.ip), permit.port))
+        reader = asyncio.StreamReader()
+        writer = _AnsweringWriter(reader, self.reply, self.after_request)
+        self.writers.append(writer)
+        return reader, cast("asyncio.StreamWriter", writer)
+
+    async def tls_handshake(
+        self, permit: Permit, sni: str | None, handshake_timeout: float
+    ) -> TlsResult:
+        self.tls_handshakes.append((str(permit.ip), permit.port, sni))
+        if not self.tls_ok:
+            raise ConnectionResetError("fake backend: not TLS")
+        return TlsResult(
+            version="TLSv1.3", cipher="TLS_AES_128_GCM_SHA256", bits=128, cert_der=None
+        )
+
+
+def tls_scanner(backend: FakeBackend, guard: ScopeGuard | None = None) -> ConnectScanner:
+    guard = guard or make_guard(INCLUDE, EXCLUDE)
+    return ConnectScanner(make_net(guard, backend), TLS_LIMITS, UA, http_ports={WEB_PORT})
+
+
+class TestTlsDetection:
+    async def test_go_refusal_marks_tls_without_any_further_traffic(self) -> None:
+        backend = HttpReplyBackend(GO_REFUSAL)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("8080"))
+        assert [(s.port, s.name, s.tls) for s in host.services] == [(WEB_PORT, "http", True)]
+        assert backend.tcp_connects == [("10.20.0.5", WEB_PORT)]
+        assert backend.tls_handshakes == []
+        assert bytes(backend.writers[0].written).startswith(b"HEAD / HTTP/1.0\r\n")
+
+    async def test_bare_400_is_confirmed_by_one_handshake_to_the_same_port(self) -> None:
+        backend = HttpReplyBackend(BARE_400)
+        guard = make_guard([*INCLUDE, "www.lab.test"], EXCLUDE)
+        host = await tls_scanner(backend, guard).scan_host(
+            target("10.20.0.5", "www.lab.test"), parse_ports("8080")
+        )
+        assert host.services[0].tls is True
+        assert host.services[0].product == "nginx"
+        assert backend.tls_handshakes == [("10.20.0.5", WEB_PORT, "www.lab.test")]
+        assert backend.contacted_hosts == {"10.20.0.5"}
+
+    async def test_bare_400_without_tls_stays_plain(self) -> None:
+        backend = HttpReplyBackend(BARE_400, tls_ok=False)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("8080"))
+        assert host.services[0].tls is False
+        assert backend.tls_handshakes == [("10.20.0.5", WEB_PORT, None)]
+
+    async def test_ordinary_answer_sends_no_handshake(self) -> None:
+        backend = HttpReplyBackend(PLAIN_200)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("8080"))
+        assert host.services[0].tls is False
+        assert backend.tls_handshakes == []
+
+    async def test_port_in_neither_set_gets_neither_request_nor_handshake(self) -> None:
+        backend = HttpReplyBackend(BARE_400)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("8444"))
+        assert host.services[0].tls is False
+        assert backend.writers[0].written == b""
+        assert backend.tls_handshakes == []
+
+    @pytest.mark.parametrize("port", [443, 8443, 6443, 6984, 8501, 10250])
+    async def test_silent_https_port_gets_one_handshake_and_no_bytes_of_http(
+        self, port: int
+    ) -> None:
+        backend = HttpReplyBackend(BARE_400)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports(str(port)))
+        (service,) = host.services
+        assert (service.name, service.tls) == ("https", True)
+        assert backend.writers[0].written == b""
+        assert backend.tls_handshakes == [("10.20.0.5", port, None)]
+        assert backend.contacted_hosts == {"10.20.0.5"}
+
+    async def test_silent_https_port_without_tls_stays_plain(self) -> None:
+        backend = HttpReplyBackend(BARE_400, tls_ok=False)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("443"))
+        assert host.services[0].tls is False
+        assert backend.tls_handshakes == [("10.20.0.5", 443, None)]
+
+    async def test_https_port_that_speaks_first_gets_no_handshake(self) -> None:
+        class Greeting(HttpReplyBackend):
+            async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
+                reader, writer = await super().open_tcp(permit, connect_timeout)
+                reader.feed_data(b"SSH-2.0-OpenSSH_9.6\r\n")
+                return reader, writer
+
+        backend = Greeting(BARE_400)
+        host = await tls_scanner(backend).scan_host(target("10.20.0.5"), parse_ports("443"))
+        assert (host.services[0].name, host.services[0].tls) == ("ssh", False)
+        assert backend.tls_handshakes == []
+
+    async def test_window_closing_before_the_handshake_of_a_silent_port_stops_it(
+        self,
+    ) -> None:
+        clock = [NOW]
+
+        class WindowClosesAfterConnect(HttpReplyBackend):
+            async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
+                stream = await super().open_tcp(permit, connect_timeout)
+                clock[0] = WINDOW_END + timedelta(seconds=1)
+                return stream
+
+        backend = WindowClosesAfterConnect(BARE_400)
+        loaded = load(INCLUDE, EXCLUDE)
+        guard = ScopeGuard(loaded.engagement, loaded.sha256, clock=lambda: clock[0])
+        with pytest.raises(OutOfScopeError) as excinfo:
+            await tls_scanner(backend, guard).scan_host(target("10.20.0.5"), parse_ports("443"))
+        assert excinfo.value.decision.reason is Reason.DENIED_WINDOW_ENDED
+        assert backend.tls_handshakes == []
+
+    async def test_window_closing_after_the_request_stops_before_the_handshake(self) -> None:
+        clock = [NOW]
+
+        def close_window() -> None:
+            clock[0] = WINDOW_END + timedelta(seconds=1)
+
+        backend = HttpReplyBackend(BARE_400, after_request=close_window)
+        loaded = load(INCLUDE, EXCLUDE)
+        guard = ScopeGuard(loaded.engagement, loaded.sha256, clock=lambda: clock[0])
+        with pytest.raises(OutOfScopeError) as excinfo:
+            await tls_scanner(backend, guard).scan_host(target("10.20.0.5"), parse_ports("8080"))
+        assert excinfo.value.decision.reason is Reason.DENIED_WINDOW_ENDED
+        assert backend.tcp_connects == [("10.20.0.5", WEB_PORT)]
+        assert backend.tls_handshakes == []

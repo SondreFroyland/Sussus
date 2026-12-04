@@ -155,6 +155,11 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   locally: the lab runs it in inetd mode under `tcpserver`. To debug a CI-only lab failure,
   push a throwaway branch with its own small workflow (`on: push: branches: [x]`) instead
   of 16-minute full runs; delete the branch afterwards.
+- Containers inherit the daemon's open-file limit, about 2^30 under Debian's `docker.io`
+  (WSL2). Two lab services died of it, never on CI: Erlang sizes its port table from the
+  limit, so CouchDB started with 2.2 GB resident and `mem_limit` killed it, and `lsof`
+  never answers, so `solr start`'s port wait timed out. Both anchors in
+  `lab/compose.d/infra.yml` now pin `nofile`, as `ftp` and Elasticsearch already did.
 - Docker 29 has no `.NetworkSettings.IPAddress`; use `{{range .NetworkSettings.Networks}}`.
 - WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
   it in the same `wsl` invocation, or run `docker compose up -d` again first.

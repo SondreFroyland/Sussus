@@ -54,7 +54,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   with `+ent` as edition, `etcd:etcd`, `prometheus:prometheus`); the matcher honours NVD's
   sw_edition, reads the Apache CNA's spelling for `apache:*`, and ignores a CNA "all
   versions" row against another source's versions. The CI lab job passed with them
-  (.170 included); not run on the owner's Windows/WSL.
+  (.170 included).
 - ELMAH (2026-12-04, same branch): `elmah-log-exposed` (51 checks): classic ELMAH
   (`/elmah.axd`), Elmah.MVC and ElmahCore 1.x/2.x (`/elmah`); markers only from the page
   chrome before the error table. Lab .161-.165 (`lab/compose.d/elmah.yml`, images in
@@ -88,8 +88,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   adversarially). Windows verified on GitHub runners: pytest on
   windows-2025/2022 (3.12.10 and 3.13), WSL2 Debian 13 boots there; two fixes came of it
   (`web/html.py` RCDATA, Playwright driver failure = no browser). Not verified: the
-  owner's Windows 11 with Npcap (Nmap 7.92 ran there without it), WSL2 with Docker and the lab, a live
-  Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+  owner's Windows 11 with Npcap (Nmap 7.92 ran there without it), a live
+  Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).
+- Lab in the owner's WSL2 (2026-12-04): `tests/integration` green, 23 passed, every family
+  included; `test_vulndb_real.py` passed too, against the main checkout's database. Two
+  lab services needed a pinned `nofile` first (gotcha below).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
   60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).

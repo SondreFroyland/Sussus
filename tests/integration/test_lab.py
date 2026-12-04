@@ -74,7 +74,8 @@ PLANTED = {
     ("172.28.0.113", "dns-open-resolver"),
     ("172.28.0.120", "docker-registry-open"),
     ("172.28.0.122", "jenkins-anonymous-read"),
-    # Port 10255 is plain HTTP, so the connect engine (no TLS detection) finds it too.
+    # The connect engine finds it too: on 10255 (plain HTTP), and on 6443 and
+    # 10250 since its handshake to silent HTTPS ports recognises their TLS.
     ("172.28.0.124", "kubernetes-anonymous-access"),
     ("172.28.0.140", "spring-boot-actuator-exposed"),
     ("172.28.0.142", "symfony-profiler-exposed"),

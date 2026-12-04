@@ -69,6 +69,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `--web-session-file`, `--confirm-production`. Lab webapp on .130/.131
   (`lab/compose.d/webapp.yml`). Milestone 8 review: decision log entry in ARCHITECTURE.
   Not run on Windows/WSL; the web UI has no session-file field.
+- Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
+  whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
+  gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent
+  port in `TLS_HTTP_PORTS` (named `https`: 443, 8443, 6443, 8501, 6984 ...) gets one TLS
+  handshake. Other ports and non-HTTP TLS are still not recognised; see decision log.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 37 minutes before the

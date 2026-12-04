@@ -759,6 +759,40 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   not a real server's answer. Left out: Actuator `heapdump`/`threaddump` (a HEAD may still
   make the JVM take the dump) and etcd (v3 reads are POST). Debug endpoints come next, with
   real applications in the lab.
+- TLS in the connect engine (2026-12-04, found while verifying the infra checks: Consul with
+  `ports { https = 8501 }` got Go's 400 and the check was recorded as `ran`). The engine
+  marked no service as TLS, so `ProbeContext.http` spoke plain HTTP to TLS ports. It now
+  reads the answer to its one `HEAD /` (sent only to silent ports in `PLAIN_HTTP_PORTS`,
+  unchanged) and sets `tls=True` when (a) a 400 carries a known "plain HTTP sent to an
+  HTTPS port" text, or (b) a bare 400 is followed by one completed TLS handshake through
+  `GuardedNet.tls_handshake` (scope, rate limit and audit as for every other probe). The
+  texts were copied from the sources, not from memory (`banners.py` cites the files): Go
+  net/http writes a fixed reply with body for any method; Apache mod_ssl turns the request
+  into `GET /`, so its 400 page and reason arrive even for HEAD; nginx's 497 page is not
+  sent for HEAD (`header_only`), so nginx gives a bare 400 and needs case (b). A bare 400
+  alone is not trusted: any HTTP server may send one. The 400 is now read to its end (the
+  server closes) so that a body can be seen. Every decision is audited as `tls_detect`.
+  Recognising TLS also lets the TLS checks run on such a port.
+  Verified: a connect scan of a Go 1.24 HTTPS-only server on 127.0.0.1:8080 sent all 40
+  check requests over HTTPS (all 200, before the change: 39 plain requests, all 400) and
+  ran the TLS checks. Not verified against a real nginx or Apache (the bare-400 path is
+  covered by a loopback TLS listener that answers like nginx).
+- TLS handshake on conventional HTTPS ports (2026-12-04, owner's decision after the entry
+  above left 443, 8443, 6443, 8501 and 6984 unrecognised). This widens what the connect
+  engine sends: a silent port in `TLS_HTTP_PORTS` (every port the port table names
+  `https`) now gets one TLS handshake through `GuardedNet.tls_handshake` after the banner
+  wait, on a second connection; nothing is written on the first. A completed handshake
+  sets `tls=True`; a failed one changes nothing. A ClientHello is what any client sends
+  first on such a port, and nothing in `NEVER_SEND_PORTS` can be on the list (checked when
+  the scanner is built). A port that greets or hangs up gets no handshake. Consul's 8501
+  and CouchDB's 6984 joined the port table as `https`, for explicit port lists only (not
+  in the curated top-N list): Consul's ports reference lists the HTTPS API on 8501,
+  disabled by default (`https = -1` in `agent/config/default.go`), and CouchDB's
+  `config/http.rst` serves HTTPS on 6984. TLS on other ports, and non-HTTP TLS
+  (IMAPS, LDAPS, SMTPS), is still not recognised by this engine. Verified: a connect scan
+  of Go HTTPS-only servers on 127.0.0.1:8443 and 127.0.0.1:8501 sent all 80 check
+  requests over HTTPS (all 200, none plain) and ran the TLS checks. Not run in the lab
+  locally (no Docker daemon here; CI's `lab` job runs it) nor on Windows/WSL.
 
 ### Web application testing (2026-12-03): proposal and approval
 
@@ -1761,9 +1795,9 @@ engines ran different checks against the same lab.
   instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list.
-- The connect engine does not detect TLS and cannot run the Nmap-based checks (SMB, RDP);
-  the diff marks what it could not re-test instead of closing it. An HTTP check on a TLS-only
-  port that answers plain HTTP with a 400 (Go, nginx) reads as `ran` with nothing found.
+- The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
+  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test instead of closing
+  it.
 - A web server that Nmap does not recognise is named `http` only when its fingerprint
   shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
   answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its

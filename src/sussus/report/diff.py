@@ -44,8 +44,8 @@ brackets):
    - otherwise -> not re-tested [``port_not_in_scan``].
 5. ``f.port`` is set and the two scans disagree on whether the service speaks
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
-   spoke another protocol to the port (the connect engine does not detect TLS
-   on every port), so their silence proves nothing.
+   spoke another protocol to the port (the connect engine recognises TLS only
+   on conventional HTTP and HTTPS ports), so their silence proves nothing.
 6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
    ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which

@@ -10,6 +10,7 @@ forms, fields and the length of every attribute value are capped as well
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from html import unescape
 from html.parser import HTMLParser
 
 MAX_LINKS = 2000
@@ -118,10 +119,20 @@ def _refresh_url(content: str) -> str | None:
     return url or None
 
 
+# Newer patch releases (3.13.18 here; RCDATA_CONTENT_ELEMENTS) read <textarea> and
+# <title> as text, as a browser does. Older ones, among them 3.12.10, the last
+# Windows installer of 3.12, read their content as markup: "hello <b>x</b>" in a
+# textarea became "hello x". On those the reader switches to raw text itself
+# and decodes character references as the newer parser does.
+_RCDATA_TAGS = ("textarea", "title")
+_STDLIB_RCDATA = hasattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS")
+
+
 class _Reader(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.out = ParsedHtml()
+        self._raw_text = False  # inside <textarea>/<title> on an older parser
         self._form: dict[str, str] | None = None
         self._fields: list[RawField] = []
         # Fields with a form="..." attribute, attached at the end by id.
@@ -255,6 +266,9 @@ class _Reader(HTMLParser):
     # -- HTMLParser callbacks -----------------------------------------------------------
 
     def handle_starttag(self, tag: str, raw: list[tuple[str, str | None]]) -> None:
+        if not _STDLIB_RCDATA and tag in _RCDATA_TAGS:
+            self.set_cdata_mode(tag)
+            self._raw_text = True
         attrs = _attrs(raw)
         if tag == "base" and self.out.base_href is None and attrs.get("href"):
             self.out.base_href = attrs["href"]
@@ -309,6 +323,8 @@ class _Reader(HTMLParser):
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in _RCDATA_TAGS:
+            self._raw_text = False
         if tag == "title":
             self._in_title = False
         elif tag == "script" and self._in_script:
@@ -331,6 +347,8 @@ class _Reader(HTMLParser):
             self._end_fields()
 
     def handle_data(self, data: str) -> None:
+        if self._raw_text:
+            data = unescape(data)  # raw-text mode passes character references through
         if self._in_title and len(self.out.title) < 300:
             self.out.title = (self.out.title + data)[:300]
         elif self._in_script:

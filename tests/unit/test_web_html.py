@@ -152,3 +152,14 @@ def test_decode_body() -> None:
     assert decode_body("ø".encode(), "text/html") == "ø"
     assert decode_body(b"\xff", "text/html; charset=nope") == "�"
     assert decode_body(b"a", None) == "a"
+
+
+def test_title_and_textarea_are_text_on_every_python() -> None:
+    # Python 3.12.10 (the last Windows installer of 3.12) parsed their content as
+    # markup; the reader reads it as text there too, as newer patch releases do.
+    page = parse_html(
+        "<title>a <b>T</b> &amp; c</title><form><textarea name=m>x <i>y</i> &lt;z"
+        "</textarea><input name=n value=1></form>"
+    )
+    assert page.title == "a <b>T</b> & c"
+    assert [(f.name, f.value) for f in page.forms[0].fields] == [("m", "x <i>y</i> <z"), ("n", "1")]

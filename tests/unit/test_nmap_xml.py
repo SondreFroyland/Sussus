@@ -763,3 +763,128 @@ def test_script_output_includes_host_scripts_of_the_wanted_host() -> None:
         "port-script": "on 445",
         "smb-protocols": "dialects: NT LM 0.12",
     }
+
+
+# Prometheus 3.16 with basic auth on 9090, Nmap 7.94SVN -sV (start of the servicefp in
+# tests/fixtures/nmap/recorded/recorded_servicefp_infra.xml, XML-escaped as Nmap wrote it).
+PROMETHEUS_FP = (
+    "SF-Port9090-TCP:V=7.94SVN%I=7%D=12/4%Time=6B12C97C%P=x86_64-pc-linux-gnu"
+    "%r(GetRequest,C6,&quot;HTTP/1\\.0\\x20401\\x20Unauthorized\\r\\nContent-Type:\\x20"
+    "text/plain;\\x20charset=utf-8\\r\\nWww-Authenticate:\\x20Basic\\r\\n\\r\\n"
+    "Unauthorized\\n&quot;);"
+)
+# The non-HTTP line protocol in recorded_servicefp_stubs.xml (shortened).
+LINE_PROTOCOL_FP = (
+    "SF-Port17777-TCP:V=7.94SVN%I=7%D=12/4%Time=6B12C7F8%P=x86_64-pc-linux-gnu"
+    "%r(NULL,D,&quot;\\*\\x20QZX\\x20ready\\r\\n&quot;)"
+    "%r(GetRequest,25,&quot;\\*\\x20QZX\\x20ready\\r\\n\\*\\x20QZX\\x20ERR\\x20unknown"
+    "\\x20verb\\r\\n&quot;);"
+)
+
+
+def fp_service(name: str, servicefp: str, *, method: str = "table", extra: str = "") -> str:
+    conf = "3" if method == "table" else "10"
+    return (
+        f'<service name="{name}" servicefp="{servicefp}"{extra} method="{method}" conf="{conf}"/>'
+    )
+
+
+def parse_one(service: str, portid: str = "9090", protocol: str = "tcp") -> Service:
+    run = parse_nmap_xml(document(host_xml(port_xml(portid, protocol=protocol, service=service))))
+    assert run.warnings == ()
+    (svc,) = only_host(run).services
+    return svc
+
+
+class TestHttpFingerprint:
+    """No -sV match, but the fingerprint shows the service answering with HTTP."""
+
+    def test_port_table_name_becomes_http(self) -> None:
+        svc = parse_one(fp_service("zeus-admin", PROMETHEUS_FP))
+        assert svc == Service(
+            port=9090,
+            name="http",
+            extra_info="no Nmap version match (Nmap name: zeus-admin)",
+            banner="HTTP/1.0 401",
+            detection="banner",
+            confidence=7,
+        )
+
+    def test_ssl_tunnel_is_kept(self) -> None:
+        fp = PROMETHEUS_FP.replace("%I=7", "%T=SSL%I=7")
+        svc = parse_one(fp_service("unknown", fp, extra=' tunnel="ssl"'))
+        assert (svc.name, svc.tls) == ("http", True)
+        assert svc.extra_info == "no Nmap version match (Nmap name: unknown)"
+
+    def test_http_alias_from_the_port_table_is_named_http_too(self) -> None:
+        svc = parse_one(fp_service("http-alt", PROMETHEUS_FP), portid="8080")
+        assert svc.name == "http"
+        assert svc.extra_info == "no Nmap version match (Nmap name: http-alt)"
+
+    def test_without_fingerprint_nothing_changes(self) -> None:
+        svc = parse_one('<service name="zeus-admin" method="table" conf="3"/>')
+        assert (svc.name, svc.banner, svc.detection, svc.confidence) == (
+            "zeus-admin",
+            "",
+            "table",
+            3,
+        )
+
+    def test_non_http_fingerprint_keeps_the_port_table_name(self) -> None:
+        svc = parse_one(fp_service("sw-orion", LINE_PROTOCOL_FP), portid="17777")
+        assert (svc.name, svc.banner, svc.extra_info, svc.detection) == (
+            "sw-orion",
+            "",
+            "",
+            "table",
+        )
+
+    def test_a_version_match_is_never_overridden(self) -> None:
+        # A soft match is method="probed" and may still carry a fingerprint
+        # (service_scan.cc, shouldWePrintFingerprint).
+        svc = parse_one(fp_service("rtsp", PROMETHEUS_FP, method="probed"))
+        assert (svc.name, svc.detection, svc.confidence) == ("rtsp", "probed", 10)
+        assert svc.extra_info == ""
+
+    def test_udp_is_left_alone(self) -> None:
+        svc = parse_one(fp_service("unknown", PROMETHEUS_FP), protocol="udp")
+        assert svc.name == "unknown"
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            # Not at the start of a response.
+            "\\*\\x20QZX\\x20HTTP/1\\.1\\x20200\\x20OK\\r\\n",
+            # Other protocols with HTTP-like status lines.
+            "RTSP/1\\.0\\x20200\\x20OK\\r\\n",
+            "SIP/2\\.0\\x20200\\x20OK\\r\\n",
+            # Not a status line: no code, a code outside 100-599, unescaped space or dot.
+            "HTTP/1\\.1\\x20\\r\\n",
+            "HTTP/1\\.1\\x20999\\x20X\\r\\n",
+            "HTTP/1.1 200 OK",
+            "HTTP/2\\.0\\x20200\\r\\n",
+        ],
+    )
+    def test_only_an_http_status_line_starting_a_response_counts(self, response: str) -> None:
+        fp = f"SF-Port80-TCP:V=7.94SVN%I=7%r(GetRequest,20,&quot;{response}&quot;);"
+        assert nmap_xml.http_status_in_fingerprint(fp.replace("&quot;", '"')) == ""
+        assert parse_one(fp_service("unknown", fp)).name == "unknown"
+
+    def test_status_line_in_a_later_response_counts(self) -> None:
+        fp = LINE_PROTOCOL_FP.replace(");", ")") + (
+            "%r(HTTPOptions,12,&quot;HTTP/1\\.1\\x20404\\x20Not\\x20Found\\r\\n&quot;);"
+        )
+        assert parse_one(fp_service("unknown", fp)).banner == "HTTP/1.1 404"
+
+    def test_status_line_past_the_cap_is_ignored(self) -> None:
+        unit = '%r(NULL,1,"x")'
+        filler = unit.replace('"', "&quot;") * (nmap_xml._MAX_SERVICEFP // len(unit) + 1)
+        fp = filler + "%r(GetRequest,12,&quot;HTTP/1\\.1\\x20200\\x20OK&quot;);"
+        assert parse_one(fp_service("unknown", fp)).name == "unknown"
+
+    def test_hostile_fingerprint_is_linear(self) -> None:
+        # Near-misses everywhere: the search must not backtrack across them.
+        near_miss = '%r(GetRequest,FFFFFFFF,"HTTP/1\\.1\\x20' * 200_000
+        start = time.perf_counter()
+        assert nmap_xml.http_status_in_fingerprint(near_miss) == ""
+        assert time.perf_counter() - start < MAX_PARSE_SECONDS

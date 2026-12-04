@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
@@ -27,11 +28,12 @@ from sussus.plugins.api import (
     redact_pairs,
 )
 from sussus.plugins.cvss import base_score
-from sussus.plugins.engine import CheckEngine
+from sussus.plugins.engine import NO_ANSWER_DETAIL, SILENT_PORT_LIMIT, CheckEngine
 from sussus.plugins.loader import BUILTIN_DIR, PluginError, load_dir, load_plugins
 from sussus.plugins.replay import ReplayContext, ReplayMismatch
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec, safe_regex
+from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeDecision
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
@@ -599,3 +601,55 @@ async def test_replay_raises_an_error_recorded_mid_session() -> None:
     ctx = ReplayContext(data)
     with pytest.raises(OSError, match="ConnectionResetError"):
         await TranscriptPlugin(b"PING\r\n").run(ctx)
+
+
+async def test_a_port_that_never_answers_stops_getting_checks() -> None:
+    # A TLS port that rejects every handshake must not trip the host's breaker
+    # on its own: after SILENT_PORT_LIMIT silent checks the rest are not sent.
+    class RejectedOn8443(Finds):
+        def __init__(self, plugin_id: str) -> None:
+            self.meta = meta(id=plugin_id)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port == 8443:
+                raise ssl.SSLError(1, "[SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED]")
+            return await super().run(ctx)
+
+    https = Service(port=8443, name="http", tls=True)
+    result = await engine(*(RejectedOn8443(f"check-{n}") for n in range(5))).check_host(
+        Host(address="10.20.0.5", services=(https, HTTP))
+    )
+    assert result.runs == SILENT_PORT_LIMIT + 5  # three on 8443, all five on port 80
+    assert [(r.port, r.plugin_id, r.status, r.detail) for r in result.checks] == [
+        (8443, "check-0", "no_result", "SSLError"),
+        (8443, "check-1", "no_result", "SSLError"),
+        (8443, "check-2", "no_result", "SSLError"),
+        (8443, "check-3", "no_result", NO_ANSWER_DETAIL),
+        (8443, "check-4", "no_result", NO_ANSWER_DETAIL),
+        *((80, f"check-{n}", "ran", "") for n in range(5)),
+    ]
+    assert len(result.findings) == 5
+    assert "check-3 on 10.20.0.5:8443: no result (port did not answer)" in result.notes
+
+
+async def test_an_answer_resets_the_silent_count() -> None:
+    flaky = [Raising(ConnectionResetError(), f"reset-{n}") for n in range(2)]
+    plugins = [*flaky, Finds(), *(Raising(ConnectionResetError(), f"late-{n}") for n in range(2))]
+    result = await engine(*plugins).check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert result.runs == 5
+    assert [r.detail for r in result.checks if r.status == "no_result"] == [
+        "ConnectionResetError"
+    ] * 4
+
+
+async def test_a_host_that_stops_answering_keeps_what_was_found() -> None:
+    result = await engine(Finds(), Raising(HostDegradedError("10.20.0.5"), "late")).check_host(
+        Host(address="10.20.0.5", services=(HTTP, Service(port=8080, name="http")))
+    )
+    assert result.degraded is True
+    assert [f.port for f in result.findings] == [80]
+    assert [(r.port, r.plugin_id, r.status, r.detail) for r in result.checks] == [
+        (80, "test-plugin", "ran", ""),
+        (80, "late", "no_result", "host stopped answering"),
+    ]
+    assert result.notes[-1] == "10.20.0.5: stopped answering; remaining checks not run"

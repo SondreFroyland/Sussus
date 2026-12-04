@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -14,6 +14,8 @@ import pytest
 from sussus.audit.log import AuditLog, verify_audit_log
 from sussus.discovery.base import ScanTarget
 from sussus.discovery.models import Host, Service
+from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.plugins.engine import HostResult
 from sussus.scan.plan import PortSpec, build_plan, parse_ports
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.guard import ScopeGuard
@@ -94,7 +96,13 @@ class Harness:
             engine="fake",
         )
 
-    async def run(self, *, resume: bool = False, skip_discovery: bool = False) -> ScanSummary:
+    async def run(
+        self,
+        *,
+        resume: bool = False,
+        skip_discovery: bool = False,
+        checks: Callable[[Host], Awaitable[HostResult]] | None = None,
+    ) -> ScanSummary:
         plan = build_plan(self.guard, self.loaded.sha256, self.ports, now_state="open")
         with AuditLog(self.audit_path) as audit:
             runner = ScanRunner(
@@ -109,6 +117,7 @@ class Harness:
                 stop=self.stop,
                 skip_discovery=skip_discovery,
                 clock=lambda: self.now,
+                checks=checks,
             )
             return await runner.run(resume=resume)
 
@@ -284,3 +293,50 @@ async def test_resume_under_a_narrowed_scope_skips_the_removed_host(tmp_path: Pa
     ]
     assert "scope_denied" in h.events()
     assert any("10.20.0.3" in note for note in resumed.notes)
+
+
+async def test_a_host_that_stops_answering_keeps_its_earlier_findings(tmp_path: Path) -> None:
+    h = Harness(tmp_path, ["10.20.0.2"], up=["10.20.0.2"])
+    finding = Finding(
+        id="f1",
+        host="10.20.0.2",
+        port=22,
+        plugin_id="early-check",
+        title="found before the host stopped answering",
+        severity=Severity.HIGH,
+        severity_source="test",
+        confidence=Confidence.CONFIRMED,
+        evidence=Evidence(summary="seen"),
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+
+    async def checks(host: Host) -> HostResult:
+        return HostResult(
+            findings=[finding],
+            runs=2,
+            checks=[
+                CheckRun(host=host.address, port=22, plugin_id="early-check", status="ran"),
+                CheckRun(
+                    host=host.address,
+                    port=22,
+                    plugin_id="late-check",
+                    status="no_result",
+                    detail="host stopped answering",
+                ),
+            ],
+            degraded=True,
+        )
+
+    summary = await h.run(checks=checks)
+    assert [f.id for f in h.store.findings(h.scan_id)] == ["f1"]
+    assert [(r.plugin_id, r.status) for r in h.store.check_runs(h.scan_id)] == [
+        ("early-check", "ran"),
+        ("late-check", "no_result"),
+    ]
+    (task,) = [t for t in h.store.tasks(h.scan_id) if t.stage == "checks"]
+    assert (task.status, task.detail) == (
+        "skipped",
+        "host stopped answering after 2 check(s), 1 finding(s)",
+    )
+    assert "10.20.0.2: stopped answering during checks; remaining skipped" in summary.notes

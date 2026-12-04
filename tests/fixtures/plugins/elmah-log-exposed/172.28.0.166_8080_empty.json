@@ -70,7 +70,7 @@
  ],
  "expect": {
   "observations": 1,
-  "note": "Not in the lab (temporary container on .166, 2026-12-04): the .161 image with no errors planted, 'No errors found.' (medium, 5.3), scanned with a profile that ran this check alone (in a default scan other checks' 404s fill the log first: see 172.28.0.166_8080_after-other-checks.json).",
+  "note": "Not in the lab (temporary container on .166, 2026-12-04): the .161 image with no errors planted, 'No errors found.' (high like every open list; medium 5.3 until the same day), scanned with a profile that ran this check alone (in a default scan other checks' 404s fill the log first: see 172.28.0.166_8080_after-other-checks.json).",
   "contains": "The log is empty"
  }
 }

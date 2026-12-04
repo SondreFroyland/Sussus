@@ -196,6 +196,11 @@ ALLOWED_FLAGS: Final[frozenset[str]] = frozenset(
         "-sU",
         "-sV",
         "--open",
+        # Sent whenever Sussus treats Nmap as unprivileged, so Nmap agrees: on
+        # Windows Nmap assumes raw sockets (NmapOps.cc sets isr00t on WIN32) and
+        # with Npcap would send raw SYN probes and an ARP sweep; elsewhere
+        # NMAP_PRIVILEGED in the environment would do the same.
+        "--unprivileged",
     }
 )
 # Options followed by one value, with the exact shape the value must have.
@@ -295,7 +300,8 @@ def is_privileged() -> bool:
     Only root counts. A capability-based setup (CAP_NET_RAW on the binary)
     would also need Nmap's --privileged option, which is not on the
     allow-list, so such a setup is treated as unprivileged. On Windows there
-    is no effective uid and the answer is always False.
+    is no effective uid and the answer is always False. Nmap is then started
+    with --unprivileged, because Nmap itself assumes raw sockets on Windows.
     """
     geteuid = getattr(os, "geteuid", None)
     return geteuid is not None and geteuid() == 0
@@ -656,6 +662,8 @@ def build_command(
 
     options = ["-n", "-oX", "-", "-T3", "--max-rate", _format_rate(max_rate)]
     options += ["--max-retries", str(MAX_RETRIES)]
+    if not info.privileged:
+        options.append("--unprivileged")
     if ipv6:
         options.append("-6")
 

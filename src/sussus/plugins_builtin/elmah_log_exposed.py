@@ -11,7 +11,9 @@ to everyone unless ``OnPermissionCheck`` says otherwise.
 Requests, each a GET without a query string, not retried, redirects not
 followed: ``/elmah.axd`` first. Its list page is the finding; ELMAH's own 403
 page ("You are attempting to access ELMAH from a remote machine") means ELMAH
-is there and refuses remote clients, which is not reported. Otherwise
+is there and refuses remote clients, which is not reported. (IIS replaces that
+body with its own 403 page, so there the denial is not recognised and
+``/elmah`` is asked as well; it answers 404.) Otherwise
 ``/elmah``, read for Elmah.MVC's list (the same ELMAH page), ElmahCore 2.x's
 application shell and ElmahCore 1.x's list. Nothing else is ever sent: not
 ``/test`` (it writes an entry even when access is denied, with any method),
@@ -46,25 +48,26 @@ from "Errors N to M" (M - N + 1); the counted links are only a fallback when
 that sentence is missing, and the 1.x excerpt shows them with a note that
 messages can forge them.
 
-Verdicts: a list with entries is 7.5 High, the ElmahCore 2.x shell too (its
-API holds the same data); an empty log ("No errors found.") is 5.3 Medium. The
-empty verdict is reached only when nothing logged an error before this check
-reads the list. The engine runs a service's checks in id order, so on every
-HTTP service ``aspnet-trace-exposed`` (``/trace.axd``) and
-``docker-registry-open`` (``/v2/``) come first, and the Nmap engine's -sV
-probes and the web stage run before the checks stage: an ELMAH host logs those
-404s and 500s. In a default scan an empty log is therefore reported as High,
-listing the scan's own entries; the summary and excerpt say that the count may
-include them. The empty-log recording (``172.28.0.166_8080_empty.json``) was
-made with the connect engine (``--engine connect``: a profile has no engine
-setting, and ``auto`` means Nmap when it is installed), no ``web:`` stage and
-a scan profile that ran no other check on port 8080 (``checks: {categories:
-[smb], include: [elmah-log-exposed]}``; ``categories: []`` with the same
-``include`` runs it alone, while ``include`` by itself adds to the default
-``categories: all``); the default-scan recording
-(``172.28.0.166_8080_after-other-checks.json``) shows the High with two such
-entries. Running this check first was rejected: Nmap and the web stage would
-still come before it.
+Verdict: 7.5 High whenever the list (or the ElmahCore 2.x shell, whose API
+holds the same data) answers a remote client, whatever it holds. What the list
+holds depends on who reached the application before this check, this scan
+included: the engine runs a service's checks in id order, so on every HTTP
+service ``aspnet-trace-exposed`` (``/trace.axd``) and, where it applies,
+``docker-registry-open`` (``/v2/``) come first, and under the Nmap engine its -sV probes and version
+scripts (``/nmaplowercheck<time>``, ``/HNAP1``, ``/evox/about``, POST ``/sdk``)
+come before every check; the web stage runs after the checks. An ELMAH host
+logs those 404s and 500s, and a rescan finds the earlier scan's entries. A 404
+entry is not harmless either: it keeps the requester's cookies (a session and
+a forms-authentication cookie sent with GET ``/favicon.ico`` were in the
+entry's XML). So the verdict does not depend on the count: an empty log ("No
+errors found.") is reported as High with a note that the next error will be
+exposed, and a list that may hold only this scan's entries says so. (A 5.3
+Medium for an empty log was dropped on 2026-12-04: a default scan could not
+reach it, and a first scan would have said Medium and every rescan High.) The
+empty-log recording (``172.28.0.166_8080_empty.json``) was made with the
+connect engine, no ``web:`` stage and a profile that ran no other check on
+port 8080; the default-scan recording
+(``172.28.0.166_8080_after-other-checks.json``) shows two such entries.
 
 Evidence: counts, the version, the log provider's name if it is one of
 ELMAH's nine built-in names, and fixed literals. Never the title or heading
@@ -75,8 +78,8 @@ Side effects (decision log): the list request writes nothing (classic 200 and
 403, ElmahCore 1.x and 2.x; verified on Mono and Kestrel). But on an ElmahCore
 or Elmah.MVC host ``GET /elmah.axd`` is a 404 that ELMAH logs, as it logs any
 404 a scanner causes; a default Elmah.MVC install that refuses remote access
-logs one ThreadAbortException per ``GET /elmah`` (Mono; .NET Framework not
-known); an ElmahCore host whose ``OnPermissionCheck`` refuses without an
+logs one ThreadAbortException per ``GET /elmah`` on Mono (not on IIS and .NET
+Framework 4.8); an ElmahCore host whose ``OnPermissionCheck`` refuses without an
 authentication scheme logs one InvalidOperationException. ErrorMail or
 ErrorTweet may forward such entries. At most two entries per host and scan,
 never error content.
@@ -91,8 +94,10 @@ v2.1.2, ElmahCore tags 1.2.7 and 2.0.0-2.1.2 (``ErrorLogMiddleware.cs``,
 ``index.html``; the NuGet packages' DLLs for the bundle hashes), the
 elmah.github.io "Securing Error Log Pages" page. Lab: ELMAH 1.2.2 and
 Elmah.MVC 2.1.2 on Mono 6.8 behind nginx, ElmahCore 2.1.2 (and 1.2.7 once)
-on ASP.NET Core 8, .161-.165. IIS and .NET Framework were not run: the classic
-markers come from the source and Mono.
+on ASP.NET Core 8, .161-.165. IIS 10 and .NET Framework 4.8 (Windows Server
+2022 containers on a GitHub runner, 2026-12-04): open classic and Elmah.MVC
+lists High, denied and local-only ones silent; IIS logs only managed 404s
+(``.aspx``) into ELMAH, and ``GET /trace.axd`` with tracing off as a 403.
 """
 
 from __future__ import annotations
@@ -116,8 +121,6 @@ from sussus.plugins.api import (
 AXD = "/elmah.axd"
 ROUTE = "/elmah"
 MAX_BODY = 512 * 1024
-# Remote access is open but nothing is logged yet: the next error will be exposed.
-EMPTY_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
 
 # The nine providers that ship with ELMAH 1.2 (ErrorLog.Name constants). Any other
 # name is the application's own (ErrorLog.Name defaults to the type name) and is
@@ -432,7 +435,8 @@ def observation(page: ElmahPage, path: str, request: str, truncated: bool) -> Ob
         listed = "none (the log is empty)"
         summary = (
             f"GET {path} answered with {log}. The log is empty for now, but remote "
-            "clients may read it: the next error will be exposed."
+            "clients may read it: the next error, with that request's cookies, query "
+            "string, form fields and server variables, will be exposed."
         )
     else:
         n = _listed(page)
@@ -490,7 +494,6 @@ def observation(page: ElmahPage, path: str, request: str, truncated: bool) -> Ob
         request=request,
         confidence=Confidence.CONFIRMED,
         redacted=True,
-        cvss_v31=EMPTY_CVSS if page.empty else "",
     )
 
 

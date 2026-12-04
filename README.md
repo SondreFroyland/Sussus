@@ -37,10 +37,11 @@ sussus --version
 
 Nmap is optional. With Nmap installed (`--engine auto`, the default) Sussus
 uses it for ports, versions and the SMB/RDP checks; as root it runs a SYN scan,
-otherwise a TCP connect scan (a capability such as `CAP_NET_RAW` on the binary
-is not used). Nmap's version detection also runs Nmap's own `version` scripts,
+otherwise a TCP connect scan with `--unprivileged` (a capability such as
+`CAP_NET_RAW` on the binary is not used; on Windows Nmap would otherwise use Npcap). Nmap's version detection also runs Nmap's own `version` scripts,
 with Nmap's User-Agent. Without Nmap the built-in connect engine names services from a
-port table and banners, and checks that need Nmap are recorded as not run.
+port table and banners, recognises TLS on conventional HTTPS ports by one handshake
+(see Known limits), and checks that need Nmap are recorded as not run.
 
 ## Quick start
 
@@ -208,8 +209,12 @@ web:
   and Apache do. TLS on any other port (an HTTPS API on an unusual port,
   IMAPS and other non-HTTP TLS) is taken for plain: its HTTP checks speak
   plain HTTP and its TLS checks run on the usual TLS ports only. It also
-  cannot run the SMB and RDP checks (they need Nmap). A diff against an Nmap scan calls the findings it could not
-  re-test *not re-tested*, never fixed.
+  cannot run the SMB and RDP checks (they need Nmap). A diff against an Nmap
+  scan calls the findings it could not re-test *not re-tested*, never fixed.
+- A port that answers three checks in a row with nothing (a TLS port that
+  wants a client certificate, for example) gets no further checks except the
+  TLS ones; those are recorded as `no_result`. A host that stops answering
+  keeps the findings made before it did.
 - The static check on Python plugins catches mistakes and known tricks; it is
   not a sandbox. `--trust-plugin-code` is the control.
 - UDP covers only a short fixed list (53, 111, 123, 2049, 11211), and only with

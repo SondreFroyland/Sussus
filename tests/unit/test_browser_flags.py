@@ -42,3 +42,20 @@ def test_playwrights_list_is_the_one_we_repeat() -> None:
     assert "HttpsUpgrades" in found, found  # the list was read, not an empty match
     missing = set(found) - set(PLAYWRIGHT_DISABLED_FEATURES)
     assert not missing, f"add to PLAYWRIGHT_DISABLED_FEATURES: {sorted(missing)}"
+
+
+def test_a_driver_that_does_not_start_means_no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Seen in WSL2 Debian 13 on a runner: Playwright's Node lacked libatomic.so.1 and
+    # the scan died with "Connection closed while reading from the driver".
+    pytest.importorskip("playwright.sync_api")
+    import playwright.sync_api
+
+    from sussus.net import browser
+
+    def broken() -> None:
+        raise Exception("Connection closed while reading from the driver")
+
+    monkeypatch.delenv(browser.ENV_EXECUTABLE, raising=False)
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", broken)
+    with pytest.raises(browser.BrowserUnavailableError, match="driver did not start"):
+        browser.find_browser()

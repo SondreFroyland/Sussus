@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import ssl
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -262,6 +263,25 @@ def _was_refused(exc: BaseException, handled_by_caller: BaseException | None) ->
             return True
         # httpcore re-raises without "from", so the refusal is only reachable
         # through the implicit context.
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _tls_alert(exc: BaseException, handled_by_caller: BaseException | None) -> bool:
+    """True when the peer ended the TLS conversation with an alert.
+
+    A server that requires a client certificate (Consul ``verify_incoming``,
+    Go's ``RequireAndVerifyClientCert``) sends "certificate required" or
+    "handshake failure": the host answered, so this is no sign of a host that
+    is struggling. An EOF or a reset during the handshake is not an alert and
+    still counts. The walk is the one in ``_was_refused``.
+    """
+    cause: BaseException | None = exc
+    for _ in range(8):
+        if cause is None or cause is handled_by_caller:
+            return False
+        if isinstance(cause, ssl.SSLError):
+            return not isinstance(cause, ssl.SSLEOFError | ssl.SSLSyscallError)
         cause = cause.__cause__ or cause.__context__
     return False
 
@@ -593,15 +613,19 @@ class GuardedHttpClient:
                 refused = isinstance(
                     exc, httpx.ConnectError | ConnectionRefusedError
                 ) and _was_refused(exc, handled_by_caller)
-                if refused:
+                alert = not refused and _tls_alert(exc, handled_by_caller)
+                if refused or alert:
                     # "Port closed" is a healthy answer, as for a plain TCP
-                    # connect: it must not push the host towards "degraded".
+                    # connect, and so is a TLS alert (a client certificate
+                    # required): neither may push the host towards "degraded".
                     self._net.limiter.record_success(ip)
                 elif _counts_against_host(exc):
                     self._net.limiter.record_failure(ip)
                 outcome: dict[str, object] = {"error": type(exc).__name__}
                 if refused:
                     outcome["refused"] = True
+                if alert:
+                    outcome["tls_alert"] = True
                 self._net.audit("http_request", {**record, **outcome})
                 raise
             self._net.limiter.record_success(ip)

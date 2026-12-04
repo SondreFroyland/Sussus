@@ -90,8 +90,8 @@ validate.
 Service names in `applies_to.services` are the names discovery gives, as Nmap writes them
 in its XML (`http` with TLS for what Nmap's normal output shows as `ssl/http`) or as the
 connect engine reads them from a banner. When Nmap's `-sV` finds no match, the name comes
-from Nmap's port table (`fmtp` for 8500, `zeus-admin` for 9090, `unknown` when the table
-has none); if the fingerprint shows an HTTP/1.x status line, the parser names the service
+from Nmap's port table (`fmtp` for 8500, `zeus-admin` for 9090, `etcd-client` for 2379,
+`unknown` when the table has none); if the fingerprint shows an HTTP/1.x status line, the parser names the service
 `http` instead and keeps Nmap's name in its extra info (ARCHITECTURE.md, decision log
 2026-12-04). A check for one product on a known port should still list that port.
 
@@ -155,7 +155,10 @@ version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than
 scope and audit errors are recorded as "no result" or "plugin error" for that
-check and the scan goes on.
+check and the scan goes on. Let a network error (`OSError`) end the run rather
+than catching it: after three checks on one port end that way, the engine sends
+that port no more checks (category `tls` checks are counted apart), so a port
+that rejects every connection cannot get its host marked as not answering.
 
 ### Python plugins from outside the package
 

@@ -241,7 +241,9 @@ Borderline checks that I want you to approve explicitly are listed in section 15
     short UDP list (53, 111, 123, 2049, 11211). SNMP (161) is left out: Nmap's version
     probe for it sends the community string `public`, which is a credential guess.
   - `ConnectScanner`: asyncio connect scan + banner grab, used when Nmap is missing. Less
-    accurate service detection; the report states which engine was used.
+    accurate service detection; the report states which engine was used. It sends one
+    `HEAD /` to silent plain-HTTP ports and one TLS handshake to silent conventional HTTPS
+    ports (`TLS_HTTP_PORTS`), and sets `tls` from those (decision log, 2026-12-04).
 - Nmap is called as an external process (no GPL Python bindings linked in).
 - When `-sV` finds no match, Nmap names a TCP port from its port table (`unknown` if the
   table has nothing). If the service fingerprint (`servicefp`) shows a probe answer that
@@ -502,6 +504,8 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   breaker off and a 3 s connect timeout: an unanswered port is a result, not a failing host.
   It never writes to a port outside a fixed list of plain-HTTP ports (raw-print ports would
   print the bytes), detects no TLS, and uses a curated list of 151 ports, not Nmap's data.
+  (Superseded 2026-12-04: it now also sends a ClientHello to the conventional HTTPS ports
+  and recognises TLS there; see "TLS handshake on conventional HTTPS ports".)
 - CPE: Nmap's vendor names differ from NVD's for some products (`igor_sysoev:nginx`,
   `redislabs:redis`); the known aliases are added next to Nmap's own name. The product table
   and the aliases are **not yet validated against the CPE dictionary** (phase 3 test).
@@ -593,7 +597,8 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   every planted weakness (120 findings), the connect engine all except the four that need
   Nmap (85 findings); hardened twins only showed findings that are true of them (missing
   security headers, self-signed lab certificates, no HSTS). The integration test asserts
-  both. Known gaps: the connect engine marks no service as TLS, so web checks on 443 send
+  both. Known gaps: the connect engine marks no service as TLS (true then; since
+  2026-12-04 it recognises TLS on conventional ports), so web checks on 443 send
   plain HTTP there and TLS-only weaknesses are found by the Nmap engine only;
   `dns-zone-transfer` needs a zone name in scope, which the main lab engagement does not
   have (its positive is recorded from the family's own scanner).
@@ -610,8 +615,8 @@ caused traffic, because live scanning did not exist yet. Changes that affect beh
   absence, which is what lets `diff` tell *closed* from *not re-tested*.
 - Diff coverage rules are in `report/diff.py`. Two cases came from the lab rather than from
   design: a per-host check (SMB) answers on one port and records "answered on port N" on the
-  others, and the connect engine does not detect TLS, so web checks against 443 "ran" with
-  plain HTTP. A finding is therefore not closed when the scans disagree on TLS for its port
+  others, and the connect engine did not detect TLS then (it now does on conventional
+  ports only), so web checks against 443 "ran" with plain HTTP. A finding is therefore not closed when the scans disagree on TLS for its port
   (`service_differs`).
 - A scan cannot be resumed with another `--ports`: hosts finished before the stop used the
   first list, and the diff relies on the recorded list.
@@ -792,7 +797,11 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   (IMAPS, LDAPS, SMTPS), is still not recognised by this engine. Verified: a connect scan
   of Go HTTPS-only servers on 127.0.0.1:8443 and 127.0.0.1:8501 sent all 80 check
   requests over HTTPS (all 200, none plain) and ran the TLS checks. Not run in the lab
-  locally (no Docker daemon here; CI's `lab` job runs it) nor on Windows/WSL.
+  locally (no Docker daemon here; CI's `lab` job runs it) nor on Windows/WSL. Run later
+  the same day against CouchDB 3.5.1 `[ssl]` on 6984 and Consul 1.22.7 `https` on 8501
+  (scratch containers on the lab network): the same check runs, verdicts and evidence as
+  under Nmap. A Consul port with `verify_incoming` then cost the host every finding,
+  those on 8500 included (fixed: "ELMAH verdict, CNA comparator text, Nmap on Windows").
 
 ### Web application testing (2026-12-03): proposal and approval
 
@@ -1391,14 +1400,19 @@ problem it reported. What was verified, and what changed:
   nothing) and `zeus-admin` for the basic-auth twin. Every infra check matched by port and
   ran. What Nmap's version scripts sent (POST `/sdk`, `/HNAP1`, `/evox/about`) got 404
   everywhere; the etcd write and maintenance RPC counters did not move. Under Nmap the
-  generic HTTP checks do not run on ports Nmap does not name `http` (section 18).
+  generic HTTP checks did not run on ports Nmap does not name `http`; since the servicefp
+  change ("HTTP services Nmap does not recognise", below) they do on 8983, 8500, 9090 with
+  basic auth and 2379.
 - TLS: CouchDB 3.5.1 with `[ssl] enable = true` on 6984 and Consul 1.22.7 with
   `ports { https = 8501 }` gave the same verdicts and evidence over HTTPS as on 5984/8500
   when Nmap detected TLS (`tunnel=ssl`); Consul with `verify_incoming` gave `no_result`
   (SSLError), as a client-certificate setup should. A server open on both ports gives one
   finding per port, as `docker-api-exposed` does on 2375/2376: each port is its own
-  exposure. Under the connect engine, which detects no TLS, CouchDB 6984 is `no_result` and
-  Consul 8501 gets Go's plain-HTTP 400 and reads as `ran` (section 18; a framework task).
+  exposure. Under the connect engine as it was then (no TLS detection), CouchDB 6984 was
+  `no_result` and Consul 8501 got Go's plain-HTTP 400 and read as `ran`. Since PR #5 the
+  connect engine names both `https` with TLS after one handshake and gives the same
+  verdicts as Nmap (verified later the same day, see "TLS handshake on conventional HTTPS
+  ports").
 - Solr 8.0.0, 8.5.2 and 8.6.3, each open and with the 8.x Ref Guide's BasicAuth
   `security.json` (`blockUnknown` false and true), and 8.11.4 with `blockUnknown` false
   (the Ref Guide was read as AsciiDoc at the lucene-solr release tags, solr.apache.org
@@ -1464,8 +1478,10 @@ Versions matched against known vulnerabilities:
     CVE-2023-32082. The grpc-proxy and host allow-list findings carry none.
   A component only travels with a finding: a hardened instance is not matched.
 - `prometheus:prometheus` (`prometheus-no-auth` already emitted it): NVD's CPE (six CVEs,
-  among them CVE-2019-3826, CVE-2021-29622, CVE-2026-42151), and the GitHub CNA writes the
-  same vendor and product, so CNA-only CVEs (CVE-2026-119566) match too. In a real scan
+  among them CVE-2019-3826, CVE-2021-29622, CVE-2026-42151), and VulnCheck's CNA rows use
+  the same vendor and product, so CNA-only CVEs (CVE-2026-119566) match too. (Corrected
+  later the same day: this said the GitHub CNA, whose rows were not read as ranges then;
+  see "CNA comparator text".) In a real scan
   3.8.1 got CVE-2026-40179, -42151, -42154, -44903 and -119566, 2.55.1 the last four; the
   lab's 3.16.0 matches nothing.
 - Consul Enterprise: from 1.12.1 agent/self reports `VersionWithMetadata()`
@@ -1529,8 +1545,9 @@ Versions matched against known vulnerabilities:
   1,057-CVE real sample (httpd, Tomcat, Struts, ActiveMQ) every other new match came from
   the CNA's own ranges. No alias for etcd:
   `redhat:etcd` holds only CVE-2018-1098, CVE-2018-1099, CVE-2020-15114/15115/15136, all
-  fixed by 3.3.23 and 3.4.10 (2020), and the etcd-io CNA rows ("< 3.5.33") are text the CVE
-  List adapter does not read as ranges. HashiCorp's CNA writes "Consul" and "Consul
+  fixed by 3.3.23 and 3.4.10 (2020), and the etcd-io CNA rows ("< 3.5.33") were text the
+  matcher did not read as ranges (since "CNA comparator text": it does, with an etcd-io
+  alias). HashiCorp's CNA writes "Consul" and "Consul
   Enterprise" side by side; no CVE in the records read lists only "Consul Enterprise", so
   no alias for it either.
 - Matcher, "all versions": the alias brought CVE-2018-17188, whose CNA row says version
@@ -1612,9 +1629,10 @@ design. One check, category `web`, 7.5 High:
   regex stored 12 for "12 345" (nb-NO). The whole token is parsed, with any separator, or
   "not shown". The log provider's name is kept only if it is one of ELMAH's nine built-in
   names (`ErrorLog.Name` defaults to the type name of a custom provider).
-- An empty log (`No errors found.`) is 5.3 Medium: remote access is open, the next error
+- An empty log (`No errors found.`) was 5.3 Medium: remote access is open, the next error
   will be exposed. Only when nothing logged an error before this check (review round 3,
-  below). The 2.x shell carries no data; the count is not visible without the API,
+  below). Dropped the same day: an open list is High whatever it holds (entry "ELMAH
+  verdict, CNA comparator text, Nmap on Windows"). The 2.x shell carries no data; the count is not visible without the API,
   which Sussus never calls. 1.x findings warn that the page is a stored XSS: the operator
   must not open it in a normal browser session.
 
@@ -1626,7 +1644,8 @@ an authentication scheme logs an InvalidOperationException (500). At most two en
 host and scan, never error content; ErrorMail or ErrorTweet may forward them. The lab showed
 that the rest of a scan costs more on an ELMAH host: about 35 logged 404s per scan (other
 checks' paths), and on Mono `aspnet-trace-exposed`'s `GET /trace.axd` with tracing off
-(TraceNotAvailableException, 500) and Nmap's `POST /sdk` (405). That is how ELMAH works and
+(TraceNotAvailableException, 500) and Nmap's `POST /sdk` (logged as a 500 HttpException
+"Method 'POST' is not allowed", corrected later the same day; first written as 405). That is how ELMAH works and
 was accepted, as for any logging target; it is documented here, not changed.
 
 Lab (`lab/compose.d/elmah.yml`, .161-.165): ELMAH 1.2.2 open at elmah.axd (three planted
@@ -1695,15 +1714,17 @@ prefix).
 Adversarial review, round 3: the 5.3 empty-log verdict is not reached in a default scan.
 The engine runs a service's checks one at a time in id order, so `aspnet-trace-exposed`
 (`GET /trace.axd`) and `docker-registry-open` (`GET /v2/`) run before this check on every
-HTTP service, and the Nmap engine's -sV probes and the web stage run before the checks
-stage. ELMAH logs their 404s and 500s. A reviewer started the classic image with no errors
+HTTP service, and the Nmap engine's -sV probes run before the checks stage (the web stage
+runs after it, `scan/runner.py`: corrected later the same day, this said before). ELMAH
+logs their 404s and 500s. A reviewer started the classic image with no errors
 on .166 and ran one default connect scan: the check read "Errors 1 to 2 of total 2" (the
 scan's own 500 and 404) and reported 7.5 High. The check cannot tell the scan's entries
 from the application's (it reads no message), and running it first would not help with
-Nmap or the web stage, so the verdict stays: a list with entries is High. The summary and
+Nmap's probes, so the verdict stays: a list with entries is High. The summary and
 excerpt of every non-empty list now say that the count may include errors this scan
-caused, so the log may have been empty before the scan. The 5.3 verdict applies only when
-nothing logged an error first, in practice a connect-engine scan (`--engine connect`; a
+caused, so the log may have been empty before the scan. The 5.3 verdict applied only when
+nothing logged an error first (dropped later the same day: "ELMAH verdict, CNA comparator
+text, Nmap on Windows"), in practice a connect-engine scan (`--engine connect`; a
 profile has no engine setting and `auto` means Nmap when it is installed) with no `web:`
 stage and a profile that runs this check alone, `checks: {categories: [], include:
 [elmah-log-exposed]}` (`include` alone adds to the default `categories: all`). Under Nmap
@@ -1731,7 +1752,8 @@ which the count parser decoded as UTF-8 and dropped ("of total 1 006" became "no
 shown"); a token that is not UTF-8 is now decoded as Windows-1252.
 
 Not verified: IIS and .NET Framework (the classic markers and the 403 come from the source
-and Mono; whether a denied Elmah.MVC request logs a ThreadAbortException there is unknown),
+and Mono; whether a denied Elmah.MVC request logs a ThreadAbortException there is unknown;
+run later the same day, see "ELMAH verdict, CNA comparator text, Nmap on Windows"),
 ELMAH 1.0-1.2 SP1 and Elmah.AspNet 2.0 alpha in a container (the latter from its source
 only), ElmahCore 1.0-1.2.6 and 2.0.0-2.1.1 in containers (the bundle map comes from the tags
 and the NuGet DLLs), JWT or other challenge schemes, applications below a path base or with
@@ -1741,8 +1763,13 @@ a custom path (not covered), the full lab test in CI and on Windows/WSL.
 HTTP checks and the web stage skipped Solr 8.5.2 and later on 8983 (`unknown`), Consul on
 8500 (`fmtp`) and Prometheus with basic auth on 9090 (`zeus-admin`): `-sV` found no
 match, so the name came from Nmap's port table, and those checks select by name. The
-connect engine names the same ports `http` from the status line it reads, so the two
-engines ran different checks against the same lab.
+connect engine names the same ports `http` (8500 and 8983 from its port table, 9090 from
+the status line of its `HEAD /`), so the two engines ran different checks against the
+same lab. The rename also covers etcd on 2379 (Nmap's `etcd-client`; its probes get
+`HTTP/1.1 400`), which the connect engine still names `etcd-client`: there the engines now
+differ the other way (Nmap: the generic HTTP checks and a web auto target, which find
+nothing on etcd's 404s; connect: `etcd-no-auth` only, which selects by port). Accepted and
+documented, seen 2026-12-04 in a merged scan.
 
 - `nmap_xml._parse_service` now looks at the `servicefp` attribute when the method is
   `table` (Nmap gives no match that way: `portlist.cc`, `setServiceProbeResults`, sets
@@ -1783,9 +1810,95 @@ engines ran different checks against the same lab.
   reported the open Solr and Consul; Prometheus with basic auth gave no finding.
   The CI lab job passed with this change (PR #6): under both engines every planted
   weakness was found, no hardened twin had a finding outside the general HTTP ones, and
-  every lab state was unchanged, now that the generic HTTP checks and the web stage also
-  run on the infra hosts under Nmap. Its output does not list service names, so the names
-  Nmap gave in CI were not seen. Not verified: Solr 8.x, Windows/WSL.
+  every lab state was unchanged, now that the generic HTTP checks also run on the infra
+  hosts under Nmap (the lab test runs no web stage there; a manual Nmap scan of .150-.170
+  with web level passive and active left every state unchanged and every ELMAH log
+  clean, and its only new finding was `web-csp-weak` on Consul's `/ui/`, true of the ACL
+  twin too). Its output does not list service names, so the names Nmap gave in CI were
+  not seen. Not verified: Solr 8.x, Windows/WSL.
+
+### ELMAH verdict, CNA comparator text, Nmap on Windows (2026-12-04)
+
+The owner asked to fix three known limits and to verify what had not been verified. PR #5
+(TLS in the connect engine) and PR #6 (servicefp) were merged into this branch first
+(b159ff3; the CI lab job passed on it).
+
+- **ELMAH, empty log.** The 5.3 Medium for an empty list depended on scan order: earlier
+  checks (`aspnet-trace-exposed`, `docker-registry-open` where it applies) and Nmap's -sV
+  probes put entries in the log first, a rescan sees its own, and the 404 entries keep the
+  request's cookies. An open list is now 7.5 High whatever it holds; the summary of an empty
+  one says that the next error, with that request's cookies, query string, form fields and
+  server variables, will be exposed. Considered and rejected: running the check first
+  (would not help with Nmap's probes, which come before the checks stage) and reading the
+  entries' messages (Sussus reads no error content).
+- **CNA comparator text.** GitHub's CNA writes the range into `versions[].version`
+  (">= 2.23.0, < 2.27.1"), and so do GitLab, SAP and others: in the CVE List at
+  0e7894ef, 33 956 GitHub_M items and more than 5 900 from other CNAs. `versions.comparators`
+  reads a conjunction of at most four `<`, `<=`, `>`, `>=`, `=` terms strictly (anything
+  else, "< 3.1 SP04" or "<=19.1.8 and <=20.0.5", stays unread, as before). An affected row
+  needs an upper bound or `=`; a lower bound alone is read only for an unaffected row.
+  `etcd:etcd` now also reads CNA rows under `etcd-io:etcd` (`matcher.CNA_SPELLINGS`). On a
+  37-CPE sample against a database loaded from the CVE List and an NVD mirror (below) the
+  matches went from 1 136 to 1 174, none lost: etcd 3.5.0 and 3.6.12 gained CVE-2026-73499
+  and -73500, Prometheus 2.26.1 CVE-2021-29622 and -42151, GitLab 15.0.0 two, Symfony 6.4.5
+  thirty; each checked against its row. CVE-2026-119566, cited earlier as a GitHub CNA
+  match, comes from VulnCheck's structured rows (corrected above).
+- **Generic HTTP checks on Nmap-unnamed ports**: PR #6 (merged). **TLS in the connect
+  engine**: PR #5 (merged).
+- **A port that wants a client certificate** (found by the end-to-end run of the merged
+  engines): the connect engine marks Consul's `verify_incoming` port 8501 TLS (under TLS
+  1.3 the handshake completes before the "certificate required" alert), every HTTP check
+  there failed, the circuit breaker marked the host degraded after twelve failures, and the
+  runner dropped the host's whole result, the critical `consul-anonymous-access` on 8500
+  included. Under Nmap the same happened with mTLS on 443 before either PR. Fixed in three
+  places: a TLS alert from the peer is an answer for the breaker (`http._tls_alert`; an EOF
+  or reset still counts); after `SILENT_PORT_LIMIT` (3) checks on one port without an
+  answer the rest of that port's checks are recorded `no_result` without being sent
+  (handshake-only checks, category `tls`, are counted apart, so the certificate checks
+  still run); and a host that stops answering keeps what was found before (`HostResult.
+  degraded`; the task stays `skipped`). The second is needed because under TLS 1.3 about
+  half the rejections arrive as a reset rather than an alert (measured on loopback: 15 of
+  30). A loopback test with an mTLS listener and a plain port on the same address fails
+  with neither fix and passes with either.
+- **Nmap on Windows.** Nmap sets `isr00t = 1` on Windows (`NmapOps.cc`), so with Npcap it
+  would send raw SYN and ARP although Sussus describes an unprivileged scan there. Sussus
+  now passes `--unprivileged` whenever it does not run Nmap privileged (`nmap.cc` clears
+  `isr00t` for it).
+- **Windows, run on GitHub's runners** (a throwaway branch with its own workflow, deleted
+  afterwards): ruff, mypy and pytest on windows-2025 with Python 3.13 (5 041 passed) and
+  on windows-2025 and windows-2022 with Python 3.12.10 (one failure, fixed: 3.12.10, the
+  last Windows installer of 3.12, and Debian 13's 3.13.5 parse `<title>` and `<textarea>`
+  as markup; `web/html.py` now switches those to text itself). A connect scan of a local
+  `http.server` and the HTML/CSV reports worked. Nmap was not run on Windows: 7.94 is the
+  last release with a zip, and its URL answered 404 there.
+- **WSL2**: Debian 13.5 under WSL2 (kernel 6.18) booted on windows-2025; Python 3.13.5,
+  Nmap 7.95. Two failures: the RCDATA one above and `sussus scan` dying because
+  Playwright's Node driver lacked `libatomic.so.1`; `find_browser` now reports a driver
+  that does not start as no browser, and the browser checks are recorded as not run.
+- **ELMAH on IIS 10 and .NET Framework 4.8** (Windows Server 2022 containers, ELMAH 1.2.2
+  and Elmah.MVC 2.1.2 from NuGet, sha256-checked): open classic, open RAMM and open
+  Elmah.MVC lists were High, the denied classic and the default Elmah.MVC (local only)
+  gave no finding, and a connect scan sent only GET, HEAD and OPTIONS (46 requests). IIS
+  replaces ELMAH's 403 body with its own, so the check does not recognise the denial and
+  also asks `/elmah` (a 404, harmless). Unlike Mono, a denied Elmah.MVC request logs no
+  ThreadAbortException; IIS logs only managed 404s (`.aspx`), not static, extensionless or
+  unmapped `.axd` ones, and `aspnet-trace-exposed`'s `GET /trace.axd` logs a 403
+  HttpException (Mono: a 500). The empty classic log was High with one entry: that 403.
+- **Consul Enterprise**: verified statically on 14 signed builds (1.8.4+ent to 1.22.7+ent
+  and FIPS, plus community 1.12.0 and 1.22.7): what `version_ent.go` assigns, and from the
+  OSS source at each tag what agent/self reports. Only 1.12.0 Enterprise loses `+ent`
+  (edition then unknown, as designed). No agent was started: running the binaries was
+  refused in this session, and 1.10 and later need a license.
+- **Vulnerability database**: `sussus db sync` cannot reach NVD, CISA, EPSS or
+  endoflife.date from the cloud sandbox (OSV synced: 6 805 records). A database was loaded
+  instead from git clones of the CVE List and of a third-party NVD 2.0 mirror, through
+  Sussus's own parsers: 438 498 CVEs. Matches for CouchDB, Solr, Consul, etcd and Prometheus
+  were checked row by row; two known data-driven errors remain (CVE-2019-0193 on Solr
+  8.0.0 missed, the CNA writes "all prior to 8.2.0"; CVE-2024-52012, Windows only, matched
+  on Linux because NVD's configuration has no platform).
+
+Not verified: a live Consul Enterprise agent, a real `db sync`, the owner's Windows 11 with
+Npcap and Nmap installed, WSL2 with Docker and the full lab, Nmap on Windows at all.
 
 ## 18. Known limits of what I can verify
 
@@ -1794,10 +1907,15 @@ engines ran different checks against the same lab.
 - ICMP echo discovery is requested as root but, on a local Ethernet segment, Nmap uses ARP
   instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
-  as unprivileged because `--privileged` is not on the option allow-list.
+  as unprivileged because `--privileged` is not on the option allow-list. Every other run
+  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap.
 - The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
-  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test instead of closing
-  it.
+  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test
+  instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the
+  server answers that with a 400 (Go, nginx) the check reads as `ran` with nothing found,
+  and diff rule 5 keeps an Nmap scan's findings there not re-tested.
+- A TLS port that wants a client certificate gets three HTTP checks; the rest of its HTTP
+  checks are recorded `no_result` without being sent.
 - A web server that Nmap does not recognise is named `http` only when its fingerprint
   shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
   answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its

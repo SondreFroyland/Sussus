@@ -95,8 +95,9 @@ the YAML, paths or the flags map. A finding carries the version as
 the component ``prometheus:prometheus``, so it is matched against known
 vulnerabilities. That is NVD's CPE (CVE-2019-3826, CVE-2021-29622,
 CVE-2026-42151 in the NVD feed of 2026-12-04), the spelling the GitHub CNA
-writes (vendor and product "prometheus") and endoflife.date's identifier. Not
-checked against a fully synced database, only against those records.
+(">= 2.23.0, < 2.27.1" in CVE-2021-29622) and VulnCheck (CVE-2026-119566) write,
+and endoflife.date's identifier. Checked against the whole CVE List and an NVD
+mirror of 2026-12-04 (decision log): the lab's 3.16.0 matches nothing.
 
 Sources (read 2026-12-04, from github.com/prometheus): prometheus v3.16.0
 web/api/v1/api.go, web/web.go, cmd/prometheus/main.go, docs/querying/api.md,

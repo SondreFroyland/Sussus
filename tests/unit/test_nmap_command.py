@@ -277,6 +277,14 @@ class TestModes:
         assert "--version-intensity" not in options
         assert "-sn" not in options
 
+    @pytest.mark.parametrize("mode", ["discovery", "ports"])
+    def test_unprivileged_runs_tell_nmap_so(self, mode: nmap.NmapMode) -> None:
+        # Nmap assumes raw sockets on Windows (NmapOps.cc sets isr00t on WIN32)
+        # and with Npcap would send raw SYN probes and an ARP sweep; nmap.cc
+        # clears isr00t for --unprivileged.
+        assert "--unprivileged" in build(UNPRIVILEGED, mode=mode).options
+        assert "--unprivileged" not in build(PRIVILEGED, mode=mode).options
+
     def test_ports_privileged_uses_syn_scan(self) -> None:
         options = build(PRIVILEGED).options
         assert "-sS" in options

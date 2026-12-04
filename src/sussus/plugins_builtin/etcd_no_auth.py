@@ -63,8 +63,9 @@ host allow-list findings carry none (the version there is the backend's, or
 none), nor does an etcd without a finding (``sussus diff`` keeps the older
 scan's matches "not re-tested" then: rule 6 in ``report/diff.py``). Not matched: NVD's older
 ``redhat:etcd`` rows (CVE-2018-1098, CVE-2018-1099, CVE-2020-15114, -15115 and
--15136, all fixed by 3.3.23 and 3.4.10) and the CNA rows of etcd-io (vendor
-"etcd-io", version text such as "< 3.5.33" that the CVE List adapter does not read).
+-15136, all fixed by 3.3.23 and 3.4.10). The GitHub CNA's rows name the product
+etcd-io/etcd with comparator text (">= 3.6.0, < 3.6.14" in CVE-2026-73499); the
+matcher reads that spelling for ``etcd:etcd`` and that text as a range.
 
 Sources (read 2026-12-04, from github.com/etcd-io/etcd release-3.5/3.6 and
 github.com/etcd-io/website): server/embed/serve.go, server/embed/etcd.go,

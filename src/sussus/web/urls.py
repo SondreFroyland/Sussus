@@ -67,9 +67,10 @@ ACTION_PARAMS = frozenset({"action", "cmd", "command", "do", "op", "method", "mo
 # for every GET or HEAD of /actuator/heapdump; Trace.axd?clear=1 wipes the trace
 # log; Go's /debug/pprof/profile runs a CPU profile for 30 seconds, and the
 # Prometheus, Consul and etcd indexes link to it). The crawler, the probes, the
-# form submitter and the contained browser never request them; the dedicated
-# checks (spring-boot-actuator-exposed, symfony-profiler-exposed,
-# aspnet-trace-exposed) send their own fixed requests.
+# form submitter, the contained browser and web-js-libraries (for the scripts a
+# page names) never request them; the dedicated checks
+# (spring-boot-actuator-exposed, symfony-profiler-exposed, aspnet-trace-exposed,
+# elmah-log-exposed) send their own fixed requests.
 # Matched case-insensitively against every segment, as written and as a lenient
 # server reads it, and with an extension dropped (Spring MVC's suffix match
 # serves /heapdump.json as /heapdump) (docs/plugins.md, "Debug endpoints").

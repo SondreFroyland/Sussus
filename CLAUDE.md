@@ -41,12 +41,25 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`lab/compose.d/debug.yml`; Symfony from Ubuntu's packages, ASP.NET on Mono). The web
   stage never requests debug endpoints (`debug_endpoint` in `web/urls.py`, also in the
   browser, robots.txt sitemaps and `WebContext.fetch`). Reviewed adversarially (decision
-  log). ELMAH has no check yet.
+  log).
 - Infra checks (2026-12-04, same branch): `couchdb-no-auth`, `solr-no-auth`,
   `consul-anonymous-access`, `etcd-no-auth`, `prometheus-no-auth` (50 checks), lab
-  .150-.160 (`lab/compose.d/infra.yml`, sources in `lab/infra/<product>/`). Researched,
-  challenged and reviewed adversarially (decision log); `pprof` is a debug segment now.
-  Not run under Nmap (not installed in the cloud sessions) or on Windows/WSL.
+  .150-.160 and .170 (`lab/compose.d/infra.yml`, sources in `lab/infra/<product>/`; .170 is
+  Prometheus under a route prefix). Researched, challenged and reviewed adversarially
+  (decision log); `pprof` is a debug segment now. Verified afterwards (decision log "Infra
+  checks verified"): Nmap 7.94 -sV (`apt-get update && apt-get install nmap` works in the
+  cloud sessions), CouchDB 6984 and Consul 8501 over TLS under Nmap, Solr 8.0.0, 8.5.2,
+  8.6.3 and 8.11.4. `prometheus-no-auth` finds a route prefix from the root redirect. Their
+  findings carry a `cpe` component (`apache:couchdb`, `apache:solr`, `hashicorp:consul`
+  with `+ent` as edition, `etcd:etcd`, `prometheus:prometheus`); the matcher honours NVD's
+  sw_edition, reads the Apache CNA's spelling for `apache:*`, and ignores a CNA "all
+  versions" row against another source's versions. Not run in the full lab test or CI
+  (.170 included), nor on Windows/WSL.
+- ELMAH (2026-12-04, same branch): `elmah-log-exposed` (51 checks): classic ELMAH
+  (`/elmah.axd`), Elmah.MVC and ElmahCore 1.x/2.x (`/elmah`); markers only from the page
+  chrome before the error table. Lab .161-.165 (`lab/compose.d/elmah.yml`, images in
+  `lab/elmah/`); ELMAH logs every 404 a scan causes (decision log). Scanned from a
+  sandbox host with connect and Nmap 7.94; the full lab test was not run, nor on Windows/WSL.
 - Web application testing, milestones 0-8 done (2026-12-03, branch
   `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
   `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page
@@ -58,9 +71,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not run on Windows/WSL; the web UI has no session-file field.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 37 minutes of its
-  60-minute timeout; the infra family starts in a second wave), job `package` (wheel
-  installed outside the checkout).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 37 minutes before the
+  ELMAH family (not timed since) of its 60-minute timeout; the infra and ELMAH families
+  start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

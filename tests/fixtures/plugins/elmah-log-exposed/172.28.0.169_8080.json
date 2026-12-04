@@ -1,0 +1,91 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.169",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Kestrel",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200 OK Server: Kestrel",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.169:8080/elmah.axd",
+    "status": 404,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:02:16 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.169:8080/elmah",
+    "status": 500,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:02:16 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Not in the lab (temporary container on .169, 2026-12-04): ElmahCore 2.1.2 with OnPermissionCheck = false and no authentication registered: 500 with an empty body (ElmahCore logs the InvalidOperationException)."
+ }
+}

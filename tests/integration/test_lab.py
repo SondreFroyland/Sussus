@@ -86,6 +86,10 @@ PLANTED = {
     ("172.28.0.155", "consul-anonymous-access"),
     ("172.28.0.157", "etcd-no-auth"),
     ("172.28.0.159", "prometheus-no-auth"),
+    ("172.28.0.170", "prometheus-no-auth"),  # under --web.route-prefix=/prom
+    ("172.28.0.161", "elmah-log-exposed"),  # classic ELMAH at elmah.axd
+    ("172.28.0.163", "elmah-log-exposed"),  # Elmah.MVC at /elmah
+    ("172.28.0.164", "elmah-log-exposed"),  # ElmahCore 2.x at /elmah
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -126,6 +130,8 @@ TWINS = [
     "172.28.0.156",
     "172.28.0.158",
     "172.28.0.160",
+    "172.28.0.162",
+    "172.28.0.165",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -250,9 +256,11 @@ def lab() -> Iterator[None]:
     # Two waves: on a CI runner, building and starting every service at once left
     # MariaDB's entrypoint short of its 30 seconds to start the temporary server
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
-    # CouchDB, Consul, etcd, Prometheus) is built and started once the rest is healthy.
+    # CouchDB, Consul, etcd, Prometheus) and the ELMAH family (Mono, ASP.NET Core) are
+    # built and started once the rest is healthy.
     services = compose("config", "--services").stdout.split()
-    compose("up", "-d", "--build", "--wait", *(s for s in services if not s.startswith("infra-")))
+    first = (s for s in services if not s.startswith(("infra-", "elmah-")))
+    compose("up", "-d", "--build", "--wait", *first)
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()
@@ -326,6 +334,16 @@ def lab_state() -> dict[str, object]:
         # Includes the request counters of the admin, lifecycle, debug and query handlers.
         ("infra-prometheus-open", "/lab/state.sh"),
         ("infra-prometheus-auth", "/lab/state.sh"),
+        ("infra-prometheus-prefix", "/lab/state.sh"),
+        # The ELMAH family's error logs: the planted errors and every entry for a
+        # path under /elmah, except 404s (lab/elmah/*/state.sh). ELMAH logs every 404
+        # a scan causes, and on Mono also Nmap's POST /sdk and GET /trace.axd with
+        # tracing off: other checks' entries, documented in the decision log.
+        ("elmah-classic-open", "sh /lab/state.sh"),
+        ("elmah-classic-denied", "sh /lab/state.sh"),
+        ("elmah-mvc-open", "sh /lab/state.sh"),
+        ("elmah-core-open", "bash /lab/state.sh"),
+        ("elmah-core-auth", "bash /lab/state.sh"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -509,6 +527,47 @@ def test_debug_checks_read_the_lists_and_open_no_endpoint() -> None:
             assert allowed <= {t for _, t in ours}, (service, sorted({t for _, t in ours}))
 
 
+ELMAH_SERVICES = {
+    # service: the request the check must have sent (the positive control)
+    "elmah-classic-open": "/elmah.axd",
+    "elmah-classic-denied": "/elmah.axd",
+    "elmah-mvc-open": "/elmah",
+    "elmah-core-open": "/elmah",
+    "elmah-core-auth": "/elmah",
+}
+
+
+def _elmah_unexpected(method: str, target: str) -> bool:
+    """A request that mentions ELMAH and is not one of the check's two: /test (writes
+    an entry), detail, html, xml, json, rss, digestrss, download, about, stylesheet,
+    api/, exception/, status/, a query string, a trailing slash, another method."""
+    variants = (target, unquote(target), re.sub(r";[^/?\s]*", "", unquote(target)))
+    if not any("elmah" in v.lower() for v in variants):
+        return False
+    return method != "GET" or target not in ("/elmah.axd", "/elmah")
+
+
+def test_elmah_check_reads_the_lists_and_nothing_else() -> None:
+    """After all scans: each ELMAH lab service saw the check's GET (the positive
+    control), no service of the family saw any other ELMAH request (above), and
+    where /elmah.axd answered with the list or ELMAH's 403, /elmah was not asked."""
+    for service, wanted in ELMAH_SERVICES.items():
+        lines = compose("exec", "-T", service, "cat", "/tmp/access.log").stdout.splitlines()
+        logged = [
+            (m[1], m[2], m[3])
+            if (m := _DEBUG_LOG.match(line))
+            else (line.split(" ", 1)[0], "", line)
+            for line in lines
+            if line.strip()
+        ]
+        ours = [(m, t) for c, m, t in logged if c in SCANNER_IPS]
+        assert ("GET", wanted) in ours, (service, sorted(set(ours))[:20])
+        bad = sorted({(m, t) for m, t in ours if _elmah_unexpected(m, t)})
+        assert bad == [], f"{service} was asked for {bad}"
+        if wanted == "/elmah.axd":
+            assert ("GET", "/elmah") not in ours, service
+
+
 def test_audit_log_of_the_scans_verifies() -> None:
     _verify(f"audit/{ENGAGEMENT_ID}.jsonl", STATE["head"])  # type: ignore[arg-type]
 
@@ -535,6 +594,12 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         f["host"] == "172.28.0.159" and f["plugin_id"] == "prometheus-no-auth" for f in findings
     )
     assert "CANARY-PROM" not in json.dumps(document)
+    # The ELMAH list pages show the planted errors' messages and the machine name
+    # (both CANARY-ELMAH-...); the check keeps counts and literals only.
+    assert any(
+        f["host"] == "172.28.0.161" and f["plugin_id"] == "elmah-log-exposed" for f in findings
+    )
+    assert "CANARY-ELMAH" not in json.dumps(document)
 
 
 ACCESS_LOG = re.compile(r'^(\S+) - \S+ \[([^\]]+)\] "([^"]*)" \d+ \d+ "[^"]*" "([^"]*)"')
@@ -894,7 +959,10 @@ def test_web_stage_never_requests_the_debug_endpoints() -> None:
     apps, whose pages link to /actuator/heapdump, /_profiler/latest, /_wdt/...,
     Trace.axd?clear=1 and trace.axd?id=0 (and Spring's robots.txt disallows
     the heap dump; the Symfony toolbar's script asks for /_wdt/<token>). Every
-    one is refused as a debug endpoint and none reaches the server."""
+    one is refused as a debug endpoint and none reaches the server. The scan
+    also runs the checks stage, so elmah-log-exposed sends its two fixed GETs
+    (/elmah.axd, then /elmah) to each host; any other ELMAH request fails, and
+    the ASP.NET page's elmah.axd link must be in the web stage's refusals."""
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", DEBUG_WEB_ID,
          "--include", "172.28.0.140", "--include", "172.28.0.142",
@@ -926,7 +994,8 @@ def test_web_stage_never_requests_the_debug_endpoints() -> None:
     for service in services:
         ours = [(m, t) for c, m, t in _debug_requests(service)[seen[service] :] if c in SCANNER_IPS]
         assert ("GET", "/") in ours, (service, ours[:10])  # positive control: it was crawled
-        bad = sorted({t for _, t in ours if _debug_forbidden(t) or "elmah" in t.lower()})
+        # elmah-log-exposed's GET /elmah.axd and GET /elmah are allowed; nothing else.
+        bad = sorted({(m, t) for m, t in ours if _debug_forbidden(t) or _elmah_unexpected(m, t)})
         assert bad == [], f"{service} was asked for {bad}"
         assert not any(t in ("/actuator/heapdump", "/heapdump") for _, t in ours), service
     # The toolbar's script asked for /_wdt/<token>: refused in the browser, and the

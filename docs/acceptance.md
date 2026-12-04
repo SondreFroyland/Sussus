@@ -54,6 +54,10 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
   check's fixed requests (positive control) and no service of the family was
   ever asked for an Actuator endpoint, a heap dump, a Symfony profile or toolbar,
   or `trace.axd` with a query.
+- Lab: `test_elmah_check_reads_the_lists_and_nothing_else`: each ELMAH service
+  (.161-.165) saw the check's GET (positive control) and no other ELMAH request
+  (no `/test`, detail, API, query or other method); where `/elmah.axd` answered,
+  `/elmah` was not asked.
 
 ## Web application testing stays within its level
 
@@ -134,4 +138,4 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 50 checks and runs a dry run).
+installed on its own outside the checkout, lists 51 checks and runs a dry run).

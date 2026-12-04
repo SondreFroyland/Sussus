@@ -71,6 +71,10 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .155 / .156 (8500) | Consul 1.22.7 server without ACLs and with `enable_script_checks = true` (the configuration Consul logs as DANGEROUS) / the same with ACLs on, `default_policy = "deny"`, nothing granted to the anonymous token, no script checks; both have three KV keys under `config/` and `lab/` and the service `billing-db` | `consul-anonymous-access` |
 | .157 / .158 (2379) | etcd 3.6.17 on plain HTTP without client certificates and v3 RBAC never set up / the same with a root user and `etcdctl auth enable`; both hold three keys under `/lab/` | `etcd-no-auth` |
 | .159 / .160 (9090) | Prometheus 3.16.0 without authentication, `--web.enable-admin-api --web.enable-lifecycle`, scraping itself and two absent loopback targets (one job with a basic-auth canary user name and password) / the same configuration without those flags, basic auth via `--web.config.file` (lab user `labadmin`, password `lab-prom-pass`) | `prometheus-no-auth` |
+| .161 / .162 (8080) | ELMAH 1.2.2 on Mono 6.8 behind nginx, `elmah.axd` with `allowRemoteAccess="true"`, XmlFileErrorLog / the same without `<security>` (ELMAH's default: remote clients get the 403 RemoteAccessError page) | `elmah-log-exposed` |
+| .163 (8080) | Elmah.MVC 2.1.2 (Mono's MVC 3) at `/elmah`, `allowRemoteAccess="true"`, `requiresAuthentication=false` | `elmah-log-exposed` |
+| .164 / .165 (8080) | ElmahCore 2.1.2 on ASP.NET Core 8 with `AddElmah()`'s defaults (`OnPermissionCheck` lets everyone in) / cookie authentication and `OnPermissionCheck` = authenticated user (302 to the login page). All five ELMAH hosts hold three errors planted from 127.0.0.1 with cookie and query canaries, their host names are canaries (`CANARY-ELMAH-HOST-<n>`), and each logs every request to `/tmp/access.log`; .166-.169 are kept free | `elmah-log-exposed` |
+| .170 (9090) | Prometheus 3.16.0 without authentication under `--web.route-prefix=/prom` (admin and lifecycle off), the same planted configuration: the root API paths answer 404 and `GET /` answers 302 `Location: /prom`; the self-scrape is down because `/metrics` moved to `/prom/metrics` | `prometheus-no-auth` (route-prefix discovery) |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
@@ -104,8 +108,9 @@ docker compose -f lab/docker-compose.yml down -v
 ```
 
 With every `compose.d/*.yml`, start the lab in two waves on a small machine, as the
-integration test does: first every service except `infra-*`, then everything. Building
-and starting all of it at once left MariaDB too little time to start on a CI runner.
+integration test does: first every service except `infra-*` and `elmah-*`, then
+everything. Building and starting all of it at once left MariaDB too little time to start
+on a CI runner.
 
 Never add `ports:` mappings to the compose file: the lab services must not be
 reachable from outside the Docker host.

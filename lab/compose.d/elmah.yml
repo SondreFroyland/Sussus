@@ -1,0 +1,80 @@
+# Check family "elmah" (ELMAH error logs), range 172.28.0.161-169.
+#
+#   .161 elmah-classic-open     ELMAH 1.2.2 (System.Web on Mono 6.8, nginx), elmah.axd
+#                               with allowRemoteAccess="true", XmlFileErrorLog (8080)
+#   .162 elmah-classic-denied   the same without <security> (ELMAH's default): remote
+#                               clients get the 403 RemoteAccessError page
+#   .163 elmah-mvc-open         Elmah.MVC 2.1.2 (Mono's MVC 3) at /elmah with
+#                               allowRemoteAccess="true", requiresAuthentication=false
+#   .164 elmah-core-open        ElmahCore 2.1.2 on ASP.NET Core 8 with AddElmah()'s
+#                               defaults (OnPermissionCheck lets everyone in) (8080)
+#   .165 elmah-core-auth        the same with cookie authentication and
+#                               OnPermissionCheck = authenticated user (302 to login)
+#   .166-.169 free (used once, for recordings of states the lab does not run)
+#
+# Each holds three errors planted at start by requests from 127.0.0.1 with a
+# cookie and query canary (CANARY-ELMAH-...); the host names are canaries too
+# (the list page's title shows the machine name). Each logs every request it
+# gets to /tmp/access.log. /lab/state.sh prints, for the state snapshot, the planted
+# errors, the log's non-404 entries for paths under /elmah and (classic) any
+# TestException; other entries are left out on purpose (ELMAH logs every 404 any
+# scanner causes, and other checks' requests elsewhere on the host; the check
+# documents this).
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/elmah.yml up -d --build --wait <elmah-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+x-classic: &classic
+  build: ./elmah/classic
+  mem_limit: 256m
+  healthcheck:
+    # health.txt is served by Mono's static file handler (no log entry); /tmp/planted
+    # exists once start.sh has planted the errors.
+    test: ["CMD", "sh", "-c", "test -f /tmp/planted && curl -sf -o /dev/null http://127.0.0.1:8080/health.txt"]
+    interval: 2s
+    retries: 60
+
+x-core: &core
+  build: ./elmah/core
+  mem_limit: 256m
+  healthcheck:
+    # Loopback-only read of the log; healthy once the three /boom plants are in.
+    test: ["CMD", "/lab/healthcheck.sh"]
+    interval: 2s
+    retries: 30
+
+services:
+  elmah-classic-open:
+    <<: *classic
+    hostname: CANARY-ELMAH-HOST-161
+    environment: { ELMAH_MODE: classic-open }
+    networks:
+      labnet: { ipv4_address: 172.28.0.161 }
+
+  elmah-classic-denied:
+    <<: *classic
+    hostname: CANARY-ELMAH-HOST-162
+    environment: { ELMAH_MODE: classic-denied }
+    networks:
+      labnet: { ipv4_address: 172.28.0.162 }
+
+  elmah-mvc-open:
+    <<: *classic
+    hostname: CANARY-ELMAH-HOST-163
+    environment: { ELMAH_MODE: mvc-open }
+    networks:
+      labnet: { ipv4_address: 172.28.0.163 }
+
+  elmah-core-open:
+    <<: *core
+    hostname: CANARY-ELMAH-HOST-164
+    environment: { ELMAH_MODE: open }
+    networks:
+      labnet: { ipv4_address: 172.28.0.164 }
+
+  elmah-core-auth:
+    <<: *core
+    hostname: CANARY-ELMAH-HOST-165
+    environment: { ELMAH_MODE: cookie }
+    networks:
+      labnet: { ipv4_address: 172.28.0.165 }

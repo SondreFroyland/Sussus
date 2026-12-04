@@ -1262,9 +1262,11 @@ only, evidence keeps versions, status codes and counts:
     and Solr 10 still means no plugin.
   - A plugin with `blockUnknown: false` and the core list readable: medium. Which actions
     are open depends on the authorization rules, which are not tried.
-  - Before 8.6 there is no `security` block (a reviewer saw this on 5.5, 6.6 and 7.7). An
-    anonymous core list there is critical: both possible setups normally leave everything
-    open.
+  - Before 8.6 there is no `security` block (seen on 5.5, 6.6, 7.7, 8.0 and 8.5; 8.6.3 and
+    8.11.4 have it, with the full class names). An anonymous core list there is critical:
+    both possible setups normally leave everything open. A pre-8.6 node whose
+    authorization rules protect update and core-admin-edit is over-rated (known limit);
+    the summary says those rules may still protect edit actions (not tried).
   - A 401 or 403 on STATUS gives nothing, as in `elasticsearch-no-auth`.
 - `consul-anonymous-access` (8500, 8501): `GET /v1/agent/self`, `/v1/catalog/services` and
   `/v1/kv/?keys&separator=/`. The KV request returns top-level prefixes only, never values.
@@ -1301,8 +1303,8 @@ only, evidence keeps versions, status codes and counts:
     secrets come back as `<secret>`.
   - The flags raise the vector without calling those endpoints: the admin API outside agent
     mode 9.4, lifecycle 8.2, remote-write or OTLP receiver at least `I:L`.
-  - The version goes to local CVE matching as CPE `prometheus:prometheus`. That spelling was
-    not checked against NVD (not reachable): check it against the synced database.
+  - The version goes to local CVE matching as CPE `prometheus:prometheus`, NVD's spelling
+    (checked later: "Infra checks verified" below).
 
 Also fixed in the web stage: Prometheus, Consul and etcd link to Go's `/debug/pprof/`,
 whose `profile?debug=1` runs a 30-second CPU profile. `pprof` joined `DEBUG_SEGMENTS`.
@@ -1327,10 +1329,361 @@ once, MariaDB's entrypoint ran out of its 30 seconds to start the temporary serv
 rest. The lab job went from about 30 to 37 minutes (timeout 60); under Nmap -sV the etcd
 hosts take about 90 s each.
 
-Not verified: Nmap's names and TLS detection for these ports (Nmap is not installed here;
-the checks match by port), CouchDB 6984 and Consul 8501 over TLS, Solr 8.0-8.5, older
-Consul and etcd versions beyond those run in scratch containers (listed in each module's
-docstring), Prometheus behind a route prefix (not covered), Windows/WSL.
+Not verified at the time: Nmap's names and TLS detection, CouchDB 6984 and Consul 8501 over
+TLS, Solr 8.0-8.5, Prometheus behind a route prefix, the CPE spelling (checked afterwards,
+see the next entry; Solr only 8.0.0 and 8.5.2); still not verified: older Consul and etcd
+versions beyond those run in scratch containers (each module's docstring), Windows/WSL.
+
+### Infra checks verified (2026-12-04): Nmap, TLS, Solr 8, route prefix, versions
+
+The owner asked to verify what the infra entry left open. One agent per item ran it against
+real containers or read the primary sources, and a second agent tried to refute every
+problem it reported. What was verified, and what changed:
+
+- Nmap 7.94SVN (`apt-get update` first, then `apt-get install nmap`, works in the cloud
+  sessions), privileged `-sS -sV`, two scans of .150-.160 plus one connect scan: the six
+  planted findings were found in each, no twin had an infra finding, every state was
+  unchanged, and the connect scan gave the same findings and evidence. Nmap's names: 5984
+  `http` (product "CouchDB httpd"), 8983 `unknown` (Solr 8.5.2 and later: the 302 to `/solr/`
+  carries security headers Nmap's signatures do not match; Solr 8.0.0 is `http Apache
+  Solr`), 8500 `fmtp` (port table), 2379 `etcd-client`, 9090 `http` "Golang net/http
+  server" with Nmap's guess `cpe:/a:protocol_labs:go-ipfs` (unversioned, so it matches
+  nothing) and `zeus-admin` for the basic-auth twin. Every infra check matched by port and
+  ran. What Nmap's version scripts sent (POST `/sdk`, `/HNAP1`, `/evox/about`) got 404
+  everywhere; the etcd write and maintenance RPC counters did not move. Under Nmap the
+  generic HTTP checks do not run on ports Nmap does not name `http` (section 18).
+- TLS: CouchDB 3.5.1 with `[ssl] enable = true` on 6984 and Consul 1.22.7 with
+  `ports { https = 8501 }` gave the same verdicts and evidence over HTTPS as on 5984/8500
+  when Nmap detected TLS (`tunnel=ssl`); Consul with `verify_incoming` gave `no_result`
+  (SSLError), as a client-certificate setup should. A server open on both ports gives one
+  finding per port, as `docker-api-exposed` does on 2375/2376: each port is its own
+  exposure. Under the connect engine, which detects no TLS, CouchDB 6984 is `no_result` and
+  Consul 8501 gets Go's plain-HTTP 400 and reads as `ran` (section 18; a framework task).
+- Solr 8.0.0, 8.5.2 and 8.6.3, each open and with the 8.x Ref Guide's BasicAuth
+  `security.json` (`blockUnknown` false and true), and 8.11.4 with `blockUnknown` false
+  (the Ref Guide was read as AsciiDoc at the lucene-solr release tags, solr.apache.org
+  answered 403): verdicts as designed. Unit tests
+  now pin the 8.6 boundary with the real 8.5.2 and 8.6.3 bodies (a mutation to `< (9, 0)`
+  used to pass).
+
+Prometheus route prefix. With `--web.route-prefix=/x`, or `--web.external-url` with a path
+and no `--web.route-prefix=/`, the API moves under the prefix: the root buildinfo answers
+404 and the check gave up after one request, so every such server was missed (3.16.0 and
+2.55.1, both flags, a two-segment prefix; a reverse proxy in front). The server names its prefix itself: `GET /` answers 302
+`Location: /x` (web/web.go `http.Redirect(w, r, o.RoutePrefix, 302)`, no trailing slash).
+The check now sends `GET /` (1 KiB, no redirect following) only after that 404, and uses
+the Location only when the status is 301/302/303/307/308, there is exactly one Location,
+and it is 1-4 unreserved path segments (optional trailing slash; no query, fragment,
+percent-escape, backslash, `.` or `..`; at most 100 characters) or an absolute URL with
+the service's own scheme and authority as `ctx.http` builds it (the IP literal, IPv6 in
+brackets, the port left out only when it is the scheme's default; nginx's
+`absolute_redirect` makes a proxy's redirect absolute). A cross-origin Location ends the
+check. The prefix is refused when the web stage's `debug_endpoint` refuses
+`prefix + "/"` or `prefix + "/api/v1/status/buildinfo"` (`/actuator`, `/debug/pprof`,
+`/_profiler`; `/env` and `/trace` only by the first form), when a segment names a
+state-changing action by the web stage's deny list (`denied_name`: `/logout`,
+`/logout.php`, `/install.php`, `/admin/reset`; on a PATH_INFO stack
+`GET /logout.php/api/v1/status/buildinfo` runs logout.php, shown by the review against
+`php -S`), and when it starts with one of Prometheus's own route trees (`/-/`, `/debug/`,
+`/api/v1/`), so `/-/quit`, `/api/v1/admin/*` and `/debug/*` stay unrequested under a
+prefix too. The target chooses part of the path, so the web stage's rules apply to it:
+`debug_endpoint` and `denied_name` are re-exported by `sussus.plugins.api` instead of
+local lists, which would drift. Everything after that runs the same flow under the
+prefix (the prefixed buildinfo must be Prometheus JSON, the flag keys must match). Cost:
+no extra request on a server whose root buildinfo answers 200 or 401; at most two (GET /
+and one buildinfo) on another service on 9090 that answers 404, three when the prefixed
+buildinfo looks like Prometheus (Thanos: the flags then refuse it). Evidence: the real
+paths in every line (the summary's "This was read from <prefix>/api/v1/status/flags"
+too), an excerpt line
+`GET /api/v1/status/buildinfo: HTTP 404; GET / -> 302 Location: /prom`, the prefix in
+the summary, the component's location is the prefixed buildinfo path, and the
+prefix is the observation's discriminator (empty for the root, so existing finding ids are
+unchanged; checked: 172.28.0.159 keeps `df8d48011feda8f95ea4`). Still not covered: a
+prefixed server whose root does not redirect (a proxy whose `/` answers 404), and reverse
+proxies on other ports than 9090 (that would need path guessing on every web port).
+`--web.external-url` with a path plus `--web.route-prefix=/` keeps the API at the root and
+was already found. Lab: .170, 3.16.0 with `--web.route-prefix=/prom`; scanned with the
+connect engine and with Nmap 7.94SVN together with .159/.160: .159 and .160 made the same
+requests as their recordings, .170 is a confirmed 5.3 finding with six requests.
+
+Versions matched against known vulnerabilities:
+
+- `couchdb-no-auth`, `solr-no-auth`, `consul-anonymous-access` and `etcd-no-auth` read a
+  version but emitted no component, and Nmap gives no versioned CPE for these services
+  (CouchDB httpd has a version but no CPE; Consul and Solr have a CPE without a version),
+  so their versions were never matched. Each finding now carries a `cpe` component with
+  NVD's spelling, checked in the NVD feed of 2026-12-04 (fkie-cad mirror) and in single
+  NVD records:
+  - `apache:couchdb` from the welcome document (`GET /`): CVE-2017-12635, CVE-2022-24706,
+    CVE-2023-26268;
+  - `apache:solr` from `lucene.solr-spec-version`: CVE-2019-17558, CVE-2021-27905,
+    CVE-2024-45216;
+  - `hashicorp:consul` from agent/self `Config.Version`: CVE-2021-41803, CVE-2022-29153,
+    CVE-2024-10005;
+  - `etcd:etcd` from `/version` `etcdserver`: CVE-2018-16886, CVE-2020-15106,
+    CVE-2023-32082. The grpc-proxy and host allow-list findings carry none.
+  A component only travels with a finding: a hardened instance is not matched.
+- `prometheus:prometheus` (`prometheus-no-auth` already emitted it): NVD's CPE (six CVEs,
+  among them CVE-2019-3826, CVE-2021-29622, CVE-2026-42151), and the GitHub CNA writes the
+  same vendor and product, so CNA-only CVEs (CVE-2026-119566) match too. In a real scan
+  3.8.1 got CVE-2026-40179, -42151, -42154, -44903 and -119566, 2.55.1 the last four; the
+  lab's 3.16.0 matches nothing.
+- Consul Enterprise: from 1.12.1 agent/self reports `VersionWithMetadata()`
+  (agent/agent_endpoint.go: "We expect the ent version to be part of the reported version
+  string"; agent/config/runtime.go), and Enterprise builds set the metadata to "ent" or
+  "ent.<...>" (version/version.go `IsEnterprise`). `1.15.2+ent` would not compare as a
+  version, so the check splits it: version 1.15.2, edition `enterprise`. No metadata is
+  `community` from 1.12.1 on, other metadata an unknown edition. Before 1.12.1 the field
+  is plain `config.Version` (v1.8.4, v1.11.0, v1.12.0, and the later v1.10.12, v1.11.7
+  and v1.11.11), and the 1.12.1 release note calls that a bug ("api: agent/self now
+  returns version with +ent suffix for Enterprise Consul", `.changelog/12961.txt`): an
+  older Enterprise agent reports a plain version. So a plain version below 1.12.1 (or one
+  that does not parse) has an unknown edition, and Enterprise-only CVEs (CVE-2020-25201,
+  CVE-2021-28156, CVE-2021-41805) stay conditional matches with the edition note instead
+  of being dropped. The evidence still shows the version as reported.
+- Matcher, sw_edition: NVD lists some Consul versions for one edition only (e.g.
+  CVE-2020-25201 only `consul:*:*:*:*:enterprise` 1.7.0-1.8.4; CVE-2024-10005 community
+  1.4.1-<1.20.1 but enterprise 1.9.0-<1.15.15), and the matcher ignored the attribute. Now
+  a criterion with a concrete edition (not `*` or `-`) does not match a different known
+  edition (on the detected side `-` and `community` count as the same); against an unknown
+  edition (Nmap CPEs, or a check that cannot tell) it is a conditional match whose note
+  names the edition(s). A `-` criterion means "no edition", the ordinary release: on its own it
+  covers every edition (CVE-2023-0845: only a `-` row, "Consul and Consul Enterprise"),
+  and it always covers an unknown edition, with no edition note. Only a known edition
+  that differs is excluded by a `-` row that the same source lists beside concrete
+  editions: CVE-2025-11374 and CVE-2025-11375 list consul `-` < 1.22.0 beside
+  enterprise < 1.18.12, 1.19.0-<1.20.8 and 1.21.0-<1.21.6, fixed in Enterprise 1.21.6,
+  so Enterprise 1.21.6 no longer matches through NVD (it still matches through the
+  HashiCorp CNA row "< 1.22.0", which does not separate the editions). Reading `-` as
+  "community" for an unknown edition was tried and dropped (review round 2): in NVD,
+  `-` beside `lts` is Jenkins' weekly line (CVE-2024-23897: `-` < 2.442, `lts` <
+  2.426.3), beside `supported_preview` BIND's regular release (CVE-2023-4408), beside
+  `lts` Node.js' current line; none has a "community" edition, and Nmap's CPEs for BIND
+  and Jenkins carry no edition, so the note would have named an edition that does not
+  exist on very common detections. When the rows that cover the version span both `community`
+  and `enterprise`, Consul's only editions, the match is unconditional
+  even with the edition unknown (CVE-2024-10086: enterprise 1.4.1-<1.15.15, community
+  1.4.1-<1.20.0, on 1.8.4); other sets of editions are all named in the note ("for the
+  open_source and plus editions only"). On the verifier's real-data database, Consul 1.8.4
+  community lost the three enterprise-only CVEs (CVE-2020-25201, CVE-2021-28156,
+  CVE-2021-41805); with the edition unknown they and the community-only
+  CVE-2024-10005/10006 are conditional, 1.15.2 and 1.22.7 have no conditional match.
+- Matcher, CNA spelling: the Apache CNA writes vendor "Apache Software Foundation"
+  (sometimes "Apache" or "n/a") and product "Apache CouchDB"/"Apache Solr", stored as
+  apache_software_foundation:apache_couchdb, where NVD says apache:couchdb. CVEs
+  that NVD has not analysed (CVE-2026-107755, CVE-2026-86471, CVE-2026-90797..90800 for
+  CouchDB < 3.5.3) were never matched. A lookup of `apache:<product>` now also reads the
+  CNA and ADP rows (never NVD rows) under `apache_software_foundation:<product>`,
+  `apache_software_foundation:apache_<product>` and `apache:apache_<product>`, which covers
+  every Apache spelling in the CVE List records read (CouchDB, Solr, Camel, OFBiz,
+  DolphinScheduler; Nmap's apache:http_server gets the same). ADP rows read through the
+  alias count only for a CVE that neither NVD nor a CNA lists for the product: CISA-ADP
+  writes generic "< fix" ranges (CVE-2024-38472: ADP httpd "< 2.4.60", NVD and the CNA
+  2.4.0 to < 2.4.60), which would have put httpd 2.2/2.0/1.3 on it. Accepted noise: a CNA's
+  own range is used as written, so Struts 2.5.33 gets CVE-2023-34149/34396 from the CNA's
+  "0 to 6.1.2" row where NVD says < 2.5.31 (no Sussus path detects Struts today); on a
+  1,057-CVE real sample (httpd, Tomcat, Struts, ActiveMQ) every other new match came from
+  the CNA's own ranges. No alias for etcd:
+  `redhat:etcd` holds only CVE-2018-1098, CVE-2018-1099, CVE-2020-15114/15115/15136, all
+  fixed by 3.3.23 and 3.4.10 (2020), and the etcd-io CNA rows ("< 3.5.33") are text the CVE
+  List adapter does not read as ranges. HashiCorp's CNA writes "Consul" and "Consul
+  Enterprise" side by side; no CVE in the records read lists only "Consul Enterprise", so
+  no alias for it either.
+- Matcher, "all versions": the alias brought CVE-2018-17188, whose CNA row says version
+  "All" (stored with no version) while NVD says < 2.3.0, onto CouchDB 3.5.1. A CNA or ADP
+  source that names no version at all for a CVE is now undecidable when another source
+  states versions for the same CVE and product; alone it still means every version. A
+  source that lists unaffected versions (the Linux kernel shape) is not affected.
+- Evidence: a component's CVE and end-of-life findings said "Banner reports prometheus
+  3.8.1" for a version read from an API. Now "GET /api/v1/status/buildinfo reports
+  Prometheus 3.8.1" (`Component.display_name`; a `seen_at` that is not a path is used as
+  written, "The x-powered-by header reports ..."). npm components keep their wording.
+- ELMAH: no NVD record of the 2026-12-04 feed contains "elmah" (all 118 MB re-searched), no
+  OSV NuGet/Go/Maven advisory names it and endoflife.date has no product, so an ELMAH check
+  has no CPE component to emit.
+- Verified: the verifier's database built from the real NVD and CVE List records (318 CVEs
+  per source mentioning these products) with Sussus's own parsers; a connect-engine scan of
+  the lab twins .150-.158 with that database: CouchDB 2.3.1 (.150) 10 CVEs (CVE-2022-24706
+  among them, not CVE-2018-17188), CouchDB 3.5.1 (.152) 6 CNA-only CVEs, Consul 1.22.7
+  (.155) 18 CNA rows, Solr 9.11.0 and etcd 3.6.17 none, as the data says; the requests
+  equal the recordings.
+- Diff: a component's CVE or end-of-life finding closes only when the check that handed
+  over the component (`via`) reported on that service again. The infra checks read the
+  version and report nothing once authentication is fixed, and `web-app-versions` reports
+  nothing once a generator tag or `X-Powered-By` header is hidden (which patches nothing),
+  so their silence says nothing about the version; such findings stay "not re-tested".
+  The exception is `web-js-libraries`, which reports the libraries it recognises on a start
+  page that answers 200 (in up to eight same-origin scripts it may fetch): when it ran and
+  reported nothing, the library is normally gone and its matches close (final review:
+  otherwise removing jQuery 1.x would never close its CVEs). A start page that no longer
+  answers 200 (a login redirect, a 503 during maintenance), or a library moved to a ninth or
+  refused script, closes them too: the check cannot yet report "no result" without an
+  exception; accepted. A via finding
+  without a component (version unreadable this time) still closes the match: accepted,
+  rare, and visible in the newer scan's evidence.
+
+Each change was reviewed adversarially: the prefix until a round found nothing new (one
+round of fixes); versions and matcher in three rounds, each with fixes, the last (the diff
+rule above) not re-reviewed. Not verified: a fully synced vulnerability database
+(the Apache alias and the "all versions" rule on Nmap's httpd and Tomcat matches), a real
+Consul Enterprise agent, Solr 8.1-8.4, 8.6.0-8.6.2 and SolrCloud on 8.x, unprivileged Nmap
+(`-sT`) and Nmap 7.95, the full lab test with .170 (locally and in CI: `PLANTED`,
+`lab_state` and the second-wave start-up; the 37-minute CI figure predates .170), the
+route prefix over HTTPS, with basic auth and on IPv6 targets (unit tests only), CouchDB
+with client-certificate enforcement, CouchDB or Consul serving only TLS, Windows/WSL.
+
+### ELMAH (2026-12-04): `elmah-log-exposed`
+
+The debug entry left ELMAH without a check. Two agents researched classic ELMAH (1.2.2 and
+Elmah.MVC 2.1.2, source at tag v1.2-sp2, Mono 6.8 containers) and ElmahCore (1.2.7 and
+2.0.0-2.1.2, source at the tags, the NuGet DLLs, ASP.NET Core 8 containers), and for
+each, a second agent tried to refute the findings; the verified corrections are in the
+design. One check, category `web`, 7.5 High:
+
+- Requests: `GET /elmah.axd`; only when that is neither the list nor ELMAH's own 403
+  ("You are attempting to access ELMAH from a remote machine"), `GET /elmah` (Elmah.MVC's
+  route and ElmahCore's path). No query string, no retry, no redirect followed, no control
+  request: on an ELMAH site every 404 is a log entry, and the markers are code literals.
+  Never `/test` (it throws before the authorization check and writes an entry even when
+  access is denied, for GET and HEAD), detail, html, xml, json, rss, digestrss, download,
+  about, stylesheet, `api/*` (ElmahCore's JSON holds cookies and headers), `exception/*`
+  and `status/*` (the server fetches Microsoft and MDN pages).
+- Markers only from the page chrome before the first `<table id="ErrorLog"` (or `No errors
+  found.`): a critic showed that ElmahCore 1.x writes messages into the list unescaped, so an
+  error message could forge any marker, the counts, or move a classic page into the 1.x
+  variant. Classic: the speed bar with `/digestrss` and "Download the entire log as CSV",
+  "Errors N to M of total T" (or the empty log), and the footer "Powered by ELMAH, version"
+  unless the page was cut off (a critic filled 15 rows with 4000-character messages: the
+  footer sat past 256 KiB; the cap is 512 KiB and a cut-off page is still reported, version
+  "not shown"). Quoting and whitespace are loose so Elmah.AspNet 2.0 alpha's Razor page
+  passes. ElmahCore 1.x: its exact brand link before `<h1 id="PageTitle">`; the footer
+  version maps 1.2.77.0 to 1.2.7 (a typo in that release's csproj). ElmahCore 2.x: the
+  `window.$elmah_root` literal ending in `/elmah`, `<div id="app"></div>` and the app
+  bundle hash, which gives the release. The shell is static, so these are searched in the
+  whole body; the list rules are tried first, and the shell rule refuses a body with an
+  error table, "No errors found." or the 1.x brand (review round 2).
+- Counts are printed with `N0` in the server's culture: the critic showed the proposed
+  regex stored 12 for "12 345" (nb-NO). The whole token is parsed, with any separator, or
+  "not shown". The log provider's name is kept only if it is one of ELMAH's nine built-in
+  names (`ErrorLog.Name` defaults to the type name of a custom provider).
+- An empty log (`No errors found.`) is 5.3 Medium: remote access is open, the next error
+  will be exposed. Only when nothing logged an error before this check (review round 3,
+  below). The 2.x shell carries no data; the count is not visible without the API,
+  which Sussus never calls. 1.x findings warn that the page is a stored XSS: the operator
+  must not open it in a normal browser session.
+
+Side effects, verified: the list request writes nothing (classic 200 and 403, ElmahCore 1.x
+and 2.x). But `GET /elmah.axd` on an ElmahCore or Elmah.MVC host is a logged 404; a default
+Elmah.MVC install that refuses remote access logs a ThreadAbortException per `GET /elmah`
+(Mono; .NET Framework unknown); an ElmahCore host whose `OnPermissionCheck` refuses without
+an authentication scheme logs an InvalidOperationException (500). At most two entries per
+host and scan, never error content; ErrorMail or ErrorTweet may forward them. The lab showed
+that the rest of a scan costs more on an ELMAH host: about 35 logged 404s per scan (other
+checks' paths), and on Mono `aspnet-trace-exposed`'s `GET /trace.axd` with tracing off
+(TraceNotAvailableException, 500) and Nmap's `POST /sdk` (405). That is how ELMAH works and
+was accepted, as for any logging target; it is documented here, not changed.
+
+Lab (`lab/compose.d/elmah.yml`, .161-.165): ELMAH 1.2.2 open at elmah.axd (three planted
+errors) and with ELMAH's default (403); Elmah.MVC 2.1.2 open at /elmah; ElmahCore 2.1.2 with
+`AddElmah()`'s defaults and with cookie authentication (302). One Mono image (the trace.axd
+stack plus Mono's MVC 3, mode chosen at run time; the NuGet packages are fetched from
+api.nuget.org pinned by sha256) and one ASP.NET Core image (packages restored from
+nuget.org, versions pinned). The planted errors carry cookie and query canaries, and the
+host names are canaries too (the list's title shows the machine name). Deviations from the
+design, each with a reason seen in the lab:
+- `lab_state()` reads the planted errors and every non-404 entry for a path under `/elmah`
+  (plus any TestException), not every non-404 entry: the entries other checks and Nmap
+  write (above) would otherwise fail the snapshot for something this check does not do.
+- The ElmahCore lab logs to XmlFileErrorLog: the default MemoryErrorLog keeps 15 entries,
+  and one scan's 404s pushed the planted errors out.
+- The lab app answers `/` for every method (a 405 would be logged) and its loopback-only
+  count endpoint gives others a typed 404 (not logged).
+- The "Securing Error Log Pages" reference is the page's source in the elmah.github.io
+  repository on raw.githubusercontent.com: elmah.github.io itself was not reachable here.
+
+Recorded from temporary containers on .166-.169 (removed): the empty classic log, Elmah.MVC
+as installed (403, and the ThreadAbortException it logs), Elmah.MVC with
+`requiresAuthentication` (302), ElmahCore 1.2.7 and ElmahCore denying without
+authentication (500, and the entry it logs). Scanned from this host on the shared Docker
+network, twice with the connect engine and once with Nmap 7.94: the three planted findings
+in every scan, no finding on the twins but the general HTTP ones, the state unchanged, each
+ELMAH-related request in the access logs one of the check's two GETs (and `/elmah` never
+asked where `/elmah.axd` answered), no `CANARY-ELMAH` in the JSON report.
+
+Adversarial review, round 1: a hostile server could stall the whole scan. Unbounded `\s+`,
+`\s*` and `[^>]*` in the provider and footer regexes backtracked quadratically on a body
+like "This log is provided by the " plus spaces (29 s for 23 KiB, hours at 512 KiB), and a
+regex blocks the event loop, where the plugin timeout cannot interrupt it. Every repetition
+in the body regexes is now bounded, and a unit test runs 512 KiB floods with a time limit.
+The review also found that the check broke `test_web_stage_never_requests_the_debug_endpoints`,
+which banned any ELMAH request outright: that scan also runs the checks stage, so the
+check's two fixed GETs are now allowed there and nothing else ELMAH-related (the web
+stage's refusal of the elmah.axd link is still counted). Smaller fixes: the empty log's
+evidence no longer prints a stats sentence the page never showed, the ElmahCore lab plants
+its errors once per container and is healthy on the plants rather than on any entry, and
+wording.
+
+Adversarial review, round 2. (1) The 2.x rule was tried first and searched the whole
+body: one request whose message carried the shell's three markers made a real ElmahCore
+1.x list (15 of 1014 errors, verified live with 1.2.7) come out as a data-less 2.x shell,
+without the stored-XSS warning. The lists are now tried first and the shell rule refuses a
+list page. (2) The round-1 floods held the sentence once; repeating "This log is provided
+by the" plus spaces up to 512 KiB still held the event loop for about 2.5 s per response
+(40 x 100 x 40 steps per occurrence under a findall). The provider is now matched once, at
+the sentence's last occurrence (the footer's own), and the unit floods include the
+repeated sentence; the footers stay a findall (their repeated floods took at most
+0.004 s). (3) Outside this check: `web-js-libraries` fetched up to eight same-origin
+`<script src>` paths from `/` without the web stage's guard, so a page with
+`<script src="/elmah.axd/test">` made the checks stage write an ELMAH TestException
+(verified live against the denied classic image), and the same held for
+`/Trace.axd?clear=1` and `/actuator/heapdump`. It now skips a path the web stage's own
+gate refuses (`request_refusal`, as for the contained browser: debug endpoints, Actuator's
+`sessions?username=`, deny-listed segments and parameter names, action parameters'
+values; the final review found that a copy of the rules had drifted) and still reads the
+library from the path itself. No central guard in `LiveProbeContext.http` yet: the dedicated
+debug checks request these paths on purpose. The other built-in checks that build a path
+from a response do so only after the product identified itself (`couchdb-no-auth`'s
+`/<database>` from CouchDB's `_all_dbs`) or apply the guard (`prometheus-no-auth`'s
+prefix).
+
+Adversarial review, round 3: the 5.3 empty-log verdict is not reached in a default scan.
+The engine runs a service's checks one at a time in id order, so `aspnet-trace-exposed`
+(`GET /trace.axd`) and `docker-registry-open` (`GET /v2/`) run before this check on every
+HTTP service, and the Nmap engine's -sV probes and the web stage run before the checks
+stage. ELMAH logs their 404s and 500s. A reviewer started the classic image with no errors
+on .166 and ran one default connect scan: the check read "Errors 1 to 2 of total 2" (the
+scan's own 500 and 404) and reported 7.5 High. The check cannot tell the scan's entries
+from the application's (it reads no message), and running it first would not help with
+Nmap or the web stage, so the verdict stays: a list with entries is High. The summary and
+excerpt of every non-empty list now say that the count may include errors this scan
+caused, so the log may have been empty before the scan. The 5.3 verdict applies only when
+nothing logged an error first, in practice a scan with a profile that runs this check
+alone (the empty-log recording was made with one, `checks.include: [elmah-log-exposed]`);
+the default-scan case is recorded as `172.28.0.166_8080_after-other-checks.json`.
+
+Adversarial review, round 4: the headline count was forgeable on ElmahCore 1.x. The summary
+took the number of errors listed from the distinct detail links between the table start and
+the next `</table>`, which is after the chrome. A reviewer sent one request whose message
+held `</table>` to a 1.2.7 container on .166 and the scan reported "listing 1 error of 5 in
+all" next to "Errors 1 to 5 of total 5"; links injected in a message raised the count
+instead (504 of 4 in a unit test). The count now comes from "Errors N to M" (chrome,
+M - N + 1); the link count is the fallback only when that sentence is missing, and the 1.x
+excerpt shows it on its own line, says when it differs, and says that messages can forge
+it. So the chrome-only rule above holds for the markers, the stats sentence and the
+variant; three things are still read after the table start, best effort: the link count,
+the 1.x footer version and the log provider's sentence (each at its last occurrence). A
+cut-off page no longer says "there may be more" when the count comes from the sentence.
+A round-3 reviewer's scratch test, not reported then, showed that a page served as
+ISO-8859-1 (`responseEncoding`, nb-NO) prints the group separator as the single byte 0xA0,
+which the count parser decoded as UTF-8 and dropped ("of total 1 006" became "not
+shown"); a token that is not UTF-8 is now decoded as Windows-1252.
+
+Not verified: IIS and .NET Framework (the classic markers and the 403 come from the source
+and Mono; whether a denied Elmah.MVC request logs a ThreadAbortException there is unknown),
+ELMAH 1.0-1.2 SP1 and Elmah.AspNet 2.0 alpha in a container (the latter from its source
+only), ElmahCore 1.0-1.2.6 and 2.0.0-2.1.1 in containers (the bundle map comes from the tags
+and the NuGet DLLs), JWT or other challenge schemes, applications below a path base or with
+a custom path (not covered), the full lab test in CI and on Windows/WSL.
 
 ## 18. Known limits of what I can verify
 
@@ -1341,7 +1694,12 @@ docstring), Prometheus behind a route prefix (not covered), Windows/WSL.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list.
 - The connect engine does not detect TLS and cannot run the Nmap-based checks (SMB, RDP);
-  the diff marks what it could not re-test instead of closing it.
+  the diff marks what it could not re-test instead of closing it. An HTTP check on a TLS-only
+  port that answers plain HTTP with a 400 (Go, nginx) reads as `ran` with nothing found.
+- Which generic HTTP checks run follows the engine's service name. Under Nmap, an HTTP
+  service Nmap does not name `http` (Solr 8.5.2 and later `unknown`, Consul `fmtp`, a
+  basic-auth Prometheus `zeus-admin`) gets none of them; under the connect engine they run.
+  Checks that match by port (the infra family) are not affected.
 - A trusted Python plugin runs in the scanner process. The guarded context is its only
   sanctioned way out, and the import check refuses the known ways around it, but a
   determined author could still reach the raw backend; `--trust-plugin-code` is the

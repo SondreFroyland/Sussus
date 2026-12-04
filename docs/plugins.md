@@ -37,15 +37,29 @@ negotiable:
 - **Debug endpoints: read the list, open nothing.** A heap dump is written for
   every GET or HEAD of `/actuator/heapdump`; `Trace.axd?clear=1` wipes the trace
   log; an Actuator `env`, a Symfony profile and `trace.axd?id=N` hand out
-  secrets and other users' requests. The debug checks
+  secrets and other users' requests; ELMAH's `/elmah.axd/test` writes an error
+  entry even when access is denied. The debug checks
   (`spring-boot-actuator-exposed`, `symfony-profiler-exposed`,
-  `aspnet-trace-exposed`) read only a list or a redirect and say what it shows.
+  `aspnet-trace-exposed`, `elmah-log-exposed`) read only a list or a redirect
+  and say what it shows.
   The web stage never requests these paths at all (`debug_endpoint` in
   `sussus/web/urls.py`, applied to the crawler, the probes, the form submitter
-  and every request a page makes in the contained browser).
+  and every request a page makes in the contained browser). Neither does a
+  check that follows paths a page names: `web-js-libraries` skips a script
+  path the web stage's own gate refuses (`request_refusal`, the one the
+  contained browser uses: debug endpoints, deny-listed names, action
+  parameters' values; a page with `<script src="/elmah.axd/test">` would
+  otherwise write an ELMAH entry), and `prometheus-no-auth` refuses a route
+  prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new
+  check that requests paths taken from a response must do the same; these
+  functions are exported by `sussus.plugins.api`.
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
-  configuration.
+  configuration. A check that reads a product version from the service (an API
+  answer, a page) hands it over as the observation's `component`
+  (`Component("cpe", "vendor:product", version, seen_at)`, NVD's spelling,
+  optional `edition` and `display_name`), and the database does the matching;
+  `web-app-versions` and the infra checks do this.
 
 ## Metadata
 

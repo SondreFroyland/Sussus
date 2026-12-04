@@ -29,6 +29,7 @@ from sussus.discovery.ports import (
     NEVER_SEND_PORTS,
     PLAIN_HTTP_PORTS,
     PORT_NAMES,
+    TLS_HTTP_PORTS,
     resolve_ports,
 )
 from sussus.scan.plan import parse_ports
@@ -789,3 +790,11 @@ class TestPorts:
     def test_no_port_that_must_stay_untouched_is_an_http_probe_port(self) -> None:
         assert set(range(9100, 9108)) <= NEVER_SEND_PORTS
         assert not (PLAIN_HTTP_PORTS & NEVER_SEND_PORTS)
+        assert not (TLS_HTTP_PORTS & NEVER_SEND_PORTS)
+
+    def test_https_ports_are_the_ports_named_https(self) -> None:
+        assert {443, 8443, 6443, 10250, 6984, 8501} <= TLS_HTTP_PORTS
+        assert all(PORT_NAMES[port] == "https" for port in TLS_HTTP_PORTS)
+        assert not (TLS_HTTP_PORTS & PLAIN_HTTP_PORTS)
+        # Named for explicit port lists only: top-N stays the curated list.
+        assert not ({6984, 8501} & set(COMMON_TCP_PORTS))

@@ -590,6 +590,31 @@ class TestLoopbackTlsDetection:
         assert service.tls is True
         assert seen == ["plain", "tls"]
 
+    async def test_silent_https_port_is_confirmed_by_a_handshake_alone(
+        self, tmp_path: Path
+    ) -> None:
+        with tls_port(server_context(tmp_path), b"") as (port, seen):
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports=(), tls_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+
+        (service,) = host.services
+        assert service.tls is True
+        assert service.banner == ""
+        # One connection for the banner wait (nothing sent), one handshake.
+        assert seen == ["tls"]
+
+    async def test_silent_plain_port_on_the_https_list_stays_plain(self) -> None:
+        quiet = Recorder()
+        async with serve(silent(quiet)) as port:
+            scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports=(), tls_ports={port})
+            host = await scanner.scan_host(LOOPBACK, ports(port))
+            await quiet.wait_for(2)
+
+        assert host.services[0].tls is False
+        # Nothing on the first connection; a ClientHello on the second.
+        assert quiet.received[0] == b""
+        assert quiet.received[1].startswith(b"\x16\x03")
+
     async def test_bare_400_from_a_plain_http_server_stays_plain(self) -> None:
         web = Recorder()
         bad_request = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
@@ -650,6 +675,8 @@ class TestWithoutNetwork:
         net = make_net(make_guard(["10.20.0.0/24"]), FakeBackend())
         with pytest.raises(ValueError, match="never be written to"):
             ConnectScanner(net, LIMITS, UA, http_ports={80, port})
+        with pytest.raises(ValueError, match="never be written to"):
+            ConnectScanner(net, LIMITS, UA, tls_ports={443, port})
 
     @pytest.mark.parametrize(
         "user_agent", ["", "Sussus\r\nX-Injected: 1", "Sussus\x00", "x" * 2000]

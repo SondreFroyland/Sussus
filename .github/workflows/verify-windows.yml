@@ -92,12 +92,19 @@ jobs:
         id: dryrun
         continue-on-error: true
         run: python -m uv run --locked sussus scan examples/engagement.example.yaml --dry-run
-      - name: Nmap ${{ env.NMAP_VERSION }} (zip, no Npcap)
+      - name: Nmap (newest win32 zip, no Npcap)
         id: nmap
         continue-on-error: true
         working-directory: ${{ runner.temp }}
         run: |
-          $zip = "nmap-$env:NMAP_VERSION-win32.zip"
+          # Not every release has a zip (7.94 has none): take the newest one listed.
+          $listing = (Invoke-WebRequest 'https://nmap.org/dist/').Content
+          $versions = [regex]::Matches($listing, 'nmap-([0-9.]+)-win32\.zip') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique { [version]$_ }
+          "zips listed: $($versions -join ', ')"
+          $version = $versions | Select-Object -Last 1
+          if (-not $version) { throw "no win32 zip listed at nmap.org/dist" }
+          $zip = "nmap-$version-win32.zip"
           Invoke-WebRequest "https://nmap.org/dist/$zip" -OutFile $zip
           Invoke-WebRequest "https://nmap.org/dist/sigs/$zip.digest.txt" -OutFile "$zip.digest.txt"
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
@@ -108,7 +115,7 @@ jobs:
             throw "sha256 $hash of $zip is not in $zip.digest.txt"
           }
           Expand-Archive $zip -DestinationPath .
-          $dir = Join-Path $PWD "nmap-$env:NMAP_VERSION"
+          $dir = Join-Path $PWD "nmap-$version"
           Add-Content -Path $env:GITHUB_PATH -Value $dir
           & "$dir\nmap.exe" --version
           if ($LASTEXITCODE) { throw "nmap --version exited $LASTEXITCODE" }
@@ -182,12 +189,19 @@ jobs:
           python -m pip install --disable-pip-version-check "uv==$env:UV_VERSION"
           python -m uv sync --locked --python 3.12
           if ($LASTEXITCODE) { throw "uv sync exited $LASTEXITCODE" }
-      - name: Nmap ${{ env.NMAP_VERSION }} (zip, no Npcap)
+      - name: Nmap (newest win32 zip, no Npcap)
         id: nmap
         continue-on-error: true
         working-directory: ${{ runner.temp }}
         run: |
-          $zip = "nmap-$env:NMAP_VERSION-win32.zip"
+          # Not every release has a zip (7.94 has none): take the newest one listed.
+          $listing = (Invoke-WebRequest 'https://nmap.org/dist/').Content
+          $versions = [regex]::Matches($listing, 'nmap-([0-9.]+)-win32\.zip') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique { [version]$_ }
+          "zips listed: $($versions -join ', ')"
+          $version = $versions | Select-Object -Last 1
+          if (-not $version) { throw "no win32 zip listed at nmap.org/dist" }
+          $zip = "nmap-$version-win32.zip"
           Invoke-WebRequest "https://nmap.org/dist/$zip" -OutFile $zip
           Invoke-WebRequest "https://nmap.org/dist/sigs/$zip.digest.txt" -OutFile "$zip.digest.txt"
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
@@ -197,7 +211,7 @@ jobs:
             throw "sha256 $hash of $zip is not in $zip.digest.txt"
           }
           Expand-Archive $zip -DestinationPath .
-          $dir = Join-Path $PWD "nmap-$env:NMAP_VERSION"
+          $dir = Join-Path $PWD "nmap-$version"
           Add-Content -Path $env:GITHUB_PATH -Value $dir
           & "$dir\nmap.exe" --version
           if ($LASTEXITCODE) { throw "nmap --version exited $LASTEXITCODE" }

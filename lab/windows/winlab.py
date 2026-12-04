@@ -983,10 +983,16 @@ def _elmah(
                 fail(f"{engine}: {s.name} was asked for {unexpected}")
             if ("GET", s.wanted) not in {(r["method"], r["target"]) for r in ours}:
                 fail(f"{engine}: {s.name} did not see GET {s.wanted} (positive control)")
-            if s.wanted == "/elmah.axd" and ("GET", "/elmah") in {
+            # IIS replaces ELMAH's 403 body with its own, so after a denied /elmah.axd the
+            # check cannot tell ELMAH's refusal and asks /elmah too (decision log). Only a
+            # list at /elmah.axd must end the check.
+            listed = ("GET", "/elmah.axd", "200") in {
+                (r["method"], r["target"], str(r["status"])) for r in ours
+            }
+            if s.wanted == "/elmah.axd" and listed and ("GET", "/elmah") in {
                 (r["method"], r["target"]) for r in ours
             }:
-                fail(f"{engine}: {s.name}: /elmah asked although /elmah.axd answered")
+                fail(f"{engine}: {s.name}: /elmah asked although /elmah.axd listed errors")
             if engine == "connect" and set(methods) - {"GET", "HEAD", "OPTIONS"}:
                 fail(f"{engine}: {s.name} saw methods {methods}")
             for entry in added:

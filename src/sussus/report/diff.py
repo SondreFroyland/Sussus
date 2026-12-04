@@ -59,9 +59,16 @@ brackets):
      when check ``f.via`` reported something on that service in the newer scan.
      A check hands over its component only with an observation: the infra
      checks (``couchdb-no-auth`` and the like) read the version and report
-     nothing once authentication is fixed, so their silence says nothing about
-     the version. A via finding without a component (a version that could not
-     be read this time) still closes the match; that gap is accepted.
+     nothing once authentication is fixed, and ``web-app-versions`` reports
+     nothing once a generator tag or ``X-Powered-By`` header is hidden, so
+     their silence says nothing about the version. A via finding without a
+     component (a version that could not be read this time) still closes the
+     match; that gap is accepted. The exception is ``web-js-libraries``
+     (``_SILENCE_MEANS_GONE``): when it ran and reported nothing, a start page
+     that answered 200 loads no library it recognises (in the up to eight
+     scripts it fetches), so a library removed from the site closes its
+     matches. A start page that no longer answers 200 (a login redirect, a
+     503) also counts as a clean run and closes them: accepted;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -163,6 +170,11 @@ type _RunKey = tuple[str, str, int | None, str]
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+# Via checks whose clean run normally shows the component is gone (rule 6):
+# the library inventory reports what it recognises on a start page answering
+# 200 (up to eight scripts); a start page that stops answering 200 also reads
+# as a clean run, accepted.
+_SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
@@ -236,8 +248,9 @@ def _gone(
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
     if f.plugin_id in _VERSION_PLUGINS and f.via:
         # The component comes only with an observation of the via check: no
-        # finding from it means no version was matched this time.
-        if (f.host, f.proto, f.port, f.via) not in found:
+        # finding from it means no version was matched this time (unless that
+        # silence shows the component itself is gone).
+        if f.via not in _SILENCE_MEANS_GONE and (f.host, f.proto, f.port, f.via) not in found:
             return not_retested("check_not_run", f"{f.via}: no version reported")
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)

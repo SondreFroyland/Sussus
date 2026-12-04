@@ -161,8 +161,8 @@ def _every_version(row: Affected) -> bool:
 
 # CVE List records name the product in free text, and the Apache CNA writes vendor
 # "Apache Software Foundation" (sometimes "Apache" or "n/a") and product "Apache
-# CouchDB", stored as apache_software_foundation:apache_couchdb, where NVD and Nmap
-# say apache:couchdb (seen for CouchDB, Solr, Camel, OFBiz, DolphinScheduler in the
+# CouchDB", stored as apache_software_foundation:apache_couchdb, where NVD says
+# apache:couchdb (seen for CouchDB, Solr, Camel, OFBiz, DolphinScheduler in the
 # CVE List of 2026-12-04, e.g. CVE-2022-24706, CVE-2024-45216). A lookup of
 # apache:<product> also reads the CVE List and ADP rows under those spellings.
 APACHE_CNA_VENDOR = "apache_software_foundation"

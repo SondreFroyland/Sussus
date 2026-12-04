@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -594,6 +595,20 @@ class TestEditions:
         by_id = {m.cve_id: m for m in match_service(db, consul_service("1.16.0"))}
         assert "community edition only" in by_id["CVE-2024-10086"].notes[0]
 
+    def test_an_edition_row_with_a_platform_does_not_complete_the_set(self, db: VulnDb) -> None:
+        # Enterprise only together with another component (NVD AND configuration):
+        # the two editions do not both cover the version unconditionally.
+        enterprise = consul("enterprise", start_incl="1.4.1", end_excl="1.15.15")
+        enterprise = dataclasses.replace(enterprise, conditional=True)
+        add(
+            db,
+            "CVE-2026-0061",
+            enterprise,
+            consul("community", start_incl="1.4.1", end_excl="1.20.0"),
+        )
+        by_id = {m.cve_id: m for m in match_service(db, consul_service("1.8.4"))}
+        assert by_id["CVE-2026-0061"].conditional is True
+
     def test_several_editions_short_of_all_are_named(self, db: VulnDb) -> None:
         # f5:nginx CVE-2022-41741 lists open_source, open_source_subscription and plus.
         nginx = Service(port=80, cpe23=("cpe:2.3:a:f5:nginx:1.22.0:*:*:*:*:*:*:*",))
@@ -757,6 +772,24 @@ class TestEveryVersionRows:
         add(db, "CVE-2026-0051", nvd("acme", "widget"), cna("acme", "acme", "widget", end_excl="2"))
         by_id = {m.cve_id: m.sources for m in match_service(db, widget("2.5"))}
         assert by_id == {"CVE-2026-0050": ("cna:acme",), "CVE-2026-0051": ("nvd",)}
+
+    def test_a_version_in_the_cpe_alone_is_a_stated_version(self, db: VulnDb) -> None:
+        # An NVD row for one exact release carries the version only in its CPE: NVD
+        # states versions, so the CNA's "All" is undecidable against it.
+        exact = Affected("nvd", "acme", "widget", cpe="cpe:2.3:a:acme:widget:2.0:*:*:*:*:*:*:*")
+        add(db, "CVE-2026-0053", exact, cna("acme", "acme", "widget"))
+        assert ids(db, widget("2.5")) == []
+        (match,) = match_service(db, widget("2.0"))
+        assert match.sources == ("nvd",)
+        # A CNA row whose CPE names the product with any version still states none.
+        product = "cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"
+        add(
+            db,
+            "CVE-2026-0054",
+            nvd("acme", "widget", end_excl="2.0"),
+            cna("acme", "acme", "widget", cpe=product),
+        )
+        assert ids(db, widget("2.5")) == []
 
     def test_listed_unaffected_versions_keep_the_default_row(self, db: VulnDb) -> None:
         # defaultStatus "affected" with the fixed releases listed (the Linux kernel shape).

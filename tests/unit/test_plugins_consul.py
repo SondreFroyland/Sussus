@@ -533,6 +533,19 @@ def test_component_splits_off_the_build_metadata() -> None:
     assert component("") is None
 
 
+def test_plain_versions_before_1_12_1_have_no_known_edition() -> None:
+    # agent/self only says "+ent" from 1.12.1 (.changelog/12961.txt, a bug fix there), so
+    # an older plain version may be Enterprise: unknown edition, conditional matches.
+    for version in ("1.8.3", "1.11.11", "1.12.0", "1.12", "1.12.1.0", "dev"):
+        part = component(version)
+        assert part is not None and (part.version, part.edition) == (version, "")
+    for version in ("1.12.1", "1.12.1-rc1", "1.13.0", "2.0.0"):
+        part = component(version)
+        assert part is not None and part.edition == "community"
+    ent = component("1.8.3+ent")
+    assert ent is not None and (ent.version, ent.edition) == ("1.8.3", "enterprise")
+
+
 async def test_findings_carry_the_version_for_cve_matching() -> None:
     [observation] = await _run(_recording("172.28.0.155"))
     assert observation.component == component("1.22.7")

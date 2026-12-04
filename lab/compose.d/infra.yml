@@ -75,9 +75,10 @@ x-etcd: &etcd
 x-prometheus: &prometheus
   mem_limit: 256m
   healthcheck:
-    # Healthy once the planted configuration is loaded and the self-scrape is up and, on
-    # the auth twin, an anonymous request gets 401, and on the prefix twin the root API
-    # paths answer 404 and GET / redirects to /prom (lab/infra/prometheus/health.sh).
+    # Healthy once the planted configuration is loaded and the self-scrape has run (up;
+    # down on the prefix variant .170, whose /metrics moved), on the auth twin an
+    # anonymous request gets 401, and on the prefix variant the root API paths answer 404
+    # and GET / redirects to /prom (lab/infra/prometheus/health.sh).
     test: ["CMD", "/lab/health.sh"]
     interval: 2s
     retries: 60

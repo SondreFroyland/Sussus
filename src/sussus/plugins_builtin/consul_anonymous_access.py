@@ -81,14 +81,18 @@ back verbatim, so nothing else from it is kept.
 CVE matching: a finding with agent/self carries the version as the component
 ``hashicorp:consul`` (NVD's CPE, e.g. CVE-2022-29153; the HashiCorp CNA writes
 "HashiCorp"/"Consul", the same name). ``Config.Version`` is
-``VersionWithMetadata()`` from 1.13 (agent/agent_endpoint.go: "We expect the ent
+``VersionWithMetadata()`` from 1.12.1 (agent/agent_endpoint.go: "We expect the ent
 version to be part of the reported version string"): Enterprise builds set the
 metadata to "ent" or "ent.<...>" (version/version.go, IsEnterprise), so
 1.15.2+ent is matched as 1.15.2 with the edition "enterprise", a version without
-metadata as "community" (NVD lists some versions for one edition only), and
-other metadata with the edition unknown. Before 1.13 the version is
-``config.Version`` (v1.8.4, v1.11.0, v1.12.0); Enterprise source is not public,
-so that a pre-1.13 Enterprise agent also says "+ent" rests on that comment.
+metadata from 1.12.1 on as "community" (NVD lists some versions for one edition
+only), and other metadata with the edition unknown. Before 1.12.1 the version is
+plain ``config.Version`` (v1.8.4, v1.11.0, v1.12.0, and the later v1.10.12,
+v1.11.7 and v1.11.11), and the 1.12.1 release note calls that a bug ("api:
+agent/self now returns version with +ent suffix for Enterprise Consul",
+.changelog/12961.txt): an Enterprise agent before 1.12.1 says no "+ent", so a
+plain version below 1.12.1 has the edition unknown, and Enterprise-only CVEs
+stay conditional matches instead of being dropped.
 A hardened agent (no finding) is not matched, and ``sussus diff`` keeps the older
 scan's matches "not re-tested" then (rule 6 in ``report/diff.py``).
 
@@ -148,6 +152,7 @@ _STRING = re.compile(rb'"((?:[^"\\]|\\.)*)"(\s*:\s*\[)?')
 _SELF_START = re.compile(rb'\{\s*"Config"\s*:\s*\{')
 _OBJECT_START = re.compile(rb'\{\s*"')
 _LIST_START = re.compile(rb'\[\s*"')
+_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?![\d.])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,9 +198,13 @@ def component(version: str) -> Component | None:
     release, plus, metadata = version.partition("+")
     if not release:
         return None
-    edition = "community"
     if plus:
         edition = "enterprise" if metadata.startswith("ent") else ""
+    else:
+        # Before 1.12.1 Enterprise agents reported no "+ent" (1.12.1 release note).
+        numbers = _RELEASE.match(release)
+        known = numbers is not None and tuple(map(int, numbers.groups())) >= (1, 12, 1)
+        edition = "community" if known else ""
     name = "Consul Enterprise" if edition == "enterprise" else "Consul"
     return Component("cpe", CPE, release, AGENT_SELF, edition=edition, display_name=name)
 

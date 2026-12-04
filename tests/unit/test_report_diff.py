@@ -335,6 +335,30 @@ class TestCoverageRules:
                 "couchdb-no-auth: no version reported",
             ), plugin_id
 
+    def test_component_match_closes_when_the_page_drops_the_library(self) -> None:
+        # web-js-libraries reports the libraries it recognises on a start page
+        # answering 200: run and silent normally means the site removed
+        # jQuery 1.x, so its CVEs are closed (a non-200 start page too: accepted).
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=80, via="web-js-libraries")
+            runs = [run(plugin_id, port=80), run("web-js-libraries", port=80)]
+            new = snapshot("new", hosts=[host(80)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+            assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran"), plugin_id
+
+    def test_component_match_stays_open_when_the_version_claim_is_hidden(self) -> None:
+        # web-app-versions silent: the generator tag or X-Powered-By header may
+        # just be hidden, which does not patch the software.
+        f = finding(MATCH_PLUGIN_ID, port=80, via="web-app-versions")
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-app-versions", port=80)]
+        new = snapshot("new", hosts=[host(80)], runs=runs)
+        entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED,
+            "check_not_run",
+            "web-app-versions: no version reported",
+        )
+
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
         entry = gone(old, snapshot("new", runs=[run("icmp-timestamp", port=None)]))

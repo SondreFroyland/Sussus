@@ -1,8 +1,8 @@
 #!/bin/sh
 # Healthy only when the planted configuration is loaded, the self-scrape has run (it works on
 # the open and auth twins), on the auth twin an anonymous request is refused with 401, and
-# on the prefix twin the root API path answers 404 and GET / redirects to the prefix (what
-# the check discovers).
+# on the prefix variant (.170) the root API path answers 404 and GET / redirects to the
+# prefix (what the check discovers).
 . /lab/lib.sh
 if [ "$LAB_MODE" = auth ]; then
     wget -S -O /dev/null http://127.0.0.1:9090/-/ready 2>&1 | grep -q ' 401 ' || exit 1

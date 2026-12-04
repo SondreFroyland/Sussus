@@ -58,8 +58,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not run on Windows/WSL; the web UI has no session-file field.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job
-  `package` (wheel installed outside the checkout).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 37 minutes of its
+  60-minute timeout; the infra family starts in a second wave), job `package` (wheel
+  installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 
@@ -83,7 +84,8 @@ Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/m
 wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
   cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -p no:cacheprovider'
-# lab + integration tests (about 10 minutes); SUSSUS_LAB_KEEP=1 leaves the lab running
+# lab + integration tests (about 10 minutes before the infra family, not timed since);
+# SUSSUS_LAB_KEEP=1 leaves the lab running
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
 ```
 

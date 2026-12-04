@@ -1256,7 +1256,7 @@ only, evidence keeps versions, status codes and counts:
 
   Database names are counted and hashed, never stored.
 - `solr-no-auth` (8983): `GET /solr/admin/info/system?wt=json`, then CoreAdmin `STATUS`
-  with `indexInfo=false`, the one read-only action. It never sends another action or calls
+  with `indexInfo=false`, a read-only action (`core-admin-read`). It never sends another action or calls
   logging, auth or config handlers.
   - No authentication plugin: critical, every API is open. `{"tls": false}` on SolrCloud
     and Solr 10 still means no plugin.
@@ -1268,28 +1268,34 @@ only, evidence keeps versions, status codes and counts:
   - A 401 or 403 on STATUS gives nothing, as in `elasticsearch-no-auth`.
 - `consul-anonymous-access` (8500, 8501): `GET /v1/agent/self`, `/v1/catalog/services` and
   `/v1/kv/?keys&separator=/`. The KV request returns top-level prefixes only, never values.
-  - ACLs off on a server agent: critical. The text says when remote script checks are on,
-    the configuration Consul itself logs as DANGEROUS. No check is ever registered.
+  - ACLs off on a server agent: critical (7.5 when `allow_write_http_from` limits writes,
+    which the scanner cannot see from outside). The text says when remote script checks are
+    on, the configuration Consul itself logs as DANGEROUS. No check is ever registered.
   - Client agents: a reviewer showed that a client without ACLs, joined to servers that
     enforce them, looked open. Now `GET /v1/agent/members` is read for such an agent, and
-    the servers' `acls` serf tag decides.
-  - Catalog-only exposure gives nothing: anonymous service and node read is usually granted
-    on purpose for DNS.
+    the servers' `acls` serf tag decides. When the member list cannot be read or has no
+    `acls` tag, a visible `consul` service or KV listing is probable critical.
+  - Otherwise catalog-only exposure gives nothing (ACLs on, or a client whose servers
+    enforce them): anonymous service and node read is usually granted on purpose for DNS.
   - Service and KV names are not even hashed: they are short and guessable.
-- `etcd-no-auth` (2379): three requests.
+- `etcd-no-auth` (2379):
   - `GET /version`.
   - `GET /metrics`: `etcd_debugging_auth_revision` 1 means v3 RBAC was never set up. Enabling
     it needs a root user, and every user or role change commits a new revision.
-  - `GET /v3/kv/range`: a GET to a POST-only gateway route. 405 or 501 shows the gateway is
-    mounted. 3.3 uses `/v3beta` and 3.2 `/v3alpha`.
+  - `GET /v3/kv/range`: a GET to a POST-only gateway route. 405 (3.1-3.5), or 501 with gRPC
+    code 12 in a JSON body (3.6, 3.7), shows the gateway is mounted. 3.3 uses `/v3beta` and
+    3.2 `/v3alpha`.
 
-  Below 3.6 it also sends `GET /v2/auth/enable`. The critic caught that the proposed
+  Below 3.6 it also sends `GET /v2/auth/enable`. When `/version` answers 404 and `/metrics`
+  has etcd lines, `GET /proxy/health` tells etcd grpc-proxy (200, probable unless the auth
+  revision is above 1) from a metrics-only listener (404, nothing). A 421 with etcd's
+  host allow-list text (`--host-whitelist`, plain HTTP only; gRPC still answers) is probable. The critic caught that the proposed
   `GET /v2/keys` returns the top-level values, so it is never sent. A catch-all server that
   copies `/version` is refused. A rare false positive is documented: auth enabled on 3.0
   and no user changed since.
 - `prometheus-no-auth` (9090): `GET /api/v1/status/buildinfo` and `/status/flags`. The flags
-  must have `config.file`, `storage.tsdb.path` and the two `web.enable-*` keys, which
-  refuses Thanos and VictoriaMetrics. Then targets and config, up to 4 MiB each, are read
+  must have `config.file`, `storage.tsdb.path` and the two `web.enable-*` keys. Buildinfo
+  (string revision and goVersion) refuses VictoriaMetrics, the flag keys refuse Thanos. Then targets and config, up to 4 MiB each, are read
   for counts only.
   - Base medium (5.3): Prometheus's security model expects untrusted readers, and typed
     secrets come back as `<secret>`.
@@ -1314,6 +1320,12 @@ of the lab test, twice):
 - no twin had a finding other than the general HTTP ones;
 - every state was unchanged;
 - the Prometheus canary user name was in no report.
+
+In CI the first full lab run failed at start-up: with all 82 services built and started at
+once, MariaDB's entrypoint ran out of its 30 seconds to start the temporary server (no OOM,
+3.3 GB available). The lab test now starts every service except `infra-*` first, then the
+rest. The lab job went from about 30 to 37 minutes (timeout 60); under Nmap -sV the etcd
+hosts take about 90 s each.
 
 Not verified: Nmap's names and TLS detection for these ports (Nmap is not installed here;
 the checks match by port), CouchDB 6984 and Consul 8501 over TLS, Solr 8.0-8.5, older

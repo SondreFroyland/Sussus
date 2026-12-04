@@ -1378,6 +1378,10 @@ engines ran different checks against the same lab.
   (`ssl/unknown`) and a non-HTTP line protocol (`sw-orion`). Both recordings are in
   `tests/fixtures/nmap/recorded/` and in the unit tests, which also check that the
   generic HTTP checks, the infra checks and the web stage select the renamed services.
+  End to end, `sussus scan --engine nmap` (as root, so SYN scan; web stage off) against
+  the same three containers named all three `http`, ran 19 checks on each (the generic
+  HTTP ones plus `solr-no-auth`, `consul-anonymous-access` or `prometheus-no-auth`) and
+  reported the open Solr and Consul; Prometheus with basic auth gave no finding.
   Not verified: the full lab test under Nmap with this change (the generic HTTP checks
   and the web stage now also run on the infra hosts under Nmap, as they did under the
   connect engine, whose run passed), Solr 8.x, Windows/WSL.

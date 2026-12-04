@@ -46,25 +46,26 @@ from "Errors N to M" (M - N + 1); the counted links are only a fallback when
 that sentence is missing, and the 1.x excerpt shows them with a note that
 messages can forge them.
 
-Verdicts: a list with entries is 7.5 High, the ElmahCore 2.x shell too (its
-API holds the same data); an empty log ("No errors found.") is 5.3 Medium. The
-empty verdict is reached only when nothing logged an error before this check
-reads the list. The engine runs a service's checks in id order, so on every
-HTTP service ``aspnet-trace-exposed`` (``/trace.axd``) and
-``docker-registry-open`` (``/v2/``) come first, and the Nmap engine's -sV
-probes and the web stage run before the checks stage: an ELMAH host logs those
-404s and 500s. In a default scan an empty log is therefore reported as High,
-listing the scan's own entries; the summary and excerpt say that the count may
-include them. The empty-log recording (``172.28.0.166_8080_empty.json``) was
-made with the connect engine (``--engine connect``: a profile has no engine
-setting, and ``auto`` means Nmap when it is installed), no ``web:`` stage and
-a scan profile that ran no other check on port 8080 (``checks: {categories:
-[smb], include: [elmah-log-exposed]}``; ``categories: []`` with the same
-``include`` runs it alone, while ``include`` by itself adds to the default
-``categories: all``); the default-scan recording
-(``172.28.0.166_8080_after-other-checks.json``) shows the High with two such
-entries. Running this check first was rejected: Nmap and the web stage would
-still come before it.
+Verdict: 7.5 High whenever the list (or the ElmahCore 2.x shell, whose API
+holds the same data) answers a remote client, whatever it holds. What the list
+holds depends on who reached the application before this check, this scan
+included: the engine runs a service's checks in id order, so on every HTTP
+service ``aspnet-trace-exposed`` (``/trace.axd``) and ``docker-registry-open``
+(``/v2/``) come first, and under the Nmap engine its -sV probes and version
+scripts (``/nmaplowercheck<time>``, ``/HNAP1``, ``/evox/about``, POST ``/sdk``)
+come before every check; the web stage runs after the checks. An ELMAH host
+logs those 404s and 500s, and a rescan finds the earlier scan's entries. A 404
+entry is not harmless either: it keeps the requester's cookies (a session and
+a forms-authentication cookie sent with GET ``/favicon.ico`` were in the
+entry's XML). So the verdict does not depend on the count: an empty log ("No
+errors found.") is reported as High with a note that the next error will be
+exposed, and a list that may hold only this scan's entries says so. (A 5.3
+Medium for an empty log was dropped on 2026-12-04: a default scan could not
+reach it, and a first scan would have said Medium and every rescan High.) The
+empty-log recording (``172.28.0.166_8080_empty.json``) was made with the
+connect engine, no ``web:`` stage and a profile that ran no other check on
+port 8080; the default-scan recording
+(``172.28.0.166_8080_after-other-checks.json``) shows two such entries.
 
 Evidence: counts, the version, the log provider's name if it is one of
 ELMAH's nine built-in names, and fixed literals. Never the title or heading
@@ -116,8 +117,6 @@ from sussus.plugins.api import (
 AXD = "/elmah.axd"
 ROUTE = "/elmah"
 MAX_BODY = 512 * 1024
-# Remote access is open but nothing is logged yet: the next error will be exposed.
-EMPTY_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
 
 # The nine providers that ship with ELMAH 1.2 (ErrorLog.Name constants). Any other
 # name is the application's own (ErrorLog.Name defaults to the type name) and is
@@ -432,7 +431,8 @@ def observation(page: ElmahPage, path: str, request: str, truncated: bool) -> Ob
         listed = "none (the log is empty)"
         summary = (
             f"GET {path} answered with {log}. The log is empty for now, but remote "
-            "clients may read it: the next error will be exposed."
+            "clients may read it: the next error, with that request's cookies, query "
+            "string, form fields and server variables, will be exposed."
         )
     else:
         n = _listed(page)
@@ -490,7 +490,6 @@ def observation(page: ElmahPage, path: str, request: str, truncated: bool) -> Ob
         request=request,
         confidence=Confidence.CONFIRMED,
         redacted=True,
-        cvss_v31=EMPTY_CVSS if page.empty else "",
     )
 
 

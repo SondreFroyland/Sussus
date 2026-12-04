@@ -17,7 +17,6 @@ import pytest
 from sussus.plugins.replay import ReplayContext, ReplayMismatch
 from sussus.plugins_builtin.elmah_log_exposed import (
     BUNDLES,
-    EMPTY_CVSS,
     MAX_BODY,
     PLUGIN,
     classic_list,
@@ -387,10 +386,12 @@ async def test_a_cut_off_list_says_so() -> None:
     assert "error log: not shown" in found.excerpt
 
 
-async def test_an_empty_log_is_medium() -> None:
+async def test_an_empty_log_is_high_like_any_open_list() -> None:
+    # The verdict does not depend on what the scan (or anyone) logged first: a first
+    # scan and a rescan of the same open log get the same severity.
     [found] = await _run(_replay(EMPTY))
-    assert found.cvss_v31 == EMPTY_CVSS and "log empty: yes" in found.excerpt
-    assert "next error will be exposed" in found.summary
+    assert found.cvss_v31 == "" and "log empty: yes" in found.excerpt
+    assert "the next error, with that request's cookies" in found.summary
     # The empty page has no stats sentence: the evidence does not make one up.
     assert 'page shows: "No errors found." (total 0)' in found.excerpt
     assert "Errors " not in found.excerpt and "of total" not in found.excerpt

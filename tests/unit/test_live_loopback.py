@@ -139,10 +139,14 @@ def mtls_port(tmp_path: Path, maximum: ssl.TLSVersion) -> Iterator[int]:
         listener.close()
 
 
-@pytest.mark.parametrize("maximum", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3])
 async def test_a_port_that_demands_a_client_certificate_does_not_degrade_the_host(
-    maximum: ssl.TLSVersion, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
+    # TLS 1.2: the alert ends the handshake, so every rejection is an alert.
+    # Under TLS 1.3 a rejection often arrives as a reset instead (on Windows
+    # more often than on Linux), which the client must count; the check
+    # engine's port probe handles that case (tests below).
+    maximum = ssl.TLSVersion.TLSv1_2
     limiter = fast_limiter()
     guard = make_guard(["127.0.0.1"])
     client = GuardedHttpClient(
@@ -156,11 +160,18 @@ async def test_a_port_that_demands_a_client_certificate_does_not_degrade_the_hos
     assert not limiter.is_degraded("127.0.0.1")
 
 
+def quick_breaker() -> RateLimiter:
+    """The real circuit breaker with backoffs short enough for a unit test."""
+    return RateLimiter(
+        global_rps=1000, per_host_rps=1000, per_host_concurrency=4, backoff_base_s=0.01
+    )
+
+
 def live_engine(
     tmp_path: Path, *, hostname: str | None = None
 ) -> tuple[CheckEngine, GuardedHttpClient, RateLimiter]:
     """The check engine as ``sussus scan`` builds it, with every built-in check."""
-    limiter = fast_limiter()
+    limiter = quick_breaker()
     guard = make_guard(["127.0.0.1"])
     net = GuardedNet(guard, limiter, LiveBackend(guard), connect_timeout=2)
     client = GuardedHttpClient(net, UA, read_timeout=2)
@@ -312,7 +323,7 @@ def hung_tls_port(tmp_path: Path) -> Iterator[int]:
 async def test_a_tls_port_that_hangs_still_trips_the_breaker(tmp_path: Path) -> None:
     # A read that waits for TLS data is cancelled inside an SSLWantReadError
     # handler: that timeout is not a TLS alert and must count against the host.
-    limiter = fast_limiter()
+    limiter = quick_breaker()
     guard = make_guard(["127.0.0.1"])
     net = GuardedNet(guard, limiter, LiveBackend(guard), connect_timeout=2)
     client = GuardedHttpClient(net, UA, read_timeout=0.3)

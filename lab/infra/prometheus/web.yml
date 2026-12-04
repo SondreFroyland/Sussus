@@ -1,0 +1,4 @@
+# Basic auth for the auth twin (--web.config.file). Lab user labadmin, password
+# lab-prom-pass (bcrypt, cost 10, made with: htpasswd -nbBC 10 labadmin lab-prom-pass).
+basic_auth_users:
+  labadmin: $2y$10$.G/SeRdKFoNmxlQGGf6uZukT6duiWtPLfEdu/gC57TNG5iXK2cxTO

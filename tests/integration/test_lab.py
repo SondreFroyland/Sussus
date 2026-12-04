@@ -73,7 +73,8 @@ PLANTED = {
     ("172.28.0.113", "dns-open-resolver"),
     ("172.28.0.120", "docker-registry-open"),
     ("172.28.0.122", "jenkins-anonymous-read"),
-    # Port 10255 is plain HTTP, so the connect engine (no TLS detection) finds it too.
+    # Port 10255 is plain HTTP, so the connect engine finds it too (it sends no
+    # HEAD to 6443 and 10250, so it cannot tell that those speak TLS).
     ("172.28.0.124", "kubernetes-anonymous-access"),
 }
 NMAP_ONLY = {

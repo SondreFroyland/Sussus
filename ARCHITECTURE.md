@@ -1382,9 +1382,11 @@ engines ran different checks against the same lab.
   the same three containers named all three `http`, ran 19 checks on each (the generic
   HTTP ones plus `solr-no-auth`, `consul-anonymous-access` or `prometheus-no-auth`) and
   reported the open Solr and Consul; Prometheus with basic auth gave no finding.
-  Not verified: the full lab test under Nmap with this change (the generic HTTP checks
-  and the web stage now also run on the infra hosts under Nmap, as they did under the
-  connect engine, whose run passed), Solr 8.x, Windows/WSL.
+  The CI lab job passed with this change (PR #6): under both engines every planted
+  weakness was found, no hardened twin had a finding outside the general HTTP ones, and
+  every lab state was unchanged, now that the generic HTTP checks and the web stage also
+  run on the infra hosts under Nmap. Its output does not list service names, so the names
+  Nmap gave in CI were not seen. Not verified: Solr 8.x, Windows/WSL.
 
 ## 18. Known limits of what I can verify
 

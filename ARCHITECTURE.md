@@ -1881,12 +1881,19 @@ The owner asked to fix three known limits and to verify what had not been verifi
   on windows-2025 and windows-2022 with Python 3.12.10 (one failure, fixed: 3.12.10, the
   last Windows installer of 3.12, and Debian 13's 3.13.5 parse `<title>` and `<textarea>`
   as markup; `web/html.py` now switches those to text itself). A connect scan of a local
-  `http.server` and the HTML/CSV reports worked. Nmap was not run on Windows: 7.94 is the
-  last release with a zip, and its URL answered 404 there.
+  `http.server` and the HTML/CSV reports worked. Nmap: 7.94 has no Windows zip (its URL
+  answered 404); the newest zip on nmap.org/dist is 7.92 (checked against its sha256
+  digest file). With it and no Npcap, `--engine nmap` scanned the same server and gave
+  the same finding as the connect engine. A second run with the fixes below passed
+  everything except one loopback test that asserted too much (the client alone keeping a
+  TLS 1.3 mTLS host out of the breaker; on Windows the rejection arrives as a reset more
+  often), now limited to TLS 1.2.
 - **WSL2**: Debian 13.5 under WSL2 (kernel 6.18) booted on windows-2025; Python 3.13.5,
   Nmap 7.95. Two failures: the RCDATA one above and `sussus scan` dying because
   Playwright's Node driver lacked `libatomic.so.1`; `find_browser` now reports a driver
-  that does not start as no browser, and the browser checks are recorded as not run.
+  that does not start as no browser, and the browser checks are recorded as not run. In
+  the second run (libatomic still missing) both passed; the only failure was the
+  over-strict TLS 1.3 test above.
 - **ELMAH on IIS 10 and .NET Framework 4.8** (Windows Server 2022 containers, ELMAH 1.2.2
   and Elmah.MVC 2.1.2 from NuGet, sha256-checked): open classic, open RAMM and open
   Elmah.MVC lists were High, the denied classic and the default Elmah.MVC (local only)
@@ -1896,6 +1903,8 @@ The owner asked to fix three known limits and to verify what had not been verifi
   ThreadAbortException; IIS logs only managed 404s (`.aspx`), not static, extensionless or
   unmapped `.axd` ones, and `aspnet-trace-exposed`'s `GET /trace.axd` logs a 403
   HttpException (Mono: a 500). The empty classic log was High with one entry: that 403.
+  The second run scanned the same six sites with Nmap 7.92 too (`-sV` adds GET probes and
+  `POST /sdk`): the same verdicts, and every harness check passed.
 - **Consul Enterprise**: verified statically on 14 signed builds (1.8.4+ent to 1.22.7+ent
   and FIPS, plus community 1.12.0 and 1.22.7): what `version_ent.go` assigns, and from the
   OSS source at each tag what agent/self reports. Only 1.12.0 Enterprise loses `+ent`
@@ -1910,7 +1919,7 @@ The owner asked to fix three known limits and to verify what had not been verifi
   on Linux because NVD's configuration has no platform).
 
 Not verified: a live Consul Enterprise agent, a real `db sync`, the owner's Windows 11 with
-Npcap and Nmap installed, WSL2 with Docker and the full lab, Nmap on Windows at all.
+Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the full lab.
 
 ## 18. Known limits of what I can verify
 

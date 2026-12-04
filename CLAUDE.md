@@ -88,7 +88,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   adversarially). Windows verified on GitHub runners: pytest on
   windows-2025/2022 (3.12.10 and 3.13), WSL2 Debian 13 boots there; two fixes came of it
   (`web/html.py` RCDATA, Playwright driver failure = no browser). Not verified: the
-  owner's Windows 11 with Npcap, Nmap on Windows, WSL2 with Docker and the lab, a live
+  owner's Windows 11 with Npcap (Nmap 7.92 ran there without it), WSL2 with Docker and the lab, a live
   Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its

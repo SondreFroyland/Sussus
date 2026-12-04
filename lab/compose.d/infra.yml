@@ -53,8 +53,9 @@ x-solr: &solr
 x-consul: &consul
   mem_limit: 256m
   healthcheck:
-    # Healthy once the KV keys are planted and the service is in the catalog
-    # (lab/infra/consul/health.sh, GETs as the lab admin).
+    # Healthy once the KV keys are planted and the service is in the catalog (GETs as the
+    # lab admin) and, on the acl twin, an anonymous request sees nothing
+    # (lab/infra/consul/health.sh).
     test: ["CMD", "/lab/health.sh"]
     interval: 2s
     retries: 60

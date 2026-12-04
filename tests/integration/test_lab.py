@@ -311,7 +311,9 @@ def lab_state() -> dict[str, object]:
         ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
         ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
         # The infra family's planted data, ACL and auth state (lab/infra/*/state.sh; reads
-        # only, as the lab admin inside the container; any write moves a revision or count).
+        # only, as the lab admin inside the container). A data write moves a revision or
+        # count; a configuration write changes CouchDB's _config hash or a file in Solr's
+        # core conf/ (Config, Schema and request-parameter APIs).
         ("infra-couchdb-party", "/lab/state.sh"),
         ("infra-couchdb-hard", "/lab/state.sh"),
         ("infra-couchdb-open", "/lab/state.sh"),

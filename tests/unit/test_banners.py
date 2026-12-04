@@ -18,6 +18,8 @@ from sussus.discovery.banners import (
     Identified,
     http_summary,
     identify,
+    is_bad_request,
+    plain_http_refusal,
     sanitize_banner,
 )
 from sussus.discovery.cpe import lookup_product
@@ -558,6 +560,90 @@ class TestHttp:
         summary = http_summary(b"\x00\x1b[2J" + b"x" * 50_000)
         assert "\x1b" not in summary
         assert len(summary) <= MAX_BANNER_CHARS
+
+
+# What servers answer to plain HTTP on their TLS port. Go's reply is the exact
+# byte string from src/net/http/server.go; the Apache and nginx answers are
+# built from the pages in their sources (mod_ssl's reason in the default 400
+# page; nginx's 497 page, whose body nginx leaves out for HEAD).
+GO_TLS_REFUSAL = (
+    b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+)
+APACHE_TLS_REFUSAL = (
+    b"HTTP/1.1 400 Bad Request\r\n"
+    b"Server: Apache/2.4.62 (Debian)\r\n"
+    b"Connection: close\r\n"
+    b"Content-Type: text/html; charset=iso-8859-1\r\n\r\n"
+    b'<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\n'
+    b"<html><head>\n<title>400 Bad Request</title>\n</head><body>\n"
+    b"<h1>Bad Request</h1>\n"
+    b"<p>Your browser sent a request that this server could not understand.<br />\n"
+    b"Reason: You're speaking plain HTTP to an SSL-enabled server port.<br />\n"
+    b" Instead use the HTTPS scheme to access this URL, please.<br />\n</p>\n"
+)
+NGINX_TLS_REFUSAL_GET = (
+    b"HTTP/1.1 400 Bad Request\r\n"
+    b"Server: nginx/1.27.3\r\n"
+    b"Content-Type: text/html\r\n"
+    b"Connection: close\r\n\r\n"
+    b"<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title>"
+    b"</head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n"
+    b"<center>The plain HTTP request was sent to HTTPS port</center>\r\n"
+)
+NGINX_TLS_REFUSAL_HEAD = NGINX_TLS_REFUSAL_GET.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
+
+
+class TestPlainHttpRefusal:
+    @pytest.mark.parametrize(
+        ("reply", "server"),
+        [
+            (GO_TLS_REFUSAL, "Go net/http"),
+            (APACHE_TLS_REFUSAL, "Apache httpd mod_ssl"),
+            (NGINX_TLS_REFUSAL_GET, "nginx"),
+        ],
+    )
+    def test_known_refusals_name_the_server(self, reply: bytes, server: str) -> None:
+        assert plain_http_refusal(reply) == server
+        assert is_bad_request(reply)
+
+    def test_nginx_answer_to_head_is_only_a_bare_400(self) -> None:
+        # Without the body there is nothing that says "TLS": the scanner has
+        # to confirm it with a handshake.
+        assert plain_http_refusal(NGINX_TLS_REFUSAL_HEAD) is None
+        assert is_bad_request(NGINX_TLS_REFUSAL_HEAD)
+
+    def test_the_phrase_is_not_enough_without_a_400(self) -> None:
+        # A page about HTTPS on a working plain-HTTP site is not a refusal.
+        page = b"HTTP/1.1 200 OK\r\n\r\nClient sent an HTTP request to an HTTPS server."
+        assert plain_http_refusal(page) is None
+        assert plain_http_refusal(b"Client sent an HTTP request to an HTTPS server.") is None
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            b"HTTP/1.1 400 Bad Request\r\nServer: Apache\r\n\r\n",
+            b"HTTP/1.1 4000 Bad\r\n\r\nClient sent an HTTP request to an HTTPS server.",
+            b"HTTP/1.1 404 Not Found\r\n\r\nThe plain HTTP request was sent to HTTPS port",
+            b"",
+            b"\x15\x03\x01\x00\x02\x02\x46",
+        ],
+    )
+    def test_other_answers_are_no_refusal(self, reply: bytes) -> None:
+        assert plain_http_refusal(reply) is None
+
+    def test_is_bad_request_reads_only_the_status_line(self) -> None:
+        assert is_bad_request(b"HTTP/1.0 400\r\n\r\n")
+        assert not is_bad_request(b"HTTP/1.1 200 OK\r\n\r\n400")
+        assert not is_bad_request(b"HTTP/1.1 4001 X\r\n\r\n")
+
+    def test_phrase_beyond_the_examined_bytes_is_ignored(self) -> None:
+        late = b"HTTP/1.0 400 Bad Request\r\n\r\n" + b"x" * 9000 + GO_TLS_REFUSAL[-48:]
+        assert plain_http_refusal(late) is None
+
+    def test_the_refusal_is_still_identified_as_http(self) -> None:
+        found = identify(UNNAMED_PORT, b"", GO_TLS_REFUSAL)
+        assert found.name == "http"
+        assert http_summary(GO_TLS_REFUSAL) == "HTTP/1.0 400 Bad Request"
 
 
 class TestProductNamesMatchTheCpeTable:

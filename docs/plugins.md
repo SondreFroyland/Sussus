@@ -156,9 +156,10 @@ Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than
 scope and audit errors are recorded as "no result" or "plugin error" for that
 check and the scan goes on. Let a network error (`OSError`) end the run rather
-than catching it: after three checks on one port end that way, the engine sends
-that port no more checks (category `tls` checks are counted apart), so a port
-that rejects every connection cannot get its host marked as not answering.
+than catching it: after three checks on one port in a row end that way, the
+engine asks the port once whether it answers at all, and if not, sends it no
+more checks (category `tls` checks are never skipped), so a port that rejects
+every connection cannot get its host marked as not answering.
 
 ### Python plugins from outside the package
 

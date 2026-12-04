@@ -83,8 +83,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   "ELMAH verdict, CNA comparator text, Nmap on Windows"): the matcher reads CNA range text
   in `versions[].version` (`versions.comparators`) and the etcd-io spelling; Nmap gets
   `--unprivileged` unless run as root (Windows would use Npcap); a port that rejects
-  every request no longer costs its host's findings (`engine.SILENT_PORT_LIMIT`, TLS alert
-  = answer, partial results kept). Windows verified on GitHub runners: pytest on
+  every request no longer costs its host's findings (`engine.SILENT_PORT_LIMIT` plus one
+  `context.port_answers` probe, TLS alert = answer, partial results kept; reviewed
+  adversarially). Windows verified on GitHub runners: pytest on
   windows-2025/2022 (3.12.10 and 3.13), WSL2 Debian 13 boots there; two fixes came of it
   (`web/html.py` RCDATA, Playwright driver failure = no browser). Not verified: the
   owner's Windows 11 with Npcap, Nmap on Windows, WSL2 with Docker and the lab, a live

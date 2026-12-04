@@ -212,9 +212,10 @@ web:
   cannot run the SMB and RDP checks (they need Nmap). A diff against an Nmap
   scan calls the findings it could not re-test *not re-tested*, never fixed.
 - A port that answers three checks in a row with nothing (a TLS port that
-  wants a client certificate, for example) gets no further checks except the
-  TLS ones; those are recorded as `no_result`. A host that stops answering
-  keeps the findings made before it did.
+  wants a client certificate, for example) is asked once whether it answers at
+  all (`HEAD /`, or a TCP connect for other services). If it does not, it gets
+  no further checks except the TLS ones; those are recorded as `no_result`. A
+  host that stops answering keeps the findings made before it did.
 - The static check on Python plugins catches mistakes and known tricks; it is
   not a sandbox. `--trust-plugin-code` is the control.
 - UDP covers only a short fixed list (53, 111, 123, 2049, 11211), and only with

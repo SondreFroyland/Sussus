@@ -305,7 +305,7 @@ MASKED = [
     ("/_profiler%2F1c3375", "/_profiler/<token>"),  # Symfony matches the decoded path
     ("/_profiler%2f1c3375", "/_profiler/<token>"),
     ("/%5Fwdt/abcdef", "/%5Fwdt/<token>"),
-    ("/_wdt;x=1/abcdef", "/_wdt;x=1/<token>"),
+    ("/_wdt;x=1/abcdef", "/_wdt/<token>/<token>"),  # a parameter may hold the token
     ("/_PROFILER/abcdef/x", "/_PROFILER/<token>/<token>"),  # all that follows
     ("/a%2Fb/c", "/a%2Fb/c"),  # nothing to mask: left as it is
     ("/_profiler/", "/_profiler/"),
@@ -316,7 +316,7 @@ MASKED = [
     ("/_wdt./abcdef", "/_wdt./<token>"),
     ("/_profiler%20/abcdef", "/_profiler%20/<token>"),
     ("/_profiler.php/abcdef", "/_profiler.php/<token>"),
-    ("/_profiler%3Bx/abcdef", "/_profiler%3Bx/<token>"),
+    ("/_profiler%3Bx/abcdef", "/_profiler/<token>/<token>"),
     ("/_profiler/_profiler/abcdef", "/_profiler/<token>/<token>"),
     ("/_%u0070rofiler/abcdef", "/_profiler/<token>"),
     ("/_profiler%u002fabcdef", "/_profiler/<token>"),
@@ -399,12 +399,18 @@ def test_audit_events_and_sessions(raw: str, reason: str | None) -> None:
 @pytest.mark.parametrize(
     ("path", "masked"),
     [
+        ("/_profiler.php", "/_profiler.php"),  # no token anywhere
         ("/%255Fprofiler/c0ffee", "/%5Fprofiler/<token>"),  # as a lenient server reads it
         ("/app/%255Fwdt/c0ffee", "/app/%5Fwdt/<token>"),
-        ("/_profiler%253Bx/c0ffee", "/_profiler%3Bx/<token>"),
+        ("/_profiler%253Bx/c0ffee", "/_profiler/<token>/<token>"),
         ("/_wdt%252e/c0ffee", "/_wdt%2e/<token>"),
         ("/_wdt%252E%255Cc0ffee", "/_wdt/<token>"),
         ("/%u00255Fwdt/c0ffee", "/%5Fwdt/<token>"),
+        # A token inside the profiler's segment, with more segments after it
+        # (fourth review).
+        ("/_wdt%252E%255Cc0ffee/x", "/_wdt/<token>/<token>"),
+        ("/_profiler;c0ffee/x", "/_profiler/<token>/<token>"),
+        ("/_profiler%253Bx%255Cc0ffee/search", "/_profiler/<token>/<token>"),
     ],
 )
 def test_double_encoded_profile_tokens_are_masked(path: str, masked: str) -> None:
@@ -431,6 +437,13 @@ def test_double_encoded_profile_tokens_are_masked(path: str, masked: str) -> Non
         ("\x01http://user:pw@h/x", "http://h/x"),
         ("https://u:p@h/cb#access_token=t", "https://h/cb"),
         ("/profile/@me", "/profile/@me"),  # an @ in the path is no userinfo
+        # Fourth review: one leading slash is a path; scheme and host stay as sent.
+        ("/@alice/settings", "/@alice/settings"),
+        ("login@example/x", "login@example/x"),
+        ("foo://USR:P\\WD@h/", "foo://h/"),  # no backslash separator in foo:
+        ("http://h/%255Fwdt/c0ffee", "http://h/%5Fwdt/<token>"),
+        ("//other.example/%255Fwdt/c0ffee", "//other.example/%5Fwdt/<token>"),
+        ("https://h:8443/x/%255Fprofiler/c0ffee", "https://h:8443/x/%5Fprofiler/<token>"),
     ],
 )
 def test_a_stored_location_keeps_no_credentials(location: str, stored: str) -> None:
@@ -453,3 +466,12 @@ def test_excludes_written_with_escapes_still_match(raw: str, exclude: str) -> No
     assert request_refusal(raw, (exclude,)) == "excluded"
     other = normalize("http://h/cafe/x")
     assert other is not None and deny_reason(other, (exclude,)) is None
+
+
+@pytest.mark.parametrize(
+    "exclude", ["/..;/", "/%2e%2e/", "/x/..", "/./", "/;", "/%2F", "//", "/\\"]
+)
+def test_an_odd_exclude_never_excludes_the_whole_target(exclude: str) -> None:
+    """Read leniently each of these is "/" (fourth review)."""
+    url = normalize("http://h/shop/item")
+    assert url is not None and deny_reason(url, (exclude,)) is None

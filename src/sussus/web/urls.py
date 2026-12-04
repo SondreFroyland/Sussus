@@ -200,6 +200,8 @@ _PROFILER_SEGMENTS = frozenset({"_profiler", "_wdt"})
 _PERCENT_U = re.compile(r"%u([0-9a-f]{4})", re.IGNORECASE)
 _LOCATION_HEAD = re.compile(r"^([a-z][a-z0-9+.-]*:)?([/\\]*)", re.IGNORECASE)
 _C0_AND_SPACE = "".join(chr(c) for c in range(0x21))
+# WHATWG's special schemes: a backslash separates like a slash.
+_SPECIAL_SCHEMES = frozenset({"http:", "https:", "ws:", "wss:", "ftp:", "file:"})
 
 
 def _percent_u(match: re.Match[str]) -> str:
@@ -217,17 +219,18 @@ def _decode_percent_u(path: str) -> str:
 def _mask_view(text: str) -> str | None:
     parts = text.split("/")
     for i, part in enumerate(parts):
-        decoded = unquote(part).lower()
-        found = _names(decoded) & _PROFILER_SEGMENTS
+        # A segment may hold the token itself behind a separator or a path
+        # parameter once decoded ("_wdt.\\c0ffee" as a lenient server reads it).
+        pieces = re.split(r"[/\\;]", unquote(part).lower())
+        found = _names(pieces[0]) & _PROFILER_SEGMENTS
         if not found:
             continue
         rest = ["<token>" if p else p for p in parts[i + 1 :]]
+        if any(pieces[1:]):
+            return "/".join([*parts[:i], min(found), "<token>", *rest])
         if any(rest):
             return "/".join(parts[: i + 1] + rest)
-        if decoded in _PROFILER_SEGMENTS:
-            return None  # "/_profiler/": no token
-        # More than the name in one segment ("_wdt.\\c0ffee" read leniently).
-        return "/".join([*parts[:i], min(found), "<token>"])
+        return None  # "/_profiler/", "/_profiler.php": no token
     return None
 
 
@@ -251,19 +254,24 @@ def masked_location(location: str) -> str:
     """A ``Location`` header as stored: no query or fragment (an OAuth callback
     carries its token in either), no credentials, profile tokens masked.
 
-    Credentials are dropped the way a browser would find them: tabs and
-    newlines removed, control characters trimmed, any run of slashes and
-    backslashes after an optional scheme, and an ``@`` before the next one
-    (``http:\\\\user:pw@h/``, ``https:user:pw@h/``)."""
+    Credentials are dropped the way a browser finds them: tabs and newlines
+    removed, control characters trimmed; after a scheme, or after two or more
+    slashes and backslashes, comes an authority, and an ``@`` in it ends the
+    credentials (``http:\\\\user:pw@h/``, ``https:user:pw@h/``). ``/@alice`` is a
+    path. Only the path is masked, so scheme and host stay as sent."""
     text = location.translate({9: None, 10: None, 13: None}).strip(_C0_AND_SPACE)
     text = re.split(r"[?#]", text, maxsplit=1)[0]
     head = _LOCATION_HEAD.match(text)
-    prefix = head[0] if head else ""
-    rest = text[len(prefix) :]
-    authority = re.split(r"[/\\]", rest, maxsplit=1)[0]
+    scheme, slashes = (head[1] or "", head[2]) if head else ("", "")
+    if not scheme and len(slashes) < 2:
+        return mask_profile_tokens(text)[:300]
+    rest = text[len(scheme) + len(slashes) :]
+    special = not scheme or scheme.lower() in _SPECIAL_SCHEMES
+    authority = re.split(r"[/\\]" if special else "/", rest, maxsplit=1)[0]
+    path = rest[len(authority) :]
     if "@" in authority:
-        rest = rest[authority.rindex("@") + 1 :]
-    return mask_profile_tokens(prefix + rest)[:300]
+        authority = authority[authority.rindex("@") + 1 :]
+    return (scheme + slashes + authority + mask_profile_tokens(path))[:300]
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,8 +434,9 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
     for prefix in exclude:
         if url.path.startswith(prefix) or lenient.startswith(prefix):
             return "excluded"
-        # An exclude written with escapes (/my%20files/), read the same way.
-        if lenient.startswith(_lenient(prefix)):
+        # An exclude written with escapes (/my%20files/), decoded the same way.
+        # Not read leniently: "/..;/" would become "/" and exclude everything.
+        if lenient.startswith(unquote(_decode_percent_u(prefix))):
             return "excluded"
     if debug_endpoint(url.path):
         return "debug_endpoint"

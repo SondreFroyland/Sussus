@@ -1,0 +1,116 @@
+{
+ "format": 1,
+ "plugin": "couchdb-no-auth",
+ "address": "172.28.0.150",
+ "hostname": null,
+ "service": {
+  "port": 5984,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "CouchDB",
+  "version": "2.3.1",
+  "extra_info": "(Erlang OTP/20)",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK Server: CouchDB/2.3.1 (Erlang OTP/20)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.150:5984/",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "208"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/2.3.1 (Erlang OTP/20)"
+     ],
+     [
+      "x-couch-request-id",
+      "ad47b71442"
+     ],
+     [
+      "x-couchdb-body-time",
+      "0"
+     ]
+    ],
+    "body": "eyJjb3VjaGRiIjoiV2VsY29tZSIsInZlcnNpb24iOiIyLjMuMSIsImdpdF9zaGEiOiJjMjk4MDkxYTQiLCJ1dWlkIjoiNTljYjYzYTU0NzRlNjFlMDdmNTE1OTU0NjFiNmVkNjYiLCJmZWF0dXJlcyI6WyJwbHVnZ2FibGUtc3RvcmFnZS1lbmdpbmVzIiwic2NoZWR1bGVyIl0sInZlbmRvciI6eyJuYW1lIjoiVGhlIEFwYWNoZSBTb2Z0d2FyZSBGb3VuZGF0aW9uIn19Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_session",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.150:5984/_session",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "166"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:53 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/2.3.1 (Erlang OTP/20)"
+     ]
+    ],
+    "body": "eyJvayI6dHJ1ZSwidXNlckN0eCI6eyJuYW1lIjpudWxsLCJyb2xlcyI6WyJfYWRtaW4iXX0sImluZm8iOnsiYXV0aGVudGljYXRpb25fZGIiOiJfdXNlcnMiLCJhdXRoZW50aWNhdGlvbl9oYW5kbGVycyI6WyJjb29raWUiLCJkZWZhdWx0Il0sImF1dGhlbnRpY2F0ZWQiOiJkZWZhdWx0In19Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "is in admin party",
+  "note": "CouchDB 2.3.1 without an admin: anonymous /_session has the _admin role; nothing after it is requested."
+ }
+}

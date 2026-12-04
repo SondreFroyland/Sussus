@@ -13,15 +13,55 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
-from sussus.discovery.models import Service
+from sussus.audit.log import AuditError
+from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
 from sussus.plugins.api import HttpResponse, Session
+from sussus.ratelimit.limiter import HostDegradedError
+from sussus.scope.guard import OutOfScopeError, PermitError
 
 type Method = Literal["GET", "HEAD", "OPTIONS"]
 # Runs NSE scripts against (address, port); built by the CLI, which owns Nmap.
 type NseRunner = Callable[[str, int, tuple[str, ...], str], Awaitable[dict[str, str]]]
+
+
+# Names under which a service gets the web checks' requests (as in web/stage.py).
+WEB_SERVICE_NAMES = frozenset({"http", "https", "http-alt", "http-proxy", "https-alt", "ssl/http"})
+PORT_PROBE_CHECK = "port-probe"
+
+
+async def port_answers(
+    net: GuardedNet, http: GuardedHttpClient, host: Host, service: Service
+) -> bool:
+    """Whether a port that gave several checks no answer answers at all.
+
+    A web service gets one ``HEAD /`` (any HTTP status counts), anything else
+    one TCP connect. Scope, rate limit and audit apply as to every check; the
+    audit ``check`` field is ``port-probe``.
+    """
+    try:
+        if service.name in WEB_SERVICE_NAMES:
+            scheme = "https" if service.tls else "http"
+            authority = f"[{host.address}]" if ":" in host.address else host.address
+            await http.request(
+                "HEAD",
+                f"{scheme}://{authority}:{service.port}/",
+                follow_redirects=False,
+                max_body=0,
+                check=PORT_PROBE_CHECK,
+            )
+        else:
+            _, writer = await net.connect_tcp(host.address, service.port, check=PORT_PROBE_CHECK)
+            writer.close()
+    except (OutOfScopeError, AuditError, PermitError, HostDegradedError):
+        raise
+    except TRANSPORT_ERRORS:
+        return False  # no HTTP answer
+    except OSError:
+        return False  # refused, reset or timed out
+    return True
 
 
 def _b64(data: bytes) -> str:

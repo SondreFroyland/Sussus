@@ -274,4 +274,41 @@ class TestSchema2:
         scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
         store.save_check_runs(scan, [CheckRun(host="h", port=1, plugin_id="p", status="ran")])
         version = store._db.execute("SELECT value FROM meta WHERE key = 'schema_version'")
-        assert version.fetchone() == ("2",)
+        assert version.fetchone() == ("3",)
+        assert store.web_targets(scan) == []
+
+
+class TestSchema3:
+    def _page(self, url: str, status: int = 200) -> dict[str, Any]:
+        data = {"title": "t", "forms": []}
+        return {
+            "url": url,
+            "depth": 0,
+            "status": status,
+            "content_type": "text/html",
+            "sha256": "ab",
+            "data": data,
+        }
+
+    def test_web_target_is_replaced_as_a_whole(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        label = "https://app.lab.test/app/"
+        pages = [self._page(f"{label}a"), self._page(f"{label}b", 404)]
+        store.save_web_target(scan, label, {"label": label, "pages": 2}, pages)
+        # A resumed scan redoes the target: the second run replaces the first.
+        store.save_web_target(scan, label, {"label": label, "pages": 1}, pages[1:])
+        store.save_web_target(scan, "http://10.0.0.1/", {"label": "http://10.0.0.1/"}, [])
+        assert [t["label"] for t in store.web_targets(scan)] == ["http://10.0.0.1/", label]
+        assert store.web_targets(scan)[1]["pages"] == 1
+        (page,) = store.web_pages(scan, label)
+        assert page == self._page(f"{label}b", 404)
+        assert store.web_pages(scan, "nope") == []
+
+    def test_a_read_only_store_before_schema_3_reads_as_empty(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        store = EngagementStore.read_only(path)
+        assert store.web_targets("s") == [] and store.web_pages("s", "t") == []

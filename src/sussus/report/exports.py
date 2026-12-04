@@ -115,6 +115,10 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         ],
         "findings": [_finding(rf, report.lang) for rf in report.findings],
         "check_runs": [run.model_dump(mode="json") for run in report.check_runs],
+        "web_targets": [
+            target | {"finding_ids": [f.id for f in findings if f.web_target == target["label"]]}
+            for target in report.web_targets
+        ],
         "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
     }
 
@@ -146,6 +150,8 @@ CSV_HEADER = (
     "remediation",
     "first_seen",
     "last_seen",
+    "location",
+    "parameter",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -205,6 +211,8 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         rf.remediation,
         rf.first_seen,
         f.last_seen.isoformat(),
+        f.location,
+        f.parameter,
     ]
     return [guard_cell(cell) for cell in cells]
 

@@ -1,0 +1,76 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.166",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.24.0",
+  "extra_info": "",
+  "os_hint": "Ubuntu",
+  "banner": "HTTP/1.1 200 OK Server: nginx/1.24.0 (Ubuntu)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.24.0:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.166:8080/elmah.axd",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:02:43 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "1665"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-aspnet-version",
+      "4.0.30319"
+     ],
+     [
+      "cache-control",
+      "private"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWwgUFVCTElDICItLy9XM0MvL0RURCBYSFRNTCAxLjAgVHJhbnNpdGlvbmFsLy9FTiIgImh0dHA6Ly93d3cudzMub3JnL1RSL3hodG1sMS9EVEQveGh0bWwxLXRyYW5zaXRpb25hbC5kdGQiPgo8aHRtbCB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMTk5OS94aHRtbCI+DQoJPGhlYWQ+DQoJCTxtZXRhIGh0dHAtZXF1aXY9IlgtVUEtQ29tcGF0aWJsZSIgY29udGVudD0iSUU9RW11bGF0ZUlFNyIgLz4NCgkJPHRpdGxlPg0KCQkJRXJyb3IgbG9nIGZvciAvIG9uIENBTkFSWS1FTE1BSC1IT1NULTE2NiAoUGFnZSAjMSkKCQk8L3RpdGxlPg0KCQk8bGluayByZWw9InN0eWxlc2hlZXQiIHR5cGU9InRleHQvY3NzIiBocmVmPSIvZWxtYWguYXhkL3N0eWxlc2hlZXQiIC8+DQoJCTxsaW5rIHJlbD0iYWx0ZXJuYXRlIiB0eXBlPSJhcHBsaWNhdGlvbi9yc3MreG1sIiB0aXRsZT0iUlNTIiBocmVmPSIvZWxtYWguYXhkL3JzcyIgLz4NCgkJPG1ldGEgaHR0cC1lcXVpdj0icmVmcmVzaCIgY29udGVudD0iNjAiIC8+DQoKCTwvaGVhZD4NCgk8Ym9keT4NCgkJPGgxIGlkPSJQYWdlVGl0bGUiPg0KCQkJRXJyb3IgTG9nIGZvciA8c3BhbiBpZD0iQXBwbGljYXRpb25OYW1lIiB0aXRsZT0iLyI+LyBvbiBDQU5BUlktRUxNQUgtSE9TVC0xNjY8L3NwYW4+CgkJPC9oMT4NCgkJPHVsIGlkPSJTcGVlZExpc3QiPg0KCQkJPGxpPjxhIGhyZWY9Ii9lbG1haC5heGQvcnNzIiB0aXRsZT0iUlNTIGZlZWQgb2YgcmVjZW50IGVycm9ycyI+UlNTIEZlZWQ8L2E+PC9saT48bGk+PGEgaHJlZj0iL2VsbWFoLmF4ZC9kaWdlc3Ryc3MiIHRpdGxlPSJSU1MgZmVlZCBvZiBlcnJvcnMgd2l0aGluIHJlY2VudCBkYXlzIj5SU1MgRGlnZXN0PC9hPjwvbGk+PGxpPjxhIGhyZWY9Ii9lbG1haC5heGQvZG93bmxvYWQiIHRpdGxlPSJEb3dubG9hZCB0aGUgZW50aXJlIGxvZyBhcyBDU1YiPkRvd25sb2FkIExvZzwvYT48L2xpPjxsaT48YSBocmVmPSJodHRwOi8vZWxtYWguZ29vZ2xlY29kZS5jb20vIiB0aXRsZT0iRG9jdW1lbnRhdGlvbiwgZGlzY3Vzc2lvbnMsIGlzc3VlcyBhbmQgbW9yZSI+SGVscDwvYT48L2xpPjxsaT48YSBocmVmPSIvZWxtYWguYXhkL2Fib3V0IiB0aXRsZT0iSW5mb3JtYXRpb24gYWJvdXQgdGhpcyB2ZXJzaW9uIGFuZCBidWlsZCI+QWJvdXQ8L2E+PC9saT4KCQk8L3VsPjxwPk5vIGVycm9ycyBmb3VuZC4gPC9wPg0KCQk8cCBpZD0iRm9vdGVyIj48c3Bhbj5Qb3dlcmVkIGJ5IDxhIGhyZWY9Imh0dHA6Ly9lbG1haC5nb29nbGVjb2RlLmNvbS8iPkVMTUFIPC9hPiwgdmVyc2lvbiAxLjIuMTQ3MDYuOTU1LiBDb3B5cmlnaHQgKGMpIDIwMDQsIEF0aWYgQXppei4gQWxsIHJpZ2h0cyByZXNlcnZlZC4gTGljZW5zZWQgdW5kZXIgPGEgaHJlZj0iaHR0cDovL3d3dy5hcGFjaGUub3JnL2xpY2Vuc2VzL0xJQ0VOU0UtMi4wIj5BcGFjaGUgTGljZW5zZSwgVmVyc2lvbiAyLjA8L2E+LiA8L3NwYW4+U2VydmVyIGRhdGUgaXMgRnJpZGF5LCAwNCBEZWNlbWJlciAyMDI2LiBTZXJ2ZXIgdGltZSBpcyAxNDowMjo0My4gQWxsIGRhdGVzIGFuZCB0aW1lcyBkaXNwbGF5ZWQgYXJlIGluIHRoZSBVVEMgem9uZS4gVGhpcyBsb2cgaXMgcHJvdmlkZWQgYnkgdGhlIFhNTCBGaWxlLUJhc2VkIEVycm9yIExvZy48L3A+Cgk8L2JvZHk+DQoKPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Not in the lab (temporary container on .166, 2026-12-04): the .161 image with no errors planted, 'No errors found.' (high like every open list; medium 5.3 until the same day), scanned with a profile that ran this check alone (in a default scan other checks' 404s fill the log first: see 172.28.0.166_8080_after-other-checks.json).",
+  "contains": "The log is empty"
+ }
+}

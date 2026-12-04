@@ -1,0 +1,95 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.165",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http-proxy",
+  "product": "Kestrel",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Kestrel",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.165:8080/elmah.axd",
+    "status": 404,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:01:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.165:8080/elmah",
+    "status": 302,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:01:28 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "location",
+      "http://172.28.0.165:8080/Account/Login?ReturnUrl=%2Felmah"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Lab .165: ElmahCore 2.1.2 with cookie authentication and OnPermissionCheck = authenticated user: 302 to /Account/Login."
+ }
+}

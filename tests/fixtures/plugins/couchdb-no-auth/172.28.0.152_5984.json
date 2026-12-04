@@ -1,0 +1,266 @@
+{
+ "format": 1,
+ "plugin": "couchdb-no-auth",
+ "address": "172.28.0.152",
+ "hostname": null,
+ "service": {
+  "port": 5984,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "CouchDB",
+  "version": "3.5.1",
+  "extra_info": "(Erlang OTP/26)",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK Server: CouchDB/3.5.1 (Erlang OTP/26)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.152:5984/",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "247"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/3.5.1 (Erlang OTP/26)"
+     ],
+     [
+      "x-couch-request-id",
+      "a94cebc933"
+     ],
+     [
+      "x-couchdb-body-time",
+      "0"
+     ]
+    ],
+    "body": "eyJjb3VjaGRiIjoiV2VsY29tZSIsInZlcnNpb24iOiIzLjUuMSIsImdpdF9zaGEiOiI0NGY2YTQzZDgiLCJ1dWlkIjoiNzZlMjExNjk2OTY4MWJjNmQxNGQzMWQ2MjhlOGE1YmMiLCJmZWF0dXJlcyI6WyJhY2Nlc3MtcmVhZHkiLCJwYXJ0aXRpb25lZCIsInBsdWdnYWJsZS1zdG9yYWdlLWVuZ2luZXMiLCJyZXNoYXJkIiwic2NoZWR1bGVyIl0sInZlbmRvciI6eyJuYW1lIjoiVGhlIEFwYWNoZSBTb2Z0d2FyZSBGb3VuZGF0aW9uIn19Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_session",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.152:5984/_session",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "103"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/3.5.1 (Erlang OTP/26)"
+     ]
+    ],
+    "body": "eyJvayI6dHJ1ZSwidXNlckN0eCI6eyJuYW1lIjpudWxsLCJyb2xlcyI6W119LCJpbmZvIjp7ImF1dGhlbnRpY2F0aW9uX2hhbmRsZXJzIjpbImNvb2tpZSIsImRlZmF1bHQiXX19Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_all_dbs?limit=100",
+   "headers": {
+    "Accept": "application/json"
+   },
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.152:5984/_all_dbs?limit=100",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "etag",
+      "\"10IMQRO808ZVMLD7I1GFD3GC4\""
+     ],
+     [
+      "server",
+      "CouchDB/3.5.1 (Erlang OTP/26)"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "x-couch-request-id",
+      "59acd024dc"
+     ],
+     [
+      "x-couchdb-body-time",
+      "0"
+     ]
+    ],
+    "body": "WyJfcmVwbGljYXRvciIsIl91c2VycyIsImxhYmRiIiwicHVibGljIiwic2hhcmVkL2NhdGFsb2ciXQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/labdb",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.152:5984/labdb",
+    "status": 401,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "78"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/3.5.1 (Erlang OTP/26)"
+     ],
+     [
+      "x-couch-request-id",
+      "ac902f299c"
+     ],
+     [
+      "x-couchdb-body-time",
+      "0"
+     ]
+    ],
+    "body": "eyJlcnJvciI6InVuYXV0aG9yaXplZCIsInJlYXNvbiI6IllvdSBhcmUgbm90IGF1dGhvcml6ZWQgdG8gYWNjZXNzIHRoaXMgZGIuIn0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/public",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.152:5984/public",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "must-revalidate"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "470"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:34:52 GMT"
+     ],
+     [
+      "server",
+      "CouchDB/3.5.1 (Erlang OTP/26)"
+     ],
+     [
+      "x-couch-request-id",
+      "1a0be862f2"
+     ],
+     [
+      "x-couchdb-body-time",
+      "0"
+     ]
+    ],
+    "body": "eyJpbnN0YW5jZV9zdGFydF90aW1lIjoiMTc5NjM2NjA3MSIsImRiX25hbWUiOiJwdWJsaWMiLCJwdXJnZV9zZXEiOiIwLWcxQUFBQUJQZUp6TFlXQmdZTXBnVG1IZ3pjdlB5MDlKZGNqTHo4Z3ZMc2tCQ2VleEFFbUdCaUQxSHdpeUVobHdxRXRrU0txSEtNZ0NBSVQyR1Y0IiwidXBkYXRlX3NlcSI6IjctZzFBQUFBQ0xlSnpMWVdCZ1lNcGdUbUhnemN2UHkwOUpkY2pMejhndkxza0JDZWV4QUVtR0JpRDFId2l5TXBnVFdYS0JBdXhKYVNrbWlaWUc2SHB3bUpMSWtGUVAxYzRNMW02V2FHbHBsbWlDcmpnTEFCdklLcjgiLCJzaXplcyI6eyJmaWxlIjo0NTM5NiwiZXh0ZXJuYWwiOjMwLCJhY3RpdmUiOjI3OH0sInByb3BzIjp7fSwiZG9jX2RlbF9jb3VudCI6MCwiZG9jX2NvdW50IjoxLCJkaXNrX2Zvcm1hdF92ZXJzaW9uIjo4LCJjb21wYWN0X3J1bm5pbmciOmZhbHNlLCJjbHVzdGVyIjp7InEiOjIsIm4iOjEsInciOjEsInIiOjF9fQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "1 of 2 probed databases were readable",
+  "note": "CouchDB 3.5.1 with admin_only_all_dbs = false: labdb answers 401, public (empty _security) answers 200; shared/catalog (also open) is counted but never probed, as a name with '/'."
+ }
+}

@@ -49,6 +49,72 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
   restarted, planted data and configuration hash the same as before.
 - Lab: `test_audit_log_of_the_scans_verifies`: the audit chain ends exactly at
   the head the scan printed.
+- Lab: `test_debug_checks_read_the_lists_and_open_no_endpoint`: the debug family
+  (.140-.146) logs every request; after both scans each weak service saw the
+  check's fixed requests (positive control) and no service of the family was
+  ever asked for an Actuator endpoint, a heap dump, a Symfony profile or toolbar,
+  or `trace.axd` with a query.
+- Lab: `test_elmah_check_reads_the_lists_and_nothing_else`: each ELMAH service
+  (.161-.165) saw the check's GET (positive control) and no other ELMAH request
+  (no `/test`, detail, API, query or other method); where `/elmah.axd` answered,
+  `/elmah` was not asked.
+
+## Web application testing stays within its level
+
+Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
+`tests/unit/test_web_*.py`.
+
+- Scope (`FakeBackend`): `tests/scope/test_web_crawl_scope.py` (origin lock,
+  redirects out of origin, deny list, excluded paths, out-of-scope links),
+  `test_web_probe_scope.py` and `test_web_intrusive_scope.py` (GET only, budgets,
+  callback values only for our listener), `test_web_callback_scope.py` (the
+  listener on 127.0.0.1), `test_web_dom_scope.py` and
+  `test_browser_containment.py` (a real Chromium: an escape page reaches nothing
+  but the target, after an uncontained positive control; the session cookie),
+  `test_web_submit_scope.py` (the submission permit: no POST below level `full`,
+  for an unlisted path, after the window, forged, for another form; the
+  transport refuses POST without one), `test_web_forms_scope.py` (only allowed
+  forms submitted; data left behind = POSTs = `web_submit` records; the form
+  budget), `test_web_session_scope.py` (the session only to the target, never
+  in the audit log; CSRF; the crawl stops when the session ends).
+- Milestone 8 review, each finding a test that failed before its fix:
+  `test_web_submit_scope.py` (an allowed prefix cannot be escaped by `..;`, a
+  longer name or an encoded separator; a percent-encoded action is sent; every
+  spelling of a method override is refused; the transport binds scheme and
+  Host), `tests/unit/test_web_submit.py` and `test_web_html.py` (fields go to
+  the form a browser gives them), `test_web_forms_scope.py` and
+  `tests/unit/test_runner_web.py` (submissions sent before an error or a stop
+  stay listed, also across resume), `test_web_callback_scope.py` (per-source
+  and open-connection caps, refusals audited, resets audited, a late callback
+  audited, NAT refused), `test_web_intrusive_scope.py` and
+  `tests/unit/test_report_diff.py` (refused callbacks reported; an SSRF
+  finding is never closed by a diff), `test_browser_containment.py` and
+  `tests/unit/test_browser_flags.py` (a spinning page cannot hang a visit, the
+  page cannot hand back more than 64 KiB, Playwright's disabled features are
+  kept, the per-visit budget, clean-up after a second cancellation).
+- Debug endpoints are never requested by the web stage: `tests/unit/test_web_urls.py`
+  (`debug_endpoint`, spellings included), `test_web_crawl_scope.py` (links and
+  robots.txt lines to a heap dump, a profile or the trace log are refused and
+  audited), `test_browser_containment.py` (a page's script cannot make the
+  browser fetch `/_wdt/<token>` or `/actuator/heapdump`; the token is masked in
+  the audit log). Lab: `test_web_stage_never_requests_the_debug_endpoints` (level
+  2 against pages that link to them; the Symfony toolbar's own requests refused).
+- Confirmation: `tests/unit/test_web_config.py` and `tests/unit/test_cli_scan.py`
+  (production targets need `--confirm-production`; a session target needs the
+  session file and the reverse), `tests/unit/test_ui_app.py` (the web UI's
+  production checkbox, enforced on the server).
+- Lab (`lab/webapp`, a weak app on .130 and its hardened twin on .131):
+  `test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin`
+  (level 1: trap URLs never requested, GET only),
+  `test_browser_escape_page_reaches_nothing_but_the_target`,
+  `test_web_probes_find_each_planted_case_and_spare_the_encoded_twin` (level 2),
+  `test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin` (a delay
+  runs once, not per row; the shells ran only `echo`, `sleep` and `ping`),
+  `test_level_full_submits_only_allowed_forms_and_reports_what_it_left` (level 3:
+  refused without the production confirmation; the application's stored rows
+  are exactly the reported data left behind; password, delete, upload and
+  unlisted forms never posted). Every one asserts canary silence and the
+  application's state.
 
 ## Every finding has evidence, source and confidence
 
@@ -72,4 +138,4 @@ in `tests/integration` run in the CI job `lab` against the Docker lab.
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 42 checks and runs a dry run).
+installed on its own outside the checkout, lists 51 checks and runs a dry run).

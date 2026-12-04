@@ -8,6 +8,7 @@ and scan results to the exact text that was approved.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from collections.abc import Hashable
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from pydantic import (
 from yaml.constructor import ConstructorError
 
 from sussus import __version__
+from sussus.engagement.web import WebConfig
 from sussus.scope.addresses import AddressClass, classify_network, count_public
 from sussus.scope.targets import (
     HostnameTarget,
@@ -35,6 +37,7 @@ from sussus.scope.targets import (
     NetworkTarget,
     RangeTarget,
     Target,
+    TargetIndex,
     parse_target,
 )
 
@@ -240,6 +243,29 @@ class Engagement(_Model):
     scope: Scope
     limits: Limits = Limits()
     report: ReportConfig = ReportConfig()
+    web: WebConfig = WebConfig()
+
+    @model_validator(mode="after")
+    def _web_targets_in_scope(self) -> Engagement:
+        # A web target names an application; the scope says which hosts may be
+        # touched. The URL never widens the scope: its host must be listed.
+        included = TargetIndex(self.scope.include_ip)
+        excluded = TargetIndex(self.scope.exclude_ip)
+        for target in self.web.targets:
+            origin = target.origin
+            if not origin.is_ip:
+                if origin.host not in self.scope.include_hostnames:
+                    raise ValueError(
+                        f"web target {target.url!r}: hostname {origin.host!r} is not listed "
+                        "in scope.include (only listed hostnames are ever resolved)"
+                    )
+                continue
+            address = ipaddress.ip_address(origin.host)
+            if excluded.first(address) is not None or included.first(address) is None:
+                raise ValueError(
+                    f"web target {target.url!r}: address {origin.host} is not in scope"
+                )
+        return self
 
     @model_validator(mode="after")
     def _own_system_is_private(self) -> Engagement:

@@ -1,0 +1,79 @@
+{
+ "format": 1,
+ "plugin": "solr-no-auth",
+ "address": "172.28.0.154",
+ "hostname": null,
+ "service": {
+  "port": 8983,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/solr/admin/info/system?wt=json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.154:8983/solr/admin/info/system?wt=json",
+    "status": 401,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'none'; base-uri 'none'; connect-src 'self'; form-action 'self'; font-src 'self'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self';"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"solr\""
+     ],
+     [
+      "cache-control",
+      "must-revalidate,no-cache,no-store"
+     ],
+     [
+      "content-type",
+      "text/html;charset=iso-8859-1"
+     ],
+     [
+      "content-length",
+      "424"
+     ]
+    ],
+    "body": "PGh0bWw+CjxoZWFkPgo8bWV0YSBodHRwLWVxdWl2PSJDb250ZW50LVR5cGUiIGNvbnRlbnQ9InRleHQvaHRtbDtjaGFyc2V0PUlTTy04ODU5LTEiLz4KPHRpdGxlPkVycm9yIDQwMSByZXF1aXJlIGF1dGhlbnRpY2F0aW9uPC90aXRsZT4KPC9oZWFkPgo8Ym9keT48aDI+SFRUUCBFUlJPUiA0MDEgcmVxdWlyZSBhdXRoZW50aWNhdGlvbjwvaDI+Cjx0YWJsZT4KPHRyPjx0aD5VUkk6PC90aD48dGQ+L3NvbHIvYWRtaW4vaW5mby9zeXN0ZW08L3RkPjwvdHI+Cjx0cj48dGg+U1RBVFVTOjwvdGg+PHRkPjQwMTwvdGQ+PC90cj4KPHRyPjx0aD5NRVNTQUdFOjwvdGg+PHRkPnJlcXVpcmUgYXV0aGVudGljYXRpb248L3RkPjwvdHI+Cjx0cj48dGg+U0VSVkxFVDo8L3RoPjx0ZD5kZWZhdWx0PC90ZD48L3RyPgo8L3RhYmxlPgoKPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "solr 9.11.0 with the Ref Guide's security.json (BasicAuthPlugin, blockUnknown true): system information answers 401 Basic realm=\"solr\"; STATUS is not requested."
+ }
+}

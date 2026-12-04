@@ -29,19 +29,32 @@ from sussus.discovery.connect_scanner import (
 from sussus.discovery.models import Host, Service
 from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.discovery.nmap_xml import parse_script_output
-from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
+from sussus.engagement.confirm import (
+    AuthorizationNotConfirmedError,
+    confirm_authorization,
+    confirm_production,
+)
 from sussus.engagement.models import LoadedEngagement
+from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
 from sussus.net.backend import LiveBackend
+from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
+from sussus.net.callback import CallbackPool
+from sussus.net.forms import GuardedFormSubmitter
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
 from sussus.plugins.api import Component, Plugin, ProbeContext
-from sussus.plugins.context import LiveProbeContext, NseRunner, RecordingContext
+from sussus.plugins.context import (
+    LiveProbeContext,
+    NseRunner,
+    RecordingContext,
+    port_answers,
+)
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
 from sussus.plugins.replay import transcript
@@ -54,6 +67,8 @@ from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.web.session import SessionCookie
+from sussus.web.stage import WebStage
 
 EXIT_INVALID = 2
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
@@ -123,10 +138,19 @@ def plan_scan(
             now_state=eng.info.window.state(utc_now()),
             checks=None if checks is None else [p.meta.id for p in checks],
             profile=None if profile is None else profile.id,
+            web=web_plan(loaded, profile).describe() if eng.web.level != "off" else None,
         )
     except PlanError as exc:
         raise ScanRefused(str(exc)) from exc
     return PlannedScan(port_spec, plan, own_addresses)
+
+
+def web_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> WebPlan:
+    """The web part of a scan: the engagement's web section capped by the profile."""
+    web = loaded.engagement.web
+    if profile is None:
+        return web.plan()
+    return web.plan(profile.web, allow_intrusive=profile.web_intrusive)
 
 
 def load_checks(
@@ -187,6 +211,8 @@ def dry_run_record(
     if profile is not None:
         record["profile"] = profile.id
         record["checks"] = None if checks is None else [p.meta.id for p in checks]
+    if loaded.engagement.web.level != "off":
+        record["web"] = web_plan(loaded, profile).record()
     return record
 
 
@@ -219,19 +245,67 @@ class ScanRequest:
     resume: str | None = None
     accept_scope_change: bool = False
     profile: ScanProfile | None = None
+    # ``--confirm-production <engagement id>`` for non-interactive runs.
+    production_confirmation: str | None = None
+    # Set by :func:`confirm`: how a production target was confirmed, if one was.
+    production_confirmed: str | None = None
+    # ``--web-session-file``, read by the caller: sent to ``session: cookie``
+    # targets only, never recorded (the audit gets the cookie names).
+    web_session: SessionCookie | None = None
+
+    @property
+    def web(self) -> WebPlan:
+        return web_plan(self.loaded, self.profile)
 
 
-def confirm(request: ScanRequest, supplied: str | None, prompt: Callable[[str], str] | None) -> str:
-    """Check the time window and the operator's confirmation. Sends and writes nothing."""
+def confirm(
+    request: ScanRequest,
+    supplied: str | None,
+    prompt: Callable[[str], str] | None,
+    *,
+    production_prompt: Callable[[str], str] | None = None,
+) -> str:
+    """Check the time window and the operator's confirmation. Sends and writes nothing.
+
+    A production web target that gets form submission or intrusive probes needs
+    a second answer: ``production_prompt`` when given (the web UI's checkbox),
+    otherwise ``prompt``, or ``request.production_confirmation`` (the flag).
+    """
     eng = request.loaded.engagement
     if request.planned.plan.window_state != "open":
         raise ScanRefused(
             f"the time window is '{request.planned.plan.window_state}': nothing was sent"
         )
+    _check_session(request)
     try:
-        return confirm_authorization(eng, supplied=supplied, prompt=prompt)
+        confirmed_by = confirm_authorization(eng, supplied=supplied, prompt=prompt)
+        request.production_confirmed = confirm_production(
+            eng,
+            request.web,
+            supplied=request.production_confirmation,
+            prompt=production_prompt or prompt,
+        )
     except AuthorizationNotConfirmedError as exc:
         raise ScanRefused(str(exc)) from exc
+    return confirmed_by
+
+
+def _check_session(request: ScanRequest) -> None:
+    """A ``session: cookie`` target needs the session file, and a session file
+    needs such a target: either half alone would run a scan the operator
+    believes is something it is not."""
+    web = request.web
+    wanting = [t.url for t in web.targets if t.session == "cookie"] if web.enabled else []
+    if wanting and request.web_session is None:
+        raise ScanRefused(
+            f"web target {wanting[0]} has 'session: cookie': give the session with "
+            "--web-session-file (nothing was sent)"
+        )
+    if request.web_session is not None and not wanting:
+        raise ScanRefused(
+            "--web-session-file was given, but no web target in this scan has "
+            "'session: cookie' (nothing was sent)"
+        )
 
 
 def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
@@ -288,6 +362,15 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
                     f"scan {resume} started with --profile {started_profile}; "
                     "resume it with the same"
                 )
+            # Pages and parameters finished before the stop were tested at the
+            # level the scan started with; another level would mix two scans.
+            started_web = started.get("web")
+            if started_web is not None and started_web != request.web.record():
+                raise ScanRefused(
+                    f"scan {resume} started with other web settings "
+                    f"(level {started_web.get('level')}); resume it with the same "
+                    "engagement web section and profile"
+                )
             scan_id = resume
             store.set_scan_status(scan_id, "running")
             if previous.engagement_sha256 != loaded.sha256:
@@ -305,6 +388,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
+            web=request.web.record(),
         )
     finally:
         # The scan opens its own connection: it may run in another thread.
@@ -403,6 +487,18 @@ class ScanSession:
                                 else [p.meta.id for p in request.plugins],
                             }
                         ),
+                        **(
+                            {}
+                            if not request.web.enabled
+                            else {
+                                "web": request.web.record(),
+                                "production_confirmed": request.production_confirmed,
+                                # Names only: the values never leave memory.
+                                "session": None
+                                if request.web_session is None
+                                else request.web_session.record(),
+                            }
+                        ),
                     },
                     durable=True,
                 )
@@ -469,14 +565,43 @@ class ScanSession:
             )
             scanner = ConnectScanner(scan_net, limits, eng.user_agent)
 
+        http = GuardedHttpClient(
+            net,
+            eng.user_agent,
+            connect_timeout=limits.connect_timeout_s,
+            read_timeout=limits.read_timeout_s,
+        )
+        web = request.web
+        web_stage = None
+        if web.enabled:
+            browser: BrowserInfo | None = None
+            browser_problem = ""
+            if web.browser and web.level in ("active", "full"):
+                try:
+                    browser = find_browser()
+                except BrowserUnavailableError as exc:
+                    browser_problem = str(exc)
+            web_stage = WebStage(
+                web,
+                eng.web.limits,
+                http,
+                net,
+                browser=browser,
+                browser_problem=browser_problem,
+                user_agent=eng.user_agent,
+                callbacks=(
+                    CallbackPool(
+                        net, address=eng.web.callback.address, port=eng.web.callback.port
+                    ).open
+                    if web.intrusive
+                    else None
+                ),
+                # The only sender of POST: built for the effective level "full" only.
+                submitter=GuardedFormSubmitter(http, net) if web.level == "full" else None,
+                session=None if request.web_session is None else request.web_session.header,
+            )
         engine_: CheckEngine | None = None
         if plugins:
-            http = GuardedHttpClient(
-                net,
-                eng.user_agent,
-                connect_timeout=limits.connect_timeout_s,
-                read_timeout=limits.read_timeout_s,
-            )
             listed = eng.scope.include_hostnames
             nse: NseRunner | None = None
             if info is not None:
@@ -538,6 +663,7 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
+                port_answers=lambda host, service: port_answers(net, http, host, service),
             )
 
         stop = asyncio.Event()
@@ -559,8 +685,10 @@ class ScanSession:
                 skip_discovery=request.skip_discovery,
                 on_host=on_host,
                 checks=None if engine_ is None else engine_.check_host,
+                web=web_stage,
             ).run(resume=request.resume is not None)
         finally:
+            await http.aclose()
             self._loop = None
             self._stop = None
 

@@ -28,7 +28,7 @@ for `lab.test`, and both canaries log a deliberate connection (ARP + TCP SYN).
 | 172.28.0.53 | dnsmasq | Lab DNS, no upstream |
 | 172.28.0.99, fd00:28::99 | canary `excluded` | In the subnet but in `scope.exclude` |
 | 172.29.0.66 | canary `outside` | Out of scope |
-| 172.28.0.250, 172.29.0.250 | scanner | Runs Sussus; on both networks on purpose |
+| 172.28.0.250, 172.29.0.250 | scanner | Runs Sussus (with Playwright's Chromium); on both networks on purpose. Seccomp: Docker's default plus `unshare` (`scanner/seccomp.json`) for the browser's empty network namespace |
 
 ### Check-family hosts (`compose.d/<family>.yml`)
 
@@ -62,10 +62,29 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .120 / .121 (5000) | registry 3.1.2 without authentication / with htpasswd basic auth behind TLS | `docker-registry-open` |
 | .122 / .123 (8080) | Jenkins 2.580.3 with / without anonymous read, one planted job | `jenkins-anonymous-read` |
 | .124 / .125 (10250, 10255, 6443) | Kubernetes stub (not a cluster): kubelet and API server answering anonymous list requests / 401 and 403, no read-only port | `kubernetes-anonymous-access` |
+| .130 (+ `fd00:28::130`) / .131 | Lab web application (`lab/webapp/`): a page for each level 1 page check, each level 2 probe and each intrusive probe (a real shell, MariaDB and PostgreSQL queries, a URL fetcher, a remote include, a file reader), level `full` forms (comment and feedback, which need the lab session `sid=4b1d0c9e2f7a`; accepted submissions go to `/srv/data/forms.jsonl`; a login, delete, upload and newsletter form that must never be sent), the browser escape page `/app/escape` (not linked), plus traps (logout, delete-all, an excluded path, a path outside `/app/`, a link to the canary) / hardened twin | Web stage (`web-*` checks; tables in `docs/web-app-testing.md`, "Lab application") |
+| .140 / .141 (8080) | Spring Boot 4.2.0 with every Actuator web endpoint exposed (heap dump granted) / Actuator's defaults; the index links to `/actuator/heapdump` and `/actuator/env` (traps for the web stage) | `spring-boot-actuator-exposed` |
+| .142 / .143 / .144 (8080) | Symfony 6.4.5 (Ubuntu's packages) in dev with the web profiler / in prod / in dev collecting without the profiler's routes; the index links to `/_profiler/latest`, `/_profiler/phpinfo` and `/_wdt/...` | `symfony-profiler-exposed` |
+| .145 / .146 (8080) | ASP.NET on Mono 6.8 behind nginx with `<trace enabled localOnly="false">` / `localOnly="true"`; the page links to `trace.axd`, `Trace.axd?clear=1` and `trace.axd?id=0` | `aspnet-trace-exposed` |
+| .150 / .151 / .152 (5984) | CouchDB 2.3.1 without an admin (admin party) / 3.5.1 with an admin and stock settings / 3.5.1 with an admin and `admin_only_all_dbs = false`, `labdb` closed, `public` and `shared/catalog` with an empty `_security` (the check never requests a name with `/`); every one has `labdb` with a canary document | `couchdb-no-auth` |
+| .153 / .154 (8983) | Solr 9.11.0 standalone, core `demo` with three documents: no security.json (the Docker default) / the Ref Guide's security.json (BasicAuthPlugin, blockUnknown true) | `solr-no-auth` |
+| .155 / .156 (8500) | Consul 1.22.7 server without ACLs and with `enable_script_checks = true` (the configuration Consul logs as DANGEROUS) / the same with ACLs on, `default_policy = "deny"`, nothing granted to the anonymous token, no script checks; both have three KV keys under `config/` and `lab/` and the service `billing-db` | `consul-anonymous-access` |
+| .157 / .158 (2379) | etcd 3.6.17 on plain HTTP without client certificates and v3 RBAC never set up / the same with a root user and `etcdctl auth enable`; both hold three keys under `/lab/` | `etcd-no-auth` |
+| .159 / .160 (9090) | Prometheus 3.16.0 without authentication, `--web.enable-admin-api --web.enable-lifecycle`, scraping itself and two absent loopback targets (one job with a basic-auth canary user name and password) / the same configuration without those flags, basic auth via `--web.config.file` (lab user `labadmin`, password `lab-prom-pass`) | `prometheus-no-auth` |
+| .161 / .162 (8080) | ELMAH 1.2.2 on Mono 6.8 behind nginx, `elmah.axd` with `allowRemoteAccess="true"`, XmlFileErrorLog / the same without `<security>` (ELMAH's default: remote clients get the 403 RemoteAccessError page) | `elmah-log-exposed` |
+| .163 (8080) | Elmah.MVC 2.1.2 (Mono's MVC 3) at `/elmah`, `allowRemoteAccess="true"`, `requiresAuthentication=false` | `elmah-log-exposed` |
+| .164 / .165 (8080) | ElmahCore 2.1.2 on ASP.NET Core 8 with `AddElmah()`'s defaults (`OnPermissionCheck` lets everyone in) / cookie authentication and `OnPermissionCheck` = authenticated user (302 to the login page). All five ELMAH hosts hold three errors planted from 127.0.0.1 with cookie and query canaries, their host names are canaries (`CANARY-ELMAH-HOST-<n>`), and each logs every request to `/tmp/access.log`; .166-.169 are kept free | `elmah-log-exposed` |
+| .170 (9090) | Prometheus 3.16.0 without authentication under `--web.route-prefix=/prom` (admin and lifecycle off), the same planted configuration: the root API paths answer 404 and `GET /` answers 302 `Location: /prom`; the self-scrape is down because `/metrics` moved to `/prom/metrics` | `prometheus-no-auth` (route-prefix discovery) |
+| `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
 container. It is on the internal network only, unprivileged and without the
 Docker socket.
+
+The weak web application (.130) runs any shell command and reads any file it
+is sent, and fetches any `http://` URL with an IP address: it is on the
+internal networks only, unprivileged, and its shells are traced to
+`/srv/log/shell.log`.
 
 ## The canaries
 
@@ -87,6 +106,11 @@ docker compose -f lab/docker-compose.yml exec scanner \
 # audit log and scan data stay in the container: /home/sussus/audit, /home/sussus/engagements
 docker compose -f lab/docker-compose.yml down -v
 ```
+
+With every `compose.d/*.yml`, start the lab in two waves on a small machine, as the
+integration test does: first every service except `infra-*` and `elmah-*`, then
+everything. Building and starting all of it at once left MariaDB too little time to start
+on a CI runner.
 
 Never add `ports:` mappings to the compose file: the lab services must not be
 reachable from outside the Docker host.

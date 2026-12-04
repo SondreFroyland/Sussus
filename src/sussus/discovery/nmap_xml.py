@@ -27,6 +27,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import iterparse
 
+from sussus.discovery.banners import CONFIDENCE_PROTOCOL
 from sussus.discovery.cpe import service_cpes
 from sussus.discovery.models import MAX_BANNER_CHARS, Service
 from sussus.scope.addresses import InvalidAddressError, normalize_ip
@@ -65,6 +66,20 @@ _OTHER_STATES: Final[frozenset[str]] = frozenset(
 # quantifier, no alternation overlap: linear time.
 _INVALID_CHAR_REF: Final = re.compile(rb"&#x0{0,6}(?:[0-8bBcCeEfF]|1[0-9a-fA-F]);")
 _CPE_URI: Final = re.compile(r"cpe:/[aho][\x21-\x7e]{0,250}")
+
+# An HTTP/1.x status line at the start of a probe response in a service
+# fingerprint. Nmap writes each response as %r(<probe>,<length in hex>,"<bytes>")
+# and escapes the bytes (service_scan.cc, addToServiceFingerprint): letters
+# and digits as they are, "." as "\.", a space as "\x20", "/" as it is. The
+# output code drops the line breaks ("\nSF:") from the XML attribute
+# (output.cc, servicefp_sf_remove). No nested quantifiers: linear time.
+_FP_HTTP_STATUS: Final = re.compile(
+    r'%r\([A-Za-z0-9_-]{1,40},[0-9A-F]{1,8},"HTTP/1\\\.([01])\\x20([1-5][0-9]{2})'
+)
+# Nmap stops adding responses at about 2 200 characters and cuts each one at
+# 900 bytes, which escaping ("\xHH") can make four times longer. Anything
+# past this is not Nmap's.
+_MAX_SERVICEFP: Final = 8192
 
 _HOST_PATH: Final = ("nmaprun", "host")
 _PORT_PATH: Final = ("nmaprun", "host", "ports", "port")
@@ -151,6 +166,17 @@ class _Warnings:
         return tuple(self.items)
 
 
+def http_status_in_fingerprint(servicefp: str | None) -> str:
+    """The first HTTP status line ("HTTP/1.1 302") that starts a response in a
+    service fingerprint, or "" when no response does."""
+    if not servicefp:
+        return ""
+    match = _FP_HTTP_STATUS.search(servicefp[:_MAX_SERVICEFP])
+    if match is None:
+        return ""
+    return f"HTTP/1.{match.group(1)} {match.group(2)}"
+
+
 def _parse_service(
     port: Element, number: int, proto: Literal["tcp", "udp"], state: str, warnings: _Warnings
 ) -> Service:
@@ -165,7 +191,7 @@ def _parse_service(
     extra = sanitize_text(service.get("extrainfo"), _MAX_EXTRA)
 
     method = service.get("method")
-    detection: Literal["probed", "table"] = "probed" if method == "probed" else "table"
+    detection: Literal["probed", "banner", "table"] = "probed" if method == "probed" else "table"
     if method not in ("probed", "table"):
         warnings.add(f"{where}: unknown detection method, treated as port-table guess")
 
@@ -185,18 +211,32 @@ def _parse_service(
         else:
             warnings.add(f"{where}: malformed CPE entry ignored")
 
+    name = sanitize_text(service.get("name"), _MAX_NAME)
     # Only a version probe produces text that came from the service itself.
-    # For a port-table guess there is nothing to quote.
+    # For a port-table guess only the fingerprint can say anything.
     banner = ""
     if detection == "probed":
         parts = [product, version, f"({extra})" if extra else ""]
         banner = " ".join(part for part in parts if part)[:MAX_BANNER_CHARS].rstrip()
+    elif proto == "tcp":
+        # No version match: the name is the port table's ("unknown" when it
+        # has none), e.g. "fmtp" for Consul on 8500. When a probe response in
+        # the fingerprint begins with an HTTP status line, the service speaks
+        # HTTP, so it is named so the HTTP checks select it (decision log,
+        # 2026-12-04). Nmap writes no product, version or extra info here.
+        status = http_status_in_fingerprint(service.get("servicefp"))
+        if status:
+            extra = f"no Nmap version match (Nmap name: {name or 'unknown'})"
+            name = "http"
+            banner = status
+            detection = "banner"
+            confidence = CONFIDENCE_PROTOCOL
 
     return Service(
         port=number,
         proto=proto,
         state=kept_state,
-        name=sanitize_text(service.get("name"), _MAX_NAME),
+        name=name,
         product=product,
         version=version,
         extra_info=extra,

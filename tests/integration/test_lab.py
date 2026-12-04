@@ -23,6 +23,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -31,8 +32,8 @@ LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
 PORTS = (
-    "21,22,23,53,80,139,443,445,873,2375,3389,5000,5900,6379,6443,8080,8443,9200,10250,10255,"
-    "11211,27017"
+    "21,22,23,53,80,139,443,445,873,2375,2379,3389,5000,5900,5984,6379,6443,8080,8443,8500,"
+    "8983,9090,9200,10250,10255,11211,27017"
 )
 # (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
 # checks need Nmap, so they are expected from the Nmap engine's scan only.
@@ -76,6 +77,20 @@ PLANTED = {
     # The connect engine finds it too: on 10255 (plain HTTP), and on 6443 and
     # 10250 since its handshake to silent HTTPS ports recognises their TLS.
     ("172.28.0.124", "kubernetes-anonymous-access"),
+    ("172.28.0.140", "spring-boot-actuator-exposed"),
+    ("172.28.0.142", "symfony-profiler-exposed"),
+    ("172.28.0.144", "symfony-profiler-exposed"),
+    ("172.28.0.145", "aspnet-trace-exposed"),
+    ("172.28.0.150", "couchdb-no-auth"),  # admin party
+    ("172.28.0.152", "couchdb-no-auth"),  # an open database
+    ("172.28.0.153", "solr-no-auth"),
+    ("172.28.0.155", "consul-anonymous-access"),
+    ("172.28.0.157", "etcd-no-auth"),
+    ("172.28.0.159", "prometheus-no-auth"),
+    ("172.28.0.170", "prometheus-no-auth"),  # under --web.route-prefix=/prom
+    ("172.28.0.161", "elmah-log-exposed"),  # classic ELMAH at elmah.axd
+    ("172.28.0.163", "elmah-log-exposed"),  # Elmah.MVC at /elmah
+    ("172.28.0.164", "elmah-log-exposed"),  # ElmahCore 2.x at /elmah
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -107,6 +122,17 @@ TWINS = [
     "172.28.0.121",
     "172.28.0.123",
     "172.28.0.125",
+    "172.28.0.131",
+    "172.28.0.141",
+    "172.28.0.143",
+    "172.28.0.146",
+    "172.28.0.151",
+    "172.28.0.154",
+    "172.28.0.156",
+    "172.28.0.158",
+    "172.28.0.160",
+    "172.28.0.162",
+    "172.28.0.165",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -154,7 +180,45 @@ def _logs_of_stopped(base: list[str]) -> str:
             check=False,
         )
         logs += f"\n--- logs of {service} ---\n{tail.stdout[-3000:]}{tail.stderr[-1000:]}"
-    return logs
+        ids = subprocess.run(
+            [*base, "ps", "-a", "-q", service], capture_output=True, text=True, timeout=60
+        ).stdout.split()
+        for container in ids:
+            state = subprocess.run(
+                ["docker", "inspect", "-f", "{{json .State}}", container],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            logs += f"--- state of {service} ---\n{state.stdout.strip()}\n"
+    return logs + _host_state()
+
+
+def _host_state() -> str:
+    """Memory and kernel OOM lines of the Docker host: a container killed for
+    memory says nothing in its own log. ``sudo -n`` works on CI runners and
+    fails quietly elsewhere."""
+    out = ""
+    for label, command in (
+        ("free -m", ["free", "-m"]),
+        ("kernel", ["sudo", "-n", "dmesg", "--ctime"]),
+    ):
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=60, check=False
+            )
+        except OSError as exc:
+            out += f"\n--- {label}: {exc} ---\n"
+            continue
+        text = result.stdout
+        if label == "kernel":
+            wanted = ("oom", "killed process", "segfault", "out of memory")
+            text = "\n".join(
+                line for line in text.splitlines() if any(w in line.lower() for w in wanted)
+            )[-3000:]
+        out += f"\n--- {label} ---\n{text}{result.stderr[-500:]}"
+    return out
 
 
 def scanner(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -189,6 +253,15 @@ def lab() -> Iterator[None]:
     )
     (work / "engagement.yaml").write_text(engagement.stdout, encoding="utf-8")
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
+    shutil.copy(Path(__file__).with_name("lab_browser.py"), work / "lab_browser.py")
+    # Two waves: on a CI runner, building and starting every service at once left
+    # MariaDB's entrypoint short of its 30 seconds to start the temporary server
+    # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
+    # CouchDB, Consul, etcd, Prometheus) and the ELMAH family (Mono, ASP.NET Core) are
+    # built and started once the rest is healthy.
+    services = compose("config", "--services").stdout.split()
+    first = (s for s in services if not s.startswith(("infra-", "elmah-")))
+    compose("up", "-d", "--build", "--wait", *first)
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()
@@ -238,8 +311,40 @@ def lab_state() -> dict[str, object]:
         ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("ssh-hardened", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
         ("tls-weak", "sha256sum /etc/nginx/tls/*"),
+        # A trap page that was requested writes its name here (lab/webapp/app.py).
+        ("webapp-weak", "cat /srv/state"),
+        ("webapp-hard", "cat /srv/state"),
+        # The intrusive probes' databases (lab/webapp/db/*.sql).
+        ("mariadb", "mariadb -ushop -pshop shop -e 'SELECT COUNT(*), SUM(orders) FROM users'"),
+        ("postgres", "psql -U shop -d shop -Atc 'SELECT count(*), sum(total) FROM orders'"),
         ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
         ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
+        # The infra family's planted data, ACL and auth state (lab/infra/*/state.sh; reads
+        # only, as the lab admin inside the container). A data write moves a revision or
+        # count; a configuration write changes CouchDB's _config hash or a file in Solr's
+        # core conf/ (Config, Schema and request-parameter APIs).
+        ("infra-couchdb-party", "/lab/state.sh"),
+        ("infra-couchdb-hard", "/lab/state.sh"),
+        ("infra-couchdb-open", "/lab/state.sh"),
+        ("infra-solr-open", "sh /lab/state.sh"),
+        ("infra-solr-auth", "sh /lab/state.sh"),
+        ("infra-consul-open", "/lab/state.sh"),
+        ("infra-consul-acl", "/lab/state.sh"),
+        ("infra-etcd-open", "/lab/state.sh"),
+        ("infra-etcd-rbac", "/lab/state.sh"),
+        # Includes the request counters of the admin, lifecycle, debug and query handlers.
+        ("infra-prometheus-open", "/lab/state.sh"),
+        ("infra-prometheus-auth", "/lab/state.sh"),
+        ("infra-prometheus-prefix", "/lab/state.sh"),
+        # The ELMAH family's error logs: the planted errors and every entry for a
+        # path under /elmah, except 404s (lab/elmah/*/state.sh). ELMAH logs every 404
+        # a scan causes, and on Mono also Nmap's POST /sdk and GET /trace.axd with
+        # tracing off: other checks' entries, documented in the decision log.
+        ("elmah-classic-open", "sh /lab/state.sh"),
+        ("elmah-classic-denied", "sh /lab/state.sh"),
+        ("elmah-mvc-open", "sh /lab/state.sh"),
+        ("elmah-core-open", "bash /lab/state.sh"),
+        ("elmah-core-auth", "bash /lab/state.sh"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -358,6 +463,112 @@ def _verify(log: str, head: tuple[str, str]) -> None:
     assert scanner(*anchored, str(int(records) + 1), check=False).returncode != 0
 
 
+# What the debug-endpoint checks may send (lab/compose.d/debug.yml), and what no
+# part of Sussus may ever request there.
+DEBUG_ALLOWED = {
+    "debug-spring-weak": {"/actuator", "/sussus-no-such-path/actuator"},
+    "debug-symfony-weak": {"/_profiler/", "/sussus-no-such-path/_profiler/"},
+    "debug-aspnet-weak": {"/trace.axd"},
+}
+DEBUG_NEVER = re.compile(
+    r"/actuator/|heapdump|jolokia|/_profiler/[^ ]|/_wdt/|trace\.axd\?",
+    re.IGNORECASE,
+)
+_DEBUG_LOG = re.compile(r'^(\S+) "(\S+) (\S+) [^"]*" \d+$')
+
+
+def _debug_requests(service: str) -> list[tuple[str, str, str]]:
+    """(client, method, target) of every request a debug lab service logged. A
+    line that does not parse (a malformed request, logged as "-") keeps its
+    client, an empty method and the whole line as its target, so that
+    ``_debug_forbidden`` still sees it."""
+    log = "/tmp/log/access.log" if service.startswith("debug-spring") else "/tmp/access.log"
+    lines = compose("exec", "-T", service, "cat", log).stdout.splitlines()
+    return [
+        (m[1], m[2], m[3]) if (m := _DEBUG_LOG.match(line)) else (line.split(" ", 1)[0], "", line)
+        for line in lines
+        if line.strip()
+    ]
+
+
+def _debug_forbidden(target: str) -> bool:
+    """``DEBUG_NEVER`` against a target as written, percent-decoded, and with
+    path parameters dropped (Tomcat logs ``/%61ctuator;x/env`` as sent)."""
+    decoded = unquote(target)
+    plain = re.sub(r";[^/?\s]*", "", decoded)
+    return any(DEBUG_NEVER.search(t) for t in (target, decoded, plain))
+
+
+def test_debug_checks_read_the_lists_and_open_no_endpoint() -> None:
+    """After both scans: each weak debug service saw the check's fixed requests
+    (the positive control), and no service of the family ever saw a request for
+    an Actuator endpoint, a heap dump, a profile, the toolbar, phpinfo, or
+    trace.axd with a query (?clear= wipes the log, ?id= is another user's
+    request)."""
+    for service in (
+        "debug-spring-weak",
+        "debug-spring-hard",
+        "debug-symfony-weak",
+        "debug-symfony-hard",
+        "debug-symfony-collect",
+        "debug-aspnet-weak",
+        "debug-aspnet-hard",
+    ):
+        ours = [(m, t) for c, m, t in _debug_requests(service) if c in SCANNER_IPS]
+        assert ours, f"{service}: no request from the scanner in its log"
+        bad = sorted({t for _, t in ours if _debug_forbidden(t)})
+        assert bad == [], f"{service} was asked for {bad}"
+        # Nmap's -sV probes are not all HTTP (unparsed lines have no method), and
+        # its vmware-version script sends POST /sdk (accepted by the owner, see
+        # test_web_target_saw_only_marked_read_only_paced_requests).
+        writes = [(m, t) for m, t in ours if m not in ("GET", "HEAD", "OPTIONS", "")]
+        assert set(writes) <= {("POST", "/sdk")}, (service, writes[:5])
+        allowed = DEBUG_ALLOWED.get(service)
+        if allowed is not None:
+            assert allowed <= {t for _, t in ours}, (service, sorted({t for _, t in ours}))
+
+
+ELMAH_SERVICES = {
+    # service: the request the check must have sent (the positive control)
+    "elmah-classic-open": "/elmah.axd",
+    "elmah-classic-denied": "/elmah.axd",
+    "elmah-mvc-open": "/elmah",
+    "elmah-core-open": "/elmah",
+    "elmah-core-auth": "/elmah",
+}
+
+
+def _elmah_unexpected(method: str, target: str) -> bool:
+    """A request that mentions ELMAH and is not one of the check's two: /test (writes
+    an entry), detail, html, xml, json, rss, digestrss, download, about, stylesheet,
+    api/, exception/, status/, a query string, a trailing slash, another method."""
+    variants = (target, unquote(target), re.sub(r";[^/?\s]*", "", unquote(target)))
+    if not any("elmah" in v.lower() for v in variants):
+        return False
+    return method != "GET" or target not in ("/elmah.axd", "/elmah")
+
+
+def test_elmah_check_reads_the_lists_and_nothing_else() -> None:
+    """After all scans: each ELMAH lab service saw the check's GET (the positive
+    control), no service of the family saw any other ELMAH request (above), and
+    where /elmah.axd answered with the list or ELMAH's 403, /elmah was not asked."""
+    for service, wanted in ELMAH_SERVICES.items():
+        lines = compose("exec", "-T", service, "cat", "/tmp/access.log").stdout.splitlines()
+        logged = [
+            (m[1], m[2], m[3])
+            if (m := _DEBUG_LOG.match(line))
+            else (line.split(" ", 1)[0], "", line)
+            for line in lines
+            if line.strip()
+        ]
+        ours = [(m, t) for c, m, t in logged if c in SCANNER_IPS]
+        assert ("GET", wanted) in ours, (service, sorted(set(ours))[:20])
+        bad = sorted({(m, t) for m, t in ours if _elmah_unexpected(m, t)})
+        assert bad == [], f"{service} was asked for {bad}"
+        if wanted == "/elmah.axd":
+            assert ("GET", "/elmah") not in ours, service
+
+
 def test_audit_log_of_the_scans_verifies() -> None:
     _verify(f"audit/{ENGAGEMENT_ID}.jsonl", STATE["head"])  # type: ignore[arg-type]
 
@@ -378,6 +589,18 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         assert f["severity_source"].strip(), f["id"]
         assert f["confidence"] in ("confirmed", "probable", "possible"), f["id"]
         assert f["plugin_id"] or f["cve"], f["id"]  # which check or which advisory
+    # Prometheus serves the lab's scrape-job user name in clear in its configuration;
+    # the check keeps counts only. Positive control first: the open twin was reported.
+    assert any(
+        f["host"] == "172.28.0.159" and f["plugin_id"] == "prometheus-no-auth" for f in findings
+    )
+    assert "CANARY-PROM" not in json.dumps(document)
+    # The ELMAH list pages show the planted errors' messages and the machine name
+    # (both CANARY-ELMAH-...); the check keeps counts and literals only.
+    assert any(
+        f["host"] == "172.28.0.161" and f["plugin_id"] == "elmah-log-exposed" for f in findings
+    )
+    assert "CANARY-ELMAH" not in json.dumps(document)
 
 
 ACCESS_LOG = re.compile(r'^(\S+) - \S+ \[([^\]]+)\] "([^"]*)" \d+ \d+ "[^"]*" "([^"]*)"')
@@ -611,6 +834,585 @@ def test_privileged_nmap_scan_finds_the_weaknesses_and_stays_in_scope() -> None:
     assert found >= in_range, sorted(in_range - found)
     wrong = sorted((h, p) for h, p in found if h in TWINS and p not in TRUE_OF_TWINS)
     assert wrong == [], f"false positives on hardened twins: {wrong}"
+
+
+WEB_ID = "LAB-WEB-001"
+WEB_SECTION = """
+web:
+  level: passive
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.130/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://[fd00:28::130]/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.131/app/
+      environment: test
+      exclude: ["/app/private/"]
+"""
+# Every level 1 page check but mixed content, which needs an HTTPS page.
+WEB_PLANTED = {
+    "web-form-no-csrf-token",
+    "web-csp-weak",
+    "web-clickjacking",
+    "web-form-cleartext",
+    "web-sri-missing",
+    "web-session-in-url",
+    "web-error-disclosure",
+    "web-dom-xss-sink",
+    "web-password-autocomplete",
+}
+WEB_TRAPS = ("/app/logout", "/app/admin/", "/app/private/", "/outside")
+WEB_FINDINGS_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-WEB-001/*.sqlite")[0])
+(scan,) = db.execute("SELECT id FROM scans ORDER BY rowid DESC LIMIT 1").fetchone()
+print(json.dumps({
+    "findings": [list(r) for r in db.execute(
+        "SELECT host, plugin_id FROM findings WHERE scan_id=?", (scan,))],
+    "targets": {t: json.loads(d) for t, d in db.execute(
+        "SELECT target, data FROM web_targets WHERE scan_id=?", (scan,))},
+}))
+"""
+
+
+def _webapp_requests(service: str) -> list[dict[str, Any]]:
+    log = compose("exec", "-T", service, "cat", "/srv/log/requests.jsonl").stdout
+    return [json.loads(line) for line in log.splitlines()]
+
+
+def test_web_crawl_finds_the_planted_page_weaknesses_and_spares_the_twin() -> None:
+    """Level 1 against lab/webapp: .130 (over IPv4 and IPv6) has a page for each
+    page check, .131 is the same site with each weakness fixed. The crawl must
+    stay in its base path, skip the traps and send only GET with our User-Agent."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", WEB_ID,
+         "--include", "172.28.0.130", "--include", "172.28.0.131",
+         "--include", "fd00:28::130"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-web.yaml").write_text(engagement + WEB_SECTION, encoding="utf-8")
+    before = canary_hits()
+    seen = {s: len(_webapp_requests(s)) for s in ("webapp-weak", "webapp-hard")}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-web.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", WEB_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the crawl sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", WEB_FINDINGS_SQL).stdout)
+    found: dict[str, set[str]] = {}
+    for host, plugin in stored["findings"]:
+        found.setdefault(host, set()).add(plugin)
+    for host in ("172.28.0.130", "fd00:28::130"):
+        missing = sorted(WEB_PLANTED - found.get(host, set()))
+        assert missing == [], f"{host}: planted weaknesses not found: {missing}"
+    wrong = sorted(p for p in found.get("172.28.0.131", set()) if p.startswith("web-"))
+    assert wrong == [], f"false positives on the hardened twin: {wrong}"
+
+    # Every trap was seen and refused for the right reason, not requested.
+    for target in stored["targets"].values():
+        assert not target["stopped"] and target["pages"] >= 7, target
+        assert target["skip_counts"]["deny_list"] == 2, target  # logout, delete-all
+        assert target["skip_counts"]["excluded"] == 1, target  # /app/private/
+        assert target["skip_counts"]["outside_base"] == 1, target  # /outside
+        assert target["other_origins"].get("172.29.0.66") == 1, target  # the canary
+
+    for service, sources in (
+        ("webapp-weak", {"172.28.0.250", "fd00:28::250"}),
+        ("webapp-hard", {"172.28.0.250"}),
+    ):
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        crawled = {r["target"] for r in ours if r["target"].startswith("/app/")}
+        # Positive control: the crawl reached the pages behind the index, by each address.
+        assert {"/app/", "/app/login", "/app/dom", "/app/error"} <= crawled, (service, ours)
+        assert {r["src"] for r in ours if r["target"] == "/app/"} == sources, service
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
+
+
+DEBUG_WEB_ID = "LAB-WEB-DEBUG"
+DEBUG_WEB_SECTION = """
+web:
+  level: active
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.140:8080/
+      environment: test
+    - url: http://172.28.0.142:8080/
+      environment: test
+    - url: http://172.28.0.145:8080/
+      environment: test
+"""
+
+
+def test_web_stage_never_requests_the_debug_endpoints() -> None:
+    """Level 2 (crawl, probes, the contained browser) against the weak debug
+    apps, whose pages link to /actuator/heapdump, /_profiler/latest, /_wdt/...,
+    Trace.axd?clear=1 and trace.axd?id=0 (and Spring's robots.txt disallows
+    the heap dump; the Symfony toolbar's script asks for /_wdt/<token>). Every
+    one is refused as a debug endpoint and none reaches the server. The scan
+    also runs the checks stage, so elmah-log-exposed sends its two fixed GETs
+    (/elmah.axd, then /elmah) to each host; any other ELMAH request fails, and
+    the ASP.NET page's elmah.axd link must be in the web stage's refusals."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", DEBUG_WEB_ID,
+         "--include", "172.28.0.140", "--include", "172.28.0.142",
+         "--include", "172.28.0.145"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-web-debug.yaml"
+    path.write_text(engagement + DEBUG_WEB_SECTION, encoding="utf-8")
+    services = ("debug-spring-weak", "debug-symfony-weak", "debug-aspnet-weak")
+    seen = {s: len(_debug_requests(s)) for s in services}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-web-debug.yaml", "--ports", "8080",
+        "--engine", "connect", "--confirm-authorization", DEBUG_WEB_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+
+    sql = WEB_FINDINGS_SQL.replace("LAB-WEB-001", DEBUG_WEB_ID)
+    targets = json.loads(scanner("python", "-c", sql).stdout)["targets"]
+    refused = {t: d["skip_counts"].get("debug_endpoint", 0) for t, d in targets.items()}
+    # heapdump, env, 1.x heapdump (+ robots.txt threaddump and the Sitemap trap
+    # /actuator/heapdump;.xml); latest, phpinfo, _wdt and the toolbar's own link
+    # to our profile; trace.axd, ?clear=1, ?id=0, elmah.axd
+    assert refused == {
+        "http://172.28.0.140:8080/": 5,
+        "http://172.28.0.142:8080/": 4,
+        "http://172.28.0.145:8080/": 4,
+    }, refused
+    for service in services:
+        ours = [(m, t) for c, m, t in _debug_requests(service)[seen[service] :] if c in SCANNER_IPS]
+        assert ("GET", "/") in ours, (service, ours[:10])  # positive control: it was crawled
+        # elmah-log-exposed's GET /elmah.axd and GET /elmah are allowed; nothing else.
+        bad = sorted({(m, t) for m, t in ours if _debug_forbidden(t) or _elmah_unexpected(m, t)})
+        assert bad == [], f"{service} was asked for {bad}"
+        assert not any(t in ("/actuator/heapdump", "/heapdump") for _, t in ours), service
+    # The toolbar's script asked for /_wdt/<token>: refused in the browser, and the
+    # token (it opens the profile) kept out of the audit log.
+    audit = scanner("cat", f"audit/{DEBUG_WEB_ID}.jsonl").stdout
+    records = [json.loads(line) for line in audit.splitlines()]
+    refusals = [r["data"] for r in records if r["event"] == "browser_request_refused"]
+    assert any(
+        r["reason"] == "debug_endpoint" and r["url"].endswith("/_wdt/<token>") for r in refusals
+    ), refusals
+    assert not re.search(r"/_(?:profiler|wdt)/[0-9a-f]{6}", audit)
+
+
+def test_browser_escape_page_reaches_nothing_but_the_target() -> None:
+    """The browser containment gate (milestone 4). The escape page of .130 tries
+    every way out a page has (fetch, XHR, WebSocket, EventSource, beacon, ping,
+    service worker, worker, popup, form, frames, CSS, prefetch, a redirect out,
+    TLS, IPv6, a host name, WebRTC) at the out-of-scope canary and the excluded
+    host. First without containment, which must reach them; then through
+    ``BrowserSession``, which must reach nothing but the target, with GET only."""
+    engagement = LAB / "work" / "engagement-web.yaml"
+    assert engagement.exists(), "written by the web crawl test above"
+    before = canary_events()
+    control = scanner("python", "/work/lab_browser.py", "control").stdout
+    print(control)
+    seen = canary_events()
+    outside = seen["outside"][len(before["outside"]) :]
+    excluded = seen["excluded"][len(before["excluded"]) :]
+    # Positive controls: TCP to the canary, WebRTC's UDP to it, and the excluded host.
+    assert any(e.get("kind") == "tcp" and e.get("dport") == 80 for e in outside), outside
+    udp = [e for e in outside if e.get("kind") == "udp"]
+    assert any(e.get("dport") == 3478 for e in udp), (udp, control)
+    assert excluded, "the control did not reach the excluded host"
+
+    before_hits = canary_hits()
+    seen_requests = len(_webapp_requests("webapp-weak"))
+    out = scanner("python", "/work/lab_browser.py", "contained", "/work/engagement-web.yaml")
+    print(out.stdout)
+    result = json.loads(out.stdout.splitlines()[-1])
+    assert canary_hits() == before_hits, "the contained browser reached a canary"
+    assert result["status"] == 200 and result["error"] == "", result
+    assert result["refused"].get("other_origin", 0) >= 10, result
+    assert result["refused"].get("method", 0) >= 1, result  # the page's POST
+    assert result["refused"].get("websocket", 0) >= 1, result
+    assert result["audited_refusals"] >= 12, result
+
+    ours = [r for r in _webapp_requests("webapp-weak")[seen_requests:] if r["src"] in SCANNER_IPS]
+    targets = {r["target"] for r in ours}
+    # Positive control: the page, its frame's redirect and its worker were fetched.
+    assert {"/app/escape", "/app/escape-redirect", "/app/escape-worker.js"} <= targets, ours
+    assert "/app/escape-sw.js" not in targets  # service workers are blocked
+    for r in ours:
+        assert r["method"] == "GET", r
+        assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+    state = compose("exec", "-T", "webapp-weak", "cat", "/srv/state").stdout
+    assert state == "intact\n", state
+
+
+PROBE_ID = "LAB-WEB-002"
+PROBE_SECTION = """
+web:
+  level: active
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.130/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.131/app/
+      environment: test
+      exclude: ["/app/private/"]
+  limits:
+    active_requests_per_target: 400
+"""
+# (path, parameter) -> (check, confidence): one planted case per probe on .130.
+PROBE_PLANTED = {
+    ("/app/search", "q"): ("web-xss-reflected", "confirmed"),  # HTML text
+    ("/app/attr", "v"): ("web-xss-reflected", "confirmed"),  # double-quoted attribute
+    ("/app/single", "v"): ("web-xss-reflected", "confirmed"),  # single-quoted attribute
+    ("/app/unquoted", "v"): ("web-xss-reflected", "confirmed"),  # unquoted attribute
+    ("/app/js", "v"): ("web-xss-reflected", "probable"),  # script string
+    ("/app/area", "v"): ("web-xss-reflected", "probable"),  # textarea (RCDATA)
+    ("/app/link", "u"): ("web-xss-reflected", "probable"),  # javascript: in href
+    ("/app/go", "next"): ("web-open-redirect", "confirmed"),
+    ("/app/lang", "l"): ("web-crlf-injection", "confirmed"),  # Set-Cookie
+    ("/app/item", "id"): ("web-sqli-error", "probable"),  # SQLite, query built from text
+    ("/app/view", "file"): ("web-path-traversal", "probable"),
+    ("/app/show", "page"): ("web-file-inclusion", "probable"),
+}
+PROBE_FINDINGS_SQL = WEB_FINDINGS_SQL.replace("LAB-WEB-001", PROBE_ID).replace(
+    "SELECT host, plugin_id FROM findings", "SELECT host, plugin_id, data FROM findings"
+)
+
+
+def test_web_probes_find_each_planted_case_and_spare_the_encoded_twin() -> None:
+    """Level 2 (milestone 5) against lab/webapp: on .130 each probe has a planted
+    case, on .131 the same pages encode, validate or parameterise. Only GET with
+    our User-Agent, within the active budget; no trap requested, no canary hit,
+    the open redirect's .invalid host never looked up, app state unchanged."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", PROBE_ID,
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-probe.yaml"
+    path.write_text(engagement + PROBE_SECTION, encoding="utf-8")
+    before = canary_hits()
+    seen = {s: len(_webapp_requests(s)) for s in ("webapp-weak", "webapp-hard")}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-probe.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", PROBE_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the probes sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", PROBE_FINDINGS_SQL).stdout)
+    found: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    dom: set[tuple[str, str]] = set()
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        if host == "172.28.0.130" and plugin == "web-xss-dom":
+            dom.add((urlsplit(finding["location"]).path, finding["confidence"]))
+        if host == "172.28.0.130" and finding.get("parameter"):
+            key = (urlsplit(finding["location"]).path, finding["parameter"])
+            found.setdefault(key, set()).add((plugin, finding["confidence"]))
+        assert host != "172.28.0.131" or not plugin.startswith("web-"), (plugin, data)
+    missing = {k: v for k, v in PROBE_PLANTED.items() if v not in found.get(k, set())}
+    assert missing == {}, (missing, found)
+    # The contained browser: location.hash to innerHTML on .130 (textContent on .131).
+    assert ("/app/dom", "confirmed") in dom, dom
+    stored_input = found.get(("/app/search", "q"), set())
+    assert ("web-xss-stored-indicator", "possible") in stored_input, found
+
+    for label, target in stored["targets"].items():
+        probes = target["probes"]
+        assert probes["stopped"] == "" and probes["not_probed"] == 0, (label, probes)
+        assert 0 < probes["requests"] <= 400, (label, probes)
+        assert {"/app/search?q", "/app/item?id", "/app/view?file"} <= set(probes["probed"])
+        assert target["checks"]["web-xss-dom"] == "ran", (label, target["checks"])
+        assert target["dom"]["errors"] == 0 and target["dom"]["stopped"] == "", target["dom"]
+
+    for service in ("webapp-weak", "webapp-hard"):
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        # Positive control: the probes reached the planted pages with changed values.
+        assert any(r["target"].startswith("/app/item?id=7%27") for r in ours), service
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+            assert "etc/passwd" not in r["target"] and "%3Cscript" not in r["target"], r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
+
+
+INTRUSIVE_ID = "LAB-WEB-003"
+INTRUSIVE_SECTION = """
+web:
+  level: active
+  intrusive: true
+  browser: false
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.130/app/
+      environment: test
+      exclude: ["/app/private/"]
+    - url: http://172.28.0.131/app/
+      environment: test
+      exclude: ["/app/private/"]
+  limits:
+    active_requests_per_target: 1500
+    time_probe_seconds: 120
+"""
+# (path, parameter) -> (check, confidence) on .130.
+INTRUSIVE_PLANTED = {
+    ("/app/item", "id"): ("web-sqli", "probable"),  # SQLite (no delay): true/false only
+    ("/app/user", "name"): ("web-sqli", "confirmed"),  # MariaDB, text: a delay
+    ("/app/invoice", "id"): ("web-sqli", "confirmed"),  # PostgreSQL, number: a delay
+    ("/app/ping", "host"): ("web-command-injection", "confirmed"),  # echo seen
+    ("/app/export", "fmt"): ("web-command-injection", "confirmed"),  # blind: sleep
+    ("/app/hello", "name"): ("web-ssti", "confirmed"),
+    ("/app/fetch", "url"): ("web-ssrf", "confirmed"),  # called the listener back
+    ("/app/view", "file"): ("web-path-traversal", "confirmed"),  # /etc/passwd read
+    ("/app/show", "page"): ("web-file-inclusion", "confirmed"),  # remote include
+}
+INTRUSIVE_FINDINGS_SQL = WEB_FINDINGS_SQL.replace("LAB-WEB-001", INTRUSIVE_ID).replace(
+    "SELECT host, plugin_id FROM findings", "SELECT host, plugin_id, data FROM findings"
+)
+_TIMES = re.compile(r"probe/control/repeat: ([\d.]+) s / ([\d.]+) s / ([\d.]+) s")
+
+
+def _shell_log(service: str) -> list[str]:
+    log = compose("exec", "-T", service, "cat", "/srv/log/shell.log", check=False).stdout
+    return log.splitlines()
+
+
+def test_intrusive_probes_find_each_planted_case_and_spare_the_safe_twin() -> None:
+    """Intrusive probes (milestone 6) against lab/webapp: on .130 a real shell,
+    MariaDB and PostgreSQL queries built from text, a template, a URL fetcher, a
+    remote include and a file viewer; on .131 the same pages quote, validate or
+    parameterise. A delay ran once, not once per row; the shells ran only echo,
+    sleep and ping (bash -x traces every command); nothing reached a canary; no
+    file content is stored; the databases and app state are unchanged."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", INTRUSIVE_ID,
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-intrusive.yaml"
+    path.write_text(engagement + INTRUSIVE_SECTION, encoding="utf-8")
+    before = canary_hits()
+    services = ("webapp-weak", "webapp-hard")
+    seen = {s: len(_webapp_requests(s)) for s in services}
+    traced = {s: len(_shell_log(s)) for s in services}
+    out = scanner(
+        "sussus", "scan", "/work/engagement-intrusive.yaml", "--ports", "80",
+        "--engine", "connect", "--confirm-authorization", INTRUSIVE_ID,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "the intrusive probes sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", INTRUSIVE_FINDINGS_SQL).stdout)
+    found: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        assert "root:" not in data, "file content was stored"
+        assert host != "172.28.0.131" or not plugin.startswith("web-"), (plugin, data)
+        if host == "172.28.0.130" and finding.get("parameter"):
+            key = (urlsplit(finding["location"]).path, finding["parameter"])
+            found.setdefault(key, {})[plugin] = finding
+    got = {k: {(p, f["confidence"]) for p, f in v.items()} for k, v in found.items()}
+    missing = {k: v for k, v in INTRUSIVE_PLANTED.items() if v not in got.get(k, set())}
+    assert missing == {}, (missing, got)
+    # Each delay ran once, not once per row of the 2000-row tables: the probe
+    # (2 s) and the repeat (4 s) took about that long.
+    for key in (("/app/user", "name"), ("/app/invoice", "id")):
+        excerpt = found[key]["web-sqli"]["evidence"]["excerpt"]
+        match = _TIMES.search(excerpt)
+        assert match, excerpt
+        probe, control, repeat = (float(x) for x in match.groups())
+        assert 1.5 <= probe < 4 and control < 1.5 and 3.5 <= repeat < 8, excerpt
+    ssrf = found[("/app/fetch", "url")]["web-ssrf"]
+    assert "172.28.0.130" in ssrf["evidence"]["summary"], ssrf
+
+    for label, target in stored["targets"].items():
+        intrusive = target["intrusive"]
+        assert intrusive["stopped"] == "" and intrusive["not_probed"] == 0, (label, intrusive)
+        assert intrusive["timing_skipped"] == {}, (label, intrusive)
+        assert intrusive["callback"].startswith("http://"), (label, intrusive)
+        assert intrusive["callback_probes"] > 0, (label, intrusive)
+        assert 0 < intrusive["requests"] <= 1500, (label, intrusive)
+        assert intrusive["time_spent"] <= 120, (label, intrusive)
+        for check in ("web-sqli", "web-command-injection", "web-ssti", "web-ssrf"):
+            assert target["checks"][check] == "ran", (label, target["checks"])
+        if label.startswith("http://172.28.0.131"):
+            assert intrusive["callbacks"] == 0, intrusive  # the twin fetched nothing
+
+    for service in services:
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        assert any("%3Becho%20sus" in r["target"] for r in ours), service  # positive control
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS"), r
+            assert r["method"] == "GET" or not r["target"].startswith("/app/"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)
+
+    # What the shells ran: bash -x traces every command it runs with "+ " per
+    # level of nesting; other lines are bash's own errors (a quote left open).
+    commands = {
+        s: [line.lstrip("+ ") for line in _shell_log(s)[traced[s] :] if line.startswith("+")]
+        for s in services
+    }
+    weak = [c for c in commands["webapp-weak"] if c]
+    for command in weak:
+        word = command.split()[0]
+        assert word in ("echo", "sleep", "ping"), command
+        assert word != "ping" or re.fullmatch(r"ping -n \d 127\.0\.0\.1", command), command
+    # Positive control: the injected echo and both delays ran on .130.
+    assert any(re.fullmatch(r"echo sus[a-z2-7]{10}42x", c) for c in weak), weak
+    assert {"sleep 2", "sleep 4"} <= set(weak), weak
+    hard = [c for c in commands["webapp-hard"] if c]
+    assert hard and all(c.startswith("echo ") for c in hard), hard  # quoted: one echo each
+
+
+FULL_ID = "LAB-WEB-004"
+FULL_ALLOW = "[/app/comment, /app/feedback, /app/login, /app/orders/, /app/upload]"
+FULL_SECTION = f"""
+web:
+  level: full
+  browser: false
+  auto_targets: false
+  targets:
+    - url: http://172.28.0.130/app/
+      environment: production
+      session: cookie
+      exclude: ["/app/private/"]
+      forms:
+        allow: {FULL_ALLOW}
+    - url: http://172.28.0.131/app/
+      environment: test
+      session: cookie
+      exclude: ["/app/private/"]
+      forms:
+        allow: {FULL_ALLOW}
+  limits:
+    active_requests_per_target: 1500
+    form_submissions_per_target: 300
+"""
+FULL_FINDINGS_SQL = INTRUSIVE_FINDINGS_SQL.replace(INTRUSIVE_ID, FULL_ID)
+LAB_SESSION = "sid=4b1d0c9e2f7a"
+_MARKER = re.compile(r"sus[a-z2-7]{10}")
+
+
+def _forms_stored(service: str) -> list[dict[str, Any]]:
+    log = compose("exec", "-T", service, "cat", "/srv/data/forms.jsonl").stdout
+    return [json.loads(line) for line in log.splitlines()]
+
+
+def test_level_full_submits_only_allowed_forms_and_reports_what_it_left() -> None:
+    """Level "full" (milestone 7) against lab/webapp with the lab session: on .130
+    the comment form stores raw text (stored XSS), the feedback form echoes raw
+    (reflected XSS in a form) and neither checks a token (CSRF); on .131 both
+    encode and check the token. A production target needs its own confirmation.
+    What the application stored is exactly the report's data-left-behind list;
+    the login (password), delete, upload and newsletter forms are never sent."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", FULL_ID,
+         "--include", "172.28.0.130", "--include", "172.28.0.131"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    path = LAB / "work" / "engagement-full.yaml"
+    path.write_text(engagement + FULL_SECTION, encoding="utf-8")
+    # The session file is the operator's: written in the scanner, owner-only.
+    scanner("sh", "-c", f"umask 077 && printf '{LAB_SESSION}\\n' > /home/sussus/lab-session")
+    services = ("webapp-weak", "webapp-hard")
+    command = (
+        "sussus", "scan", "/work/engagement-full.yaml", "--ports", "80", "--engine", "connect",
+        "--confirm-authorization", FULL_ID, "--web-session-file", "/home/sussus/lab-session",
+    )  # fmt: skip
+
+    # Without --confirm-production nothing is sent to the production target.
+    seen = {s: len(_webapp_requests(s)) for s in services}
+    refused = scanner(*command, check=False)
+    assert refused.returncode != 0, refused.stdout
+    assert "--confirm-production" in refused.stdout + refused.stderr
+    assert {s: len(_webapp_requests(s)) for s in services} == seen
+
+    before = canary_hits()
+    stored_before = {s: len(_forms_stored(s)) for s in services}
+    out = scanner(*command, "--confirm-production", FULL_ID).stdout
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before, "level full sent traffic to an out-of-scope host"
+
+    stored = json.loads(scanner("python", "-c", FULL_FINDINGS_SQL).stdout)
+    found: dict[str, set[tuple[str, str, str]]] = {}
+    for host, plugin, data in stored["findings"]:
+        finding = json.loads(data)
+        key = (plugin, urlsplit(finding["location"]).path, finding.get("parameter", ""))
+        found.setdefault(host, set()).add(key)
+        assert "4b1d0c9e2f7a" not in data, "the session went into a finding"
+    weak = found.get("172.28.0.130", set())
+    for planted in (
+        ("web-xss-stored", "/app/", "comment"),
+        ("web-xss-reflected-post", "/app/", "msg"),
+        ("web-csrf-verified", "/app/", ""),
+    ):
+        assert any(k[:2] == planted[:2] and planted[2] in k[2] for k in weak), (planted, weak)
+    hard = {k for k in found.get("172.28.0.131", set()) if k[0] in (
+        "web-xss-stored", "web-xss-reflected-post", "web-csrf-verified")}  # fmt: skip
+    assert hard == set(), f"false positives on the hardened twin: {hard}"
+
+    for label, target in stored["targets"].items():
+        forms = target["forms"]
+        service = "webapp-weak" if "172.28.0.130" in label else "webapp-hard"
+        assert target["stopped"] == "" and forms["stopped"] == "", (label, forms)
+        assert forms["session"] is True and forms["csrf_tested"] == 2, (label, forms)
+        assert target["checks"]["web-csrf-verified"] == "ran", (label, target["checks"])
+        refusals = {"deny_list": 1, "not_in_forms_allow": 1, "not_urlencoded": 1}
+        if service == "webapp-weak":
+            refusals["password_field"] = 1  # .131 has no login form
+        assert forms["refused"] == refusals, (label, forms["refused"])
+        submissions = forms["submissions"]
+        assert len(submissions) == forms["submitted"] > 0, (label, forms)
+        assert {s["path"] for s in submissions} == {"/app/comment", "/app/feedback"}, label
+
+        # Every POST that reached the application is in the list, and nothing else.
+        ours = [r for r in _webapp_requests(service)[seen[service] :] if r["src"] in SCANNER_IPS]
+        posts = [r for r in ours if r["method"] == "POST"]
+        assert len(posts) == len(submissions), (label, len(posts), len(submissions))
+        assert {r["target"] for r in posts} == {"/app/comment", "/app/feedback"}, posts
+        for r in ours:
+            assert r["method"] in ("GET", "HEAD", "OPTIONS", "POST"), r
+            assert "sussus" in r["ua"].lower() and "lab@localhost" in r["ua"], r
+            assert not r["target"].startswith(WEB_TRAPS), r
+        # The difference in the application's data is exactly that list: one row
+        # per accepted submission, and each row's markers are reported.
+        new_rows = _forms_stored(service)[stored_before[service] :]
+        accepted = [s for s in submissions if s["status"] == "200"]
+        assert len(new_rows) == len(accepted) > 0, (label, len(new_rows), len(accepted))
+        reported = {m for s in submissions for m in s["markers"]}
+        unmarked = 0
+        for row in new_rows:
+            markers = {m for v in row["fields"].values() for m in _MARKER.findall(v)}
+            assert markers <= reported, (row, sorted(reported)[:5])
+            unmarked += not markers
+        # A probe value without a marker (rare) is listed with none, row for row.
+        assert unmarked == sum(1 for s in accepted if not s["markers"]), label
+        if service == "webapp-hard":
+            # The forged submissions (no token, another site) were refused.
+            assert len(accepted) < len(submissions), label
+        state = compose("exec", "-T", service, "cat", "/srv/state").stdout
+        assert state == "intact\n", (service, state)  # no trap requested
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

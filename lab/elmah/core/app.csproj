@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- ElmahCoreVersion: 2.1.2 for the lab (the last release); 1.2.7 was used once
+       to record the 1.x list page (Dockerfile build arg ELMAHCORE_VERSION). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ElmahCoreVersion Condition="'$(ElmahCoreVersion)' == ''">2.1.2</ElmahCoreVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ElmahCore" Version="[$(ElmahCoreVersion)]" />
+  </ItemGroup>
+</Project>

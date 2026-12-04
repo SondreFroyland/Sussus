@@ -74,6 +74,8 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.web.session import SessionFileError, read_session_file
+from sussus.web.urls import AUDITED_SKIPS
 
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
 
@@ -221,6 +223,22 @@ def _describe_scope(loaded: LoadedEngagement) -> list[str]:
             "WARNING    : scope contains PUBLIC addresses. A live scan requires the operator "
             "to confirm the engagement id."
         )
+    web = eng.web
+    if web.level == "off":
+        lines.append("Web        : off")
+    else:
+        extra = ", intrusive probes" if web.intrusive else ""
+        lines.append(f"Web        : level {web.level}{extra}")
+        lines.extend(f"  {t.label:<40} {t.environment}" for t in web.targets)
+        if web.auto_targets:
+            lines.append("  + HTTP services found by the port scan (level passive)")
+        production = web.plan().production_targets
+        if production:
+            lines.append(
+                "WARNING    : PRODUCTION web target(s) get "
+                + ("form submission" if web.level == "full" else "intrusive probes")
+                + ". A live scan asks for a separate yes (or --confirm-production)."
+            )
     return lines
 
 
@@ -288,6 +306,24 @@ def scan(
             "--confirm-authorization",
             metavar="ENGAGEMENT_ID",
             help="Confirm authorisation non-interactively by repeating the engagement id.",
+        ),
+    ] = None,
+    confirm_production: Annotated[
+        str | None,
+        typer.Option(
+            "--confirm-production",
+            metavar="ENGAGEMENT_ID",
+            help="Confirm non-interactively that production web targets may get form "
+            "submission or intrusive probes, by repeating the engagement id.",
+        ),
+    ] = None,
+    web_session_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--web-session-file",
+            metavar="PATH",
+            help="Session cookie(s) of a test account (name=value, chmod 600) for web targets "
+            "with 'session: cookie'. Sent to those targets only; never stored or logged.",
         ),
     ] = None,
     audit_dir: Annotated[
@@ -360,6 +396,12 @@ def scan(
         _fail(exc.message, exc.code)
 
     if not dry_run:
+        web_session = None
+        if web_session_file is not None:
+            try:
+                web_session = read_session_file(web_session_file)
+            except SessionFileError as exc:
+                _fail(f"--web-session-file: {exc}")
         request = ScanRequest(
             loaded=loaded,
             planned=planned,
@@ -375,6 +417,8 @@ def scan(
             resume=resume,
             accept_scope_change=accept_scope_change,
             profile=profile,
+            production_confirmation=confirm_production,
+            web_session=web_session,
         )
         _live_scan(request, confirm_authorization)
         return
@@ -420,6 +464,26 @@ def _print_host(host: Host) -> None:
         typer.echo(f"  note: {host.note}")
 
 
+def _print_web(store_path: Path, scan_id: str) -> None:
+    """One line per web application crawled (details are in the report)."""
+    try:
+        store = EngagementStore.read_only(store_path)
+    except sqlite3.Error:
+        return
+    try:
+        targets = store.web_targets(scan_id)
+    finally:
+        store.close()
+    for target in targets:
+        stopped = f", stopped: {target['stopped']}" if target.get("stopped") else ""
+        skips = target.get("skip_counts") or {}
+        denied = sum(skips.get(reason, 0) for reason in AUDITED_SKIPS)
+        typer.echo(
+            f"Web        : {target.get('label')}  {target.get('pages', 0)} page(s), "
+            f"{target.get('requests', 0)} request(s), {denied} link(s) refused{stopped}"
+        )
+
+
 def _report_findings(
     summary: ScanSummary, scan_id: str, store_path: Path, vulndb_path: Path
 ) -> None:
@@ -447,9 +511,10 @@ def _report_findings(
         score = priority(finding)
         marks = " KEV" if finding.kev else ""
         marks += f" EPSS {finding.epss:.2f}" if finding.epss is not None else ""
+        where = finding.location or f"{finding.host}:{finding.port}"
         typer.echo(
             f"  {'  n/a' if score is None else f'{score:5.1f}'} {finding.severity.value:<8} "
-            f"{finding.confidence.value:<9} {finding.host}:{finding.port} "
+            f"{finding.confidence.value:<9} {where} "
             f"{finding.title[:70]}{marks}"
         )
     if len(found) > 15:
@@ -503,6 +568,7 @@ def _live_scan(
     )
     for note in summary.notes:
         typer.echo(f"Note       : {note}")
+    _print_web(request.store_path, scan_id)
     _report_findings(summary, scan_id, request.store_path, request.vulndb_path)
     typer.echo(f"Audit log  : {request.audit_path}")
     typer.echo(f"Audit head : {head_records} record(s), last hash {head_hash}")

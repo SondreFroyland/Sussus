@@ -1,0 +1,96 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.164",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http-proxy",
+  "product": "Kestrel",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Kestrel",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.164:8080/elmah.axd",
+    "status": 404,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:01:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.164:8080/elmah",
+    "status": 200,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:01:28 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+DQo8aHRtbCBsYW5nPSJlbiI+DQo8aGVhZD4NCiAgICA8bWV0YSBjaGFyc2V0PSJ1dGYtOCI+DQogICAgPG1ldGEgaHR0cC1lcXVpdj0iWC1VQS1Db21wYXRpYmxlIiBjb250ZW50PSJJRT1lZGdlIj4NCiAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+DQogICAgPHRpdGxlPkVycm9yIExvZzwvdGl0bGU+DQogICAgPGxpbmsgaHJlZj0iL2VsbWFoL2Nzcy9hcHAuOTBkNGNiYjYuY3NzIiByZWw9InByZWxvYWQiIGFzPSJzdHlsZSI+DQogICAgPGxpbmsgaHJlZj0iL2VsbWFoL2Nzcy9jaHVuay12ZW5kb3JzLmJjNTJmNjQxLmNzcyIgcmVsPSJwcmVsb2FkIiBhcz0ic3R5bGUiPg0KICAgIDxsaW5rIGhyZWY9Ii9lbG1haC9qcy9hcHAuMmM5Nzk3NjMuanMiIHJlbD0icHJlbG9hZCIgYXM9InNjcmlwdCI+DQogICAgPGxpbmsgaHJlZj0iL2VsbWFoL2pzL2NodW5rLXZlbmRvcnMuMjA0YTlkOTEuanMiIHJlbD0icHJlbG9hZCIgYXM9InNjcmlwdCI+DQogICAgPGxpbmsgaHJlZj0iL2VsbWFoL2Nzcy9jaHVuay12ZW5kb3JzLmJjNTJmNjQxLmNzcyIgcmVsPSJzdHlsZXNoZWV0Ij4NCiAgICA8bGluayBocmVmPSIvZWxtYWgvY3NzL2FwcC45MGQ0Y2JiNi5jc3MiIHJlbD0ic3R5bGVzaGVldCI+DQo8L2hlYWQ+DQo8Ym9keT4NCjxub3NjcmlwdD48c3Ryb25nPldlJ3JlIHNvcnJ5IGJ1dCBFcnJvciBMb2cgcGFnZSBkb2Vzbid0IHdvcmsgcHJvcGVybHkgd2l0aG91dCBKYXZhU2NyaXB0IGVuYWJsZWQuIFBsZWFzZSBlbmFibGUgaXQgdG8NCiAgICBjb250aW51ZS48L3N0cm9uZz48L25vc2NyaXB0Pg0KPHNjcmlwdD53aW5kb3cuJGVsbWFoX3Jvb3QgPSAiL2VsbWFoIjs8L3NjcmlwdD4NCjxkaXYgaWQ9ImFwcCI+PC9kaXY+DQo8c2NyaXB0IHNyYz0iL2VsbWFoL2pzL2NodW5rLXZlbmRvcnMuMjA0YTlkOTEuanMiPjwvc2NyaXB0Pg0KPHNjcmlwdCBzcmM9Ii9lbG1haC9qcy9hcHAuMmM5Nzk3NjMuanMiPjwvc2NyaXB0Pg0KPC9ib2R5Pg0KPC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Lab .164: ElmahCore 2.1.2 with AddElmah()'s defaults (OnPermissionCheck lets everyone in): the SPA shell at /elmah.",
+  "contains": "ElmahCore's error log application (2.x"
+ }
+}

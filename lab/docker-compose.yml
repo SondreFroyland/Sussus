@@ -41,6 +41,9 @@ services:
       context: ..
       dockerfile: lab/scanner/Dockerfile
     command: ["sleep", "infinity"]
+    # Docker's default seccomp profile plus unshare: the web stage starts Chromium
+    # in an empty network namespace (src/sussus/net/browser.py). No added capabilities.
+    security_opt: ["seccomp=./scanner/seccomp.json"]
     dns: [172.28.0.53]
     volumes:
       - ./work:/work:ro

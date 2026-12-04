@@ -82,6 +82,10 @@ ALLOWED_MODULES: Final = frozenset(
         "gzip",
         "hashlib",
         "hmac",
+        # html.escape (sussus.web.intrusive): pure string functions.
+        "html",
+        # The crawler's HTML reader (sussus.web.html): a pure tokenizer, no I/O.
+        "html.parser",
         "io",
         "ipaddress",
         # The HTML report: templates are package files read through PackageLoader
@@ -131,11 +135,20 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # Frozen value types, used as annotations. Building one outside
     # ``sussus.net`` is flagged separately (see NET_NAMES_NOT_TO_CONSTRUCT).
     "sussus.net.backend": frozenset({"NmapCommand"}),
+    # The web stage drives the contained browser (no network of its own; every
+    # request goes through GuardedHttpClient). The executable comes from the
+    # composition root's find_browser only.
+    "sussus.net.browser": frozenset({"BrowserInfo", "BrowserSession"}),
     "sussus.net.guarded": frozenset({"GuardedNet", "UnresolvableHostError"}),
     "sussus.net.local": frozenset({"local_addresses"}),
     # Checks talk HTTP through the guarded client; these are its types (and the
     # exception classes it raises when a server gives no usable answer).
     "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS"}),
+    # Web level "full": the form value types and the refusal. The submitter
+    # itself is the composition root's (below); sussus.web.submit sees it as
+    # its own Submitter protocol. method_override is a pure function, shared so
+    # that the web stage and the submitter refuse the same overrides.
+    "sussus.net.forms": frozenset({"FormField", "FormRefusedError", "FormSpec", "method_override"}),
     "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.
@@ -166,11 +179,18 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     # The web UI's listener (127.0.0.1 only) and the browser launcher: started
     # by the CLI, never by code that handles requests.
     "sussus.net.ui_server": frozenset({"UiServer", "open_browser"}),
+    # find_browser starts "unshare ... true" to test the empty network namespace.
+    "sussus.net.browser": frozenset({"BrowserUnavailableError", "find_browser"}),
+    # The callback listener of the intrusive web probes: a socket that listens.
+    # The web stage gets only a factory typed with sussus.web.intrusive.Callback.
+    "sussus.net.callback": frozenset({"CallbackPool"}),
+    # The only sender of POST (web level "full", with a submission permit).
+    "sussus.net.forms": frozenset({"GuardedFormSubmitter"}),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
 # that path from ``NmapInfo``, so both must come out of ``sussus.net`` only.
 # Matched by class name on any callee: a re-export is still the same class.
-NET_NAMES_NOT_TO_CONSTRUCT: Final = frozenset({"NmapCommand", "NmapInfo"})
+NET_NAMES_NOT_TO_CONSTRUCT: Final = frozenset({"NmapCommand", "NmapInfo", "BrowserInfo"})
 # Denied by name everywhere except in the import from ``sussus.net`` itself:
 # a backend imported back out of a composition root is still a backend.
 BACKEND_NAMES: Final = frozenset(
@@ -180,6 +200,9 @@ BACKEND_NAMES: Final = frozenset(
 # Denied as an attribute of anything and as a name imported from anything.
 DENIED_NAMES: Final = frozenset(
     {
+        # GuardedHttpClient's form POST: called by sussus.net.forms only, with a
+        # submission permit (web level "full").
+        "_submit_form",
         # asyncio module level
         "open_connection",
         "open_unix_connection",
@@ -623,6 +646,10 @@ def test_detector_catches_the_patterns_it_claims_to() -> None:
 
 
 FORBIDDEN = [
+    # the form POST: only through GuardedFormSubmitter, built by a composition root
+    "async def f(http, permit):\n    return await http._submit_form('http://a/', b'', permit)",
+    "from sussus.net.forms import GuardedFormSubmitter",
+    "from sussus.net import forms",
     # --- modules that are not on the allow-list ---
     "import ssl",
     "import httpcore\nhttpcore.request('GET', 'http://192.0.2.1/')",
@@ -888,6 +915,7 @@ ALLOWED = [
     "from sussus.net.guarded import GuardedNet, UnresolvableHostError",
     "from ..net.guarded import GuardedNet",
     "from sussus.net.local import local_addresses",
+    "from sussus.net.forms import FormField, FormRefusedError, FormSpec",
     "from sussus.net.nmap import DISCOVERY_TCP_PORTS, MAX_RETRIES, UDP_PORTS, NmapInfo",
     "from sussus.net.backend import NmapCommand\ndef f(command: NmapCommand) -> NmapCommand:\n"
     "    return command",

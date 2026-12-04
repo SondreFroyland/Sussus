@@ -183,6 +183,12 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <li><a href="#scope">{{ t('sec_scope') }}</a></li>
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
       <li><a href="#hosts">{{ t('sec_hosts') }}</a></li>
+      {% if web %}
+      <li><a href="#web">{{ t('sec_web') }}</a></li>
+      {% endif %}
+      {% if left_behind %}
+      <li><a href="#left-behind">{{ t('sec_left_behind') }}</a></li>
+      {% endif %}
       {% if changes %}
       <li><a href="#changes">{{ t('sec_changes') }}</a></li>
       {% endif %}
@@ -430,6 +436,93 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   </div>
   {% endfor %}
 </section>
+
+{% if web %}
+<section id="web" class="major">
+  <h2>{{ t('sec_web') }}</h2>
+  <p>{{ t('web_intro') }}</p>
+  {% for w in web %}
+  <div class="host">
+    <h3 class="mono">{{ w.label }}</h3>
+    <p class="small"><span class="muted">{{ t('web_environment') }}:</span> {{ w.environment }}{% if w.auto %} · {{ t('web_auto') }}{% endif %}</p>
+    <dl class="meta">
+      <dt>{{ t('web_pages') }}</dt><dd>{{ w.pages }}</dd>
+      <dt>{{ t('web_requests') }}</dt><dd>{{ w.requests }}</dd>
+      {% if w.errors %}<dt>{{ t('web_errors') }}</dt><dd>{{ w.errors }}</dd>{% endif %}
+      <dt>{{ t('web_checks') }}</dt><dd>{{ w.checks_ran }}{% if w.checks_failed %} <span class="flag">{{ t('web_checks_failed') }}: {{ w.checks_failed|join(', ') }}</span>{% endif %}</dd>
+    </dl>
+    {% if w.stopped %}<p class="note small">{{ w.stopped }} {{ t('web_not_fetched', n=w.not_fetched) }}</p>{% endif %}
+    {% if w.skips %}
+    <h4>{{ t('web_skips') }}</h4>
+    <table>
+      <thead><tr><th>{{ t('web_reason') }}</th><th class="num">{{ t('web_count') }}</th></tr></thead>
+      <tbody>
+      {% for s in w.skips %}<tr><td>{{ s.reason }}</td><td class="num">{{ s.count }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if w.skipped %}
+    <p class="muted small">{{ t('web_skipped_list') }}</p>
+    <ul class="small">
+    {% for s in w.skipped %}<li><span class="mono">{{ s.url }}</span> <span class="muted">({{ s.reason }})</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if w.other_origins %}<p class="small"><span class="muted">{{ t('web_other_origins') }}:</span> <span class="mono">{{ w.other_origins }}</span></p>{% endif %}
+    <h4>{{ t('web_findings') }}</h4>
+    {% if w.findings %}
+    <table>
+      <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('web_page') }}</th><th>{{ t('col_title') }}</th><th>{{ t('f_id') }}</th></tr></thead>
+      <tbody>
+      {% for f in w.findings %}
+        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono small">{{ f.location }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a></td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted small">{{ t('h_no_findings') }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if left_behind %}
+<section id="left-behind" class="major">
+  <h2>{{ t('sec_left_behind') }}</h2>
+  <p>{{ t('left_intro') }}</p>
+  {% for w in left_behind %}
+  <div class="host">
+    <h3 class="mono">{{ w.label }}</h3>
+    <dl class="meta">
+      <dt>{{ t('left_submitted') }}</dt><dd>{{ w.submitted }} / {{ w.budget }}</dd>
+      <dt>{{ t('left_session') }}</dt><dd>{{ w.session }}</dd>
+    </dl>
+    {% if w.stopped %}<p class="note small">{{ w.stopped }}</p>{% endif %}
+    {% if w.rows %}
+    <table>
+      <thead><tr><th>{{ t('left_form') }}</th><th>{{ t('left_field') }}</th><th>{{ t('left_markers') }}</th><th>{{ t('left_check') }}</th><th>{{ t('left_status') }}</th></tr></thead>
+      <tbody>
+      {% for r in w.rows %}
+        <tr><td class="mono small">{{ w.origin }}{{ r.path }}</td><td class="mono small">{{ r.field }}</td><td class="mono small">{{ r.markers }}</td><td class="mono small">{{ r.check }}</td><td class="small">{{ r.status }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted small">{{ t('left_none') }}</p>
+    {% endif %}
+    {% if w.refused %}
+    <h4>{{ t('left_refused') }}</h4>
+    <table>
+      <thead><tr><th>{{ t('web_reason') }}</th><th class="num">{{ t('web_count') }}</th></tr></thead>
+      <tbody>
+      {% for r in w.refused %}<tr><td>{{ r.reason }}</td><td class="num">{{ r.count }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
 
 {% if changes %}
 <section id="changes" class="major">

@@ -49,6 +49,9 @@ services:
 
   netsvc-rdp-nla:
     build: ./netsvc/freerdp
+    environment:
+      # Why the shadow server cannot open the display, if it ever fails again.
+      WLOG_LEVEL: DEBUG
     networks:
       labnet: { ipv4_address: 172.28.0.104 }
 

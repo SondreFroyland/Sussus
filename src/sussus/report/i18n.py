@@ -228,6 +228,85 @@ _EN: dict[str, str] = {
     "label_eol": "Unsupported software",
     # hosts
     "hosts_none": "No hosts were found.",
+    "sec_web": "Web applications",
+    "web_intro": (
+        "Each web application was crawled with GET requests inside its origin and base "
+        "path. Links that could change data (logout, delete and similar), excluded paths "
+        "and other origins were not requested; the counts below show what was left out."
+    ),
+    "web_environment": "Environment",
+    "web_env_production": "production",
+    "web_env_staging": "staging",
+    "web_env_test": "test",
+    "web_env_unknown": "found web service (not listed in the engagement)",
+    "web_auto": "crawled because the port scan found a web server",
+    "web_pages": "Pages crawled",
+    "web_requests": "Requests sent",
+    "web_errors": "Requests without an answer",
+    "web_checks": "Page checks run",
+    "web_checks_failed": "failed",
+    "web_stopped_page_limit": "The crawl stopped at the page limit.",
+    "web_stopped_budget": "The crawl stopped when the request budget was spent.",
+    "web_not_fetched": "{n} queued URL(s) were not fetched.",
+    "web_skips": "Links not requested",
+    "web_reason": "Reason",
+    "web_count": "Count",
+    "web_skip_deny_list": "could change data (deny list)",
+    "web_skip_debug_endpoint": "debug endpoint, never requested by the crawler",
+    "web_skip_excluded": "excluded in the engagement",
+    "web_skip_outside_base": "outside the base path",
+    "web_skip_other_origin": "another origin",
+    "web_skip_too_deep": "deeper than the depth limit",
+    "web_skip_variants": "more variants of a known page",
+    "web_skip_extension": "not a page (image, archive, ...)",
+    "web_skip_invalid": "not a usable http(s) URL",
+    "web_skipped_list": "Links not requested because they could change data or are excluded:",
+    "web_other_origins": "Links to other origins (not requested)",
+    "web_page": "Page",
+    "web_findings": "Findings in this application",
+    "web_stopped_session_ended": (
+        "The crawl stopped because the session ended (a 401 or a redirect to a login "
+        "page); nothing was probed."
+    ),
+    "sec_left_behind": "Data left behind by this scan",
+    "left_intro": (
+        "At web level full Sussus submitted the forms listed in the engagement. Each "
+        "submission below may have stored data in the application. Every value Sussus wrote "
+        'contains a marker starting with "sus": search the application\'s data for the '
+        "markers and remove the entries. Forms with a password or file field, forms whose "
+        "path reads like an action that changes data, and forms outside forms.allow were "
+        "never submitted."
+    ),
+    "left_submitted": "Form submissions (of the budget)",
+    "left_session": "Sent with the operator's session",
+    "left_form": "Form",
+    "left_field": "Field",
+    "left_markers": "Markers",
+    "left_check": "Check",
+    "left_status": "Answer",
+    "left_none": "No form was submitted.",
+    "left_refused": "Forms not submitted",
+    "left_stopped_interrupted": (
+        "Form submissions were interrupted (an error, a stop or the time window closing); "
+        "the list holds every submission sent before that."
+    ),
+    "left_stopped_budget": "Form submissions stopped when the form budget was spent.",
+    "left_stopped_host_degraded": "Form submissions stopped because the host stopped answering.",
+    "left_stopped_server_errors": (
+        "Form submissions stopped because the application answered with repeated server errors."
+    ),
+    "form_refused_password_field": "has a password field",
+    "form_refused_file_field": "has a file upload",
+    "form_refused_deny_list": "could change data (deny list)",
+    "form_refused_method_override": "overrides the method (_method)",
+    "form_refused_not_in_forms_allow": "not listed in forms.allow",
+    "form_refused_outside_target": "action outside the web target",
+    "form_refused_not_urlencoded": "not a plain urlencoded form (multipart or other)",
+    "form_refused_no_usable_action": "no usable action URL",
+    "form_refused_too_many_forms": "more allowed forms than the limit per target",
+    "form_refused_unusual_path": (
+        "action path with dot segments, parameters or encoded separators"
+    ),
     "h_incomplete": "The scan of this host is incomplete.",
     "h_note": "Note",
     "h_up": "Reached by",
@@ -280,6 +359,12 @@ _EN: dict[str, str] = {
     "reason_service_differs": "The new scan saw the service differently (TLS)",
     "reason_check_ran": "The check ran and no longer reports the finding",
     "reason_check_not_run": "The check did not run or gave no answer",
+    "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
+    "reason_page_not_crawled": "The page was not crawled again in the new scan",
+    "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
+    "reason_callback_not_proof": (
+        "SSRF is seen only when the target calls back; no call is not proof it is fixed"
+    ),
     # appendix
     "app_notes": "Scan notes",
     "app_notes_none": "No notes were recorded.",
@@ -505,6 +590,85 @@ _NB: dict[str, str] = {
     "label_cve_match": "Kjent sårbarhet (versjonstreff)",
     "label_eol": "Programvare uten støtte",
     "hosts_none": "Det ble ikke funnet noen verter.",
+    "sec_web": "Webapplikasjoner",
+    "web_intro": (
+        "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
+        "basesti. Lenker som kunne endre data (utlogging, sletting og lignende), utelatte "
+        "stier og andre origins ble ikke hentet; tallene under viser hva som ble utelatt."
+    ),
+    "web_environment": "Miljø",
+    "web_env_production": "produksjon",
+    "web_env_staging": "staging",
+    "web_env_test": "test",
+    "web_env_unknown": "funnet webtjeneste (ikke listet i engagement-filen)",
+    "web_auto": "crawlet fordi portskanningen fant en webserver",
+    "web_pages": "Sider crawlet",
+    "web_requests": "Forespørsler sendt",
+    "web_errors": "Forespørsler uten svar",
+    "web_checks": "Sidesjekker kjørt",
+    "web_checks_failed": "feilet",
+    "web_stopped_page_limit": "Crawlingen stoppet ved sidegrensen.",
+    "web_stopped_budget": "Crawlingen stoppet da forespørselsbudsjettet var brukt opp.",
+    "web_not_fetched": "{n} URL-er i køen ble ikke hentet.",
+    "web_skips": "Lenker som ikke ble hentet",
+    "web_reason": "Årsak",
+    "web_count": "Antall",
+    "web_skip_deny_list": "kunne endre data (avvisningsliste)",
+    "web_skip_debug_endpoint": "debug-endepunkt, hentes aldri av crawleren",
+    "web_skip_excluded": "utelatt i engagement-filen",
+    "web_skip_outside_base": "utenfor basestien",
+    "web_skip_other_origin": "en annen origin",
+    "web_skip_too_deep": "dypere enn dybdegrensen",
+    "web_skip_variants": "flere varianter av en kjent side",
+    "web_skip_extension": "ikke en side (bilde, arkiv, ...)",
+    "web_skip_invalid": "ikke en brukbar http(s)-URL",
+    "web_skipped_list": "Lenker som ikke ble hentet fordi de kunne endre data eller er utelatt:",
+    "web_other_origins": "Lenker til andre origins (ikke hentet)",
+    "web_page": "Side",
+    "web_findings": "Funn i denne applikasjonen",
+    "web_stopped_session_ended": (
+        "Crawlingen stoppet fordi sesjonen gikk ut (en 401 eller en omdirigering til en "
+        "innloggingsside); ingenting ble probet."
+    ),
+    "sec_left_behind": "Data lagt igjen av denne skanningen",
+    "left_intro": (
+        "På webnivå full sendte Sussus inn skjemaene som er listet i engagement-filen. Hver "
+        "innsending under kan ha lagret data i applikasjonen. Hver verdi Sussus skrev, "
+        'inneholder en markør som begynner med "sus": søk etter markørene i applikasjonens '
+        "data og fjern oppføringene. Skjemaer med passord- eller filfelt, skjemaer med en sti "
+        "som ser ut som en handling som endrer data, og skjemaer utenfor forms.allow ble "
+        "aldri sendt inn."
+    ),
+    "left_submitted": "Skjemainnsendinger (av budsjettet)",
+    "left_session": "Sendt med operatørens sesjon",
+    "left_form": "Skjema",
+    "left_field": "Felt",
+    "left_markers": "Markører",
+    "left_check": "Sjekk",
+    "left_status": "Svar",
+    "left_none": "Ingen skjemaer ble sendt inn.",
+    "left_refused": "Skjemaer som ikke ble sendt inn",
+    "left_stopped_interrupted": (
+        "Skjemainnsendingene ble avbrutt (en feil, en stopp eller at tidsvinduet stengte); "
+        "listen har alle innsendinger som ble sendt før det."
+    ),
+    "left_stopped_budget": "Skjemainnsendingene stoppet da skjemabudsjettet var brukt opp.",
+    "left_stopped_host_degraded": "Skjemainnsendingene stoppet fordi verten sluttet å svare.",
+    "left_stopped_server_errors": (
+        "Skjemainnsendingene stoppet fordi applikasjonen svarte med gjentatte serverfeil."
+    ),
+    "form_refused_password_field": "har et passordfelt",
+    "form_refused_file_field": "har filopplasting",
+    "form_refused_deny_list": "kunne endre data (avvisningsliste)",
+    "form_refused_method_override": "overstyrer metoden (_method)",
+    "form_refused_not_in_forms_allow": "ikke listet i forms.allow",
+    "form_refused_outside_target": "action utenfor web-målet",
+    "form_refused_not_urlencoded": "ikke et vanlig urlencoded-skjema (multipart eller annet)",
+    "form_refused_no_usable_action": "ingen brukbar action-URL",
+    "form_refused_too_many_forms": "flere tillatte skjemaer enn grensen per mål",
+    "form_refused_unusual_path": (
+        "action-sti med punktsegmenter, parametere eller kodede skilletegn"
+    ),
     "h_incomplete": "Skanningen av denne verten er ufullstendig.",
     "h_note": "Merknad",
     "h_up": "Nådd via",
@@ -558,6 +722,13 @@ _NB: dict[str, str] = {
     "reason_service_differs": "Den nye skanningen så tjenesten annerledes (TLS)",
     "reason_check_ran": "Kontrollen ble kjørt og finner ikke lenger svakheten",
     "reason_check_not_run": "Kontrollen ble ikke kjørt eller ga ikke svar",
+    "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
+    "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
+    "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",
+    "reason_callback_not_proof": (
+        "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
+        "at det er rettet"
+    ),
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",
@@ -598,6 +769,11 @@ _MONTHS: dict[Lang, tuple[str, ...]] = {
 def t(lang: Lang, key: str, **params: object) -> str:
     """The catalogue text ``key`` in ``lang``, with ``{name}`` fields filled from ``params``."""
     return CATALOGUES[lang][key].format(**params)
+
+
+def label(lang: Lang, prefix: str, value: str) -> str:
+    """The catalogue text ``prefix_value``, or ``value`` itself for an unknown code."""
+    return _label(lang, prefix, value)
 
 
 def _label(lang: Lang, prefix: str, value: str) -> str:

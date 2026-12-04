@@ -35,6 +35,7 @@
   <input type="hidden" name="pending" value="{{ pending.id }}">
   <label for="confirm">{{ t("confirm_own", id=eng.info.id) if eng.info.basis == "own_system" else t("confirm_label", id=eng.info.id) }}</label>
   <input id="confirm" name="confirm" autocomplete="off" spellcheck="false" class="mono" required data-expect="{{ eng.info.id }}">
+  {% include "_production_confirm.html.j2" %}
   <div class="actions">
     <a class="button" href="/" data-back>{{ t("back") }}</a>
     <button type="submit" class="primary danger" data-confirm-button>{{ t("start") }}</button>

@@ -16,12 +16,18 @@ dependencies = [
     "typer>=0.15,<1",
 ]
 
+[project.optional-dependencies]
+# Headless Chromium for the web stage's DOM checks (docs/web-app-testing.md 5.10).
+# The browser itself: `playwright install chromium`, or SUSSUS_CHROMIUM=<path>.
+browser = ["playwright>=1.63,<2"]
+
 [project.scripts]
 sussus = "sussus.cli.main:app"
 
 [dependency-groups]
 dev = [
     "mypy>=1.13",
+    "playwright>=1.63,<2",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
@@ -54,6 +60,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "T20"]
 "src/sussus/cli/**" = ["B008"]  # typer.Option in defaults is the Typer idiom
+"src/sussus/web/intrusive.py" = ["S608"]  # SQL in probe values sent to a target, not queries run here
 
 [tool.mypy]
 python_version = "3.12"

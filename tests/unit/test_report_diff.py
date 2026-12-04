@@ -311,11 +311,53 @@ class TestCoverageRules:
             assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran"), plugin_id
 
     def test_component_match_closes_on_the_via_check_without_a_service_version(self) -> None:
+        # The via check reported again (with its component): this match is gone.
         f = finding(MATCH_PLUGIN_ID, port=443, via="http-js-libraries")
         runs = [run(MATCH_PLUGIN_ID, port=443), run("http-js-libraries", port=443)]
-        new = snapshot("new", hosts=[host(443)], runs=runs)
+        seen = finding("http-js-libraries", port=443)
+        new = snapshot("new", findings=[seen], hosts=[host(443)], runs=runs)
         entry = gone(snapshot("old", findings=[f], hosts=[host(443)]), new)
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_component_match_stays_open_when_the_via_check_reported_nothing(self) -> None:
+        # CouchDB 2.3.1 after an admin was added: couchdb-no-auth still reads the
+        # version but reports nothing, so its component was never matched again.
+        # The unauthenticated RCE CVE-2022-24706 must not read as closed.
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=5984, via="couchdb-no-auth")
+            runs = [run(plugin_id, port=5984), run("couchdb-no-auth", port=5984)]
+            other = finding("couchdb-no-auth", port=6984)  # another port does not count
+            new = snapshot("new", findings=[other], hosts=[host(5984, 6984)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(5984, 6984)]), new)
+            assert (entry.change, entry.reason, entry.detail) == (
+                Change.NOT_RETESTED,
+                "check_not_run",
+                "couchdb-no-auth: no version reported",
+            ), plugin_id
+
+    def test_component_match_closes_when_the_page_drops_the_library(self) -> None:
+        # web-js-libraries reports the libraries it recognises on a start page
+        # answering 200: run and silent normally means the site removed
+        # jQuery 1.x, so its CVEs are closed (a non-200 start page too: accepted).
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=80, via="web-js-libraries")
+            runs = [run(plugin_id, port=80), run("web-js-libraries", port=80)]
+            new = snapshot("new", hosts=[host(80)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+            assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran"), plugin_id
+
+    def test_component_match_stays_open_when_the_version_claim_is_hidden(self) -> None:
+        # web-app-versions silent: the generator tag or X-Powered-By header may
+        # just be hidden, which does not patch the software.
+        f = finding(MATCH_PLUGIN_ID, port=80, via="web-app-versions")
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-app-versions", port=80)]
+        new = snapshot("new", hosts=[host(80)], runs=runs)
+        entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED,
+            "check_not_run",
+            "web-app-versions: no version reported",
+        )
 
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
@@ -443,3 +485,193 @@ class TestOutput:
             "reason",
             "detail",
         }
+
+
+# -- web findings (rule 0) ------------------------------------------------------------------
+
+WEB_TARGET = "https://app.lab.test/shop/"
+PAGE = "https://app.lab.test/shop/login"
+
+
+def web_finding(plugin_id: str = "web-form-no-csrf-token") -> Finding:
+    return finding(plugin_id, port=443, title="Form without an anti-CSRF token").model_copy(
+        update={"web_target": WEB_TARGET, "location": PAGE}
+    )
+
+
+def web_scan(
+    scan_id: str,
+    *,
+    findings: list[Finding] | None = None,
+    checks: dict[str, str] | None = None,
+    pages: tuple[str, ...] = (PAGE,),
+    crawled: bool = True,
+) -> ScanSnapshot:
+    base = snapshot(scan_id, findings=findings, hosts=[], runs=[])
+    if not crawled:
+        return base
+    summary = {"label": WEB_TARGET, "checks": checks or {"web-form-no-csrf-token": "ran"}}
+    return ScanSnapshot(
+        scan=base.scan,
+        info=base.info,
+        hosts=base.hosts,
+        findings=base.findings,
+        check_runs=base.check_runs,
+        web_targets={WEB_TARGET: summary},
+        web_pages={WEB_TARGET: frozenset(pages)},
+    )
+
+
+def _web_entry(new: ScanSnapshot) -> DiffEntry:
+    (entry,) = diff_scans(web_scan("old", findings=[web_finding()]), new).entries
+    return entry
+
+
+def test_web_finding_closes_when_page_crawled_and_check_ran() -> None:
+    # The host is not among the new scan's hosts: rule 0 decides, not rule 2.
+    entry = _web_entry(web_scan("new"))
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+def test_web_finding_not_retested_without_the_target() -> None:
+    entry = _web_entry(web_scan("new", crawled=False))
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "web_target_not_scanned")
+
+
+def test_web_finding_not_retested_when_the_page_was_not_crawled() -> None:
+    entry = _web_entry(web_scan("new", pages=("https://app.lab.test/shop/",)))
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "page_not_crawled")
+
+
+def test_web_finding_not_retested_when_the_check_failed() -> None:
+    entry = _web_entry(web_scan("new", checks={"web-form-no-csrf-token": "error: KeyError"}))
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED,
+        "check_not_run",
+        "error: KeyError",
+    )
+
+
+def test_web_finding_unchanged_and_shown_by_page() -> None:
+    result = diff_scans(
+        web_scan("old", findings=[web_finding()]), web_scan("new", findings=[web_finding()])
+    )
+    assert [e.change for e in result.entries] == [Change.UNCHANGED]
+    assert PAGE in render_diff_text(result)
+
+
+def test_web_snapshot_from_store(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    page = {"url": PAGE, "depth": 1, "status": 200, "content_type": "text/html", "sha256": "x"}
+    store.save_web_target(scan, WEB_TARGET, {"label": WEB_TARGET, "checks": {}}, [page])
+    snap = ScanSnapshot.from_store(store, scan)
+    assert snap.web_pages == {WEB_TARGET: frozenset({PAGE})}
+    assert snap.web_targets[WEB_TARGET]["checks"] == {}
+
+
+def _probe_entry(probed: list[str] | None, *, pages: tuple[str, ...] = ()) -> DiffEntry:
+    probe = web_finding("web-xss-reflected").model_copy(
+        update={"location": "https://app.lab.test/shop/search?q=<5>", "parameter": "q"}
+    )
+    new = web_scan("new", checks={"web-xss-reflected": "ran"}, pages=pages)
+    if probed is not None:
+        new.web_targets[WEB_TARGET]["probes"] = {"probed": probed}
+    (entry,) = diff_scans(web_scan("old", findings=[probe]), new).entries
+    return entry
+
+
+def test_probe_finding_closes_only_when_its_parameter_was_probed_again() -> None:
+    # The page itself need not be crawled again: the parameter's probes decide.
+    entry = _probe_entry(["/shop/search?q"])
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    for probed in (["/shop/search?other"], [], None):
+        entry = _probe_entry(probed, pages=("https://app.lab.test/shop/search?q=<5>",))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+
+
+def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again() -> None:
+    dom = web_finding("web-xss-dom")
+    for visited, change in (([PAGE], Change.CLOSED), ([], Change.NOT_RETESTED)):
+        new = web_scan("new", checks={"web-xss-dom": "ran"})
+        new.web_targets[WEB_TARGET]["dom"] = {"visited": visited}
+        (entry,) = diff_scans(web_scan("old", findings=[dom]), new).entries
+        assert entry.change == change, entry
+
+
+def _intrusive_entry(
+    check: str, confidence: str, *, probes: list[str], intrusive: list[str] | None
+) -> DiffEntry:
+    found = web_finding(check).model_copy(
+        update={
+            "location": "https://app.lab.test/shop/item?id=<1>",
+            "parameter": "id",
+            "confidence": Confidence(confidence),
+        }
+    )
+    new = web_scan("new", checks={check: "ran"})
+    new.web_targets[WEB_TARGET]["probes"] = {"probed": probes}
+    if intrusive is not None:
+        new.web_targets[WEB_TARGET]["intrusive"] = {"probed": intrusive}
+    (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+    return entry
+
+
+def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -> None:
+    key = ["/shop/item?id"]
+    for check, confidence in (
+        ("web-sqli", "confirmed"),
+        ("web-command-injection", "confirmed"),
+        ("web-path-traversal", "confirmed"),  # a file read
+        ("web-file-inclusion", "confirmed"),  # a remote include
+    ):
+        entry = _intrusive_entry(check, confidence, probes=key, intrusive=key)
+        assert entry.change == Change.CLOSED, entry
+        # Level 2 alone probed it again: not enough for what only intrusive probes find.
+        entry = _intrusive_entry(check, confidence, probes=key, intrusive=None)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    # A probable path traversal is a level 2 finding.
+    entry = _intrusive_entry("web-path-traversal", "probable", probes=key, intrusive=None)
+    assert entry.change == Change.CLOSED
+
+
+def test_an_ssrf_finding_is_never_closed() -> None:
+    """Seen only through a callback: no callback in the new scan (a firewall,
+    the listener's limits) is not proof the hole is gone."""
+    key = ["/shop/item?id"]
+    entry = _intrusive_entry("web-ssrf", "confirmed", probes=key, intrusive=key)
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
+
+
+def _form_entry(check: str, sections: dict[str, list[str]]) -> DiffEntry:
+    """A finding made by submitting a form (level full): location is the page
+    the form is on, the request names the action."""
+    found = web_finding(check).model_copy(
+        update={"location": "https://app.lab.test/shop/", "parameter": "text"}
+    )
+    found = found.model_copy(
+        update={
+            "evidence": found.evidence.model_copy(
+                update={"request": "POST https://app.lab.test/shop/comment (text)"}
+            )
+        }
+    )
+    new = web_scan("new", checks={check: "ran"})
+    for section, probed in sections.items():
+        new.web_targets[WEB_TARGET][section] = {"probed": probed}
+    (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+    return entry
+
+
+def test_a_form_finding_closes_only_when_that_form_field_was_probed_again() -> None:
+    form_key = ["POST /shop/comment?text"]
+    entry = _form_entry("web-xss-stored", {"forms": form_key})
+    assert entry.change == Change.CLOSED, entry
+    # A query parameter of the same name on the action path is another input.
+    entry = _form_entry("web-xss-stored", {"probes": ["/shop/comment?text"], "forms": []})
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    # Intrusive findings of a form need the forms' intrusive section.
+    entry = _form_entry("web-sqli", {"forms": form_key})
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+    entry = _form_entry("web-sqli", {"forms": form_key, "forms_intrusive": form_key})
+    assert entry.change == Change.CLOSED

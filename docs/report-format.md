@@ -41,6 +41,7 @@ know.
 | `findings` | every finding, highest priority first |
 | `check_runs` | every check against every service and its outcome |
 | `incomplete_tasks` | scan tasks that did not finish |
+| `web_targets` | one object per web application the scan crawled, see below |
 | `diff` | only with `--baseline`: changes since the baseline scan (written by `report/diff.py`) |
 
 ### `engagement`
@@ -100,7 +101,8 @@ stopped early.
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `first_seen`, `last_seen`), plus:
+`remediation`, `references`, `via`, `web_target`, `location`, `parameter`,
+`first_seen`, `last_seen`), plus:
 
 | Key | Content |
 |---|---|
@@ -111,6 +113,12 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 The finding id is stable: the same issue on the same service has the same id in
 every scan. `first_seen`/`last_seen` describe this scan's record of it.
 
+`web_target` and `location` are set for web findings only: the web application
+(origin and base path, such as `https://app.example/shop/`) and the page or form
+the finding is about, with query values masked (`?id=<5>`). They are empty
+strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
+the query parameter that was probed (`id`).
+
 ### `check_runs` and `incomplete_tasks`
 
 `check_runs`: `{host, port, proto, plugin_id, status, detail}`, where `status`
@@ -119,6 +127,46 @@ finding is evidence of absence.
 
 `incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
 status is not `done`. An empty list means the scan did all its work.
+
+### `web_targets`
+
+One object per web application the scan finished crawling (listed in the
+engagement's `web.targets`, or found as an HTTP service), from the store's
+`web_targets` table:
+
+| Key | Content |
+|---|---|
+| `label`, `origin`, `base_path` | the target: `label` is origin plus base path |
+| `environment` | `production`, `staging` or `test`; `unknown` for a found service |
+| `auto` | true for a found service (crawled at level `passive` with a smaller budget) |
+| `pages`, `requests`, `errors` | pages stored, requests sent, requests without an HTTP answer |
+| `stopped` | `""`, `page_limit`, `budget` or `session_ended` (a 401 or a redirect to a login page with `session: cookie`): why the crawl stopped early |
+| `not_fetched` | URLs queued but not fetched when it stopped |
+| `skip_counts` | links not requested, by reason (`deny_list`, `excluded`, `other_origin`, `outside_base`, `too_deep`, `variants`, `extension`, `invalid`) |
+| `skipped` | the first 200 of those, `{url, reason}`, values masked |
+| `other_origins` | hosts of links to other origins and how often (never requested) |
+| `checks` | page check id -> `ran` or `error: ...` |
+| `finding_ids` | ids of this target's findings |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`) |
+| `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
+| `forms` | level `full` only: the form phase, below |
+
+`forms` (web level `full`) has the probe counts above for the form fields, and:
+
+| Key | Content |
+|---|---|
+| `forms` | the POST forms that were submitted (action URLs, values masked) |
+| `refused` | forms not submitted, by reason (`password_field`, `file_field`, `deny_list`, `method_override`, `not_in_forms_allow`, `outside_target`, `not_urlencoded`, `no_usable_action`, `too_many_forms`) |
+| `submitted`, `budget` | submissions sent, and the target's `form_submissions_per_target` |
+| `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
+| `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
+| `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
+| `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
+
+The HTML report shows `submissions` in the section "Data left behind by this
+scan" (nb: "Data lagt igjen av denne skanningen"), per web application, with
+the refused forms below it, so the owner can search for the markers and
+remove what the scan stored.
 
 ## CSV
 
@@ -152,6 +200,8 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `remediation` | the check's remediation in the report language |
 | `first_seen` | when this finding id was first seen in any scan in the engagement store |
 | `last_seen` | when this scan last saw it |
+| `location` | web findings: the page or form, query values masked; empty otherwise |
+| `parameter` | web probe findings: the query parameter probed; empty otherwise |
 
 ### Formula guard
 

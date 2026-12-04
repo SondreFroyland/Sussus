@@ -6,6 +6,11 @@ looks for it on one service. Plugins are loaded from
 `--plugin-dir`. Every plugin is validated when it is loaded; one invalid
 plugin stops the scan before any traffic.
 
+Web application checks (crawl, page checks, probes, form submission) are not
+plugins: they are built into the web stage (`src/sussus/web/`) and configured
+by the engagement's `web:` section ([web-app-testing.md](web-app-testing.md)).
+There is no plugin API for POST requests, the browser or the callback listener.
+
 ## Rules every check follows
 
 These come from the engagement rules (ARCHITECTURE.md section 2) and are not
@@ -29,9 +34,32 @@ negotiable:
 - **Redact sensitive evidence.** When the evidence is itself a secret (`.env`,
   `.git/config`, configuration dumps, database lists), keep key names, sizes and
   a hash: use `redact_pairs()` and `fingerprint()` and set `redacted=True`.
+- **Debug endpoints: read the list, open nothing.** A heap dump is written for
+  every GET or HEAD of `/actuator/heapdump`; `Trace.axd?clear=1` wipes the trace
+  log; an Actuator `env`, a Symfony profile and `trace.axd?id=N` hand out
+  secrets and other users' requests; ELMAH's `/elmah.axd/test` writes an error
+  entry even when access is denied. The debug checks
+  (`spring-boot-actuator-exposed`, `symfony-profiler-exposed`,
+  `aspnet-trace-exposed`, `elmah-log-exposed`) read only a list or a redirect
+  and say what it shows.
+  The web stage never requests these paths at all (`debug_endpoint` in
+  `sussus/web/urls.py`, applied to the crawler, the probes, the form submitter
+  and every request a page makes in the contained browser). Neither does a
+  check that follows paths a page names: `web-js-libraries` skips a script
+  path the web stage's own gate refuses (`request_refusal`, the one the
+  contained browser uses: debug endpoints, deny-listed names, action
+  parameters' values; a page with `<script src="/elmah.axd/test">` would
+  otherwise write an ELMAH entry), and `prometheus-no-auth` refuses a route
+  prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new
+  check that requests paths taken from a response must do the same; these
+  functions are exported by `sussus.plugins.api`.
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
-  configuration.
+  configuration. A check that reads a product version from the service (an API
+  answer, a page) hands it over as the observation's `component`
+  (`Component("cpe", "vendor:product", version, seen_at)`, NVD's spelling,
+  optional `edition` and `display_name`), and the database does the matching;
+  `web-app-versions` and the infra checks do this.
 
 ## Metadata
 
@@ -58,6 +86,14 @@ meta:
 The score is computed from the vector (`sussus/plugins/cvss.py`), never typed by
 hand, and the severity must match its band. Run `sussus plugins list` to
 validate.
+
+Service names in `applies_to.services` are the names discovery gives, as Nmap writes them
+in its XML (`http` with TLS for what Nmap's normal output shows as `ssl/http`) or as the
+connect engine reads them from a banner. When Nmap's `-sV` finds no match, the name comes
+from Nmap's port table (`fmtp` for 8500, `zeus-admin` for 9090, `etcd-client` for 2379,
+`unknown` when the table has none); if the fingerprint shows an HTTP/1.x status line, the parser names the service
+`http` instead and keeps Nmap's name in its extra info (ARCHITECTURE.md, decision log
+2026-12-04). A check for one product on a known port should still list that port.
 
 ## YAML plugins
 
@@ -119,7 +155,11 @@ version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than
 scope and audit errors are recorded as "no result" or "plugin error" for that
-check and the scan goes on.
+check and the scan goes on. Let a network error (`OSError`) end the run rather
+than catching it: after three checks on one port in a row end that way, the
+engine asks the port once whether it answers at all, and if not, sends it no
+more checks (category `tls` checks are never skipped), so a port that rejects
+every connection cannot get its host marked as not answering.
 
 ### Python plugins from outside the package
 

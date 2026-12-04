@@ -1,0 +1,92 @@
+{
+ "format": 1,
+ "plugin": "spring-boot-actuator-exposed",
+ "address": "172.28.0.140",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/actuator",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.140:8080/actuator",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/vnd.spring-boot.actuator.v3+json"
+     ],
+     [
+      "content-length",
+      "1726"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:54 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJfbGlua3MiOnsic2VsZiI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yIiwidGVtcGxhdGVkIjpmYWxzZX0sImJlYW5zIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvYmVhbnMiLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwiY29uZGl0aW9ucyI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL2NvbmRpdGlvbnMiLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwiY29uZmlncHJvcHMtcHJlZml4Ijp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvY29uZmlncHJvcHMve3ByZWZpeH0iLCJ0ZW1wbGF0ZWQiOnRydWV9LCJjb25maWdwcm9wcyI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL2NvbmZpZ3Byb3BzIiwidGVtcGxhdGVkIjpmYWxzZX0sImVudi10b01hdGNoIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvZW52L3t0b01hdGNofSIsInRlbXBsYXRlZCI6dHJ1ZX0sImVudiI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL2VudiIsInRlbXBsYXRlZCI6ZmFsc2V9LCJpbmZvIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvaW5mbyIsInRlbXBsYXRlZCI6ZmFsc2V9LCJsb2dnZXJzLW5hbWUiOnsiaHJlZiI6Imh0dHA6Ly8xNzIuMjguMC4xNDA6ODA4MC9hY3R1YXRvci9sb2dnZXJzL3tuYW1lfSIsInRlbXBsYXRlZCI6dHJ1ZX0sImxvZ2dlcnMiOnsiaHJlZiI6Imh0dHA6Ly8xNzIuMjguMC4xNDA6ODA4MC9hY3R1YXRvci9sb2dnZXJzIiwidGVtcGxhdGVkIjpmYWxzZX0sImhlYXBkdW1wIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvaGVhcGR1bXAiLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwidGhyZWFkZHVtcCI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL3RocmVhZGR1bXAiLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwic2JvbSI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL3Nib20iLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwic2JvbS1pZCI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL3Nib20ve2lkfSIsInRlbXBsYXRlZCI6dHJ1ZX0sInNjaGVkdWxlZHRhc2tzIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3Ivc2NoZWR1bGVkdGFza3MiLCJ0ZW1wbGF0ZWQiOmZhbHNlfSwibWFwcGluZ3MiOnsiaHJlZiI6Imh0dHA6Ly8xNzIuMjguMC4xNDA6ODA4MC9hY3R1YXRvci9tYXBwaW5ncyIsInRlbXBsYXRlZCI6ZmFsc2V9LCJoZWFsdGgtcGF0aCI6eyJocmVmIjoiaHR0cDovLzE3Mi4yOC4wLjE0MDo4MDgwL2FjdHVhdG9yL2hlYWx0aC97KnBhdGh9IiwidGVtcGxhdGVkIjp0cnVlfSwiaGVhbHRoIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvaGVhbHRoIiwidGVtcGxhdGVkIjpmYWxzZX0sIm1ldHJpY3MiOnsiaHJlZiI6Imh0dHA6Ly8xNzIuMjguMC4xNDA6ODA4MC9hY3R1YXRvci9tZXRyaWNzIiwidGVtcGxhdGVkIjpmYWxzZX0sIm1ldHJpY3MtcmVxdWlyZWRNZXRyaWNOYW1lIjp7ImhyZWYiOiJodHRwOi8vMTcyLjI4LjAuMTQwOjgwODAvYWN0dWF0b3IvbWV0cmljcy97cmVxdWlyZWRNZXRyaWNOYW1lfSIsInRlbXBsYXRlZCI6dHJ1ZX19fQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/sussus-no-such-path/actuator",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.140:8080/sussus-no-such-path/actuator",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:54 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTAzVDIyOjU3OjU0LjkxM1oiLCJzdGF0dXMiOjQwNCwiZXJyb3IiOiJOb3QgRm91bmQiLCJwYXRoIjoiL3N1c3N1cy1uby1zdWNoLXBhdGgvYWN0dWF0b3IifQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "among them configprops, env, heapdump",
+  "note": "Spring Boot 4.2.0, management.endpoints.web.exposure.include=* and heapdump granted (lab .140)."
+ }
+}

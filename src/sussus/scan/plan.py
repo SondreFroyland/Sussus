@@ -113,6 +113,7 @@ def build_plan(
     now_state: str,
     checks: Sequence[str] | None = None,
     profile: str | None = None,
+    web: str | None = None,
 ) -> ScanPlan:
     engagement = guard.engagement
     too_many = PlanError(
@@ -179,6 +180,7 @@ def build_plan(
             "service and version detection",
             "version matching against the local vulnerability database",
             "checks: none" if checks is None else f"checks: {len(checks)} selected",
+            *(() if web is None else (web,)),
         ),
         targets=tuple(targets),
         skipped=tuple(skipped),

@@ -32,8 +32,16 @@ jobs:
         run: uv run ruff format --check .
       - name: mypy
         run: uv run mypy
+      - name: Allow unprivileged user namespaces (the browser's empty network namespace)
+        # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Chromium for the browser containment tests
+        run: uv run playwright install --with-deps --no-shell chromium
       - name: Tests
         run: uv run pytest
+        env:
+          # tests/scope/test_browser_containment.py fails instead of skipping.
+          SUSSUS_REQUIRE_BROWSER: "1"
 
   lab:
     runs-on: ubuntu-latest
@@ -45,10 +53,24 @@ jobs:
           enable-cache: true
       - name: Install (locked)
         run: uv sync --locked --python 3.12
+      - name: Allow unprivileged user namespaces (the browser's empty network namespace)
+        # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Free disk space (the lab's images outgrew what the runner leaves free)
+        # Toolchains the lab does not use; the debug family's Maven, PHP and Mono
+        # images ran the runner out of space (2026-12-03).
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Integration tests against the Docker lab
         run: uv run pytest tests/integration
         env:
           SUSSUS_LAB: "1"
+      - name: Disk use after the lab
+        if: always()
+        run: df -h / && docker system df
 
   # The built wheel, installed on its own, outside the checkout.
   package:
@@ -71,5 +93,5 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/venv/bin/sussus" --version
-          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '42 plugin(s) loaded and valid.'
+          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '51 plugin(s) loaded and valid.'
           "$RUNNER_TEMP/venv/bin/sussus" scan "$GITHUB_WORKSPACE/examples/engagement.example.yaml" --dry-run

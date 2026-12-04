@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
-from sussus.findings.models import CheckRun, Confidence, Severity
+from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -35,12 +35,14 @@ from sussus.report.i18n import (
     format_datetime,
     format_number,
     format_percent,
+    label,
     reason_label,
     severity_label,
     status_label,
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
 # and no EPSS (inside the KEV range when in KEV), because unrated is not "low".
@@ -134,6 +136,8 @@ def render_html(report: ReportData) -> str:
         "findings": [_finding(lang, f) for f in report.findings],
         "top_count": _TOP,
         "hosts": _hosts(report),
+        "web": _web(report),
+        "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
         "appendix": _appendix(report),
         "footer": t(
@@ -440,7 +444,7 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
         ],
         "cve": ", ".join(f.cve),
         "cwe": ", ".join(f.cwe),
-        "target": _target(f.host, f.port, f.proto),
+        "target": _where(f),
         "hostname": f.hostname or "",
         "first_seen": format_datetime(lang, item.first_seen),
         "check": f.plugin_id if not f.via else f"{f.plugin_id} ({f.via})",
@@ -465,7 +469,8 @@ def _hosts(report: ReportData) -> list[dict[str, Any]]:
     lang = report.lang
     by_host: dict[str, list[ReportFinding]] = {}
     for item in report.findings:
-        by_host.setdefault(item.finding.host, []).append(item)
+        if not item.finding.web_target:  # web findings are listed per web application
+            by_host.setdefault(item.finding.host, []).append(item)
     views = []
     for host in report.hosts:
         views.append(
@@ -504,12 +509,151 @@ def _hosts(report: ReportData) -> list[dict[str, Any]]:
     return views
 
 
+_SKIP_ORDER = (
+    "deny_list",
+    "debug_endpoint",
+    "excluded",
+    "outside_base",
+    "other_origin",
+    "too_deep",
+    "variants",
+    "extension",
+    "invalid",
+)
+_MAX_SKIPPED_SHOWN = 50
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _web(report: ReportData) -> list[dict[str, Any]]:
+    """One view per web application the scan crawled (docs/web-app-testing.md 7.1)."""
+    lang = report.lang
+    by_target: dict[str, list[ReportFinding]] = {}
+    for item in report.findings:
+        if item.finding.web_target:
+            by_target.setdefault(item.finding.web_target, []).append(item)
+    views = []
+    for target in report.web_targets:
+        name = _text(target.get("label"))
+        skips = _dict(target.get("skip_counts"))
+        checks = _dict(target.get("checks"))
+        others = _dict(target.get("other_origins"))
+        raw_skipped = target.get("skipped")
+        skipped = [s for s in (raw_skipped if isinstance(raw_skipped, list) else []) if _dict(s)]
+        stopped = _text(target.get("stopped"))
+        environment = _text(target.get("environment")) or "unknown"
+        views.append(
+            {
+                "label": name,
+                "environment": label(lang, "web_env", environment),
+                "auto": bool(target.get("auto")),
+                "pages": _count(target.get("pages")),
+                "requests": _count(target.get("requests")),
+                "errors": _count(target.get("errors")),
+                "stopped": label(lang, "web_stopped", stopped) if stopped else "",
+                "not_fetched": _count(target.get("not_fetched")),
+                "skips": [
+                    {"reason": label(lang, "web_skip", reason), "count": _count(skips.get(reason))}
+                    for reason in _SKIP_ORDER
+                    if _count(skips.get(reason))
+                ],
+                "skipped": [
+                    {
+                        "url": _text(s.get("url")),
+                        "reason": label(lang, "web_skip", _text(s.get("reason"))),
+                    }
+                    for s in skipped
+                    if s.get("reason") in AUDITED_SKIPS
+                ][:_MAX_SKIPPED_SHOWN],
+                "other_origins": ", ".join(f"{host} ({n})" for host, n in others.items()),
+                "checks_ran": sum(1 for v in checks.values() if v == "ran"),
+                "checks_failed": sorted(str(k) for k, v in checks.items() if v != "ran"),
+                "findings": [_host_finding(lang, item) for item in by_target.pop(name, [])],
+            }
+        )
+    return views
+
+
+_REFUSAL_ORDER = (
+    "password_field",
+    "file_field",
+    "deny_list",
+    "method_override",
+    "unusual_path",
+    "not_in_forms_allow",
+    "outside_target",
+    "not_urlencoded",
+    "no_usable_action",
+    "too_many_forms",
+)
+
+
+def _left_behind(report: ReportData) -> list[dict[str, Any]]:
+    """Level "full": every form submission that may have stored data, per web
+    application, so the owner can find and remove it (docs/web-app-testing.md 6.4).
+    Only targets where forms were submitted at all (the ``forms`` summary)."""
+    lang = report.lang
+    views = []
+    for target in report.web_targets:
+        forms = _dict(target.get("forms"))
+        if not forms:
+            continue
+        raw = forms.get("submissions")
+        rows = [s for s in (raw if isinstance(raw, list) else []) if isinstance(s, dict)]
+        refused = _dict(forms.get("refused"))
+        stopped = _text(forms.get("stopped"))
+        views.append(
+            {
+                "label": _text(target.get("label")),
+                "origin": _text(target.get("origin")),
+                "submitted": _count(forms.get("submitted")),
+                "budget": _count(forms.get("budget")),
+                "session": t(lang, "yes" if forms.get("session") else "no"),
+                "stopped": label(lang, "left_stopped", stopped) if stopped else "",
+                "refused": [
+                    {"reason": label(lang, "form_refused", r), "count": _count(refused.get(r))}
+                    for r in (*_REFUSAL_ORDER, *sorted(set(refused) - set(_REFUSAL_ORDER)))
+                    if _count(refused.get(r))
+                ],
+                "rows": [
+                    {
+                        "path": _text(s.get("path")),
+                        "field": _text(s.get("field")),
+                        "markers": ", ".join(
+                            _text(m) for m in s.get("markers") or [] if isinstance(m, str)
+                        ),
+                        "check": _text(s.get("check")),
+                        "status": _text(s.get("status")),
+                    }
+                    for s in rows
+                ],
+            }
+        )
+    return views
+
+
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _web_location(f: Finding) -> str:
+    """The page or form, and for a probe finding the parameter probed."""
+    return f"{f.location} [{f.parameter}]" if f.parameter else f.location
+
+
+def _where(f: Finding) -> str:
+    return _web_location(f) or _target(f.host, f.port, f.proto)
+
+
 def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
     f = item.finding
     return {
         "anchor": f"f-{f.id}",
         "id": f.id,
         "port": "" if f.port is None else f"{f.port}/{f.proto}",
+        "location": _web_location(f),
         "title": item.name,
         "severity": severity_label(lang, f.severity),
         "css": _SEVERITY_CSS[f.severity],
@@ -535,7 +679,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
             reason = reason_label(lang, entry.reason) if entry.reason else ""
             rows.append(
                 {
-                    "target": _target(f.host, f.port, f.proto),
+                    "target": _where(f),
                     "title": names.get(f.id) or report.check_names.get(f.plugin_id, f.title),
                     "severity": severity_label(lang, f.severity),
                     "css": _SEVERITY_CSS[f.severity],

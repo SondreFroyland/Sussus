@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -22,13 +22,31 @@ log = structlog.get_logger(__name__)
 
 PLUGIN_TIMEOUT = 60.0
 MAX_OBSERVATIONS = 50  # per plugin run; more is a broken plugin, not more evidence
+# Consecutive checks on one port that got no answer before the port is asked
+# once whether it answers at all (``PortProbe``: HEAD / for a web service, a
+# TCP connect otherwise). If it does not, the rest of that port's checks are
+# recorded as no_result without being sent. A port that rejects every request
+# (a TLS port that wants a client certificate: under TLS 1.3 about half the
+# rejections arrive as a reset) must not trip the host's circuit breaker on
+# its own: three failures are one trip (a 2 s backoff), four trips mark the
+# host degraded. A port that only drops some paths (a WAF, nginx's 444) still
+# answers the probe and keeps all its checks. Handshake-only checks (category
+# ``tls``) are never skipped: a failed handshake never counts against the host.
+SILENT_PORT_LIMIT = 3
+
+NO_ANSWER_DETAIL = (
+    f"not sent: the port did not answer {SILENT_PORT_LIMIT} checks before it, nor a request "
+    "to see whether it answers at all"
+)
 
 type ContextFactory = Callable[[Host, Service, Plugin], ProbeContext]
+# Does the port answer at all? Asked once, after SILENT_PORT_LIMIT silent checks.
+type PortProbe = Callable[[Host, Service], Awaitable[bool]]
 type RunHook = Callable[[Plugin, ProbeContext], None]
 # Findings for a component a check identified (local database lookup, no network).
 type ComponentHook = Callable[[Host, Service, Component], list[Finding]]
 # These stop the whole host (or scan); everything else is one failed check.
-_STOP = (OutOfScopeError, AuditError, PermitError, HostDegradedError)
+_STOP = (OutOfScopeError, AuditError, PermitError)
 
 
 @dataclass(slots=True)
@@ -37,6 +55,9 @@ class HostResult:
     notes: list[str] = field(default_factory=list)
     runs: int = 0
     checks: list[CheckRun] = field(default_factory=list)
+    # The host stopped answering (circuit breaker): the checks after this
+    # point did not run, and the ones before it are kept.
+    degraded: bool = False
 
 
 def to_finding(
@@ -116,6 +137,7 @@ class CheckEngine:
         plugin_timeout: float = PLUGIN_TIMEOUT,
         on_run: RunHook | None = None,
         on_component: ComponentHook | None = None,
+        port_answers: PortProbe | None = None,
     ) -> None:
         self._plugins = plugins
         self._make_context = make_context
@@ -124,17 +146,31 @@ class CheckEngine:
         self._timeout = plugin_timeout
         self._on_run = on_run
         self._on_component = on_component
+        # Without a probe, SILENT_PORT_LIMIT silent checks are taken as a silent port.
+        self._port_answers = port_answers
 
     async def check_host(self, host: Host) -> HostResult:
         """Run every applicable plugin on every service, one at a time (gentle on the host).
 
         A plugin that fails is noted and skipped. Scope denials (including a
         closed time window) and audit failures propagate: the scan must stop.
+        A host that stops answering ends the run: what was found until then is
+        returned with ``degraded`` set, and the remaining checks are not run.
         """
         result = HostResult()
+        try:
+            await self._check_services(host, result)
+        except HostDegradedError:
+            result.degraded = True
+            result.notes.append(f"{host.address}: stopped answering; remaining checks not run")
+        return result
+
+    async def _check_services(self, host: Host, result: HostResult) -> None:
         answered: dict[str, int] = {}  # per-host plugins that already gave an answer: port
         for service in host.services:
             record = partial(_record, result.checks, host, service)
+            silent = 0  # consecutive checks on this port without an answer
+            answers: bool | None = None  # the port probe's verdict, asked at most once
             for plugin in self._plugins:
                 if not plugin.applies(service):
                     continue
@@ -148,6 +184,17 @@ class CheckEngine:
                     result.notes.append(f"{where}: not run, needs Nmap")
                     record(plugin, "not_run", "needs Nmap")
                     continue
+                handshake_only = plugin.meta.category == "tls"
+                if not handshake_only and answers is None and silent >= SILENT_PORT_LIMIT:
+                    answers = (
+                        await self._port_answers(host, service)
+                        if self._port_answers is not None
+                        else False
+                    )
+                if not handshake_only and answers is False:
+                    result.notes.append(f"{where}: no result (port did not answer)")
+                    record(plugin, "no_result", NO_ANSWER_DETAIL)
+                    continue
                 ctx = self._make_context(host, service, plugin)
                 result.runs += 1
                 try:
@@ -155,10 +202,14 @@ class CheckEngine:
                         observations = await plugin.run(ctx)
                 except _STOP:
                     raise
+                except HostDegradedError:
+                    record(plugin, "no_result", "host stopped answering")
+                    raise
                 except (OSError, TimeoutError) as exc:
                     # Refused, reset, timed out, TLS failed: the check got no answer.
                     result.notes.append(f"{where}: no result ({type(exc).__name__})")
                     record(plugin, "no_result", type(exc).__name__)
+                    silent += 0 if handshake_only else 1
                     continue
                 except Exception as exc:
                     # A bug in the plugin, or an answer it could not handle. Visible,
@@ -166,10 +217,12 @@ class CheckEngine:
                     result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
                     log.warning("plugin_error", check=where, error=repr(exc)[:300])
                     record(plugin, "error", type(exc).__name__)
+                    silent = 0  # it got an answer, one it could not read
                     continue
                 finally:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
+                silent = 0
                 if plugin.meta.per_host:
                     answered[plugin.meta.id] = service.port
                 failed = False
@@ -193,4 +246,3 @@ class CheckEngine:
                 # An observation that could not become a finding is a result lost:
                 # the check cannot vouch for "nothing found".
                 record(plugin, "error" if failed else "ran", "ValueError" if failed else "")
-        return result

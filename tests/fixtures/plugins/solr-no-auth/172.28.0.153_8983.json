@@ -1,0 +1,124 @@
+{
+ "format": 1,
+ "plugin": "solr-no-auth",
+ "address": "172.28.0.153",
+ "hostname": null,
+ "service": {
+  "port": 8983,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/solr/admin/info/system?wt=json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.153:8983/solr/admin/info/system?wt=json",
+    "status": 200,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'none'; base-uri 'none'; connect-src 'self'; form-action 'self'; font-src 'self'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self';"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "content-type",
+      "application/json;charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "content-length",
+      "3212"
+     ]
+    ],
+    "body": "ewogICJyZXNwb25zZUhlYWRlciI6ewogICAgInN0YXR1cyI6MCwKICAgICJRVGltZSI6MwogIH0sCiAgIm1vZGUiOiJzdGQiLAogICJzb2xyX2hvbWUiOiIvdmFyL3NvbHIvZGF0YSIsCiAgImNvcmVfcm9vdCI6Ii92YXIvc29sci9kYXRhIiwKICAibHVjZW5lIjp7CiAgICAic29sci1zcGVjLXZlcnNpb24iOiI5LjExLjAiLAogICAgInNvbHItaW1wbC12ZXJzaW9uIjoiOS4xMS4wIGU2MmNiM2I2NWY5NzlmMTdhZDk4OGExMTU0MmU3YTIxZDQyMjQ0YmMgLSBkc21pbGV5IC0gMjAyNi0wOS0zMCAxNjo0MTo0MCIsCiAgICAibHVjZW5lLXNwZWMtdmVyc2lvbiI6IjkuMTIuMyIsCiAgICAibHVjZW5lLWltcGwtdmVyc2lvbiI6IjkuMTIuMyBmOTY1ZTkzMDY3M2MxZjVjYjQ3OGRjNmE4OTA3ZjVmYzRlZjdiNTM5IC0gMjAyNS0wOS0yNCAwNzo0NDozMSIKICB9LAogICJqdm0iOnsKICAgICJ2ZXJzaW9uIjoiMTcuMC4yMS4xIDE3LjAuMjEuMSsyIiwKICAgICJuYW1lIjoiRWNsaXBzZSBBZG9wdGl1bSBPcGVuSkRLIDY0LUJpdCBTZXJ2ZXIgVk0iLAogICAgInNwZWMiOnsKICAgICAgInZlbmRvciI6Ik9yYWNsZSBDb3Jwb3JhdGlvbiIsCiAgICAgICJuYW1lIjoiSmF2YSBQbGF0Zm9ybSBBUEkgU3BlY2lmaWNhdGlvbiIsCiAgICAgICJ2ZXJzaW9uIjoiMTciCiAgICB9LAogICAgImpyZSI6ewogICAgICAidmVuZG9yIjoiRWNsaXBzZSBBZG9wdGl1bSIsCiAgICAgICJ2ZXJzaW9uIjoiMTcuMC4yMS4xIgogICAgfSwKICAgICJ2bSI6ewogICAgICAidmVuZG9yIjoiRWNsaXBzZSBBZG9wdGl1bSIsCiAgICAgICJuYW1lIjoiT3BlbkpESyA2NC1CaXQgU2VydmVyIFZNIiwKICAgICAgInZlcnNpb24iOiIxNy4wLjIxLjErMiIKICAgIH0sCiAgICAicHJvY2Vzc29ycyI6NCwKICAgICJtZW1vcnkiOnsKICAgICAgImZyZWUiOiIxNTcuNyBNQiIsCiAgICAgICJ0b3RhbCI6IjI1NiBNQiIsCiAgICAgICJtYXgiOiIyNTYgTUIiLAogICAgICAidXNlZCI6Ijk4LjMgTUIgKCUzOC40KSIsCiAgICAgICJyYXciOnsKICAgICAgICAiZnJlZSI6MTY1NDEwNDg4LAogICAgICAgICJ0b3RhbCI6MjY4NDM1NDU2LAogICAgICAgICJtYXgiOjI2ODQzNTQ1NiwKICAgICAgICAidXNlZCI6MTAzMDI0OTY4LAogICAgICAgICJ1c2VkJSI6MzguMzc5NzkxMzc4OTc0OTE1CiAgICAgIH0KICAgIH0sCiAgICAiam14Ijp7CiAgICAgICJjbGFzc3BhdGgiOiJzdGFydC5qYXIiLAogICAgICAiY29tbWFuZExpbmVBcmdzIjpbIi1YbXMyNTZtIiwiLVhteDI1Nm0iLCItWFg6K1VzZUcxR0MiLCItWFg6K1BlcmZEaXNhYmxlU2hhcmVkTWVtIiwiLVhYOitQYXJhbGxlbFJlZlByb2NFbmFibGVkIiwiLVhYOk1heEdDUGF1c2VNaWxsaXM9MjUwIiwiLVhYOitVc2VMYXJnZVBhZ2VzIiwiLVhYOitBbHdheXNQcmVUb3VjaCIsIi1YWDorRXhwbGljaXRHQ0ludm9rZXNDb25jdXJyZW50IiwiLVhsb2c6Z2MqOmZpbGU9L3Zhci9zb2xyL2xvZ3Mvc29scl9nYy5sb2c6dGltZSx1cHRpbWU6ZmlsZWNvdW50PTksZmlsZXNpemU9MjBNIiwiLURzb2xyLmpldHR5LmluZXRhY2Nlc3MuaW5jbHVkZXM9IiwiLURzb2xyLmpldHR5LmluZXRhY2Nlc3MuZXhjbHVkZXM9IiwiLURzb2xyLmxvZy5kaXI9L3Zhci9zb2xyL2xvZ3MiLCItRGpldHR5LnBvcnQ9ODk4MyIsIi1EU1RPUC5QT1JUPTc5ODMiLCItRFNUT1AuS0VZPXNvbHJyb2NrcyIsIi1EamF2YS5pby50bXBkaXI9L3RtcCIsIi1EdXNlci50aW1lem9uZT1VVEMiLCItWFg6LU9taXRTdGFja1RyYWNlSW5GYXN0VGhyb3ciLCItWFg6K0NyYXNoT25PdXRPZk1lbW9yeUVycm9yIiwiLVhYOkVycm9yRmlsZT0vdmFyL3NvbHIvbG9ncy9qdm1fY3Jhc2hfJXAubG9nIiwiLURqZXR0eS5ob21lPS9vcHQvc29sci05LjExLjAvc2VydmVyIiwiLURzb2xyLnNvbHIuaG9tZT0vdmFyL3NvbHIvZGF0YSIsIi1Ec29sci5pbnN0YWxsLmRpcj0vb3B0L3NvbHItOS4xMS4wIiwiLURzb2xyLmluc3RhbGwuc3ltRGlyPS9vcHQvc29sciIsIi1Ec29sci5kZWZhdWx0LmNvbmZkaXI9L29wdC9zb2xyLTkuMTEuMC9zZXJ2ZXIvc29sci9jb25maWdzZXRzL19kZWZhdWx0L2NvbmYiLCItRGxvZzRqLmNvbmZpZ3VyYXRpb25GaWxlPS92YXIvc29sci9sb2c0ajIueG1sIiwiLURzb2xyLmpldHR5Lmhvc3Q9MC4wLjAuMCIsIi1Ec29sci56ay5lbWJlZGRlZC5ob3N0PTAuMC4wLjAiLCItWHNzMjU2ayIsIi1YWDpDb21waWxlQ29tbWFuZD1leGNsdWRlLGNvbS5naXRodWIuYmVubWFuZXMuY2FmZmVpbmUuY2FjaGUuQm91bmRlZExvY2FsQ2FjaGU6OnB1dCIsIi1EamF2YS5zZWN1cml0eS5tYW5hZ2VyIiwiLURqYXZhLnNlY3VyaXR5LnBvbGljeT0vb3B0L3NvbHItOS4xMS4wL3NlcnZlci9ldGMvc2VjdXJpdHkucG9saWN5IiwiLURqYXZhLnNlY3VyaXR5LnByb3BlcnRpZXM9L29wdC9zb2xyLTkuMTEuMC9zZXJ2ZXIvZXRjL3NlY3VyaXR5LnByb3BlcnRpZXMiLCItRHNvbHIuaW50ZXJuYWwubmV0d29yay5wZXJtaXNzaW9uPSoiLCItRGRpc2FibGVBZG1pblVJPWZhbHNlIl0sCiAgICAgICJzdGFydFRpbWUiOiIyMDI2LTEyLTA0VDA2OjM4OjEzLjIwMVoiLAogICAgICAidXBUaW1lTVMiOjU0Njc5CiAgICB9CiAgfSwKICAic2VjdXJpdHkiOnsgfSwKICAic3lzdGVtIjp7CiAgICAibmFtZSI6IkxpbnV4IiwKICAgICJhcmNoIjoiYW1kNjQiLAogICAgImF2YWlsYWJsZVByb2Nlc3NvcnMiOjQsCiAgICAic3lzdGVtTG9hZEF2ZXJhZ2UiOjIuODcxNTgyMDMxMjUsCiAgICAidmVyc2lvbiI6IjYuMTguNDQtZmMtdjEyNTIiLAogICAgImNvbW1pdHRlZFZpcnR1YWxNZW1vcnlTaXplIjozOTUxOTAyNzIwLAogICAgImNwdUxvYWQiOjEuMCwKICAgICJmcmVlTWVtb3J5U2l6ZSI6MzY5NzI5NTM2LAogICAgImZyZWVQaHlzaWNhbE1lbW9yeVNpemUiOjM2OTcyOTUzNiwKICAgICJmcmVlU3dhcFNwYWNlU2l6ZSI6ODA1MzA2MzY4LAogICAgInByb2Nlc3NDcHVMb2FkIjowLjAsCiAgICAicHJvY2Vzc0NwdVRpbWUiOjEzNDkwMDAwMDAwLAogICAgInN5c3RlbUNwdUxvYWQiOjAuMCwKICAgICJ0b3RhbE1lbW9yeVNpemUiOjgwNTMwNjM2OCwKICAgICJ0b3RhbFBoeXNpY2FsTWVtb3J5U2l6ZSI6ODA1MzA2MzY4LAogICAgInRvdGFsU3dhcFNwYWNlU2l6ZSI6ODA1MzA2MzY4LAogICAgIm1heEZpbGVEZXNjcmlwdG9yQ291bnQiOjIwMDAwLAogICAgIm9wZW5GaWxlRGVzY3JpcHRvckNvdW50IjoxNzYKICB9Cn0=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/solr/admin/cores?action=STATUS&indexInfo=false&wt=json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.153:8983/solr/admin/cores?action=STATUS&indexInfo=false&wt=json",
+    "status": 200,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'none'; base-uri 'none'; connect-src 'self'; form-action 'self'; font-src 'self'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self';"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "content-type",
+      "application/json;charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "content-length",
+      "363"
+     ]
+    ],
+    "body": "ewogICJyZXNwb25zZUhlYWRlciI6ewogICAgInN0YXR1cyI6MCwKICAgICJRVGltZSI6MAogIH0sCiAgImluaXRGYWlsdXJlcyI6eyB9LAogICJzdGF0dXMiOnsKICAgICJkZW1vIjp7CiAgICAgICJuYW1lIjoiZGVtbyIsCiAgICAgICJpbnN0YW5jZURpciI6Ii92YXIvc29sci9kYXRhL2RlbW8iLAogICAgICAiZGF0YURpciI6Ii92YXIvc29sci9kYXRhL2RlbW8vZGF0YS8iLAogICAgICAiY29uZmlnIjoic29scmNvbmZpZy54bWwiLAogICAgICAic2NoZW1hIjoibWFuYWdlZC1zY2hlbWEueG1sIiwKICAgICAgInN0YXJ0VGltZSI6IjIwMjYtMTItMDRUMDY6Mzg6MTguNzg0WiIsCiAgICAgICJ1cHRpbWUiOjQ5MTA4CiAgICB9CiAgfQp9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "no authentication plugin is configured",
+  "note": "solr 9.11.0 standalone without security.json (the Docker default), core 'demo': system information and CoreAdmin STATUS answer 200 anonymously."
+ }
+}

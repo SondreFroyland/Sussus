@@ -1,0 +1,75 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.162",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.24.0",
+  "extra_info": "Ubuntu",
+  "os_hint": "Linux",
+  "banner": "nginx 1.24.0 (Ubuntu)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:igor_sysoev:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.24.0:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.162:8080/elmah.axd",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 14:01:28 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "1970"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-aspnet-version",
+      "4.0.30319"
+     ],
+     [
+      "cache-control",
+      "private"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWwgUFVCTElDICItLy9XM0MvL0RURCBYSFRNTCAxLjAgVHJhbnNpdGlvbmFsLy9FTiIgImh0dHA6Ly93d3cudzMub3JnL1RSL3hodG1sMS9EVEQveGh0bWwxLXRyYW5zaXRpb25hbC5kdGQiPg0KPGh0bWwgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPg0KPGhlYWQ+DQogICAgPHRpdGxlPkZvcmJpZGRlbjwvdGl0bGU+DQogICAgPHN0eWxlIHR5cGU9InRleHQvY3NzIj4NCmJvZHkgew0KICAgIGZvbnQtZmFtaWx5OiBWZXJkYW5hOw0KICAgIGZvbnQtc2l6ZTogc21hbGw7DQogICAgZm9udC1zaXplOiA3MCU7DQp9DQoNCmEgew0KICAgIGNvbG9yOiAjMDAzM0NDOw0KfQ0KDQphOnZpc2l0ZWQgew0KICAgIGNvbG9yOiBOYXZ5Ow0KfQ0KDQphOmhvdmVyIHsNCiAgICBjb2xvcjogI0ZGNjYwMDsNCn0NCg0KcHJlLCBjb2RlIHsNCiAgICBmb250LWZhbWlseTogIkNvdXJpZXIgTmV3IiwgQ291cmllcjsNCiAgICBmb250LXNpemU6IDExMCU7DQp9DQoNCmgxIHsNCiAgICBmb250LWZhbWlseTogVmVyZGFuYTsNCiAgICBmb250LXdlaWdodDogbm9ybWFsOw0KICAgIGNvbG9yOiAjMEE2Q0NFOw0KICAgIGZvbnQtc2l6ZTogMTc1JTsNCiAgICBwYWRkaW5nLWJvdHRvbTogMC41ZW07DQogICAgYm9yZGVyLWJvdHRvbTogc29saWQgMXB4IHNpbHZlcjsNCn0NCjwvc3R5bGU+DQo8L2hlYWQ+DQo8Ym9keT4NCiAgICA8aDE+Rm9yYmlkZGVuPC9oMT4NCiAgICA8cD4NCiAgICAgICAgWW91IGFyZSBhdHRlbXB0aW5nIHRvIGFjY2VzcyBFTE1BSCBmcm9tIGEgcmVtb3RlIG1hY2hpbmUgd2hlcmVhcyBpdCANCiAgICAgICAgaXMgY3VycmVudGx5IGNvbmZpZ3VyZWQgbm90IHRvIGFsbG93IHJlbW90ZSBhY2Nlc3MuIFlvdSBjYW4gZW5hYmxlIA0KICAgICAgICByZW1vdGUgYWNjZXNzIGJ5IGFkZGluZyB0aGUgZm9sbG93aW5nIHNlY3Rpb25zIHRvIHRoaXMgd2ViIHNpdGUncw0KICAgICAgICBjb25maWd1cmF0aW9uIGZpbGU6DQogICAgPC9wPg0KPHByZT4NCiZsdDtjb25maWd1cmF0aW9uJmd0Ow0KICAgICZsdDtjb25maWdTZWN0aW9ucyZndDsNCiAgICAgICAgJmhlbGxpcDsNCiAgICAgICAgPHN0cm9uZz4mbHQ7c2VjdGlvbkdyb3VwIG5hbWU9JnF1b3Q7ZWxtYWgmcXVvdDsmZ3Q7DQogICAgICAgICAgICAmbHQ7c2VjdGlvbiBuYW1lPSZxdW90O3NlY3VyaXR5JnF1b3Q7IHR5cGU9JnF1b3Q7RWxtYWguU2VjdXJpdHlTZWN0aW9uSGFuZGxlciwgRWxtYWgmcXVvdDsgLyZndDsNCiAgICAgICAgJmx0Oy9zZWN0aW9uR3JvdXAmZ3Q7PC9zdHJvbmc+DQogICAgICAgICZoZWxsaXA7DQogICAgJmx0Oy9jb25maWdTZWN0aW9ucyZndDsNCiAgICA8c3Ryb25nPiZsdDtlbG1haCZndDsNCiAgICAgICAgJmx0O3NlY3VyaXR5IGFsbG93UmVtb3RlQWNjZXNzPSZxdW90O3llcyZxdW90OyAvJmd0Ow0KICAgICZsdDsvZWxtYWgmZ3Q7PC9zdHJvbmc+DQogICAgJmhlbGxpcDsNCiZsdDsvY29uZmlndXJhdGlvbiZndDsNCjwvcHJlPg0KICAgIDxwPg0KICAgICAgICBOb3RlIHRoYXQgaWYgeW91IGFyZSBydW5uaW5nIHVuZGVyIA0KICAgICAgICA8YSBocmVmPSJodHRwOi8vbXNkbjIubWljcm9zb2Z0LmNvbS9lbi11cy9saWJyYXJ5L21zOTk4MzQxLmFzcHgiPk1lZGl1bSBUcnVzdCBpbiBBU1AuTkVUIDIuMDwvYT4gDQogICAgICAgIG9yIGxhdGVyLCB5b3Ugd2lsbCBhbHNvIG5lZWQgdG8gYWRkIHRoZSANCiAgICAgICAgPGNvZGU+PGEgaHJlZj0iaHR0cDovL21zZG4yLm1pY3Jvc29mdC5jb20vZW4tdXMvbGlicmFyeS9zeXN0ZW0uY29uZmlndXJhdGlvbi5zZWN0aW9uaW5mb3JtYXRpb24ucmVxdWlyZXBlcm1pc3Npb24uYXNweCI+cmVxdWlyZVBlcm1pc3Npb248L2E+PSJmYWxzZSI8L2NvZGU+DQogICAgICAgIGF0dHJpYnV0ZSB0byB0aGUgPGNvZGU+Jmx0O3NlY3Rpb24mZ3Q7PC9jb2RlPiBhYm92ZS4NCiAgICA8L3A+DQo8L2JvZHk+DQo8L2h0bWw+DQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Lab .162: the same without <security> (ELMAH's default): 403 RemoteAccessError, /elmah is not requested."
+ }
+}

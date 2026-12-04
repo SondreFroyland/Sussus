@@ -1,0 +1,76 @@
+{
+ "format": 1,
+ "plugin": "elmah-log-exposed",
+ "address": "172.28.0.166",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.24.0",
+  "extra_info": "",
+  "os_hint": "Ubuntu",
+  "banner": "HTTP/1.1 200 OK Server: nginx/1.24.0 (Ubuntu)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.24.0:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.24.0:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/elmah.axd",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.166:8080/elmah.axd",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 15:33:25 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "4115"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-aspnet-version",
+      "4.0.30319"
+     ],
+     [
+      "cache-control",
+      "private"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWwgUFVCTElDICItLy9XM0MvL0RURCBYSFRNTCAxLjAgVHJhbnNpdGlvbmFsLy9FTiIgImh0dHA6Ly93d3cudzMub3JnL1RSL3hodG1sMS9EVEQveGh0bWwxLXRyYW5zaXRpb25hbC5kdGQiPgo8aHRtbCB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMTk5OS94aHRtbCI+DQoJPGhlYWQ+DQoJCTxtZXRhIGh0dHAtZXF1aXY9IlgtVUEtQ29tcGF0aWJsZSIgY29udGVudD0iSUU9RW11bGF0ZUlFNyIgLz4NCgkJPHRpdGxlPg0KCQkJRXJyb3IgbG9nIGZvciAvIG9uIFJFVi1IT1NULTE2NiAoUGFnZSAjMSkKCQk8L3RpdGxlPg0KCQk8bGluayByZWw9InN0eWxlc2hlZXQiIHR5cGU9InRleHQvY3NzIiBocmVmPSIvZWxtYWguYXhkL3N0eWxlc2hlZXQiIC8+DQoJCTxsaW5rIHJlbD0iYWx0ZXJuYXRlIiB0eXBlPSJhcHBsaWNhdGlvbi9yc3MreG1sIiB0aXRsZT0iUlNTIiBocmVmPSIvZWxtYWguYXhkL3JzcyIgLz4NCgkJPG1ldGEgaHR0cC1lcXVpdj0icmVmcmVzaCIgY29udGVudD0iNjAiIC8+DQoKCTwvaGVhZD4NCgk8Ym9keT4NCgkJPGgxIGlkPSJQYWdlVGl0bGUiPg0KCQkJRXJyb3IgTG9nIGZvciA8c3BhbiBpZD0iQXBwbGljYXRpb25OYW1lIiB0aXRsZT0iLyI+LyBvbiBSRVYtSE9TVC0xNjY8L3NwYW4+CgkJPC9oMT4NCgkJPHVsIGlkPSJTcGVlZExpc3QiPg0KCQkJPGxpPjxhIGhyZWY9Ii9lbG1haC5heGQvcnNzIiB0aXRsZT0iUlNTIGZlZWQgb2YgcmVjZW50IGVycm9ycyI+UlNTIEZlZWQ8L2E+PC9saT48bGk+PGEgaHJlZj0iL2VsbWFoLmF4ZC9kaWdlc3Ryc3MiIHRpdGxlPSJSU1MgZmVlZCBvZiBlcnJvcnMgd2l0aGluIHJlY2VudCBkYXlzIj5SU1MgRGlnZXN0PC9hPjwvbGk+PGxpPjxhIGhyZWY9Ii9lbG1haC5heGQvZG93bmxvYWQiIHRpdGxlPSJEb3dubG9hZCB0aGUgZW50aXJlIGxvZyBhcyBDU1YiPkRvd25sb2FkIExvZzwvYT48L2xpPjxsaT48YSBocmVmPSJodHRwOi8vZWxtYWguZ29vZ2xlY29kZS5jb20vIiB0aXRsZT0iRG9jdW1lbnRhdGlvbiwgZGlzY3Vzc2lvbnMsIGlzc3VlcyBhbmQgbW9yZSI+SGVscDwvYT48L2xpPjxsaT48YSBocmVmPSIvZWxtYWguYXhkL2Fib3V0IiB0aXRsZT0iSW5mb3JtYXRpb24gYWJvdXQgdGhpcyB2ZXJzaW9uIGFuZCBidWlsZCI+QWJvdXQ8L2E+PC9saT4KCQk8L3VsPjxwPkVycm9ycyAxIHRvIDIgb2YgdG90YWwgMiAocGFnZSAxIG9mIDEpLiBTdGFydCB3aXRoIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTEwIiByZWw9InN0YXJ0Ij4xMDwvYT4sIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTE1IiByZWw9InN0YXJ0Ij4xNTwvYT4sIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTIwIiByZWw9InN0YXJ0Ij4yMDwvYT4sIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTI1IiByZWw9InN0YXJ0Ij4yNTwvYT4sIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTMwIiByZWw9InN0YXJ0Ij4zMDwvYT4sIDxhIGhyZWY9Ii9lbG1haC5heGQ/cGFnZT0xJmFtcDtzaXplPTUwIiByZWw9InN0YXJ0Ij41MDwvYT4gb3IgPGEgaHJlZj0iL2VsbWFoLmF4ZD9wYWdlPTEmYW1wO3NpemU9MTAwIiByZWw9InN0YXJ0Ij4xMDA8L2E+IGVycm9ycyBwZXIgcGFnZS48L3A+DQoJCTx0YWJsZSBpZD0iRXJyb3JMb2ciIGNlbGxzcGFjaW5nPSIwIiBzdHlsZT0iYm9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlOyI+DQoJCQk8dHI+DQoJCQkJPHRoIGNsYXNzPSJob3N0LWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPkhvc3Q8L3RoPjx0aCBjbGFzcz0iY29kZS1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij5Db2RlPC90aD48dGggY2xhc3M9InR5cGUtY29sIiBzdHlsZT0id2hpdGUtc3BhY2U6bm93cmFwOyI+VHlwZTwvdGg+PHRoIGNsYXNzPSJlcnJvci1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij5FcnJvcjwvdGg+PHRoIGNsYXNzPSJ1c2VyLWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPlVzZXI8L3RoPjx0aCBjbGFzcz0iZGF0ZS1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij5EYXRlPC90aD48dGggY2xhc3M9InRpbWUtY29sIiBzdHlsZT0id2hpdGUtc3BhY2U6bm93cmFwOyI+VGltZTwvdGg+CgkJCTwvdHI+PHRyIGNsYXNzPSJldmVuLXJvdyI+DQoJCQkJPHRkIGNsYXNzPSJob3N0LWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPlJFVi1IT1NULTE2NjwvdGQ+PHRkIGNsYXNzPSJjb2RlLWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPjxzcGFuIHRpdGxlPSJJbnRlcm5hbCBTZXJ2ZXIgRXJyb3IiPjUwMDwvc3Bhbj48L3RkPjx0ZCBjbGFzcz0idHlwZS1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij48c3BhbiB0aXRsZT0iU3lzdGVtLldlYi5IYW5kbGVycy5UcmFjZU5vdEF2YWlsYWJsZUV4Y2VwdGlvbiI+VHJhY2VOb3RBdmFpbGFibGU8L3NwYW4+PC90ZD48dGQgY2xhc3M9ImVycm9yLWNvbCI+PHNwYW4+VHJhY2UgRXJyb3I8L3NwYW4+IDxhIGhyZWY9Ii9lbG1haC5heGQvZGV0YWlsP2lkPWM4YTUzODM4LTZlODUtNDZkMS05NGJjLTUxZThmNDUyYjVlNyI+RGV0YWlscyZoZWxsaXA7PC9hPjwvdGQ+PHRkIGNsYXNzPSJ1c2VyLWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPiZuYnNwOzwvdGQ+PHRkIGNsYXNzPSJkYXRlLWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPjxzcGFuIHRpdGxlPSJGcmlkYXksIDA0IERlY2VtYmVyIDIwMjYiPjEyLzA0LzIwMjY8L3NwYW4+PC90ZD48dGQgY2xhc3M9InRpbWUtY29sIiBzdHlsZT0id2hpdGUtc3BhY2U6bm93cmFwOyI+PHNwYW4gdGl0bGU9IjE1OjMzOjI1Ij4xNTozMzwvc3Bhbj48L3RkPgoJCQk8L3RyPjx0ciBjbGFzcz0ib2RkLXJvdyI+DQoJCQkJPHRkIGNsYXNzPSJob3N0LWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPlJFVi1IT1NULTE2NjwvdGQ+PHRkIGNsYXNzPSJjb2RlLWNvbCIgc3R5bGU9IndoaXRlLXNwYWNlOm5vd3JhcDsiPjxzcGFuIHRpdGxlPSJOb3QgRm91bmQiPjQwNDwvc3Bhbj48L3RkPjx0ZCBjbGFzcz0idHlwZS1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij48c3BhbiB0aXRsZT0iU3lzdGVtLldlYi5IdHRwRXhjZXB0aW9uIj5IdHRwPC9zcGFuPjwvdGQ+PHRkIGNsYXNzPSJlcnJvci1jb2wiPjxzcGFuPlRoZSBmaWxlICYjMzk7L3YyL0RlZmF1bHQuYXNweCYjMzk7IGRvZXMgbm90IGV4aXN0Ljwvc3Bhbj4gPGEgaHJlZj0iL2VsbWFoLmF4ZC9kZXRhaWw/aWQ9NWJkYWIyZDctZDdjMC00NDA4LTkyYjMtZGFhZTZkZDY5YzllIj5EZXRhaWxzJmhlbGxpcDs8L2E+PC90ZD48dGQgY2xhc3M9InVzZXItY29sIiBzdHlsZT0id2hpdGUtc3BhY2U6bm93cmFwOyI+Jm5ic3A7PC90ZD48dGQgY2xhc3M9ImRhdGUtY29sIiBzdHlsZT0id2hpdGUtc3BhY2U6bm93cmFwOyI+PHNwYW4gdGl0bGU9IkZyaWRheSwgMDQgRGVjZW1iZXIgMjAyNiI+MTIvMDQvMjAyNjwvc3Bhbj48L3RkPjx0ZCBjbGFzcz0idGltZS1jb2wiIHN0eWxlPSJ3aGl0ZS1zcGFjZTpub3dyYXA7Ij48c3BhbiB0aXRsZT0iMTU6MzM6MjUiPjE1OjMzPC9zcGFuPjwvdGQ+CgkJCTwvdHI+CgkJPC90YWJsZT48cD48L3A+DQoJCTxwIGlkPSJGb290ZXIiPjxzcGFuPlBvd2VyZWQgYnkgPGEgaHJlZj0iaHR0cDovL2VsbWFoLmdvb2dsZWNvZGUuY29tLyI+RUxNQUg8L2E+LCB2ZXJzaW9uIDEuMi4xNDcwNi45NTUuIENvcHlyaWdodCAoYykgMjAwNCwgQXRpZiBBeml6LiBBbGwgcmlnaHRzIHJlc2VydmVkLiBMaWNlbnNlZCB1bmRlciA8YSBocmVmPSJodHRwOi8vd3d3LmFwYWNoZS5vcmcvbGljZW5zZXMvTElDRU5TRS0yLjAiPkFwYWNoZSBMaWNlbnNlLCBWZXJzaW9uIDIuMDwvYT4uIDwvc3Bhbj5TZXJ2ZXIgZGF0ZSBpcyBGcmlkYXksIDA0IERlY2VtYmVyIDIwMjYuIFNlcnZlciB0aW1lIGlzIDE1OjMzOjI1LiBBbGwgZGF0ZXMgYW5kIHRpbWVzIGRpc3BsYXllZCBhcmUgaW4gdGhlIFVUQyB6b25lLiBUaGlzIGxvZyBpcyBwcm92aWRlZCBieSB0aGUgWE1MIEZpbGUtQmFzZWQgRXJyb3IgTG9nLjwvcD4KCTwvYm9keT4NCgo8L2h0bWw+DQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Not in the lab (temporary container on .166, 2026-12-04, review round 3): the .161 image with no errors planted, scanned with the default checks (connect engine). aspnet-trace-exposed (/trace.axd, 500) and docker-registry-open (/v2/, 404) ran first and ELMAH logged both: the 'empty' log lists the scan's own two entries and is reported as High.",
+  "contains": "may include errors this scan caused"
+ }
+}

@@ -107,13 +107,75 @@ def release_numbers(version: str) -> tuple[int, ...] | None:
     return None if key is None else tuple(component[0] for component in key[0])
 
 
+# Comparator text that CNAs write into a CVE record's "version" field instead of
+# lessThan: GitHub's advisory ranges (">= 3.6.0, < 3.6.14", "< 3.5.33", "= 2.0.2",
+# about 34,000 rows in the CVE List of 2026-12-04), GitLab's (">=15.0, <15.9.6")
+# and others'. Only this strict shape is read: one to four comparators, separated
+# by a comma or spaces, each an operator and a version without spaces. Anything
+# else ("< commit 2c26939", "=> 2.3.21", "< 7.10 to 7.11") stays an exact version,
+# which compares with nothing.
+_COMPARATOR = re.compile(rf"(<=|>=|<|>|=)[ ]*([^\s,<>=]{{1,{MAX_VERSION_CHARS}}})")
+_SEPARATOR = re.compile(r"[ ]*,[ ]*|[ ]+")
+_MAX_COMPARATORS = 4
+
+
+def comparators(text: str) -> tuple[tuple[str, str], ...] | None:
+    """The (operator, version) pairs of a comparator text; None if it is not one."""
+    text = text.strip()
+    if not text or text[0] not in "<>=" or len(text) > 4 * MAX_VERSION_CHARS:
+        return None
+    pairs: list[tuple[str, str]] = []
+    position = 0
+    while position < len(text) and len(pairs) < _MAX_COMPARATORS:
+        if pairs:
+            gap = _SEPARATOR.match(text, position)
+            if gap is None or gap.end() == position:
+                return None
+            position = gap.end()
+        found = _COMPARATOR.match(text, position)
+        if found is None:
+            return None
+        pairs.append((found.group(1), found.group(2)))
+        position = found.end()
+    return tuple(pairs) if position == len(text) else None
+
+
+def _satisfies(version: str, pairs: tuple[tuple[str, str], ...]) -> bool | None:
+    undecided = False
+    for operator, bound in pairs:
+        order = compare(version, bound)
+        if order is None:
+            undecided = True  # another comparator may still exclude the version
+            continue
+        holds = {
+            "<": order < 0,
+            "<=": order <= 0,
+            ">": order > 0,
+            ">=": order >= 0,
+            "=": order == 0,
+        }[operator]
+        if not holds:
+            return False
+    return None if undecided else True
+
+
 def in_range(version: str, affected: Affected) -> bool | None:
     """Whether ``version`` is covered by one applicability row; None when undecidable.
 
-    A row without a version and without bounds means "all versions".
+    A row without a version and without bounds means "all versions". A version
+    field holding comparator text (see :func:`comparators`) is read as the
+    range it states. An affected row needs an upper bound or "=" for that: a
+    lower bound alone (">= 8.0.0") would report every later release, fixed or
+    not; as an unaffected row it is read ("fixed from 8.5.4 on").
     """
     if affected.version_type.strip().lower() in _NOT_UPSTREAM:
         return None
+    pairs = comparators(affected.version) if affected.version else None
+    if pairs is not None:
+        bounded = any(operator in ("<", "<=", "=") for operator, _ in pairs)
+        if not bounded and affected.status != "unaffected":
+            return None
+        return _satisfies(version, pairs)
     if affected.version:
         if version.strip().lower() == affected.version.strip().lower():
             return True  # identical text needs no ordering

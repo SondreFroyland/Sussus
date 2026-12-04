@@ -149,3 +149,32 @@ def test_own_system_confirmation_asks_about_ownership(tmp_path: Path) -> None:
 
     assert confirm_authorization(eng, supplied=None, prompt=prompt) == "interactive"
     assert "own or run every target" in asked[0]
+
+
+def test_web_off_writes_no_web_section(tmp_path: Path) -> None:
+    loaded = build(_own(), NOW, tmp_path / "e.yaml")
+    assert b"web:" not in loaded.raw
+    assert loaded.engagement.web.level == "off"
+
+
+def test_web_draft_round_trips(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="full",
+        web_intrusive=True,
+        web_targets=["http://192.168.1.10:8080/app/"],
+        web_environment="production",
+        web_forms_allow=["/app/comments"],
+    )
+    web = build(draft, NOW, tmp_path / "e.yaml").engagement.web
+    assert (web.level, web.intrusive) == ("full", True)
+    (target,) = web.targets
+    assert target.label == "http://192.168.1.10:8080/app/"
+    assert target.environment == "production"
+    assert target.forms.allow == ("/app/comments",)
+
+
+def test_web_target_outside_the_targets_is_reported(tmp_path: Path) -> None:
+    draft = _own(web_level="passive", web_targets=["https://other.example/"])
+    with pytest.raises(DraftError) as info:
+        build(draft, NOW, tmp_path / "e.yaml")
+    assert any("not listed in scope.include" in p for p in info.value.problems)

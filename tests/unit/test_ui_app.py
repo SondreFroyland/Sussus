@@ -433,3 +433,49 @@ def test_pages_are_english_only(ui: UiApp) -> None:
     assert get(ui, "/lang?l=nb&next=/").status == 404
     # Reports can still be written in Norwegian.
     assert '<option value="nb"' in body(get(ui, "/new?profile=quick"))
+
+
+def _production_form(port: int) -> dict[str, str]:
+    return own_system_form(
+        port,
+        web_level="full",
+        web_targets=f"http://127.0.0.1:{port}/",
+        web_environment="production",
+        web_forms_allow="/comments",
+    )
+
+
+def test_production_needs_the_checkbox(ui: UiApp, tmp_path: Path, http_port: int) -> None:
+    response = post(ui, "/new", _production_form(http_port))
+    page = body(response)
+    assert response.status == 200, page
+    assert 'name="confirm_production"' in page
+    assert f"http://127.0.0.1:{http_port}/" in page
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    expect = re.search(r'data-expect="([^"]+)"', page)
+    assert pending and expect
+    response = post(ui, "/start", {"pending": pending.group(1), "confirm": expect.group(1)})
+    assert response.status == 200
+    assert "production" in body(response).lower()
+    assert ui.job is None
+    assert _Handler.connections == 0
+    assert not (tmp_path / "engagements").exists()
+
+
+def test_production_with_the_checkbox_starts(ui: UiApp, tmp_path: Path, http_port: int) -> None:
+    pending, engagement_id = preview(ui, _production_form(http_port))
+    fields = {"pending": pending, "confirm": engagement_id, "confirm_production": "on"}
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")
+    log = tmp_path / "audit" / f"{engagement_id}.jsonl"
+    events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    authorized = next(e for e in events if e["event"] == "scan_authorized")
+    assert authorized["data"]["production_confirmed"] == "interactive"
+    assert authorized["data"]["web"]["level"] == "full"
+
+
+def test_no_checkbox_without_production(ui: UiApp, http_port: int) -> None:
+    form = own_system_form(http_port, web_level="passive")
+    assert 'name="confirm_production"' not in body(post(ui, "/new", form))

@@ -4,7 +4,8 @@
 # IP ranges per check family (one compose.d file each, so families never edit
 # the same file):
 #   base lab .10-.32, .53, .99   reference .12-.14, .33   tls .40-.49   ssh .60-.64
-#   web .70-.79   services .80-.98   smb/rdp/dns .100-.119   scanner .250
+#   web .70-.79   services .80-.98   smb/rdp/dns .100-.119   devops .120-.129
+#   web application .130-.139   scanner .250
 services:
   redis-auth:
     image: redis:6.2

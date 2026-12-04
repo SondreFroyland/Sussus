@@ -1,0 +1,99 @@
+{
+ "format": 1,
+ "plugin": "symfony-profiler-exposed",
+ "address": "172.28.0.143",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.143:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "host",
+      "172.28.0.143:8080"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "cache-control",
+      "no-cache, private"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:54 GMT"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sPjxoZWFkPjx0aXRsZT5zeW1mb255IGxhYjwvdGl0bGU+PC9oZWFkPjxib2R5PjxoMT5zeW1mb255IGxhYjwvaDE+PGEgaHJlZj0iL19wcm9maWxlci9sYXRlc3QiPmxhdGVzdCBwcm9maWxlPC9hPiA8YSBocmVmPSIvX3Byb2ZpbGVyL3BocGluZm8iPnBocGluZm88L2E+IDxhIGhyZWY9Ii9fd2R0L2FiY2RlZiI+dG9vbGJhcjwvYT48L2JvZHk+PC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/_profiler/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.143:8080/_profiler/",
+    "status": 404,
+    "headers": [
+     [
+      "host",
+      "172.28.0.143:8080"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "cache-control",
+      "no-cache, private"
+     ],
+     [
+      "date",
+      "Thu, 03 Dec 2026 22:57:55 GMT"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+CiAgICA8bWV0YSBjaGFyc2V0PSJVVEYtOCIgLz4KICAgIDxtZXRhIG5hbWU9InJvYm90cyIgY29udGVudD0ibm9pbmRleCxub2ZvbGxvdyxub2FyY2hpdmUiIC8+CiAgICA8dGl0bGU+QW4gRXJyb3IgT2NjdXJyZWQ6IE5vdCBGb3VuZDwvdGl0bGU+CiAgICA8bGluayByZWw9Imljb24iIGhyZWY9ImRhdGE6aW1hZ2Uvc3ZnK3htbCw8c3ZnIHhtbG5zPSUyMmh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnJTIyIHZpZXdCb3g9JTIyMCAwIDEyOCAxMjglMjI+PHRleHQgeT0lMjIxLjJlbSUyMiBmb250LXNpemU9JTIyOTYlMjI+4p2MPC90ZXh0Pjwvc3ZnPiIgLz4KICAgIDxzdHlsZT5ib2R5IHsgYmFja2dyb3VuZC1jb2xvcjogI2ZmZjsgY29sb3I6ICMyMjI7IGZvbnQ6IDE2cHgvMS41IC1hcHBsZS1zeXN0ZW0sIEJsaW5rTWFjU3lzdGVtRm9udCwgIlNlZ29lIFVJIiwgUm9ib3RvLCAiSGVsdmV0aWNhIE5ldWUiLCBBcmlhbCwgc2Fucy1zZXJpZjsgbWFyZ2luOiAwOyB9Ci5jb250YWluZXIgeyBtYXJnaW46IDMwcHg7IG1heC13aWR0aDogNjAwcHg7IH0KaDEgeyBjb2xvcjogI2RjMzU0NTsgZm9udC1zaXplOiAyNHB4OyB9CmgyIHsgZm9udC1zaXplOiAxOHB4OyB9PC9zdHlsZT4KPC9oZWFkPgo8Ym9keT4KPGRpdiBjbGFzcz0iY29udGFpbmVyIj4KICAgIDxoMT5Pb3BzISBBbiBFcnJvciBPY2N1cnJlZDwvaDE+CiAgICA8aDI+VGhlIHNlcnZlciByZXR1cm5lZCBhICI0MDQgTm90IEZvdW5kIi48L2gyPgoKICAgIDxwPgogICAgICAgIFNvbWV0aGluZyBpcyBicm9rZW4uIFBsZWFzZSBsZXQgdXMga25vdyB3aGF0IHlvdSB3ZXJlIGRvaW5nIHdoZW4gdGhpcyBlcnJvciBvY2N1cnJlZC4KICAgICAgICBXZSB3aWxsIGZpeCBpdCBhcyBzb29uIGFzIHBvc3NpYmxlLiBTb3JyeSBmb3IgYW55IGluY29udmVuaWVuY2UgY2F1c2VkLgogICAgPC9wPgo8L2Rpdj4KPC9ib2R5Pgo8L2h0bWw+",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "The same Symfony app in prod: no X-Debug-Token, /_profiler/ is a 404 (lab .143)."
+ }
+}

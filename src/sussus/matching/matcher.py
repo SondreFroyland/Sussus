@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NamedTuple
 
 from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23, quote_value
 from sussus.discovery.models import Host, Service
@@ -101,6 +102,120 @@ def _contains(row: Affected, cpe: Cpe) -> bool | None:
     return True if 0 in orders else None if None in orders else False
 
 
+def _edition(row: Affected, cpe: Cpe, paired: bool) -> bool | None:
+    """Whether the row's software edition covers the detected one; None when unknown.
+
+    NVD lists some versions for one edition only (Consul: "enterprise" or
+    "community"). A row for "*" covers every edition, and so does a row for
+    "-" (no edition) on its own (CVE-2023-0845: "Consul and Consul
+    Enterprise"). A "-" row is the ordinary release, so it also covers a
+    detected "*" (Nmap, or a check that cannot tell): Jenkins lists "-"
+    (weekly) beside "lts", BIND "-" beside "supported_preview", and none of
+    them has a "community" edition. Only a detected concrete edition is
+    excluded by a "-" row the same source pairs with other editions
+    (``paired``): CVE-2025-11374 lists consul "-" < 1.22.0 beside enterprise
+    < 1.21.6, fixed in Enterprise 1.21.6, so Enterprise 1.21.6 is not
+    affected. A concrete edition covers the same detected edition, "-" and
+    "community" counting as the same. Against a detected "*", a row for a
+    concrete edition is a conditional match.
+    """
+    wanted = _row_edition(row)
+    if wanted == ANY or (wanted == NA and (not paired or cpe.sw_edition == ANY)):
+        return True
+    if cpe.sw_edition == ANY:
+        return None
+    return _same_edition(cpe.sw_edition) == _same_edition(wanted)
+
+
+def _row_edition(row: Affected) -> str:
+    try:
+        return parse_cpe23(row.cpe).sw_edition if row.cpe else ANY
+    except ValueError:
+        return ANY  # _contains already calls this row undecidable
+
+
+def _same_edition(value: str) -> str:
+    return "community" if value == NA else plain(value).lower()
+
+
+# The editions of the products whose rows name one (Consul): a version that
+# every one of them lists as affected is affected whatever the edition.
+_EVERY_EDITION = frozenset({"community", "enterprise"})
+
+
+def _editions_text(editions: tuple[str, ...]) -> str:
+    if len(editions) == 1:
+        return f"the {editions[0]} edition"
+    return f"the {', '.join(editions[:-1])} and {editions[-1]} editions"
+
+
+def _every_version(row: Affected) -> bool:
+    """A row that names no version at all, such as a CNA's "All" or an empty versions list."""
+    if row.version or row.start_incl or row.start_excl or row.end_incl or row.end_excl:
+        return False
+    try:
+        return not row.cpe or parse_cpe23(row.cpe).version == ANY
+    except ValueError:
+        return False
+
+
+# CVE List records name the product in free text, and the Apache CNA writes vendor
+# "Apache Software Foundation" (sometimes "Apache" or "n/a") and product "Apache
+# CouchDB", stored as apache_software_foundation:apache_couchdb, where NVD says
+# apache:couchdb (seen for CouchDB, Solr, Camel, OFBiz, DolphinScheduler in the
+# CVE List of 2026-12-04, e.g. CVE-2022-24706, CVE-2024-45216). A lookup of
+# apache:<product> also reads the CVE List and ADP rows under those spellings.
+APACHE_CNA_VENDOR = "apache_software_foundation"
+
+
+# Other CNA spellings of one CPE product, read from the CVE List: the GitHub CNA
+# names a product by its GitHub organisation (etcd-io/etcd in CVE-2026-73499).
+CNA_SPELLINGS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("etcd", "etcd"): (("etcd-io", "etcd"),),
+}
+
+
+def _spellings(vendor: str, product: str) -> tuple[tuple[str, str], ...]:
+    """Other (vendor, product) spellings whose CNA and ADP rows mean the same product."""
+    if (vendor, product) in CNA_SPELLINGS:
+        return CNA_SPELLINGS[(vendor, product)]
+    if vendor != "apache" or product.startswith("apache_"):
+        return ()
+    named = f"apache_{product}"
+    return ((APACHE_CNA_VENDOR, product), (APACHE_CNA_VENDOR, named), (vendor, named))
+
+
+def _rows(db: VulnDb, cpe: Cpe) -> list[tuple[str, Affected]]:
+    """Every row about the CPE's product: its own spelling, then CNA/ADP aliases.
+
+    ADP rows read through an alias count only for a CVE that neither NVD nor a
+    CNA lists for the product: CISA-ADP writes generic "< fix" ranges
+    (CVE-2024-38472: httpd "< 2.4.60", where NVD and the CNA start at 2.4.0).
+    """
+    vendor, product = cpe.vendor.lower(), cpe.product.lower()
+    rows = db.affected_for(vendor, product)
+    aliased: list[tuple[str, Affected]] = []
+    for alias in _spellings(vendor, product):
+        aliased += [(cve, row) for cve, row in db.affected_for(*alias) if row.source != "nvd"]
+    stated = {cve for cve, row in rows + aliased if not row.source.startswith("adp:")}
+    rows += [
+        (cve, row) for cve, row in aliased if not row.source.startswith("adp:") or cve not in stated
+    ]
+    return list(dict.fromkeys(rows))
+
+
+class _Listed(NamedTuple):
+    """What one source lists for a CVE that covers the detected version."""
+
+    criterion: str
+    platform: bool  # only together with another component (NVD AND configuration)
+    editions: tuple[str, ...]  # only for these editions, and the detected one is unknown
+
+    @property
+    def conditional(self) -> bool:
+        return self.platform or bool(self.editions)
+
+
 def _criterion_text(row: Affected) -> str:
     name = _TRAILING_ANY.sub("", row.cpe) or row.raw_product or f"{row.vendor}:{row.product}"
     bounds = [
@@ -126,26 +241,68 @@ def match_service(db: VulnDb, service: Service) -> list[CveMatch]:
     A service without a detected version gets nothing: listing every CVE of a
     product would bury the report in guesses.
     """
-    # cve id -> source -> (criterion text, conditional)
-    found: dict[str, dict[str, tuple[str, bool]]] = {}
+    found: dict[str, dict[str, _Listed]] = {}
     origin: dict[str, Cpe] = {}
     unclear: dict[str, set[str]] = {}
     for cpe in versioned_cpes(service):
         groups: dict[tuple[str, str], list[Affected]] = {}
-        for cve_id, row in db.affected_for(cpe.vendor.lower(), cpe.product.lower()):
+        for cve_id, row in _rows(db, cpe):
             groups.setdefault((cve_id, row.source), []).append(row)
+        # Sources that state versions for a CVE. Against them, a CNA or ADP that
+        # names no version at all ("All", CVE-2018-17188 on CouchDB, which NVD
+        # bounds at < 2.3.0) is undecidable, not "every version".
+        versioned: dict[str, set[str]] = {}
         for (cve_id, source), rows in groups.items():
-            hits = [r for r in rows if r.status == "affected" and _contains(r, cpe)]
+            if not all(_every_version(r) for r in rows):
+                versioned.setdefault(cve_id, set()).add(source)
+        for (cve_id, source), rows in groups.items():
+            stated = versioned.get(cve_id, set())
+            if source != "nvd" and stated and source not in stated:
+                continue
+            paired = any(_row_edition(r) not in (ANY, NA) for r in rows)
+            hits = [
+                (r, edition)
+                for r in rows
+                if r.status == "affected"
+                and (edition := _edition(r, cpe, paired)) is not False
+                and _contains(r, cpe)
+            ]
             if not hits or _CVE_ID.fullmatch(cve_id) is None:
                 continue
-            exclusions = [_contains(r, cpe) for r in rows if r.status == "unaffected"]
+            exclusions = []
+            for r in rows:
+                if r.status == "unaffected" and (edition := _edition(r, cpe, paired)) is not False:
+                    excluded = _contains(r, cpe)
+                    exclusions.append(None if excluded and edition is None else excluded)
             if True in exclusions:
                 continue
             if None in exclusions:
                 unclear.setdefault(cve_id, set()).add(source)
             # Conditional only if the source has no unconditional statement that matches.
-            conditional = all(r.conditional for r in hits)
-            found.setdefault(cve_id, {}).setdefault(source, (_criterion_text(hits[0]), conditional))
+            listed = [
+                _Listed(
+                    _criterion_text(r),
+                    r.conditional,
+                    () if edition else (_same_edition(_row_edition(r)),),
+                )
+                for r, edition in hits
+            ]
+            best = next((item for item in listed if not item.conditional), None)
+            # Rows for every edition that all cover the version: the edition does not matter.
+            by_edition: dict[str, _Listed] = {}
+            for item in listed:
+                if item.editions and not item.platform:
+                    by_edition.setdefault(item.editions[0], item)
+            if best is None and by_edition.keys() >= _EVERY_EDITION:
+                criteria = " and ".join(by_edition[e].criterion for e in sorted(by_edition))
+                best = _Listed(criteria, False, ())
+            if best is None:
+                best = _Listed(
+                    listed[0].criterion,
+                    any(item.platform for item in listed),
+                    tuple(sorted({e for item in listed for e in item.editions})),
+                )
+            found.setdefault(cve_id, {}).setdefault(source, best)
             origin.setdefault(cve_id, cpe)
 
     hint = packaged_by(service)
@@ -153,12 +310,19 @@ def match_service(db: VulnDb, service: Service) -> list[CveMatch]:
     for cve_id in sorted(found):
         by_source = found[cve_id]
         sources = tuple(sorted(by_source, key=_trust))
-        notes = [
-            f"{_label(s)} lists the product as vulnerable only in combination with another"
-            " component (platform or configuration)."
-            for s in sources
-            if by_source[s][1]
-        ]
+        notes = []
+        for s in sources:
+            if by_source[s].platform:
+                notes.append(
+                    f"{_label(s)} lists the product as vulnerable only in combination with"
+                    " another component (platform or configuration)."
+                )
+            if by_source[s].editions:
+                notes.append(
+                    f"{_label(s)} lists the affected versions for"
+                    f" {_editions_text(by_source[s].editions)} only, and the detected edition"
+                    " is unknown."
+                )
         notes += [
             f"{_label(s)} also lists unaffected versions that could not be compared with"
             " the detected version."
@@ -177,8 +341,8 @@ def match_service(db: VulnDb, service: Service) -> list[CveMatch]:
                 version=_joined(cpe.version, cpe.update),
                 cpe=cpe.format(),
                 sources=sources,
-                criteria=tuple(by_source[s][0] for s in sources),
-                conditional=any(by_source[s][1] for s in sources),
+                criteria=tuple(by_source[s].criterion for s in sources),
+                conditional=any(by_source[s].conditional for s in sources),
                 notes=tuple(notes),
             )
         )
@@ -224,7 +388,7 @@ def _references(record: CveRecord) -> tuple[Reference, ...]:
 
 
 def _cve_finding(
-    db: VulnDb, host: Host, service: Service, match: CveMatch, now: datetime
+    db: VulnDb, host: Host, service: Service, match: CveMatch, now: datetime, seen: str = ""
 ) -> Finding | None:
     record = db.cve(match.cve_id) or CveRecord(match.cve_id)
     if record.state == "REJECTED":
@@ -251,7 +415,7 @@ def _cve_finding(
         f"{_label(source)} lists {criterion} as affected"
         for source, criterion in zip(match.sources, match.criteria, strict=True)
     )
-    seen = observed(service, cpe, match.version)
+    seen = seen or observed(service, cpe, match.version)
     summary = " ".join((f"{seen}; {listed}.", _VERSION_ONLY, *match.notes))
     product = service.product or plain(cpe.product)
     description = record.description
@@ -306,16 +470,30 @@ def component_findings(
 
     The component is matched like a service whose product is the package: by
     the rows OSV stored under vendor "npm", and by free-text CNA rows with the
-    same product name.
+    same product name. A "cpe" component is matched by its CPE name, with its
+    edition when the check knows it, and the evidence says where the check
+    read the version ("GET /api/v1/status/buildinfo reports Prometheus 3.16.0").
     """
+    seen = ""
     try:
         if component.ecosystem == "npm":
             vendor, product = OSV_VENDOR, package_product(component.name)
             label = f"{component.name} (JavaScript library)"
+            banner = f"{component.name} {component.version} loaded from {component.seen_at}"
         else:
             vendor, _, product = component.name.partition(":")
-            label = product.replace("\\", "")
-        cpe = Cpe(part="a", vendor=vendor, product=product, version=quote_value(component.version))
+            label = component.display_name or product.replace("\\", "")
+            where = component.seen_at
+            where = f"GET {where}" if where.startswith("/") else where[:1].upper() + where[1:]
+            seen = banner = f"{where} reports {label} {component.version}"
+        edition = quote_value(component.edition) if component.edition else ANY
+        cpe = Cpe(
+            part="a",
+            vendor=vendor,
+            product=product,
+            version=quote_value(component.version),
+            sw_edition=edition,
+        )
     except ValueError:
         return []
     library = Service(
@@ -324,14 +502,14 @@ def component_findings(
         name=service.name,
         product=label,
         version=component.version,
-        banner=f"{component.name} {component.version} loaded from {component.seen_at}"[:500],
+        banner=banner[:500],
         cpe23=(cpe.format(),),
         detection="banner",
     )
     findings = []
     for match in match_service(db, library):
-        finding = _cve_finding(db, host, library, match, now)
+        finding = _cve_finding(db, host, library, match, now, seen[:500])
         if finding is not None:
             findings.append(finding)
-    eol = eol_finding(db, host, library, now)
+    eol = eol_finding(db, host, library, now, seen=seen[:500])
     return findings if eol is None else [*findings, eol]

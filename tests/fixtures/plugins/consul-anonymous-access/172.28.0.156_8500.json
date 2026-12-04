@@ -1,0 +1,183 @@
+{
+ "format": 1,
+ "plugin": "consul-anonymous-access",
+ "address": "172.28.0.156",
+ "hostname": null,
+ "service": {
+  "port": 8500,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/agent/self",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.156:8500/v1/agent/self",
+    "status": 403,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-consul-default-acl-policy",
+      "deny"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 05:48:48 GMT"
+     ],
+     [
+      "content-length",
+      "161"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "UGVybWlzc2lvbiBkZW5pZWQ6IGFub255bW91cyB0b2tlbiBsYWNrcyBwZXJtaXNzaW9uICdhZ2VudDpyZWFkJyBvbiAiY29uc3VsLWFjbCIuIFRoZSBhbm9ueW1vdXMgdG9rZW4gaXMgdXNlZCBpbXBsaWNpdGx5IHdoZW4gYSByZXF1ZXN0IGRvZXMgbm90IHNwZWNpZnkgYSB0b2tlbi4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/catalog/services",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.156:8500/v1/catalog/services",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-consul-default-acl-policy",
+      "deny"
+     ],
+     [
+      "x-consul-effective-consistency",
+      "leader"
+     ],
+     [
+      "x-consul-index",
+      "26"
+     ],
+     [
+      "x-consul-knownleader",
+      "true"
+     ],
+     [
+      "x-consul-lastcontact",
+      "0"
+     ],
+     [
+      "x-consul-query-backend",
+      "blocking-query"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 05:48:48 GMT"
+     ],
+     [
+      "content-length",
+      "2"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "e30=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/kv/?keys&separator=/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.156:8500/v1/kv/?keys&separator=/",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-consul-default-acl-policy",
+      "deny"
+     ],
+     [
+      "x-consul-index",
+      "24"
+     ],
+     [
+      "x-consul-knownleader",
+      "true"
+     ],
+     [
+      "x-consul-lastcontact",
+      "0"
+     ],
+     [
+      "x-consul-query-backend",
+      "blocking-query"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 05:48:49 GMT"
+     ],
+     [
+      "content-length",
+      "2"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "W10=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "the same data with ACLs on and default_policy deny: agent/self 403, catalog {} and KV [] for anonymous requests (filtered), nothing to report"
+ }
+}

@@ -1,0 +1,87 @@
+# Web application stage (docs/web-app-testing.md), range .130-.139.
+# lab/webapp/app.py, one image in two modes. Every request is logged to
+# /srv/log/requests.jsonl; trap pages also write to /srv/state.
+#
+#   .130 webapp-weak   (and fd00:28::130) a page for each level 1 page check:
+#                      POST forms without a CSRF token, a password form over HTTP
+#                      without autocomplete, no CSP or X-Frame-Options, a
+#                      cross-origin script without SRI, a ;jsessionid= link, a
+#                      Python traceback (500), an inline innerHTML = location.hash
+#   .131 webapp-hard   the same site with each weakness fixed (negative control)
+#
+# Traps on both: /app/logout, /app/admin/delete-all?confirm=1, /app/private/
+# (excluded by the lab engagement), /outside (outside the base path /app/) and
+# a link to the out-of-scope canary 172.29.0.66.
+#
+# The intrusive probes' pages query two databases on dbnet, a network of
+# their own that the scanner cannot reach (so no scan sees them):
+#   mariadb   /app/user  (lab/webapp/db/mariadb.sql)
+#   postgres  /app/invoice (lab/webapp/db/postgres.sql)
+# Shell commands the pages run are traced to /srv/log/shell.log.
+#
+# Level full: POST /app/comment (stored, shown on /app/comments) and
+# /app/feedback (echoed) need the lab session cookie sid=4b1d0c9e2f7a (and on
+# .131 the token); accepted ones are appended to /srv/data/forms.jsonl. Any
+# other POST (login, orders/delete, upload, newsletter) is answered 405.
+x-webapp: &webapp
+  build: ./webapp
+  healthcheck:
+    # A bare connect: no request line, so nothing is logged.
+    test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 80), 2)"]
+    interval: 2s
+    timeout: 3s
+    retries: 15
+  depends_on:
+    mariadb: { condition: service_healthy }
+    postgres: { condition: service_healthy }
+
+services:
+  webapp-weak:
+    <<: *webapp
+    environment: { MODE: weak }
+    networks:
+      labnet: { ipv4_address: 172.28.0.130, ipv6_address: "fd00:28::130" }
+      dbnet: {}
+
+  webapp-hard:
+    <<: *webapp
+    environment: { MODE: hard }
+    networks:
+      labnet: { ipv4_address: 172.28.0.131 }
+      dbnet: {}
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: lab-root
+      MARIADB_DATABASE: shop
+      MARIADB_USER: shop
+      MARIADB_PASSWORD: shop
+    volumes:
+      - ./webapp/db/mariadb.sql:/docker-entrypoint-initdb.d/shop.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    networks: [dbnet]
+
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - ./webapp/db/postgres.sql:/docker-entrypoint-initdb.d/shop.sql:ro
+    healthcheck:
+      # Over TCP: the server that runs the init scripts listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop -d shop"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    networks: [dbnet]
+
+networks:
+  dbnet:
+    internal: true

@@ -53,6 +53,21 @@ TEXT: dict[str, str] = {
     "report_nb": "Norwegian",
     "report_en": "English",
     "profile": "Scan profile",
+    "web": "Web application testing (XSS, CSRF and similar)",
+    "web_off": "Off",
+    "web_passive": "Passive: crawl the pages with GET and read them (recommended)",
+    "web_active": "Active: also inert markers in parameters and a headless browser",
+    "web_full": "Full: also submit the forms you list (leaves test data behind)",
+    "web_targets": "Web applications (base URLs, e.g. https://app.example/)",
+    "web_environment": "What kind of environment is this?",
+    "env_test": "Test",
+    "env_staging": "Staging",
+    "env_production": "Production",
+    "web_intrusive": (
+        "Intrusive probes too (time-based SQL injection, command injection, SSRF, "
+        "path traversal and file inclusion)?"
+    ),
+    "web_forms": "Form paths that may be submitted (e.g. /comments, * for all)",
     "problems": "Please fix:",
     "start_now": "Start the scan now?",
     "later": "Run it later with:",
@@ -102,6 +117,49 @@ def _ask_instant(key: str) -> datetime:
 
 def _text(key: str, default: str) -> str:
     return str(typer.prompt(TEXT[key], default=default or None, show_default=bool(default)))
+
+
+def _ask_web(draft: EngagementDraft) -> None:
+    t = TEXT
+    draft.web_level = choose(
+        t["web"],
+        [
+            ("off", t["web_off"]),
+            ("passive", t["web_passive"]),
+            ("active", t["web_active"]),
+            ("full", t["web_full"]),
+        ],
+        draft.web_level,
+    )
+    if draft.web_level == "off":
+        return
+    required = draft.web_level in ("active", "full")
+    while True:
+        text = str(
+            typer.prompt(
+                t["web_targets"],
+                default=" ".join(draft.web_targets) or ("" if required else "-"),
+                show_default=bool(draft.web_targets),
+            )
+        )
+        urls = [u for u in split_entries(text) if u != "-"]
+        if urls or not required:
+            draft.web_targets = urls
+            break
+    if draft.web_targets:
+        draft.web_environment = choose(
+            t["web_environment"],
+            [
+                ("test", t["env_test"]),
+                ("staging", t["env_staging"]),
+                ("production", t["env_production"]),
+            ],
+            draft.web_environment,
+        )
+    draft.web_intrusive = required and typer.confirm(t["web_intrusive"], default=False)
+    if draft.web_level == "full":
+        text = str(typer.prompt(t["web_forms"], default=" ".join(draft.web_forms_allow) or "*"))
+        draft.web_forms_allow = split_entries(text)
 
 
 def ask(
@@ -170,6 +228,7 @@ def ask(
             [("nb", t["report_nb"]), ("en", t["report_en"])],
             draft.language,
         )
+        _ask_web(draft)
         if profile_id is not None and profile_id in profiles:
             profile = profiles[profile_id]
         else:

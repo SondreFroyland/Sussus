@@ -90,6 +90,12 @@ class EngagementDraft:
     window_end: datetime | None = None  # default: start + 8 hours
     speed: Speed = "normal"
     language: Literal["nb", "en"] = "nb"
+    # Web application testing (docs/web-app-testing.md). "off" writes no web section.
+    web_level: Literal["off", "passive", "active", "full"] = "off"
+    web_intrusive: bool = False
+    web_targets: list[str] = field(default_factory=list)  # base URLs
+    web_environment: Literal["production", "staging", "test"] = "test"
+    web_forms_allow: list[str] = field(default_factory=list)  # level "full" only
 
 
 def split_entries(text: str) -> list[str]:
@@ -188,7 +194,23 @@ def draft_to_data(draft: EngagementDraft, now: datetime) -> dict[str, Any]:
         },
         "limits": dict(SPEEDS[draft.speed]),
         "report": {"language": lang},
+        **({} if draft.web_level == "off" else {"web": _web_data(draft)}),
     }
+
+
+def _web_data(draft: EngagementDraft) -> dict[str, Any]:
+    targets: list[dict[str, Any]] = []
+    for url in draft.web_targets:
+        target: dict[str, Any] = {"url": url.strip(), "environment": draft.web_environment}
+        if draft.web_level == "full" and draft.web_forms_allow:
+            target["forms"] = {"allow": list(draft.web_forms_allow)}
+        targets.append(target)
+    data: dict[str, Any] = {"level": draft.web_level}
+    if draft.web_intrusive and draft.web_level in ("active", "full"):
+        data["intrusive"] = True
+    if targets:
+        data["targets"] = targets
+    return data
 
 
 def render_yaml(data: dict[str, Any], now: datetime) -> bytes:

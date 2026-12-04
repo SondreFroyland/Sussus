@@ -8,6 +8,7 @@
   <dt>{{ t("include") }}</dt><dd>{% for raw, kind in scope_rows %}<code>{{ raw }}</code> <span class="small muted">{{ kind }}</span><br>{% endfor %}</dd>
   <dt>{{ t("exclude") }}</dt><dd>{% for x in eng.scope.exclude %}<code>{{ x.raw }}</code><br>{% else %}–{% endfor %}</dd>
   <dt>{{ t("limits") }}</dt><dd>{{ eng.limits.global_rps }} / {{ eng.limits.per_host_rps }} req/s, {{ eng.limits.per_host_concurrency }} conn/host</dd>
+  <dt>{{ t("web_testing") }}</dt><dd>{% if eng.web.level == "off" %}{{ t("web_off") }}{% else %}{{ t("web_level_" ~ eng.web.level) }}{% if eng.web.intrusive %}, {{ t("web_intrusive") }}{% endif %}{% for target in eng.web.targets %}<br><code>{{ target.label }}</code> <span class="small muted">{{ target.environment }}</span>{% endfor %}{% endif %}</dd>
   <dt>{{ t("user_agent") }}</dt><dd class="small mono">{{ eng.user_agent }}</dd>
   <dt>SHA-256</dt><dd class="small mono">{{ sha256 }}</dd>
 </dl>

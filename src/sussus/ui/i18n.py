@@ -172,6 +172,32 @@ _EN: dict[str, str] = {
     "expired": "The preview has expired. Fill in the form again.",
     "busy": "Another scan is running. Wait for it to finish, or stop it first.",
     "error": "Error",
+    "production_warning": (
+        "WARNING: These web applications are marked PRODUCTION and get form submission "
+        "(test data is left behind) or intrusive probes:"
+    ),
+    "production_confirm": "Yes, I want to test these production systems",
+    "web_testing": "Web testing",
+    "web_off": "off",
+    "web_level_passive": "passive (crawl and read the pages)",
+    "web_level_active": "active (inert markers and a headless browser)",
+    "web_level_full": "full (also form submission)",
+    "web_intrusive": "intrusive probes",
+    "web_help": (
+        "Test web applications for XSS, CSRF and similar. Active and full go only to the "
+        "applications you list, and their hosts must be among the targets above."
+    ),
+    "web_level": "Level",
+    "web_environment": "Environment",
+    "env_test": "Test",
+    "env_staging": "Staging",
+    "env_production": "Production",
+    "web_targets": "Web applications (base URLs, one per line)",
+    "web_intrusive_label": (
+        "Intrusive probes (time-based SQL injection, command injection, SSRF, path "
+        "traversal, file inclusion)"
+    ),
+    "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
 }
 
 

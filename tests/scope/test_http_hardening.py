@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 import tracemalloc
 import zlib
 from collections.abc import AsyncIterator, Callable
@@ -1004,6 +1005,95 @@ class TestCircuitBreaker:
             with pytest.raises(httpx.ConnectError):
                 await client.get("http://10.20.0.5:8082/")
         assert limiter.outcomes == [("success", "10.20.0.5")] * 3
+
+    @pytest.mark.parametrize(
+        "alert",
+        [
+            # TLS 1.3: the handshake completes, the alert comes with the first read
+            # and leaves httpx unwrapped (seen against an mTLS loopback server).
+            ssl.SSLError(1, "[SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert"),
+            # TLS 1.2: the alert ends the handshake, and httpx wraps it.
+            httpx.ConnectError("handshake"),
+        ],
+    )
+    async def test_a_tls_alert_is_an_answer(self, alert: BaseException, tmp_path: Path) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if isinstance(alert, httpx.ConnectError):
+                raise httpx.ConnectError("handshake") from ssl.SSLError(
+                    1, "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] ssl/tls alert handshake failure"
+                )
+            raise alert
+
+        client, audit, limiter = audited(FakeBackend(handler=handler), tmp_path / "audit.jsonl")
+        with audit:
+            for _ in range(13):  # 3 failures x 4 trips = 12 would degrade it
+                with pytest.raises(
+                    OSError if isinstance(alert, ssl.SSLError) else httpx.ConnectError
+                ):
+                    await client.get("https://10.20.0.5:8501/")
+        assert not limiter.is_degraded("10.20.0.5")
+        assert limiter.outcomes == [("success", "10.20.0.5")] * 13
+        records = events(tmp_path / "audit.jsonl", "http_request")
+        assert {r.get("tls_alert") for r in records} == {True}
+        assert "refused" not in records[0]
+
+    @pytest.mark.parametrize(
+        "lost",
+        [
+            ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
+            ssl.SSLSyscallError(5, "syscall"),
+        ],
+    )
+    async def test_a_handshake_cut_off_still_counts(self, lost: ssl.SSLError) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("handshake") from lost
+
+        client, limiter = spied(FakeBackend(handler=handler))
+        for _ in range(3):
+            with pytest.raises(httpx.ConnectError):
+                await client.get("https://10.20.0.5:8501/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")] * 3
+
+    @pytest.mark.parametrize("expired", [httpx.ReadTimeout, httpx.ConnectTimeout])
+    async def test_a_tls_read_that_times_out_still_counts(
+        self, expired: type[httpx.TimeoutException]
+    ) -> None:
+        # The chain anyio leaves when a TLS read is cancelled by a timeout.
+        def handler(request: httpx.Request) -> httpx.Response:
+            try:
+                try:
+                    try:
+                        raise ssl.SSLWantReadError(2, "The operation did not complete")
+                    except ssl.SSLWantReadError:
+                        raise asyncio.CancelledError from None
+                except asyncio.CancelledError as exc:
+                    raise TimeoutError from exc
+            except TimeoutError as exc:
+                raise expired("timed out") from exc
+
+        client, limiter = spied(FakeBackend(handler=handler))
+        for _ in range(3):
+            with pytest.raises(httpx.TimeoutException):
+                await client.get("https://10.20.0.5:8501/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")] * 3
+
+    async def test_a_want_read_without_a_timeout_is_no_alert_either(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadError("read") from ssl.SSLWantReadError(2, "did not complete")
+
+        client, limiter = spied(FakeBackend(handler=handler))
+        with pytest.raises(httpx.ReadError):
+            await client.get("https://10.20.0.5:8501/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")]
+
+    async def test_a_tls_alert_the_caller_is_handling_is_not_this_requests_answer(self) -> None:
+        client, limiter = spied(FakeBackend(handler=unreachable))
+        try:
+            raise ssl.SSLError(1, "an earlier alert")
+        except ssl.SSLError:
+            with pytest.raises(httpx.ConnectError):
+                await client.get("http://10.20.0.5:8080/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")]
 
     async def test_a_message_saying_refused_is_not_enough(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

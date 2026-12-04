@@ -1,0 +1,67 @@
+{
+ "format": 1,
+ "plugin": "prometheus-no-auth",
+ "address": "172.28.0.160",
+ "hostname": null,
+ "service": {
+  "port": 9090,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 401 Unauthorized",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/v1/status/buildinfo",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.28.0.160:9090/api/v1/status/buildinfo",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "www-authenticate",
+      "Basic"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Fri, 04 Dec 2026 06:44:00 GMT"
+     ],
+     [
+      "content-length",
+      "13"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "VW5hdXRob3JpemVkCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "the same configuration with basic auth (--web.config.file): buildinfo answers 401 with WWW-Authenticate: Basic."
+ }
+}

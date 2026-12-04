@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import sys
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -333,3 +334,139 @@ def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:
     authorized = json.loads(log.read_text(encoding="utf-8").splitlines()[0])["data"]
     assert authorized["profile"] == "web"
     assert authorized["checks"] == [c["id"] for c in info["checks"]]
+
+
+def _production_engagement(tmp_path: Path, port: int) -> Path:
+    path = engagement(tmp_path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["web"] = {
+        "level": "full",
+        "auto_targets": False,
+        "targets": [
+            {
+                "url": f"http://127.0.0.1:{port}/",
+                "environment": "production",
+                "forms": {"allow": ["/comments"]},
+            }
+        ],
+    }
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def test_production_needs_its_own_confirmation(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    result = runner.invoke(app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID))
+    assert result.exit_code == 2, result.output
+    assert "--confirm-production" in result.output
+    _assert_nothing_happened(tmp_path)
+
+    wrong = (*common, ENGAGEMENT_ID, "--confirm-production", "yes")
+    result = runner.invoke(app, scan_args(tmp_path, file, *wrong))
+    assert result.exit_code == 2, result.output
+    assert "does not match" in result.output
+    _assert_nothing_happened(tmp_path)
+
+
+def test_production_confirmed_by_flag_is_audited(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    args = scan_args(
+        tmp_path,
+        file,
+        "--ports",
+        str(http_port),
+        "--skip-discovery",
+        "--confirm-authorization",
+        ENGAGEMENT_ID,
+        "--confirm-production",
+        ENGAGEMENT_ID,
+    )
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    authorized = records[0]["data"]
+    assert records[0]["event"] == "scan_authorized"
+    assert authorized["production_confirmed"] == "flag"
+    assert authorized["web"]["level"] == "full"
+    assert authorized["web"]["targets"][0]["environment"] == "production"
+
+
+def test_dry_run_shows_the_web_plan(tmp_path: Path, http_port: int) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    result = runner.invoke(app, scan_args(tmp_path, file, "--dry-run"))
+    assert result.exit_code == 0, result.output
+    assert "Web        : level full" in result.output
+    assert "web application testing: level full" in result.output
+    assert "PRODUCTION web target(s) get form submission" in result.output
+    assert _Handler.connections == 0
+
+
+def _session_engagement(tmp_path: Path, port: int) -> Path:
+    path = engagement(tmp_path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["web"] = {
+        "level": "passive",
+        "auto_targets": False,
+        "targets": [
+            {"url": f"http://127.0.0.1:{port}/", "environment": "test", "session": "cookie"}
+        ],
+    }
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def _session_file(tmp_path: Path, mode: int = 0o600) -> Path:
+    path = tmp_path / "session.txt"
+    path.write_text("sid=v4lue-never-logged; theme=dark\n", encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+def _session_args(tmp_path: Path, file: Path, port: int, *extra: str) -> list[str]:
+    common = ("--ports", str(port), "--skip-discovery", "--confirm-authorization")
+    return scan_args(tmp_path, file, *common, ENGAGEMENT_ID, *extra)
+
+
+def test_a_session_target_needs_the_session_file(tmp_path: Path, http_port: int) -> None:
+    file = _session_engagement(tmp_path, http_port)
+    result = runner.invoke(app, _session_args(tmp_path, file, http_port))
+    assert result.exit_code == 2, result.output
+    assert "--web-session-file" in result.output
+    _assert_nothing_happened(tmp_path)
+
+
+def test_a_session_file_needs_a_session_target(tmp_path: Path, http_port: int) -> None:
+    session = _session_file(tmp_path)
+    extra = ("--web-session-file", str(session))
+    result = runner.invoke(app, _session_args(tmp_path, engagement(tmp_path), http_port, *extra))
+    assert result.exit_code == 2, result.output
+    assert "no web target in this scan has 'session: cookie'" in result.output
+    _assert_nothing_happened(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_a_session_file_others_can_read_is_refused(tmp_path: Path, http_port: int) -> None:
+    file = _session_engagement(tmp_path, http_port)
+    extra = ("--web-session-file", str(_session_file(tmp_path, 0o644)))
+    result = runner.invoke(app, _session_args(tmp_path, file, http_port, *extra))
+    assert result.exit_code == 2, result.output
+    assert "chmod 600" in result.output
+    assert "v4lue" not in result.output
+    _assert_nothing_happened(tmp_path)
+
+
+def test_the_session_is_audited_by_cookie_names_only(tmp_path: Path, http_port: int) -> None:
+    file = _session_engagement(tmp_path, http_port)
+    extra = ("--web-session-file", str(_session_file(tmp_path)))
+    result = runner.invoke(app, _session_args(tmp_path, file, http_port, *extra))
+    assert result.exit_code == 0, result.output
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    text = log.read_text(encoding="utf-8")
+    assert "v4lue" not in text
+    authorized = json.loads(text.splitlines()[0])["data"]
+    assert authorized["session"] == {"cookie_names": ["sid", "theme"]}
+    for store in (tmp_path / "data").rglob("*"):
+        if store.is_file():
+            assert b"v4lue" not in store.read_bytes()

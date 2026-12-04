@@ -3,6 +3,9 @@
 Differences from a normal HTTP client, all deliberate:
 
 * Only ``GET``, ``HEAD`` and ``OPTIONS`` exist. Nothing that changes state.
+  The one exception is ``GuardedFormSubmitter`` (``sussus.net.forms``): a
+  form ``POST`` that the transport sends only with a valid
+  ``SubmissionPermit`` for that path (web level ``full``).
 * Redirects are never followed by the HTTP library, and the library never even
   sees the ``Location`` header. Each hop is parsed, resolved and authorised
   here first; an out-of-scope or malformed hop is recorded and not requested.
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import ssl
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -32,7 +36,7 @@ import httpx
 
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
 from sussus.scope.addresses import InvalidAddressError, IPAddress, normalize_ip
-from sussus.scope.guard import OutOfScopeError, Permit, PermitError
+from sussus.scope.guard import OutOfScopeError, Permit, PermitError, SubmissionPermit
 from sussus.scope.targets import is_valid_hostname
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -58,6 +62,8 @@ CALLER_HEADERS = frozenset(
     }
 )
 _PERMIT_KEY = "sussus_permit"
+_SUBMIT_KEY = "sussus_submission_permit"
+FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
 _HEADERS_KEY = "sussus_response_headers"
 # "user:password@" wherever a browser would read an authority: after two or
 # more slashes or backslashes, and after http:, https:, ftp:, ws: or wss:
@@ -261,6 +267,33 @@ def _was_refused(exc: BaseException, handled_by_caller: BaseException | None) ->
     return False
 
 
+def _tls_alert(exc: BaseException, handled_by_caller: BaseException | None) -> bool:
+    """True when the peer ended the TLS conversation with an alert.
+
+    A server that requires a client certificate (Consul ``verify_incoming``,
+    Go's ``RequireAndVerifyClientCert``) sends "certificate required" or
+    "handshake failure": the host answered, so this is no sign of a host that
+    is struggling. An EOF or a reset during the handshake is not an alert and
+    still counts, and so does a timeout: a read that waits for TLS data is
+    cancelled inside an ``ssl.SSLWantReadError`` handler, so the walk stops at
+    the first timeout or cancellation. Only a plain ``ssl.SSLError`` (or a
+    certificate verification error) is an alert. The walk is the one in
+    ``_was_refused``.
+    """
+    if isinstance(exc, httpx.TimeoutException):
+        return False
+    cause: BaseException | None = exc
+    for _ in range(8):
+        if cause is None or cause is handled_by_caller:
+            return False
+        if isinstance(cause, TimeoutError | asyncio.CancelledError):
+            return False
+        if isinstance(cause, ssl.SSLError):
+            return type(cause) in (ssl.SSLError, ssl.SSLCertVerificationError)
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
 def _counts_against_host(exc: BaseException) -> bool:
     """Timeouts and resets feed the circuit breaker; our own errors do not."""
     if isinstance(exc, httpx.PoolTimeout):
@@ -268,6 +301,26 @@ def _counts_against_host(exc: BaseException) -> bool:
     return isinstance(
         exc, httpx.TimeoutException | httpx.NetworkError | httpx.RemoteProtocolError | OSError
     )
+
+
+def _check_submission(request: httpx.Request, net: GuardedNet) -> None:
+    """A request that is not a read: only a form POST with a valid submission
+    permit for its own path."""
+    submission = request.extensions.get(_SUBMIT_KEY)
+    if request.method != "POST" or not isinstance(submission, SubmissionPermit):
+        raise PermitError(f"{request.method} request without a submission permit")
+    net.guard.verify_submission(submission)
+    # The path as it goes on the wire: httpx's ``url.path`` is decoded, and it
+    # removes dot segments, so only the raw form is compared, byte for byte.
+    raw_path = request.url.raw_path.split(b"?", 1)[0].decode("ascii")
+    if raw_path != submission.path:
+        raise PermitError("form POST path does not match its submission permit")
+    # The URL holds the address; the origin is in the scheme and Host header.
+    scheme, _, host = submission.origin.partition("://")
+    if request.url.scheme != scheme or request.headers.get("host") != host:
+        raise PermitError("form POST origin does not match its submission permit")
+    if request.headers.get("content-type") != FORM_CONTENT_TYPE:
+        raise PermitError("form POST must be application/x-www-form-urlencoded")
 
 
 class _PermitTransport(httpx.AsyncBaseTransport):
@@ -291,6 +344,8 @@ class _PermitTransport(httpx.AsyncBaseTransport):
             raise PermitError("HTTP request destination does not match its permit")
         if request.url.userinfo or "authorization" in request.headers:
             raise PermitError("HTTP request must not carry credentials")
+        if request.method not in ALLOWED_METHODS:
+            _check_submission(request, self._net)
         response = await self._inner.handle_async_request(request)
         # httpx parses Location itself, even with follow_redirects=False, and
         # raises when it cannot. Redirects are this module's job, so httpx
@@ -331,6 +386,13 @@ class GuardedHttpClient:
         # Stateless on purpose: requests are pinned to the IP, so a jar would
         # replay one vhost's Set-Cookie to other vhosts, ports and checks.
         self._client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+
+    @property
+    def response_timeout(self) -> float:
+        """Seconds a server may wait before it answers: the shorter of the read
+        and the total timeout."""
+        read = self._timeout.read
+        return self._total_timeout if read is None else min(read, self._total_timeout)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -435,6 +497,40 @@ class GuardedHttpClient:
         assert last is not None
         return self._blocked(last, _loggable(current), "TOO_MANY_REDIRECTS", check)
 
+    async def _submit_form(
+        self,
+        url: str,
+        body: bytes,
+        submission: SubmissionPermit,
+        *,
+        headers: Mapping[str, str] | None = None,
+        max_body: int = DEFAULT_MAX_BODY,
+        check: str = "",
+    ) -> HttpResult:
+        """One form POST, for ``GuardedFormSubmitter`` only (the architecture
+        test refuses this name outside ``sussus.net``). Redirects are not
+        followed: the answer is the submission's own."""
+        caller_headers = _checked_caller_headers(headers)
+        try:
+            current = httpx.URL(url)
+            endpoint = _endpoint(current)
+        except _UrlRejectedError as exc:
+            raise ValueError(exc.text) from None
+        except (httpx.InvalidURL, ValueError):
+            raise ValueError("not a valid URL") from None
+        ip = await self._resolve(endpoint)
+        result = await self._send(
+            "POST",
+            current,
+            endpoint,
+            ip,
+            caller_headers,
+            max_body,
+            check,
+            (body, submission),
+        )
+        return replace(result, hops=(Hop(result.url, result.ip, result.status),))
+
     def _blocked(self, last: HttpResult, location: str, reason: str, check: str) -> HttpResult:
         """Record a redirect that is not followed. ``location`` holds no credentials."""
         self._net.audit(
@@ -457,6 +553,7 @@ class GuardedHttpClient:
         endpoint: _Endpoint,
         permit: Permit,
         caller_headers: _HeaderList,
+        form: tuple[bytes, SubmissionPermit] | None = None,
     ) -> httpx.Request:
         # Built from parts so nothing but scheme, port and path survives from
         # the URL: the destination is the authorised IP literal.
@@ -484,7 +581,12 @@ class GuardedHttpClient:
         }
         if url.scheme == "https" and endpoint.hostname is not None:
             extensions["sni_hostname"] = endpoint.hostname
-        return httpx.Request(method, pinned, headers=headers, extensions=extensions)
+        if form is None:
+            return httpx.Request(method, pinned, headers=headers, extensions=extensions)
+        body, submission = form
+        headers["Content-Type"] = FORM_CONTENT_TYPE
+        extensions[_SUBMIT_KEY] = submission
+        return httpx.Request(method, pinned, headers=headers, content=body, extensions=extensions)
 
     async def _send(
         self,
@@ -495,6 +597,7 @@ class GuardedHttpClient:
         caller_headers: _HeaderList,
         max_body: int,
         check: str,
+        form: tuple[bytes, SubmissionPermit] | None = None,
     ) -> HttpResult:
         ip = str(address)
         handled_by_caller = sys.exception()
@@ -502,7 +605,7 @@ class GuardedHttpClient:
             # Authorised here, not before queueing: the wait for a slot can
             # outlive a permit, and the time window may have closed meanwhile.
             permit = self._net.authorize(address, endpoint.port, hostname=endpoint.hostname)
-            request = self._build_request(method, url, endpoint, permit, caller_headers)
+            request = self._build_request(method, url, endpoint, permit, caller_headers, form)
             record = {
                 "method": method,
                 "url": str(url),
@@ -518,15 +621,19 @@ class GuardedHttpClient:
                 refused = isinstance(
                     exc, httpx.ConnectError | ConnectionRefusedError
                 ) and _was_refused(exc, handled_by_caller)
-                if refused:
+                alert = not refused and _tls_alert(exc, handled_by_caller)
+                if refused or alert:
                     # "Port closed" is a healthy answer, as for a plain TCP
-                    # connect: it must not push the host towards "degraded".
+                    # connect, and so is a TLS alert (a client certificate
+                    # required): neither may push the host towards "degraded".
                     self._net.limiter.record_success(ip)
                 elif _counts_against_host(exc):
                     self._net.limiter.record_failure(ip)
                 outcome: dict[str, object] = {"error": type(exc).__name__}
                 if refused:
                     outcome["refused"] = True
+                if alert:
+                    outcome["tls_alert"] = True
                 self._net.audit("http_request", {**record, **outcome})
                 raise
             self._net.limiter.record_success(ip)

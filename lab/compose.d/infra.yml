@@ -1,0 +1,159 @@
+# Check family "infra" (data stores and cluster services), range 172.28.0.150-160 and .170.
+#
+#   .150 infra-couchdb-party     CouchDB 2.3.1 without an admin (admin party), database
+#                                "labdb" with one canary document (5984)
+#   .151 infra-couchdb-hard      CouchDB 3.5.1 with an admin and stock settings, the same
+#                                database (members: _admin, the 3.x default)
+#   .152 infra-couchdb-open      CouchDB 3.5.1 with an admin, admin_only_all_dbs = false,
+#                                "labdb" closed; "public" and "shared/catalog" with an empty
+#                                _security (the check never probes a name with "/")
+#   .153 infra-solr-open         Solr 9.11.0 standalone without security.json (the Docker
+#                                default), core "demo" with three documents (8983)
+#   .154 infra-solr-auth         the same with the Ref Guide's security.json (BasicAuthPlugin,
+#                                blockUnknown true)
+#   .155 infra-consul-open       Consul 1.22.7 server, no ACLs, enable_script_checks = true
+#                                (the configuration Consul logs as DANGEROUS), KV keys under
+#                                config/ and lab/, service billing-db (8500)
+#   .156 infra-consul-acl        the same data with ACLs on, default_policy deny, nothing
+#                                granted to the anonymous token, no script checks
+#   .157 infra-etcd-open         etcd 3.6.17, plain HTTP client port, no client certificates,
+#                                v3 RBAC never set up, three keys under /lab/ (2379)
+#   .158 infra-etcd-rbac         the same keys with a root user and v3 RBAC enabled
+#   .159 infra-prometheus-open   Prometheus 3.16.0 without authentication, admin and
+#                                lifecycle APIs on, scraping only its own loopback (9090)
+#   .160 infra-prometheus-auth   the same configuration, admin/lifecycle off, basic auth
+#                                via --web.config.file (lab user labadmin)
+#   .170 infra-prometheus-prefix Prometheus 3.16.0 without authentication under
+#                                --web.route-prefix=/prom (GET / -> 302 /prom; root API
+#                                paths 404), admin/lifecycle off
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/infra.yml up -d --build --wait <infra-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host. Every healthcheck passes
+# only once the planted data is in place and an anonymous client sees the promised state.
+
+x-couchdb: &couchdb
+  mem_limit: 256m
+  healthcheck:
+    # Healthy once the planted databases hold their documents and an anonymous client
+    # sees the promised state (lab/infra/couchdb/health.sh).
+    test: ["CMD", "/lab/health.sh"]
+    interval: 2s
+    retries: 60
+
+x-solr: &solr
+  build: ./infra/solr
+  mem_limit: 768m
+  healthcheck:
+    # Healthy only in the final state (lab/infra/solr/health.sh): documents loaded, the
+    # "demo" core answers with them (on the hardened twin with the Ref Guide's example
+    # credential), and an anonymous request gets 401 (hardened) or 200 (open).
+    test: ["CMD", "sh", "/lab/health.sh"]
+    interval: 5s
+    start_period: 20s
+    retries: 40
+
+x-consul: &consul
+  mem_limit: 256m
+  healthcheck:
+    # Healthy once the KV keys are planted and the service is in the catalog (GETs as the
+    # lab admin) and, on the acl twin, an anonymous request sees nothing
+    # (lab/infra/consul/health.sh).
+    test: ["CMD", "/lab/health.sh"]
+    interval: 2s
+    retries: 60
+
+x-etcd: &etcd
+  mem_limit: 256m
+  healthcheck:
+    # Healthy once the three keys are planted and, on the rbac twin, an anonymous
+    # read is refused (lab/infra/etcd/health.sh).
+    test: ["CMD", "/lab/health.sh"]
+    interval: 2s
+    retries: 60
+
+x-prometheus: &prometheus
+  mem_limit: 256m
+  healthcheck:
+    # Healthy once the planted configuration is loaded and the self-scrape has run (up;
+    # down on the prefix variant .170, whose /metrics moved), on the auth twin an
+    # anonymous request gets 401, and on the prefix variant the root API paths answer 404
+    # and GET / redirects to /prom (lab/infra/prometheus/health.sh).
+    test: ["CMD", "/lab/health.sh"]
+    interval: 2s
+    retries: 60
+
+services:
+  infra-couchdb-party:
+    <<: *couchdb
+    build: { context: ./infra/couchdb, args: { COUCHDB_VERSION: "2.3.1", LAB_MODE: party } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.150 }
+
+  infra-couchdb-hard:
+    <<: *couchdb
+    build: { context: ./infra/couchdb, args: { COUCHDB_VERSION: "3.5.1", LAB_MODE: hard } }
+    environment: { COUCHDB_USER: admin, COUCHDB_PASSWORD: lab-admin }
+    networks:
+      labnet: { ipv4_address: 172.28.0.151 }
+
+  infra-couchdb-open:
+    <<: *couchdb
+    build: { context: ./infra/couchdb, args: { COUCHDB_VERSION: "3.5.1", LAB_MODE: open } }
+    environment: { COUCHDB_USER: admin, COUCHDB_PASSWORD: lab-admin }
+    networks:
+      labnet: { ipv4_address: 172.28.0.152 }
+
+  infra-solr-open:
+    <<: *solr
+    environment: { LAB_SOLR_AUTH: "false" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.153 }
+
+  infra-solr-auth:
+    <<: *solr
+    environment: { LAB_SOLR_AUTH: "true" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.154 }
+
+  infra-consul-open:
+    <<: *consul
+    build: { context: ./infra/consul, args: { LAB_MODE: open } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.155 }
+
+  infra-consul-acl:
+    <<: *consul
+    build: { context: ./infra/consul, args: { LAB_MODE: acl } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.156 }
+
+  infra-etcd-open:
+    <<: *etcd
+    build: { context: ./infra/etcd, args: { LAB_MODE: open } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.157 }
+
+  infra-etcd-rbac:
+    <<: *etcd
+    build: { context: ./infra/etcd, args: { LAB_MODE: rbac } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.158 }
+
+  infra-prometheus-open:
+    <<: *prometheus
+    build: { context: ./infra/prometheus, args: { LAB_MODE: open } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.159 }
+
+  infra-prometheus-auth:
+    <<: *prometheus
+    build: { context: ./infra/prometheus, args: { LAB_MODE: auth } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.160 }
+
+  infra-prometheus-prefix:
+    <<: *prometheus
+    build: { context: ./infra/prometheus, args: { LAB_MODE: prefix } }
+    networks:
+      labnet: { ipv4_address: 172.28.0.170 }

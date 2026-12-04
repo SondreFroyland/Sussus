@@ -1,0 +1,23 @@
+# Planted lab configuration. Every target is on the container's own loopback, so
+# Prometheus sends nothing into the lab network; the node targets do not exist (their
+# lastError is "connection refused"). The passwords are typed secrets: the API shows
+# them as <secret>. Two canaries in the node job, neither of which may appear in stored
+# evidence or a report: the user name, which the API serves in clear (a plugin that
+# copied the configuration would leak it), and the password, which Prometheus itself
+# must keep back as <secret>.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: prometheus
+    # The auth twin needs these to scrape itself; the open twin ignores them.
+    basic_auth:
+      username: labadmin
+      password: lab-prom-pass
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: node
+    basic_auth:
+      username: CANARY-PROM-USER-5e2d
+      password: CANARY-PROM-SCRAPE-5e2d
+    static_configs:
+      - targets: ["127.0.0.1:9100", "127.0.0.2:9100"]

@@ -22,6 +22,11 @@ from sussus.findings.priority import priority, sort_key
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord
+from sussus.web.checks import page_check_metas
+from sussus.web.dom import DOM_META
+from sussus.web.intrusive import intrusive_metas
+from sussus.web.probes import probe_metas
+from sussus.web.submit import form_metas
 
 type Lang = Literal["nb", "en"]
 LANGUAGES: tuple[Lang, ...] = ("nb", "en")
@@ -60,6 +65,8 @@ class ReportData:
     # Check name in the report's language per plugin id, for findings this scan
     # lacks (a baseline's closed findings).
     check_names: Mapping[str, str] = field(default_factory=dict)
+    # One summary per web target the scan finished (store.web_targets).
+    web_targets: list[dict[str, Any]] = field(default_factory=list)
 
     def count(self, severity: Severity) -> int:
         return sum(1 for f in self.findings if f.finding.severity is severity)
@@ -95,6 +102,16 @@ def build_report(
     scan = store.get_scan(scan_id)
     if scan is None:
         raise KeyError(scan_id)
+    # The page checks and probes are not plugins; their text comes from the same
+    # metadata model.
+    plugins = {
+        **page_check_metas(),
+        **probe_metas(),
+        **intrusive_metas(),
+        **form_metas(),
+        DOM_META.id: DOM_META,
+        **plugins,
+    }
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
     first = store.first_seen(f.id for f in findings)
@@ -139,4 +156,5 @@ def build_report(
         tasks=store.tasks(scan_id),
         diff=diff,
         check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
+        web_targets=store.web_targets(scan_id),
     )

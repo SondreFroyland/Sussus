@@ -2,8 +2,11 @@
 
 Reads GET / and the same-origin scripts it references (at most eight, first
 8 KB each), and recognises well-known libraries by their licence banner or by
-a version in the script path (CDN layouts and versioned file names). Scripts
-on other hosts are never fetched: they are outside scope. Each library found
+a version in the script path (CDN layouts and versioned file names). Sussus
+never fetches scripts on other hosts (they are outside scope) or a script path
+the web stage would refuse (a debug endpoint such as ``/elmah.axd/test`` or
+``/Trace.axd?clear=1``, or a path or parameter naming a state-changing action):
+the page decides what it links to, not what Sussus requests. Each library found
 is reported for the inventory and handed to the vulnerability database
 (OSV/GitHub Advisory Database, CNA data), which produces the CVE findings.
 """
@@ -22,6 +25,7 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    request_refusal,
 )
 
 MAX_SCRIPTS = 8
@@ -82,6 +86,17 @@ def same_origin_path(src: str) -> str | None:
     return path if path.startswith("/") else "/" + path.lstrip("./")
 
 
+def refused(path: str) -> bool:
+    """Whether the web stage would refuse ``path``: its own gate
+    (``request_refusal``, as for the contained browser), so the rules cannot
+    drift. It refuses a debug endpoint (``GET /elmah.axd/test`` writes an ELMAH
+    entry, ``/Trace.axd?clear=1`` wipes the trace log, ``/actuator/heapdump``
+    writes a heap dump, Actuator's ``sessions?username=`` lists a user's
+    sessions), a segment or parameter name that names a state-changing action,
+    an action parameter whose value does, and a path it cannot read."""
+    return request_refusal("http://script.invalid" + path) is not None
+
+
 class WebJsLibraries(Plugin):
     meta = PluginMeta(
         id="web-js-libraries",
@@ -127,7 +142,7 @@ class WebJsLibraries(Plugin):
         fetched = 0
         for src in dict.fromkeys(_SCRIPT_SRC.findall(page.text)):
             path = same_origin_path(src)
-            if path is not None and fetched < MAX_SCRIPTS:
+            if path is not None and not refused(path) and fetched < MAX_SCRIPTS:
                 fetched += 1
                 script = await ctx.http("GET", path, max_body=8192)
                 banner = from_banner(script.text) if script.status == 200 else None

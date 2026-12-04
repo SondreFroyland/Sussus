@@ -12,6 +12,22 @@ Coverage rules for a finding ``f`` of the older scan that the newer scan lacks,
 applied in this order (the first that applies decides; reason codes in
 brackets):
 
+0. ``f`` is a web finding (``f.web_target`` is set). Only these rules apply:
+   - the newer scan did not finish that web target -> not re-tested
+     [``web_target_not_scanned``];
+   - the check did not run on it -> not re-tested [``check_not_run``];
+   - ``web-xss-dom``: the page was not loaded in the browser to the end
+     again -> not re-tested [``page_not_crawled``];
+   - a probe finding (``f.parameter`` set): the same path and parameter were
+     not probed to the end again -> not re-tested [``parameter_not_probed``].
+     For an intrusive check (``web-sqli``, ``web-command-injection``,
+     ``web-ssti``, ``web-ssrf``) and for a confirmed path traversal or file
+     inclusion (a file read, a remote include), "probed" means by the
+     intrusive probes (``summary["intrusive"]["probed"]``), so a newer scan
+     without them does not close it;
+   - any other web finding: the page ``f.location`` was not crawled again
+     -> not re-tested [``page_not_crawled``];
+   - otherwise -> closed [``check_ran``].
 1. The newer scan has no check-run data (made before schema 2)
    -> not re-tested [``no_check_data``].
 2. ``f.host`` is not among the newer scan's hosts -> not re-tested
@@ -38,7 +54,21 @@ brackets):
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
    - version matching and end-of-life (no ``via``) only looked when the newer
-     scan saw a version for the service (a versioned CPE).
+     scan saw a version for the service (a versioned CPE);
+   - version matching and end-of-life on a component (``via`` set) only looked
+     when check ``f.via`` reported something on that service in the newer scan.
+     A check hands over its component only with an observation: the infra
+     checks (``couchdb-no-auth`` and the like) read the version and report
+     nothing once authentication is fixed, and ``web-app-versions`` reports
+     nothing once a generator tag or ``X-Powered-By`` header is hidden, so
+     their silence says nothing about the version. A via finding without a
+     component (a version that could not be read this time) still closes the
+     match; that gap is accepted. The exception is ``web-js-libraries``
+     (``_SILENCE_MEANS_GONE``): when it ran and reported nothing, a start page
+     that answered 200 loads no library it recognises (in the up to eight
+     scripts it fetches), so a library removed from the site closes its
+     matches. A start page that no longer answers 200 (a login redirect, a
+     503) also counts as a clean run and closes them: accepted;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -51,18 +81,22 @@ the newer scan are new.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, ScanRecord
+from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
+from sussus.web.probes import INCLUSION, TRAVERSAL
 
 
 class Change(StrEnum):
@@ -91,6 +125,10 @@ class ScanSnapshot:
     hosts: list[Host]
     findings: list[Finding]
     check_runs: list[CheckRun]
+    # Web targets the scan finished: label -> summary (with "checks") and the
+    # masked URLs of the pages it crawled.
+    web_targets: dict[str, dict[str, Any]] = field(default_factory=dict)
+    web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -103,6 +141,13 @@ class ScanSnapshot:
             hosts=store.hosts(scan_id),
             findings=store.findings(scan_id),
             check_runs=store.check_runs(scan_id),
+            web_targets={str(t.get("label")): t for t in store.web_targets(scan_id)},
+            web_pages={
+                str(t.get("label")): frozenset(
+                    p["url"] for p in store.web_pages(scan_id, str(t.get("label")))
+                )
+                for t in store.web_targets(scan_id)
+            },
         )
 
 
@@ -125,6 +170,11 @@ type _RunKey = tuple[str, str, int | None, str]
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+# Via checks whose clean run normally shows the component is gone (rule 6):
+# the library inventory reports what it recognises on a start page answering
+# 200 (up to eight scripts); a start page that stops answering 200 also reads
+# as a clean run, accepted.
+_SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
@@ -166,6 +216,8 @@ def _gone(
     def not_retested(reason: str, detail: str = "") -> DiffEntry:
         return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
 
+    if f.web_target:
+        return _web_gone(f, new, not_retested)
     if no_check_data:
         return not_retested("no_check_data")
     host = hosts.get(f.host)
@@ -194,11 +246,74 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
-    if f.plugin_id in _VERSION_PLUGINS and not f.via:
+    if f.plugin_id in _VERSION_PLUGINS and f.via:
+        # The component comes only with an observation of the via check: no
+        # finding from it means no version was matched this time (unless that
+        # silence shows the component itself is gone).
+        if f.via not in _SILENCE_MEANS_GONE and (f.host, f.proto, f.port, f.via) not in found:
+            return not_retested("check_not_run", f"{f.via}: no version reported")
+    elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _web_gone(
+    f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
+) -> DiffEntry:
+    summary = new.web_targets.get(f.web_target)
+    if summary is None:
+        return not_retested("web_target_not_scanned", "")
+    checks = summary.get("checks")
+    status = checks.get(f.plugin_id) if isinstance(checks, dict) else None
+    if status != "ran":
+        return not_retested("check_not_run", str(status or "no run recorded"))
+    if f.plugin_id == "web-xss-dom":
+        # Closed only when the page was loaded in the browser to the end again.
+        dom = summary.get("dom")
+        visited = dom.get("visited") if isinstance(dom, dict) else None
+        if not isinstance(visited, list) or f.location not in visited:
+            return not_retested("page_not_crawled", "not loaded in the browser")
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    if f.plugin_id == SSRF:
+        # Seen only through a callback, and a callback that does not come (a
+        # firewall, the listener's limits) is not proof: never "closed".
+        return not_retested("callback_not_proof", "")
+    if f.parameter:
+        # A probe finding: closed only when the same path and parameter were
+        # probed to the end again (a budget cut leaves some unprobed). A form
+        # field (level full) is keyed "POST <action path>?<field>" and looked
+        # up in the forms' own sections.
+        posted = _posted_path(f)
+        if posted is None:
+            section = "intrusive" if _intrusive(f) else "probes"
+            key = f"{urlsplit(f.location).path}?{f.parameter}"
+        else:
+            section = "forms_intrusive" if _intrusive(f) else "forms"
+            key = f"POST {posted}?{f.parameter}"
+        probes = summary.get(section)
+        probed = probes.get("probed") if isinstance(probes, dict) else None
+        if not isinstance(probed, list) or key not in probed:
+            return not_retested("parameter_not_probed", "")
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    if f.location not in new.web_pages.get(f.web_target, frozenset()):
+        return not_retested("page_not_crawled", "")
+    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _posted_path(f: Finding) -> str | None:
+    """The action path of a finding made by submitting a form, else None."""
+    request = f.evidence.request
+    if not request.startswith("POST "):
+        return None
+    return urlsplit(request[5:].split(" ", 1)[0]).path or "/"
+
+
+def _intrusive(f: Finding) -> bool:
+    if f.plugin_id in (SQLI, COMMAND, SSTI, SSRF):
+        return True
+    return f.plugin_id in (TRAVERSAL, INCLUSION) and f.confidence == Confidence.CONFIRMED
 
 
 def _service(hosts: list[Host], f: Finding) -> Service | None:
@@ -236,6 +351,9 @@ _REASONS = {
     "service_differs": "service seen differently",
     "check_ran": "check ran, no finding",
     "check_not_run": "check did not run",
+    "web_target_not_scanned": "web target not crawled in newer scan",
+    "page_not_crawled": "page not crawled in newer scan",
+    "parameter_not_probed": "parameter not probed in newer scan",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw
@@ -248,6 +366,8 @@ def _clean(text: str) -> str:
 
 
 def _where(f: Finding) -> str:
+    if f.location:
+        return _clean(f.location)  # a web finding: the page says more than the address
     host = _clean(f.host)
     if f.port is None:
         return host

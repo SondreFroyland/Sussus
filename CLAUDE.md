@@ -3,7 +3,7 @@
 Vulnerability scanner for authorised security testing (detection only). Python 3.12+, asyncio.
 Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log).
 
-## Status (2026-12-03)
+## Status (2026-12-04)
 
 - Phases 0-6 done. Phase 1 was reviewed adversarially and hardened (see decision log).
 - Phase 2: `sussus scan` runs live (Nmap engine, connect-scanner fallback), with operator
@@ -35,17 +35,64 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not yet run in the lab or on Windows/WSL.
 - Devops check family (2026-12-03, branch `claude/sussus-plugin-ideas-1659dc`): `docker-registry-open`,
   `jenkins-anonymous-read`, `kubernetes-anonymous-access` (42 checks), lab hosts .120-.125
-  (`lab/compose.d/devops.yml`). Next: debug endpoints (Spring Actuator, Symfony profiler,
-  trace.axd) with real apps in the lab; then CouchDB, Solr, Consul, etcd, Prometheus.
+  (`lab/compose.d/devops.yml`).
+- Debug endpoints (2026-12-03, same branch as the web work): `spring-boot-actuator-exposed`,
+  `symfony-profiler-exposed`, `aspnet-trace-exposed` (45 checks), lab .140-.146
+  (`lab/compose.d/debug.yml`; Symfony from Ubuntu's packages, ASP.NET on Mono). The web
+  stage never requests debug endpoints (`debug_endpoint` in `web/urls.py`, also in the
+  browser, robots.txt sitemaps and `WebContext.fetch`). Reviewed adversarially (decision
+  log).
+- Infra checks (2026-12-04, same branch): `couchdb-no-auth`, `solr-no-auth`,
+  `consul-anonymous-access`, `etcd-no-auth`, `prometheus-no-auth` (50 checks), lab
+  .150-.160 and .170 (`lab/compose.d/infra.yml`, sources in `lab/infra/<product>/`; .170 is
+  Prometheus under a route prefix). Researched, challenged and reviewed adversarially
+  (decision log); `pprof` is a debug segment now. Verified afterwards (decision log "Infra
+  checks verified"): Nmap 7.94 -sV (`apt-get update && apt-get install nmap` works in the
+  cloud sessions), CouchDB 6984 and Consul 8501 over TLS under Nmap, Solr 8.0.0, 8.5.2,
+  8.6.3 and 8.11.4. `prometheus-no-auth` finds a route prefix from the root redirect. Their
+  findings carry a `cpe` component (`apache:couchdb`, `apache:solr`, `hashicorp:consul`
+  with `+ent` as edition, `etcd:etcd`, `prometheus:prometheus`); the matcher honours NVD's
+  sw_edition, reads the Apache CNA's spelling for `apache:*`, and ignores a CNA "all
+  versions" row against another source's versions. The CI lab job passed with them
+  (.170 included); not run on the owner's Windows/WSL.
+- ELMAH (2026-12-04, same branch): `elmah-log-exposed` (51 checks): classic ELMAH
+  (`/elmah.axd`), Elmah.MVC and ElmahCore 1.x/2.x (`/elmah`); markers only from the page
+  chrome before the error table. Lab .161-.165 (`lab/compose.d/elmah.yml`, images in
+  `lab/elmah/`); ELMAH logs every 404 a scan causes (decision log). The CI lab job passed
+  with it. An open list is always High (the empty-log Medium was dropped). Run on IIS 10
+  and .NET Framework 4.8 in Windows containers on a GitHub runner (decision log).
+- Web application testing, milestones 0-8 done (2026-12-03, branch
+  `claude/bold-feynman-3qep6j`, PR #2; plan and design in `docs/web-app-testing.md`):
+  `web:` in the engagement (levels passive/active/full, `intrusive`), crawler and page
+  checks, probes (`web/probes.py`, `web/intrusive.py`), callback listener
+  (`net/callback.py`), contained Chromium (`net/browser.py`, `sussus[browser]`,
+  `SUSSUS_CHROMIUM`), form POST only via `net/forms.py` with a `SubmissionPermit`,
+  `--web-session-file`, `--confirm-production`. Lab webapp on .130/.131
+  (`lab/compose.d/webapp.yml`). Milestone 8 review: decision log entry in ARCHITECTURE.
+  Not run on Windows/WSL; the web UI has no session-file field.
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent
   port in `TLS_HTTP_PORTS` (named `https`: 443, 8443, 6443, 8501, 6984 ...) gets one TLS
   handshake. Other ports and non-HTTP TLS are still not recognised; see decision log.
-- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+- Nmap servicefp (2026-12-04, PR #6, branch `claude/busy-franklin-8dyoja`): a TCP port
+  with no `-sV` match whose fingerprint starts an answer with an HTTP/1.x status line is
+  named `http` (Nmap's name kept in `extra_info`): Solr 8983, Consul 8500, basic-auth
+  Prometheus 9090 and etcd 2379 (the connect engine still names 2379 `etcd-client`).
+- PR #5 and #6 merged into this branch (b159ff3, CI green). Then (2026-12-04, decision log
+  "ELMAH verdict, CNA comparator text, Nmap on Windows"): the matcher reads CNA range text
+  in `versions[].version` (`versions.comparators`) and the etcd-io spelling; Nmap gets
+  `--unprivileged` unless run as root (Windows would use Npcap); a port that rejects
+  every request no longer costs its host's findings (`engine.SILENT_PORT_LIMIT` plus one
+  `context.port_answers` probe, TLS alert = answer, partial results kept; reviewed
+  adversarially). Windows verified on GitHub runners: pytest on
+  windows-2025/2022 (3.12.10 and 3.13), WSL2 Debian 13 boots there; two fixes came of it
+  (`web/html.py` RCDATA, Playwright driver failure = no browser). Not verified: the
+  owner's Windows 11 with Npcap (Nmap 7.92 ran there without it), WSL2 with Docker and the lab, a live
+  Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 16 minutes), job
-  `package` (wheel installed outside the checkout).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
+  60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 
@@ -69,7 +116,8 @@ Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/m
 wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
   cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -p no:cacheprovider'
-# lab + integration tests (about 10 minutes); SUSSUS_LAB_KEEP=1 leaves the lab running
+# lab + integration tests (about 10 minutes before the infra family, not timed since);
+# SUSSUS_LAB_KEEP=1 leaves the lab running
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
 ```
 

@@ -230,6 +230,9 @@ def test_skipped_extensions() -> None:
         "/app/trace.axd?id=0",
         "/elmah.axd",
         "/app/%5Fprofiler/open?file=x",  # an escaped underscore
+        "/debug/pprof/",  # Go's profiler index (Prometheus, Consul, etcd)
+        "/debug/pprof/profile?debug=1",  # 30 seconds of CPU profiling
+        "/debug/pprof/trace?debug=1",
     ],
 )
 def test_debug_endpoints_are_never_crawled(raw: str) -> None:

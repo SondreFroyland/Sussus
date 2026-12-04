@@ -65,9 +65,11 @@ ACTION_PARAMS = frozenset({"action", "cmd", "command", "do", "op", "method", "mo
 # Debug and diagnostics endpoints that hand out other users' requests, secrets
 # or memory, or change state when fetched (a heap dump is written on the server
 # for every GET or HEAD of /actuator/heapdump; Trace.axd?clear=1 wipes the trace
-# log). The crawler, the probes, the form submitter and the contained browser
-# never request them; the dedicated checks (spring-boot-actuator-exposed,
-# symfony-profiler-exposed, aspnet-trace-exposed) send their own fixed requests.
+# log; Go's /debug/pprof/profile runs a CPU profile for 30 seconds, and the
+# Prometheus, Consul and etcd indexes link to it). The crawler, the probes, the
+# form submitter and the contained browser never request them; the dedicated
+# checks (spring-boot-actuator-exposed, symfony-profiler-exposed,
+# aspnet-trace-exposed) send their own fixed requests.
 # Matched case-insensitively against every segment, as written and as a lenient
 # server reads it, and with an extension dropped (Spring MVC's suffix match
 # serves /heapdump.json as /heapdump) (docs/plugins.md, "Debug endpoints").
@@ -84,6 +86,7 @@ DEBUG_SEGMENTS = frozenset(
         "trace.axd",
         "elmah.axd",
         "elmah",  # ELMAH.MVC's default route
+        "pprof",  # Go's net/http/pprof (/debug/pprof/profile, trace, heap)
     }
 )
 # Spring Boot 1.x serves its endpoints at the root of the management path, which

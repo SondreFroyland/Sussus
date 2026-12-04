@@ -32,8 +32,8 @@ LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
 PORTS = (
-    "21,22,23,53,80,139,443,445,873,2375,3389,5000,5900,6379,6443,8080,8443,9200,10250,10255,"
-    "11211,27017"
+    "21,22,23,53,80,139,443,445,873,2375,2379,3389,5000,5900,5984,6379,6443,8080,8443,8500,"
+    "8983,9090,9200,10250,10255,11211,27017"
 )
 # (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
 # checks need Nmap, so they are expected from the Nmap engine's scan only.
@@ -80,6 +80,12 @@ PLANTED = {
     ("172.28.0.142", "symfony-profiler-exposed"),
     ("172.28.0.144", "symfony-profiler-exposed"),
     ("172.28.0.145", "aspnet-trace-exposed"),
+    ("172.28.0.150", "couchdb-no-auth"),  # admin party
+    ("172.28.0.152", "couchdb-no-auth"),  # an open database
+    ("172.28.0.153", "solr-no-auth"),
+    ("172.28.0.155", "consul-anonymous-access"),
+    ("172.28.0.157", "etcd-no-auth"),
+    ("172.28.0.159", "prometheus-no-auth"),
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -115,6 +121,11 @@ TWINS = [
     "172.28.0.141",
     "172.28.0.143",
     "172.28.0.146",
+    "172.28.0.151",
+    "172.28.0.154",
+    "172.28.0.156",
+    "172.28.0.158",
+    "172.28.0.160",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -293,6 +304,20 @@ def lab_state() -> dict[str, object]:
         ("postgres", "psql -U shop -d shop -Atc 'SELECT count(*), sum(total) FROM orders'"),
         ("devops-jenkins-anon-read", "curl -sg 'localhost:8080/api/json?tree=jobs[name]'"),
         ("devops-registry-open", "wget -qO- localhost:5000/v2/_catalog"),
+        # The infra family's planted data, ACL and auth state (lab/infra/*/state.sh; reads
+        # only, as the lab admin inside the container; any write moves a revision or count).
+        ("infra-couchdb-party", "/lab/state.sh"),
+        ("infra-couchdb-hard", "/lab/state.sh"),
+        ("infra-couchdb-open", "/lab/state.sh"),
+        ("infra-solr-open", "sh /lab/state.sh"),
+        ("infra-solr-auth", "sh /lab/state.sh"),
+        ("infra-consul-open", "/lab/state.sh"),
+        ("infra-consul-acl", "/lab/state.sh"),
+        ("infra-etcd-open", "/lab/state.sh"),
+        ("infra-etcd-rbac", "/lab/state.sh"),
+        # Includes the request counters of the admin, lifecycle, debug and query handlers.
+        ("infra-prometheus-open", "/lab/state.sh"),
+        ("infra-prometheus-auth", "/lab/state.sh"),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -496,6 +521,12 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         assert f["severity_source"].strip(), f["id"]
         assert f["confidence"] in ("confirmed", "probable", "possible"), f["id"]
         assert f["plugin_id"] or f["cve"], f["id"]  # which check or which advisory
+    # Prometheus serves the lab's scrape-job user name in clear in its configuration;
+    # the check keeps counts only. Positive control first: the open twin was reported.
+    assert any(
+        f["host"] == "172.28.0.159" and f["plugin_id"] == "prometheus-no-auth" for f in findings
+    )
+    assert "CANARY-PROM" not in json.dumps(document)
 
 
 ACCESS_LOG = re.compile(r'^(\S+) - \S+ \[([^\]]+)\] "([^"]*)" \d+ \d+ "[^"]*" "([^"]*)"')

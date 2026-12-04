@@ -313,6 +313,8 @@ class ScanRunner:
                     self._mark(target, STAGE_CHECKS, "skipped", exc.decision.reason.value)
                 return
             except HostDegradedError:
+                # The check engine returns a partial result instead; this is
+                # for a check function that does not.
                 self._note(f"{host.address}: stopped answering during checks; remaining skipped")
                 self._mark(target, STAGE_CHECKS, "skipped", "host stopped answering")
                 return
@@ -321,17 +323,21 @@ class ScanRunner:
                 self._note(f"{host.address}: checks failed ({type(exc).__name__})")
                 log.exception("host_checks_failed", host=host.address)
                 return
+            # A host that stopped answering keeps what was found before; the
+            # task stays "skipped", so the report lists it as incomplete.
             self._store.save_findings(self._scan_id, result.findings)
             self._store.save_check_runs(self._scan_id, result.checks)
             for note in result.notes:
                 if "plugin error" in note or "needs Nmap" in note:
                     self._note(note)
-            self._mark(
-                target,
-                STAGE_CHECKS,
-                "done",
-                f"{result.runs} check(s), {len(result.findings)} finding(s)",
-            )
+            counts = f"{result.runs} check(s), {len(result.findings)} finding(s)"
+            if result.degraded:
+                self._note(f"{host.address}: stopped answering during checks; remaining skipped")
+                self._mark(
+                    target, STAGE_CHECKS, "skipped", f"host stopped answering after {counts}"
+                )
+            else:
+                self._mark(target, STAGE_CHECKS, "done", counts)
             self._audit.write(
                 "host_checked",
                 {
@@ -339,6 +345,7 @@ class ScanRunner:
                     "host": host.address,
                     "checks_run": result.runs,
                     "findings": sorted({f.plugin_id for f in result.findings}),
+                    "degraded": result.degraded,
                     "notes": result.notes[:50],
                 },
             )

@@ -1054,6 +1054,38 @@ class TestCircuitBreaker:
                 await client.get("https://10.20.0.5:8501/")
         assert limiter.outcomes == [("failure", "10.20.0.5")] * 3
 
+    @pytest.mark.parametrize("expired", [httpx.ReadTimeout, httpx.ConnectTimeout])
+    async def test_a_tls_read_that_times_out_still_counts(
+        self, expired: type[httpx.TimeoutException]
+    ) -> None:
+        # The chain anyio leaves when a TLS read is cancelled by a timeout.
+        def handler(request: httpx.Request) -> httpx.Response:
+            try:
+                try:
+                    try:
+                        raise ssl.SSLWantReadError(2, "The operation did not complete")
+                    except ssl.SSLWantReadError:
+                        raise asyncio.CancelledError from None
+                except asyncio.CancelledError as exc:
+                    raise TimeoutError from exc
+            except TimeoutError as exc:
+                raise expired("timed out") from exc
+
+        client, limiter = spied(FakeBackend(handler=handler))
+        for _ in range(3):
+            with pytest.raises(httpx.TimeoutException):
+                await client.get("https://10.20.0.5:8501/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")] * 3
+
+    async def test_a_want_read_without_a_timeout_is_no_alert_either(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadError("read") from ssl.SSLWantReadError(2, "did not complete")
+
+        client, limiter = spied(FakeBackend(handler=handler))
+        with pytest.raises(httpx.ReadError):
+            await client.get("https://10.20.0.5:8501/")
+        assert limiter.outcomes == [("failure", "10.20.0.5")]
+
     async def test_a_tls_alert_the_caller_is_handling_is_not_this_requests_answer(self) -> None:
         client, limiter = spied(FakeBackend(handler=unreachable))
         try:

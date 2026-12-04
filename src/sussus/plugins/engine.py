@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -22,18 +22,26 @@ log = structlog.get_logger(__name__)
 
 PLUGIN_TIMEOUT = 60.0
 MAX_OBSERVATIONS = 50  # per plugin run; more is a broken plugin, not more evidence
-# Consecutive checks on one port that got no answer before the rest of that
-# port's checks are recorded as no_result without being sent. A port that
-# rejects every request (a TLS port that wants a client certificate: under
-# TLS 1.3 about half the rejections arrive as a reset) must not trip the
-# host's circuit breaker on its own: three failures are one trip (a 2 s
-# backoff), four trips mark the host degraded. Handshake-only checks (category
-# ``tls``) are counted apart: such a port still completes the handshake.
+# Consecutive checks on one port that got no answer before the port is asked
+# once whether it answers at all (``PortProbe``: HEAD / for a web service, a
+# TCP connect otherwise). If it does not, the rest of that port's checks are
+# recorded as no_result without being sent. A port that rejects every request
+# (a TLS port that wants a client certificate: under TLS 1.3 about half the
+# rejections arrive as a reset) must not trip the host's circuit breaker on
+# its own: three failures are one trip (a 2 s backoff), four trips mark the
+# host degraded. A port that only drops some paths (a WAF, nginx's 444) still
+# answers the probe and keeps all its checks. Handshake-only checks (category
+# ``tls``) are never skipped: a failed handshake never counts against the host.
 SILENT_PORT_LIMIT = 3
 
-NO_ANSWER_DETAIL = f"not sent: the port did not answer {SILENT_PORT_LIMIT} checks before it"
+NO_ANSWER_DETAIL = (
+    f"not sent: the port did not answer {SILENT_PORT_LIMIT} checks before it, nor a request "
+    "to see whether it answers at all"
+)
 
 type ContextFactory = Callable[[Host, Service, Plugin], ProbeContext]
+# Does the port answer at all? Asked once, after SILENT_PORT_LIMIT silent checks.
+type PortProbe = Callable[[Host, Service], Awaitable[bool]]
 type RunHook = Callable[[Plugin, ProbeContext], None]
 # Findings for a component a check identified (local database lookup, no network).
 type ComponentHook = Callable[[Host, Service, Component], list[Finding]]
@@ -129,6 +137,7 @@ class CheckEngine:
         plugin_timeout: float = PLUGIN_TIMEOUT,
         on_run: RunHook | None = None,
         on_component: ComponentHook | None = None,
+        port_answers: PortProbe | None = None,
     ) -> None:
         self._plugins = plugins
         self._make_context = make_context
@@ -137,6 +146,8 @@ class CheckEngine:
         self._timeout = plugin_timeout
         self._on_run = on_run
         self._on_component = on_component
+        # Without a probe, SILENT_PORT_LIMIT silent checks are taken as a silent port.
+        self._port_answers = port_answers
 
     async def check_host(self, host: Host) -> HostResult:
         """Run every applicable plugin on every service, one at a time (gentle on the host).
@@ -158,9 +169,8 @@ class CheckEngine:
         answered: dict[str, int] = {}  # per-host plugins that already gave an answer: port
         for service in host.services:
             record = partial(_record, result.checks, host, service)
-            # Consecutive checks on this port without an answer, handshake-only
-            # checks apart from the rest.
-            silent = {True: 0, False: 0}
+            silent = 0  # consecutive checks on this port without an answer
+            answers: bool | None = None  # the port probe's verdict, asked at most once
             for plugin in self._plugins:
                 if not plugin.applies(service):
                     continue
@@ -175,7 +185,13 @@ class CheckEngine:
                     record(plugin, "not_run", "needs Nmap")
                     continue
                 handshake_only = plugin.meta.category == "tls"
-                if silent[handshake_only] >= SILENT_PORT_LIMIT:
+                if not handshake_only and answers is None and silent >= SILENT_PORT_LIMIT:
+                    answers = (
+                        await self._port_answers(host, service)
+                        if self._port_answers is not None
+                        else False
+                    )
+                if not handshake_only and answers is False:
                     result.notes.append(f"{where}: no result (port did not answer)")
                     record(plugin, "no_result", NO_ANSWER_DETAIL)
                     continue
@@ -193,7 +209,7 @@ class CheckEngine:
                     # Refused, reset, timed out, TLS failed: the check got no answer.
                     result.notes.append(f"{where}: no result ({type(exc).__name__})")
                     record(plugin, "no_result", type(exc).__name__)
-                    silent[handshake_only] += 1
+                    silent += 0 if handshake_only else 1
                     continue
                 except Exception as exc:
                     # A bug in the plugin, or an answer it could not handle. Visible,
@@ -201,12 +217,12 @@ class CheckEngine:
                     result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
                     log.warning("plugin_error", check=where, error=repr(exc)[:300])
                     record(plugin, "error", type(exc).__name__)
-                    silent[handshake_only] = 0  # it got an answer, one it could not read
+                    silent = 0  # it got an answer, one it could not read
                     continue
                 finally:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
-                silent[handshake_only] = 0
+                silent = 0
                 if plugin.meta.per_host:
                     answered[plugin.meta.id] = service.port
                 failed = False

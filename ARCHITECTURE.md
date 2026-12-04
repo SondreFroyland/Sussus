@@ -1851,15 +1851,27 @@ The owner asked to fix three known limits and to verify what had not been verifi
   there failed, the circuit breaker marked the host degraded after twelve failures, and the
   runner dropped the host's whole result, the critical `consul-anonymous-access` on 8500
   included. Under Nmap the same happened with mTLS on 443 before either PR. Fixed in three
-  places: a TLS alert from the peer is an answer for the breaker (`http._tls_alert`; an EOF
-  or reset still counts); after `SILENT_PORT_LIMIT` (3) checks on one port without an
-  answer the rest of that port's checks are recorded `no_result` without being sent
-  (handshake-only checks, category `tls`, are counted apart, so the certificate checks
-  still run); and a host that stops answering keeps what was found before (`HostResult.
-  degraded`; the task stays `skipped`). The second is needed because under TLS 1.3 about
-  half the rejections arrive as a reset rather than an alert (measured on loopback: 15 of
-  30). A loopback test with an mTLS listener and a plain port on the same address fails
-  with neither fix and passes with either.
+  places. (1) A TLS alert from the peer is an answer for the breaker (`http._tls_alert`):
+  only a plain `ssl.SSLError` or a certificate verification error; an EOF, a reset or a
+  timeout still counts. (2) After `SILENT_PORT_LIMIT` (3) checks on one port in a row
+  without an answer, the engine asks the port once whether it answers at all
+  (`context.port_answers`: `HEAD /` for a web service, a TCP connect otherwise, audited as
+  check `port-probe`); if not, the rest of that port's checks are recorded `no_result`
+  without being sent. Handshake-only checks (category `tls`) are never skipped. (3) A host
+  that stops answering keeps what was found before (`HostResult.degraded`; the task stays
+  `skipped`). (2) is needed because under TLS 1.3 about half the rejections arrive as a
+  reset rather than an alert (measured on loopback: 15 of 30). A loopback test with an
+  mTLS listener and a plain port on the same address fails with neither (1) nor (2).
+
+  Adversarial review of the first version (three lenses, each finding verified by a
+  second agent) confirmed three defects, all fixed and covered by loopback tests: a TLS
+  read cancelled by a timeout leaves an `ssl.SSLWantReadError` in the chain, which the
+  first `_tls_alert` took for an alert, so a hung TLS host never tripped the breaker (a
+  hung port now degrades the host after 12 requests, as plain HTTP does); a port that
+  drops only scanner paths (a WAF, nginx's `return 444`) lost every check after three,
+  also those that only request `/` (hence the port probe); and on a TLS 1.2 mTLS port the
+  certificate checks' failed handshakes skipped the protocol and cipher checks, which need
+  only the ServerHello (hence no skipping for `tls`).
 - **Nmap on Windows.** Nmap sets `isr00t = 1` on Windows (`NmapOps.cc`), so with Npcap it
   would send raw SYN and ARP although Sussus describes an unprivileged scan there. Sussus
   now passes `--unprivileged` whenever it does not run Nmap privileged (`nmap.cc` clears
@@ -1869,12 +1881,19 @@ The owner asked to fix three known limits and to verify what had not been verifi
   on windows-2025 and windows-2022 with Python 3.12.10 (one failure, fixed: 3.12.10, the
   last Windows installer of 3.12, and Debian 13's 3.13.5 parse `<title>` and `<textarea>`
   as markup; `web/html.py` now switches those to text itself). A connect scan of a local
-  `http.server` and the HTML/CSV reports worked. Nmap was not run on Windows: 7.94 is the
-  last release with a zip, and its URL answered 404 there.
+  `http.server` and the HTML/CSV reports worked. Nmap: 7.94 has no Windows zip (its URL
+  answered 404); the newest zip on nmap.org/dist is 7.92 (checked against its sha256
+  digest file). With it and no Npcap, `--engine nmap` scanned the same server and gave
+  the same finding as the connect engine. A second run with the fixes below passed
+  everything except one loopback test that asserted too much (the client alone keeping a
+  TLS 1.3 mTLS host out of the breaker; on Windows the rejection arrives as a reset more
+  often), now limited to TLS 1.2.
 - **WSL2**: Debian 13.5 under WSL2 (kernel 6.18) booted on windows-2025; Python 3.13.5,
   Nmap 7.95. Two failures: the RCDATA one above and `sussus scan` dying because
   Playwright's Node driver lacked `libatomic.so.1`; `find_browser` now reports a driver
-  that does not start as no browser, and the browser checks are recorded as not run.
+  that does not start as no browser, and the browser checks are recorded as not run. In
+  the second run (libatomic still missing) both passed; the only failure was the
+  over-strict TLS 1.3 test above.
 - **ELMAH on IIS 10 and .NET Framework 4.8** (Windows Server 2022 containers, ELMAH 1.2.2
   and Elmah.MVC 2.1.2 from NuGet, sha256-checked): open classic, open RAMM and open
   Elmah.MVC lists were High, the denied classic and the default Elmah.MVC (local only)
@@ -1884,6 +1903,8 @@ The owner asked to fix three known limits and to verify what had not been verifi
   ThreadAbortException; IIS logs only managed 404s (`.aspx`), not static, extensionless or
   unmapped `.axd` ones, and `aspnet-trace-exposed`'s `GET /trace.axd` logs a 403
   HttpException (Mono: a 500). The empty classic log was High with one entry: that 403.
+  The second run scanned the same six sites with Nmap 7.92 too (`-sV` adds GET probes and
+  `POST /sdk`): the same verdicts, and every harness check passed.
 - **Consul Enterprise**: verified statically on 14 signed builds (1.8.4+ent to 1.22.7+ent
   and FIPS, plus community 1.12.0 and 1.22.7): what `version_ent.go` assigns, and from the
   OSS source at each tag what agent/self reports. Only 1.12.0 Enterprise loses `+ent`
@@ -1898,7 +1919,7 @@ The owner asked to fix three known limits and to verify what had not been verifi
   on Linux because NVD's configuration has no platform).
 
 Not verified: a live Consul Enterprise agent, a real `db sync`, the owner's Windows 11 with
-Npcap and Nmap installed, WSL2 with Docker and the full lab, Nmap on Windows at all.
+Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the full lab.
 
 ## 18. Known limits of what I can verify
 
@@ -1914,8 +1935,10 @@ Npcap and Nmap installed, WSL2 with Docker and the full lab, Nmap on Windows at 
   instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the
   server answers that with a 400 (Go, nginx) the check reads as `ran` with nothing found,
   and diff rule 5 keeps an Nmap scan's findings there not re-tested.
-- A TLS port that wants a client certificate gets three HTTP checks; the rest of its HTTP
-  checks are recorded `no_result` without being sent.
+- A TLS port that wants a client certificate gets three HTTP checks and one `HEAD /`;
+  the rest of its HTTP checks are recorded `no_result` without being sent (its TLS checks
+  run). A port whose own `HEAD /` is also dropped while some other path would answer is
+  treated the same way.
 - A web server that Nmap does not recognise is named `http` only when its fingerprint
   shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
   answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its

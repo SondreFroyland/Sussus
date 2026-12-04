@@ -749,6 +749,29 @@ class TestApacheCnaSpelling:
         assert match.sources == ("nvd", "cna:apache")
 
 
+class TestGitHubCnaRanges:
+    """The GitHub CNA names etcd by its organisation and writes ranges as text
+    (CVE-2026-73499: etcd-io/etcd ">= 3.6.0, < 3.6.14"; no NVD analysis yet)."""
+
+    def etcd(self, version: str) -> Service:
+        return Service(port=2379, cpe23=(f"cpe:2.3:a:etcd:etcd:{version}:*:*:*:*:*:*:*",))
+
+    def test_etcd_io_rows_match_etcd_cpes(self, db: VulnDb) -> None:
+        add(
+            db,
+            "CVE-2026-73499",
+            cna("GitHub_M", "etcd-io", "etcd", version="< 3.5.33"),
+            cna("GitHub_M", "etcd-io", "etcd", version=">= 3.6.0, < 3.6.14"),
+        )
+        assert ids(db, self.etcd("3.6.12")) == ["CVE-2026-73499"]
+        assert ids(db, self.etcd("3.5.0")) == ["CVE-2026-73499"]
+        assert ids(db, self.etcd("3.6.17")) == []
+
+    def test_nvd_rows_under_the_organisation_name_are_not_aliased(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-0050", nvd("etcd-io", "etcd", end_excl="9"))
+        assert ids(db, self.etcd("3.6.12")) == []
+
+
 class TestEveryVersionRows:
     def test_cna_all_versions_is_undecidable_against_another_sources_versions(
         self, db: VulnDb

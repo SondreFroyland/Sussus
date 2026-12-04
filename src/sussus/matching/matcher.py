@@ -168,8 +168,17 @@ def _every_version(row: Affected) -> bool:
 APACHE_CNA_VENDOR = "apache_software_foundation"
 
 
+# Other CNA spellings of one CPE product, read from the CVE List: the GitHub CNA
+# names a product by its GitHub organisation (etcd-io/etcd in CVE-2026-73499).
+CNA_SPELLINGS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("etcd", "etcd"): (("etcd-io", "etcd"),),
+}
+
+
 def _spellings(vendor: str, product: str) -> tuple[tuple[str, str], ...]:
     """Other (vendor, product) spellings whose CNA and ADP rows mean the same product."""
+    if (vendor, product) in CNA_SPELLINGS:
+        return CNA_SPELLINGS[(vendor, product)]
     if vendor != "apache" or product.startswith("apache_"):
         return ()
     named = f"apache_{product}"

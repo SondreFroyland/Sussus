@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from sussus.matching.versions import compare, distro_hint, in_range, release_numbers
+from sussus.matching.versions import comparators, compare, distro_hint, in_range, release_numbers
 from sussus.vulndb.models import Affected
 
 
@@ -184,3 +184,67 @@ class TestDistroHint:
     )
     def test_hint(self, os_hint: str, version: str, extra: str, expected: str) -> None:
         assert distro_hint(os_hint, version, extra) == expected
+
+
+class TestComparatorText:
+    """CNAs that write the range into "version" (GitHub, GitLab): forms from the CVE List
+    of 2026-12-04, e.g. CVE-2026-73499 (etcd-io), CVE-2023-0508 (GitLab)."""
+
+    @pytest.mark.parametrize(
+        ("text", "pairs"),
+        [
+            ("< 3.5.33", (("<", "3.5.33"),)),
+            (">= 3.6.0, < 3.6.14", ((">=", "3.6.0"), ("<", "3.6.14"))),
+            (">= 3.7.0-alpha.0, < 3.7.1", ((">=", "3.7.0-alpha.0"), ("<", "3.7.1"))),
+            (">=12.9, <15.10.8", ((">=", "12.9"), ("<", "15.10.8"))),
+            (">= 2.0.0,< 2.9.4", ((">=", "2.0.0"), ("<", "2.9.4"))),
+            (">= 6.0.0 < 6.7.3", ((">=", "6.0.0"), ("<", "6.7.3"))),
+            ("> 1.0, <= 2.0", ((">", "1.0"), ("<=", "2.0"))),
+            ("= 2.0.2", (("=", "2.0.2"),)),
+            (" <  1.23.9 ", (("<", "1.23.9"),)),
+        ],
+    )
+    def test_shapes_read(self, text: str, pairs: tuple[tuple[str, str], ...]) -> None:
+        assert comparators(text) == pairs
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "2.4.49",
+            "< commit 2c26939",
+            "< nightly 2023.09.24.003044",
+            "=> 2.3.21",
+            "< 7.10 to 7.11",
+            ">= 2.5.0=rc1, < 2.5.8",
+            "<2021.1.0, <2021.2.0, <2021.3.0,",
+            "<1, <2, <3, <4, <5",
+            "<",
+            ">= , < 2",
+            "<" + "1" * 200,
+        ],
+    )
+    def test_other_text_is_not_comparators(self, text: str) -> None:
+        assert comparators(text) is None
+
+    @pytest.mark.parametrize(
+        ("version", "expected"),
+        [("3.5.32", False), ("3.6.0", True), ("3.6.13", True), ("3.6.14", False)],
+    )
+    def test_range_in_version_field(self, version: str, expected: bool) -> None:
+        assert in_range(version, row(version=">= 3.6.0, < 3.6.14")) is expected
+
+    def test_upper_bound_only_and_exact(self) -> None:
+        assert in_range("3.4.20", row(version="< 3.5.33")) is True
+        assert in_range("3.5.33", row(version="< 3.5.33")) is False
+        assert in_range("2.0.2", row(version="= 2.0.2")) is True
+        assert in_range("2.0.3", row(version="= 2.0.2")) is False
+
+    def test_lower_bound_alone_is_read_only_as_unaffected(self) -> None:
+        # Affected ">= 8.0.0" with nothing above it would flag every later, fixed release.
+        assert in_range("9.0", row(version=">= 8.0.0")) is None
+        assert in_range("9.0", row(version=">= 8.5.4", status="unaffected")) is True
+        assert in_range("8.5.3", row(version=">= 8.5.4", status="unaffected")) is False
+
+    def test_unparseable_bound_is_undecided_unless_another_excludes(self) -> None:
+        assert in_range("1.5", row(version=">= 1.0.0-foo1, < 2.0")) is None
+        assert in_range("2.5", row(version=">= 1.0.0-foo1, < 2.0")) is False

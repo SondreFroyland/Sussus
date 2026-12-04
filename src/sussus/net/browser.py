@@ -189,12 +189,22 @@ def find_browser() -> BrowserInfo:
     executable = os.environ.get(ENV_EXECUTABLE, "")
     if not executable:
         try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            executable = bundled()
-        else:  # Playwright's sync API refuses to run inside an event loop
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                executable = pool.submit(bundled).result()
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                executable = bundled()
+            else:  # Playwright's sync API refuses to run inside an event loop
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    executable = pool.submit(bundled).result()
+        except Exception as exc:
+            # Playwright's own driver did not start, e.g. its Node binary lacks
+            # libatomic.so.1 on a fresh Debian 13 in WSL2 (seen on a runner,
+            # 2026-12-04): "Connection closed while reading from the driver".
+            # The scan goes on without the browser instead of failing.
+            raise BrowserUnavailableError(
+                f"Playwright's driver did not start ({type(exc).__name__}: {str(exc)[:200]}); "
+                "run 'playwright install-deps chromium' or set " + ENV_EXECUTABLE
+            ) from None
     if not Path(executable).is_file():
         raise BrowserUnavailableError(
             f"Chromium not found at {executable}: run 'playwright install chromium' "

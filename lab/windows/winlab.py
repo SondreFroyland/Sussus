@@ -989,9 +989,11 @@ def _elmah(
             listed = ("GET", "/elmah.axd", "200") in {
                 (r["method"], r["target"], str(r["status"])) for r in ours
             }
-            if s.wanted == "/elmah.axd" and listed and ("GET", "/elmah") in {
-                (r["method"], r["target"]) for r in ours
-            }:
+            if (
+                s.wanted == "/elmah.axd"
+                and listed
+                and ("GET", "/elmah") in {(r["method"], r["target"]) for r in ours}
+            ):
                 fail(f"{engine}: {s.name}: /elmah asked although /elmah.axd listed errors")
             if engine == "connect" and set(methods) - {"GET", "HEAD", "OPTIONS"}:
                 fail(f"{engine}: {s.name} saw methods {methods}")

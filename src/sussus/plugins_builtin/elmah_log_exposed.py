@@ -11,7 +11,9 @@ to everyone unless ``OnPermissionCheck`` says otherwise.
 Requests, each a GET without a query string, not retried, redirects not
 followed: ``/elmah.axd`` first. Its list page is the finding; ELMAH's own 403
 page ("You are attempting to access ELMAH from a remote machine") means ELMAH
-is there and refuses remote clients, which is not reported. Otherwise
+is there and refuses remote clients, which is not reported. (IIS replaces that
+body with its own 403 page, so there the denial is not recognised and
+``/elmah`` is asked as well; it answers 404.) Otherwise
 ``/elmah``, read for Elmah.MVC's list (the same ELMAH page), ElmahCore 2.x's
 application shell and ElmahCore 1.x's list. Nothing else is ever sent: not
 ``/test`` (it writes an entry even when access is denied, with any method),
@@ -50,8 +52,8 @@ Verdict: 7.5 High whenever the list (or the ElmahCore 2.x shell, whose API
 holds the same data) answers a remote client, whatever it holds. What the list
 holds depends on who reached the application before this check, this scan
 included: the engine runs a service's checks in id order, so on every HTTP
-service ``aspnet-trace-exposed`` (``/trace.axd``) and ``docker-registry-open``
-(``/v2/``) come first, and under the Nmap engine its -sV probes and version
+service ``aspnet-trace-exposed`` (``/trace.axd``) and, where it applies,
+``docker-registry-open`` (``/v2/``) come first, and under the Nmap engine its -sV probes and version
 scripts (``/nmaplowercheck<time>``, ``/HNAP1``, ``/evox/about``, POST ``/sdk``)
 come before every check; the web stage runs after the checks. An ELMAH host
 logs those 404s and 500s, and a rescan finds the earlier scan's entries. A 404
@@ -76,8 +78,8 @@ Side effects (decision log): the list request writes nothing (classic 200 and
 403, ElmahCore 1.x and 2.x; verified on Mono and Kestrel). But on an ElmahCore
 or Elmah.MVC host ``GET /elmah.axd`` is a 404 that ELMAH logs, as it logs any
 404 a scanner causes; a default Elmah.MVC install that refuses remote access
-logs one ThreadAbortException per ``GET /elmah`` (Mono; .NET Framework not
-known); an ElmahCore host whose ``OnPermissionCheck`` refuses without an
+logs one ThreadAbortException per ``GET /elmah`` on Mono (not on IIS and .NET
+Framework 4.8); an ElmahCore host whose ``OnPermissionCheck`` refuses without an
 authentication scheme logs one InvalidOperationException. ErrorMail or
 ErrorTweet may forward such entries. At most two entries per host and scan,
 never error content.
@@ -92,8 +94,10 @@ v2.1.2, ElmahCore tags 1.2.7 and 2.0.0-2.1.2 (``ErrorLogMiddleware.cs``,
 ``index.html``; the NuGet packages' DLLs for the bundle hashes), the
 elmah.github.io "Securing Error Log Pages" page. Lab: ELMAH 1.2.2 and
 Elmah.MVC 2.1.2 on Mono 6.8 behind nginx, ElmahCore 2.1.2 (and 1.2.7 once)
-on ASP.NET Core 8, .161-.165. IIS and .NET Framework were not run: the classic
-markers come from the source and Mono.
+on ASP.NET Core 8, .161-.165. IIS 10 and .NET Framework 4.8 (Windows Server
+2022 containers on a GitHub runner, 2026-12-04): open classic and Elmah.MVC
+lists High, denied and local-only ones silent; IIS logs only managed 404s
+(``.aspx``) into ELMAH, and ``GET /trace.axd`` with tracing off as a 403.
 """
 
 from __future__ import annotations

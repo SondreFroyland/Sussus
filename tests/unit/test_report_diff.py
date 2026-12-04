@@ -311,11 +311,29 @@ class TestCoverageRules:
             assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran"), plugin_id
 
     def test_component_match_closes_on_the_via_check_without_a_service_version(self) -> None:
+        # The via check reported again (with its component): this match is gone.
         f = finding(MATCH_PLUGIN_ID, port=443, via="http-js-libraries")
         runs = [run(MATCH_PLUGIN_ID, port=443), run("http-js-libraries", port=443)]
-        new = snapshot("new", hosts=[host(443)], runs=runs)
+        seen = finding("http-js-libraries", port=443)
+        new = snapshot("new", findings=[seen], hosts=[host(443)], runs=runs)
         entry = gone(snapshot("old", findings=[f], hosts=[host(443)]), new)
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_component_match_stays_open_when_the_via_check_reported_nothing(self) -> None:
+        # CouchDB 2.3.1 after an admin was added: couchdb-no-auth still reads the
+        # version but reports nothing, so its component was never matched again.
+        # The unauthenticated RCE CVE-2022-24706 must not read as closed.
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=5984, via="couchdb-no-auth")
+            runs = [run(plugin_id, port=5984), run("couchdb-no-auth", port=5984)]
+            other = finding("couchdb-no-auth", port=6984)  # another port does not count
+            new = snapshot("new", findings=[other], hosts=[host(5984, 6984)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(5984, 6984)]), new)
+            assert (entry.change, entry.reason, entry.detail) == (
+                Change.NOT_RETESTED,
+                "check_not_run",
+                "couchdb-no-auth: no version reported",
+            ), plugin_id
 
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])

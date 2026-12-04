@@ -39,7 +39,12 @@ is still one path segment after decoding.
 
 What is stored: the version, status codes, counts, the sum of ``doc_count``
 and a hash of the database names. Never names (of databases or of the
-``/_session`` user), ``uuid``, ``git_sha``, ``update_seq`` or sizes.
+``/_session`` user), ``uuid``, ``git_sha``, ``update_seq`` or sizes. A finding
+carries the version as the component ``apache:couchdb`` (NVD's CPE, e.g.
+CVE-2022-24706; the matcher also reads the Apache CNA's spelling), so it is
+matched against known vulnerabilities; a server without a finding is not, and
+``sussus diff`` keeps the older scan's matches "not re-tested" when this check
+reports nothing (rule 6 in ``report/diff.py``).
 
 Sources (read 2026-12-04): CouchDB 3.5.1 and 2.3.1 rel/overlay/etc/default.ini;
 src/docs/src/whatsnew/3.0.rst, config/http.rst, config/couchdb.rst,
@@ -48,7 +53,9 @@ api/database/security.rst; couchdb-docker 2.3.1 and 3.5.1 docker-entrypoint.sh;
 couchbase/sync_gateway rest/api.go; observed in containers couchdb:2.3.1 and
 couchdb:3.5.1 (lab/infra/couchdb).
 
-Not covered: port 5986 (the 2.x node-local interface lists shard names such as
+Not covered: CouchDB on ports other than 5984/6984 (Nmap's version detection
+names it ``http``, product "CouchDB httpd", never ``couchdb``); port 5986 (the
+2.x node-local interface lists shard names such as
 ``shards/00000000-1fffffff/db.1796360939``, which are not probed); an open
 database whose name holds ``/`` (counted, not probed); a 3.x server whose
 ``/_all_dbs`` is closed but which has an explicitly opened database (it cannot
@@ -64,6 +71,7 @@ import re
 
 from sussus.plugins.api import (
     AppliesTo,
+    Component,
     Confidence,
     LocalizedText,
     Observation,
@@ -75,6 +83,7 @@ from sussus.plugins.api import (
 )
 
 VENDOR = "The Apache Software Foundation"
+CPE = "apache:couchdb"  # NVD's spelling (CVE-2017-12635, CVE-2022-24706, CVE-2023-26268)
 LIMIT = 100
 LISTING = f"/_all_dbs?limit={LIMIT}"
 MAX_PROBES = 20
@@ -224,6 +233,8 @@ class CouchdbNoAuth(Plugin):
             "https://github.com/apache/couchdb/blob/main/src/docs/src/api/database/security.rst",
             "https://github.com/apache/couchdb/blob/main/src/docs/src/api/server/authn.rst",
         ),
+        # "couchdb" comes only from Nmap's port table (5984, listed anyway); kept for
+        # a services table that names CouchDB on another port.
         applies_to=AppliesTo(services=("couchdb",), ports=(5984, 6984)),
         translations={
             "nb": LocalizedText(
@@ -259,10 +270,11 @@ class CouchdbNoAuth(Plugin):
         version = welcome(root.body, root.header("server")) if root.status == 200 else None
         if version is None:
             return []  # 401 under require_valid_user, or not Apache CouchDB
+        part = component(version)
         session = await ctx.http("GET", "/_session")
         how = anonymous_admin(session.body) if session.status == 200 else None
         if how is not None:
-            return [_admin_observation(version, how)]
+            return [_admin_observation(version, how, part)]
         listing = await ctx.http("GET", LISTING, headers={"Accept": "application/json"})
         names = (
             database_names(listing.body, truncated=listing.truncated)
@@ -303,6 +315,7 @@ class CouchdbNoAuth(Plugin):
                     confidence=Confidence.CONFIRMED,
                     redacted=True,
                     title="CouchDB databases readable without authentication",
+                    component=part,
                     cvss_v31=OPEN_DATA,
                 )
             ]
@@ -321,6 +334,7 @@ class CouchdbNoAuth(Plugin):
                     confidence=Confidence.CONFIRMED,
                     redacted=True,
                     title="CouchDB has empty databases open to anonymous users",
+                    component=part,
                     cvss_v31=LISTING_ONLY,
                 )
             ]
@@ -339,9 +353,15 @@ class CouchdbNoAuth(Plugin):
                 confidence=Confidence.CONFIRMED,
                 redacted=True,
                 title="CouchDB lists its databases without authentication",
+                component=part,
                 cvss_v31=LISTING_ONLY,
             )
         ]
+
+
+def component(version: str) -> Component | None:
+    """The version from the welcome document (``GET /``), for CVE matching."""
+    return Component("cpe", CPE, version, "/", display_name="Apache CouchDB") if version else None
 
 
 def _count(n: int, noun: str, more: str = "") -> str:
@@ -349,7 +369,7 @@ def _count(n: int, noun: str, more: str = "") -> str:
     return f"{n}{more} {noun}{'' if n == 1 and not more else 's'}"
 
 
-def _admin_observation(version: str, how: str) -> Observation:
+def _admin_observation(version: str, how: str, part: Component | None) -> Observation:
     if how == PARTY:
         summary = (
             f"CouchDB {version} is in admin party: GET /_session without credentials "
@@ -374,6 +394,7 @@ def _admin_observation(version: str, how: str) -> Observation:
         request="GET /; GET /_session",
         confidence=Confidence.CONFIRMED,
         redacted=how == PROXIED,  # the user name is withheld
+        component=part,
     )
 
 

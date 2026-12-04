@@ -57,6 +57,15 @@ client URLs), anything with a websocket ``Upgrade`` header (the gateway turns
 those into POST). Conclusions are never drawn from ``/health`` (it reads as
 root), OPTIONS or CORS headers.
 
+CVE matching: a finding from ``/version`` carries ``etcdserver`` as the
+component ``etcd:etcd`` (NVD's CPE, e.g. CVE-2023-32082); the grpc-proxy and
+host allow-list findings carry none (the version there is the backend's, or
+none), nor does an etcd without a finding (``sussus diff`` keeps the older
+scan's matches "not re-tested" then: rule 6 in ``report/diff.py``). Not matched: NVD's older
+``redhat:etcd`` rows (CVE-2018-1098, CVE-2018-1099, CVE-2020-15114, -15115 and
+-15136, all fixed by 3.3.23 and 3.4.10) and the CNA rows of etcd-io (vendor
+"etcd-io", version text such as "< 3.5.33" that the CVE List adapter does not read).
+
 Sources (read 2026-12-04, from github.com/etcd-io/etcd release-3.5/3.6 and
 github.com/etcd-io/website): server/embed/serve.go, server/embed/etcd.go,
 server/embed/config.go, api/etcdserverpb/gw/rpc.pb.gw.go,
@@ -85,6 +94,7 @@ from dataclasses import dataclass
 
 from sussus.plugins.api import (
     AppliesTo,
+    Component,
     Confidence,
     HttpResponse,
     LocalizedText,
@@ -101,6 +111,7 @@ V2_AUTH = "/v2/auth/enable"
 PROXY_HEALTH = "/proxy/health"
 # The DNS-rebinding guard's answer (serve.go, accessController).
 HOST_REFUSED = b"etcd received your request, but the Host header was unrecognized"
+CPE = "etcd:etcd"  # NVD's spelling (CVE-2018-16886, CVE-2020-15106, CVE-2023-32082)
 
 _VERSION = re.compile(r"(\d{1,4})\.(\d{1,4})\.\d{1,6}", re.ASCII)
 _CLUSTER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,6}", re.ASCII)
@@ -377,6 +388,7 @@ class EtcdNoAuth(Plugin):
                 excerpt="\n".join(excerpt),
                 request="; ".join(requests),
                 confidence=Confidence.CONFIRMED if v2_open else v3 or Confidence.PROBABLE,
+                component=Component("cpe", CPE, info.server, "/version", display_name="etcd"),
             )
         ]
 

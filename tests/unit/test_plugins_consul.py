@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sussus.plugins.api import Confidence, Severity, band
+from sussus.plugins.api import Component, Confidence, Severity, band
 from sussus.plugins.cvss import base_score
 from sussus.plugins.replay import ReplayContext
 from sussus.plugins_builtin.consul_anonymous_access import (
@@ -38,6 +38,7 @@ from sussus.plugins_builtin.consul_anonymous_access import (
     PLUGIN,
     READ,
     agent_info,
+    component,
     kv_names,
     server_acls,
     service_names,
@@ -507,3 +508,44 @@ def test_server_acls_reads_only_server_tags() -> None:
     assert none is not None and (none.count, none.acls) == (0, None)
     assert server_acls(b'{"Tags":{}}') is None
     assert server_acls(b'[1, {"Tags": [1]}, {"Tags": {"role": "consul", "acls": 0}}]') is not None
+
+
+# --- CVE matching -------------------------------------------------------------------
+
+
+def test_component_splits_off_the_build_metadata() -> None:
+    assert component("1.22.7") == Component(
+        "cpe", "hashicorp:consul", "1.22.7", AGENT_SELF, edition="community", display_name="Consul"
+    )
+    # VersionWithMetadata() (agent/config/runtime.go); Enterprise builds set "ent".
+    enterprise = component("1.15.2+ent")
+    assert enterprise is not None
+    assert (enterprise.version, enterprise.edition, enterprise.display_name) == (
+        "1.15.2",
+        "enterprise",
+        "Consul Enterprise",
+    )
+    fips = component("1.15.2+ent.fips1402")
+    assert fips is not None and (fips.version, fips.edition) == ("1.15.2", "enterprise")
+    other = component("1.15.2+custom")
+    assert other is not None and (other.version, other.edition) == ("1.15.2", "")
+    assert component("+ent") is None
+    assert component("") is None
+
+
+async def test_findings_carry_the_version_for_cve_matching() -> None:
+    [observation] = await _run(_recording("172.28.0.155"))
+    assert observation.component == component("1.22.7")
+    data = _case((200, _agent("1.15.2+ent", debug=_debug(False))), b'{"consul":[]}', b"[]")
+    [observation] = await _run(data)
+    assert "Consul 1.15.2+ent" in observation.summary  # the report shows what it said
+    assert observation.component is not None
+    assert (observation.component.version, observation.component.edition) == (
+        "1.15.2",
+        "enterprise",
+    )
+    # Without agent/self there is no version to match.
+    body = _agent(debug=_debug(False))[:40]
+    cut = _case((200, body), b'{"consul":[]}', b"[]", own_extra={"truncated": True})
+    [observation] = await _run(cut)
+    assert observation.component is None

@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from sussus.plugins.api import Confidence, HttpResponse
+from sussus.plugins.api import Component, Confidence, HttpResponse
 from sussus.plugins.replay import ReplayContext
 from sussus.plugins_builtin.etcd_no_auth import (
     PLUGIN,
@@ -460,3 +460,21 @@ async def test_not_etcd_sends_nothing_more() -> None:
         event("/metrics", 200, b"# HELP go_goroutines x\ngo_goroutines 12\n"),
     )
     assert await run(other) == []
+
+
+async def test_only_a_version_answer_gives_a_component() -> None:
+    [observation] = await run(transcript(*OPEN["events"]))
+    assert observation.component == Component(
+        "cpe", "etcd:etcd", "3.6.17", "/version", display_name="etcd"
+    )
+    # grpc-proxy: the metrics name the backend's version, not this listener's.
+    [proxy] = await run(
+        transcript(
+            event("/version", 404, NOT_FOUND),
+            event("/metrics", 200, metrics()),
+            event("/proxy/health", 200, PROXY_HEALTH),
+        )
+    )
+    assert proxy.component is None
+    [refused] = await run(transcript(event("/version", 421, HOST_REFUSED)))
+    assert refused.component is None

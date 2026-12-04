@@ -78,6 +78,20 @@ addresses, node IDs, CIDRs or tokens. agent/self masks fields whose name
 contains key/token/secret as "hidden", but service meta and check headers come
 back verbatim, so nothing else from it is kept.
 
+CVE matching: a finding with agent/self carries the version as the component
+``hashicorp:consul`` (NVD's CPE, e.g. CVE-2022-29153; the HashiCorp CNA writes
+"HashiCorp"/"Consul", the same name). ``Config.Version`` is
+``VersionWithMetadata()`` from 1.13 (agent/agent_endpoint.go: "We expect the ent
+version to be part of the reported version string"): Enterprise builds set the
+metadata to "ent" or "ent.<...>" (version/version.go, IsEnterprise), so
+1.15.2+ent is matched as 1.15.2 with the edition "enterprise", a version without
+metadata as "community" (NVD lists some versions for one edition only), and
+other metadata with the edition unknown. Before 1.13 the version is
+``config.Version`` (v1.8.4, v1.11.0, v1.12.0); Enterprise source is not public,
+so that a pre-1.13 Enterprise agent also says "+ent" rests on that comment.
+A hardened agent (no finding) is not matched, and ``sussus diff`` keeps the older
+scan's matches "not re-tested" then (rule 6 in ``report/diff.py``).
+
 Sources (read 2026-12-04): hashicorp/consul v1.22.7 agent/http.go,
 agent/acl_endpoint.go, agent/agent_endpoint.go, agent/config/runtime.go and
 builder.go (validateRemoteScriptsChecks, the DANGEROUS warning),
@@ -107,6 +121,7 @@ from dataclasses import dataclass
 
 from sussus.plugins.api import (
     AppliesTo,
+    Component,
     Confidence,
     HttpResponse,
     LocalizedText,
@@ -118,6 +133,7 @@ from sussus.plugins.api import (
 )
 
 AGENT_SELF = "/v1/agent/self"
+CPE = "hashicorp:consul"  # NVD's spelling (CVE-2021-41803, CVE-2022-29153, CVE-2024-10005)
 CATALOG = "/v1/catalog/services"
 KV_PREFIXES = "/v1/kv/?keys&separator=/"
 MEMBERS = "/v1/agent/members"
@@ -170,6 +186,18 @@ def _acls(debug: dict[str, object], stats: dict[str, object]) -> bool | None:
     if state in ("enabled", "legacy"):
         return True
     return None
+
+
+def component(version: str) -> Component | None:
+    """``Config.Version`` for CVE matching: build metadata split off, its edition kept."""
+    release, plus, metadata = version.partition("+")
+    if not release:
+        return None
+    edition = "community"
+    if plus:
+        edition = "enterprise" if metadata.startswith("ent") else ""
+    name = "Consul Enterprise" if edition == "enterprise" else "Consul"
+    return Component("cpe", CPE, release, AGENT_SELF, edition=edition, display_name=name)
 
 
 def agent_info(body: bytes) -> Agent | None:
@@ -623,6 +651,7 @@ class ConsulAnonymousAccess(Plugin):
                     confidence=confidence,
                     title=title,
                     redacted=any(x is not None and x.names for x in (services, prefixes)),
+                    component=component(agent.version) if agent is not None else None,
                     cvss_v31="" if vector == OPEN else vector,
                 )
             ]

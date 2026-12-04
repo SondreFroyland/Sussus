@@ -153,6 +153,11 @@ class Component:
     name: str
     version: str
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
+    # The CPE sw_edition when the check knows it ("community", "enterprise"); ""
+    # when unknown. NVD lists some versions as affected for one edition only.
+    edition: str = ""
+    # How the report names the product ("Apache CouchDB"); "" uses the CPE product.
+    display_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)

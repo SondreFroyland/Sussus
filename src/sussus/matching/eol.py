@@ -97,8 +97,13 @@ def _newest_supported(product: EolProduct, cycle: EolRelease, today: date) -> Eo
     return max(newer, key=lambda item: item[0])[1] if newer else None
 
 
-def eol_finding(db: VulnDb, host: Host, service: Service, now: datetime) -> Finding | None:
-    """A finding when the detected release cycle no longer gets security fixes, else None."""
+def eol_finding(
+    db: VulnDb, host: Host, service: Service, now: datetime, *, seen: str = ""
+) -> Finding | None:
+    """A finding when the detected release cycle no longer gets security fixes, else None.
+
+    ``seen`` replaces the "Banner reports ..." wording, for a version a check read.
+    """
     today = now.astimezone(UTC).date()
     for cpe in versioned_cpes(service):
         version = plain(cpe.version)
@@ -112,7 +117,7 @@ def eol_finding(db: VulnDb, host: Host, service: Service, now: datetime) -> Find
         # is claimed for it; another CPE of the service (a module) may still be.
         if hits and all(_is_eol(c, today) for _, c in hits):
             product, cycle = hits[0]
-            return _finding(host, service, cpe, version, product, cycle, today, now)
+            return _finding(host, service, cpe, version, product, cycle, today, now, seen)
     return None
 
 
@@ -125,6 +130,7 @@ def _finding(
     cycle: EolRelease,
     today: date,
     now: datetime,
+    seen: str = "",
 ) -> Finding:
 
     label = product.label or product.name
@@ -147,7 +153,8 @@ def _finding(
     description += " Vulnerabilities found after the end of life are not fixed in this cycle."
 
     summary = (
-        f"{observed(service, cpe, version)}; endoflife.date lists {what} as end-of-life {since}."
+        f"{seen or observed(service, cpe, version)}; endoflife.date lists {what} as"
+        f" end-of-life {since}."
     )
     hint = packaged_by(service)
     if hint:

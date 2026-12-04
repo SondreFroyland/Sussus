@@ -54,7 +54,14 @@ brackets):
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
    - version matching and end-of-life (no ``via``) only looked when the newer
-     scan saw a version for the service (a versioned CPE).
+     scan saw a version for the service (a versioned CPE);
+   - version matching and end-of-life on a component (``via`` set) only looked
+     when check ``f.via`` reported something on that service in the newer scan.
+     A check hands over its component only with an observation: the infra
+     checks (``couchdb-no-auth`` and the like) read the version and report
+     nothing once authentication is fixed, so their silence says nothing about
+     the version. A via finding without a component (a version that could not
+     be read this time) still closes the match; that gap is accepted.
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -227,7 +234,12 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
-    if f.plugin_id in _VERSION_PLUGINS and not f.via:
+    if f.plugin_id in _VERSION_PLUGINS and f.via:
+        # The component comes only with an observation of the via check: no
+        # finding from it means no version was matched this time.
+        if (f.host, f.proto, f.port, f.via) not in found:
+            return not_retested("check_not_run", f"{f.via}: no version reported")
+    elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")

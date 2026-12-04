@@ -32,7 +32,12 @@ for elasticsearch-no-auth: the core data is protected.
 What is stored: the spec version, the mode, the plugin class names and the
 core count with a hash. Never ``node``, ``zkHost``, ``solr_home``,
 ``core_root``, ``solr-impl-version``, ``jvm`` (its command line carries
--D options such as the Jetty stop key) or ``system``.
+-D options such as the Jetty stop key) or ``system``. A finding carries the
+spec version as the component ``apache:solr`` (NVD's CPE, e.g. CVE-2019-17558;
+the matcher also reads the Apache CNA's spelling), so it is matched against
+known vulnerabilities; a node without a finding is not, and ``sussus diff``
+keeps the older scan's matches "not re-tested" when this check reports nothing
+(rule 6 in ``report/diff.py``).
 
 Never requested: other CoreAdmin actions (CREATE, UNLOAD, RELOAD, ... are
 plain GETs that change state), ``/admin/info/logging`` (``set=`` changes log
@@ -46,10 +51,16 @@ from github.com/apache/solr): basic-authentication-plugin.adoc,
 authentication-and-authorization-plugins.adoc, rule-based-authorization-plugin.adoc,
 coreadmin-api.adoc, implicit-requesthandlers.adoc, SystemInfoHandler.java,
 CoreAdminHandler.java, CoreAdminParams.java, BasicAuthPlugin.java;
-SystemInfoHandler.java at lucene-solr releases/8.5.0 (no security block) and
-8.6.0 (adds it). Bodies observed on solr 5.5.5, 6.6.6 and 7.7.3 (no security
-block), 9.11.0 (open, blockUnknown true, blockUnknown false with and without
-core-admin-read protected) and 10.1.0 (standalone and SolrCloud).
+SystemInfoHandler.java at lucene-solr releases/8.5.0 and 8.5.2 (no security
+block) and 8.6.0 (adds it); for 8.x the Reference Guide's AsciiDoc
+(basic-authentication-plugin.adoc, authentication-and-authorization-plugins.adoc)
+at the lucene-solr release tags 8.0.0, 8.5.2 and 8.6.3 (solr.apache.org was
+not reachable from the research host). Bodies observed on solr 5.5.5, 6.6.6, 7.7.3,
+8.0.0 and 8.5.2 (no security block; 8.0.0 and 8.5.2 also with the guide's
+security.json, blockUnknown false and true), 8.6.3 and 8.11.4 (security block
+with the full class names, ``org.apache.solr.security.BasicAuthPlugin``), 9.11.0
+(open, blockUnknown true, blockUnknown false with and without core-admin-read
+protected) and 10.1.0 (standalone and SolrCloud).
 
 Not covered: Solr on another port or behind a context path other than
 ``/solr``; the v2 API alone (``/api/node/system``, a different body on Solr
@@ -66,6 +77,7 @@ from dataclasses import dataclass
 
 from sussus.plugins.api import (
     AppliesTo,
+    Component,
     Confidence,
     LocalizedText,
     Observation,
@@ -79,6 +91,7 @@ from sussus.plugins.api import (
 SYSTEM = "/solr/admin/info/system?wt=json"
 CORES = "/solr/admin/cores?action=STATUS&indexInfo=false&wt=json"
 REQUEST = f"GET {SYSTEM}; GET {CORES}"
+CPE = "apache:solr"  # NVD's spelling (CVE-2019-17558, CVE-2021-27905, CVE-2024-45216)
 # Anonymous requests reach the core admin read API on a node that has an
 # authentication plugin (blockUnknown false): read access shown, edits not tried.
 ANONYMOUS_READ = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
@@ -114,7 +127,7 @@ def _without_security_block(version: str) -> str:
     found = _MAJOR_MINOR.match(version)
     if found is not None and (int(found[1]), int(found[2])) < (8, 6):
         return NOT_REPORTED
-    return UNKNOWN  # 8.6 or later always reports it (8.11 to 10.1 seen): do not guess
+    return UNKNOWN  # 8.6 or later always reports it (8.6.3 to 10.1 seen): do not guess
 
 
 def system_info(body: bytes, *, truncated: bool = False) -> SystemInfo | None:
@@ -291,7 +304,9 @@ class SolrNoAuth(Plugin):
                 f"{answered} (CoreAdmin STATUS); Solr before 8.6 does not report its "
                 "authentication state, and an anonymous core listing there means either no "
                 "authentication plugin or blockUnknown false (the default before Solr 9), both "
-                "of which normally leave every API open. A secured node answers 401."
+                "of which normally leave every API open; if an authentication plugin is "
+                "configured, its authorization rules may still protect edit actions (not "
+                "tried). A secured node answers 401."
             )
             vector = ""
         elif info.authentication == UNKNOWN:
@@ -319,6 +334,7 @@ class SolrNoAuth(Plugin):
                 request=REQUEST,
                 confidence=Confidence.CONFIRMED,
                 redacted=names is None or bool(names),  # names hashed or left out
+                component=Component("cpe", CPE, info.version, SYSTEM, display_name="Apache Solr"),
                 cvss_v31=vector,
             )
         ]

@@ -4,7 +4,9 @@ The lab records an open Solr 9.11.0 (.153) and its blockUnknown-true twin (.154)
 The other states are the .153 recording with the bodies edited to what throwaway
 containers answered (solr 9.11.0 with blockUnknown false, with and without
 core-admin-read protected; solr 10.1.0 standalone and SolrCloud; stock solr 7.7.3,
-whose system information has no security block).
+whose system information has no security block; solr 8.5.2 and 8.6.3 with the 8.x
+Reference Guide's security.json and blockUnknown false, either side of the 8.6.0
+release that added the security block).
 """
 
 from __future__ import annotations
@@ -15,7 +17,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sussus.plugins.api import Observation
+import pytest
+
+from sussus.plugins.api import Component, Observation
 from sussus.plugins.replay import ReplayContext
 from sussus.plugins_builtin.solr_no_auth import (
     ANONYMOUS_READ,
@@ -62,6 +66,43 @@ SOLR_7_CORES = (
     b'{\n  "responseHeader":{\n    "status":0,\n    "QTime":4},\n  "initFailures":{},\n'
     b'  "status":{\n    "demo":{\n      "name":"demo",\n'
     b'      "instanceDir":"/opt/solr/server/solr/mycores/demo",\n'
+    b'      "config":"solrconfig.xml",\n      "schema":"managed-schema"}}}\n'
+)
+
+
+def _solr_8(version: str, security: dict[str, str] | None) -> dict[str, Any]:
+    """solr:8.5.2 / solr:8.6.3 ("solr-precreate demo", security.json with BasicAuthPlugin,
+    RuleBasedAuthorizationPlugin and blockUnknown false): top-level keys in the order they
+    answered, lucene block as sent, jvm and system shortened. 8.6.3 adds "security"."""
+    impl = {
+        "8.5.2": "8.5.2 384dadd9141cec3f848d8c416315dc2384749814 - mdrob - 2020-05-19 13:23:17",
+        "8.6.3": "8.6.3 e001c2221812a0ba9e9378855040ce72f93eced4 - jasongerlowski"
+        " - 2020-10-03 18:12:03",
+    }[version]
+    body: dict[str, Any] = {
+        "responseHeader": {"status": 0, "QTime": 16},
+        "mode": "std",
+        "solr_home": "/var/solr/data",
+        "lucene": {
+            "solr-spec-version": version,
+            "solr-impl-version": impl,
+            "lucene-spec-version": version,
+            "lucene-impl-version": impl,
+        },
+        "jvm": {"version": "11.0.15 11.0.15+10"},
+    }
+    if security is not None:
+        body["security"] = security
+    body["system"] = {"name": "Linux", "arch": "amd64"}
+    return body
+
+
+# CoreAdmin STATUS as 8.5.2 and 8.6.3 answered it (same shape), times left out.
+SOLR_8_CORES = (
+    b'{\n  "responseHeader":{\n    "status":0,\n    "QTime":0},\n  "initFailures":{},\n'
+    b'  "status":{\n    "demo":{\n      "name":"demo",\n'
+    b'      "instanceDir":"/var/solr/data/demo",\n'
+    b'      "dataDir":"/var/solr/data/demo/data/",\n'
     b'      "config":"solrconfig.xml",\n      "schema":"managed-schema"}}}\n'
 )
 
@@ -286,3 +327,49 @@ async def test_not_solr_stops_after_the_first_request() -> None:
     assert await _run(data) == []
     _set(data, 0, b"Not Found", status=404)
     assert await _run(data) == []
+
+
+@pytest.mark.parametrize(
+    ("version", "security", "authentication", "vector"),
+    [
+        ("8.5.2", None, NOT_REPORTED, ""),  # the last release without the block
+        ("8.6.3", None, UNKNOWN, ANONYMOUS_READ),  # 8.6.0 added it: missing is unknown
+        ("8.6.3", CONFIGURED, CONFIGURED["authenticationPlugin"], ANONYMOUS_READ),
+    ],
+    ids=["8.5.2", "8.6.3-without-block", "8.6.3"],
+)
+async def test_solr_8_either_side_of_the_security_block(
+    version: str, security: dict[str, str] | None, authentication: str, vector: str
+) -> None:
+    body = json.dumps(_solr_8(version, security)).encode()
+    info = system_info(body)
+    assert info is not None and (info.version, info.mode) == (version, "std")
+    assert info.authentication == authentication and not info.cut_off
+    data = _recording()
+    _set(data, 0, body)
+    _set(data, 1, SOLR_8_CORES)
+    [observation] = await _run(data)
+    assert observation.cvss_v31 == vector
+    assert f"Solr {version} (standalone)" in observation.summary
+    assert "cores: 1 (names withheld, sha256 2a97516c354b6884)" in observation.excerpt
+    if authentication == NOT_REPORTED:
+        assert "authentication plugin: not reported (Solr before 8.6)" in observation.excerpt
+        assert "its authorization rules may still protect edit actions (not tried)" in (
+            observation.summary
+        )
+    elif authentication == UNKNOWN:
+        assert "authentication plugin: unknown (not in system information)" in observation.excerpt
+    else:
+        assert (
+            "authentication plugin: org.apache.solr.security.BasicAuthPlugin\n"
+            "authorization plugin: org.apache.solr.security.RuleBasedAuthorizationPlugin"
+        ) in observation.excerpt
+    for withheld in ("demo", "/var/solr", "mdrob", "jasongerlowski", "Linux", "11.0.15"):
+        assert withheld not in observation.excerpt + observation.summary
+
+
+async def test_finding_carries_the_version_for_cve_matching() -> None:
+    [observation] = await _run(_recording())
+    assert observation.component == Component(
+        "cpe", "apache:solr", "9.11.0", SYSTEM, display_name="Apache Solr"
+    )

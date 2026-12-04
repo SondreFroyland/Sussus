@@ -11,7 +11,15 @@ import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import Confidence, Finding, Severity
-from sussus.matching.matcher import PLUGIN_ID, findings_for_host, match_service
+from sussus.matching.matcher import (
+    APACHE_CNA_VENDOR,
+    PLUGIN_ID,
+    CveMatch,
+    component_findings,
+    findings_for_host,
+    match_service,
+)
+from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import Affected, CveRecord, KevEntry, Metric
 
@@ -88,6 +96,9 @@ def httpd(version: str = "2.4.49", **fields: str) -> Service:
 
 def widget(version: str) -> Service:
     return Service(port=9000, cpe23=(f"cpe:2.3:a:acme:widget:{version}:*:*:*:*:*:*:*",))
+
+
+HOST = Host(address="10.0.0.5")
 
 
 def findings(db: VulnDb, *services: Service) -> list[Finding]:
@@ -400,3 +411,397 @@ class TestFindings:
             (8080, ("CVE-2026-0021",)),
         ]
         assert found[0].id != found[1].id
+
+
+def consul(edition: str, **fields: str) -> Affected:
+    """An NVD row for Consul with a software edition, as NVD writes them."""
+    cpe = f"cpe:2.3:a:hashicorp:consul:*:*:*:*:{edition}:*:*:*"
+    return Affected("nvd", "hashicorp", "consul", cpe=cpe, **fields)  # type: ignore[arg-type]
+
+
+def consul_service(version: str, edition: str = "*") -> Service:
+    cpe = f"cpe:2.3:a:hashicorp:consul:{version}:*:*:*:{edition}:*:*:*"
+    return Service(port=8500, cpe23=(cpe,))
+
+
+class TestEditions:
+    """NVD's sw_edition: CVE-2020-25201 lists only consul:*:*:*:*:enterprise 1.7.0-1.8.4,
+    CVE-2024-10005 lists community 1.4.1-<1.20.1 and enterprise 1.9.0-<1.15.15."""
+
+    @pytest.fixture(autouse=True)
+    def _rows(self, db: VulnDb) -> None:
+        add(db, "CVE-2020-25201", consul("enterprise", start_incl="1.7.0", end_incl="1.8.4"))
+        add(
+            db,
+            "CVE-2024-10005",
+            consul("community", start_incl="1.4.1", end_excl="1.20.1"),
+            consul("enterprise", start_incl="1.9.0", end_excl="1.15.15"),
+        )
+        # NVD pairs every "-" row with an enterprise row here (first range of each).
+        add(
+            db,
+            "CVE-2022-29153",
+            consul("-", end_excl="1.9.17"),
+            consul("enterprise", end_excl="1.9.17"),
+        )
+        # A "-" row on its own: "Consul and Consul Enterprise".
+        add(db, "CVE-2023-0845", consul("-", end_excl="1.14.5"))
+        add(db, "CVE-2026-0030", consul("*", end_excl="1.9.0"))
+
+    @pytest.mark.parametrize(
+        ("edition", "expected"),
+        [
+            ("community", ["CVE-2022-29153", "CVE-2023-0845", "CVE-2024-10005", "CVE-2026-0030"]),
+            ("-", ["CVE-2022-29153", "CVE-2023-0845", "CVE-2024-10005", "CVE-2026-0030"]),
+            # A lone "-" row (CVE-2023-0845) covers Enterprise too.
+            (
+                "enterprise",
+                ["CVE-2020-25201", "CVE-2022-29153", "CVE-2023-0845", "CVE-2026-0030"],
+            ),
+        ],
+    )
+    def test_known_edition_skips_rows_of_the_other_edition(
+        self, db: VulnDb, edition: str, expected: list[str]
+    ) -> None:
+        matches = match_service(db, consul_service("1.8.4", edition))
+        assert [m.cve_id for m in matches] == expected
+        assert not any(m.conditional for m in matches)
+
+    def test_unknown_edition_is_conditional_and_names_the_edition(self, db: VulnDb) -> None:
+        by_id = {m.cve_id: m for m in match_service(db, consul_service("1.8.4"))}
+        assert sorted(by_id) == [
+            "CVE-2020-25201",
+            "CVE-2022-29153",
+            "CVE-2023-0845",
+            "CVE-2024-10005",
+            "CVE-2026-0030",
+        ]
+        assert by_id["CVE-2020-25201"].conditional is True
+        assert by_id["CVE-2020-25201"].notes == (
+            "NVD lists the affected versions for the enterprise edition only, and the detected"
+            " edition is unknown.",
+        )
+        assert by_id["CVE-2024-10005"].conditional is True
+        assert "community edition only" in by_id["CVE-2024-10005"].notes[0]
+        # A "-" row is the ordinary release and covers an unknown edition.
+        assert by_id["CVE-2022-29153"].conditional is False
+        assert by_id["CVE-2022-29153"].notes == ()
+        assert by_id["CVE-2022-29153"].criteria == (
+            "cpe:2.3:a:hashicorp:consul:*:*:*:*:- versions < 1.9.17",
+        )
+        assert by_id["CVE-2023-0845"].conditional is False
+        assert by_id["CVE-2026-0030"].conditional is False
+        (finding,) = [
+            f for f in findings(db, consul_service("1.8.4")) if f.cve == ("CVE-2020-25201",)
+        ]
+        assert "for the enterprise edition only" in finding.evidence.summary
+
+    def test_dash_next_to_enterprise_rows_means_community(self, db: VulnDb) -> None:
+        # CVE-2025-11374: fixed in Community 1.22.0 and Enterprise 1.21.6, 1.20.8, 1.18.12.
+        add(
+            db,
+            "CVE-2025-11374",
+            consul("enterprise", end_excl="1.18.12"),
+            consul("-", end_excl="1.22.0"),
+            consul("enterprise", start_incl="1.19.0", end_excl="1.20.8"),
+            consul("enterprise", start_incl="1.21.0", end_excl="1.21.6"),
+        )
+
+        def matches(version: str, edition: str) -> dict[str, CveMatch]:
+            found = match_service(db, consul_service(version, edition))
+            return {m.cve_id: m for m in found if m.cve_id == "CVE-2025-11374"}
+
+        assert matches("1.21.6", "enterprise") == {}
+        assert matches("1.18.12", "enterprise") == {}
+        assert "CVE-2025-11374" in matches("1.21.5", "enterprise")
+        assert "CVE-2025-11374" in matches("1.21.6", "community")
+        # An unknown edition gets the "-" row as the ordinary release: no edition note.
+        (unknown,) = matches("1.21.6", "*").values()
+        assert unknown.conditional is False
+        assert unknown.notes == ()
+        (both,) = matches("1.21.5", "*").values()
+        assert both.conditional is False
+
+    @pytest.mark.parametrize(
+        ("vendor", "product", "other", "version", "rows"),
+        [
+            # BIND CVE-2023-4408: "-" 9.18.0-9.18.21 plus single supported_preview (-S1) versions.
+            (
+                "isc",
+                "bind",
+                "supported_preview",
+                "9.18.20",
+                (
+                    ("-", {"start_incl": "9.18.0", "end_incl": "9.18.21"}),
+                    ("supported_preview", {"version": "9.18.11"}),
+                ),
+            ),
+            # Jenkins CVE-2024-23897: "-" (weekly) < 2.442 and "lts" < 2.426.3.
+            (
+                "jenkins",
+                "jenkins",
+                "lts",
+                "2.300",
+                (
+                    ("-", {"end_excl": "2.442"}),
+                    ("lts", {"end_excl": "2.426.3"}),
+                ),
+            ),
+        ],
+    )
+    def test_dash_beside_another_edition_is_the_plain_release_for_nmap(
+        self,
+        db: VulnDb,
+        vendor: str,
+        product: str,
+        other: str,
+        version: str,
+        rows: tuple[tuple[str, dict[str, str]], ...],
+    ) -> None:
+        # Nmap's CPE has no edition ("*"): the "-" row matches it with no edition note.
+        add(
+            db,
+            "CVE-2026-0031",
+            *(
+                Affected(
+                    "nvd",
+                    vendor,
+                    product,
+                    cpe=f"cpe:2.3:a:{vendor}:{product}:*:*:*:*:{edition}:*:*:*",
+                    **bounds,  # type: ignore[arg-type]
+                )
+                for edition, bounds in rows
+            ),
+        )
+        cpe = f"cpe:2.3:a:{vendor}:{product}:{version}:*:*:*:*:*:*:*"
+        (match,) = match_service(db, Service(port=53, cpe23=(cpe,)))
+        assert match.cve_id == "CVE-2026-0031"
+        assert match.conditional is False
+        assert match.notes == ()
+        assert other not in match.criteria[0]
+
+    def test_versions_listed_for_every_edition_are_unconditional(self, db: VulnDb) -> None:
+        # CVE-2024-10086: enterprise 1.4.1-<1.15.15, community 1.4.1-<1.20.0.
+        add(
+            db,
+            "CVE-2024-10086",
+            consul("enterprise", start_incl="1.4.1", end_excl="1.15.15"),
+            consul("community", start_incl="1.4.1", end_excl="1.20.0"),
+        )
+        by_id = {m.cve_id: m for m in match_service(db, consul_service("1.8.4"))}
+        assert by_id["CVE-2024-10086"].conditional is False
+        assert by_id["CVE-2024-10086"].notes == ()
+        by_id = {m.cve_id: m for m in match_service(db, consul_service("1.16.0"))}
+        assert "community edition only" in by_id["CVE-2024-10086"].notes[0]
+
+    def test_several_editions_short_of_all_are_named(self, db: VulnDb) -> None:
+        # f5:nginx CVE-2022-41741 lists open_source, open_source_subscription and plus.
+        nginx = Service(port=80, cpe23=("cpe:2.3:a:f5:nginx:1.22.0:*:*:*:*:*:*:*",))
+        add(
+            db,
+            "CVE-2022-41741",
+            *(
+                Affected(
+                    "nvd",
+                    "f5",
+                    "nginx",
+                    cpe=f"cpe:2.3:a:f5:nginx:*:*:*:*:{e}:*:*:*",
+                    end_excl="1.23.2",
+                )
+                for e in ("plus", "open_source")
+            ),
+        )
+        (match,) = match_service(db, nginx)
+        assert match.conditional is True
+        assert match.notes == (
+            "NVD lists the affected versions for the open_source and plus editions only, and"
+            " the detected edition is unknown.",
+        )
+
+    def test_one_unconditional_row_makes_the_match_unconditional(self, db: VulnDb) -> None:
+        add(
+            db,
+            "CVE-2024-10005",
+            consul("community", start_incl="1.4.1", end_excl="1.20.1"),
+            consul("*", start_incl="1.4.1", end_excl="1.20.1"),
+        )
+        (match,) = [
+            m for m in match_service(db, consul_service("1.19.0")) if m.cve_id.endswith("05")
+        ]
+        assert match.conditional is False
+        assert match.notes == ()
+        assert match.criteria == ("cpe:2.3:a:hashicorp:consul versions >= 1.4.1, < 1.20.1",)
+
+    def test_unaffected_row_of_another_edition_excludes_nothing(self, db: VulnDb) -> None:
+        add(
+            db,
+            "CVE-2026-0031",
+            consul("*", end_excl="2.0"),
+            consul("enterprise", version="1.8.4", status="unaffected"),
+        )
+        assert "CVE-2026-0031" in ids(db, consul_service("1.8.4", "community"))
+        assert "CVE-2026-0031" not in ids(db, consul_service("1.8.4", "enterprise"))
+        # Edition unknown: the exclusion may or may not apply.
+        (match,) = [m for m in match_service(db, consul_service("1.8.4")) if m.cve_id[-2:] == "31"]
+        assert "unaffected versions that could not be compared" in match.notes[-1]
+
+
+class TestApacheCnaSpelling:
+    """The Apache CNA's free text ("Apache Software Foundation" / "Apache CouchDB") is
+    stored as apache_software_foundation:apache_couchdb (CVE-2026-107755, 0 to < 3.5.3)."""
+
+    def couchdb(self, version: str) -> Service:
+        return Service(port=5984, cpe23=(f"cpe:2.3:a:apache:couchdb:{version}:*:*:*:*:*:*:*",))
+
+    def test_cna_rows_under_the_foundation_spelling_match_apache_cpes(self, db: VulnDb) -> None:
+        add(
+            db,
+            "CVE-2026-107755",
+            cna("apache", APACHE_CNA_VENDOR, "apache_couchdb", end_excl="3.5.3"),
+        )
+        add(db, "CVE-2020-1955", cna("apache", "", "apache_couchdb", version="3.0.0"))
+        add(db, "CVE-2026-0040", cna("apache", APACHE_CNA_VENDOR, "couchdb", end_excl="9"))
+        add(db, "CVE-2026-0041", cna("apache", "apache", "apache_couchdb", end_excl="9"))
+        assert ids(db, self.couchdb("3.5.1")) == [
+            "CVE-2026-0040",
+            "CVE-2026-0041",
+            "CVE-2026-107755",
+        ]
+        assert ids(db, self.couchdb("3.0.0")) == [
+            "CVE-2020-1955",
+            "CVE-2026-0040",
+            "CVE-2026-0041",
+            "CVE-2026-107755",
+        ]
+        assert ids(db, self.couchdb("3.5.3")) == ["CVE-2026-0040", "CVE-2026-0041"]
+
+    def test_only_cna_and_adp_rows_are_aliased(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-0042", nvd(APACHE_CNA_VENDOR, "apache_couchdb", end_excl="9"))
+        add(db, "CVE-2026-0043", nvd("apache", "apache_couchdb", end_excl="9"))
+        assert ids(db, self.couchdb("3.5.1")) == []
+        row = Affected(
+            "adp:CISA-ADP",
+            APACHE_CNA_VENDOR,
+            "apache_solr",
+            cpe="cpe:2.3:a:apache_software_foundation:apache_solr:*:*:*:*:*:*:*:*",
+            end_excl="8.11.4",
+        )
+        add(db, "CVE-2024-45217", row)
+        solr = Service(port=8983, cpe23=("cpe:2.3:a:apache:solr:8.5.2:*:*:*:*:*:*:*",))
+        assert ids(db, solr) == ["CVE-2024-45217"]
+
+    def test_aliased_adp_rows_only_where_nvd_and_the_cna_say_nothing(self, db: VulnDb) -> None:
+        # CVE-2024-38472: CISA-ADP "< 2.4.60", NVD and the CNA 2.4.0 to < 2.4.60.
+        adp = Affected(
+            "adp:CISA-ADP",
+            APACHE_CNA_VENDOR,
+            "apache_http_server",
+            cpe="cpe:2.3:a:apache_software_foundation:apache_http_server:*:*:*:*:*:*:*:*",
+            end_excl="2.4.60",
+        )
+        add(
+            db,
+            "CVE-2024-38472",
+            nvd("apache", "http_server", start_incl="2.4.0", end_excl="2.4.60"),
+            cna(
+                "apache",
+                APACHE_CNA_VENDOR,
+                "apache_http_server",
+                start_incl="2.4.0",
+                end_excl="2.4.60",
+            ),
+            adp,
+        )
+        assert ids(db, httpd("2.2.15")) == []
+        (match,) = match_service(db, httpd("2.4.49"))
+        assert match.sources == ("nvd", "cna:apache")
+        add(db, "CVE-2026-0046", adp)
+        assert ids(db, httpd("2.2.15")) == ["CVE-2026-0046"]
+
+    def test_no_alias_for_other_vendors(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-0044", cna("x", "acme_software_foundation", "acme_widget", end_excl="9"))
+        add(db, "CVE-2026-0045", cna("x", APACHE_CNA_VENDOR, "apache_widget", end_excl="9"))
+        assert ids(db, widget("2.5")) == []
+
+    def test_one_match_per_cve_with_both_spellings(self, db: VulnDb) -> None:
+        add(
+            db,
+            "CVE-2022-24706",
+            nvd("apache", "couchdb", end_excl="3.2.2"),
+            cna("apache", APACHE_CNA_VENDOR, "apache_couchdb", end_excl="3.2.2"),
+        )
+        (match,) = match_service(db, self.couchdb("2.3.1"))
+        assert match.sources == ("nvd", "cna:apache")
+
+
+class TestEveryVersionRows:
+    def test_cna_all_versions_is_undecidable_against_another_sources_versions(
+        self, db: VulnDb
+    ) -> None:
+        # CVE-2018-17188: the CNA lists version "All" (stored with no version), NVD < 2.3.0.
+        add(
+            db,
+            "CVE-2018-17188",
+            nvd("apache", "couchdb", end_excl="2.3.0"),
+            cna("apache", APACHE_CNA_VENDOR, "apache_couchdb"),
+        )
+        couchdb = TestApacheCnaSpelling().couchdb
+        assert ids(db, couchdb("3.5.1")) == []
+        (match,) = match_service(db, couchdb("2.1.0"))
+        assert match.sources == ("nvd",)
+
+    def test_all_versions_alone_still_matches(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-0050", cna("acme", "acme", "widget"))
+        assert ids(db, widget("2.5")) == ["CVE-2026-0050"]
+        # NVD's own "all versions" is its analysis, never made undecidable.
+        add(db, "CVE-2026-0051", nvd("acme", "widget"), cna("acme", "acme", "widget", end_excl="2"))
+        by_id = {m.cve_id: m.sources for m in match_service(db, widget("2.5"))}
+        assert by_id == {"CVE-2026-0050": ("cna:acme",), "CVE-2026-0051": ("nvd",)}
+
+    def test_listed_unaffected_versions_keep_the_default_row(self, db: VulnDb) -> None:
+        # defaultStatus "affected" with the fixed releases listed (the Linux kernel shape).
+        add(
+            db,
+            "CVE-2026-0052",
+            cna("acme", "acme", "widget"),
+            cna("acme", "acme", "widget", version="2.6", status="unaffected"),
+            nvd("acme", "widget", end_excl="2.6"),
+        )
+        (match,) = match_service(db, widget("2.5"))
+        assert match.sources == ("nvd", "cna:acme")
+        assert ids(db, widget("2.6")) == []
+
+
+class TestComponents:
+    def test_evidence_names_where_the_check_read_the_version(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-42151", nvd("prometheus", "prometheus", end_excl="3.11.3"))
+        part = Component(
+            "cpe",
+            "prometheus:prometheus",
+            "3.8.1",
+            "/api/v1/status/buildinfo",
+            display_name="Prometheus",
+        )
+        (finding,) = component_findings(db, HOST, Service(port=9090, name="http"), part, NOW)
+        assert finding.evidence.summary.startswith(
+            "GET /api/v1/status/buildinfo reports Prometheus 3.8.1; NVD lists"
+        )
+        assert finding.evidence.excerpt == "GET /api/v1/status/buildinfo reports Prometheus 3.8.1"
+        assert "Upgrade Prometheus to a release" in finding.remediation
+        header = Component("cpe", "prometheus:prometheus", "3.8.1", "the x-powered-by header")
+        (finding,) = component_findings(db, HOST, Service(port=9090), header, NOW)
+        assert finding.evidence.summary.startswith("The x-powered-by header reports prometheus")
+
+    def test_component_edition_reaches_the_matcher(self, db: VulnDb) -> None:
+        add(db, "CVE-2020-25201", consul("enterprise", start_incl="1.7.0", end_incl="1.8.4"))
+        service = Service(port=8500)
+
+        def found(edition: str) -> list[Finding]:
+            part = Component("cpe", "hashicorp:consul", "1.8.4", "/v1/agent/self", edition=edition)
+            return component_findings(db, HOST, service, part, NOW)
+
+        assert found("community") == []
+        assert len(found("enterprise")) == 1
+        (unknown,) = found("")
+        assert "for the enterprise edition only" in unknown.evidence.summary
+        assert "GET /v1/agent/self reports consul 1.8.4" in unknown.evidence.summary

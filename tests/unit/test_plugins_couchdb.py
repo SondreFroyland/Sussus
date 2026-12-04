@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sussus.plugins.api import Confidence, Severity
+from sussus.plugins.api import Component, Confidence, Severity
 from sussus.plugins.cvss import base_score
 from sussus.plugins.replay import ReplayContext
 from sussus.plugins_builtin.couchdb_no_auth import (
@@ -318,3 +318,17 @@ async def test_names_with_a_slash_are_never_requested() -> None:
     assert observation.cvss_v31 == LISTING_ONLY
     assert "listed 3 databases" in observation.summary
     assert "none of the 1 probed database was readable" in observation.summary
+
+
+async def test_findings_carry_the_version_for_cve_matching() -> None:
+    [party] = await _run(_recording("172.28.0.150"))
+    assert party.component == Component(
+        "cpe", "apache:couchdb", "2.3.1", "/", display_name="Apache CouchDB"
+    )
+    [listing] = await _run(_recording("172.28.0.152"))
+    assert listing.component is not None and listing.component.version == "3.5.1"
+    # A welcome document whose version is nothing printable gives no component.
+    data = _recording("172.28.0.150")
+    _set(data["events"][0], 200, WELCOME.replace(b'"3.5.1"', b'"\\u001b"'))
+    [observation] = await _run(data)
+    assert observation.component is None

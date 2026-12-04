@@ -152,12 +152,14 @@ into the audit log.
 
 ## Known limits
 
-- The connect engine recognises TLS only on its plain-HTTP ports (80, 8080,
-  9000 and the like), when the server refuses the plain `HEAD` request in the
-  way Go, nginx and Apache do. A TLS port anywhere else, 443 included, is
-  taken for plain: its HTTP checks speak plain HTTP and its TLS checks run on
-  the usual TLS ports only. It also cannot run the SMB and RDP checks (they
-  need Nmap). A diff against an Nmap scan calls the findings it could not
+- The connect engine recognises TLS only where it probes for it: on
+  conventional HTTPS ports (443, 8443, 6443, 8501, 6984 and the like) by one
+  TLS handshake, and on conventional plain-HTTP ports (80, 8080, 9000 and the
+  like) when the server refuses the plain `HEAD` request the way Go, nginx
+  and Apache do. TLS on any other port (an HTTPS API on an unusual port,
+  IMAPS and other non-HTTP TLS) is taken for plain: its HTTP checks speak
+  plain HTTP and its TLS checks run on the usual TLS ports only. It also
+  cannot run the SMB and RDP checks (they need Nmap). A diff against an Nmap scan calls the findings it could not
   re-test *not re-tested*, never fixed.
 - The static check on Python plugins catches mistakes and known tricks; it is
   not a sandbox. `--trust-plugin-code` is the control.

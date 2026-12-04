@@ -753,14 +753,26 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   alone is not trusted: any HTTP server may send one. The 400 is now read to its end (the
   server closes) so that a body can be seen. Every decision is audited as `tls_detect`.
   Recognising TLS also lets the TLS checks run on such a port.
-  Not changed, on purpose: no `HEAD` or handshake to ports outside `PLAIN_HTTP_PORTS`, so
-  443, 8443, 6443, Consul's 8501 and CouchDB's 6984 stay `tls=False` under the connect
-  engine. Doing better there means sending to more ports (a handshake to ports
-  conventionally named `https`), which changes what this engine sends and is the owner's
-  call. Verified: a connect scan of a Go 1.24 HTTPS-only server on 127.0.0.1:8080 sent all
-  40 check requests over HTTPS (all 200, before the change: 39 plain requests, all 400) and
+  Verified: a connect scan of a Go 1.24 HTTPS-only server on 127.0.0.1:8080 sent all 40
+  check requests over HTTPS (all 200, before the change: 39 plain requests, all 400) and
   ran the TLS checks. Not verified against a real nginx or Apache (the bare-400 path is
-  covered by a loopback TLS listener that answers like nginx), nor in the lab or on WSL.
+  covered by a loopback TLS listener that answers like nginx).
+- TLS handshake on conventional HTTPS ports (2026-12-04, owner's decision after the entry
+  above left 443, 8443, 6443, 8501 and 6984 unrecognised). This widens what the connect
+  engine sends: a silent port in `TLS_HTTP_PORTS` (every port the port table names
+  `https`) now gets one TLS handshake through `GuardedNet.tls_handshake` after the banner
+  wait, on a second connection; nothing is written on the first. A completed handshake
+  sets `tls=True`; a failed one changes nothing. A ClientHello is what any client sends
+  first on such a port, and nothing in `NEVER_SEND_PORTS` can be on the list (checked when
+  the scanner is built). A port that greets or hangs up gets no handshake. Consul's 8501
+  and CouchDB's 6984 joined the port table as `https`, for explicit port lists only (not
+  in the curated top-N list): Consul's ports reference lists the HTTPS API on 8501,
+  disabled by default (`https = -1` in `agent/config/default.go`), and CouchDB's
+  `config/http.rst` serves HTTPS on 6984. TLS on other ports, and non-HTTP TLS
+  (IMAPS, LDAPS, SMTPS), is still not recognised by this engine. Verified: a connect scan
+  of Go HTTPS-only servers on 127.0.0.1:8443 and 127.0.0.1:8501 sent all 80 check
+  requests over HTTPS (all 200, none plain) and ran the TLS checks. Not run in the lab
+  locally (no Docker daemon here; CI's `lab` job runs it) nor on Windows/WSL.
 
 ## 18. Known limits of what I can verify
 
@@ -770,8 +782,8 @@ reports and history, custom profiles and a dry-run preview. Design and use: `doc
   instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list.
-- The connect engine recognises TLS only on its plain-HTTP ports, and cannot run the
-  Nmap-based checks (SMB, RDP); the diff marks what it could not re-test instead of closing
+- The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
+  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test instead of closing
   it.
 - A trusted Python plugin runs in the scanner process. The guarded context is its only
   sanctioned way out, and the import check refuses the known ways around it, but a

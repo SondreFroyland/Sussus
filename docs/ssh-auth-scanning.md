@@ -79,8 +79,8 @@ ssh:
       port: 22                # default 22
       user: sussus-scan       # the account the authoriser agreed to; not a secret
       credential: ops-key     # a name; the secret is in the run-time credentials file
-      host_keys:              # pinned host keys (section 4.3); or use known_hosts below
-        - "SHA256:Q0n1y8u3l0pM1yq7Zr9gT3fXbqB0r0b0x9s1HkM2c8E"
+      host_keys:              # pinned host public keys (section 4.3); or known_hosts below
+        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1x..."   # as in ssh_host_ed25519_key.pub
     - hosts: ["10.20.0.40"]
       user: audit
       credential: legacy-pw
@@ -113,8 +113,10 @@ hand-written files get the same rules:
   never `root` unless `allow_root_login: true` is set on that target: a scan account should
   not be root, and the authoriser has to say so if it is.
 - `credential` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
-- `host_keys` entries are OpenSSH SHA-256 fingerprints (`SHA256:` plus 43 base64
-  characters). MD5 fingerprints are refused.
+- `host_keys` entries are OpenSSH public-key lines (`<type> <base64>`, a comment is
+  dropped), not fingerprints: the client checks the key during key exchange, before any
+  credential is sent, and a key is what it can compare with there. Reports and the audit
+  show their SHA-256 fingerprints.
 - `engagement.basis: own_system` needs nothing extra: it already allows private
   addresses only, and a login to one's own machine is covered by the same statement.
 
@@ -179,7 +181,8 @@ Proposed:
 > constant strings from `net/ssh.py`'s table, chosen by id and level; nothing from the
 > target or the operator is ever put into a command. No PTY, no subsystems (SFTP), no
 > environment variables, no forwarding of any kind. The SSH "exec" request hands the
-> string to the account's login shell (RFC 4254 section 6.5), so "no shell" is not a
+> string to the account's login shell (sshd(8): "via the user's shell using its -c
+> option"), so "no shell" is not a
 > property Sussus can promise; the guarantee is that the string is fixed and reviewed.
 > Output is attacker-controlled input: size-capped, parsed defensively, and only the
 > parsed facts are stored. The report lists the commands that ran and says that the
@@ -238,9 +241,12 @@ terminal that needs a prompt refuses to start.
 
 The client verifies the server's host key before any credential is sent:
 
-- against the target's `host_keys` pins (SHA-256 fingerprints), or
+- against the target's `host_keys` pins (public keys, signed with the engagement), or
 - against the `known_hosts` file named in the engagement (the entry for the IP literal, or
-  for the listed hostname; hashed entries work).
+  for the listed hostname; hashed entries work). The file's contents are not part of the
+  engagement hash, so its SHA-256 is recorded in `scan_authorized`, and a resume refuses a
+  changed file as it refuses a changed engagement (`--accept-scope-change` applies). Each
+  `ssh_login` record carries the host-key fingerprint actually accepted.
 
 There is no accept-any mode, no trust on first use, and Sussus never writes a known_hosts
 file. A mismatch or a missing entry ends the connection, records `host_key_mismatch` or
@@ -250,8 +256,8 @@ what a server offers:
 
 ```
 sussus ssh fingerprints ENGAGEMENT
-10.20.0.10:22  ssh-ed25519  SHA256:Q0n1y8u3...   (compare with the server's own:
-                                                   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)
+10.20.0.10:22  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1x...  SHA256:Q0n1y8u3...
+               (compare with the server's own: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)
 ```
 
 It connects only to hosts in the `ssh` section, completes key exchange, sends no
@@ -332,7 +338,7 @@ section):
 | `apk` | inventory | `cat /lib/apk/db/installed` | same for Alpine; apk(8) names this file as the installed database. That it uses the index letters `P`, `V`, `A`, `o` (origin) is not yet verified from a primary source (S0) |
 | `sshd-config` | config | `cat /etc/ssh/sshd_config` | section 6.3 |
 | `sshd-config-d` | config | `find /etc/ssh/sshd_config.d -maxdepth 1 -type f -name '*.conf' -exec cat {} +` | Debian's and Ubuntu's drop-ins |
-| `world-writable` | config | `find /etc /usr/bin /usr/sbin /usr/local /bin /sbin -xdev ( -type f -o -type d ) -perm -0002 ! -perm -1000 -print` (exact quoting fixed in S1) | section 6.3; system paths only, never `/` |
+| `world-writable` | config | `nice -n 19 find /etc /usr/bin /usr/sbin /usr/local /bin /sbin -xdev ( -type f -o -type d ) -perm -0002 ! -perm -1000 -print` (exact quoting fixed in S1) | section 6.3; system paths only, never `/` |
 
 The package manager is chosen from `os-release` (`ID`, `ID_LIKE`); only that one runs.
 Field names and format strings are verified against the manuals before phase S1 (section
@@ -359,9 +365,10 @@ yet):
 **Recommendation: asyncssh**, pinned `asyncssh[bcrypt]>=2.24.2`, imported only by
 `net/ssh.py`:
 
-- It is the only candidate that is both asyncio and takes Sussus's own socket. The TCP
-  connection is opened by `LiveBackend.open_tcp(permit)` to the authorised IP literal, as
-  every other connection is; asyncssh never resolves a name or opens a socket. The scope
+- It is the only candidate that is both asyncio and takes Sussus's own socket. The backend
+  opens the TCP socket itself, to the authorised IP literal of a verified permit, exactly
+  as `LiveBackend.open_tcp` does, and hands it over; asyncssh never resolves a name or
+  opens a socket. The scope
   guarantee stays where it is today.
 - Every default that reaches `~/.ssh`, the agent, GSSAPI or X.509 can be set explicitly. One
   constructor in `net/ssh.py` builds the options, and a unit test asserts each of them
@@ -472,7 +479,7 @@ scan cannot see, and that can be read without root on the common distributions:
 
 | Check | What | Why it earns a place | Readable without root |
 |---|---|---|---|
-| `sshd-permit-root-login` | `PermitRootLogin yes` | direct root login over the network; CIS and every hardening guide | Debian, Ubuntu, Alpine: `sshd_config` is 0644. RHEL family: 0600, so not readable; reported as "not checked" |
+| `sshd-permit-root-login` | `PermitRootLogin yes` | direct root login over the network; CIS and every hardening guide | Debian, Ubuntu, Alpine: `sshd_config` is world-readable as far as known; RHEL family is believed to ship it 0600 (not yet verified; lab host .183 and S0 check it). An unreadable file is reported as "not checked" |
 | `sshd-password-auth` | `PasswordAuthentication yes` with no `Match` block narrowing it | exposes the host to password guessing from the network | as above |
 | `sshd-empty-passwords` | `PermitEmptyPasswords yes` | an account without a password can log in | as above |
 | `world-writable-system-path` | world-writable files, and world-writable directories without the sticky bit, under `/etc`, `/usr`, `/bin`, `/sbin` | any local user (or a compromised service account) can replace a system binary or configuration; a classic privilege-escalation path | yes (directory listing) |
@@ -490,7 +497,7 @@ systemd timers (configuration review, not a vulnerability), listening sockets
 ### 6.4 `sudo: true` (proposed for a later phase)
 
 Some high-value facts need root: the effective sshd configuration (`sshd -T`, which also
-covers RHEL's 0600 file and every `Include`), and `/etc/sudoers` with `sudoers.d` (rules
+covers an unreadable file and every `Include`), and `/etc/sudoers` with `sudoers.d` (rules
 such as `ALL=(ALL) NOPASSWD: ALL` for service accounts). With `sudo: true` Sussus runs
 those commands as `sudo -n <command>`:
 
@@ -583,7 +590,9 @@ holds for the `dpkg-query`, `rpm` and apk field names in 5.2. Open items from th
 research pass: the installed-database letters of apk, the apk comparison algorithm
 (apk-package(5) gives the grammar and suffix order, not the algorithm), `EPOCHNUM` on old
 rpm, Ubuntu's kernel package names, whether Canonical's `osv-all.tar.xz` equals OSV's
-Ubuntu export, and Debian's own terms for the tracker data.
+Ubuntu export, and Debian's own terms for the tracker data. The research notes behind
+sections 5.3 and 7.1, with every URL read and what could not be verified, are kept with
+this session's hand-over notes and go into the decision log on approval.
 
 ## 8. Store, report and diff
 
@@ -637,7 +646,7 @@ range):
 | .180 | Debian 12 from a pinned, dated image (`debian:bookworm-<old date>`), no upgrades, openssh-server; `PermitRootLogin yes`, `PasswordAuthentication yes`, a world-writable file in `/usr/local/bin` | outdated packages, all three sshd checks, `world-writable-system-path` |
 | .181 | Debian 12 current (`apt-get upgrade` at build), hardened sshd, no world-writable files | twin: fewer package findings, no config findings |
 | .182 | Alpine from an old pinned tag | apk parser, `alpine-linux` EOL |
-| .183 | Rocky or AlmaLinux 9 from an old pinned tag | rpm parser; `sshd_config` 0600 so "not checked" |
+| .183 | Rocky or AlmaLinux 9 from an old pinned tag | rpm parser; shows whether `sshd_config` is readable (if not: "not checked") |
 | .184 | Debian 12 with sshd, in scope but **not** in `ssh.targets` | canary: no authentication attempt may reach it |
 | .185 | Debian 12 whose host key differs from the pin in the lab engagement | host-key canary: connection ends before authentication |
 

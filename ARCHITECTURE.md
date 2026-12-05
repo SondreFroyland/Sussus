@@ -1998,12 +1998,19 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   (the lab's scanner container, whose root test needs SYN and UDP), so `/.dockerenv`
   excludes it; both files were checked in the owner's WSL2. The engine
   description in the report says so; a host is not marked incomplete for the missing UDP
-  scan. Not verified: a full scan of the home network with the fix.
+  scan. The full root scan of the home network with the fix (scan `7743d50bd325`, WSL
+  3.0.5, mirrored): 7 hosts up, every one complete, 565 s in all (the Chromecast, with
+  five open ports under `-sV`, 357 s of it); the Chromecast showed 8008, 8009, 8443, 9080
+  and 10001 and three findings. Before the fix the same scan lost three of five hosts
+  to the 900 s timeout and took 19 minutes.
 - Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
   listed like a running service; it is now marked "no answer: open or filtered". The
   coverage section said every check ran and answered while three hosts had no port data;
   hosts whose scan stopped early are now listed there with their note.
-- Not fixed: "Performed by" reads `uid:0` under `sudo`.
+- Not fixed: "Performed by" reads `uid:0` under `sudo`. Nor a scanner host without a
+  network: after a reboot WSL could not set up mirrored networking (`0x8007054f`) and fell
+  back to `networkingMode None` (fixed by `wsl --update` to 3.0.5); a scan started then
+  would have reported "0 hosts up" like a real result. Sussus does not warn about it.
 
 ## 18. Known limits of what I can verify
 

@@ -117,6 +117,14 @@ def test_apk_alpine() -> None:
     assert any(p.source != p.name for p in packages.values())
 
 
-def test_apk_record_without_trailing_blank_line() -> None:
-    assert [p.name for p in parse_apk("P:x\nV:1.0-r0\nA:x86_64\no:xo")] == ["x"]
-    assert parse_apk("P:x\n\nV:1\n") == []
+def test_cut_output_drops_the_unfinished_line_or_record() -> None:
+    # max_output can cut a stream anywhere; a cut version would sort lower.
+    dpkg = "ii \ta\t1.2.3-4\ta\t1.2.3-4\nii \tb\t1.2.3-4\tb\t1.2"
+    assert [p.name for p in parse_dpkg(dpkg)] == ["a"]
+    rpm = "a\t0\t1\t2\tx\ta-1-2.src.rpm\nb\t0\t1.2\t3\tx\tb-1.2-3.src.r"
+    assert [p.name for p in parse_rpm(rpm)] == ["a"]
+    complete = "P:x\nV:1.0-r0\nA:x86_64\no:xo\n\n"
+    assert [p.name for p in parse_apk(complete)] == ["x"]
+    assert [p.name for p in parse_apk(complete + "P:y\nV:1.0")] == ["x"]
+    assert [p.name for p in parse_apk(complete + "P:y\nV:1.0-r0\n")] == ["x"]
+    assert parse_apk("P:x\n\nV:1\n\n") == []

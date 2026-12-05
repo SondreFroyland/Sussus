@@ -121,13 +121,20 @@ def parse_uname(text: str) -> Kernel | None:
     return Kernel(*words)
 
 
+def complete_lines(text: str) -> list[str]:
+    """Lines ended by a newline. A last line without one is where the output
+    was cut (``max_output``): ``1.2.3-4`` cut to ``1.2`` would read as an
+    older version, so it is dropped."""
+    return text.split("\n")[:-1]
+
+
 def _safe_fields(fields: list[str]) -> bool:
     return all(_SAFE.fullmatch(f) for f in fields)
 
 
 def parse_dpkg(text: str) -> list[Package]:
     found: list[Package] = []
-    for line in text.splitlines():
+    for line in complete_lines(text):
         parts = line.split("\t")
         if len(parts) != 5 or len(parts[0]) != 3 or parts[0][1] not in _DPKG_ON_DISK:
             continue
@@ -152,7 +159,7 @@ def _source_rpm_name(source_rpm: str) -> str | None:
 
 def parse_rpm(text: str) -> list[Package]:
     found: list[Package] = []
-    for line in text.splitlines():
+    for line in complete_lines(text):
         parts = line.split("\t")
         if len(parts) != 6 or not _safe_fields(parts):
             continue
@@ -192,7 +199,8 @@ def parse_apk(text: str) -> list[Package]:
             continue
         if len(line) >= 2 and line[1] == ":" and line[0] in "PVAo" and line[0] not in record:
             record[line[0]] = line[2:].strip()
-    flush()
+    # No flush here: a complete database ends with a blank line, so a record
+    # still open is one the output was cut in (max_output).
     return found[:MAX_PACKAGES]
 
 

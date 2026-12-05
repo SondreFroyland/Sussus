@@ -29,6 +29,7 @@ from pydantic import (
 from yaml.constructor import ConstructorError
 
 from sussus import __version__
+from sussus.engagement.ssh import SshConfig, single_address
 from sussus.engagement.web import WebConfig
 from sussus.scope.addresses import AddressClass, classify_network, count_public
 from sussus.scope.targets import (
@@ -244,6 +245,7 @@ class Engagement(_Model):
     limits: Limits = Limits()
     report: ReportConfig = ReportConfig()
     web: WebConfig = WebConfig()
+    ssh: SshConfig = SshConfig()
 
     @model_validator(mode="after")
     def _web_targets_in_scope(self) -> Engagement:
@@ -265,6 +267,30 @@ class Engagement(_Model):
                 raise ValueError(
                     f"web target {target.url!r}: address {origin.host} is not in scope"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _ssh_hosts_in_scope(self) -> Engagement:
+        # As for web targets: the ssh section names hosts to log in to, the
+        # scope says which hosts may be touched. It never widens the scope.
+        include = self.scope.include_ip
+        covered = TargetIndex(include).address_count
+        excluded = TargetIndex(self.scope.exclude_ip)
+        for target in self.ssh.targets:
+            for host in target.hosts:
+                if isinstance(host, HostnameTarget):
+                    if host.name not in self.scope.include_hostnames:
+                        raise ValueError(
+                            f"ssh host {host.raw!r} is not listed in scope.include (only "
+                            "listed hostnames are ever resolved)"
+                        )
+                    continue
+                # Inside the scope when adding it covers no new address.
+                if TargetIndex((*include, host)).address_count != covered:
+                    raise ValueError(f"ssh host {host.raw!r} is not inside scope.include")
+                address = single_address(host)
+                if address is not None and excluded.first(address) is not None:
+                    raise ValueError(f"ssh host {host.raw!r} is in scope.exclude")
         return self
 
     @model_validator(mode="after")

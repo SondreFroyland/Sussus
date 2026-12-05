@@ -13,15 +13,17 @@ import httpx
 import yaml
 
 from sussus.engagement.models import LoadedEngagement, parse_engagement
+from sussus.engagement.ssh import HostKey
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
+from sussus.net.ssh import SshAuth, SshConnection, SshFailure
 from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
 from sussus.plugins.api import Plugin
 from sussus.plugins.loader import BUILTIN_DIR, load_dir
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
-from sussus.scope.guard import Permit, ScopeDecision, ScopeGuard
+from sussus.scope.guard import LoginPermit, Permit, ScopeDecision, ScopeGuard
 
 WINDOW_START = datetime(2026, 12, 5, 18, 0, tzinfo=UTC)
 WINDOW_END = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
@@ -35,6 +37,7 @@ def engagement_dict(
     allow_public: bool = False,
     allow_large_public_ranges: bool = False,
     web: Mapping[str, Any] | None = None,
+    ssh: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "engagement": {
@@ -54,6 +57,8 @@ def engagement_dict(
     }
     if web is not None:
         data["web"] = dict(web)
+    if ssh is not None:
+        data["ssh"] = dict(ssh)
     return data
 
 
@@ -64,6 +69,7 @@ def load(
     allow_public: bool = False,
     allow_large_public_ranges: bool = False,
     web: Mapping[str, Any] | None = None,
+    ssh: Mapping[str, Any] | None = None,
 ) -> LoadedEngagement:
     data = engagement_dict(
         include,
@@ -71,6 +77,7 @@ def load(
         allow_public=allow_public,
         allow_large_public_ranges=allow_large_public_ranges,
         web=web,
+        ssh=ssh,
     )
     return parse_engagement(yaml.safe_dump(data).encode(), Path("engagement.yaml"))
 
@@ -84,8 +91,9 @@ def make_guard(
     own: Iterable[str] = (),
     decisions: list[ScopeDecision] | None = None,
     web: Mapping[str, Any] | None = None,
+    ssh: Mapping[str, Any] | None = None,
 ) -> ScopeGuard:
-    loaded = load(include, exclude, allow_public=allow_public, web=web)
+    loaded = load(include, exclude, allow_public=allow_public, web=web, ssh=ssh)
     return ScopeGuard(
         loaded.engagement,
         loaded.sha256,
@@ -113,6 +121,10 @@ class FakeBackend:
         self.nmap_runs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
         # Set to a function returning the XML Nmap would have printed.
         self.nmap_handler: Callable[[NmapCommand, tuple[str, ...]], ProcessResult] | None = None
+        # Each entry: (ip, port, user, credential) of one attempted SSH login.
+        self.ssh_logins: list[tuple[str, int | None, str, str]] = []
+        # Set to a function returning the connection a login gets.
+        self.ssh_handler: Callable[..., Any] | None = None
 
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
         self.tcp_connects.append((str(permit.ip), permit.port))
@@ -133,6 +145,20 @@ class FakeBackend:
             return ProcessResult(1, b"", b"fake backend: no nmap handler")
         return self.nmap_handler(command, targets)
 
+    async def ssh_connect(
+        self,
+        permit: Permit,
+        login: LoginPermit,
+        auth: SshAuth,
+        trusted: tuple[HostKey, ...],
+        connect_timeout: float,
+    ) -> SshConnection:
+        self.ssh_logins.append((str(permit.ip), permit.port, login.user, login.credential))
+        if self.ssh_handler is None:
+            raise SshFailure("connect_failed", "fake backend")
+        result: SshConnection = self.ssh_handler(permit, login, auth, trusted)
+        return result
+
     async def resolve(self, hostname: str) -> list[IPAddress]:
         self.lookups.append(hostname)
         return [normalize_ip(a) for a in self.dns.get(hostname, [])]
@@ -152,6 +178,7 @@ class FakeBackend:
             | {ip for ip, _ in self.tcp_connects}
             | {ip for ip, _, _ in self.tls_handshakes}
             | {ip for _, targets in self.nmap_runs for ip in targets}
+            | {ip for ip, _, _, _ in self.ssh_logins}
         )
 
 

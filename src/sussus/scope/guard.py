@@ -158,6 +158,28 @@ class SubmissionPermit:
     tag: bytes = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class LoginPermit:
+    """Proof that Sussus may log in to one host over SSH, once, in this scan.
+
+    Names the address, port, account and credential name. Issued only when
+    the engagement's ``ssh`` level is not ``off``, exactly one ``ssh.targets``
+    entry lists the address (or the listed name it was resolved from) with
+    that port, account and credential, the time window is open, and no login
+    permit was issued for the address before in this guard's life (one scan
+    run). The HMAC is the guard's, as for :class:`Permit`; the TCP connection
+    still needs its own :class:`Permit`.
+    """
+
+    ip: IPAddress
+    port: int
+    user: str
+    credential: str
+    expires_at: datetime
+    engagement_sha256: str
+    tag: bytes = field(repr=False)
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -218,6 +240,8 @@ class ScopeGuard:
         }
         self._hostnames = scope.include_hostnames
         self._allow_public = scope.allow_public
+        # Addresses a login permit was issued for: one login per host per scan.
+        self._logins: set[IPAddress] = set()
 
     def _tag(
         self, ip: IPAddress, port: int | None, proto: str, hostname: str | None, expires: datetime
@@ -440,6 +464,85 @@ class ScopeGuard:
         refusal = self._submission_refusal(permit.origin, permit.path)
         if refusal is not None:
             raise PermitError(f"form submission refused: {refusal}")
+
+    def _login_tag(
+        self, ip: IPAddress, port: int, user: str, credential: str, expires: datetime
+    ) -> bytes:
+        message = json.dumps(
+            ["login", str(ip), port, user, credential, expires.isoformat(), self._sha256],
+            separators=(",", ":"),
+        )
+        return hmac.new(self._key, message.encode("ascii"), hashlib.sha256).digest()
+
+    def _login_refusal(
+        self, ip: IPAddress, port: int, user: str, credential: str, hostname: str | None
+    ) -> str | None:
+        ssh = self._engagement.ssh
+        if ssh.level == "off":
+            return "ssh.level is 'off'"
+        entries = [t for t in ssh.targets if t.lists(ip, hostname)]
+        if not entries:
+            return "no ssh target lists this host"
+        if len(entries) > 1:
+            return "more than one ssh target lists this host (one credential per host)"
+        entry = entries[0]
+        if (entry.port, entry.user, entry.credential) != (port, user, credential):
+            return "the ssh target of this host names another port, account or credential"
+        state = self._window.state(self._clock())
+        if state != "open":
+            return f"time window {state.replace('_', ' ')}"
+        return None
+
+    def authorize_login(self, permit: Permit, user: str, credential: str) -> LoginPermit:
+        """A permit to log in once to the host of ``permit``, or :class:`PermitError`.
+
+        ``permit`` is the TCP permit for the SSH port; its hostname (set when the
+        address came from a listed name) is what a hostname entry matches.
+        """
+        self.verify(permit)
+        if permit.proto != "tcp" or permit.port is None:
+            raise PermitError("login refused: the permit is not for a TCP port")
+        refusal = self._login_refusal(permit.ip, permit.port, user, credential, permit.hostname)
+        if refusal is None and permit.ip in self._logins:
+            refusal = "a login to this host was already permitted in this scan"
+        if refusal is not None:
+            raise PermitError(f"login refused: {refusal}")
+        self._logins.add(permit.ip)
+        expires = min(self._clock() + PERMIT_TTL, self._window.end)
+        return LoginPermit(
+            ip=permit.ip,
+            port=permit.port,
+            user=user,
+            credential=credential,
+            expires_at=expires,
+            engagement_sha256=self._sha256,
+            tag=self._login_tag(permit.ip, permit.port, user, credential, expires),
+        )
+
+    def verify_login(self, login: LoginPermit, permit: Permit) -> None:
+        """Re-check a login permit, and that ``permit`` is for the same host and port."""
+        if not isinstance(login, LoginPermit):
+            raise PermitError("not a login permit")
+        self.verify(permit)
+        if login.engagement_sha256 != self._sha256:
+            raise PermitError("permit was issued for a different engagement file")
+        try:
+            expected = self._login_tag(
+                login.ip, login.port, login.user, login.credential, login.expires_at
+            )
+        except (AttributeError, TypeError, ValueError, UnicodeEncodeError):
+            raise PermitError("permit was not issued by this scope guard") from None
+        if not isinstance(login.tag, bytes) or not hmac.compare_digest(expected, login.tag):
+            raise PermitError("permit was not issued by this scope guard")
+        if (permit.ip, permit.port) != (login.ip, login.port):
+            raise PermitError("the login permit was issued for another host or port")
+        if self._clock() >= login.expires_at:
+            raise PermitError("permit has expired; authorise again")
+        refusal = self._login_refusal(
+            login.ip, login.port, login.user, login.credential, permit.hostname
+        )
+        if refusal is not None:
+            raise PermitError(f"login refused: {refusal}")
 
     def verify(self, permit: Permit) -> None:
         """Re-check a permit immediately before it is used."""

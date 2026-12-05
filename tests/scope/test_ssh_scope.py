@@ -1,0 +1,372 @@
+"""Authenticated SSH against a real asyncssh server on 127.0.0.1.
+
+The server records what reaches it: every authentication attempt with the key
+or password offered, every exec request with its command, whether a terminal
+was asked for and which environment was sent. That is what the design
+promises a target (docs/ssh-auth-scanning.md sections 4 and 5).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import asyncssh
+import pytest
+
+from sussus.audit.log import AuditLog
+from sussus.engagement.ssh import parse_host_key
+from sussus.net.backend import DryRunBackend, DryRunViolationError, LiveBackend
+from sussus.net.guarded import GuardedNet
+from sussus.net.ssh import (
+    COMMANDS,
+    Command,
+    GuardedSsh,
+    KnownHosts,
+    SshAuth,
+    SshFailure,
+    load_key_file,
+    password_credential,
+    table_digest,
+)
+from sussus.scope.addresses import normalize_ip
+from sussus.scope.guard import OutOfScopeError, PermitError, ScopeGuard
+from tests.helpers import FakeBackend, fast_limiter, make_guard
+
+PASSWORD = "lab-only-Pa55word!"
+
+
+@dataclass
+class Seen:
+    auth: list[tuple[str, str, str]] = field(default_factory=list)  # (method, user, detail)
+    commands: list[str] = field(default_factory=list)
+    terminals: list[str | None] = field(default_factory=list)
+    envs: list[dict[Any, Any]] = field(default_factory=list)
+    connections: int = 0
+    client_versions: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Lab:
+    port: int
+    host_key: asyncssh.SSHKey
+    user_key: asyncssh.SSHKey
+    seen: Seen
+    output: bytes = b'ID=debian\nVERSION_ID="12"\n'
+
+    @property
+    def host_line(self) -> str:
+        return self.host_key.export_public_key().decode().strip()
+
+
+@pytest.fixture
+async def lab() -> AsyncIterator[Lab]:
+    seen = Seen()
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    user_key = asyncssh.generate_private_key("ssh-ed25519")
+    state = Lab(0, host_key, user_key, seen)
+
+    class Server(asyncssh.SSHServer):
+        def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
+            seen.connections += 1
+            self._conn = conn
+
+        def begin_auth(self, username: str) -> bool:
+            seen.client_versions.append(str(self._conn.get_extra_info("client_version")))
+            return True
+
+        def public_key_auth_supported(self) -> bool:
+            return True
+
+        def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+            seen.auth.append(("publickey", username, key.get_fingerprint()))
+            return key.public_data == user_key.public_data
+
+        def password_auth_supported(self) -> bool:
+            return True
+
+        def validate_password(self, username: str, password: str) -> bool:
+            seen.auth.append(("password", username, "right" if password == PASSWORD else "wrong"))
+            return password == PASSWORD
+
+        def kbdint_auth_supported(self) -> bool:
+            return False
+
+    async def handle(process: asyncssh.SSHServerProcess[bytes]) -> None:
+        seen.commands.append(str(process.command))
+        seen.terminals.append(process.get_terminal_type())
+        seen.envs.append(dict(process.env))
+        process.stdout.write(state.output)
+        process.exit(0)
+
+    server = await asyncssh.create_server(
+        Server,
+        "127.0.0.1",
+        0,
+        server_host_keys=[host_key],
+        process_factory=handle,
+        encoding=None,
+    )
+    state.port = server.sockets[0].getsockname()[1]
+    try:
+        yield state
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+def section(lab: Lab, **extra: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "hosts": ["127.0.0.1"],
+        "port": lab.port,
+        "user": "sussus-scan",
+        "credential": "ops",
+        "host_keys": [lab.host_line],
+    }
+    entry.update(extra.pop("target", {}))
+    return {"level": "inventory", "targets": [entry], **extra}
+
+
+def guard_for(lab: Lab, **extra: Any) -> ScopeGuard:
+    return make_guard(["127.0.0.1"], ssh=section(lab, **extra))
+
+
+@pytest.fixture
+def audit_path(tmp_path: Path) -> Iterator[Path]:
+    yield tmp_path / "audit.jsonl"
+
+
+def records(path: Path, event: str) -> list[dict[str, Any]]:
+    out = []
+    for line in path.read_text("utf-8").splitlines():
+        rec = json.loads(line)
+        if rec.get("event") == event:
+            out.append(rec.get("data", rec))
+    return out
+
+
+def key_auth(lab: Lab) -> SshAuth:
+    return SshAuth("ops", "key", "ssh-ed25519 test", key=lab.user_key)
+
+
+def ssh_for(guard: ScopeGuard, audit: AuditLog | None, auth: SshAuth, **kw: Any) -> GuardedSsh:
+    net = GuardedNet(guard, fast_limiter(), LiveBackend(guard), audit)
+    return GuardedSsh(net, guard.engagement.ssh.plan(), {"ops": auth}, **kw)
+
+
+async def test_key_login_runs_only_the_table_command(lab: Lab, audit_path: Path) -> None:
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, key_auth(lab))
+        target = guard.engagement.ssh.targets[0]
+        async with ssh.login("127.0.0.1", target) as session:
+            out = await session.run("os-release")
+    assert out.exit_status == 0
+    assert out.stdout.startswith(b"ID=debian")
+    assert lab.seen.commands == [COMMANDS["os-release"].text]
+    assert lab.seen.terminals == [None]  # no PTY
+    assert lab.seen.envs == [{}]  # no environment sent
+    assert lab.seen.client_versions[0].startswith("SSH-2.0-Sussus_")
+    # One identity: only the operator's key was ever offered.
+    offered = {detail for method, _, detail in lab.seen.auth}
+    assert offered == {lab.user_key.get_fingerprint()}
+    assert {method for method, _, _ in lab.seen.auth} == {"publickey"}
+    login = records(audit_path, "ssh_login")
+    assert login[0]["result"] == "ok"
+    assert login[0]["host_key"] == lab.host_key.get_fingerprint()
+    assert records(audit_path, "ssh_command")[0]["command"] == "os-release"
+
+
+async def test_untrusted_host_key_sends_no_credential(lab: Lab, audit_path: Path) -> None:
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
+    guard = guard_for(lab, target={"host_keys": [other.strip()]})
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, key_auth(lab))
+        with pytest.raises(SshFailure) as caught:
+            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                pass
+    assert caught.value.code == "host_key_mismatch"
+    assert caught.value.detail == lab.host_key.get_fingerprint()
+    assert lab.seen.auth == []
+    assert records(audit_path, "ssh_login")[0]["offered"] == lab.host_key.get_fingerprint()
+
+
+async def test_no_trusted_key_means_no_connection(lab: Lab, tmp_path: Path) -> None:
+    known = tmp_path / "known_hosts"
+    known.write_text("10.9.9.9 " + lab.host_line + "\n")
+    guard = guard_for(lab, target={"host_keys": []}, known_hosts=str(known))
+    ssh = ssh_for(guard, None, key_auth(lab), known_hosts=KnownHosts.read(known))
+    with pytest.raises(SshFailure, match="host_key_unknown"):
+        async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+            pass
+    assert lab.seen.connections == 0
+
+
+async def test_known_hosts_entry_is_trusted(lab: Lab, tmp_path: Path) -> None:
+    known = tmp_path / "known_hosts"
+    known.write_text(f"[127.0.0.1]:{lab.port} {lab.host_line}\n")
+    guard = guard_for(lab, target={"host_keys": []}, known_hosts=str(known))
+    ssh = ssh_for(guard, None, key_auth(lab), known_hosts=KnownHosts.read(known))
+    async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+        assert session.host_key == lab.host_key.get_fingerprint()
+
+
+async def test_wrong_password_is_one_attempt_and_final(lab: Lab, audit_path: Path) -> None:
+    guard = guard_for(lab, target={"credential": "ops"})
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, password_credential("ops", "wrong-password"))
+        target = guard.engagement.ssh.targets[0]
+        with pytest.raises(SshFailure, match="auth_failed"):
+            async with ssh.login("127.0.0.1", target):
+                pass
+        assert lab.seen.auth == [("password", "sussus-scan", "wrong")]
+        # A second login to the same host in the same scan is refused before
+        # any traffic, whatever the credential.
+        with pytest.raises(SshFailure, match="refused"):
+            async with ssh.login("127.0.0.1", target):
+                pass
+    assert lab.seen.connections == 1
+    text = "".join(json.dumps(r) for r in records(audit_path, "ssh_login"))
+    assert "wrong-password" not in text and PASSWORD not in text
+
+
+async def test_right_password_logs_in(lab: Lab) -> None:
+    guard = guard_for(lab)
+    ssh = ssh_for(guard, None, password_credential("ops", PASSWORD))
+    async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+        await session.run("uname")
+    assert [m for m, _, _ in lab.seen.auth] == ["password"]
+
+
+async def test_level_and_unknown_commands_are_refused(lab: Lab) -> None:
+    guard = guard_for(lab)
+    ssh = ssh_for(guard, None, key_auth(lab))
+    async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+        with pytest.raises(SshFailure, match="needs level config"):
+            await session.run("sshd-config")
+        with pytest.raises(SshFailure, match="unknown command"):
+            await session.run("rm -rf /")
+        # A Command equal to a table entry but not the entry itself never runs.
+        forged = Command("uname", "inventory", "touch /tmp/x")
+        with pytest.raises(SshFailure, match="not a command from the table"):
+            await session._conn.run(forged, 5, 1024)
+    assert lab.seen.commands == []
+
+
+async def test_output_is_capped(lab: Lab) -> None:
+    lab.output = b"x" * 200_000
+    guard = guard_for(lab)
+    ssh = ssh_for(guard, None, key_auth(lab))
+    async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+        out = await session.run("os-release")  # capped at 64 KiB by the table
+    assert out.truncated and len(out.stdout) == 64 * 1024 and out.exit_status is None
+
+
+async def test_home_ssh_directory_and_config_are_never_read(
+    lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A default key the server would accept, and a config that would redirect.
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    lab.user_key.write_private_key(str(home / ".ssh" / "id_ed25519"))
+    (home / ".ssh" / "config").write_text("Host *\n  User root\n  ProxyCommand false\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    guard = guard_for(lab)
+    other = SshAuth("ops", "key", "x", key=asyncssh.generate_private_key("ssh-ed25519"))
+    ssh = ssh_for(guard, None, other)
+    with pytest.raises(SshFailure, match="auth_failed"):
+        async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+            pass
+    users = {user for _, user, _ in lab.seen.auth}
+    offered = {detail for _, _, detail in lab.seen.auth}
+    assert users == {"sussus-scan"}  # not the config's root
+    assert lab.user_key.get_fingerprint() not in offered  # the ~/.ssh key never offered
+
+
+async def test_host_not_listed_gets_no_login(lab: Lab) -> None:
+    guard = make_guard(["127.0.0.0/30"], ssh=section(lab))
+    net = GuardedNet(guard, fast_limiter(), FakeBackend(), None)
+    ssh = GuardedSsh(net, guard.engagement.ssh.plan(), {"ops": key_auth(lab)})
+    with pytest.raises(SshFailure, match="no ssh target lists this host"):
+        async with ssh.login("127.0.0.2", guard.engagement.ssh.targets[0]):
+            pass
+    with pytest.raises(OutOfScopeError):
+        async with ssh.login("127.0.0.9", guard.engagement.ssh.targets[0]):
+            pass
+
+
+def one_target() -> dict[str, Any]:
+    key = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+    return {
+        "level": "inventory",
+        "targets": [
+            {"hosts": ["10.20.0.10"], "user": "scan", "credential": "a", "host_keys": [key]}
+        ],
+    }
+
+
+async def test_login_permit_checks() -> None:
+    config = one_target()
+    guard = make_guard(["10.20.0.0/24"], ssh=config)
+    permit = guard.authorize(normalize_ip("10.20.0.10"), 22, "tcp")
+    with pytest.raises(PermitError, match="another port, account or credential"):
+        guard.authorize_login(permit, "scan", "b")
+    login = guard.authorize_login(permit, "scan", "a")
+    guard.verify_login(login, permit)
+    with pytest.raises(PermitError, match="already permitted"):
+        guard.authorize_login(permit, "scan", "a")
+    other = guard.authorize(normalize_ip("10.20.0.11"), 22, "tcp")
+    with pytest.raises(PermitError, match="another host"):
+        guard.verify_login(login, other)
+    forged = type(login)(login.ip, login.port, "root", login.credential, login.expires_at,
+                         login.engagement_sha256, login.tag)  # fmt: skip
+    with pytest.raises(PermitError, match="not issued"):
+        guard.verify_login(forged, permit)
+    # A guard of another scan (another key) does not accept it either.
+    again = make_guard(["10.20.0.0/24"], ssh=config)
+    with pytest.raises(PermitError):
+        again.verify_login(login, again.authorize(normalize_ip("10.20.0.10"), 22, "tcp"))
+
+
+async def test_dry_run_backend_cannot_log_in() -> None:
+    guard = make_guard(["10.20.0.0/24"], ssh=one_target())
+    net = GuardedNet(guard, fast_limiter(), DryRunBackend(), None)
+    auth = SshAuth("a", "key", "x", key=asyncssh.generate_private_key("ssh-ed25519"))
+    ssh = GuardedSsh(net, guard.engagement.ssh.plan(), {"a": auth})
+    with pytest.raises(DryRunViolationError):
+        async with ssh.login("10.20.0.10", guard.engagement.ssh.targets[0]):
+            pass
+
+
+def test_key_file_loading(tmp_path: Path) -> None:
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    plain = tmp_path / "plain"
+    key.write_private_key(str(plain))
+    loaded = load_key_file("ops", plain, None)
+    assert loaded.kind == "key" and loaded.label.startswith("ssh-ed25519 SHA256:")
+    locked = tmp_path / "locked"
+    key.write_private_key(str(locked), passphrase="open sesame")
+    with pytest.raises(ValueError, match="passphrase") as caught:
+        load_key_file("ops", locked, None)
+    assert getattr(caught.value, "needs_passphrase", False)
+    assert load_key_file("ops", locked, "open sesame").label == loaded.label
+    (tmp_path / "junk").write_text("not a key")
+    with pytest.raises(ValueError, match="not a private key"):
+        load_key_file("ops", tmp_path / "junk", None)
+
+
+def test_host_key_lines_round_trip() -> None:
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    line = key.export_public_key().decode()
+    assert parse_host_key(line).fingerprint == key.get_fingerprint()
+
+
+def test_command_table_is_pinned() -> None:
+    # Changing a command is a reviewed design decision (docs section 5.2):
+    # update the digest only together with the design document.
+    assert table_digest() == "210558d7b9534500bb49878af152bcb131c967b7ac5aa878eb06014706214bb1"

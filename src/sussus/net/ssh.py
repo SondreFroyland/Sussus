@@ -1,0 +1,562 @@
+"""Authenticated SSH (docs/ssh-auth-scanning.md): the only code that logs in.
+
+Three barriers, each in one place:
+
+* ``COMMANDS`` is the whole list of what may run on a target: constant
+  strings, chosen by id and level. Nothing from the target or the operator is
+  ever put into one. The live connection runs only an object that *is* an
+  entry of this table (identity, not equality), so a command built anywhere
+  else is refused. ``tests/unit/test_ssh_net.py`` pins the table by hash.
+* A login needs a :class:`~sussus.scope.guard.LoginPermit` (one per host per
+  scan) beside the TCP permit, and exactly one identity: one key, one agent
+  key chosen by fingerprint, or one password. Nothing is read from
+  ``~/.ssh`` or an OpenSSH config, no other agent key is offered, and an
+  authentication failure is final for the scan.
+* The host key is checked against the engagement's pins and the known_hosts
+  file before any credential is sent. There is no accept-any mode.
+
+Every failure leaves this module as a fixed reason code (:data:`REASONS`):
+asyncssh's own messages can quote paths, key comments or server banners, so
+they never reach a log, the store or the audit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import os
+import socket
+import warnings
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final, Literal, Protocol
+
+from cryptography.utils import CryptographyDeprecationWarning
+
+with warnings.catch_warnings():
+    # asyncssh still names DSA types at import; Sussus never uses DSA keys, and
+    # the warning would otherwise be printed by every command of the CLI.
+    warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+    import asyncssh
+
+from sussus import __version__
+from sussus.engagement.ssh import (
+    HostKey,
+    SshLevel,
+    SshPlan,
+    SshTarget,
+    level_rank,
+    parse_host_key,
+)
+from sussus.net.guarded import GuardedNet
+from sussus.scope.addresses import IPAddress
+from sussus.scope.guard import LoginPermit, Permit, PermitError
+
+CLIENT_VERSION = f"Sussus_{__version__} authorized-security-scan"
+STDERR_CAP = 64 * 1024
+LOGIN_TIMEOUT = 30.0
+MAX_KNOWN_HOSTS = 4 * 1024 * 1024
+MAX_KEY_FILE = 64 * 1024
+
+REASONS: Final = frozenset(
+    {
+        "host_key_unknown",  # no pin and no known_hosts entry: nothing was sent
+        "host_key_mismatch",  # the server's key is not a trusted one: no credential sent
+        "auth_failed",
+        "connect_failed",
+        "timeout",
+        "protocol_error",
+        "credential_unavailable",  # the agent key was not in the agent
+        "refused",  # no login permit (scope, window, a second attempt)
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Command:
+    id: str
+    level: SshLevel
+    text: str
+    max_output: int | None = None  # bytes kept; None: the engagement's limit
+
+
+def _table(*commands: Command) -> Mapping[str, Command]:
+    return MappingProxyType({c.id: c for c in commands})
+
+
+# The reviewed list. Changing it is a design decision (docs section 5.2).
+COMMANDS: Final[Mapping[str, Command]] = _table(
+    Command("os-release", "inventory", "cat /etc/os-release", 64 * 1024),
+    Command("usr-os-release", "inventory", "cat /usr/lib/os-release", 64 * 1024),
+    Command("uname", "inventory", "uname -s -r -m", 4 * 1024),
+    Command(
+        "dpkg",
+        "inventory",
+        "dpkg-query -W -f '${db:Status-Abbrev}\\t${binary:Package}\\t${Version}"
+        "\\t${source:Package}\\t${source:Version}\\n'",
+    ),
+    Command(
+        "rpm",
+        "inventory",
+        "rpm -qa --qf '%{NAME}\\t%{EPOCHNUM}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}"
+        "\\t%{SOURCERPM}\\n'",
+    ),
+    Command("apk", "inventory", "cat /lib/apk/db/installed"),
+    Command("sshd-config", "config", "cat /etc/ssh/sshd_config", 1024 * 1024),
+    Command(
+        "sshd-config-d",
+        "config",
+        "for f in /etc/ssh/sshd_config.d/*.conf; do "
+        'test -f "$f" && echo "#sussus-file $f" && cat "$f"; done; true',
+        1024 * 1024,
+    ),
+    Command(
+        "world-writable",
+        "config",
+        "nice -n 19 find /etc /usr /bin /sbin -xdev "
+        "\\( -type f -o -type d \\) -perm -0002 ! -perm -1000 -print",
+        256 * 1024,
+    ),
+)
+
+
+def table_digest() -> str:
+    """SHA-256 over the table, for the test that pins it."""
+    text = "\n".join(f"{c.id}|{c.level}|{c.max_output}|{c.text}" for c in COMMANDS.values())
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+class SshFailure(Exception):
+    """A login or command failed. ``code`` is one of :data:`REASONS`; the
+    message is fixed text, never the library's."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        assert code in REASONS
+        super().__init__(code if not detail else f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+class SshCredentialError(ValueError):
+    """A credential cannot be loaded. The message holds no secret and no path content."""
+
+
+@dataclass(frozen=True, slots=True)
+class SshAuth:
+    """The one identity for the hosts of one credential name."""
+
+    name: str
+    kind: Literal["key", "agent", "password"]
+    label: str  # "ssh-ed25519 SHA256:..." or "password": safe to record
+    key: Any = field(default=None, repr=False)  # an asyncssh private key (kind "key")
+    agent_fingerprint: str = ""  # kind "agent": the one agent key to offer
+    password: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandOutput:
+    exit_status: int | None  # None when the channel closed without one
+    stdout: bytes = field(repr=False)
+    truncated: bool
+    seconds: float
+
+
+class SshConnection(Protocol):
+    host_key: str  # fingerprint of the key the server proved
+
+    async def run(self, command: Command, seconds: float, max_output: int) -> CommandOutput: ...
+
+    async def close(self) -> None: ...
+
+
+# -- credentials (composition root) ------------------------------------------------
+
+
+def _fingerprint(key: Any) -> str:
+    return str(key.get_fingerprint("sha256"))
+
+
+def load_key_file(name: str, path: Path, passphrase: str | None) -> SshAuth:
+    """Load one private key. ``SshCredentialError`` with ``needs_passphrase`` set
+    when the key is encrypted and no (or a wrong) passphrase was given."""
+    try:
+        if path.stat().st_size > MAX_KEY_FILE:
+            raise SshCredentialError(f"credential {name}: the key file is too large")
+        data = path.read_bytes()
+    except OSError as exc:
+        raise SshCredentialError(
+            f"credential {name}: cannot read the key file ({exc.strerror or 'error'})"
+        ) from None
+    try:
+        key = asyncssh.import_private_key(data, passphrase)
+    except (asyncssh.KeyImportError, asyncssh.KeyEncryptionError, ValueError) as exc:
+        # The library's text is read here to tell the cases apart, never passed on.
+        text = str(exc).lower()
+        encrypted = "passphrase" in text or "decrypt" in text or "encrypt" in text
+        error = SshCredentialError(
+            f"credential {name}: "
+            + ("wrong or missing passphrase" if encrypted else "not a private key Sussus can read")
+        )
+        error.needs_passphrase = encrypted  # type: ignore[attr-defined]
+        raise error from None
+    return SshAuth(name, "key", f"{key.get_algorithm()} {_fingerprint(key)}", key=key)
+
+
+def agent_credential(name: str, fingerprint: str) -> SshAuth:
+    """An agent key chosen by fingerprint; fetched from the agent at each login."""
+    return SshAuth(name, "agent", f"agent {fingerprint}", agent_fingerprint=fingerprint)
+
+
+def password_credential(name: str, password: str) -> SshAuth:
+    return SshAuth(name, "password", "password", password=password)
+
+
+# -- the live connection (LiveBackend.ssh_connect) ------------------------------------
+
+
+class _Client(asyncssh.SSHClient):
+    """Remembers the key a server offered when it was not trusted."""
+
+    def __init__(self) -> None:
+        self.offered = ""
+
+    def validate_host_public_key(self, host: str, addr: str, port: int, key: Any) -> bool:
+        self.offered = _fingerprint(key)
+        return False
+
+
+class _LiveConnection:
+    def __init__(self, conn: Any, host_key: str) -> None:
+        self._conn = conn
+        self.host_key = host_key
+
+    async def run(self, command: Command, seconds: float, max_output: int) -> CommandOutput:
+        # Identity, not equality: only an object from the table itself runs.
+        if COMMANDS.get(command.id) is not command:
+            raise SshFailure("refused", "not a command from the table")
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        kept = bytearray()
+        truncated = False
+        try:
+            async with asyncio.timeout(seconds):
+                process = await self._conn.create_process(
+                    command.text,
+                    stdin=asyncssh.DEVNULL,
+                    encoding=None,
+                    request_pty=False,
+                    term_type=None,
+                    env={},
+                    send_env=(),
+                )
+
+                async def drain_stderr() -> None:
+                    total = 0
+                    while chunk := await process.stderr.read(65536):
+                        total += len(chunk)
+                        if total > STDERR_CAP:
+                            break
+
+                stderr = asyncio.create_task(drain_stderr())
+                try:
+                    while chunk := await process.stdout.read(65536):
+                        room = max_output - len(kept)
+                        kept += chunk[:room]
+                        if len(chunk) > room:
+                            truncated = True
+                            break
+                    if truncated:
+                        process.close()
+                    else:
+                        await process.wait()
+                finally:
+                    stderr.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await stderr
+        except TimeoutError:
+            raise SshFailure("timeout", command.id) from None
+        except (asyncssh.Error, OSError) as exc:
+            raise SshFailure("protocol_error", f"{command.id}: {type(exc).__name__}") from None
+        status = None if truncated else process.exit_status
+        return CommandOutput(status, bytes(kept), truncated, loop.time() - started)
+
+    async def close(self) -> None:
+        self._conn.close()
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(5):
+                await self._conn.wait_closed()
+
+
+async def open_ssh(
+    permit: Permit,
+    login: LoginPermit,
+    auth: SshAuth,
+    trusted: tuple[HostKey, ...],
+    *,
+    connect_timeout: float,
+    login_timeout: float = LOGIN_TIMEOUT,
+) -> SshConnection:
+    """Connect to the permit's IP literal and log in once. The caller has
+    verified both permits; this only does the I/O."""
+    if not trusted:
+        # Never pass an empty trust list: asyncssh would read None as "accept any".
+        raise SshFailure("host_key_unknown")
+    keys = [asyncssh.import_public_key(k.line) for k in trusted]
+    family = socket.AF_INET6 if permit.ip.version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setblocking(False)
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(connect_timeout):
+            await loop.sock_connect(sock, (str(permit.ip), login.port))
+    except TimeoutError:
+        sock.close()
+        raise SshFailure("timeout", "connect") from None
+    except OSError as exc:
+        sock.close()
+        raise SshFailure("connect_failed", type(exc).__name__) from None
+
+    client_keys: list[Any] | None = None
+    agent: Any = None
+    try:
+        if auth.kind == "key":
+            client_keys = [auth.key]
+        elif auth.kind == "agent":
+            agent_path = os.environ.get("SSH_AUTH_SOCK", "")
+            if not agent_path:
+                raise SshFailure("credential_unavailable", "SSH_AUTH_SOCK is not set")
+            try:
+                agent = await asyncssh.connect_agent(agent_path)
+                offered = await agent.get_keys() if agent is not None else []
+            except (asyncssh.Error, OSError, ValueError):
+                raise SshFailure("credential_unavailable", "the agent did not answer") from None
+            chosen = [k for k in offered if _fingerprint(k) == auth.agent_fingerprint]
+            if len(chosen) != 1:
+                raise SshFailure("credential_unavailable", "the agent does not hold the key")
+            client_keys = chosen
+    except BaseException:
+        sock.close()
+        if agent is not None:
+            agent.close()
+        raise
+
+    client = _Client()
+    options: dict[str, Any] = {
+        # Nothing from ~/.ssh, an OpenSSH config, GSSAPI, X.509 or PKCS#11.
+        "config": None,
+        "known_hosts": (keys, [], []),
+        "x509_trusted_certs": None,
+        "x509_trusted_cert_paths": [],
+        "gss_host": None,
+        "gss_kex": False,
+        "gss_auth": False,
+        "host_based_auth": False,
+        "client_host_keysign": False,
+        "pkcs11_provider": None,
+        "canonicalize_hostname": False,
+        "proxy_command": None,
+        # Exactly one identity, and one method for it.
+        "username": login.user,
+        "client_keys": client_keys,
+        "passphrase": None,
+        "ignore_encrypted": False,
+        "agent_path": None,
+        "agent_identities": None,
+        "password": auth.password if auth.kind == "password" else None,
+        "public_key_auth": auth.kind != "password",
+        "password_auth": auth.kind == "password",
+        "kbdint_auth": False,
+        "preferred_auth": ["password"] if auth.kind == "password" else ["publickey"],
+        # No forwarding, no terminal, no environment.
+        "agent_forwarding": False,
+        "x11_forwarding": False,
+        "request_pty": False,
+        "env": {},
+        "send_env": (),
+        "client_version": CLIENT_VERSION,
+        "login_timeout": login_timeout,
+        "keepalive_interval": 0,
+    }
+    try:
+        conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
+    except asyncssh.HostKeyNotVerifiable:
+        raise SshFailure("host_key_mismatch", client.offered) from None
+    except asyncssh.PermissionDenied:
+        raise SshFailure("auth_failed") from None
+    except TimeoutError:
+        raise SshFailure("timeout", "login") from None
+    except asyncssh.Error as exc:
+        raise SshFailure("protocol_error", type(exc).__name__) from None
+    except (OSError, ValueError) as exc:
+        raise SshFailure("connect_failed", type(exc).__name__) from None
+    finally:
+        if agent is not None:
+            agent.close()
+    host_key = conn.get_server_host_key()
+    return _LiveConnection(conn, _fingerprint(host_key) if host_key is not None else "")
+
+
+# -- known_hosts ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class KnownHosts:
+    """An OpenSSH known_hosts file, read once (its hash goes into ``scan_authorized``)."""
+
+    sha256: str
+    _parsed: Any = field(repr=False)
+
+    @classmethod
+    def read(cls, path: Path) -> KnownHosts:
+        try:
+            if path.stat().st_size > MAX_KNOWN_HOSTS:
+                raise SshCredentialError("the known_hosts file is too large")
+            data = path.read_bytes()
+        except OSError as exc:
+            raise SshCredentialError(
+                f"cannot read the known_hosts file ({exc.strerror or 'error'})"
+            ) from None
+        try:
+            parsed = asyncssh.import_known_hosts(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, asyncssh.Error):
+            raise SshCredentialError("the known_hosts file cannot be read") from None
+        return cls(hashlib.sha256(data).hexdigest(), parsed)
+
+    def keys_for(self, ip: IPAddress, hostname: str | None, port: int) -> tuple[HostKey, ...]:
+        """Plain host keys listed for the host (CA lines and revoked keys are not trusted)."""
+        trusted, _, revoked, *_ = self._parsed.match(hostname or "", str(ip), port)
+        found: list[HostKey] = []
+        for key in trusted:
+            if key in revoked:
+                continue
+            with contextlib.suppress(ValueError):
+                found.append(parse_host_key(key.export_public_key().decode("ascii")))
+        return tuple(found)
+
+
+# -- the guarded entry point --------------------------------------------------------
+
+
+class SshSession:
+    """One logged-in host. The only thing it can do is run a table command."""
+
+    def __init__(
+        self, net: GuardedNet, conn: SshConnection, ip: str, plan: SshPlan, check: str
+    ) -> None:
+        self._net = net
+        self._conn = conn
+        self._ip = ip
+        self._plan = plan
+        self._check = check
+        self.host_key = conn.host_key
+
+    async def run(self, command_id: str) -> CommandOutput:
+        command = COMMANDS.get(command_id)
+        if command is None:
+            raise SshFailure("refused", f"unknown command {command_id[:40]!r}")
+        if level_rank(command.level) > level_rank(self._plan.level):
+            raise SshFailure("refused", f"{command.id} needs level {command.level}")
+        # The window may close between commands: re-check the address.
+        self._net.guard.authorize(self._ip, None, "tcp")
+        cap = command.max_output or self._plan.limits.max_output
+        record: dict[str, Any] = {"ip": self._ip, "command": command.id, "check": self._check}
+        try:
+            output = await self._conn.run(command, self._plan.limits.command_timeout, cap)
+        except SshFailure as exc:
+            self._net.audit("ssh_command", {**record, "error": exc.code})
+            raise
+        self._net.audit(
+            "ssh_command",
+            {
+                **record,
+                "exit_status": output.exit_status,
+                "bytes": len(output.stdout),
+                "truncated": output.truncated,
+                "seconds": round(output.seconds, 3),
+            },
+        )
+        return output
+
+
+class GuardedSsh:
+    """Logs in to hosts of the scan's SSH plan. Built by the composition roots
+    only, with the credentials the operator supplied; the SSH stage sees it as
+    its own ``Login`` protocol."""
+
+    def __init__(
+        self,
+        net: GuardedNet,
+        plan: SshPlan,
+        credentials: Mapping[str, SshAuth],
+        known_hosts: KnownHosts | None = None,
+    ) -> None:
+        self._net = net
+        self._plan = plan
+        self._credentials = dict(credentials)
+        self._known_hosts = known_hosts
+
+    @property
+    def plan(self) -> SshPlan:
+        return self._plan
+
+    def trusted_keys(
+        self, target: SshTarget, ip: IPAddress, hostname: str | None
+    ) -> tuple[HostKey, ...]:
+        keys = list(target.host_keys)
+        if self._known_hosts is not None:
+            listed = self._known_hosts.keys_for(ip, hostname, target.port)
+            keys += [k for k in listed if k not in keys]
+        return tuple(keys)
+
+    @asynccontextmanager
+    async def login(
+        self, ip: str | IPAddress, target: SshTarget, *, hostname: str | None = None
+    ) -> AsyncIterator[SshSession]:
+        """Log in once to ``ip`` as ``target`` says, or raise ``SshFailure``."""
+        check = "ssh"
+        permit = self._net.authorize(ip, target.port, "tcp", hostname=hostname)
+        host = str(permit.ip)
+        record: dict[str, Any] = {
+            "ip": host,
+            "port": target.port,
+            "user": target.user,
+            "credential": target.credential,
+        }
+        auth = self._credentials.get(target.credential)
+        if auth is None:
+            self._net.audit("ssh_login", {**record, "result": "credential_unavailable"})
+            raise SshFailure("credential_unavailable", "no such credential")
+        record["identity"] = auth.label
+        trusted = self.trusted_keys(target, permit.ip, hostname)
+        if not trusted:
+            self._net.audit("ssh_login", {**record, "result": "host_key_unknown"})
+            raise SshFailure("host_key_unknown")
+        conn: SshConnection | None = None
+        async with self._net.limiter.slot(host):
+            permit = self._net.authorize(ip, target.port, "tcp", hostname=hostname)
+            try:
+                login = self._net.guard.authorize_login(permit, target.user, target.credential)
+            except PermitError as exc:
+                self._net.audit("ssh_login", {**record, "result": "refused", "reason": str(exc)})
+                raise SshFailure("refused", str(exc)) from None
+            try:
+                conn = await self._net.ssh_connect(permit, login, auth, trusted)
+            except SshFailure as exc:
+                if exc.code in ("timeout", "connect_failed"):
+                    self._net.limiter.record_failure(host)
+                else:
+                    self._net.limiter.record_success(host)
+                extra = {"offered": exc.detail} if exc.code == "host_key_mismatch" else {}
+                self._net.audit("ssh_login", {**record, "result": exc.code, **extra})
+                raise
+            self._net.limiter.record_success(host)
+            self._net.audit("ssh_login", {**record, "result": "ok", "host_key": conn.host_key})
+            try:
+                yield SshSession(self._net, conn, host, self._plan, check)
+            finally:
+                await conn.close()
+                self._net.audit("ssh_logout", {"ip": host})

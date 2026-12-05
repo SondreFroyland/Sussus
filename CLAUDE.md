@@ -94,10 +94,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   included; `test_vulndb_real.py` passed too, against the main checkout's database. Two
   lab services needed a pinned `nofile` first (gotcha below).
 - First real-network scan (2026-12-05, the owner's home LAN; decision log "First
-  real-network scan"): real `db sync` works; under Nmap with `gentle` three of five Wi-Fi
-  hosts hit the 900 s host timeout and lost every port (suspect: `--max-parallelism 1`
-  also throttles the SYN scan; a six-port rerun is to decide). Report fixes made:
-  `open|filtered` marked, incomplete hosts listed as coverage gaps.
+  real-network scan"): real `db sync` works; a SYN scan as root under WSL2 mirrored
+  networking hides open ports and runs into the host timeout (`-sT` in the same WSL finds
+  them); not fixed yet. Report fixes made: `open|filtered` marked, incomplete hosts listed
+  as coverage gaps.
 - Triage (2026-12-05, branch `claude/sussus-useful-features-c9d9e2`): `sussus triage
   accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
   honoured by `report` (own "suppressed" section, JSON `suppressed`, CSV columns) and

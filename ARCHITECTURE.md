@@ -1974,14 +1974,22 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   found a host the connect engine's TCP discovery missed; stop and resume on a real
   network; `diff` between the two scans keeps the connect scan's finding as not re-tested
   (host incomplete), not closed.
-- Found, not yet fixed: under Nmap three of five hosts hit the 900 s host timeout and
-  lost every port (`--host-timeout` discards the host), among them one where the connect
-  scan had found three open ports and a finding. The likely cause is
-  `--max-parallelism 1`, which bounds the SYN scan's probes as well as `-sV`'s, so 1 000
-  ports go one round trip at a time over Wi-Fi (the two hosts that finished took about
-  200 s each). One host does not fit: it answered every port with a reset to the connect
-  scan. A rerun on six ports is to tell throughput from a raw-socket problem under
-  mirrored networking before the stage is changed.
+- Found, not yet fixed: **a SYN scan as root under WSL2 mirrored networking hides open
+  ports.** Under Nmap three of five hosts hit the 900 s host timeout and lost every port
+  (`--host-timeout` discards the host), among them one where the connect scan had found
+  three open ports and a finding. Two reruns on six ports
+  (22,80,443,8008,8009,8443), minutes apart:
+  - As root (`-sS`): every host finished, but the Chromecast at .89 showed no open port,
+    and the scans were slow (.105 6.1 s, .89 7.7 s, .224 18.4 s for six ports).
+  - Without root (`-sT`, the same WSL, the same limits): .89 showed 8008, 8009 and 8443
+    open with two findings, and every host without an open port took 0.4 s.
+  So replies to Nmap's raw SYN probes are lost or late on that path, and that, not
+  `--max-parallelism 1`, made the full scan run past the timeout (first suspected; with
+  `-sT` and the same cap the probes are fast). Which replies are lost is not known; ARP
+  discovery as root worked (and found a host `-sT` discovery missed). Raw UDP there is
+  not trusted either: the silent host's five UDP ports were all `open|filtered`, and in
+  the rerun the host was missing from the UDP output. Not checked: WSL2 in NAT mode,
+  native Linux on the same network.
 - Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
   listed like a running service; it is now marked "no answer: open or filtered". The
   coverage section said every check ran and answered while three hosts had no port data;

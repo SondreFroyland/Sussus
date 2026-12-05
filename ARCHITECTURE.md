@@ -2007,10 +2007,21 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   listed like a running service; it is now marked "no answer: open or filtered". The
   coverage section said every check ran and answered while three hosts had no port data;
   hosts whose scan stopped early are now listed there with their note.
-- Not fixed: "Performed by" reads `uid:0` under `sudo`. Nor a scanner host without a
-  network: after a reboot WSL could not set up mirrored networking (`0x8007054f`) and fell
-  back to `networkingMode None` (fixed by `wsl --update` to 3.0.5); a scan started then
-  would have reported "0 hosts up" like a real result. Sussus does not warn about it.
+- "Performed by" read `uid:0` under `sudo`. As root, `os_user` now adds sudo's
+  `SUDO_USER` and `SUDO_UID` beside the kernel's id, e.g. `uid:0 (sudo from serdnos,
+  uid:1000)`: only root's environment is read (root could claim anything anyway), the
+  kernel's id stays first, and a name that is not plain ASCII (letters, digits, `._-`,
+  at most 32) or a non-numeric uid is ignored. A non-root run still ignores the
+  environment entirely.
+- A scanner host without a network: after a reboot WSL could not set up mirrored
+  networking (`0x8007054f`) and fell back to `networkingMode None` (fixed by `wsl
+  --update` to 3.0.5); a scan started then would have reported "0 hosts up" like a real
+  result. `plan_scan` now refuses a scan (dry run included, nothing written to the audit
+  log) when the machine has no address besides loopback and the scope holds a
+  non-loopback target or a hostname; a loopback-only scope still runs. Checked in the
+  owner's WSL2: in a network namespace with only loopback (`unshare -rn`) the dry run is
+  refused, and `_os_user()` under `unshare -r` with the sudo variables set reads as
+  above.
 
 ## 18. Known limits of what I can verify
 

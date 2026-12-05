@@ -1079,14 +1079,18 @@ def diff(
         result = diff_scans(
             ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, new)
         )
+        # Decisions that hold today are marked on the entries. What the scans
+        # saw is not changed by them: a suppressed finding is still new, closed
+        # or unchanged, and says so.
+        decisions = store.active_triage(_utc_now().date())
     except (sqlite3.Error, ValueError) as exc:
         _fail(f"cannot read scan data: {exc}")
     finally:
         store.close()
     if as_json:
-        typer.echo(json.dumps(diff_to_dict(result), indent=2, ensure_ascii=False))
+        typer.echo(json.dumps(diff_to_dict(result, decisions), indent=2, ensure_ascii=False))
     else:
-        typer.echo(render_diff_text(result))
+        typer.echo(render_diff_text(result, decisions))
 
 
 # -- triage -------------------------------------------------------------------

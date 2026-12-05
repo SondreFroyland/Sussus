@@ -71,6 +71,7 @@ _EN: dict[str, str] = {
     "counts_heading": "Findings by severity",
     "kev_count": "Known exploited (CISA KEV)",
     "total": "Total",
+    "suppressed_count": "Suppressed by decision",
     "top_heading": "Highest-priority findings",
     "top_none": "There are no findings to list.",
     "risk_heading": "Assessment",
@@ -86,6 +87,12 @@ _EN: dict[str, str] = {
     ),
     "risk_critical_high": "Findings rated Critical: {critical}. Rated High: {high}.",
     "risk_no_critical_high": "No findings are rated Critical or High.",
+    "risk_suppressed": (
+        "Findings suppressed by an earlier decision, and therefore not counted above: {n} "
+        "({accepted} accepted risk, {false_positive} false positive), of which {serious} are "
+        "rated Critical or High. They are listed, with the reason for each, under "
+        "“Suppressed findings”."
+    ),
     "risk_unrated": (
         "Findings that could not be rated from the available data: {n}. Unrated does not mean "
         "low risk: these need a manual assessment."
@@ -200,6 +207,21 @@ _EN: dict[str, str] = {
     ),
     # findings
     "findings_none": "No findings were recorded.",
+    # triage (suppressed findings)
+    "sec_suppressed": "Suppressed findings",
+    "suppressed_intro": (
+        "These findings were recorded by the scan, and the client or the operator decided they "
+        "need no action for now. They are not counted in the summary. The scanner still tests "
+        "for them, so a decision that is withdrawn or expires brings the finding back."
+    ),
+    "suppressed_as_of": "Decisions as they stood when this report was generated: {n}.",
+    "triage_accepted_risk": "Accepted risk",
+    "triage_false_positive": "False positive",
+    "triage_banner": "{state}, decided by {operator} on {decided}. {end}",
+    "triage_until": "Holds through {until}.",
+    "triage_no_end": "No end date was set.",
+    "triage_reason": "Reason given",
+    "triage_suppressed_badge": "Suppressed",
     "f_priority": "Priority",
     "unrated_score": "unrated",
     "f_severity": "Severity",
@@ -437,6 +459,7 @@ _NB: dict[str, str] = {
     "counts_heading": "Funn etter alvorlighetsgrad",
     "kev_count": "Kjent utnyttet (CISA KEV)",
     "total": "Totalt",
+    "suppressed_count": "Undertrykt etter beslutning",
     "top_heading": "Funn med høyest prioritet",
     "top_none": "Det er ingen funn å vise.",
     "risk_heading": "Vurdering",
@@ -451,6 +474,12 @@ _NB: dict[str, str] = {
     ),
     "risk_critical_high": "Funn vurdert som kritiske: {critical}. Vurdert som høye: {high}.",
     "risk_no_critical_high": "Ingen funn er vurdert som kritiske eller høye.",
+    "risk_suppressed": (
+        "Funn som er undertrykt etter en tidligere beslutning, og derfor ikke er med i tallene "
+        "over: {n} ({accepted} godkjent risiko, {false_positive} falsk positiv), av dem er "
+        "{serious} vurdert som kritiske eller høye. De er listet opp med begrunnelse under "
+        "«Undertrykte funn»."
+    ),
     "risk_unrated": (
         "Funn som ikke kunne vurderes ut fra tilgjengelige data: {n}. Ikke vurdert betyr ikke "
         "lav risiko: disse må vurderes manuelt."
@@ -563,6 +592,21 @@ _NB: dict[str, str] = {
         "rekkefølgen mellom funn med lik prioritet."
     ),
     "findings_none": "Det ble ikke registrert funn.",
+    # triage (undertrykte funn)
+    "sec_suppressed": "Undertrykte funn",
+    "suppressed_intro": (
+        "Disse funnene ble registrert i skanningen, og kunden eller operatøren har besluttet at "
+        "de ikke krever tiltak nå. De er ikke med i tallene i sammendraget. Skanneren tester "
+        "fortsatt for dem, så et funn kommer tilbake hvis beslutningen trekkes eller utløper."
+    ),
+    "suppressed_as_of": "Beslutninger slik de sto da rapporten ble laget: {n}.",
+    "triage_accepted_risk": "Godkjent risiko",
+    "triage_false_positive": "Falsk positiv",
+    "triage_banner": "{state}, besluttet av {operator} {decided}. {end}",
+    "triage_until": "Gjelder til og med {until}.",
+    "triage_no_end": "Ingen sluttdato er satt.",
+    "triage_reason": "Oppgitt begrunnelse",
+    "triage_suppressed_badge": "Undertrykt",
     "f_priority": "Prioritet",
     "unrated_score": "ikke vurdert",
     "f_severity": "Alvorlighetsgrad",

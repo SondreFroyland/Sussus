@@ -135,3 +135,41 @@ def test_false_positive_without_an_end_date(tmp_path: Path) -> None:
     record = store.triage()[finding_id]
     assert (record.state, record.until) == ("false_positive", None)
     assert record.operator  # the account running the command, when --operator is not given
+
+
+def test_diff_marks_findings_under_a_decision_that_holds(tmp_path: Path) -> None:
+    engagement, data, audit, finding_id = _setup(tmp_path)
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    old = store.scans("LAB-2026-001")[0].id
+    new = store.create_scan(
+        engagement_id="LAB-2026-001", engagement_sha256="x", operator="o", engine="connect"
+    )
+    store.save_findings(new, store.findings(old))
+    store.set_scan_status(new, "completed")
+    store.close()
+    args = ["diff", str(engagement), old, new, "--data-dir", str(data)]
+
+    def entry() -> dict[str, object]:
+        result = runner.invoke(app, [*args, "--json"])
+        assert result.exit_code == 0, result.output
+        (only,) = json.loads(result.output)["entries"]
+        assert only["change"] == "unchanged"  # a decision never changes the classification
+        return only  # type: ignore[no-any-return]
+
+    assert entry()["triage"] is None
+    accepted = runner.invoke(
+        app,
+        ["triage", "accept", str(engagement), finding_id, "--reason", "segmented network",
+         "--data-dir", str(data), "--audit-dir", str(audit)],
+    )  # fmt: skip
+    assert accepted.exit_code == 0, accepted.output
+    assert entry()["triage"]["state"] == "accepted_risk"  # type: ignore[index]
+    text = runner.invoke(app, args).output
+    assert "Suppressed:" in text and "suppressed: accepted_risk" in text
+
+    # An expired decision marks nothing: the finding is open again.
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    store.set_triage(store.triage()[finding_id].replace(until="2026-01-01"))
+    store.close()
+    assert entry()["triage"] is None
+    assert "suppressed:" not in runner.invoke(app, args).output

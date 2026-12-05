@@ -42,7 +42,7 @@ def write_private(path: Path, data: bytes) -> None:
 def json_report(data: ReportData) -> str:
     document = report_to_dict(data)
     if data.diff is not None:
-        document["diff"] = diff_to_dict(data.diff)
+        document["diff"] = diff_to_dict(data.diff, data.triage)
     return json.dumps(document, indent=2, ensure_ascii=False)
 
 

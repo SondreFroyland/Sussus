@@ -484,6 +484,7 @@ class TestOutput:
             "previous_severity",
             "reason",
             "detail",
+            "triage",
         }
 
 

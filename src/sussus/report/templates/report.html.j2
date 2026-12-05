@@ -131,6 +131,7 @@ ul.refs li { overflow-wrap: anywhere; }
 .host { margin: 0 0 1.8rem; }
 .host h3 { margin-bottom: .2rem; }
 .flag { display: inline-block; padding: 0 .45rem; background: #fdf6e7; border: 1px solid var(--medium); color: #6b4105; font-size: .8em; margin-left: .5rem; }
+.triage { border-left: 4px solid var(--line); background: #f6f6f4; padding: .5rem .75rem; margin: .5rem 0; }
 .counts { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 1rem; }
 .counts span { border: 1px solid var(--line); padding: .2rem .6rem; }
 .notice { font-size: .85em; color: var(--muted); border-top: 1px solid var(--line); padding-top: .6rem; }
@@ -182,6 +183,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <li><a href="#summary">{{ t('sec_summary') }}</a></li>
       <li><a href="#scope">{{ t('sec_scope') }}</a></li>
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
+      {% if suppressed %}<li><a href="#suppressed">{{ t('sec_suppressed') }}</a></li>{% endif %}
       <li><a href="#hosts">{{ t('sec_hosts') }}</a></li>
       {% if web %}
       <li><a href="#web">{{ t('sec_web') }}</a></li>
@@ -206,6 +208,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% endfor %}
     <div class="tile kev"><div class="n">{{ kev }}</div><div class="l">{{ t('kev_count') }}</div></div>
     <div class="tile total"><div class="n">{{ total }}</div><div class="l">{{ t('total') }}</div></div>
+  {% if suppressed_count %}
+    <div class="tile"><div class="n">{{ suppressed_count }}</div><div class="l">{{ t('suppressed_count') }}</div></div>
+  {% endif %}
   </div>
 
   <h3>{{ t('risk_heading') }}</h3>
@@ -330,14 +335,12 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   <p>{{ t('priority_text_3') }}</p>
 </section>
 
-<section id="findings" class="major">
-  <h2>{{ t('sec_findings') }}</h2>
-  {% if not findings %}
-  <p class="muted">{{ t('findings_none') }}</p>
-  {% endif %}
-  {% for f in findings %}
+{% macro finding_article(f) %}
   <article class="finding {{ f.css }}" id="{{ f.anchor }}">
     <div class="finding-head">
+      {% if f.triage %}
+      <p class="triage"><strong>{{ f.triage.state }}</strong> &mdash; {{ f.triage.banner }}</p>
+      {% endif %}
       {% if f.kind %}<p class="kind">{{ f.kind }}</p>{% endif %}
       <h3>{{ f.heading }}</h3>
       {% if f.stored_title %}<p class="stored-title">{{ t('f_stored_title') }}: {{ f.stored_title }}</p>{% endif %}
@@ -381,6 +384,10 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     {% endif %}
     {% if f.text_lang %}<p class="muted small">{{ t('text_in_english') }}</p>{% endif %}
 
+    {% if f.triage %}
+    <h4>{{ f.triage.reason_label }}</h4>
+    <p class="prewrap">{{ f.triage.reason }}</p>
+    {% endif %}
     {% if f.references %}
     <h4>{{ t('f_references') }}</h4>
     <ul class="refs">
@@ -394,8 +401,28 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </ul>
     {% endif %}
   </article>
+{% endmacro %}
+
+<section id="findings" class="major">
+  <h2>{{ t('sec_findings') }}</h2>
+  {% if not findings %}
+  <p class="muted">{{ t('findings_none') }}</p>
+  {% endif %}
+  {% for f in findings %}
+{{ finding_article(f) }}
   {% endfor %}
 </section>
+
+{% if suppressed %}
+<section id="suppressed" class="major">
+  <h2>{{ t('sec_suppressed') }}</h2>
+  <p>{{ suppressed_intro }}</p>
+  <p class="muted small">{{ suppressed_as_of }}</p>
+  {% for f in suppressed %}
+{{ finding_article(f) }}
+  {% endfor %}
+</section>
+{% endif %}
 
 <section id="hosts" class="major">
   <h2>{{ t('sec_hosts') }}</h2>
@@ -426,7 +453,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('col_port') }}</th><th>{{ t('col_title') }}</th><th>{{ t('f_id') }}</th></tr></thead>
       <tbody>
       {% for f in h.findings %}
-        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono">{{ f.port }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a></td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
+        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono">{{ f.port }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a>{% if f.suppressed %} <span class="muted small">({{ f.suppressed }})</span>{% endif %}</td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -474,7 +501,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('web_page') }}</th><th>{{ t('col_title') }}</th><th>{{ t('f_id') }}</th></tr></thead>
       <tbody>
       {% for f in w.findings %}
-        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono small">{{ f.location }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a></td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
+        <tr><td class="num">{{ f.priority }}</td><td><span class="badge {{ f.css }}">{{ f.severity }}</span></td><td class="mono small">{{ f.location }}</td><td><a href="#{{ f.anchor }}">{{ f.title }}</a>{% if f.suppressed %} <span class="muted small">({{ f.suppressed }})</span>{% endif %}</td><td class="mono small"><a href="#{{ f.anchor }}">{{ f.id }}</a></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -544,7 +571,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td class="num">{{ r.priority }}</td>
         <td><span class="badge {{ r.css }}">{{ r.severity }}</span>{% if r.was %} <span class="muted small">{{ r.was }}</span>{% endif %}</td>
         <td class="mono">{{ r.target }}</td>
-        <td>{{ r.title }}</td>
+        <td>{{ r.title }}{% if r.suppressed %} <span class="muted small">({{ r.suppressed }})</span>{% endif %}</td>
         {% if g.show_reason %}<td>{{ r.reason }}{% if r.detail %} <span class="muted small mono">({{ r.detail }})</span>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}

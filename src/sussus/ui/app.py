@@ -973,7 +973,8 @@ class UiApp:
                             diff_scans(
                                 ScanSnapshot.from_store(store, old),
                                 ScanSnapshot.from_store(store, new),
-                            )
+                            ),
+                            store.active_triage(datetime.now(UTC).date()),
                         )
                     finally:
                         store.close()

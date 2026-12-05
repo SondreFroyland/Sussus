@@ -80,8 +80,9 @@ the newer scan are new.
 
 from __future__ import annotations
 
+import dataclasses
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -94,7 +95,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
-from sussus.store.db import EngagementStore, ScanRecord
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
 from sussus.web.probes import INCLUSION, TRAVERSAL
 
@@ -375,7 +376,7 @@ def _where(f: Finding) -> str:
     return f"{host}:{f.port}/{f.proto}"
 
 
-def _line(entry: DiffEntry) -> str:
+def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     f = entry.finding
     score = priority(f)
     rank = "  -  " if score is None else f"{score:5.1f}"
@@ -389,6 +390,13 @@ def _line(entry: DiffEntry) -> str:
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
     elif entry.previous is not None and entry.previous.severity != f.severity:
         line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"
+    decision = triage.get(f.id)
+    if decision is not None:
+        end = "no end date" if decision.until is None else f"through {decision.until}"
+        line += (
+            f"\n        suppressed: {decision.state} by {_clean(decision.operator)} ({end})"
+            f" - {_clean(decision.reason)}"
+        )
     return line
 
 
@@ -405,20 +413,32 @@ _HEADINGS = {
 }
 
 
-def render_diff_text(result: DiffResult) -> str:
-    """Plain English text for the terminal; control characters are stripped."""
+def render_diff_text(result: DiffResult, triage: Mapping[str, TriageRecord] | None = None) -> str:
+    """Plain English text for the terminal; control characters are stripped.
+
+    ``triage`` holds the decisions that hold today. A finding under one is
+    marked, so a rescan does not present a weakness the owner has already
+    accepted as news. The classification is untouched: the scan saw what it saw.
+    """
+    decisions = triage or {}
     lines = [_scan_line("Old", result.old), _scan_line("New", result.new), ""]
     lines += [f"{_HEADINGS[c] + ':':<15}{len(result.of(c))}" for c in _ORDER]
+    marked = sum(1 for entry in result.entries if entry.finding.id in decisions)
+    if marked:
+        lines += [f"{'Suppressed:':<15}{marked} (of the above, by an earlier decision)"]
     for change in _ORDER:
         entries = result.of(change)
         if entries:
             lines += ["", f"{_HEADINGS[change]} ({len(entries)})"]
-            lines += [_line(entry) for entry in entries]
+            lines += [_line(entry, decisions) for entry in entries]
     return "\n".join(lines) + "\n"
 
 
-def diff_to_dict(result: DiffResult) -> dict[str, Any]:
-    """JSON-native form of ``result``."""
+def diff_to_dict(
+    result: DiffResult, triage: Mapping[str, TriageRecord] | None = None
+) -> dict[str, Any]:
+    """JSON-native form of ``result``; ``triage`` names the decisions that hold."""
+    decisions = triage or {}
 
     def scan(record: ScanRecord) -> dict[str, Any]:
         return {
@@ -447,6 +467,9 @@ def diff_to_dict(result: DiffResult) -> dict[str, Any]:
                 else None,
                 "reason": entry.reason,
                 "detail": entry.detail,
+                "triage": None
+                if entry.finding.id not in decisions
+                else dataclasses.asdict(decisions[entry.finding.id]),
             }
             for entry in result.entries
         ],

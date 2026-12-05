@@ -21,7 +21,7 @@ from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
-from sussus.store.db import EngagementStore, ScanRecord, TaskRecord
+from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
 from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
 from sussus.web.intrusive import intrusive_metas
@@ -42,6 +42,9 @@ class ReportFinding:
     description: str
     remediation: str
     translated: bool  # False: the text above is the plugin's English
+    # The decision that held on this finding when the report was built. None
+    # when there is none or it has expired: an expired decision changes nothing.
+    triage: TriageRecord | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +61,11 @@ class ReportData:
     engagement_note: str
     info: dict[str, Any]  # store.scan_info: ports, engine, checks, vulndb, notes, ...
     hosts: list[Host]
-    findings: list[ReportFinding]  # sorted by priority, highest first
+    findings: list[ReportFinding]  # open, sorted by priority, highest first
+    # Findings a triage decision held on when the report was built: shown in
+    # their own section with the reason, and counted on the cover, never
+    # dropped. An expired decision leaves its finding in ``findings``.
+    suppressed: list[ReportFinding]
     check_runs: list[CheckRun]
     tasks: list[TaskRecord]
     diff: DiffResult | None = None  # set when the report compares with a baseline scan
@@ -67,9 +74,20 @@ class ReportData:
     check_names: Mapping[str, str] = field(default_factory=dict)
     # One summary per web target the scan finished (store.web_targets).
     web_targets: list[dict[str, Any]] = field(default_factory=list)
+    # Every decision that held when the report was built, also on findings this
+    # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
+    triage: dict[str, TriageRecord] = field(default_factory=dict)
 
     def count(self, severity: Severity) -> int:
+        """Open findings of this severity. Suppressed ones are counted apart."""
         return sum(1 for f in self.findings if f.finding.severity is severity)
+
+    def count_suppressed(self, severity: Severity) -> int:
+        return sum(1 for f in self.suppressed if f.finding.severity is severity)
+
+    def all_findings(self) -> list[ReportFinding]:
+        """Everything the scan found, open first; what JSON and CSV must carry."""
+        return [*self.findings, *self.suppressed]
 
 
 def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
@@ -115,6 +133,10 @@ def build_report(
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
     first = store.first_seen(f.id for f in findings)
+    # Triage is read when the report is built, not snapshotted with the scan:
+    # rebuilding an old scan's report applies today's decisions, which is what
+    # "this is what we live with" means. The cover says how many held.
+    decisions = store.active_triage(now.date())
 
     stored = info.get("engagement_yaml")
     raw = stored.encode("utf-8") if isinstance(stored, str) else engagement_file
@@ -133,6 +155,18 @@ def build_report(
             if loaded.sha256 != scan.engagement_sha256 and stored is None:
                 note = "the engagement file given differs from the one this scan used"
 
+    items: list[ReportFinding] = []
+    for f in findings:
+        items.append(
+            ReportFinding(
+                f,
+                priority(f),
+                first.get(f.id, f.first_seen.isoformat()),
+                *_texts(f, plugins.get(f.plugin_id), lang),
+                triage=decisions.get(f.id),
+            )
+        )
+
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -143,15 +177,9 @@ def build_report(
         engagement_note=note,
         info=info,
         hosts=store.hosts(scan_id),
-        findings=[
-            ReportFinding(
-                f,
-                priority(f),
-                first.get(f.id, f.first_seen.isoformat()),
-                *_texts(f, plugins.get(f.plugin_id), lang),
-            )
-            for f in findings
-        ],
+        findings=[item for item in items if item.triage is None],
+        suppressed=[item for item in items if item.triage is not None],
+        triage=decisions,
         check_runs=store.check_runs(scan_id),
         tasks=store.tasks(scan_id),
         diff=diff,

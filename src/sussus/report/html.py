@@ -42,6 +42,7 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.store.db import TriageRecord
 from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
@@ -128,12 +129,16 @@ def render_html(report: ReportData) -> str:
         "vulndb": _vulndb(report),
         # Only when CVE text from the database can be in the report.
         "cve_english": isinstance(report.info.get("vulndb"), list)
-        or any(f.finding.plugin_id == MATCH_PLUGIN_ID for f in report.findings),
+        or any(f.finding.plugin_id == MATCH_PLUGIN_ID for f in report.all_findings()),
         "limits": _limits(report),
         "confidence_levels": [
             (confidence_label(lang, c), t(lang, f"conf_{c.value}_desc")) for c in Confidence
         ],
         "findings": [_finding(lang, f) for f in report.findings],
+        "suppressed": [_finding(lang, f) for f in report.suppressed],
+        "suppressed_count": len(report.suppressed),
+        "suppressed_intro": t(lang, "suppressed_intro"),
+        "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "top_count": _TOP,
         "hosts": _hosts(report),
         "web": _web(report),
@@ -264,7 +269,10 @@ def _risk_statement(report: ReportData) -> list[str]:
         high = report.count(Severity.HIGH)
         if critical or high:
             sentences.append(t(lang, "risk_critical_high", critical=critical, high=high))
-        else:
+        elif not _suppressed_serious(report):
+            # With a suppressed Critical or High finding, "none are rated
+            # Critical or High" would be read as "nothing serious was found".
+            # The sentence about suppressed findings carries the number instead.
             sentences.append(t(lang, "risk_no_critical_high"))
         unrated = report.count(Severity.UNRATED)
         if unrated:
@@ -272,6 +280,21 @@ def _risk_statement(report: ReportData) -> list[str]:
         possible = sum(1 for f in findings if f.confidence is Confidence.POSSIBLE)
         if possible:
             sentences.append(t(lang, "risk_possible", n=possible))
+    if report.suppressed:
+        sentences.append(
+            t(
+                lang,
+                "risk_suppressed",
+                n=len(report.suppressed),
+                accepted=sum(
+                    1 for f in report.suppressed if f.triage and f.triage.state == "accepted_risk"
+                ),
+                false_positive=sum(
+                    1 for f in report.suppressed if f.triage and f.triage.state == "false_positive"
+                ),
+                serious=_suppressed_serious(report),
+            )
+        )
     gaps = sum(1 for run in report.check_runs if run.status != "ran")
     if gaps:
         sentences.append(t(lang, "risk_gaps", n=gaps))
@@ -281,6 +304,10 @@ def _risk_statement(report: ReportData) -> list[str]:
     if "vulndb" in report.info and report.info["vulndb"] is None:
         sentences.append(t(lang, "risk_no_vulndb"))
     return sentences
+
+
+def _suppressed_serious(report: ReportData) -> int:
+    return report.count_suppressed(Severity.CRITICAL) + report.count_suppressed(Severity.HIGH)
 
 
 def _scope(report: ReportData) -> dict[str, Any] | None:
@@ -415,6 +442,28 @@ def _limits(report: ReportData) -> list[tuple[str, str]] | None:
     return rows
 
 
+def _triage(lang: Lang, record: TriageRecord | None) -> dict[str, str] | None:
+    """The decision as display text, or None when the finding is open."""
+    if record is None:
+        return None
+    state = t(lang, f"triage_{record.state}")
+    end = t(lang, "triage_until", until=record.until) if record.until else t(lang, "triage_no_end")
+    return {
+        "state": state,
+        "badge": t(lang, "triage_suppressed_badge"),
+        "banner": t(
+            lang,
+            "triage_banner",
+            state=state,
+            operator=record.operator,
+            decided=format_datetime(lang, record.decided_at),
+            end=end,
+        ),
+        "reason_label": t(lang, "triage_reason"),
+        "reason": record.reason,
+    }
+
+
 def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
     f = item.finding
     kind = _KIND_LABEL.get(f.plugin_id)
@@ -462,13 +511,14 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
             {"text": ref.title or ref.url, "url": ref.url, "href": safe_href(ref.url)}
             for ref in f.references
         ],
+        "triage": _triage(lang, item.triage),
     }
 
 
 def _hosts(report: ReportData) -> list[dict[str, Any]]:
     lang = report.lang
     by_host: dict[str, list[ReportFinding]] = {}
-    for item in report.findings:
+    for item in report.all_findings():  # suppressed ones too, marked
         if not item.finding.web_target:  # web findings are listed per web application
             by_host.setdefault(item.finding.host, []).append(item)
     views = []
@@ -531,7 +581,7 @@ def _web(report: ReportData) -> list[dict[str, Any]]:
     """One view per web application the scan crawled (docs/web-app-testing.md 7.1)."""
     lang = report.lang
     by_target: dict[str, list[ReportFinding]] = {}
-    for item in report.findings:
+    for item in report.all_findings():  # suppressed ones too, marked
         if item.finding.web_target:
             by_target.setdefault(item.finding.web_target, []).append(item)
     views = []
@@ -658,13 +708,15 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
         "severity": severity_label(lang, f.severity),
         "css": _SEVERITY_CSS[f.severity],
         "priority": _priority_text(lang, item.priority),
+        "suppressed": "" if item.triage is None else t(lang, "triage_suppressed_badge"),
     }
 
 
 def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
     lang = report.lang
     # The report's (localised) name: of this scan's finding, else of its check, else the title.
-    names = {item.finding.id: item.name for item in report.findings}
+    names = {item.finding.id: item.name for item in report.all_findings()}
+    badge = t(lang, "triage_suppressed_badge")
     groups = []
     for change in (Change.NEW, Change.CLOSED, Change.NOT_RETESTED, Change.UNCHANGED):
         entries = diff.of(change)
@@ -687,6 +739,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                     "was": was,
                     "reason": reason,
                     "detail": entry.detail,
+                    "suppressed": badge if f.id in report.triage else "",
                 }
             )
         groups.append(
@@ -785,7 +838,7 @@ def _source_notices(report: ReportData) -> list[str]:
         for s in (sources if isinstance(sources, list) else [])
         if isinstance(s, dict) and "source" in s and (s.get("last_success") or s.get("records"))
     ]
-    if any(f.finding.cve for f in report.findings):
+    if any(f.finding.cve for f in report.all_findings()):
         used.append("cvelist")
     notices: list[str] = []
     for name in used:

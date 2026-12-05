@@ -165,8 +165,6 @@ class TaskRecord:
 
 type TriageState = Literal["accepted_risk", "false_positive"]
 
-TRIAGE_STATES: tuple[TriageState, ...] = ("accepted_risk", "false_positive")
-
 
 @dataclass(frozen=True, slots=True)
 class TriageRecord:
@@ -430,6 +428,10 @@ class EngagementStore:
         except sqlite3.OperationalError:
             return {}  # a store opened read-only that predates schema 4
         return {row[0]: TriageRecord(*row) for row in rows}
+
+    def active_triage(self, on: date) -> dict[str, TriageRecord]:
+        """The decisions that still hold on ``on``; an expired one changes nothing."""
+        return {key: record for key, record in self.triage().items() if record.active(on)}
 
     def save_web_target(
         self,

@@ -34,6 +34,12 @@
 
 x-couchdb: &couchdb
   mem_limit: 256m
+  # Erlang sizes its port table from the open-file limit, which Docker lets containers
+  # inherit from the daemon (about 2^30 under Debian's docker.io): beam.smp then starts
+  # with 2.2 GB resident and the memory limit kills it before CouchDB listens. Measured on
+  # WSL2 with 24 CPUs; 133 MB with nofile 1024, 116 MB with 65536.
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
   healthcheck:
     # Healthy once the planted databases hold their documents and an anonymous client
     # sees the promised state (lab/infra/couchdb/health.sh).
@@ -44,6 +50,13 @@ x-couchdb: &couchdb
 x-solr: &solr
   build: ./infra/solr
   mem_limit: 768m
+  # `solr start` waits for the port with `lsof -PniTCP:8983`, and lsof walks the whole
+  # open-file limit, which Docker lets containers inherit from the daemon (about 2^30
+  # under Debian's docker.io): it never answers, the wait gives up after 180 s and
+  # start.sh dies before the documents are loaded. Measured on WSL2: more than 20 s per
+  # lsof call at the inherited limit, instant at 65536 (Solr's own recommendation).
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
   healthcheck:
     # Healthy only in the final state (lab/infra/solr/health.sh): documents loaded, the
     # "demo" core answers with them (on the hardened twin with the Ref Guide's example

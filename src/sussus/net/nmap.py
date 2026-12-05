@@ -276,6 +276,16 @@ class NmapInfo:
     # True when Nmap can use raw sockets (SYN scan, ICMP, UDP).
     privileged: bool
     script_db: Path | None = None
+    # Running under the Windows Subsystem for Linux. There, with mirrored
+    # networking, the replies to raw SYN probes were lost: open ports came back
+    # as nothing while -sT from the same distro found them (decision log, "First
+    # real-network scan"). Discovery as root (ARP, ICMP) worked.
+    wsl: bool = False
+
+    @property
+    def raw_port_scan(self) -> bool:
+        """Whether port scans may use raw probes (SYN scan, UDP scan)."""
+        return self.privileged and not self.wsl
 
 
 # --- Finding Nmap -----------------------------------------------------------
@@ -305,6 +315,23 @@ def is_privileged() -> bool:
     """
     geteuid = getattr(os, "geteuid", None)
     return geteuid is not None and geteuid() == 0
+
+
+def is_wsl(
+    osrelease: Path = Path("/proc/sys/kernel/osrelease"),
+    dockerenv: Path = Path("/.dockerenv"),
+) -> bool:
+    """Whether this runs in a WSL distro itself: a kernel built for WSL
+    ("...-microsoft-standard-WSL2", or "...-Microsoft" on WSL1), read from /proc,
+    which sudo cannot hide the way it drops WSL_DISTRO_NAME. A Docker container
+    under WSL sees the same kernel but has a network namespace of its own (the
+    lab's scanner container: SYN and UDP scans work there), so ``/.dockerenv``
+    rules it out; both were checked in the owner's WSL2 (2026-12-05)."""
+    try:
+        release = osrelease.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    return "microsoft" in release.lower() and not dockerenv.exists()
 
 
 def locate_script_db(executable: str, environ: Mapping[str, str] | None = None) -> Path | None:
@@ -389,6 +416,7 @@ async def find_nmap() -> NmapInfo | None:
         version_text=version_text,
         privileged=is_privileged(),
         script_db=locate_script_db(executable),
+        wsl=is_wsl(),
     )
 
 
@@ -692,12 +720,14 @@ def build_command(
         # detection again would only add probes (and once took 80 s of a
         # check's 60 s budget against an NLA-only RDP server).
         version = ["-sV"] if mode == "ports" else []
-        options += ["-Pn", "-sS" if info.privileged else "-sT", *version]
+        options += ["-Pn", "-sS" if info.raw_port_scan else "-sT", *version]
         options += ["--host-timeout", host_timeout, *parallelism]
         options += ["--open", *_port_options(ports)]
     else:
         if not info.privileged:
             raise NmapOptionError("UDP scanning needs raw sockets (run as root)")
+        if not info.raw_port_scan:
+            raise NmapOptionError("UDP scanning is not run under WSL: raw replies are unreliable")
         if ports is not None:
             raise NmapOptionError("the UDP port list is fixed")
         options += ["-Pn", "-sU", "-sV", "--version-intensity", str(UDP_VERSION_INTENSITY)]

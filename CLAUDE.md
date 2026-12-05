@@ -92,7 +92,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).
 - Lab in the owner's WSL2 (2026-12-04): `tests/integration` green, 23 passed, every family
   included; `test_vulndb_real.py` passed too, against the main checkout's database. Two
-  lab services needed a pinned `nofile` first (gotcha below).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+  lab services needed a pinned `nofile` first (gotcha below).
+- Triage (2026-12-05, branch `claude/sussus-useful-features-c9d9e2`): `sussus triage
+  accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
+  honoured by `report` (own "suppressed" section, JSON `suppressed`, CSV columns) and
+  `diff` (marks only). Decision log "Triage".
+- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
   60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).

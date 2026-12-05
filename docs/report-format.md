@@ -27,6 +27,12 @@ ISO 8601 with a UTC offset.
 Adding a key is not a breaking change. Readers must ignore keys they do not
 know.
 
+Triage (`sussus triage`) added `suppressed`, `summary.suppressed`,
+`summary.suppressed_by_severity` and `triage` on each finding without raising
+the version. A report of a store with no decisions is unchanged. With
+decisions, `findings` holds the open findings only: a reader that wants
+everything the scan found reads `findings` and `suppressed` together.
+
 ### Top level
 
 | Key | Content |
@@ -38,7 +44,8 @@ know.
 | `scan` | the scan, see below |
 | `summary` | counts, see below |
 | `hosts` | every host the scan recorded |
-| `findings` | every finding, highest priority first |
+| `findings` | every open finding, highest priority first |
+| `suppressed` | findings a triage decision held on when the report was made, same shape as `findings`, highest priority first |
 | `check_runs` | every check against every service and its outcome |
 | `incomplete_tasks` | scan tasks that did not finish |
 | `web_targets` | one object per web application the scan crawled, see below |
@@ -83,17 +90,19 @@ null. The full engagement file is deliberately not included.
 
 | Key | Content |
 |---|---|
-| `findings` | number of findings |
-| `by_severity` | count per severity: `critical`, `high`, `medium`, `low`, `info`, `unrated` |
-| `kev` | number of findings in CISA KEV |
+| `findings` | number of open findings |
+| `by_severity` | open findings per severity: `critical`, `high`, `medium`, `low`, `info`, `unrated` |
+| `kev` | number of open findings in CISA KEV |
 | `hosts_scanned` | number of hosts recorded |
-| `hosts_with_findings` | number of hosts with at least one finding |
+| `hosts_with_findings` | number of hosts with at least one open finding |
+| `suppressed` | number of suppressed findings |
+| `suppressed_by_severity` | suppressed findings per severity, same keys as `by_severity` |
 
 ### `hosts`
 
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
 `up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
-that host, in priority order. `complete` is false when the scan of the host
+that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
 stopped early.
 
 ### `findings`
@@ -109,6 +118,7 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
 | `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
+| `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at}`, see "Triage" below |
 
 The finding id is stable: the same issue on the same service has the same id in
 every scan. `first_seen`/`last_seen` describe this scan's record of it.
@@ -168,10 +178,38 @@ scan" (nb: "Data lagt igjen av denne skanningen"), per web application, with
 the refused forms below it, so the owner can search for the markers and
 remove what the scan stored.
 
+### Triage
+
+`sussus triage accept|false-positive ENGAGEMENT FINDING_ID --reason TEXT
+[--until YYYY-MM-DD]` stores a decision in the engagement store (schema 4,
+table `triage`) and in the audit log; `triage clear` removes it, `triage list`
+shows them all. A decision follows the finding id, so it carries over to later
+scans of the same service.
+
+| Key | Content |
+|---|---|
+| `state` | `accepted_risk` (real, and the owner lives with it) or `false_positive` |
+| `reason` | the operator's reason, as given |
+| `until` | last day the decision holds, inclusive, as a UTC date (`YYYY-MM-DD`); null: no end |
+| `operator` | who decided |
+| `decided_at` | when |
+
+Decisions are read when the report is made, not when the scan ran: rebuilding
+an old scan's report applies the decisions that hold today. A decision whose
+`until` has passed changes nothing: its finding is open again and its
+`triage` is null. A suppressed finding is never left out; the HTML report
+lists it under "Suppressed findings" with the reason and counts it on the
+cover, apart from the open findings.
+
+`sussus diff` does not change what it calls new, closed or unchanged because
+of a decision. The text marks each entry under a decision that holds, and
+`--json` gives each entry a `triage` key in the same shape (null when none).
+
 ## CSV
 
 One row per finding, in the same order as the HTML report and the JSON
-`findings` list: by priority, highest first. Unrated findings have no
+`findings` list: by priority, highest first; suppressed findings follow, in
+the order of the JSON `suppressed` list. Unrated findings have no
 priority; they sort just below a High finding with CVSS 7.0 and no EPSS (and
 inside the KEV range when they are in KEV), so a Medium can sort above them
 and a Critical with a low EPSS below them. Confidence breaks ties. Sorting the
@@ -202,6 +240,8 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `last_seen` | when this scan last saw it |
 | `location` | web findings: the page or form, query values masked; empty otherwise |
 | `parameter` | web probe findings: the query parameter probed; empty otherwise |
+| `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
+| `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
 
 ### Formula guard
 

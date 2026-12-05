@@ -87,12 +87,18 @@ def _finding(rf: ReportFinding, lang: str) -> dict[str, Any]:
             "remediation": rf.remediation,
             "translated": rf.translated,
         },
+        # null when the finding is open. A decision that has expired leaves the
+        # finding open and is not reported here.
+        "triage": None if rf.triage is None else dataclasses.asdict(rf.triage),
     }
 
 
 def report_to_dict(report: ReportData) -> dict[str, Any]:
     """The report as JSON-native values (str, int, float, bool, None, list, dict)."""
     findings = [rf.finding for rf in report.findings]
+    # Hosts and web targets list the ids of every finding of the scan, suppressed
+    # ones included: a consumer that drops them would lose data the scan has.
+    every = [rf.finding for rf in report.all_findings()]
     return {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -107,16 +113,21 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
             "kev": sum(1 for f in findings if f.kev),
             "hosts_scanned": len(report.hosts),
             "hosts_with_findings": len({f.host for f in findings}),
+            "suppressed": len(report.suppressed),
+            "suppressed_by_severity": {s.value: report.count_suppressed(s) for s in Severity},
         },
         "hosts": [
             host.model_dump(mode="json")
-            | {"finding_ids": [f.id for f in findings if f.host == host.address]}
+            | {"finding_ids": [f.id for f in every if f.host == host.address]}
             for host in report.hosts
         ],
         "findings": [_finding(rf, report.lang) for rf in report.findings],
+        # Findings a triage decision held on: recorded by the scan, set aside by
+        # a decision. Same shape as ``findings``.
+        "suppressed": [_finding(rf, report.lang) for rf in report.suppressed],
         "check_runs": [run.model_dump(mode="json") for run in report.check_runs],
         "web_targets": [
-            target | {"finding_ids": [f.id for f in findings if f.web_target == target["label"]]}
+            target | {"finding_ids": [f.id for f in every if f.web_target == target["label"]]}
             for target in report.web_targets
         ],
         "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
@@ -152,6 +163,10 @@ CSV_HEADER = (
     "last_seen",
     "location",
     "parameter",
+    # Empty for an open finding. A suppressed finding is kept in the file, at
+    # the end: a work list that silently dropped rows would hide scan data.
+    "triage",
+    "triage_reason",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -213,6 +228,12 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         f.last_seen.isoformat(),
         f.location,
         f.parameter,
+        "" if rf.triage is None else rf.triage.state,
+        ""
+        if rf.triage is None
+        else f"{rf.triage.reason} ({rf.triage.operator}"
+        + (f", through {rf.triage.until}" if rf.triage.until else "")
+        + ")",
     ]
     return [guard_cell(cell) for cell in cells]
 
@@ -226,5 +247,5 @@ def to_csv(report: ReportData) -> str:
     # ``report.findings`` is already in ``sort_key`` order: unrated findings sit
     # just below a High with CVSS 7.0 and no EPSS (inside the KEV range when in
     # KEV), confidence breaks ties. Sorting on the score column would undo that.
-    writer.writerows(_row(rf) for rf in report.findings)
+    writer.writerows(_row(rf) for rf in report.all_findings())
     return out.getvalue()

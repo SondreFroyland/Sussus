@@ -16,13 +16,14 @@ Permissions
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sqlite3
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -32,7 +33,7 @@ from sussus.findings.models import CheckRun, Finding
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -121,6 +122,20 @@ CREATE TABLE IF NOT EXISTS web_pages (
     data TEXT NOT NULL,
     PRIMARY KEY (scan_id, target, seq)
 );
+
+-- Schema 4. The operator's decision about a finding: accepted risk or false
+-- positive. Keyed by finding id and not by scan, because a finding id is stable
+-- across scans of the same service: that is what lets a decision outlive the
+-- scan it was made on. A decision is never a deletion; reports list what is
+-- suppressed, with its reason.
+CREATE TABLE IF NOT EXISTS triage (
+    finding_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,  -- accepted_risk | false_positive
+    reason TEXT NOT NULL,
+    until TEXT,  -- inclusive UTC date (YYYY-MM-DD); NULL: no expiry
+    operator TEXT NOT NULL,
+    decided_at TEXT NOT NULL
+);
 """
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
@@ -146,6 +161,40 @@ class TaskRecord:
     key: str
     status: str
     detail: str
+
+
+type TriageState = Literal["accepted_risk", "false_positive"]
+
+
+@dataclass(frozen=True, slots=True)
+class TriageRecord:
+    """A decision to suppress one finding in reports, and why.
+
+    It follows the finding id alone. A host that changes address, or a version
+    match whose discriminator changes, is a different finding and needs a new
+    decision: the alternative would be guessing that two findings are the same.
+    """
+
+    finding_id: str
+    state: TriageState
+    reason: str
+    until: str | None  # inclusive UTC date (YYYY-MM-DD); None: no expiry
+    operator: str
+    decided_at: str
+
+    def active(self, on: date) -> bool:
+        """Whether the decision still holds on ``on`` (the expiry day included)."""
+        if self.until is None:
+            return True
+        try:
+            return date.fromisoformat(self.until) >= on
+        except ValueError:
+            # The CLI validates the date. A damaged value must not quietly
+            # un-suppress a finding behind the operator's back, nor crash here.
+            return True
+
+    def replace(self, **changes: object) -> TriageRecord:
+        return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
 
 
 def _now() -> str:
@@ -329,6 +378,60 @@ class EngagementStore:
                 if key not in seen or when < seen[key]:
                     seen[key] = when
         return {key: when.isoformat() for key, when in seen.items()}
+
+    def finding_targets(self, finding_ids: Iterable[str]) -> dict[str, tuple[str, int | None, str]]:
+        """Host, port and check of each finding id, from the latest scan that saw it.
+
+        Lets ``triage list`` name what a decision is about instead of a bare hash.
+        """
+        wanted = set(finding_ids)
+        if not wanted:
+            return {}
+        out: dict[str, tuple[str, int | None, str]] = {}
+        # Scans are ordered oldest first, so the last row for an id wins.
+        for key, host, port, plugin_id in self._db.execute(
+            "SELECT f.id, f.host, f.port, f.plugin_id FROM findings f "
+            "JOIN scans s ON s.id = f.scan_id ORDER BY s.started_at"
+        ):
+            if key in wanted:
+                out[key] = (host, port, plugin_id)
+        return out
+
+    def set_triage(self, record: TriageRecord) -> None:
+        """Store (or replace) the decision about one finding."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO triage"
+            "(finding_id, state, reason, until, operator, decided_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                record.finding_id,
+                record.state,
+                record.reason,
+                record.until,
+                record.operator,
+                record.decided_at,
+            ),
+        )
+        self._db.commit()
+
+    def clear_triage(self, finding_id: str) -> bool:
+        """Remove the decision about one finding. False: there was none."""
+        cursor = self._db.execute("DELETE FROM triage WHERE finding_id = ?", (finding_id,))
+        self._db.commit()
+        return cursor.rowcount > 0
+
+    def triage(self) -> dict[str, TriageRecord]:
+        """Every decision in this engagement, by finding id; empty before schema 4."""
+        try:
+            rows = self._db.execute(
+                "SELECT finding_id, state, reason, until, operator, decided_at FROM triage"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return {}  # a store opened read-only that predates schema 4
+        return {row[0]: TriageRecord(*row) for row in rows}
+
+    def active_triage(self, on: date) -> dict[str, TriageRecord]:
+        """The decisions that still hold on ``on``; an expired one changes nothing."""
+        return {key: record for key, record in self.triage().items() if record.active(on)}
 
     def save_web_target(
         self,

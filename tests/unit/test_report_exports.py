@@ -188,6 +188,7 @@ class TestJson:
             "summary",
             "hosts",
             "findings",
+            "suppressed",
             "check_runs",
             "web_targets",
             "incomplete_tasks",
@@ -230,6 +231,8 @@ class TestJson:
             "kev",
             "hosts_scanned",
             "hosts_with_findings",
+            "suppressed",
+            "suppressed_by_severity",
         }
         finding = data["findings"][0]
         assert {"priority", "first_seen_any_scan", "report_text", "evidence", "cvss"} <= set(

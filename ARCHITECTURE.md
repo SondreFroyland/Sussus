@@ -1932,6 +1932,36 @@ The owner asked to fix three known limits and to verify what had not been verifi
 Not verified: a live Consul Enterprise agent, a real `db sync`, the owner's Windows 11 with
 Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the full lab.
 
+### Triage (2026-12-05): accepted risk and false positives
+
+- `sussus triage accept|false-positive ENGAGEMENT FINDING_ID --reason TEXT
+  [--until YYYY-MM-DD] [--operator NAME]`, `triage clear`, `triage list [--json]`.
+  Subcommands rather than `--accept`/`--false-positive` flags on one command: each state
+  has its own help text, and the two cannot be given together.
+- Store schema 4 adds the `triage` table, keyed by finding id and not by scan. The id is
+  stable for the same weakness on the same service, so a decision carries over to the
+  next scan; a host that moves, or a version match whose discriminator changes, is a new
+  finding and needs a new decision (guessing that two ids are the same finding is worse).
+- A decision must name an existing finding and give a reason of at least three
+  characters; `--until` is an inclusive UTC date and may not be in the past. Each change
+  is written to the hash-chained audit log with the OS user, and the command prints the
+  new audit head, because the head saved after the last scan no longer matches.
+- Nothing is hidden. Reports read the decisions when they are built, not when the scan
+  ran: open findings are counted and listed as before; suppressed ones get their own
+  section ("Suppressed findings" / "Undertrykte funn") with the decision, the reason and
+  who made it, a separate tile on the cover, and a sentence in the assessment. When the
+  only Critical or High findings are suppressed, the assessment does not say "none are
+  rated Critical or High". JSON has a `suppressed` list beside `findings`; CSV keeps every
+  row, suppressed ones last, with `triage` and `triage_reason` columns. Hosts and web
+  applications still list every finding, in HTML marked "Suppressed", in JSON by id. `format_version` stays 1 (keys were added; a store
+  without decisions gives the same report as before).
+- An expired decision changes nothing: the finding is open again. A damaged `until`
+  value keeps the decision active rather than silently reopening or crashing.
+- `sussus diff` (CLI, web UI, and the `--baseline` part of a report) never changes what
+  it calls new, closed or unchanged because of a decision; it marks the entries under a
+  decision that holds. A suppressed finding that comes back after being closed is
+  therefore still reported as new, with its mark.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

@@ -57,7 +57,7 @@ class OsRelease:
 
 @dataclass(frozen=True, slots=True)
 class Kernel:
-    system: str  # "Linux"
+    name: str  # "Linux" (uname -s; not "system", a name the architecture test denies)
     release: str  # "6.1.0-18-amd64"
     machine: str  # "x86_64"
 

@@ -131,7 +131,7 @@ class SshHostResult:
             "kernel": None
             if self.kernel is None
             else {
-                "system": self.kernel.system,
+                "name": self.kernel.name,
                 "release": self.kernel.release,
                 "machine": self.kernel.machine,
             },

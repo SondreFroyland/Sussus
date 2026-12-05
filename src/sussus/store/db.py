@@ -33,7 +33,7 @@ from sussus.findings.models import CheckRun, Finding
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -135,6 +135,17 @@ CREATE TABLE IF NOT EXISTS triage (
     until TEXT,  -- inclusive UTC date (YYYY-MM-DD); NULL: no expiry
     operator TEXT NOT NULL,
     decided_at TEXT NOT NULL
+);
+
+-- Schema 5. Authenticated SSH (docs/ssh-auth-scanning.md 8.1): one row per host
+-- the SSH stage handled, logged in or not (status). The data is the parsed
+-- inventory (OS, kernel, packages) and each command's exit status; raw command
+-- output is never stored. A resumed scan that redoes a host replaces its row.
+CREATE TABLE IF NOT EXISTS ssh_hosts (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, host)
 );
 """
 
@@ -476,6 +487,24 @@ class EngagementStore:
             ).fetchall()
         except sqlite3.OperationalError:
             return []  # a store opened read-only that predates schema 3
+        return [json.loads(data) for (data,) in rows]
+
+    def save_ssh_host(self, scan_id: str, host: str, data: dict[str, object]) -> None:
+        """Store what the SSH stage learned about one host, replacing an earlier run."""
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
+                (scan_id, host, json.dumps(data, sort_keys=True)),
+            )
+
+    def ssh_hosts(self, scan_id: str) -> list[dict[str, Any]]:
+        """The SSH stage's host records; empty for a scan or store before schema 5."""
+        try:
+            rows = self._db.execute(
+                "SELECT data FROM ssh_hosts WHERE scan_id = ? ORDER BY host", (scan_id,)
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # a store opened read-only that predates schema 5
         return [json.loads(data) for (data,) in rows]
 
     def web_pages(self, scan_id: str, target: str) -> list[dict[str, Any]]:

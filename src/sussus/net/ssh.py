@@ -513,6 +513,11 @@ class GuardedSsh:
     def plan(self) -> SshPlan:
         return self._plan
 
+    def identity(self, credential: str) -> str:
+        """What may be recorded about a credential: key type and fingerprint, or "password"."""
+        auth = self._credentials.get(credential)
+        return "" if auth is None else auth.label
+
     def trusted_keys(
         self, target: SshTarget, ip: IPAddress, hostname: str | None
     ) -> tuple[HostKey, ...]:

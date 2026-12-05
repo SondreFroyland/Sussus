@@ -1,0 +1,173 @@
+"""What the SSH stage learned about one host, as plain data (docs section 8.1).
+
+``SshHostResult.record()`` is what the store keeps (``ssh_hosts.data``) and
+``SshHostResult.load`` reads it back for the report, diff and matching. Raw
+command output is never kept: only the parsed OS, kernel and package list,
+and per command its exit status, size and whether it was cut.
+
+Status values (also the report's coverage-gap reasons and the diff's):
+
+* ``ok``: logged in; see ``inventory_complete`` for the package list;
+* a login failure from ``sussus.net.ssh.REASONS`` (``auth_failed``,
+  ``host_key_mismatch``, ``host_key_unknown``, ``connect_failed``, ``timeout``,
+  ``protocol_error``, ``credential_unavailable``, ``refused``);
+* ``ssh_port_closed``: the port scan did not find the target's SSH port open;
+* ``ambiguous_target``: more than one ``ssh.targets`` entry names the host
+  (through its address and its names), so no credential was chosen.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
+
+LOGGED_IN = "ok"
+NOT_LOGGED_IN = frozenset(
+    {
+        "auth_failed",
+        "host_key_mismatch",
+        "host_key_unknown",
+        "connect_failed",
+        "timeout",
+        "protocol_error",
+        "credential_unavailable",
+        "refused",
+        "ssh_port_closed",
+        "ambiguous_target",
+    }
+)
+# Distribution ids (os-release ID, then ID_LIKE) and their package database.
+PACKAGE_FORMATS: dict[str, PackageFormat] = {
+    "debian": "dpkg",
+    "ubuntu": "dpkg",
+    "alpine": "apk",
+    "rhel": "rpm",
+    "centos": "rpm",
+    "fedora": "rpm",
+    "rocky": "rpm",
+    "almalinux": "rpm",
+    "ol": "rpm",
+    "amzn": "rpm",
+    "suse": "rpm",
+    "sles": "rpm",
+    "opensuse": "rpm",
+    "opensuse-leap": "rpm",
+}
+
+
+def package_format(release: OsRelease) -> PackageFormat | None:
+    for os_id in (release.id, *release.id_like):
+        found = PACKAGE_FORMATS.get(os_id)
+        if found is not None:
+            return found
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class CommandRun:
+    id: str
+    exit_status: int | None = None
+    bytes: int = 0
+    truncated: bool = False
+    error: str | None = None  # a REASONS code when the command did not complete
+
+    @property
+    def succeeded(self) -> bool:
+        return self.error is None and self.exit_status == 0 and not self.truncated
+
+    def record(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "exit_status": self.exit_status,
+            "bytes": self.bytes,
+            "truncated": self.truncated,
+            "error": self.error,
+        }
+
+
+@dataclass(slots=True)
+class SshHostResult:
+    host: str
+    status: str
+    port: int = 22
+    user: str = ""
+    credential: str = ""
+    identity: str = ""  # "ssh-ed25519 SHA256:..." or "password"
+    host_key: str = ""  # the fingerprint the server proved, or offered on a mismatch
+    os: OsRelease | None = None
+    kernel: Kernel | None = None
+    package_format: PackageFormat | None = None
+    packages: list[Package] = field(default_factory=list)
+    commands: list[CommandRun] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def logged_in(self) -> bool:
+        return self.status == LOGGED_IN
+
+    def command(self, command_id: str) -> CommandRun | None:
+        return next((c for c in self.commands if c.id == command_id), None)
+
+    @property
+    def inventory_complete(self) -> bool:
+        """The package list is whole: its command ran to the end, exit 0, uncut."""
+        if self.package_format is None:
+            return False
+        run = self.command(self.package_format)
+        return run is not None and run.succeeded
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "host": self.host,
+            "status": self.status,
+            "port": self.port,
+            "user": self.user,
+            "credential": self.credential,
+            "identity": self.identity,
+            "host_key": self.host_key,
+            "os": None if self.os is None else self.os.record(),
+            "kernel": None
+            if self.kernel is None
+            else {
+                "system": self.kernel.system,
+                "release": self.kernel.release,
+                "machine": self.kernel.machine,
+            },
+            "package_format": self.package_format,
+            "inventory_complete": self.inventory_complete,
+            "packages": [
+                [p.name, p.version, p.arch, p.source, p.source_version] for p in self.packages
+            ],
+            "commands": [c.record() for c in self.commands],
+            "notes": list(self.notes),
+        }
+
+    @classmethod
+    def load(cls, data: dict[str, Any]) -> SshHostResult:
+        os_data = data.get("os")
+        kernel = data.get("kernel")
+        return cls(
+            host=data["host"],
+            status=data["status"],
+            port=data.get("port", 22),
+            user=data.get("user", ""),
+            credential=data.get("credential", ""),
+            identity=data.get("identity", ""),
+            host_key=data.get("host_key", ""),
+            os=None
+            if os_data is None
+            else OsRelease(
+                id=os_data["id"],
+                version_id=os_data["version_id"],
+                codename=os_data["codename"],
+                id_like=tuple(os_data["id_like"]),
+                pretty_name=os_data["pretty_name"],
+            ),
+            kernel=None if kernel is None else Kernel(**kernel),
+            package_format=data.get("package_format"),
+            packages=[Package(*row) for row in data.get("packages", [])],
+            commands=[CommandRun(**c) for c in data.get("commands", [])],
+            notes=list(data.get("notes", [])),
+        )

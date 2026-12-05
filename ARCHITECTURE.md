@@ -1974,8 +1974,8 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   found a host the connect engine's TCP discovery missed; stop and resume on a real
   network; `diff` between the two scans keeps the connect scan's finding as not re-tested
   (host incomplete), not closed.
-- Found, not yet fixed: **a SYN scan as root under WSL2 mirrored networking hides open
-  ports.** Under Nmap three of five hosts hit the 900 s host timeout and lost every port
+- Found and fixed (below): **a SYN scan as root under WSL2 mirrored networking hides
+  open ports.** Under Nmap three of five hosts hit the 900 s host timeout and lost every port
   (`--host-timeout` discards the host), among them one where the connect scan had found
   three open ports and a finding. Two reruns on six ports
   (22,80,443,8008,8009,8443), minutes apart:
@@ -1990,6 +1990,15 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   not trusted either: the silent host's five UDP ports were all `open|filtered`, and in
   the rerun the host was missing from the UDP output. Not checked: WSL2 in NAT mode,
   native Linux on the same network.
+- Fix (owner's decision): under WSL, read from `/proc/sys/kernel/osrelease` (sudo drops
+  `WSL_DISTRO_NAME`), a root scan uses `-sT` for ports and NSE scripts and runs no UDP
+  scan; discovery keeps ARP and ICMP. It applies to every WSL, not only mirrored
+  networking, because NAT mode was not checked and is detected less reliably. A Docker
+  container under WSL sees the same kernel release but has its own network namespace
+  (the lab's scanner container, whose root test needs SYN and UDP), so `/.dockerenv`
+  excludes it; both files were checked in the owner's WSL2. The engine
+  description in the report says so; a host is not marked incomplete for the missing UDP
+  scan. Not verified: a full scan of the home network with the fix.
 - Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
   listed like a running service; it is now marked "no answer: open or filtered". The
   coverage section said every check ran and answered while three hosts had no port data;
@@ -2004,7 +2013,10 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list. Every other run
-  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap.
+  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap. Under
+  WSL (a kernel release containing "microsoft", outside a Docker container) a root scan
+  uses `-sT` for ports and scripts and runs no UDP scan; only discovery keeps its raw
+  probes.
 - The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
   cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test
   instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the

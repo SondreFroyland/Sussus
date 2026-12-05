@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only: no exploitation, no data extraction | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5) |
+| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -167,7 +167,12 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   reviewed payloads), `http_get/head/options`, `tls_probe`, `dns_query`. There is no generic
   "send arbitrary HTTP method" for YAML plugins; the HTTP client rejects anything other than
   `GET`, `HEAD`, `OPTIONS`.
-- No credentials are ever guessed. No plugin takes a wordlist.
+- No credentials are ever guessed. No plugin takes a wordlist. The only credentials Sussus
+  uses are those the operator supplies for authenticated SSH scanning
+  (`docs/ssh-auth-scanning.md`): exactly one identity per listed host, offered once per
+  host per scan, never on a host it is not listed for, never retried after a failure, and
+  never stored, logged or reported. A host key that does not match the engagement's pin or
+  known_hosts ends the connection before any credential is sent.
 - Response bodies are capped (default 64 KiB read, 2 KiB stored as evidence).
 - **Evidence redaction**: when the evidence itself is sensitive (`.env`, `.git/config`,
   Redis `INFO`, phpinfo), the finding stores key names, sizes and a hash, with values masked.
@@ -188,6 +193,15 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   marker of `[a-z2-7]` and a delay. `ALLOWED_METHODS` of the HTTP client is unchanged; a form
   is sent only by `GuardedFormSubmitter` with its own permit. Every such request is audited,
   and every submission is reported as data left behind.
+- **Authenticated SSH** (`docs/ssh-auth-scanning.md`, approved 2026-12-06): commands are
+  constant strings from `net/ssh.py`'s table, chosen by id and level; nothing from the
+  target or the operator is ever put into a command. No PTY, no subsystems (SFTP), no
+  environment variables, no forwarding of any kind. The SSH "exec" request hands the
+  string to the account's login shell (sshd(8): "via the user's shell using its -c
+  option"), so "no shell" is not a property Sussus can promise; the guarantee is that the
+  string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
+  defensively, and only the parsed facts are stored. The report lists the commands that
+  ran and says that the login left records in the target's logs.
 
 Borderline checks that I want you to approve explicitly are listed in section 15.
 
@@ -432,7 +446,9 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 8 | Web testing: browser containment spike, level 2 probes and DOM XSS, intrusive probes and the callback listener | See `docs/web-app-testing.md` section 10 |
 | 9 | Web testing level 3: form submission on listed forms (amends rule 3) | See `docs/web-app-testing.md` section 10 |
 
-Later, not now: authenticated SSH scanning, scheduled scans. (A local web UI was added after
+| S0-S3 | Authenticated SSH scanning (amends rule 3 and section 5) | See `docs/ssh-auth-scanning.md` section 10 |
+
+Later, not now: scheduled scans; the `sudo` level of SSH scanning (decided after S3). (A local web UI was added after
 phase 6 at the owner's request; see the decision log.)
 
 ## 17. Decision log
@@ -2022,6 +2038,55 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   owner's WSL2: in a network namespace with only loopback (`unshare -rn`) the dry run is
   refused, and `_os_user()` under `unshare -r` with the sudo variables set reads as
   above.
+
+### Authenticated SSH scanning (2026-12-06): proposal and approval
+
+The owner chose authenticated SSH scanning as the next feature after the first
+real-network scan. It changes the rule that Sussus never logs in, so it went the way web
+testing did: a design (`docs/ssh-auth-scanning.md`), then approval. Approved on
+2026-12-06 with every recommendation of its section 11:
+
+1. asyncssh (`EPL-2.0 OR GPL-2.0-or-later`), pinned `asyncssh[bcrypt]>=2.24.2`, imported
+   by `net/ssh.py` only: a deliberate exception to "dependencies kept permissive". It is the
+   only candidate that is asyncio and runs over a socket Sussus opened itself to the
+   permit's IP; paramiko is LGPL and threaded, the system `ssh` cannot use Sussus's socket
+   and needs an askpass process for passwords. EPL-2.0 is weak copyleft on the library's
+   own files; it is used unmodified.
+2. Debian, Ubuntu and Alpine first, the RHEL family right after; Fedora has no OSV data.
+3. One finding per source package, 4. vulnerabilities without a fix counted only, 5.
+   `confirmed` when the installed version is below the distribution's fixed version,
+   6. `sudo` postponed until after S3, 7. password authentication supported (prompt or a
+   0600 file), 8. CLI only in v1 (the web UI refuses an engagement with SSH), 9. `root` as
+   the scan account only with `allow_root_login: true`, 10. Ubuntu's and Alpine's CC-BY-SA
+   data accepted with a link per advisory as attribution for a private tool, to be revisited
+   before the project is opened.
+
+Rule 3 and section 5 now carry the amendment text of the design's section 3.
+
+S0 (verification, 2026-12-06), facts the implementation relies on, checked against the
+source rather than taken from the research notes:
+
+- asyncssh 2.24.2 (installed source): `connect(sock=...)` calls
+  `loop.create_connection(conn_factory, sock=sock)` and opens nothing itself. The known
+  hosts argument may be the tuple of lists `(trusted host keys, trusted CA keys, revoked
+  keys)` "to load without doing any matching"; host keys are then checked with `key not in
+  self._trusted_host_keys` and the default client's `validate_host_public_key` returns
+  False. `known_hosts=None` leaves `_trusted_host_keys` at None, which accepts any key (the
+  wrapper never passes None). With `config=()` asyncssh reads `~/.ssh/config`; `client_keys`
+  of `()` or `[]` loads the default `~/.ssh/id_*` keys, `None` disables public-key
+  authentication and the agent; an empty `x509_trusted_certs` default reads
+  `~/.ssh/ca-bundle.crt`; GSS key exchange and authentication default to on;
+  `request_pty` defaults to the config's `RequestTTY`, true. `client_version` is an option.
+  An agent key is taken by Sussus itself (`connect_agent`, `get_keys`) and passed as the one
+  client key with `agent_path=None`, so asyncssh never asks the agent for others.
+- OSV distro records (fetched 2026-12-06): `DSA-5496-1` lists `upstream: ["CVE-2023-4863",
+  "DEBIAN-CVE-2023-4863"]`, `affected[].package` `{name: firefox-esr (source), ecosystem:
+  Debian:11|Debian:12}` and one `ECOSYSTEM` range `introduced 0, fixed
+  102.15.1esr-1~deb11u1`; `DEBIAN-CVE-2023-4863` has `ecosystem_specific.urgency`
+  ("unimportant" for chromium on Debian 12-14); `USN-6369-1` has `related`/`upstream` with
+  the CVE and `UBUNTU-CVE-*`, `ecosystem: Ubuntu:20.04:LTS` and
+  `ecosystem_specific.binaries`. Exports: Debian 90.9 MB, Ubuntu 931.9 MB, Alpine 10.2 MB
+  (`all.zip`, 2026-12-05), each with a `modified_id.csv` index.
 
 ## 18. Known limits of what I can verify
 

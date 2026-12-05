@@ -5,6 +5,7 @@ description = "Vulnerability scanner for authorised security testing (detection 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "asyncssh[bcrypt]>=2.24.2",
     "cryptography>=44",
     "defusedxml>=0.7.1",
     "httpx>=0.28,<1",

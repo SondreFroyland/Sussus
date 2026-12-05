@@ -1,8 +1,9 @@
 # Authenticated SSH scanning: design
 
-Status: **proposal, waiting for the owner's approval** (2026-12-06). Nothing here is
-built. It changes rule 3 of `ARCHITECTURE.md` section 2 and the "no credentials" bullet of
-section 5 (exact text in section 3 below), so it follows the path web application testing
+Status: **approved by the owner on 2026-12-06**, with every recommendation of section 11
+(decision log, "Authenticated SSH scanning"). Implementation follows section 10; this
+document is updated as each phase lands. It changes rule 3 of `ARCHITECTURE.md` section 2
+and the "no credentials" bullet of section 5 (exact text in section 3 below), so it follows the path web application testing
 took (`docs/web-app-testing.md`): design, owner's decisions, then phases with "done when"
 criteria and a lab demo for each.
 

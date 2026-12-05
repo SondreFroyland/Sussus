@@ -147,7 +147,9 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   (`authorize_lookup`). Never let a library follow redirects or resolve DNS.
 - Sussus's own HTTP client is limited to GET/HEAD/OPTIONS (Nmap's -sV version scripts are
   accepted as they are: decision log, phase 6). No state-changing requests, no credential
-  guessing (this is why UDP/161 is not scanned), no evasion techniques.
+  guessing (this is why UDP/161 is not scanned), no evasion techniques. The one login is
+  authenticated SSH scanning (`docs/ssh-auth-scanning.md`): one operator-supplied identity
+  per listed host, once per scan, commands only from `net/ssh.py`'s table.
 - Audit records take JSON-native values only (str/int/float/bool/None/list/dict).
 - Unit tests never touch the network except 127.0.0.1. New network code gets a
   `FakeBackend` test in `tests/scope/`. Lab tests assert canary silence only after a

@@ -277,13 +277,26 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% endif %}
 
   <h3>{{ t('gaps_heading') }}</h3>
+  {% if gaps.text %}
   <p>{{ gaps.text }}</p>
+  {% endif %}
   {% if gaps.groups %}
   <table>
     <thead><tr><th>{{ t('col_check') }}</th><th>{{ t('col_status') }}</th><th>{{ t('col_detail') }}</th><th class="num">{{ t('col_count') }}</th><th>{{ t('col_services') }}</th></tr></thead>
     <tbody>
     {% for g in gaps.groups %}
       <tr><td>{{ g.check }}</td><td>{{ g.status }}</td><td>{{ g.detail }}</td><td class="num">{{ g.count }}</td><td class="mono">{{ g.targets }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if gaps.hosts %}
+  <p>{{ t('gaps_hosts') }}</p>
+  <table>
+    <thead><tr><th>{{ t('col_target') }}</th><th>{{ t('h_note') }}</th></tr></thead>
+    <tbody>
+    {% for h in gaps.hosts %}
+      <tr><td class="mono">{{ h.address }}</td><td>{{ h.note }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -440,7 +453,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <thead><tr><th>{{ t('col_port') }}</th><th>{{ t('col_service') }}</th><th>{{ t('col_product') }}</th><th>{{ t('col_version') }}</th><th>{{ t('col_cpe') }}</th></tr></thead>
       <tbody>
       {% for s in h.services %}
-        <tr><td class="mono">{{ s.port }}</td><td>{{ s.name }}</td><td>{{ s.product }}</td><td>{{ s.version }}</td><td class="mono small">{{ s.cpe }}</td></tr>
+        <tr><td class="mono">{{ s.port }}</td><td>{{ s.name }}{% if s.state %} <span class="muted small">({{ s.state }})</span>{% endif %}</td><td>{{ s.product }}</td><td>{{ s.version }}</td><td class="mono small">{{ s.cpe }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

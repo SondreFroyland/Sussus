@@ -149,6 +149,11 @@ _EN: dict[str, str] = {
     "gaps_no_data": (
         "Which checks ran was not recorded for this scan, so coverage cannot be shown."
     ),
+    "gaps_hosts": (
+        "The scan of the hosts below stopped early: open ports may have been missed, and the "
+        "checks did not run against them. A missing finding on these hosts does not mean that "
+        "they are free of weaknesses."
+    ),
     "check_ran": "ran",
     "check_no_result": "no answer",
     "check_error": "error",
@@ -334,6 +339,7 @@ _EN: dict[str, str] = {
     "h_up": "Reached by",
     "h_names": "Host names",
     "h_no_services": "No open ports were found.",
+    "service_open_filtered": "no answer: open or filtered",
     "h_findings": "Findings on this host",
     "h_no_findings": "No findings on this host.",
     "col_port": "Port",
@@ -536,6 +542,11 @@ _NB: dict[str, str] = {
         "Det er ikke registrert hvilke kontroller som ble kjørt i denne skanningen, så dekningen "
         "kan ikke vises."
     ),
+    "gaps_hosts": (
+        "Skanningen av vertene nedenfor stoppet før den var ferdig. Åpne porter kan ha blitt "
+        "oversett, og kontrollene ble ikke kjørt mot dem. At det mangler funn på disse vertene, "
+        "betyr ikke at de er uten svakheter."
+    ),
     "check_ran": "kjørt",
     "check_no_result": "ingen svar",
     "check_error": "feil",
@@ -718,6 +729,7 @@ _NB: dict[str, str] = {
     "h_up": "Nådd via",
     "h_names": "Vertsnavn",
     "h_no_services": "Det ble ikke funnet åpne porter.",
+    "service_open_filtered": "ingen svar: åpen eller filtrert",
     "h_findings": "Funn på denne verten",
     "h_no_findings": "Ingen funn på denne verten.",
     "col_port": "Port",

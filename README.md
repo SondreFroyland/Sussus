@@ -116,6 +116,17 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    `possible`). A diff only calls a finding *closed* when the new scan ran the
    same check on the same service; otherwise it is *not re-tested*. Formats:
    [docs/report-format.md](docs/report-format.md).
+
+   A finding the owner accepts, or that turns out to be a false positive, can be
+   suppressed with a reason and an optional last day; it is recorded in the audit
+   log and moves to its own section of the report (never out of it):
+
+   ```sh
+   sussus triage accept engagement.yaml FINDING_ID --reason "..." [--until YYYY-MM-DD]
+   sussus triage false-positive engagement.yaml FINDING_ID --reason "..."
+   sussus triage list engagement.yaml
+   sussus triage clear engagement.yaml FINDING_ID
+   ```
 5. **Verify the audit log.** Each scan appends to a hash-chained JSONL log
    (`audit/<engagement id>.jsonl`) and prints its *head* (record count and last
    hash) at the end. Keep the head somewhere other than the scan host:

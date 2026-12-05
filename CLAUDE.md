@@ -89,7 +89,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   windows-2025/2022 (3.12.10 and 3.13), WSL2 Debian 13 boots there; two fixes came of it
   (`web/html.py` RCDATA, Playwright driver failure = no browser). Not verified: the
   owner's Windows 11 with Npcap (Nmap 7.92 ran there without it), WSL2 with Docker and the lab, a live
-  Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
+  Consul Enterprise agent, a real `db sync` (blocked from cloud sessions).
+- Triage (2026-12-05, branch `claude/sussus-useful-features-c9d9e2`): `sussus triage
+  accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
+  honoured by `report` (own "suppressed" section, JSON `suppressed`, CSV columns) and
+  `diff` (marks only). Decision log "Triage".
+- Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
   60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).

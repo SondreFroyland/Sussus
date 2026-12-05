@@ -157,7 +157,17 @@ def _os_user() -> str:
             return "unknown"
     # The numeric id is what the kernel knows. Its name is in the passwd
     # database (``pwd``), which is not on the import allow-list of this package.
-    return f"uid:{os.getuid()}"
+    uid = os.getuid()
+    if uid == 0:
+        # Under sudo, "uid:0" names nobody. sudo records who called it; only
+        # root's environment is read, and root could claim anything anyway, so
+        # it is shown as sudo's word beside the kernel's id, never instead of it.
+        user = os.environ.get("SUDO_USER", "")
+        caller = os.environ.get("SUDO_UID", "")
+        plain = all(c.isascii() and (c.isalnum() or c in "._-") for c in user)
+        if 0 < len(user) <= 32 and plain and caller.isascii() and caller.isdigit():
+            return f"uid:0 (sudo from {user}, uid:{caller})"
+    return f"uid:{uid}"
 
 
 def _shell_argument(path: Path) -> str:

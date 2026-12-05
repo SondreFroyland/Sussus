@@ -62,7 +62,7 @@ from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
 from sussus.scan.runner import ScanRunner, ScanSummary
-from sussus.scope.addresses import IPAddress
+from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
 from sussus.scope.guard import ScopeDecision, ScopeGuard
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -142,6 +142,18 @@ def plan_scan(
         )
     except PlanError as exc:
         raise ScanRefused(str(exc)) from exc
+    if not own_addresses and (
+        plan.deferred
+        or any(
+            classify_ip(normalize_ip(t.address)) is not AddressClass.LOOPBACK for t in plan.targets
+        )
+    ):
+        # WSL fell back to "networkingMode None" after a reboot (2026-12-05): a
+        # scan would have reported every host down, which reads like a result.
+        raise ScanRefused(
+            "this machine has no network address besides loopback, so no target in scope "
+            "can be reached; check its network connection (nothing was scanned)"
+        )
     return PlannedScan(port_spec, plan, own_addresses)
 
 

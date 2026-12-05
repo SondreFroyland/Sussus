@@ -34,6 +34,7 @@ INCLUDE = ["10.20.0.0/24", "fd00:20::/120"]
 EXCLUDE = ["10.20.0.66", "10.20.0.200-10.20.0.203", "fd00:20::66"]
 UNPRIVILEGED = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=False)
 PRIVILEGED = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True)
+WSL_ROOT = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True, wsl=True)
 LIMITS = Limits(port_scan_pps=300, max_hosts_parallel=10, host_timeout_s=900)
 TOP_100 = parse_ports("top-100")
 
@@ -135,6 +136,9 @@ def test_implements_the_scanner_protocol() -> None:
     assert privileged.startswith("Nmap 7.95, TCP SYN scan with version detection")
     assert "UDP" in privileged
     assert "(privileged)" in privileged
+    wsl = scanner_for(FakeBackend(), info=WSL_ROOT).describe()
+    assert wsl.startswith("Nmap 7.95, TCP connect scan with version detection")
+    assert "WSL" in wsl and "no UDP" in wsl
 
 
 class TestConstruction:
@@ -665,6 +669,13 @@ class TestScanHostResults:
         assert host.complete
         assert len(parsed_on) == 2  # the TCP run and the UDP run
         assert loop_thread not in parsed_on
+
+    async def test_wsl_as_root_runs_a_connect_scan_and_no_udp_scan(self) -> None:
+        host, backend = await self.scan(everything_is_up, info=WSL_ROOT)
+        assert len(backend.nmap_runs) == 1
+        assert "-sT" in backend.nmap_runs[0][0]
+        assert not {"-sS", "-sU"} & set(backend.nmap_runs[0][0])
+        assert host.complete  # leaving out UDP is the engine's design, not a failure
 
     async def test_unprivileged_runs_no_udp_scan(self) -> None:
         _, backend = await self.scan(everything_is_up)

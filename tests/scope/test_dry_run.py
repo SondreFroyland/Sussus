@@ -671,6 +671,56 @@ class TestDryRunAuditRecord:
             monkeypatch.setenv(name, "someone-else")
         assert _os_user() == "uid:1234"
 
+    @pytest.mark.parametrize(
+        ("uid", "sudo_user", "sudo_uid", "expected"),
+        [
+            # The home-network scan read "Performed by: uid:0" (2026-12-05).
+            (0, "serdnos", "1000", "uid:0 (sudo from serdnos, uid:1000)"),
+            (0, None, None, "uid:0"),  # root itself, not through sudo
+            (0, "ser dnos<b>", "1000", "uid:0"),  # not a plain account name
+            (0, "serdnos", "\uff11\uff10\uff10\uff10", "uid:0"),  # fullwidth, not ASCII
+            (1234, "serdnos", "1000", "uid:1234"),  # only root's environment is sudo's
+        ],
+    )
+    def test_os_user_under_sudo_names_the_caller_beside_root(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        uid: int,
+        sudo_user: str | None,
+        sudo_uid: str | None,
+        expected: str,
+    ) -> None:
+        monkeypatch.setattr("sussus.cli.main.sys.platform", "linux")
+        monkeypatch.setattr("sussus.cli.main.os.getuid", lambda: uid, raising=False)
+        for name, value in (("SUDO_USER", sudo_user), ("SUDO_UID", sudo_uid)):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        assert _os_user() == expected
+
+    def test_no_network_address_refuses_the_scan(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # After a reboot WSL fell back to "networkingMode None" (2026-12-05): only
+        # loopback, so a scan would have reported "0 hosts up" like a real result.
+        monkeypatch.setattr("sussus.service.scan.local_addresses", frozenset)
+        audit_dir = tmp_path / "audit"
+        result = runner.invoke(
+            app,
+            ["scan", str(write_engagement(tmp_path)), "--dry-run", "--audit-dir", str(audit_dir)],
+        )
+        assert_clean_error(result, "no network address")
+        assert not audit_dir.exists()
+
+    def test_no_network_address_is_fine_for_a_loopback_scope(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sussus.service.scan.local_addresses", frozenset)
+        engagement = write_engagement(tmp_path, include=["127.0.0.1"], exclude=[])
+        args = ["scan", str(engagement), "--dry-run", "--audit-dir", str(tmp_path / "audit")]
+        assert runner.invoke(app, args).exit_code == 0
+
     def test_operator_with_non_utf8_bytes_is_recorded(self, tmp_path: Path) -> None:
         # Linux hands a non-UTF-8 argv byte to Python as a lone surrogate.
         engagement = write_engagement(tmp_path)

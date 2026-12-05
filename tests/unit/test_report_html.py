@@ -786,3 +786,54 @@ def test_no_left_behind_section_below_level_full(tmp_path: Path) -> None:
     finally:
         store.close()
     assert 'id="web"' in document and 'id="left-behind"' not in document
+
+
+def _home_network_scan(tmp_path: Path, lang: Lang) -> str:
+    """The first real-network scan (2026-12-05): no findings, every check run answered,
+    one host timed out, and the UDP ports of a silent host came back open|filtered."""
+    store = EngagementStore(tmp_path / "eng" / "engagement.sqlite")
+    scan_id = store.create_scan(
+        engagement_id="LAB-2026-001", engagement_sha256="ab" * 32, operator="ola", engine="nmap"
+    )
+    store.update_scan_info(scan_id, engagement_yaml=ENGAGEMENT, engagement_sha256="ab" * 32)
+    store.save_host(scan_id, Host(address="10.20.0.7", services=(Service(port=22, name="ssh"),)))
+    store.save_host(
+        scan_id,
+        Host(
+            address="10.20.0.9",
+            services=(Service(port=53, proto="udp", state="open|filtered", name="domain"),),
+            complete=False,
+            note="TCP scan: gave up after the host timeout of 900 s; no ports reported",
+        ),
+    )
+    store.save_check_runs(
+        scan_id, [CheckRun(host="10.20.0.7", port=22, plugin_id="ssh-weak-mac", status="ran")]
+    )
+    store.set_scan_status(scan_id, "completed")
+    try:
+        return render_html(build_report(store, scan_id, lang=lang, plugins={}, now=NOW))
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_an_incomplete_host_is_a_coverage_gap(tmp_path: Path, lang: Lang) -> None:
+    document = _home_network_scan(tmp_path, lang)
+    start = document.index(CATALOGUES[lang]["gaps_heading"])
+    gaps = document[start : document.index(CATALOGUES[lang]["vulndb_heading"], start)]
+    assert CATALOGUES[lang]["gaps_none"] not in gaps
+    assert "10.20.0.9" in gaps and "host timeout of 900 s" in gaps
+    assert "10.20.0.7" not in gaps
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_an_open_filtered_port_is_not_shown_as_a_running_service(
+    tmp_path: Path, lang: Lang
+) -> None:
+    document = _home_network_scan(tmp_path, lang)
+    hosts = document[document.index('id="hosts"') :]
+    row = re.search(r"<tr><td class=\"mono\">53/udp</td>.*?</tr>", hosts)
+    assert row is not None
+    assert CATALOGUES[lang]["service_open_filtered"] in row.group(0)
+    ssh = re.search(r"<tr><td class=\"mono\">22/tcp</td>.*?</tr>", hosts)
+    assert ssh is not None and CATALOGUES[lang]["service_open_filtered"] not in ssh.group(0)

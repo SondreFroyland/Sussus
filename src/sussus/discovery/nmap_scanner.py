@@ -106,7 +106,12 @@ class NmapScanner:
         return tuple(self._warnings)
 
     def describe(self) -> str:
-        if self._info.privileged:
+        if self._info.privileged and self._info.wsl:
+            how = (
+                "TCP connect scan with version detection, no UDP scan "
+                "(WSL: replies to raw port probes are unreliable; discovery as root)"
+            )
+        elif self._info.privileged:
             how = (
                 "TCP SYN scan with version detection, "
                 f"UDP scan of {len(UDP_PORTS)} common ports (privileged)"
@@ -335,7 +340,7 @@ class NmapScanner:
         tcp, note = await self._scan_protocol(address, command("ports"), "tcp", open_only=True)
         records.append((tcp, "tcp"))
         notes.append(note)
-        if self._info.privileged:
+        if self._info.raw_port_scan:
             udp, note = await self._scan_protocol(address, command("udp"), "udp", open_only=False)
             records.append((udp, "udp"))
             notes.append(note)

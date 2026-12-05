@@ -1962,6 +1962,67 @@ Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the
   decision that holds. A suppressed finding that comes back after being closed is
   therefore still reported as new, with its mark.
 
+### First real-network scan (2026-12-05): the owner's home network
+
+Engagement `own_system`, `192.168.0.0/24` without the router, speed `gentle`
+(`per_host_concurrency: 1`). Two scans: the connect engine on Windows 11 (no Nmap
+installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
+
+- Verified: a real `db sync` of every source (NVD's "9 663 records" is the modified feed
+  of that sync; the database holds 328 201 CVEs from NVD); under mirrored networking the
+  scanner recognises its own LAN address and skips it, Nmap's ARP discovery works and
+  found a host the connect engine's TCP discovery missed; stop and resume on a real
+  network; `diff` between the two scans keeps the connect scan's finding as not re-tested
+  (host incomplete), not closed.
+- Found and fixed (below): **a SYN scan as root under WSL2 mirrored networking hides
+  open ports.** Under Nmap three of five hosts hit the 900 s host timeout and lost every port
+  (`--host-timeout` discards the host), among them one where the connect scan had found
+  three open ports and a finding. Two reruns on six ports
+  (22,80,443,8008,8009,8443), minutes apart:
+  - As root (`-sS`): every host finished, but the Chromecast at .89 showed no open port,
+    and the scans were slow (.105 6.1 s, .89 7.7 s, .224 18.4 s for six ports).
+  - Without root (`-sT`, the same WSL, the same limits): .89 showed 8008, 8009 and 8443
+    open with two findings, and every host without an open port took 0.4 s.
+  So replies to Nmap's raw SYN probes are lost or late on that path, and that, not
+  `--max-parallelism 1`, made the full scan run past the timeout (first suspected; with
+  `-sT` and the same cap the probes are fast). Which replies are lost is not known; ARP
+  discovery as root worked (and found a host `-sT` discovery missed). Raw UDP there is
+  not trusted either: the silent host's five UDP ports were all `open|filtered`, and in
+  the rerun the host was missing from the UDP output. Not checked: WSL2 in NAT mode,
+  native Linux on the same network.
+- Fix (owner's decision): under WSL, read from `/proc/sys/kernel/osrelease` (sudo drops
+  `WSL_DISTRO_NAME`), a root scan uses `-sT` for ports and NSE scripts and runs no UDP
+  scan; discovery keeps ARP and ICMP. It applies to every WSL, not only mirrored
+  networking, because NAT mode was not checked and is detected less reliably. A Docker
+  container under WSL sees the same kernel release but has its own network namespace
+  (the lab's scanner container, whose root test needs SYN and UDP), so `/.dockerenv`
+  excludes it; both files were checked in the owner's WSL2. The engine
+  description in the report says so; a host is not marked incomplete for the missing UDP
+  scan. The full root scan of the home network with the fix (scan `7743d50bd325`, WSL
+  3.0.5, mirrored): 7 hosts up, every one complete, 565 s in all (the Chromecast, with
+  five open ports under `-sV`, 357 s of it); the Chromecast showed 8008, 8009, 8443, 9080
+  and 10001 and three findings. Before the fix the same scan lost three of five hosts
+  to the 900 s timeout and took 19 minutes.
+- Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
+  listed like a running service; it is now marked "no answer: open or filtered". The
+  coverage section said every check ran and answered while three hosts had no port data;
+  hosts whose scan stopped early are now listed there with their note.
+- "Performed by" read `uid:0` under `sudo`. As root, `os_user` now adds sudo's
+  `SUDO_USER` and `SUDO_UID` beside the kernel's id, e.g. `uid:0 (sudo from serdnos,
+  uid:1000)`: only root's environment is read (root could claim anything anyway), the
+  kernel's id stays first, and a name that is not plain ASCII (letters, digits, `._-`,
+  at most 32) or a non-numeric uid is ignored. A non-root run still ignores the
+  environment entirely.
+- A scanner host without a network: after a reboot WSL could not set up mirrored
+  networking (`0x8007054f`) and fell back to `networkingMode None` (fixed by `wsl
+  --update` to 3.0.5); a scan started then would have reported "0 hosts up" like a real
+  result. `plan_scan` now refuses a scan (dry run included, nothing written to the audit
+  log) when the machine has no address besides loopback and the scope holds a
+  non-loopback target or a hostname; a loopback-only scope still runs. Checked in the
+  owner's WSL2: in a network namespace with only loopback (`unshare -rn`) the dry run is
+  refused, and `_os_user()` under `unshare -r` with the sudo variables set reads as
+  above.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
@@ -1970,7 +2031,10 @@ Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the
   instead; it has not been observed on the wire.
 - Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
   as unprivileged because `--privileged` is not on the option allow-list. Every other run
-  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap.
+  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap. Under
+  WSL (a kernel release containing "microsoft", outside a Docker container) a root scan
+  uses `-sT` for ports and scripts and runs no UDP scan; only discovery keeps its raw
+  probes.
 - The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
   cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test
   instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the

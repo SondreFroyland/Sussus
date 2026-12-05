@@ -374,10 +374,13 @@ def _checks(report: ReportData) -> dict[str, Any]:
 
 
 def _gaps(report: ReportData) -> dict[str, Any]:
-    """Checks that did not run or gave no answer, grouped by check, status and detail."""
+    """Checks that did not run or gave no answer, grouped by check, status and detail,
+    and hosts whose scan stopped early: no check run is recorded for the ports such a
+    scan missed, so the check runs alone would call the coverage complete."""
     lang = report.lang
+    hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     if not report.check_runs:
-        return {"text": t(lang, "gaps_no_data"), "groups": []}
+        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
     for run in report.check_runs:
@@ -385,7 +388,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        return {"text": t(lang, "gaps_none"), "groups": []}
+        return {"text": "" if hosts else t(lang, "gaps_none"), "groups": [], "hosts": hosts}
     groups = [
         {
             "check": _check_label(names, plugin_id),
@@ -396,7 +399,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         }
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
-    return {"text": t(lang, "gaps_intro"), "groups": groups}
+    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts}
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:
@@ -534,6 +537,8 @@ def _hosts(report: ReportData) -> list[dict[str, Any]]:
                     {
                         "port": f"{s.port}/{s.proto}",
                         "name": s.name,
+                        # Nmap had no answer: the name is only the port table's guess.
+                        "state": "" if s.state == "open" else t(lang, "service_open_filtered"),
                         "product": s.product,
                         "version": " ".join(p for p in (s.version, s.extra_info) if p),
                         "cpe": ", ".join(s.cpe23),

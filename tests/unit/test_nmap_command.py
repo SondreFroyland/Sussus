@@ -83,6 +83,7 @@ Entry { filename = "uncategorised.nse", categories = { "discovery", } }
 
 UNPRIVILEGED = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=False)
 PRIVILEGED = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True)
+WSL_ROOT = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True, wsl=True)
 TOP_1000 = parse_ports("top-1000")
 # The options every command carries; check_options accepts this list as it is.
 BASE_OPTIONS = ("-n", "-oX", "-", "-T3", "--max-rate", "10", "--max-retries", "2")
@@ -727,6 +728,7 @@ class TestFindNmap:
         monkeypatch.setattr(nmap, "_version_output", fake_version)
         monkeypatch.setattr(nmap, "is_privileged", lambda: True)
         monkeypatch.setattr(nmap, "locate_script_db", lambda executable: None)
+        monkeypatch.setattr(nmap, "is_wsl", lambda: False)
         info = await find_nmap()
         assert info == NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True, script_db=None)
 
@@ -747,6 +749,51 @@ class TestFindNmap:
         assert nmap.is_privileged() in (True, False)
         if sys.platform == "win32":
             assert nmap.is_privileged() is False
+
+
+class TestWsl:
+    """WSL2 with mirrored networking lost the replies to raw SYN probes: open ports
+    came back as nothing, while -sT from the same distro found them (decision log,
+    "First real-network scan"). ARP discovery as root worked there."""
+
+    def test_port_scan_connects_under_wsl_even_as_root(self) -> None:
+        options = build(WSL_ROOT).options
+        assert "-sT" in options
+        assert "-sS" not in options
+
+    def test_discovery_keeps_its_raw_probes_under_wsl(self) -> None:
+        options = build(WSL_ROOT, mode="discovery", ports=None).options
+        assert "-PE" in options
+        assert "--unprivileged" not in options
+
+    def test_no_udp_scan_under_wsl(self) -> None:
+        with pytest.raises(NmapOptionError, match="WSL"):
+            build(WSL_ROOT, mode="udp", ports=None)
+
+    @pytest.mark.parametrize(
+        ("osrelease", "expected"),
+        [
+            ("6.6.87.2-microsoft-standard-WSL2\n", True),
+            ("4.4.0-19041-Microsoft\n", True),  # WSL1
+            ("6.12.48+deb13-amd64\n", False),
+        ],
+    )
+    def test_wsl_is_recognised_from_the_kernel_release(
+        self, tmp_path: Path, osrelease: str, expected: bool
+    ) -> None:
+        release = tmp_path / "osrelease"
+        release.write_text(osrelease, encoding="ascii")
+        assert nmap.is_wsl(release, tmp_path / "no-dockerenv") is expected
+
+    def test_a_container_under_wsl_is_not_wsl(self, tmp_path: Path) -> None:
+        release = tmp_path / "osrelease"
+        release.write_text("6.18.33.2-microsoft-standard-WSL2\n", encoding="ascii")
+        dockerenv = tmp_path / ".dockerenv"
+        dockerenv.touch()
+        assert nmap.is_wsl(release, dockerenv) is False
+
+    def test_no_kernel_release_is_not_wsl(self, tmp_path: Path) -> None:
+        assert nmap.is_wsl(tmp_path / "missing", tmp_path / "no-dockerenv") is False
 
 
 class TestLocateScriptDb:

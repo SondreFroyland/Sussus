@@ -34,7 +34,7 @@ from sussus.net.ssh import (
 )
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, PermitError, ScopeGuard
-from tests.helpers import FakeBackend, fast_limiter, make_guard
+from tests.helpers import FakeBackend, FakeSshConnection, fast_limiter, make_guard
 
 PASSWORD = "lab-only-Pa55word!"
 
@@ -178,6 +178,29 @@ async def test_key_login_runs_only_the_table_command(lab: Lab, audit_path: Path)
     assert login[0]["result"] == "ok"
     assert login[0]["host_key"] == lab.host_key.get_fingerprint()
     assert records(audit_path, "ssh_command")[0]["command"] == "os-release"
+
+
+async def test_host_in_scope_only_by_name_runs_commands() -> None:
+    # Scope and ssh target list the name only; the address came from resolving it.
+    # Every command re-authorises the address, with that name.
+    lab_key = asyncssh.generate_private_key("ssh-ed25519")
+    host_line = lab_key.export_public_key().decode().strip()
+    entry = {"hosts": ["db1.lab.test"], "user": "u", "credential": "ops", "host_keys": [host_line]}
+    guard = make_guard(["db1.lab.test"], ssh={"level": "inventory", "targets": [entry]})
+    backend = FakeBackend()
+    conn = FakeSshConnection({"os-release": b"ID=debian\n", "uname": b"Linux 6.1 x86_64\n"})
+    backend.ssh_handler = lambda *_: conn
+    auth = SshAuth("ops", "password", "password", password="x")
+    net = GuardedNet(guard, fast_limiter(), backend)
+    ssh = GuardedSsh(net, guard.engagement.ssh.plan(), {"ops": auth})
+    target = guard.engagement.ssh.targets[0]
+    with pytest.raises(OutOfScopeError):
+        async with ssh.login("10.20.0.5", target):
+            pass
+    async with ssh.login("10.20.0.5", target, hostname="db1.lab.test") as session:
+        await session.run("os-release")
+        await session.run("uname")
+    assert conn.ran == ["os-release", "uname"] and conn.closed
 
 
 async def test_untrusted_host_key_sends_no_credential(lab: Lab, audit_path: Path) -> None:

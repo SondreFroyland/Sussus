@@ -445,11 +445,20 @@ class SshSession:
     """One logged-in host. The only thing it can do is run a table command."""
 
     def __init__(
-        self, net: GuardedNet, conn: SshConnection, ip: str, plan: SshPlan, check: str
+        self,
+        net: GuardedNet,
+        conn: SshConnection,
+        ip: str,
+        port: int,
+        hostname: str | None,
+        plan: SshPlan,
+        check: str,
     ) -> None:
         self._net = net
         self._conn = conn
         self._ip = ip
+        self._port = port
+        self._hostname = hostname
         self._plan = plan
         self._check = check
         self.host_key = conn.host_key
@@ -460,8 +469,9 @@ class SshSession:
             raise SshFailure("refused", f"unknown command {command_id[:40]!r}")
         if level_rank(command.level) > level_rank(self._plan.level):
             raise SshFailure("refused", f"{command.id} needs level {command.level}")
-        # The window may close between commands: re-check the address.
-        self._net.guard.authorize(self._ip, None, "tcp")
+        # The window may close between commands: re-check the address (with the
+        # listed name it came from, for a host in scope only through that name).
+        self._net.guard.authorize(self._ip, self._port, "tcp", hostname=self._hostname)
         cap = command.max_output or self._plan.limits.max_output
         record: dict[str, Any] = {"ip": self._ip, "command": command.id, "check": self._check}
         try:
@@ -556,7 +566,9 @@ class GuardedSsh:
             self._net.limiter.record_success(host)
             self._net.audit("ssh_login", {**record, "result": "ok", "host_key": conn.host_key})
             try:
-                yield SshSession(self._net, conn, host, self._plan, check)
+                yield SshSession(
+                    self._net, conn, host, target.port, permit.hostname, self._plan, check
+                )
             finally:
                 await conn.close()
                 self._net.audit("ssh_logout", {"ip": host})

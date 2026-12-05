@@ -17,7 +17,7 @@ from sussus.engagement.ssh import HostKey
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
-from sussus.net.ssh import SshAuth, SshConnection, SshFailure
+from sussus.net.ssh import CommandOutput, SshAuth, SshConnection, SshFailure
 from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
 from sussus.plugins.api import Plugin
 from sussus.plugins.loader import BUILTIN_DIR, load_dir
@@ -180,6 +180,32 @@ class FakeBackend:
             | {ip for _, targets in self.nmap_runs for ip in targets}
             | {ip for ip, _, _, _ in self.ssh_logins}
         )
+
+
+class FakeSshConnection:
+    """A logged-in host for FakeBackend: canned output per command id.
+
+    ``outputs`` maps a command id to stdout (exit 0), to ``(exit status,
+    stdout)``, or to an ``SshFailure`` to raise. An unlisted command exits 127
+    with no output, as a shell does for a missing program.
+    """
+
+    def __init__(self, outputs: Mapping[str, Any], host_key: str = "SHA256:fake") -> None:
+        self.outputs = dict(outputs)
+        self.host_key = host_key
+        self.ran: list[str] = []
+        self.closed = False
+
+    async def run(self, command: Any, seconds: float, max_output: int) -> CommandOutput:
+        self.ran.append(command.id)
+        value = self.outputs.get(command.id, (127, b""))
+        if isinstance(value, SshFailure):
+            raise value
+        status, data = (0, value) if isinstance(value, bytes) else value
+        return CommandOutput(status, data[:max_output], len(data) > max_output, 0.01)
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 def fast_limiter() -> RateLimiter:

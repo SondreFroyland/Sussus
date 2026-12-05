@@ -1962,6 +1962,32 @@ Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the
   decision that holds. A suppressed finding that comes back after being closed is
   therefore still reported as new, with its mark.
 
+### First real-network scan (2026-12-05): the owner's home network
+
+Engagement `own_system`, `192.168.0.0/24` without the router, speed `gentle`
+(`per_host_concurrency: 1`). Two scans: the connect engine on Windows 11 (no Nmap
+installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
+
+- Verified: a real `db sync` of every source (NVD's "9 663 records" is the modified feed
+  of that sync; the database holds 328 201 CVEs from NVD); under mirrored networking the
+  scanner recognises its own LAN address and skips it, Nmap's ARP discovery works and
+  found a host the connect engine's TCP discovery missed; stop and resume on a real
+  network; `diff` between the two scans keeps the connect scan's finding as not re-tested
+  (host incomplete), not closed.
+- Found, not yet fixed: under Nmap three of five hosts hit the 900 s host timeout and
+  lost every port (`--host-timeout` discards the host), among them one where the connect
+  scan had found three open ports and a finding. The likely cause is
+  `--max-parallelism 1`, which bounds the SYN scan's probes as well as `-sV`'s, so 1 000
+  ports go one round trip at a time over Wi-Fi (the two hosts that finished took about
+  200 s each). One host does not fit: it answered every port with a reset to the connect
+  scan. A rerun on six ports is to tell throughput from a raw-socket problem under
+  mirrored networking before the stage is changed.
+- Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
+  listed like a running service; it is now marked "no answer: open or filtered". The
+  coverage section said every check ran and answered while three hosts had no port data;
+  hosts whose scan stopped early are now listed there with their note.
+- Not fixed: "Performed by" reads `uid:0` under `sudo`.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

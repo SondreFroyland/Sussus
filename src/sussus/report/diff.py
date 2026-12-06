@@ -80,6 +80,12 @@ S1. The newer scan has no SSH record for ``f.host`` -> not re-tested
     [``ssh_not_run``]; the record says no login happened -> not re-tested
     [``host_key_unverified`` for a host key that did not match or was not
     known, else ``login_failed``], with the login result as detail.
+SC. A level-config finding (``sshd-*``, ``world-writable-system-path``):
+    its check ran in the newer scan (``ssh.checks.check_state``: the config
+    record says ``checked``) -> closed [``check_ran``]; else not re-tested
+    [``config_not_checked``] with the record's reason (level config not
+    run, file not readable, ``find`` missing, a command that did not finish).
+    Rules S2-S5 are for the inventory findings.
 S2. The command the finding rests on (``f.via`` minus ``ssh:``: ``dpkg``,
     ``apk``, ``os-release``) did not run to the end with exit 0, or the
     package list is incomplete -> not re-tested [``command_failed``].
@@ -115,6 +121,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
+from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
@@ -335,7 +342,7 @@ _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 def _ssh_gone(
     f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
 ) -> DiffEntry:
-    """Rules S1-S5 of the module docstring."""
+    """Rules S1-S5 and SC of the module docstring."""
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return not_retested("ssh_not_run", "")
@@ -343,6 +350,11 @@ def _ssh_gone(
     if status != LOGGED_IN:
         reason = "host_key_unverified" if status in _HOST_KEY_RESULTS else "login_failed"
         return not_retested(reason, status)
+    if f.plugin_id in CONFIG_PLUGIN_IDS:
+        checked, why = check_state(record, f.plugin_id)
+        if not checked:
+            return not_retested("config_not_checked", why)
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
     command = f.via.removeprefix("ssh:")
     runs = [c for c in record.get("commands") or [] if isinstance(c, dict)]
     run = next((c for c in runs if c.get("id") == command), None)

@@ -274,6 +274,23 @@ _EN: dict[str, str] = {
     "ssh_col_commands": "Commands run",
     "ssh_incomplete": "incomplete",
     "ssh_col_updates": "Security updates",
+    "ssh_col_config": "Configuration",
+    "ssh_sshd_checked": "sshd_config read",
+    "ssh_ww_paths": "world-writable system paths",
+    "ssh_not_checked": "not checked",
+    "ssh_partial": "list may be incomplete",
+    "ssh_config_text": (
+        "At level config Sussus read /etc/ssh/sshd_config and the drop-ins it includes from "
+        "/etc/ssh/sshd_config.d, and listed world-writable files and directories without the "
+        "sticky bit under /etc, /usr, /bin and /sbin, as the scan account. The sshd findings "
+        "are probable: they apply sshd's rules (first value wins, Match blocks override) to the "
+        "files the account could read, but another Include path or a Match block can change "
+        "what a given login gets, and only sshd -T as root shows the effective value. A "
+        "setting enabled only inside a Match block is not reported. A file the account cannot "
+        "read is reported as not checked."
+    ),
+    "label_sshd_config": "SSH server configuration (authenticated)",
+    "label_world_writable": "File permissions (authenticated)",
     "ssh_missing": "packages missing updates",
     "ssh_no_fix": "CVEs without a fix yet",
     "ssh_no_data": "no advisory data for this release",
@@ -446,6 +463,7 @@ _EN: dict[str, str] = {
     "reason_command_failed": "The command the finding rests on did not complete",
     "reason_no_database": "The new scan had no advisory data for the host's release",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
+    "reason_config_not_checked": "The configuration check did not run in the new scan",
     # appendix
     "app_notes": "Scan notes",
     "app_notes_none": "No notes were recorded.",
@@ -717,6 +735,23 @@ _NB: dict[str, str] = {
     "ssh_col_commands": "Kommandoer kjørt",
     "ssh_incomplete": "ufullstendig",
     "ssh_col_updates": "Sikkerhetsoppdateringer",
+    "ssh_col_config": "Konfigurasjon",
+    "ssh_sshd_checked": "sshd_config lest",
+    "ssh_ww_paths": "systemstier alle kan skrive til",
+    "ssh_not_checked": "ikke kontrollert",
+    "ssh_partial": "listen kan være ufullstendig",
+    "ssh_config_text": (
+        "På nivå config leste Sussus /etc/ssh/sshd_config og filene den inkluderer fra "
+        "/etc/ssh/sshd_config.d, og listet filer og kataloger uten sticky bit som alle kan "
+        "skrive til under /etc, /usr, /bin og /sbin, som skannekontoen. sshd-funnene er "
+        "sannsynlige: de bruker sshds regler (første verdi gjelder, Match-blokker overstyrer) på "
+        "filene kontoen kunne lese, men en annen Include-sti eller en Match-blokk kan endre hva "
+        "en bestemt innlogging får, og bare sshd -T som root viser den faktiske verdien. En "
+        "innstilling som bare er slått på i en Match-blokk, rapporteres ikke. En fil kontoen "
+        "ikke kan lese, rapporteres som ikke kontrollert."
+    ),
+    "label_sshd_config": "SSH-serverens konfigurasjon (autentisert)",
+    "label_world_writable": "Filrettigheter (autentisert)",
     "ssh_missing": "pakker mangler oppdateringer",
     "ssh_no_fix": "CVE-er uten rettelse ennå",
     "ssh_no_data": "ingen advisory-data for denne versjonen",
@@ -891,6 +926,7 @@ _NB: dict[str, str] = {
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
     "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
+    "reason_config_not_checked": "Konfigurasjonssjekken ble ikke kjørt i den nye skanningen",
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",

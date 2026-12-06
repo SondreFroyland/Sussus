@@ -767,6 +767,33 @@ def test_ssh_rules() -> None:
     assert ssh_gone(ssh_finding(package="linux"), ssh_record()).change is Change.CLOSED
 
 
+def test_config_findings_rule_sc() -> None:
+    """A config finding closes when its check ran, needs no database, and is
+    not re-tested when the level, the file or find was not there."""
+    checked = {"sshd": {"checked": True}, "world_writable": {"checked": True}}
+    root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-config")
+    writable = finding("world-writable-system-path", port=None, via="ssh:world-writable")
+    for old in (root, writable):
+        entry = ssh_gone(old, ssh_record(config=checked, matching=None))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+        entry = ssh_gone(old, ssh_record(config=None))
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "config_not_checked", "level config not run",
+        )  # fmt: skip
+        assert ssh_gone(old, ssh_record(status="auth_failed", config=checked)).reason == (
+            "login_failed"
+        )
+    unreadable = {
+        "sshd": {"checked": False, "reason": "/etc/ssh/sshd_config is not readable"},
+        "world_writable": {"checked": True},
+    }
+    entry = ssh_gone(root, ssh_record(config=unreadable))
+    assert (entry.reason, entry.detail) == (
+        "config_not_checked", "/etc/ssh/sshd_config is not readable",
+    )  # fmt: skip
+    assert ssh_gone(writable, ssh_record(config=unreadable)).change is Change.CLOSED
+
+
 def test_ssh_snapshot_from_store(tmp_path: Path) -> None:
     store = EngagementStore(tmp_path / "s.sqlite")
     scan_id = store.create_scan(

@@ -43,6 +43,12 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.ssh.checks import (
+    EMPTY_PASSWORDS_PLUGIN_ID,
+    PASSWORD_AUTH_PLUGIN_ID,
+    ROOT_LOGIN_PLUGIN_ID,
+    WORLD_WRITABLE_PLUGIN_ID,
+)
 from sussus.store.db import TriageRecord
 from sussus.web.urls import AUDITED_SKIPS
 
@@ -64,6 +70,10 @@ _KIND_LABEL = {
     PACKAGE_PLUGIN_ID: "label_ssh_package",
     OS_EOL_PLUGIN_ID: "label_os_eol",
     REBOOT_PLUGIN_ID: "label_kernel_reboot",
+    ROOT_LOGIN_PLUGIN_ID: "label_sshd_config",
+    PASSWORD_AUTH_PLUGIN_ID: "label_sshd_config",
+    EMPTY_PASSWORDS_PLUGIN_ID: "label_sshd_config",
+    WORLD_WRITABLE_PLUGIN_ID: "label_world_writable",
 }
 _LIMITS = (
     "global_rps",
@@ -148,7 +158,8 @@ def render_html(report: ReportData) -> str:
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "top_count": _TOP,
         "hosts": _hosts(report),
-        "ssh": _ssh(report),
+        "ssh": (ssh_rows := _ssh(report)),
+        "ssh_config": any(r["config"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -601,6 +612,9 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
         packages = record.get("packages")
         commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
         matching = _dict(record.get("matching"))
+        config = _dict(record.get("config"))
+        sshd = _dict(config.get("sshd"))
+        writable = _dict(config.get("world_writable"))
         rows.append(
             {
                 "host": _text(record.get("host")),
@@ -632,6 +646,14 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "missing": _count(matching.get("packages_missing_updates")),
                 "no_fix": _count(matching.get("no_fix_cves")),
                 "kernel_package": _text(matching.get("kernel")),
+                # Level config (S3): whether each part ran, and why not.
+                "config": bool(config),
+                "sshd_checked": bool(sshd.get("checked")),
+                "sshd_reason": _text(sshd.get("reason")),
+                "ww_checked": bool(writable.get("checked")),
+                "ww_reason": _text(writable.get("reason")),
+                "ww_count": _count(writable.get("count")),
+                "ww_partial": bool(writable.get("partial")),
             }
         )
     return rows

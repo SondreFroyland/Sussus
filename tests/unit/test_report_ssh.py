@@ -131,3 +131,39 @@ def test_matching_results_and_findings(
     data = report_to_dict(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     (host,) = [h for h in data["ssh_hosts"] if h["status"] == "ok"]
     assert host["matching"]["no_fix_cves"] == 7
+
+
+@pytest.mark.parametrize(
+    ("lang", "column", "read", "not_checked", "kind"),
+    [("en", "Configuration", "sshd_config read", "not checked",
+      "SSH server configuration (authenticated)"),
+     ("nb", "Konfigurasjon", "sshd_config lest", "ikke kontrollert",
+      "SSH-serverens konfigurasjon (autentisert)")],
+)  # fmt: skip
+def test_config_column_and_findings(
+    tmp_path: Path, lang: Lang, column: str, read: str, not_checked: str, kind: str
+) -> None:
+    from sussus.ssh.checks import config_findings
+    from tests.unit.test_ssh_config_checks import recorded
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    weak = recorded("lab180")
+    store.save_ssh_host(scan, ok["host"], ok | {"config": weak.config})
+    weak.host = ok["host"]
+    store.save_findings(scan, config_findings(weak, NOW))
+    rocky = recorded("lab183")
+    store.save_ssh_host(scan, "10.20.0.7", ok | {"host": "10.20.0.7", "config": rocky.config})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert column in page and read in page and kind in page
+    assert "2 " in page and "SSH server permits root login (PermitRootLogin yes)" in page
+    assert f"sshd_config: {not_checked}" in page and "find is not installed" in page
+    data = report_to_dict(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    hosts = {h["host"]: h for h in data["ssh_hosts"]}
+    assert hosts["10.20.0.7"]["config"]["sshd"]["checked"] is False
+
+
+def test_no_config_column_at_level_inventory(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path)
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert "Configuration</th>" not in page

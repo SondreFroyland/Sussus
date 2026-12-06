@@ -156,16 +156,21 @@ never stored; this is the parsed result:
 | `package_format` | `dpkg`, `rpm`, `apk`, or null (OS not known: no package command ran) |
 | `inventory_complete` | true when the package command ran to the end with exit 0 and was not cut at `max_output` |
 | `packages` | `[name, version, arch, source, source_version]` per installed package; RPM versions are `epoch:version-release` |
-| `commands` | `{id, exit_status, bytes, truncated, error}` per command run (ids from `sussus.net.ssh.COMMANDS`) |
+| `commands` | `{id, exit_status, bytes, truncated, error, seconds}` per command run (ids from `sussus.net.ssh.COMMANDS`) |
 | `notes` | why something was not read |
 | `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside), `notes` |
+| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default}`, `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `partial`) |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
 `ssh-package-update` (one per source package, discriminator `pkg:<source>`; `cve` lists the
 CVEs the installed version lacks a fix for, the evidence names the advisories),
-`os-eol` (`via` `ssh:os-release`) and `kernel-reboot-pending`. The diff decides them
-by the SSH rules S1-S5 in `report/diff.py` (reasons `ssh_not_run`, `login_failed`,
-`host_key_unverified`, `command_failed`, `no_database`, `kernel_not_matched`).
+`os-eol` (`via` `ssh:os-release`) and `kernel-reboot-pending`; at level config
+`sshd-permit-root-login`, `sshd-password-auth`, `sshd-empty-passwords` (`via`
+`ssh:sshd-config`, confidence probable) and `world-writable-system-path` (`via`
+`ssh:world-writable`). The diff decides them by the SSH rules S1-S5 and SC in
+`report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
+`command_failed`, `no_database`, `kernel_not_matched`, `config_not_checked`). Each entry
+in `commands` also has `seconds` (since S3).
 
 ### `web_targets`
 

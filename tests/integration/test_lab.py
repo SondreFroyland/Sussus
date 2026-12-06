@@ -264,10 +264,11 @@ def lab() -> Iterator[None]:
     # Two waves: on a CI runner, building and starting every service at once left
     # MariaDB's entrypoint short of its 30 seconds to start the temporary server
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
-    # CouchDB, Consul, etcd, Prometheus) and the ELMAH family (Mono, ASP.NET Core) are
-    # built and started once the rest is healthy.
+    # CouchDB, Consul, etcd, Prometheus), the ELMAH family (Mono, ASP.NET Core) and the
+    # SSH login targets (MariaDB missed its 30 seconds again with them in the first wave,
+    # 2026-12-06) are built and started once the rest is healthy.
     services = compose("config", "--services").stdout.split()
-    first = (s for s in services if not s.startswith(("infra-", "elmah-")))
+    first = (s for s in services if not s.startswith(("infra-", "elmah-", "sshauth-")))
     compose("up", "-d", "--build", "--wait", *first)
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running

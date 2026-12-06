@@ -2150,6 +2150,11 @@ not hit it, so its rate on CI is low and load-dependent; the earlier fixes (wait
 the display) narrowed the window but could not close it. `start-shadow.sh` now passes
 `-noreset`.
 
+The run with that fix (c84e11b) then failed on MariaDB instead: its entrypoint gave up on
+the temporary server after 34 s, the first-wave failure that made the infra and ELMAH
+families a second wave (2026-12-04). The six SSH targets had joined the first wave; they
+start in the second wave now too.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

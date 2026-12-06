@@ -114,7 +114,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
-  60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).
+  60-minute timeout at b159ff3; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

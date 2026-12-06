@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import io
 import json
 import os
@@ -29,7 +30,7 @@ from sussus.engagement.builder import (
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
-from sussus.logging import configure_logging
+from sussus.logging import add_secrets, configure_logging
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
@@ -65,10 +66,14 @@ from sussus.service.scan import (
     finalize_findings,
     load_checks,
     plan_scan,
+    ssh_confirmation_lines,
+    ssh_credential_names,
+    ssh_plan,
     start_scan,
     store_path_for,
     write_dry_run,
 )
+from sussus.ssh.credentials import Credentials, CredentialsFileError, load_credentials
 from sussus.store.db import EngagementStore, TriageRecord, TriageState
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
@@ -341,6 +346,15 @@ def scan(
             "with 'session: cookie'. Sent to those targets only; never stored or logged.",
         ),
     ] = None,
+    ssh_credentials: Annotated[
+        Path | None,
+        typer.Option(
+            "--ssh-credentials",
+            metavar="PATH",
+            help="Credentials for the engagement's ssh targets (YAML, chmod 600): key files, "
+            "agent key fingerprints or password prompts by credential name. Never stored.",
+        ),
+    ] = None,
     audit_dir: Annotated[
         Path, typer.Option("--audit-dir", help="Directory for audit logs.")
     ] = Path("audit"),
@@ -417,6 +431,9 @@ def scan(
                 web_session = read_session_file(web_session_file)
             except SessionFileError as exc:
                 _fail(f"--web-session-file: {exc}")
+        credentials = None
+        if ssh_credentials is not None:
+            credentials = _ssh_credentials(loaded, profile, ssh_credentials)
         request = ScanRequest(
             loaded=loaded,
             planned=planned,
@@ -434,7 +451,10 @@ def scan(
             profile=profile,
             production_confirmation=confirm_production,
             web_session=web_session,
+            ssh_credentials=credentials,
         )
+        for line in ssh_confirmation_lines(request.ssh):
+            typer.echo(line)
         _live_scan(request, confirm_authorization)
         return
     try:
@@ -534,6 +554,27 @@ def _report_findings(
         )
     if len(found) > 15:
         typer.echo(f"  ... and {len(found) - 15} more (stored with the scan)")
+
+
+def _ssh_credentials(loaded: LoadedEngagement, profile: ScanProfile, path: Path) -> Credentials:
+    """Read --ssh-credentials, asking for passphrases and passwords without echo."""
+    if not ssh_plan(loaded, profile).enabled:
+        _fail(
+            "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
+            "engagement or the profile; nothing was sent)"
+        )
+    prompt = (lambda text: getpass.getpass(text)) if sys.stdin.isatty() else None
+    try:
+        credentials = load_credentials(path, ssh_credential_names(loaded, profile), prompt)
+    except CredentialsFileError as exc:
+        _fail(f"--ssh-credentials: {exc}")
+    for length in add_secrets(credentials.secrets):
+        typer.echo(
+            f"Warning: an SSH password or passphrase of {length} characters is too short to be "
+            "redacted from logs by value",
+            err=True,
+        )
+    return credentials
 
 
 def _live_scan(

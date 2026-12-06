@@ -69,6 +69,7 @@ from sussus.service.scan import (
     load_checks,
     open_scan,
     plan_scan,
+    ssh_plan,
     store_path_for,
     write_dry_run,
 )
@@ -577,6 +578,11 @@ class UiApp:
             "operator": operator.strip() or self.config.os_user,
         }
         eng = loaded.engagement
+        ssh = ssh_plan(loaded, profile)
+        if ssh.enabled:
+            # Credentials are read from a file with prompts at the terminal; a
+            # browser form is not the place for them.
+            return back(*back_args, [t("ssh_needs_cli", level=ssh.level)])
         try:
             plugins = checks_for(profile)
             planned = plan_scan(loaded, ports or profile.ports, checks=plugins, profile=profile)

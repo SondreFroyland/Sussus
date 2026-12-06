@@ -1,0 +1,209 @@
+"""`sussus scan` with an ssh section, through the real CLI, against an asyncssh
+server on 127.0.0.1 (its own thread and event loop)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import asyncssh
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from sussus.audit.log import verify_audit_log
+from sussus.cli.main import app
+from sussus.net.ssh import COMMANDS
+from sussus.store.db import EngagementStore
+from tests.unit.test_cli_scan import ENGAGEMENT_ID, engagement, scan_args
+
+runner = CliRunner()
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
+PASSWORD = "lab-only-cli-Pa55word"
+OUTPUTS = {
+    COMMANDS["os-release"].text: (FIXTURES / "debian12" / "os-release").read_bytes(),
+    COMMANDS["uname"].text: b"Linux 6.1.0-18-amd64 x86_64\n",
+    COMMANDS["dpkg"].text: (FIXTURES / "debian12" / "packages").read_bytes(),
+}
+
+
+@dataclass
+class SshLab:
+    port: int
+    host_line: str
+    commands: list[str] = field(default_factory=list)
+    auth: list[str] = field(default_factory=list)
+
+
+@pytest.fixture
+def ssh_lab() -> Iterator[SshLab]:
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    lab = SshLab(0, host_key.export_public_key().decode().strip())
+    loop = asyncio.new_event_loop()
+    ready = threading.Event()
+
+    class Server(asyncssh.SSHServer):
+        def begin_auth(self, username: str) -> bool:
+            return True
+
+        def password_auth_supported(self) -> bool:
+            return True
+
+        def validate_password(self, username: str, password: str) -> bool:
+            lab.auth.append(username)
+            return password == PASSWORD
+
+    async def handle(process: asyncssh.SSHServerProcess[bytes]) -> None:
+        lab.commands.append(str(process.command))
+        process.stdout.write(OUTPUTS.get(str(process.command), b""))
+        process.exit(0 if str(process.command) in OUTPUTS else 127)
+
+    async def start() -> asyncssh.SSHAcceptor:
+        server = await asyncssh.create_server(
+            Server, "127.0.0.1", 0, server_host_keys=[host_key], process_factory=handle,
+            encoding=None,
+        )  # fmt: skip
+        lab.port = server.sockets[0].getsockname()[1]
+        return server
+
+    holder: dict[str, Any] = {}
+
+    def serve() -> None:
+        asyncio.set_event_loop(loop)
+        holder["server"] = loop.run_until_complete(start())
+        ready.set()
+        loop.run_forever()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    ready.wait(10)
+    try:
+        yield lab
+    finally:
+        holder["server"].close()
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(10)
+
+
+def ssh_engagement(tmp_path: Path, lab: SshLab, **ssh: Any) -> Path:
+    path = engagement(tmp_path)
+    data = yaml.safe_load(path.read_text("utf-8"))
+    data["ssh"] = {
+        "level": "inventory",
+        "targets": [
+            {
+                "hosts": ["127.0.0.1"],
+                "port": lab.port,
+                "user": "sussus-scan",
+                "credential": "lab-pw",
+                "host_keys": [lab.host_line],
+            }
+        ],
+        **ssh,
+    }
+    path.write_text(yaml.safe_dump(data), "utf-8")
+    return path
+
+
+def credentials(tmp_path: Path, text: str | None = None) -> Path:
+    (tmp_path / "pw").write_text(PASSWORD + "\n", "utf-8")
+    (tmp_path / "pw").chmod(0o600)
+    path = tmp_path / "creds.yaml"
+    path.write_text(text or "lab-pw:\n  password_file: pw\n", "utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def args(tmp_path: Path, file: Path, lab: SshLab, *extra: str) -> list[str]:
+    common = ("--ports", str(lab.port), "--skip-discovery", "--confirm-authorization")
+    return scan_args(tmp_path, file, *common, ENGAGEMENT_ID, *extra)
+
+
+def test_inventory_end_to_end_records_no_secret(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    creds = credentials(tmp_path)
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--ssh-credentials", str(creds)))
+    assert result.exit_code == 0, result.output
+    assert "SSH login: level INVENTORY as 'sussus-scan' (credential lab-pw)" in result.output
+    # Exactly the table's commands, one login.
+    assert ssh_lab.commands == [
+        COMMANDS["os-release"].text,
+        COMMANDS["uname"].text,
+        COMMANDS["dpkg"].text,
+    ]
+    assert ssh_lab.auth == ["sussus-scan"]
+
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    assert verify_audit_log(log).ok
+    text = log.read_text("utf-8")
+    records = [json.loads(line) for line in text.splitlines()]
+    authorized = records[0]["data"]
+    assert authorized["ssh"]["plan"]["level"] == "inventory"
+    assert authorized["ssh"]["identities"] == {"lab-pw": "password"}
+    assert authorized["ssh"]["known_hosts_sha256"] is None
+    logins = [r["data"] for r in records if r["event"] == "ssh_login"]
+    assert [(r["result"], r["user"]) for r in logins] == [("ok", "sussus-scan")]
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    scan_id = authorized["scan_id"]
+    (host,) = store.ssh_hosts(scan_id)
+    assert host["status"] == "ok" and len(host["packages"]) == 88
+    assert store.scan_info(scan_id)["ssh"]["plan"]["targets"][0]["credential"] == "lab-pw"
+    store.close()
+    # The password is nowhere: not in the audit log, the store or the output.
+    assert PASSWORD not in text and PASSWORD not in result.output
+    for path in (tmp_path / "data").rglob("*"):
+        if path.is_file():
+            assert PASSWORD.encode() not in path.read_bytes()
+
+
+def test_ssh_section_needs_credentials(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab))
+    assert result.exit_code == 2, result.output
+    assert "needs --ssh-credentials" in result.output
+    assert not (tmp_path / "audit").exists() and ssh_lab.auth == []
+
+
+def test_credentials_without_a_login_are_refused(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    extra = ("--ssh-credentials", str(credentials(tmp_path)), "--profile", "quick")
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, *extra))
+    assert result.exit_code == 2, result.output
+    assert "logs in nowhere" in result.output
+
+
+def test_stale_credentials_file_is_refused(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    creds = credentials(tmp_path, "lab-pw:\n  password_file: pw\nold:\n  password_file: pw\n")
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--ssh-credentials", str(creds)))
+    assert result.exit_code == 2, result.output
+    assert "does not use: old" in result.output
+    assert PASSWORD not in result.output
+
+
+def test_known_hosts_file_is_hashed_and_used(tmp_path: Path, ssh_lab: SshLab) -> None:
+    (tmp_path / "known_hosts").write_text(
+        f"[127.0.0.1]:{ssh_lab.port} {ssh_lab.host_line}\n", "utf-8"
+    )
+    file = ssh_engagement(tmp_path, ssh_lab, known_hosts="known_hosts")
+    data = yaml.safe_load(file.read_text("utf-8"))
+    data["ssh"]["targets"][0]["host_keys"] = []
+    file.write_text(yaml.safe_dump(data), "utf-8")
+    creds = credentials(tmp_path)
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--ssh-credentials", str(creds)))
+    assert result.exit_code == 0, result.output
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    authorized = json.loads(log.read_text("utf-8").splitlines()[0])["data"]
+    assert len(authorized["ssh"]["known_hosts_sha256"]) == 64
+    assert len(ssh_lab.commands) == 3
+
+    # A missing known_hosts file stops the scan before anything is sent.
+    (tmp_path / "known_hosts").unlink()
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--ssh-credentials", str(creds)))
+    assert result.exit_code == 2 and "ssh.known_hosts" in result.output

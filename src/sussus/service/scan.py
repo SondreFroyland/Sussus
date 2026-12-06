@@ -35,6 +35,7 @@ from sussus.engagement.confirm import (
     confirm_production,
 )
 from sussus.engagement.models import LoadedEngagement
+from sussus.engagement.ssh import SshPlan
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -48,6 +49,7 @@ from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
+from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError
 from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import (
     LiveProbeContext,
@@ -64,6 +66,8 @@ from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
 from sussus.scope.guard import ScopeDecision, ScopeGuard
+from sussus.ssh.credentials import Credentials
+from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -165,6 +169,32 @@ def web_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> WebPlan:
     return web.plan(profile.web, allow_intrusive=profile.web_intrusive)
 
 
+def ssh_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> SshPlan:
+    """The SSH part of a scan: the engagement's ssh section capped by the profile."""
+    return loaded.engagement.ssh.plan("config" if profile is None else profile.ssh)
+
+
+def ssh_credential_names(loaded: LoadedEngagement, profile: ScanProfile | None) -> set[str]:
+    """The credential names the scan's SSH plan uses: what --ssh-credentials must hold."""
+    return {t.credential for t in ssh_plan(loaded, profile).targets}
+
+
+def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
+    """Shown before the operator confirms (docs/ssh-auth-scanning.md 2.3)."""
+    if not plan.enabled:
+        return []
+    lines = [
+        f"SSH login: level {plan.level.upper()} as {t.user!r} (credential {t.credential}) "
+        f"on {t.label}" + ("" if t.port == 22 else f", port {t.port}")
+        for t in plan.targets
+    ]
+    commands = "os-release, uname, dpkg-query | rpm -qa | apk"
+    if plan.level == "config":
+        commands += ", sshd_config, world-writable system paths"
+    lines.append(f"           commands: {commands} (read-only; listed in the report)")
+    return lines
+
+
 def load_checks(
     plugin_dirs: list[Path],
     *,
@@ -225,6 +255,8 @@ def dry_run_record(
         record["checks"] = None if checks is None else [p.meta.id for p in checks]
     if loaded.engagement.web.level != "off":
         record["web"] = web_plan(loaded, profile).record()
+    if loaded.engagement.ssh.level != "off":
+        record["ssh"] = ssh_plan(loaded, profile).record()
     return record
 
 
@@ -264,10 +296,29 @@ class ScanRequest:
     # ``--web-session-file``, read by the caller: sent to ``session: cookie``
     # targets only, never recorded (the audit gets the cookie names).
     web_session: SessionCookie | None = None
+    # ``--ssh-credentials``, read by the caller with the names of ``ssh``. Only
+    # names and key fingerprints are recorded.
+    ssh_credentials: Credentials | None = None
+    # The engagement's ssh.known_hosts file, read by :func:`confirm`.
+    known_hosts: KnownHosts | None = None
 
     @property
     def web(self) -> WebPlan:
         return web_plan(self.loaded, self.profile)
+
+    @property
+    def ssh(self) -> SshPlan:
+        return ssh_plan(self.loaded, self.profile)
+
+    def ssh_record(self) -> dict[str, Any] | None:
+        """The SSH part of scan_authorized and scan_info; None when there is no login."""
+        if not self.ssh.enabled:
+            return None
+        return {
+            "plan": self.ssh.record(),
+            "known_hosts_sha256": None if self.known_hosts is None else self.known_hosts.sha256,
+            "identities": None if self.ssh_credentials is None else self.ssh_credentials.record(),
+        }
 
 
 def confirm(
@@ -289,6 +340,7 @@ def confirm(
             f"the time window is '{request.planned.plan.window_state}': nothing was sent"
         )
     _check_session(request)
+    _check_ssh(request)
     try:
         confirmed_by = confirm_authorization(eng, supplied=supplied, prompt=prompt)
         request.production_confirmed = confirm_production(
@@ -318,6 +370,34 @@ def _check_session(request: ScanRequest) -> None:
             "--web-session-file was given, but no web target in this scan has "
             "'session: cookie' (nothing was sent)"
         )
+
+
+def _check_ssh(request: ScanRequest) -> None:
+    """An SSH plan needs exactly its credentials, and its known_hosts file is
+    read now: its hash is part of what the operator confirms."""
+    plan = request.ssh
+    creds = request.ssh_credentials
+    if plan.enabled and creds is None:
+        raise ScanRefused(
+            f"the engagement's ssh section (level {plan.level}) needs --ssh-credentials "
+            "(nothing was sent)"
+        )
+    if creds is not None and not plan.enabled:
+        raise ScanRefused(
+            "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
+            "engagement or the profile; nothing was sent)"
+        )
+    if creds is not None and set(creds.by_name) != {t.credential for t in plan.targets}:
+        raise ScanRefused("--ssh-credentials does not hold exactly the names the ssh plan uses")
+    request.known_hosts = None
+    if plan.enabled and plan.known_hosts is not None:
+        path = request.loaded.path.parent / plan.known_hosts
+        try:
+            request.known_hosts = KnownHosts.read(path)
+        except SshCredentialError as exc:
+            raise ScanRefused(
+                f"ssh.known_hosts {plan.known_hosts}: {exc} (nothing was sent)"
+            ) from None
 
 
 def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
@@ -383,6 +463,25 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
                     f"(level {started_web.get('level')}); resume it with the same "
                     "engagement web section and profile"
                 )
+            # Hosts logged in to before the stop were read at the plan's level
+            # with its accounts; another plan would mix two scans.
+            started_ssh = started.get("ssh")
+            now_ssh = request.ssh_record()
+            if (started_ssh or {}).get("plan") != (now_ssh or {}).get("plan"):
+                raise ScanRefused(
+                    f"scan {resume} started with other ssh settings; resume it with the same "
+                    "engagement ssh section and profile"
+                )
+            if (
+                started_ssh is not None
+                and now_ssh is not None
+                and started_ssh.get("known_hosts_sha256") != now_ssh["known_hosts_sha256"]
+                and not request.accept_scope_change
+            ):
+                raise ScanRefused(
+                    "the ssh.known_hosts file changed since this scan started; check it and "
+                    "pass --accept-scope-change to continue with the current file"
+                )
             scan_id = resume
             store.set_scan_status(scan_id, "running")
             if previous.engagement_sha256 != loaded.sha256:
@@ -401,6 +500,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
             web=request.web.record(),
+            ssh=request.ssh_record(),
         )
     finally:
         # The scan opens its own connection: it may run in another thread.
@@ -511,6 +611,8 @@ class ScanSession:
                                 else request.web_session.record(),
                             }
                         ),
+                        # Names, fingerprints and hashes only: no secret.
+                        **({} if not request.ssh.enabled else {"ssh": request.ssh_record()}),
                     },
                     durable=True,
                 )
@@ -612,6 +714,13 @@ class ScanSession:
                 submitter=GuardedFormSubmitter(http, net) if web.level == "full" else None,
                 session=None if request.web_session is None else request.web_session.header,
             )
+        ssh_stage = None
+        if request.ssh.enabled:
+            assert request.ssh_credentials is not None  # checked by confirm()
+            ssh_stage = SshStage(
+                GuardedSsh(net, request.ssh, request.ssh_credentials.by_name, request.known_hosts),
+                eng.scope.include_hostnames,
+            )
         engine_: CheckEngine | None = None
         if plugins:
             listed = eng.scope.include_hostnames
@@ -698,6 +807,7 @@ class ScanSession:
                 on_host=on_host,
                 checks=None if engine_ is None else engine_.check_host,
                 web=web_stage,
+                ssh=ssh_stage,
             ).run(resume=request.resume is not None)
         finally:
             await http.aclose()

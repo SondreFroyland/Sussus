@@ -14,6 +14,8 @@ The MIT text requires the copyright notice and permission notice to accompany co
 | `product_nginx.json` | <https://endoflife.date/api/v1/products/nginx> | None. Byte-identical (9376 bytes). |
 | `product_redis.json` | <https://endoflife.date/api/v1/products/redis> | None. Byte-identical (5542 bytes). Has `isEoas` / `eoasFrom`. |
 | `product_debian.json` | <https://endoflife.date/api/v1/products/debian> | None. Byte-identical (7239 bytes). Has `codename`, `isEoas` / `eoasFrom`, `isEoes` / `eoesFrom` (including `null` values). |
+| `product_ubuntu.json` | <https://endoflife.date/api/v1/products/ubuntu> | None. Fetched 2026-12-06 (`generated_at` 2026-12-06T12:02:39Z, 17481 bytes, ends with LF); a fetch later that day was equal apart from `generated_at`. |
+| `product_alpine-linux.json` | <https://endoflife.date/api/v1/products/alpine-linux> | None. Fetched 2026-12-06 (same `generated_at`, 9556 bytes, ends with LF); checked the same way. |
 | `product_iphone.trimmed.json` | <https://endoflife.date/api/v1/products/iphone> | `result.releases` cut to the first 2 and the last 1 of the original list. Re-serialised as compact JSON. Shows `isDiscontinued` / `discontinuedFrom`, `"latest": null`, a non-null `custom` object and an empty `identifiers` array. |
 | `identifiers_cpe.trimmed.json` | <https://endoflife.date/api/v1/identifiers/cpe> | `result` cut to the first 6 of 510 entries. `total` left at 510. Re-serialised as compact JSON. |
 

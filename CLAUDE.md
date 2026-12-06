@@ -110,7 +110,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `lab/sshauth/`), tests `test_ssh_*` in `test_lab.py`: passed against a scratch IPv4 lab in
   a cloud session and in the CI lab job (PR #10: 25 passed, job 42 of its 60 minutes);
   not yet in the owner's WSL (decision log "Authenticated SSH, S1 lab").
-  Next: S2 (distribution advisories and matching).
+- SSH S2 (2026-12-06, same branch): vulndb schema 2 (`distro_fix`, `distro_open`), sources
+  `debian`/`alpine` (OSV export zips) and `ubuntu` (Canonical's `osv-all.tar.xz`) in
+  `vulndb/sources/distro.py`, comparators `matching/pkgversion.py` (checked against dpkg,
+  `rpm.vercmp`, apk-tools), `matching/distro.py` (`ssh-package-update`, `os-eol`,
+  `kernel-reboot-pending`), report column and `matching` record, diff rules S1-S5 for
+  `ssh:` findings. Lab test `test_ssh_findings_from_distribution_advisories_and_their_diff`
+  builds a frozen DB from `tests/fixtures/vulndb/distro/*-slice.*`; passed in a cloud
+  scratch lab, not yet in CI's lab job or WSL. A real `db sync` of the new sources has not
+  run (decision log "Authenticated SSH, S2"). Next: S3 (level `config`).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its

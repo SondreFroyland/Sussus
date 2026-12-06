@@ -777,6 +777,15 @@ Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball)
 - **Alpine** export: 11,920 `ALPINE-CVE-*` records, every affected entry with a `fixed`
   event (fix-only), ecosystems `Alpine:v3.3` to `Alpine:v3.25`; `VERSION_ID` `3.17.0` is
   `Alpine:v3.17`.
+- **Advisory pages** (the records' own `references`; each fetched again on 2026-12-06,
+  HTTP 200): `https://security-tracker.debian.org/tracker/<DSA|DLA|DTSA id or CVE id>`,
+  `https://ubuntu.com/security/notices/<USN id>`, `https://ubuntu.com/security/<CVE id>`,
+  `https://security.alpinelinux.org/vuln/<CVE id>` (answers 406 unless the request
+  accepts `text/html`, as a browser's does). The adapter derives the link from the
+  advisory id instead of storing it per row (`DistroFix.url`).
+- **Adapter run** on the downloaded exports (2026-12-06, a fake client, since cloud
+  sessions cannot run `db sync`): Alpine 2 s, 121,101 fixes; Debian 7 s, 238,809; Ubuntu
+  113 s, 1,220,608 fixes and 2.39 million no-fix entries in 16,156 lists; database 191 MB.
 
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which

@@ -2155,6 +2155,79 @@ the temporary server after 34 s, the first-wave failure that made the infra and 
 families a second wave (2026-12-04). The six SSH targets had joined the first wave; they
 start in the second wave now too.
 
+### Authenticated SSH, S2 (2026-12-06): distribution advisories and matching
+
+S2 of `docs/ssh-auth-scanning.md`: the logged-in hosts' packages are matched against
+their distribution's own advisories. Facts and their sources are in
+`docs/data-sources.md`, "OSV (distribution advisories)". Decisions:
+
+- **Sources.** `debian` and `alpine` read OSV's per-ecosystem `all.zip`. The download is
+  skipped while the first line of `modified_id.csv` is unchanged. `ubuntu` reads
+  Canonical's `osv-all.tar.xz` (70 MB against OSV's 932 MB, up to about two days older),
+  in memory, so `security-metadata.canonical.com` joined the sync allow-list and `lzma` and
+  `tarfile` the architecture allow-list. Red Hat, Rocky and AlmaLinux come later (owner's
+  order). The vulnerability database moves to schema 2: `distro_fix` holds one row per
+  (release, package, CVE, advisory) with the lowest fixed version, and `distro_open` holds
+  the CVE ids without a fix per (release, package). A schema-1 file is upgraded when it is
+  opened for writing; opened read-only, it works without distribution data.
+- **Size and time.** A run against downloaded real data (fed through a fake client,
+  because cloud sessions cannot run `db sync`): Alpine 2 s (121,101 fixes), Debian 7 s
+  (238,809), Ubuntu 113 s (1,220,608 fixes; 2.39 million no-fix entries kept as 16,156
+  lists). The database grew to 191 MB. The advisory URL is derived from the id, not
+  stored, which saved 85 MB.
+- **Rule per (package, CVE).** A published advisory (DSA, DLA, DTSA, USN, Alpine) wins,
+  with its lowest fixed version. Otherwise a tracker row (`DEBIAN-CVE`, `UBUNTU-CVE`)
+  counts, unless it is Debian urgency `unimportant`. Otherwise the CVE has no fix and is
+  counted, not reported (owner's decision). One finding per source package,
+  `ssh-package-update`, confidence confirmed, rated by its worst CVE (KEV and the highest
+  EPSS carried along). Its title names the installed version and the version that
+  closes every missing advisory.
+- **Advisories without a CVE count.** In the lab, .180 gets "Security updates missing:
+  tzdata", from a DLA with no CVE (Debian 12 is in LTS, and LTS ships tzdata as DLAs).
+  Kept: the distribution published it as an advisory, and the finding names the DLA.
+- **Ubuntu Pro** and FIPS/Realtime ecosystems are skipped. A host is matched against its
+  plain release, so a fix published only in Pro (ESM) counts as "no fix".
+- **Versions.** The comparators agree with the tools on every pair tested: dpkg 1.21.22
+  (4,013 pairs), `rpm.vercmp` 4.16.1.3 (1,260) and apk-tools 2.12.10 (2,616). They are
+  stricter than the tools on malformed versions (`a1.0` and `1.0-r_1` for dpkg; `1.0-1-2`
+  for rpm; `v1.0` and an empty version for apk). Such a version raises `BadVersion`, and
+  the package is reported as not matched rather than guessed.
+- **Kernel.** Only the running kernel's image package is matched (`linux-image-<uname -r>`
+  or `-unsigned-`), with its own binary version. `linux-signed[-x]` maps to `linux[-x]`
+  on Ubuntu, and `linux-signed-*` to `linux` on Debian. Other kernel source packages are
+  set aside: an installed but not running kernel is not a finding. A newer installed
+  kernel than the running one gives `kernel-reboot-pending`, rated like the running kernel's
+  missing updates and at least Low. In containers (the lab), the
+  kernel is the host's and has no package, so the note "kernel not matched" appears.
+- **OS end of life.** `os-eol` (High) comes from endoflife.date's `debian`, `ubuntu` and
+  `alpine-linux` products.
+- **Only logged-in hosts are matched.** The lab showed an empty `matching` record on .185
+  (host-key mismatch); now a host without a login gets none, and its status says why.
+- **Diff.** For `via: ssh:*` findings, rules S1-S5 (`report/diff.py`): a missing finding
+  is "not re-tested" when the stage did not run, the login failed, the host key was not
+  verified, the inventory command failed, the database had no data for the release, or
+  the kernel was not matched; otherwise it is "closed".
+
+Lab (`test_ssh_findings_from_distribution_advisories_and_their_diff`). The test builds
+`lab/work/s2-vulndb.sqlite` from recorded slices (`tests/fixtures/vulndb/distro/`) and
+endoflife.date fixtures, so the findings do not drift with the day's advisories. Run in a
+cloud session against the scratch IPv4 lab used for S1, with a rebuilt slim scanner:
+.180 had 21 packages missing updates out of 78 matched (glibc `2.36-9+deb12u1`, fixed in
+`2.36-9+deb12u14`, with DSA/DLA ids) and 169 no-fix CVEs; .181 had 0; .182 (Alpine 3.17)
+had 3 (openssl, busybox, musl) and an `os-eol` finding; .183 (Rocky) was parsed with the
+note "no distribution advisories". The package findings are unrated there because the lab
+database has no NVD or CVE List data. A second scan with a key the targets do not know
+left every finding on .180 and .182 "not re-tested" (`login_failed`). The password host
+.181 stayed "unchanged", and nothing was "closed". The wrong-password test and the
+targets' state hashes passed in the same run.
+
+Not demonstrated in the lab: "closed" after an upgrade. Upgrading a package on a target
+would break the unchanged-state invariant every lab run asserts, so that rule is covered by
+unit tests (`test_report_diff.py`). Not verified: `db sync` over the network (blocked from
+cloud sessions; the adapters ran on downloaded files), the full lab and the owner's WSL,
+an Ubuntu target (Ubuntu is covered by recorded fixtures only), and a real kernel package
+(unit tests only).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

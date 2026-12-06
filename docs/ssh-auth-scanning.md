@@ -710,6 +710,11 @@ should add 2-4 minutes to the CI lab job, which uses about 41 of its 60 minutes 
 | S3 | Level `config`: `sshd_config` checks, world-writable scan | Lab: every planted case on .180 found, .181 silent, .183 reported "not checked"; the `find` stays under its time and output caps |
 | S4 | `sudo: true` (only if approved after S3) | Own design note; lab sudoers rule limited to the commands; `sudo -n` only |
 
+S2 was built on 2026-12-06 (decision log "Authenticated SSH, S2"). Deviations from the
+plan above: the lab shows "closed" only in unit tests, because upgrading a package on a
+target would break the lab's unchanged-state invariant; Ubuntu is covered by recorded
+fixtures only (the lab has no Ubuntu target).
+
 Each phase: unit and scope tests first, `ruff`, `ruff format --check`, `mypy`, `pytest` on
 Windows; lab in WSL2; a decision-log entry; small commits; one PR for S1-S3 or one per
 phase, as the owner prefers.

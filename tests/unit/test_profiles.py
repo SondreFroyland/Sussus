@@ -36,11 +36,27 @@ def test_builtin_profiles_are_valid_and_select_checks() -> None:
     assert len(BUILTIN_IDS) == len(BUILTIN_PROFILES)
     for profile in BUILTIN_PROFILES:
         chosen = select_plugins(PLUGINS, profile)
-        if profile.id == "discovery":
+        if profile.id in ("discovery", "inventory"):
             assert chosen is None
         else:
             assert chosen, profile.id
         assert profile.text("nb").name != profile.text("en").name or profile.id == "tls"
+
+
+def test_builtin_profiles_cap_the_ssh_level() -> None:
+    caps = {p.id: p.ssh for p in BUILTIN_PROFILES}
+    assert caps == {
+        "discovery": "off",
+        "quick": "off",
+        "basic": "config",
+        "full": "config",
+        "web": "off",
+        "tls": "off",
+        "infrastructure": "config",
+        "inventory": "config",
+    }
+    inventory = next(p for p in BUILTIN_PROFILES if p.id == "inventory")
+    assert (inventory.ports, inventory.web, inventory.checks.enabled) == ("22", "off", False)
 
 
 def test_category_profiles_select_only_their_categories() -> None:

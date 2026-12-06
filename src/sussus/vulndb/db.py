@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from pathlib import Path
 from sussus.vulndb.models import (
     Affected,
     CveRecord,
+    DistroFix,
     EolProduct,
     EolRelease,
     KevEntry,
@@ -24,7 +25,9 @@ from sussus.vulndb.models import (
     SyncState,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# Schema 1 lacks only the distro tables, which opening read-write adds.
+_UPGRADABLE = frozenset({1})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -132,6 +135,28 @@ CREATE TABLE IF NOT EXISTS eol_release (
     lts INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (eol_product, name)
 ) WITHOUT ROWID;
+
+-- Distribution advisories (schema 2): fixed versions per release and source
+-- package, from the Debian, Ubuntu and Alpine adapters.
+CREATE TABLE IF NOT EXISTS distro_fix (
+    release TEXT NOT NULL,
+    package TEXT NOT NULL,
+    cve_id TEXT NOT NULL,
+    advisory TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    fixed TEXT NOT NULL,
+    urgency TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (release, package, cve_id, advisory)
+) WITHOUT ROWID;
+
+-- CVEs a release's tracker lists as affecting a package with no fix yet, one
+-- row per (release, package): Ubuntu alone has about three million of them.
+CREATE TABLE IF NOT EXISTS distro_open (
+    release TEXT NOT NULL,
+    package TEXT NOT NULL,
+    cve_ids TEXT NOT NULL,
+    PRIMARY KEY (release, package)
+) WITHOUT ROWID;
 """
 
 # Which rows of a CVE a source family owns, and therefore replaces on update.
@@ -166,10 +191,22 @@ class VulnDb:
             self._db.execute(
                 "INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
             )
+            stored = self._db.execute(
+                "SELECT value FROM meta WHERE key='schema_version'"
+            ).fetchone()
+            if stored is not None and stored[0].isdecimal() and int(stored[0]) in _UPGRADABLE:
+                self._db.execute(  # the script above has just created the new tables
+                    "UPDATE meta SET value = ? WHERE key='schema_version'", (str(SCHEMA_VERSION),)
+                )
             self._db.commit()
         version = self._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if version is None or int(version[0]) != SCHEMA_VERSION:
+        if version is None or not version[0].isdecimal():
             raise ValueError(f"{path}: unsupported vulnerability database schema")
+        number = int(version[0])
+        if number != SCHEMA_VERSION and not (read_only and number in _UPGRADABLE):
+            raise ValueError(f"{path}: unsupported vulnerability database schema")
+        # A schema-1 file opened read-only has no distribution data yet.
+        self.has_distro = number >= 2
 
     def close(self) -> None:
         self._db.close()
@@ -382,7 +419,69 @@ class VulnDb:
             )
         return count
 
+    def replace_distro(
+        self,
+        prefix: str,
+        fixes: Iterable[DistroFix],
+        open_cves: Mapping[tuple[str, str], Iterable[str]],
+    ) -> int:
+        """Replace every distro row whose release starts with ``prefix`` (``debian:``).
+
+        ``open_cves`` maps (release, package) to CVE ids without a fix. Call
+        inside a transaction together with the sync state.
+        """
+        for table in ("distro_fix", "distro_open"):
+            self._db.execute(f"DELETE FROM {table} WHERE release LIKE ? || '%'", (prefix,))  # noqa: S608
+        cursor = self._db.executemany(
+            "INSERT OR REPLACE INTO distro_fix VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                (f.release, f.package, f.cve_id, f.advisory, f.kind, f.fixed, f.urgency)
+                for f in fixes
+                if f.release.startswith(prefix)
+            ),
+        )
+        count = cursor.rowcount
+        self._db.executemany(
+            "INSERT OR REPLACE INTO distro_open VALUES (?, ?, ?)",
+            (
+                (release, package, " ".join(sorted(set(cves))))
+                for (release, package), cves in open_cves.items()
+                if release.startswith(prefix)
+            ),
+        )
+        return count
+
     # -- reads (used by the matcher) ----------------------------------------
+
+    def distro_releases(self, prefix: str = "") -> set[str]:
+        """Releases with distribution data (``debian:12``, ...), optionally by prefix."""
+        if not self.has_distro:
+            return set()
+        rows = self._db.execute(
+            "SELECT DISTINCT release FROM distro_fix WHERE release LIKE ? || '%' "
+            "UNION SELECT DISTINCT release FROM distro_open WHERE release LIKE ? || '%'",
+            (prefix, prefix),
+        )
+        return {r[0] for r in rows}
+
+    def distro_fixes(self, release: str, package: str) -> list[DistroFix]:
+        if not self.has_distro:
+            return []
+        rows = self._db.execute(
+            "SELECT release, package, cve_id, advisory, kind, fixed, urgency FROM distro_fix "
+            "WHERE release = ? AND package = ? ORDER BY cve_id, advisory",
+            (release, package),
+        )
+        return [DistroFix(*r) for r in rows]
+
+    def distro_open(self, release: str, package: str) -> list[str]:
+        """CVE ids the release's tracker lists for the package with no fix."""
+        if not self.has_distro:
+            return []
+        row = self._db.execute(
+            "SELECT cve_ids FROM distro_open WHERE release = ? AND package = ?", (release, package)
+        ).fetchone()
+        return row[0].split() if row else []
 
     def affected_for(self, vendor: str, product: str) -> list[tuple[str, Affected]]:
         """Every applicability statement for a product, as (cve_id, Affected).
@@ -481,45 +580,61 @@ class VulnDb:
         ]
         found = []
         for name in names:
-            head = self._db.execute(
-                "SELECT label, category, link, eol_label FROM eol_product WHERE name = ?", (name,)
-            ).fetchone()
-            if head is None:
-                continue
-            releases = tuple(
-                EolRelease(
-                    r[0],
-                    r[1],
-                    r[2],
-                    r[3],
-                    r[4],
-                    r[5],
-                    None if r[6] is None else bool(r[6]),
-                    None if r[7] is None else bool(r[7]),
-                    r[8],
-                    bool(r[9]),
-                )
-                for r in self._db.execute(
-                    "SELECT name, label, release_date, eol_from, eoas_from, eoes_from, is_eol, "
-                    "is_maintained, latest, lts FROM eol_release WHERE eol_product = ?",
-                    (name,),
-                )
-            )
-            found.append(
-                EolProduct(
-                    name=name,
-                    label=head[0],
-                    category=head[1],
-                    link=head[2],
-                    eol_label=head[3],
-                    identifiers=((vendor, product),),
-                    releases=releases,
-                )
-            )
+            known = self.eol_product(name, identifiers=((vendor, product),))
+            if known is not None:
+                found.append(known)
         return found
 
+    def eol_product(
+        self, name: str, *, identifiers: tuple[tuple[str, str], ...] = ()
+    ) -> EolProduct | None:
+        """One endoflife.date product by its name (``debian``, ``alpine-linux``)."""
+        head = self._db.execute(
+            "SELECT label, category, link, eol_label FROM eol_product WHERE name = ?", (name,)
+        ).fetchone()
+        if head is None:
+            return None
+        releases = tuple(
+            EolRelease(
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                r[5],
+                None if r[6] is None else bool(r[6]),
+                None if r[7] is None else bool(r[7]),
+                r[8],
+                bool(r[9]),
+            )
+            for r in self._db.execute(
+                "SELECT name, label, release_date, eol_from, eoas_from, eoes_from, is_eol, "
+                "is_maintained, latest, lts FROM eol_release WHERE eol_product = ?",
+                (name,),
+            )
+        )
+        return EolProduct(
+            name=name,
+            label=head[0],
+            category=head[1],
+            link=head[2],
+            eol_label=head[3],
+            identifiers=identifiers,
+            releases=releases,
+        )
+
     def counts(self) -> dict[str, int]:
-        tables = ("cve", "cve_metric", "affected", "kev", "epss", "eol_product", "eol_release")
+        tables: tuple[str, ...] = (
+            "cve",
+            "cve_metric",
+            "affected",
+            "kev",
+            "epss",
+            "eol_product",
+            "eol_release",
+        )
+        if self.has_distro:
+            tables += ("distro_fix", "distro_open")
         return {
             table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in tables

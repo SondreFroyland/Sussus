@@ -131,6 +131,7 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
             for target in report.web_targets
         ],
         "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
+        "ssh_hosts": report.ssh_hosts,
     }
 
 

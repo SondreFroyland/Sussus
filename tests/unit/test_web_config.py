@@ -195,6 +195,7 @@ def test_builtin_profiles_cap_the_web_level() -> None:
         "web": "full",
         "tls": "off",
         "infrastructure": "off",
+        "inventory": "off",
     }
 
 

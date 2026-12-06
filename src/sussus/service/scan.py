@@ -35,8 +35,10 @@ from sussus.engagement.confirm import (
     confirm_production,
 )
 from sussus.engagement.models import LoadedEngagement
+from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
+from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
@@ -44,10 +46,11 @@ from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
 from sussus.net.forms import GuardedFormSubmitter
-from sussus.net.guarded import GuardedNet
+from sussus.net.guarded import GuardedNet, UnresolvableHostError
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
+from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError, SshFailure
 from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import (
     LiveProbeContext,
@@ -63,7 +66,11 @@ from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_po
 from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
-from sussus.scope.guard import ScopeDecision, ScopeGuard
+from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
+from sussus.scope.targets import HostnameTarget
+from sussus.ssh.credentials import Credentials
+from sussus.ssh.inventory import SshHostResult
+from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -165,6 +172,142 @@ def web_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> WebPlan:
     return web.plan(profile.web, allow_intrusive=profile.web_intrusive)
 
 
+def ssh_plan(loaded: LoadedEngagement, profile: ScanProfile | None) -> SshPlan:
+    """The SSH part of a scan: the engagement's ssh section capped by the profile."""
+    return loaded.engagement.ssh.plan("config" if profile is None else profile.ssh)
+
+
+def ssh_credential_names(loaded: LoadedEngagement, profile: ScanProfile | None) -> set[str]:
+    """The credential names the scan's SSH plan uses: what --ssh-credentials must hold."""
+    return {t.credential for t in ssh_plan(loaded, profile).targets}
+
+
+def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
+    """Shown before the operator confirms (docs/ssh-auth-scanning.md 2.3)."""
+    if not plan.enabled:
+        return []
+    lines = [
+        f"SSH login: level {plan.level.upper()} as {t.user!r} (credential {t.credential}) "
+        f"on {t.label}" + ("" if t.port == 22 else f", port {t.port}")
+        for t in plan.targets
+    ]
+    commands = "os-release, uname, dpkg-query | rpm -qa | apk"
+    if plan.level == "config":
+        commands += ", sshd_config, world-writable system paths"
+    lines.append(f"           commands: {commands} (read-only; listed in the report)")
+    return lines
+
+
+@dataclass(frozen=True, slots=True)
+class OfferedKey:
+    """One line of ``sussus ssh fingerprints``."""
+
+    target: str  # the ssh.targets host entry
+    ip: str
+    port: int
+    key_line: str = ""  # "<type> <base64>", ready to paste into host_keys
+    fingerprint: str = ""
+    pinned: bool = False  # the key is one of the entry's host_keys already
+    problem: str = ""  # why there is no key
+
+
+def ssh_fingerprints(
+    loaded: LoadedEngagement,
+    *,
+    identity: dict[str, str],
+    audit_path: Path,
+    confirmation: str | None,
+    prompt: Callable[[str], str] | None,
+) -> list[OfferedKey]:
+    """The host keys the engagement's SSH hosts offer: key exchange only, no
+    credential, nothing written but the audit log (docs/ssh-auth-scanning.md 4.3).
+    Single addresses and listed names only; a network entry is reported, not swept."""
+    eng = loaded.engagement
+    if not eng.ssh.targets:
+        raise ScanRefused("the engagement has no ssh.targets")
+    if eng.info.window.state(utc_now()) != "open":
+        raise ScanRefused("the time window is not open: nothing was sent")
+    try:
+        confirmed_by = confirm_authorization(eng, supplied=confirmation, prompt=prompt)
+    except AuthorizationNotConfirmedError as exc:
+        raise ScanRefused(str(exc)) from exc
+    try:
+        own = local_addresses()
+    except OSError as exc:
+        raise ScanRefused(f"cannot list this machine's network addresses: {exc}") from exc
+
+    async def run(audit: AuditLog) -> list[OfferedKey]:
+        guard = ScopeGuard(eng, loaded.sha256, own_addresses=own)
+        limits = eng.limits
+        net = GuardedNet(
+            guard,
+            RateLimiter(
+                global_rps=limits.global_rps,
+                per_host_rps=limits.per_host_rps,
+                per_host_concurrency=limits.per_host_concurrency,
+            ),
+            LiveBackend(guard),
+            audit,
+            connect_timeout=limits.connect_timeout_s,
+        )
+        rows: list[OfferedKey] = []
+        for target in eng.ssh.targets:
+            pins = {k.fingerprint for k in target.host_keys}
+            for entry in target.hosts:
+                addresses: list[tuple[str, str | None]] = []
+                if isinstance(entry, HostnameTarget):
+                    try:
+                        permits = await net.authorize_hostname(entry.name, target.port)
+                    except (OutOfScopeError, UnresolvableHostError) as exc:
+                        rows.append(OfferedKey(entry.raw, "", target.port, problem=str(exc)))
+                        continue
+                    addresses = [(str(p.ip), entry.name) for p in permits]
+                else:
+                    single = single_address(entry)
+                    if single is None:
+                        rows.append(
+                            OfferedKey(
+                                entry.raw, "", target.port,
+                                problem="a network: list its hosts one by one to fetch their keys",
+                            )
+                        )  # fmt: skip
+                        continue
+                    addresses = [(str(single), None)]
+                for ip, name in addresses:
+                    try:
+                        key = await net.ssh_host_key(ip, target.port, hostname=name)
+                    except SshFailure as exc:
+                        rows.append(OfferedKey(entry.raw, ip, target.port, problem=exc.code))
+                        continue
+                    except OutOfScopeError as exc:
+                        rows.append(OfferedKey(entry.raw, ip, target.port, problem=str(exc)))
+                        continue
+                    rows.append(
+                        OfferedKey(
+                            entry.raw, ip, target.port, key.line, key.fingerprint,
+                            pinned=key.fingerprint in pins,
+                        )
+                    )  # fmt: skip
+        return rows
+
+    try:
+        with AuditLog(audit_path) as audit:
+            audit.write(
+                "ssh_fingerprints",
+                {
+                    **identity,
+                    "confirmed_by": confirmed_by,
+                    "engagement_id": eng.info.id,
+                    "engagement_sha256": loaded.sha256,
+                    "sussus_version": __version__,
+                },
+                durable=True,
+            )
+            return asyncio.run(run(audit))
+    except (AuditError, OSError) as exc:
+        raise ScanRefused(f"cannot write audit log: {exc}") from exc
+
+
 def load_checks(
     plugin_dirs: list[Path],
     *,
@@ -225,6 +368,8 @@ def dry_run_record(
         record["checks"] = None if checks is None else [p.meta.id for p in checks]
     if loaded.engagement.web.level != "off":
         record["web"] = web_plan(loaded, profile).record()
+    if loaded.engagement.ssh.level != "off":
+        record["ssh"] = ssh_plan(loaded, profile).record()
     return record
 
 
@@ -264,10 +409,29 @@ class ScanRequest:
     # ``--web-session-file``, read by the caller: sent to ``session: cookie``
     # targets only, never recorded (the audit gets the cookie names).
     web_session: SessionCookie | None = None
+    # ``--ssh-credentials``, read by the caller with the names of ``ssh``. Only
+    # names and key fingerprints are recorded.
+    ssh_credentials: Credentials | None = None
+    # The engagement's ssh.known_hosts file, read by :func:`confirm`.
+    known_hosts: KnownHosts | None = None
 
     @property
     def web(self) -> WebPlan:
         return web_plan(self.loaded, self.profile)
+
+    @property
+    def ssh(self) -> SshPlan:
+        return ssh_plan(self.loaded, self.profile)
+
+    def ssh_record(self) -> dict[str, Any] | None:
+        """The SSH part of scan_authorized and scan_info; None when there is no login."""
+        if not self.ssh.enabled:
+            return None
+        return {
+            "plan": self.ssh.record(),
+            "known_hosts_sha256": None if self.known_hosts is None else self.known_hosts.sha256,
+            "identities": None if self.ssh_credentials is None else self.ssh_credentials.record(),
+        }
 
 
 def confirm(
@@ -289,6 +453,7 @@ def confirm(
             f"the time window is '{request.planned.plan.window_state}': nothing was sent"
         )
     _check_session(request)
+    _check_ssh(request)
     try:
         confirmed_by = confirm_authorization(eng, supplied=supplied, prompt=prompt)
         request.production_confirmed = confirm_production(
@@ -318,6 +483,34 @@ def _check_session(request: ScanRequest) -> None:
             "--web-session-file was given, but no web target in this scan has "
             "'session: cookie' (nothing was sent)"
         )
+
+
+def _check_ssh(request: ScanRequest) -> None:
+    """An SSH plan needs exactly its credentials, and its known_hosts file is
+    read now: its hash is part of what the operator confirms."""
+    plan = request.ssh
+    creds = request.ssh_credentials
+    if plan.enabled and creds is None:
+        raise ScanRefused(
+            f"the engagement's ssh section (level {plan.level}) needs --ssh-credentials "
+            "(nothing was sent)"
+        )
+    if creds is not None and not plan.enabled:
+        raise ScanRefused(
+            "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
+            "engagement or the profile; nothing was sent)"
+        )
+    if creds is not None and set(creds.by_name) != {t.credential for t in plan.targets}:
+        raise ScanRefused("--ssh-credentials does not hold exactly the names the ssh plan uses")
+    request.known_hosts = None
+    if plan.enabled and plan.known_hosts is not None:
+        path = request.loaded.path.parent / plan.known_hosts
+        try:
+            request.known_hosts = KnownHosts.read(path)
+        except SshCredentialError as exc:
+            raise ScanRefused(
+                f"ssh.known_hosts {plan.known_hosts}: {exc} (nothing was sent)"
+            ) from None
 
 
 def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
@@ -383,6 +576,25 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
                     f"(level {started_web.get('level')}); resume it with the same "
                     "engagement web section and profile"
                 )
+            # Hosts logged in to before the stop were read at the plan's level
+            # with its accounts; another plan would mix two scans.
+            started_ssh = started.get("ssh")
+            now_ssh = request.ssh_record()
+            if (started_ssh or {}).get("plan") != (now_ssh or {}).get("plan"):
+                raise ScanRefused(
+                    f"scan {resume} started with other ssh settings; resume it with the same "
+                    "engagement ssh section and profile"
+                )
+            if (
+                started_ssh is not None
+                and now_ssh is not None
+                and started_ssh.get("known_hosts_sha256") != now_ssh["known_hosts_sha256"]
+                and not request.accept_scope_change
+            ):
+                raise ScanRefused(
+                    "the ssh.known_hosts file changed since this scan started; check it and "
+                    "pass --accept-scope-change to continue with the current file"
+                )
             scan_id = resume
             store.set_scan_status(scan_id, "running")
             if previous.engagement_sha256 != loaded.sha256:
@@ -401,6 +613,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
             web=request.web.record(),
+            ssh=request.ssh_record(),
         )
     finally:
         # The scan opens its own connection: it may run in another thread.
@@ -511,6 +724,8 @@ class ScanSession:
                                 else request.web_session.record(),
                             }
                         ),
+                        # Names, fingerprints and hashes only: no secret.
+                        **({} if not request.ssh.enabled else {"ssh": request.ssh_record()}),
                     },
                     durable=True,
                 )
@@ -612,6 +827,13 @@ class ScanSession:
                 submitter=GuardedFormSubmitter(http, net) if web.level == "full" else None,
                 session=None if request.web_session is None else request.web_session.header,
             )
+        ssh_stage = None
+        if request.ssh.enabled:
+            assert request.ssh_credentials is not None  # checked by confirm()
+            ssh_stage = SshStage(
+                GuardedSsh(net, request.ssh, request.ssh_credentials.by_name, request.known_hosts),
+                eng.scope.include_hostnames,
+            )
         engine_: CheckEngine | None = None
         if plugins:
             listed = eng.scope.include_hostnames
@@ -698,6 +920,7 @@ class ScanSession:
                 on_host=on_host,
                 checks=None if engine_ is None else engine_.check_host,
                 web=web_stage,
+                ssh=ssh_stage,
             ).run(resume=request.resume is not None)
         finally:
             await http.aclose()
@@ -727,10 +950,23 @@ def finalize_findings(
         try:
             store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
             if vulndb_path.is_file():
+                ssh_records = store.ssh_hosts(scan_id)
                 with VulnDb(vulndb_path, read_only=True) as db:
                     result.stale = stale_sources(db, now)
                     states = db.all_sync_states()
                     matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
+                    # Authenticated hosts: packages, kernel and OS end of life
+                    # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
+                    # what matching did, for the report and the diff.
+                    for record in ssh_records:
+                        ssh_result = SshHostResult.load(record)
+                        if not ssh_result.logged_in:
+                            continue  # nothing to match: the record's status says why
+                        ssh_match = ssh_host_findings(db, ssh_result, now)
+                        matched += ssh_match.findings
+                        store.save_ssh_host(
+                            scan_id, record["host"], record | {"matching": ssh_match.record()}
+                        )
                 store.save_findings(scan_id, matched)
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(

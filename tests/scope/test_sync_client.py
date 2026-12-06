@@ -160,6 +160,7 @@ def test_the_allow_list_is_the_data_sources_and_nothing_else() -> None:
         "epss.empiricalsecurity.com",
         "endoflife.date",
         "storage.googleapis.com",
+        "security-metadata.canonical.com",
     }
     for targets in ALLOWED_HOSTS.values():
         assert targets <= set(ALLOWED_HOSTS)

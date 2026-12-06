@@ -1,0 +1,193 @@
+"""The SSH stage: one login per host, then the table's commands for the level.
+
+Runs after the port scan, on hosts that an ``ssh.targets`` entry names (by
+address or by a listed name the host was resolved from). The login itself,
+the host-key check and every command go through ``sussus.net.ssh`` (seen
+here as the :class:`Login` and :class:`Session` protocols); this module
+decides what to run and reads the answers. Design:
+``docs/ssh-auth-scanning.md`` sections 5 and 6.
+
+What runs, in order, on one connection:
+
+1. ``os-release`` (``usr-os-release`` when /etc/os-release gives no ``ID``);
+2. ``uname``;
+3. the one package command that the OS id (then ``ID_LIKE``) names; nothing
+   is probed on an OS Sussus does not know;
+4. at level ``config`` (section 6.3): ``sshd-config``; ``sshd-config-d`` only
+   when that file includes the stock drop-in directory; ``world-writable``.
+"""
+
+from __future__ import annotations
+
+from contextlib import AbstractAsyncContextManager, suppress
+from typing import Protocol
+
+import structlog
+
+from sussus.discovery.models import Host
+from sussus.engagement.ssh import SshPlan, SshTarget, level_rank
+from sussus.net.ssh import CommandOutput, SshFailure
+from sussus.scope.addresses import normalize_ip
+from sussus.ssh.config import sshd_record, world_writable_record
+from sussus.ssh.inventory import CommandRun, SshHostResult, package_format
+from sussus.ssh.parse import PARSERS, parse_os_release, parse_uname
+from sussus.ssh.sshd_config import includes_stock_dropins
+
+log = structlog.get_logger(__name__)
+
+
+class Session(Protocol):
+    host_key: str
+
+    async def run(self, command_id: str) -> CommandOutput: ...
+
+
+class Login(Protocol):
+    @property
+    def plan(self) -> SshPlan: ...
+
+    def identity(self, credential: str) -> str: ...
+
+    def login(
+        self, ip: str, target: SshTarget, *, hostname: str | None = None
+    ) -> AbstractAsyncContextManager[Session]: ...
+
+
+class _Stop(Exception):
+    """A command failed in a way that ends the host's run (the reason is recorded)."""
+
+
+class SshStage:
+    def __init__(self, login: Login, listed_names: frozenset[str]) -> None:
+        self._login = login
+        self._listed = listed_names
+
+    @property
+    def plan(self) -> SshPlan:
+        return self._login.plan
+
+    def entries_for(self, host: Host) -> list[SshTarget]:
+        """Every ``ssh.targets`` entry naming the host by address or listed name."""
+        ip = normalize_ip(host.address)
+        names = [n for n in host.hostnames if n in self._listed]
+        return [
+            t
+            for t in self.plan.targets
+            if t.lists(ip, None) or any(n in t.hostnames for n in names)
+        ]
+
+    def wants(self, host: Host) -> bool:
+        return self.plan.enabled and bool(self.entries_for(host))
+
+    def _hostname(self, host: Host, target: SshTarget) -> str | None:
+        """The listed name to authorise with: one the entry names, else any listed one."""
+        listed = [n for n in host.hostnames if n in self._listed]
+        return next((n for n in listed if n in target.hostnames), listed[0] if listed else None)
+
+    async def run(self, host: Host) -> SshHostResult:
+        entries = self.entries_for(host)
+        if len(entries) != 1:
+            # Two entries would mean two credentials for one host: choosing one
+            # would be guessing by configuration (docs 2.2). None cannot happen
+            # for a host the runner queued, but is not silently skipped either.
+            labels = "; ".join(t.label for t in entries) or "none"
+            result = SshHostResult(host.address, "ambiguous_target")
+            result.notes.append(
+                f"{len(entries)} ssh target entries name this host ({labels}): no login"
+            )
+            return result
+        target = entries[0]
+        result = SshHostResult(
+            host.address,
+            "ssh_port_closed",
+            port=target.port,
+            user=target.user,
+            credential=target.credential,
+            identity=self._login.identity(target.credential),
+        )
+        if not any(
+            s.port == target.port and s.proto == "tcp" and s.state == "open" for s in host.services
+        ):
+            return result
+        try:
+            async with self._login.login(
+                host.address, target, hostname=self._hostname(host, target)
+            ) as session:
+                result.status = "ok"
+                result.host_key = session.host_key
+                with suppress(_Stop):
+                    await self._inventory(session, result)
+                    if level_rank(self.plan.level) >= level_rank("config"):
+                        await self._config(session, result)
+        except SshFailure as exc:
+            if result.status == "ok":
+                raise  # not raised by the login: _inventory records its own failures
+            result.status = exc.code
+            if exc.code == "host_key_mismatch":
+                result.host_key = exc.detail
+        return result
+
+    async def _run(self, session: Session, result: SshHostResult, command_id: str) -> bytes:
+        try:
+            output = await session.run(command_id)
+        except SshFailure as exc:
+            result.commands.append(CommandRun(command_id, error=exc.code))
+            result.notes.append(f"command {command_id}: {exc.code}; remaining commands skipped")
+            raise _Stop from None
+        result.commands.append(
+            CommandRun(
+                command_id,
+                output.exit_status,
+                len(output.stdout),
+                output.truncated,
+                seconds=round(output.seconds, 3),
+            )
+        )
+        return output.stdout
+
+    async def _config(self, session: Session, result: SshHostResult) -> None:
+        config: dict[str, object] = {}
+        result.config = config
+        try:
+            main = await self._run(session, result, "sshd-config")
+            main_run = result.commands[-1]
+            dropins_run, dropins = None, b""
+            if main_run.succeeded and includes_stock_dropins(main.decode("utf-8", "replace")):
+                dropins = await self._run(session, result, "sshd-config-d")
+                dropins_run = result.commands[-1]
+            config["sshd"] = sshd_record(main_run, main, dropins_run, dropins)
+            found = await self._run(session, result, "world-writable")
+            config["world_writable"] = world_writable_record(result.commands[-1], found)
+        except _Stop:
+            stopped = result.commands[-1]
+            reason = f"command {stopped.id} did not finish ({stopped.error})"
+            for part in ("sshd", "world_writable"):
+                config.setdefault(part, {"checked": False, "reason": reason})
+            raise
+
+    async def _inventory(self, session: Session, result: SshHostResult) -> None:
+        run = await self._run(session, result, "os-release")
+        release = parse_os_release(run.decode("utf-8", "replace"))
+        if release is None:
+            run = await self._run(session, result, "usr-os-release")
+            release = parse_os_release(run.decode("utf-8", "replace"))
+        result.os = release
+        kernel = await self._run(session, result, "uname")
+        result.kernel = parse_uname(kernel.decode("utf-8", "replace"))
+        if release is None:
+            result.notes.append("no os-release: operating system not known, packages not read")
+            return
+        fmt = package_format(release)
+        if fmt is None:
+            result.notes.append(
+                f"operating system {release.id!r} has no known package database: packages not read"
+            )
+            return
+        result.package_format = fmt
+        listing = await self._run(session, result, fmt)
+        result.packages = PARSERS[fmt](listing.decode("utf-8", "replace"))
+        if not result.inventory_complete:
+            ran = result.command(fmt)
+            status = None if ran is None else ran.exit_status
+            why = "cut at max_output" if ran and ran.truncated else f"exit status {status}"
+            result.notes.append(f"package list incomplete ({why})")

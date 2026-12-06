@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import io
 import json
 import os
@@ -29,7 +30,7 @@ from sussus.engagement.builder import (
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
-from sussus.logging import configure_logging
+from sussus.logging import add_secrets, configure_logging
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
@@ -65,10 +66,15 @@ from sussus.service.scan import (
     finalize_findings,
     load_checks,
     plan_scan,
+    ssh_confirmation_lines,
+    ssh_credential_names,
+    ssh_fingerprints,
+    ssh_plan,
     start_scan,
     store_path_for,
     write_dry_run,
 )
+from sussus.ssh.credentials import Credentials, CredentialsFileError, load_credentials
 from sussus.store.db import EngagementStore, TriageRecord, TriageState
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
@@ -102,6 +108,8 @@ app.add_typer(plugins_app, name="plugins")
 app.add_typer(audit_app, name="audit")
 app.add_typer(profiles_app, name="profiles")
 app.add_typer(triage_app, name="triage")
+ssh_app = typer.Typer(no_args_is_help=True, help="Authenticated SSH scanning helpers.")
+app.add_typer(ssh_app, name="ssh")
 
 EngagementArg = Annotated[Path, typer.Argument(help="Path to engagement.yaml", show_default=False)]
 ProfilesDirOption = Annotated[
@@ -341,6 +349,15 @@ def scan(
             "with 'session: cookie'. Sent to those targets only; never stored or logged.",
         ),
     ] = None,
+    ssh_credentials: Annotated[
+        Path | None,
+        typer.Option(
+            "--ssh-credentials",
+            metavar="PATH",
+            help="Credentials for the engagement's ssh targets (YAML, chmod 600): key files, "
+            "agent key fingerprints or password prompts by credential name. Never stored.",
+        ),
+    ] = None,
     audit_dir: Annotated[
         Path, typer.Option("--audit-dir", help="Directory for audit logs.")
     ] = Path("audit"),
@@ -417,6 +434,9 @@ def scan(
                 web_session = read_session_file(web_session_file)
             except SessionFileError as exc:
                 _fail(f"--web-session-file: {exc}")
+        credentials = None
+        if ssh_credentials is not None:
+            credentials = _ssh_credentials(loaded, profile, ssh_credentials)
         request = ScanRequest(
             loaded=loaded,
             planned=planned,
@@ -434,7 +454,10 @@ def scan(
             profile=profile,
             production_confirmation=confirm_production,
             web_session=web_session,
+            ssh_credentials=credentials,
         )
+        for line in ssh_confirmation_lines(request.ssh):
+            typer.echo(line)
         _live_scan(request, confirm_authorization)
         return
     try:
@@ -461,6 +484,8 @@ def scan(
     for line in _describe_scope(loaded):
         typer.echo(line)
     _print_plan(planned.plan, profile)
+    for line in ssh_confirmation_lines(ssh_plan(loaded, profile)):
+        typer.echo(line)
     typer.echo("")
     for line in audit_lines:
         typer.echo(line)
@@ -534,6 +559,80 @@ def _report_findings(
         )
     if len(found) > 15:
         typer.echo(f"  ... and {len(found) - 15} more (stored with the scan)")
+
+
+def _ssh_credentials(loaded: LoadedEngagement, profile: ScanProfile, path: Path) -> Credentials:
+    """Read --ssh-credentials, asking for passphrases and passwords without echo."""
+    if not ssh_plan(loaded, profile).enabled:
+        _fail(
+            "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
+            "engagement or the profile; nothing was sent)"
+        )
+    prompt = (lambda text: getpass.getpass(text)) if sys.stdin.isatty() else None
+    try:
+        credentials = load_credentials(path, ssh_credential_names(loaded, profile), prompt)
+    except CredentialsFileError as exc:
+        _fail(f"--ssh-credentials: {exc}")
+    for length in add_secrets(credentials.secrets):
+        typer.echo(
+            f"Warning: an SSH password or passphrase of {length} characters is too short to be "
+            "redacted from logs by value",
+            err=True,
+        )
+    return credentials
+
+
+@ssh_app.command("fingerprints")
+def ssh_fingerprints_command(
+    file: Annotated[Path, typer.Argument(help="Engagement YAML file.")],
+    confirm_authorization: Annotated[
+        str | None,
+        typer.Option(
+            "--confirm-authorization",
+            metavar="ENGAGEMENT_ID",
+            help="Confirm authorisation non-interactively by repeating the engagement id.",
+        ),
+    ] = None,
+    operator: Annotated[
+        str | None, typer.Option("--operator", help="Name recorded in the audit log.")
+    ] = None,
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Directory for audit logs.")
+    ] = Path("audit"),
+) -> None:
+    """Print the host keys the engagement's SSH hosts offer, to pin them.
+
+    Completes SSH key exchange only: no credential is sent and nothing is written
+    but the audit log. A key seen over the network is only as trustworthy as the
+    network: compare it with the one on the host before pinning it.
+    """
+    loaded = _load(file)
+    os_user = _os_user()
+    identity = {"os_user": os_user, "operator": (operator or "").strip() or os_user}
+    interactive = sys.stdin.isatty()
+    try:
+        rows = ssh_fingerprints(
+            loaded,
+            identity=identity,
+            audit_path=audit_path_for(audit_dir, loaded.engagement.info.id),
+            confirmation=confirm_authorization,
+            prompt=(lambda text: str(typer.prompt(text, prompt_suffix="")))
+            if interactive
+            else None,
+        )
+    except ScanRefused as exc:
+        _fail(exc.message, exc.code)
+    for row in rows:
+        where = f"{row.ip}:{row.port}" if row.ip else f"{row.target}:{row.port}"
+        if row.problem:
+            typer.echo(f"{where}  no key: {row.problem}")
+            continue
+        state = "pinned" if row.pinned else "not pinned"
+        typer.echo(f"{where}  {row.key_line}  {row.fingerprint}  ({state})")
+    typer.echo(
+        "Compare each fingerprint with the server's own before pinning it: "
+        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+    )
 
 
 def _live_scan(

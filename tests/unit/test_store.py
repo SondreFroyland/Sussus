@@ -379,3 +379,30 @@ class TestSchema4Triage:
         db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
         db.close()
         assert EngagementStore.read_only(path).triage() == {}
+
+
+class TestSchema5SshHosts:
+    def test_host_record_is_replaced_on_resume(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        store.save_ssh_host(scan, "10.0.0.5", {"host": "10.0.0.5", "status": "timeout"})
+        store.save_ssh_host(scan, "10.0.0.5", {"host": "10.0.0.5", "status": "ok"})
+        store.save_ssh_host(scan, "10.0.0.1", {"host": "10.0.0.1", "status": "auth_failed"})
+        assert [(h["host"], h["status"]) for h in store.ssh_hosts(scan)] == [
+            ("10.0.0.1", "auth_failed"),
+            ("10.0.0.5", "ok"),
+        ]
+        assert store.ssh_hosts("other") == []
+
+    def test_a_schema_4_store_is_upgraded_and_read_only_reads_as_empty(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).ssh_hosts("s") == []
+        store = EngagementStore(path)  # opened for writing: the table is added
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        store.save_ssh_host(scan, "10.0.0.5", {"host": "10.0.0.5", "status": "ok"})
+        assert len(store.ssh_hosts(scan)) == 1

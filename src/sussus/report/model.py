@@ -74,6 +74,8 @@ class ReportData:
     check_names: Mapping[str, str] = field(default_factory=dict)
     # One summary per web target the scan finished (store.web_targets).
     web_targets: list[dict[str, Any]] = field(default_factory=list)
+    # One record per host the SSH stage handled (store.ssh_hosts), logged in or not.
+    ssh_hosts: list[dict[str, Any]] = field(default_factory=list)
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -185,4 +187,5 @@ def build_report(
         diff=diff,
         check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
         web_targets=store.web_targets(scan_id),
+        ssh_hosts=store.ssh_hosts(scan_id),
     )

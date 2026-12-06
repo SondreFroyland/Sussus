@@ -73,6 +73,31 @@ brackets):
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
 
+Authenticated (SSH) findings (``f.via`` starts with ``ssh:``) are decided by
+these rules instead (docs/ssh-auth-scanning.md 8.3), after rule 0:
+
+S1. The newer scan has no SSH record for ``f.host`` -> not re-tested
+    [``ssh_not_run``]; the record says no login happened -> not re-tested
+    [``host_key_unverified`` for a host key that did not match or was not
+    known, else ``login_failed``], with the login result as detail.
+SC. A level-config finding (``sshd-*``, ``world-writable-system-path``):
+    its check ran in the newer scan (``ssh.checks.check_state``: the config
+    record says ``checked``) -> closed [``check_ran``]; else not re-tested
+    [``config_not_checked``] with the record's reason (level config not
+    run, file not readable, ``find`` missing, a command that did not finish).
+    Rules S2-S5 are for the inventory findings.
+S2. The command the finding rests on (``f.via`` minus ``ssh:``: ``dpkg``,
+    ``apk``, ``os-release``) did not run to the end with exit 0, or the
+    package list is incomplete -> not re-tested [``command_failed``].
+S3. Matching did not run on the host (no vulnerability database), or, for
+    package and reboot findings, the database had no advisories for the
+    host's release -> not re-tested [``no_database``].
+S4. A kernel finding (a kernel source package, or ``kernel-reboot-pending``)
+    and the newer scan found no installed package for the running kernel
+    -> not re-tested [``kernel_not_matched``].
+S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
+    the operating system was upgraded, or the host booted the new kernel.
+
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
 the newer scan are new.
@@ -91,10 +116,13 @@ from urllib.parse import urlsplit
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
+from sussus.matching.distro import PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID, finding_package
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
+from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
+from sussus.ssh.inventory import LOGGED_IN
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
 from sussus.web.probes import INCLUSION, TRAVERSAL
@@ -130,6 +158,8 @@ class ScanSnapshot:
     # masked URLs of the pages it crawled.
     web_targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The SSH stage's host records (with what matching did), by host address.
+    ssh_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -149,6 +179,7 @@ class ScanSnapshot:
                 )
                 for t in store.web_targets(scan_id)
             },
+            ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
         )
 
 
@@ -219,6 +250,8 @@ def _gone(
 
     if f.web_target:
         return _web_gone(f, new, not_retested)
+    if f.via.startswith("ssh:"):
+        return _ssh_gone(f, new, not_retested)
     if no_check_data:
         return not_retested("no_check_data")
     host = hosts.get(f.host)
@@ -300,6 +333,45 @@ def _web_gone(
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.location not in new.web_pages.get(f.web_target, frozenset()):
         return not_retested("page_not_crawled", "")
+    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+_HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
+
+
+def _ssh_gone(
+    f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
+) -> DiffEntry:
+    """Rules S1-S5 and SC of the module docstring."""
+    record = new.ssh_hosts.get(f.host)
+    if record is None:
+        return not_retested("ssh_not_run", "")
+    status = str(record.get("status", ""))
+    if status != LOGGED_IN:
+        reason = "host_key_unverified" if status in _HOST_KEY_RESULTS else "login_failed"
+        return not_retested(reason, status)
+    if f.plugin_id in CONFIG_PLUGIN_IDS:
+        checked, why = check_state(record, f.plugin_id)
+        if not checked:
+            return not_retested("config_not_checked", why)
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    command = f.via.removeprefix("ssh:")
+    runs = [c for c in record.get("commands") or [] if isinstance(c, dict)]
+    run = next((c for c in runs if c.get("id") == command), None)
+    if run is None or run.get("exit_status") != 0 or run.get("error") or run.get("truncated"):
+        return not_retested("command_failed", command)
+    if command == record.get("package_format") and not record.get("inventory_complete"):
+        return not_retested("command_failed", f"{command}: incomplete")
+    matching = record.get("matching")
+    if not isinstance(matching, dict):
+        return not_retested("no_database", "")
+    if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
+        return not_retested("no_database", str(matching.get("release") or ""))
+    kernel_sources = matching.get("kernel_sources") or []
+    package = finding_package(f.title) if f.plugin_id == PACKAGE_PLUGIN_ID else None
+    kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
+    if kernel and not matching.get("kernel"):
+        return not_retested("kernel_not_matched", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 

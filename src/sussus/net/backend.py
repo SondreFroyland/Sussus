@@ -13,13 +13,17 @@ import socket
 import ssl
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import httpx
 
 from sussus.net.session import TlsResult
 from sussus.scope.addresses import InvalidAddressError, IPAddress, normalize_ip
-from sussus.scope.guard import Permit, ScopeGuard
+from sussus.scope.guard import LoginPermit, Permit, ScopeGuard
+
+if TYPE_CHECKING:
+    from sussus.engagement.ssh import HostKey
+    from sussus.net.ssh import SshAuth, SshConnection
 
 # Larger than any real scan of one batch; the XML parser has the same limit.
 MAX_NMAP_OUTPUT = 64 * 1024 * 1024
@@ -66,6 +70,17 @@ class NetBackend(Protocol):
     async def run_nmap(
         self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
     ) -> ProcessResult: ...
+
+    async def ssh_connect(
+        self,
+        permit: Permit,
+        login: LoginPermit,
+        auth: SshAuth,
+        trusted: tuple[HostKey, ...],
+        connect_timeout: float,
+    ) -> SshConnection: ...
+
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey: ...
 
 
 async def _read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
@@ -204,6 +219,30 @@ class LiveBackend:
             await asyncio.shield(_stop_process(process))
         return ProcessResult(process.returncode or 0, stdout, stderr)
 
+    async def ssh_connect(
+        self,
+        permit: Permit,
+        login: LoginPermit,
+        auth: SshAuth,
+        trusted: tuple[HostKey, ...],
+        connect_timeout: float,
+    ) -> SshConnection:
+        if permit.proto != "tcp" or permit.port is None:
+            raise ValueError("permit is not for a TCP port")
+        self._guard.verify_login(login, permit)
+        # Imported here: sussus.net.ssh builds on GuardedNet, which imports this module.
+        from sussus.net.ssh import open_ssh
+
+        return await open_ssh(permit, login, auth, trusted, connect_timeout=connect_timeout)
+
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey:
+        if permit.proto != "tcp" or permit.port is None:
+            raise ValueError("permit is not for a TCP port")
+        self._guard.verify(permit)
+        from sussus.net.ssh import fetch_host_key
+
+        return await fetch_host_key(permit, connect_timeout=connect_timeout)
+
 
 class _RefusingTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -229,3 +268,16 @@ class DryRunBackend:
         self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
     ) -> ProcessResult:
         raise DryRunViolationError("Nmap run attempted during dry run")
+
+    async def ssh_connect(
+        self,
+        permit: Permit,
+        login: LoginPermit,
+        auth: SshAuth,
+        trusted: tuple[HostKey, ...],
+        connect_timeout: float,
+    ) -> SshConnection:
+        raise DryRunViolationError(f"SSH login to {permit.ip}:{permit.port} during dry run")
+
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey:
+        raise DryRunViolationError(f"SSH key exchange with {permit.ip}:{permit.port} in dry run")

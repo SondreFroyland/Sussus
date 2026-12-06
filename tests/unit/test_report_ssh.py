@@ -1,0 +1,169 @@
+"""The report's "Authenticated scan (SSH)" section and the JSON ``ssh_hosts``."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from sussus.report.exports import report_to_dict
+from sussus.report.html import render_html
+from sussus.report.model import Lang, build_report
+from sussus.ssh.inventory import CommandRun, SshHostResult
+from sussus.ssh.parse import Kernel, OsRelease, Package
+from sussus.store.db import EngagementStore
+
+NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def _store(tmp_path: Path) -> tuple[EngagementStore, str]:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(
+        engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
+    )
+    ok = SshHostResult(
+        "10.20.0.5",
+        "ok",
+        user="sussus-scan",
+        credential="ops-key",
+        identity="ssh-ed25519 SHA256:abc",
+        host_key="SHA256:host",
+        os=OsRelease("debian", "12", "bookworm", (), "Debian GNU/Linux 12 (bookworm)"),
+        kernel=Kernel("Linux", "6.1.0-18-amd64", "x86_64"),
+        package_format="dpkg",
+        packages=[Package("openssl", "3.0.11-1~deb12u2", "amd64", "openssl", "3.0.11-1~deb12u2")],
+        commands=[CommandRun("os-release", 0, 200), CommandRun("uname", 0, 30),
+                  CommandRun("dpkg", 0, 9000)],
+    )  # fmt: skip
+    failed = SshHostResult("10.20.0.6", "auth_failed", user="sussus-scan", credential="ops-key")
+    store.save_ssh_host(scan, ok.host, ok.record())
+    store.save_ssh_host(scan, failed.host, failed.record())
+    return store, scan
+
+
+@pytest.mark.parametrize(
+    ("lang", "heading", "failed"),
+    [("en", "Authenticated scan (SSH)", "authentication failed"),
+     ("nb", "Autentisert skann (SSH)", "autentisering feilet")],
+)  # fmt: skip
+def test_html_section(tmp_path: Path, lang: Lang, heading: str, failed: str) -> None:
+    store, scan = _store(tmp_path)
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert heading in page and failed in page
+    assert "Debian GNU/Linux 12 (bookworm)" in page and "6.1.0-18-amd64" in page
+    assert "os-release, uname, dpkg" in page
+    assert 'href="#ssh"' in page
+
+
+def test_no_section_without_ssh(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(
+        engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
+    )
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert "Authenticated scan (SSH)" not in page
+
+
+def test_json_carries_the_inventory(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path)
+    data = report_to_dict(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    hosts = {h["host"]: h for h in data["ssh_hosts"]}
+    assert hosts["10.20.0.5"]["packages"] == [
+        ["openssl", "3.0.11-1~deb12u2", "amd64", "openssl", "3.0.11-1~deb12u2"]
+    ]
+    assert hosts["10.20.0.5"]["inventory_complete"] is True
+    assert hosts["10.20.0.6"]["status"] == "auth_failed"
+
+
+@pytest.mark.parametrize(
+    ("lang", "missing", "kind", "no_data"),
+    [
+        ("en", "1 packages missing updates", "Missing security update (authenticated)",
+         "no advisory data for this release"),
+        ("nb", "1 pakker mangler oppdateringer", "Manglende sikkerhetsoppdatering (autentisert)",
+         "ingen advisory-data for denne versjonen"),
+    ],
+)  # fmt: skip
+def test_matching_results_and_findings(
+    tmp_path: Path, lang: Lang, missing: str, kind: str, no_data: str
+) -> None:
+    from sussus.findings.models import Confidence, Evidence, Finding, Severity
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    matching = {
+        "release": "debian:12",
+        "data": True,
+        "packages_matched": 1,
+        "packages_missing_updates": 1,
+        "no_fix_cves": 7,
+        "kernel": "",
+        "notes": ["kernel not matched: no installed package for the running kernel"],
+    }
+    store.save_ssh_host(scan, ok["host"], ok | {"matching": matching})
+    finding = Finding(
+        id=Finding.new_id("10.20.0.5", "tcp", None, "ssh-package-update", "pkg:openssl"),
+        host="10.20.0.5",
+        port=None,
+        plugin_id="ssh-package-update",
+        via="ssh:dpkg",
+        title="Security updates missing: openssl (installed 3.0.11-1~deb12u2, fixed in 3.0.15-1)",
+        severity=Severity.HIGH,
+        severity_source="cna:openssl CVSS 3.1 (CVE-2026-1)",
+        cve=("CVE-2026-1",),
+        confidence=Confidence.CONFIRMED,
+        evidence=Evidence(summary="Installed openssl 3.0.11-1~deb12u2 (debian:12); DSA-1-1."),
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    store.save_findings(scan, [finding])
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert missing in page and "7 " in page and "(debian:12)" in page
+    assert kind in page
+    assert "kernel not matched" in page
+    assert "Security updates missing: openssl" in page
+
+    # A release without data is flagged instead of showing zero.
+    store.save_ssh_host(scan, ok["host"], ok | {"matching": matching | {"data": False}})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert no_data in page
+    data = report_to_dict(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    (host,) = [h for h in data["ssh_hosts"] if h["status"] == "ok"]
+    assert host["matching"]["no_fix_cves"] == 7
+
+
+@pytest.mark.parametrize(
+    ("lang", "column", "read", "not_checked", "kind"),
+    [("en", "Configuration", "sshd_config read", "not checked",
+      "SSH server configuration (authenticated)"),
+     ("nb", "Konfigurasjon", "sshd_config lest", "ikke kontrollert",
+      "SSH-serverens konfigurasjon (autentisert)")],
+)  # fmt: skip
+def test_config_column_and_findings(
+    tmp_path: Path, lang: Lang, column: str, read: str, not_checked: str, kind: str
+) -> None:
+    from sussus.ssh.checks import config_findings
+    from tests.unit.test_ssh_config_checks import recorded
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    weak = recorded("lab180")
+    store.save_ssh_host(scan, ok["host"], ok | {"config": weak.config})
+    weak.host = ok["host"]
+    store.save_findings(scan, config_findings(weak, NOW))
+    rocky = recorded("lab183")
+    store.save_ssh_host(scan, "10.20.0.7", ok | {"host": "10.20.0.7", "config": rocky.config})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert column in page and read in page and kind in page
+    assert "2 " in page and "SSH server permits root login (PermitRootLogin yes)" in page
+    assert f"sshd_config: {not_checked}" in page and "find is not installed" in page
+    data = report_to_dict(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    hosts = {h["host"]: h for h in data["ssh_hosts"]}
+    assert hosts["10.20.0.7"]["config"]["sshd"]["checked"] is False
+
+
+def test_no_config_column_at_level_inventory(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path)
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert "Configuration</th>" not in page

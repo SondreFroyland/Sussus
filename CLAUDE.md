@@ -103,10 +103,36 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
   honoured by `report` (own "suppressed" section, JSON `suppressed`, CSV columns) and
   `diff` (marks only). Decision log "Triage".
+- Authenticated SSH scanning (2026-12-06, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`;
+  design `docs/ssh-auth-scanning.md`, approved): S1 built (engagement `ssh:`,
+  `--ssh-credentials`, `net/ssh.py` on asyncssh, `ssh/` stage and parsers, store schema 5,
+  report section, `sussus ssh fingerprints`). Lab .180-.185 (`lab/compose.d/sshauth.yml`,
+  `lab/sshauth/`), tests `test_ssh_*` in `test_lab.py`: passed against a scratch IPv4 lab in
+  a cloud session and in the CI lab job (PR #10: 25 passed, job 42 of its 60 minutes);
+  not yet in the owner's WSL (decision log "Authenticated SSH, S1 lab").
+- SSH S2 (2026-12-06, same branch): vulndb schema 2 (`distro_fix`, `distro_open`), sources
+  `debian`/`alpine` (OSV export zips) and `ubuntu` (Canonical's `osv-all.tar.xz`) in
+  `vulndb/sources/distro.py`, comparators `matching/pkgversion.py` (checked against dpkg,
+  `rpm.vercmp`, apk-tools), `matching/distro.py` (`ssh-package-update`, `os-eol`,
+  `kernel-reboot-pending`), report column and `matching` record, diff rules S1-S5 for
+  `ssh:` findings. Lab test `test_ssh_findings_from_distribution_advisories_and_their_diff`
+  builds a frozen DB from `tests/fixtures/vulndb/distro/*-slice.*`; passed in a cloud
+  scratch lab and in CI's lab job (788f469), not yet in WSL. A real `db sync` of the new sources has not
+  run (decision log "Authenticated SSH, S2").
+- SSH S3 (2026-12-06, same branch): level `config`: `ssh/sshd_config.py` (sshd's rules,
+  checked with `sshd -T`), `ssh/config.py` (record), `ssh/checks.py` (findings
+  `sshd-permit-root-login`, `sshd-password-auth`, `sshd-empty-passwords`,
+  `world-writable-system-path`, stored by the runner without a database), diff rule SC,
+  report column. Commands `sshd-config-d` (names unreadable files) and `world-writable`
+  (`-print0`) changed. Fixtures `tests/fixtures/ssh/lab18x`, `ubuntu2404`. Lab test
+  `test_ssh_level_config_finds_every_planted_case` passed in a cloud scratch lab and in
+  CI's lab job (320ee0a: 27 passed, pytest 48 minutes, job 50 of its 60), not yet in WSL
+  (decision log "Authenticated SSH, S3"). The lab job prints its 15 slowest tests. Next: S4 (`sudo: true`) only if
+  the owner approves it.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its
-  60-minute timeout at b159ff3; the infra and ELMAH families start in a second wave), job `package` (wheel installed outside the checkout).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 50 minutes of its
+  60-minute timeout at 320ee0a, up from 40 at 788f469; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 
@@ -147,7 +173,9 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   (`authorize_lookup`). Never let a library follow redirects or resolve DNS.
 - Sussus's own HTTP client is limited to GET/HEAD/OPTIONS (Nmap's -sV version scripts are
   accepted as they are: decision log, phase 6). No state-changing requests, no credential
-  guessing (this is why UDP/161 is not scanned), no evasion techniques.
+  guessing (this is why UDP/161 is not scanned), no evasion techniques. The one login is
+  authenticated SSH scanning (`docs/ssh-auth-scanning.md`): one operator-supplied identity
+  per listed host, once per scan, commands only from `net/ssh.py`'s table.
 - Audit records take JSON-native values only (str/int/float/bool/None/list/dict).
 - Unit tests never touch the network except 127.0.0.1. New network code gets a
   `FakeBackend` test in `tests/scope/`. Lab tests assert canary silence only after a

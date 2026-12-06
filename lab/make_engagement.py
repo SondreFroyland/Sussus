@@ -4,6 +4,8 @@ Usage:
     python lab/make_engagement.py > lab/work/engagement.yaml
     python lab/make_engagement.py --id LAB-TLS --include 172.28.0.40-172.28.0.49 \\
         > lab/work/engagement-tls.yaml
+    python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.185 \\
+        --ssh inventory > lab/work/engagement-ssh.yaml
 
 A real engagement has a window agreed with the client. The lab generates a
 short one at run time so that no long-lived "always open" file exists. A
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 DEFAULT_INCLUDE = ["172.28.0.0/24", "fd00:28::10", "www.lab.test"]
 
@@ -50,10 +53,39 @@ limits:
 """
 
 
+KEYS = Path(__file__).with_name("sshauth") / "keys"
+# The SSH login targets (compose.d/sshauth.yml): address, credential name, pinned host key.
+# .184 is in scope but not listed; .185 is listed with a key it does not serve.
+SSH_TARGETS = (
+    ("172.28.0.180", "lab-key", "host_180_ed25519.pub"),
+    ("172.28.0.181", "lab-password", "host_181_ed25519.pub"),
+    ("172.28.0.182", "lab-key", "host_182_ed25519.pub"),
+    ("172.28.0.183", "lab-key", "host_183_ed25519.pub"),
+    ("172.28.0.185", "lab-key", "host_185_pinned_ed25519.pub"),
+)
+
+
+def ssh_section(level: str) -> str:
+    """The engagement's ``ssh`` section: one entry per host, each with its own pin."""
+    lines = ["", "ssh:", f"  level: {level}", "  targets:"]
+    for address, credential, key in SSH_TARGETS:
+        public = " ".join((KEYS / key).read_text(encoding="ascii").split()[:2])
+        lines += [
+            f'    - hosts: ["{address}"]',
+            "      user: sussus-scan",
+            f"      credential: {credential}",
+            f'      host_keys: ["{public}"]',
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--id", default="LAB-LOCAL-001")
     parser.add_argument("--include", action="append", help="scope entry (repeatable)")
+    parser.add_argument(
+        "--ssh", choices=("inventory", "config"), help="add the sshauth targets at this level"
+    )
     args = parser.parse_args()
     now = datetime.now(UTC).replace(microsecond=0)
     entries = args.include or DEFAULT_INCLUDE
@@ -63,7 +95,8 @@ def main() -> None:
             start=(now - timedelta(minutes=5)).isoformat(),
             end=(now + timedelta(hours=4)).isoformat(),
             include="\n".join(f"    - {entry}" for entry in entries),
-        ),
+        )
+        + (ssh_section(args.ssh) if args.ssh else ""),
         end="",
     )
 

@@ -704,6 +704,118 @@ Could not be re-checked:
 
 Samples: `tests/fixtures/vulndb/osv/README.md`, `tests/fixtures/vulndb/osv/GHSA-gxr4-xjj5-5px2.json`, `tests/fixtures/vulndb/osv/GHSA-m9gf-397r-hwpg.json`, `tests/fixtures/vulndb/osv/modified_id.head.csv`, `tests/fixtures/vulndb/osv/modified_id.tail.csv`
 
+## OSV (distribution advisories)
+
+Checked 2026-12-06 for authenticated SSH scanning (`docs/ssh-auth-scanning.md` 7.1). Two
+research agents read the pages listed at the end; the record layout and sizes were then
+fetched again by hand, and the package-database formats were checked in stock containers.
+
+| Fact | Value | Source |
+|---|---|---|
+| Bulk export | `https://osv-vulnerabilities.storage.googleapis.com/<ECOSYSTEM>/all.zip`, newest-first index `<ECOSYSTEM>/modified_id.csv` (`<RFC 3339 time>,<id>`) | osv.dev data page; fetched |
+| Ecosystem names | `Debian`, `Ubuntu`, `Alpine`, `Red Hat`, `Rocky Linux`, `AlmaLinux`, `SUSE`, `openSUSE` (and others); no Fedora | `ecosystems.txt` |
+| Release | inside each record: `affected[].package.ecosystem` = `Debian:12`, `Ubuntu:22.04:LTS`, `Ubuntu:Pro:18.04:LTS`, `Alpine:v3.20`, `Rocky Linux:9`, `Red Hat:enterprise_linux:9::appstream`. Per-release zips exist but were last modified 2024-10 and are not listed | records; HEAD |
+| Size (2026-12-05) | Debian 90,885,277 B; Ubuntu 931,887,431 B; Alpine 10,218,049 B; Red Hat 31 MB; Rocky 6.5 MB; AlmaLinux 7.8 MB | HEAD |
+| Package name | Debian, Ubuntu: source package (`purl ...?arch=source&distro=bookworm`); Alpine: origin; Red Hat, Rocky, Alma: binary RPM | records; OSV schema |
+| CVE link | `upstream` (`["CVE-2023-4863", "DEBIAN-CVE-2023-4863"]` in DSA-5496-1); `aliases` empty in distro records; Ubuntu also `related` | records |
+| Duplicates | one CVE as `DEBIAN-CVE-*` and `DSA`/`DLA`, as `UBUNTU-CVE-*` and `USN` | records |
+| Range | one `ECOSYSTEM` range `introduced "0"`, `fixed "<distro version>"`; no `fixed` = no fix yet; epochs possible (`1:...`; always in RPM) | records; schema |
+| Extra fields | Debian `ecosystem_specific.urgency` (`unimportant`, ...); Ubuntu `ecosystem_specific.binaries` and `availability` | records |
+| Coverage | `DEBIAN-CVE-*` only for Debian 12, 13, 14; older releases through DSA/DLA only. Alpine data is fix-only (secdb) | research notes |
+| Licence | Ubuntu CC-BY-SA 4.0; Alpine secdb CC-BY-SA 4.0; Red Hat, SUSE CC-BY 4.0; Rocky BSD; AlmaLinux MIT; Debian (OSV's conversion) CC-BY 4.0, the tracker itself states no terms | OSV data page; Canonical, Alpine, Red Hat pages |
+
+Package databases on the targets (stock images, 2026-12-06):
+
+| Distribution | Command | Checked |
+|---|---|---|
+| Debian 12 | `dpkg-query -W -f '${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n'` | prints `ii \tadduser\t3.134\tadduser\t3.134` (status is three characters, `ii ` with a space); fields documented "since dpkg 1.16.2" |
+| Rocky 9 (rpm 4.16.1.3), CentOS 7 (rpm 4.11.3) | `rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n'` | `tzdata\t0\t2026f\t1.el9_8\tnoarch\ttzdata-2026f-1.el9_8.src.rpm`; `EPOCHNUM` works on 4.11 |
+| Alpine 3.20 (apk-tools 2.14.4) | `cat /lib/apk/db/installed` | blank-line separated records with `P:` name, `V:` version, `A:` arch, `o:` origin (`P:openssh-server`, `V:9.7_p1-r6`, `o:openssh`), plus `F:`/`R:`/`Z:` per file |
+| `sshd_config` modes | | Debian 12, Alpine 3.20: `-rw-r--r--`; Rocky 9: `-rw-------`, and `sshd_config.d` is `drwx------` |
+| Kernel package | | Debian 12: `linux-image-amd64` 6.1.192-3 depends on `linux-image-6.1.0-57-amd64 (= 6.1.192-3)`; Ubuntu 24.04: `linux-image-6.8.0-155-generic`, `Source: linux-signed`, `Version: 6.8.0-155.155` |
+
+Version comparison: dpkg from Debian Policy 5.6.12; rpm from rpm-version(7); apk from
+apk-tools 2.14.4 `src/version.c` (GPL-2.0-only: the algorithm was read there and written
+anew, nothing copied). The comparators' tests use pairs whose order was taken from the
+tools themselves (`dpkg --compare-versions`, `rpm.vercmp`, `apk version -t`).
+
+Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball):
+
+- **Ubuntu download.** `https://security-metadata.canonical.com/osv/osv-all.tar.xz`
+  (70,003,356 B, `last-modified` 2026-12-04 20:01 UTC when fetched on 2026-12-06 17:28)
+  holds `osv/usn/USN-*.json`, `osv/lsn/LSN-*.json` and `osv/cve/<year>/UBUNTU-CVE-*.json`:
+  78,722 records against 78,884 ids in OSV's `Ubuntu/modified_id.csv`. No id is in the
+  tarball only; every one of the 162 missing from it was modified on 2026-12-05, after the
+  tarball was built. Sixty records sampled at random: 52 have the same `affected`
+  (package, ecosystem, ranges, versions, binaries) and the same CVE set; the 8 that differ
+  were all modified after the tarball. OSV adds the plain CVE id to `upstream`
+  (`["CVE-2024-48916", "UBUNTU-CVE-2024-48916"]`) and fills `related`; Canonical's
+  `upstream` has only `UBUNTU-CVE-*`, so the adapter derives `CVE-x` from `UBUNTU-CVE-x`.
+  Decision: the Canonical tarball (70 MB instead of 932 MB), with a lag of up to about two
+  days, recorded as the Ubuntu data date.
+- **Ubuntu ecosystems.** Plain releases (`Ubuntu:22.04:LTS`, `Ubuntu:24.04:LTS`,
+  `Ubuntu:25.10`, `Ubuntu:26.04:LTS`, ...) and Pro/FIPS/Realtime/BlueField variants
+  (`Ubuntu:Pro:20.04:LTS`, `Ubuntu:Pro:FIPS-updates:22.04:LTS`, ...). v1 reads the plain
+  release only; a host with Ubuntu Pro (ESM) packages is matched against the plain
+  release, so a fix published only in Pro shows as "no fix" (the report says so).
+- **No-fix volume.** `UBUNTU-CVE-*` records carry 2,951,357 affected entries without a
+  `fixed` event (kernel flavours make most of them). They are stored per (release,
+  package) as a list of CVE ids, not row by row; only counts are reported.
+- **Kernel source names.** Neither export names a `linux-signed*` source. Ubuntu 24.04
+  lists `linux`, `linux-hwe-6.11`, `linux-aws`, ... (56 `linux*` names), with the image
+  binaries' versions (`6.8.0-100.100`) equal to the source version: `linux-signed-<x>` maps
+  to `linux-<x>`. Debian lists `linux` (60,501 entries) and `linux-6.12` and older
+  `linux-<version>` names; `linux-signed-<arch>` maps to `linux`.
+- **Debian record kinds** in the export: `DEBIAN-CVE` 67,229, `DSA` 6,755, `DLA` 5,160,
+  `DTSA` 207, and 290 records whose id is the CVE itself (`CVE-2004-2462`, old releases, no
+  `upstream`). For `Debian:12`, 18,626 (package, CVE) pairs have both a DSA/DLA/DTSA and a
+  `DEBIAN-CVE` row; they disagree in 17, all `lxd` with `DEBIAN-CVE` urgency
+  `end-of-life` and no fix while the DSA has one. `DEBIAN-CVE` urgencies for `Debian:12`:
+  `not yet assigned`, `low`, `medium`, `high`, `unimportant`, `end-of-life`. Rule: a DSA,
+  DLA or DTSA fixed version wins; else a `DEBIAN-CVE` fixed version unless the urgency is
+  `unimportant`; else no fix (counted).
+- **Alpine** export: 11,920 `ALPINE-CVE-*` records, every affected entry with a `fixed`
+  event (fix-only), ecosystems `Alpine:v3.3` to `Alpine:v3.25`; `VERSION_ID` `3.17.0` is
+  `Alpine:v3.17`.
+- **Advisory pages** (the records' own `references`; each fetched again on 2026-12-06,
+  HTTP 200): `https://security-tracker.debian.org/tracker/<DSA|DLA|DTSA id or CVE id>`,
+  `https://ubuntu.com/security/notices/<USN id>`, `https://ubuntu.com/security/<CVE id>`,
+  `https://security.alpinelinux.org/vuln/<CVE id>` (answers 406 unless the request
+  accepts `text/html`, as a browser's does). The adapter derives the link from the
+  advisory id instead of storing it per row (`DistroFix.url`).
+- **Adapter run** on the downloaded exports (2026-12-06, a fake client, since cloud
+  sessions cannot run `db sync`): Alpine 2 s, 121,101 fixes; Debian 7 s, 238,809; Ubuntu
+  113 s, 1,220,608 fixes and 2.39 million no-fix entries in 16,156 lists; database 191 MB.
+
+Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
+(urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which
+sorts below it. A `DEBIAN-CVE` fixed version without the release's `~debNNuN` suffix can
+therefore be a version that never reached that release; the matcher prefers DSA/DLA rows
+and treats `unimportant` as "no fix to install" (decision log, phase S2).
+
+Pages: osv.dev data page, OSV schema, `ecosystems.txt`, the sampled records DSA-5496-1,
+DEBIAN-CVE-2023-4863, USN-6369-1, ALPINE-CVE-2023-4863, RHSA/RLSA/ALSA samples; Debian
+security tracker; Canonical security-metadata; secdb.alpinelinux.org; Red Hat security
+data; Debian Policy; man pages dpkg-query(1), rpm-version(7), rpm-queryformat(7),
+apk-package(5), apk(8); Debian kernel handbook; packages.debian.org.
+
+## sshd_config and find (authenticated SSH, level config)
+
+Checked 2026-12-06 for S3 (`docs/ssh-auth-scanning.md` 6.3) by running `sshd -T` and the
+table's commands in the lab images, not from memory. sshd_config(5) describes the same
+rules; the runs below are what the checks rely on.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Defaults | `PermitRootLogin` `without-password` (= `prohibit-password`), `PasswordAuthentication yes`, `PermitEmptyPasswords no` | `sshd -T` on stock configs: Debian 12 (OpenSSH 9.2p1), Alpine 3.17 (openssh from v3.17), Rocky 9 (9.9p1-17.el9_9, compiled defaults) |
+| First value wins | `PasswordAuthentication yes` then `no` gives `yes` | `sshd -T -f` |
+| Case, syntax | keywords and `yes`/`no` are case-insensitive; `Keyword=value`, a quoted value and a trailing `# comment` are accepted | `sshd -T -f` |
+| Match | a matching block overrides the global value; among matching blocks the first value wins; `Match all` applies to every connection; a later non-matching block does not | `sshd -T -C user=...,host=...,addr=...` |
+| Include | content is read where the `Include` line stands and inherits that line's Match context; a `Match` inside an included file ends at that file's end; a relative path is under `/etc/ssh`; a missing file is no error | same |
+| Stock layout | Debian 12: `Include /etc/ssh/sshd_config.d/*.conf` on line 12, `sshd_config` 0644, `sshd_config.d` 0755 and empty. Alpine 3.17: no `Include`, no `sshd_config.d`. Rocky 9: `Include /etc/ssh/sshd_config.d/*.conf`, `50-redhat.conf` with its own `Include /etc/crypto-policies/back-ends/opensshserver.config`; `sshd_config` 0600, `sshd_config.d` 0700 | the images |
+| Readable as the scan account | Debian 12 and Alpine 3.17: yes. Rocky 9: `cat /etc/ssh/sshd_config` exits 1 (Permission denied) and the drop-in glob does not expand | `docker run --user sussus-scan` |
+| `find` | Debian 12 findutils and Alpine 3.17 busybox both accept `-xdev`, `\( -type f -o -type d \)`, `-perm -0002`, `! -perm -1000` and `-print0`, exit 0 on the lab images; Rocky 9 minimal has no `find` (exit 127). `/bin` and `/sbin` are symlinks into `/usr` on Debian 12 and Rocky 9 (not followed: `-type f -o -type d` skips a symlink start point), real directories on Alpine | the images, as the scan account |
+
 ## EUVD (ENISA)
 
 EUVD (ENISA) has a working, unauthenticated, officially documented GET-only API at https://euvdservices.enisa.europa.eu, and - contrary to the 2026-12-01 assessment - two official whole-dataset downloads: a CVE-to-EUVD-id mapping CSV (12.7 MB) and a consolidated KEV JSON (278 KB, CISA KEV plus ENISA's EU KEV). There is still NO bulk export of the full vulnerability records (description, score, products, advisories); those are only reachable through /api/search (max 100 per page, 434,446 records = about 4,345 requests) or per-id lookups, and no rate limit is documented anywhere. Terms: no EUVD-specific data licence exists; the EUVD footer points to the general ENISA legal notice, which allows reproduction with source acknowledgement. Sync recommendation: fetch only the two dumps (2 requests per sync, whole datasets, nothing target-derived) and keep the full-record crawl deferred.

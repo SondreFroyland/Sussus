@@ -65,7 +65,7 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Integration tests against the Docker lab
-        run: uv run pytest tests/integration
+        run: uv run pytest tests/integration --durations=15
         env:
           SUSSUS_LAB: "1"
       - name: Disk use after the lab

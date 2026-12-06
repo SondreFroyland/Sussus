@@ -31,6 +31,8 @@ from sussus.scan.plan import PortSpec, ScanPlan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
 from sussus.scope.targets import HostnameTarget
+from sussus.ssh.checks import config_findings
+from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.web.crawl import CrawlTarget
 from sussus.web.stage import WebOutcome, WebStage, keep_earlier_submissions
@@ -41,6 +43,10 @@ STAGE_DISCOVERY = "discovery"
 STAGE_PORTS = "ports"
 STAGE_CHECKS = "checks"
 STAGE_WEB = "web"  # task target: the origin host; key: the web target label
+STAGE_SSH = "ssh"  # task target: the host; one login per host and scan
+# Login results that end the host's SSH stage for this scan (task done): a
+# retry needs a new scan. Transport failures mark the task failed instead.
+_SSH_FAILED = frozenset({"connect_failed", "timeout", "protocol_error"})
 
 type FinalStatus = Literal["completed", "interrupted", "paused"]
 _WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
@@ -80,6 +86,7 @@ class ScanRunner:
         on_host: Callable[[Host], None] | None = None,
         checks: Callable[[Host], Awaitable[HostResult]] | None = None,
         web: WebStage | None = None,
+        ssh: SshStage | None = None,
     ) -> None:
         self._scan_id = scan_id
         self._guard = guard
@@ -95,6 +102,7 @@ class ScanRunner:
         self._on_host = on_host
         self._checks = checks
         self._web = web
+        self._ssh = ssh
         self._window_closed = False
         # Set when a stop cut hostname resolution short: part of the scope has
         # no tasks yet, so "no pending tasks" does not mean "done".
@@ -373,6 +381,81 @@ class ScanRunner:
 
         await self._cancellable(all_hosts())
 
+    async def _ssh_one(self, host: Host, gate: asyncio.Semaphore) -> None:
+        assert self._ssh is not None
+        target = ScanTarget(normalize_ip(host.address))
+        async with gate:
+            if self._should_stop():
+                return
+            try:
+                result = await self._ssh.run(host)
+            except AuditError:
+                raise  # cannot record: stop the scan
+            except OutOfScopeError as exc:
+                self._handle_out_of_scope(exc, f"ssh on {host.address}")
+                if not self._window_closed:
+                    self._mark(target, STAGE_SSH, "skipped", exc.decision.reason.value)
+                return
+            except HostDegradedError:
+                self._note(f"{host.address}: stopped answering; ssh skipped")
+                self._mark(target, STAGE_SSH, "skipped", "host stopped answering")
+                return
+            except Exception as exc:
+                # Only the type: the SSH layer's own failures carry fixed codes,
+                # anything else may quote what it should not.
+                self._mark(target, STAGE_SSH, "failed", type(exc).__name__)
+                self._note(f"{host.address}: ssh failed ({type(exc).__name__})")
+                log.error("host_ssh_failed", host=host.address, error=type(exc).__name__)
+                return
+            self._store.save_ssh_host(self._scan_id, host.address, result.record())
+            # Level config's findings need no database (packages are matched
+            # after the scan, in service.scan.finalize_findings).
+            self._store.save_findings(self._scan_id, config_findings(result, self._clock()))
+            detail = result.status
+            if result.logged_in:
+                detail = f"{len(result.packages)} package(s)" + (
+                    "" if result.inventory_complete else ", inventory incomplete"
+                )
+            else:
+                self._note(f"{host.address}: ssh login not done ({result.status})")
+            for note in result.notes:
+                self._note(f"{host.address}: ssh: {note}")
+            failed = result.status in _SSH_FAILED
+            self._mark(target, STAGE_SSH, "failed" if failed else "done", detail)
+            self._audit.write(
+                "ssh_host_done",
+                {
+                    "scan_id": self._scan_id,
+                    "ip": host.address,
+                    "status": result.status,
+                    "os": None if result.os is None else f"{result.os.id} {result.os.version_id}",
+                    "packages": len(result.packages),
+                    "inventory_complete": result.inventory_complete,
+                },
+            )
+
+    async def _run_ssh(self) -> None:
+        if self._ssh is None or not self._ssh.plan.enabled:
+            return
+        hosts = {h.address: h for h in self._store.hosts(self._scan_id) if self._ssh.wants(h)}
+        # Registered before the stop test, as for the checks.
+        self._store.add_tasks(self._scan_id, [(a, STAGE_SSH, "") for a in hosts])
+        if self._should_stop():
+            return
+        pending = [
+            hosts[t.target]
+            for t in self._store.tasks(self._scan_id, "pending")
+            if t.stage == STAGE_SSH and t.target in hosts
+        ]
+        if not pending:
+            return
+        gate = asyncio.Semaphore(self._parallel)
+
+        async def all_hosts() -> None:
+            await asyncio.gather(*(self._ssh_one(h, gate) for h in pending))
+
+        await self._cancellable(all_hosts())
+
     async def _web_one(self, target: CrawlTarget, gate: asyncio.Semaphore) -> None:
         assert self._web is not None
         host = target.origin.host
@@ -495,6 +578,7 @@ class ScanRunner:
             await self._discover()
             await self._scan_ports(self._pending(STAGE_PORTS))
             await self._run_checks()
+            await self._run_ssh()
             await self._run_web()
 
         # Partial failures an engine survived (e.g. one Nmap batch of several).

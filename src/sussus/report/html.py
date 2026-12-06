@@ -25,6 +25,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
+from sussus.matching.distro import OS_EOL_PLUGIN_ID, PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.report.diff import Change, DiffResult
@@ -42,6 +43,12 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.ssh.checks import (
+    EMPTY_PASSWORDS_PLUGIN_ID,
+    PASSWORD_AUTH_PLUGIN_ID,
+    ROOT_LOGIN_PLUGIN_ID,
+    WORLD_WRITABLE_PLUGIN_ID,
+)
 from sussus.store.db import TriageRecord
 from sussus.web.urls import AUDITED_SKIPS
 
@@ -57,7 +64,17 @@ SEVERITY_ORDER = (
 )
 # CSS classes come from this fixed table, never from report data.
 _SEVERITY_CSS = {severity: f"sev-{severity.value}" for severity in Severity}
-_KIND_LABEL = {MATCH_PLUGIN_ID: "label_cve_match", EOL_PLUGIN_ID: "label_eol"}
+_KIND_LABEL = {
+    MATCH_PLUGIN_ID: "label_cve_match",
+    EOL_PLUGIN_ID: "label_eol",
+    PACKAGE_PLUGIN_ID: "label_ssh_package",
+    OS_EOL_PLUGIN_ID: "label_os_eol",
+    REBOOT_PLUGIN_ID: "label_kernel_reboot",
+    ROOT_LOGIN_PLUGIN_ID: "label_sshd_config",
+    PASSWORD_AUTH_PLUGIN_ID: "label_sshd_config",
+    EMPTY_PASSWORDS_PLUGIN_ID: "label_sshd_config",
+    WORLD_WRITABLE_PLUGIN_ID: "label_world_writable",
+}
 _LIMITS = (
     "global_rps",
     "per_host_rps",
@@ -141,6 +158,8 @@ def render_html(report: ReportData) -> str:
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "top_count": _TOP,
         "hosts": _hosts(report),
+        "ssh": (ssh_rows := _ssh(report)),
+        "ssh_config": any(r["config"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -580,6 +599,64 @@ _MAX_SKIPPED_SHOWN = 50
 
 def _count(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _ssh(report: ReportData) -> list[dict[str, Any]]:
+    """One row per host the SSH stage handled (docs/ssh-auth-scanning.md 8.2)."""
+    lang = report.lang
+    rows = []
+    for record in report.ssh_hosts:
+        status = _text(record.get("status"))
+        os_data = _dict(record.get("os"))
+        kernel = _dict(record.get("kernel"))
+        packages = record.get("packages")
+        commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
+        matching = _dict(record.get("matching"))
+        config = _dict(record.get("config"))
+        sshd = _dict(config.get("sshd"))
+        writable = _dict(config.get("world_writable"))
+        rows.append(
+            {
+                "host": _text(record.get("host")),
+                "logged_in": status == "ok",
+                "login": label(lang, "ssh_status", status),
+                "account": f"{_text(record.get('user'))} ({_text(record.get('credential'))})",
+                "os": _text(os_data.get("pretty_name"))
+                or " ".join(
+                    filter(None, (_text(os_data.get("id")), _text(os_data.get("version_id"))))
+                ),
+                "kernel": _text(kernel.get("release")),
+                "packages": len(packages) if isinstance(packages, list) else 0,
+                "complete": bool(record.get("inventory_complete")),
+                "commands": ", ".join(
+                    _text(c.get("id"))
+                    + (
+                        ""
+                        if c.get("exit_status") == 0 and not c.get("error")
+                        else f" ({_text(c.get('error')) or 'exit ' + str(c.get('exit_status'))})"
+                    )
+                    for c in commands
+                ),
+                "notes": [_text(n) for n in record.get("notes") or []]
+                + [_text(n) for n in matching.get("notes") or []],
+                # What matching against the distribution's advisories did (S2).
+                "matched": bool(matching),
+                "advisory_data": bool(matching.get("data")),
+                "release": _text(matching.get("release")),
+                "missing": _count(matching.get("packages_missing_updates")),
+                "no_fix": _count(matching.get("no_fix_cves")),
+                "kernel_package": _text(matching.get("kernel")),
+                # Level config (S3): whether each part ran, and why not.
+                "config": bool(config),
+                "sshd_checked": bool(sshd.get("checked")),
+                "sshd_reason": _text(sshd.get("reason")),
+                "ww_checked": bool(writable.get("checked")),
+                "ww_reason": _text(writable.get("reason")),
+                "ww_count": _count(writable.get("count")),
+                "ww_partial": bool(writable.get("partial")),
+            }
+        )
+    return rows
 
 
 def _web(report: ReportData) -> list[dict[str, Any]]:

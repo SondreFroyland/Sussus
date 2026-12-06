@@ -253,8 +253,72 @@ _EN: dict[str, str] = {
     "f_references": "References",
     "label_cve_match": "Known vulnerability (version match)",
     "label_eol": "Unsupported software",
+    "label_ssh_package": "Missing security update (authenticated)",
+    "label_os_eol": "Unsupported operating system (authenticated)",
+    "label_kernel_reboot": "Kernel update not active (authenticated)",
     # hosts
     "hosts_none": "No hosts were found.",
+    "sec_ssh": "Authenticated scan (SSH)",
+    "ssh_intro": (
+        "Sussus logged in once to each host the engagement's ssh section names, with the "
+        "account and credential listed there, after verifying the host key. It ran only "
+        "read-only commands from a fixed table and stored the parsed result, never the raw "
+        "output. Hosts where no login happened are listed with the reason: their "
+        "authenticated findings are not covered by this scan."
+    ),
+    "ssh_col_host": "Host",
+    "ssh_col_login": "Login",
+    "ssh_col_os": "Operating system",
+    "ssh_col_kernel": "Kernel (running)",
+    "ssh_col_packages": "Packages",
+    "ssh_col_commands": "Commands run",
+    "ssh_incomplete": "incomplete",
+    "ssh_col_updates": "Security updates",
+    "ssh_col_config": "Configuration",
+    "ssh_sshd_checked": "sshd_config read",
+    "ssh_ww_paths": "world-writable system paths",
+    "ssh_not_checked": "not checked",
+    "ssh_partial": "list may be incomplete",
+    "ssh_config_text": (
+        "At level config Sussus read /etc/ssh/sshd_config and the drop-ins it includes from "
+        "/etc/ssh/sshd_config.d, and listed world-writable files and directories without the "
+        "sticky bit under /etc, /usr, /bin and /sbin, as the scan account. The sshd findings "
+        "are probable: they apply sshd's rules (first value wins, Match blocks override) to the "
+        "files the account could read, but another Include path or a Match block can change "
+        "what a given login gets, and only sshd -T as root shows the effective value. A "
+        "setting enabled only inside a Match block is not reported. A file the account cannot "
+        "read is reported as not checked."
+    ),
+    "label_sshd_config": "SSH server configuration (authenticated)",
+    "label_world_writable": "File permissions (authenticated)",
+    "ssh_missing": "packages missing updates",
+    "ssh_no_fix": "CVEs without a fix yet",
+    "ssh_no_data": "no advisory data for this release",
+    "ssh_matching": (
+        "Installed packages were matched against the distribution's own advisories for the "
+        "host's release (Debian DSA/DLA and security tracker, Ubuntu USN and CVE tracker, "
+        "Alpine secdb), never against upstream version ranges. One finding per source "
+        "package that lacks a published fix; vulnerabilities the distribution has not fixed "
+        "yet are only counted. Only the running kernel is matched. Ubuntu hosts are matched "
+        "against the plain release: a fix published only in Ubuntu Pro counts as not fixed. "
+        "Alpine publishes fixes only, so a package without an entry is not shown to be "
+        "unaffected. Debian 11 and older are covered by DSA and DLA advisories only."
+    ),
+    "ssh_traces": (
+        "A login leaves records on the host: the account, source address and key "
+        "fingerprint in auth.log or secure, and entries in wtmp and lastlog."
+    ),
+    "ssh_status_ok": "logged in",
+    "ssh_status_auth_failed": "authentication failed",
+    "ssh_status_host_key_mismatch": "host key does not match (no credential sent)",
+    "ssh_status_host_key_unknown": "no trusted host key (no connection)",
+    "ssh_status_connect_failed": "could not connect",
+    "ssh_status_timeout": "timed out",
+    "ssh_status_protocol_error": "SSH protocol error",
+    "ssh_status_credential_unavailable": "credential not available (agent key missing)",
+    "ssh_status_refused": "login not permitted (scope or time window)",
+    "ssh_status_ssh_port_closed": "SSH port not open",
+    "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
@@ -393,6 +457,13 @@ _EN: dict[str, str] = {
     "reason_callback_not_proof": (
         "SSRF is seen only when the target calls back; no call is not proof it is fixed"
     ),
+    "reason_ssh_not_run": "The new scan did not log in to the host (no SSH record)",
+    "reason_login_failed": "The new scan could not log in to the host",
+    "reason_host_key_unverified": "The host key could not be verified in the new scan",
+    "reason_command_failed": "The command the finding rests on did not complete",
+    "reason_no_database": "The new scan had no advisory data for the host's release",
+    "reason_kernel_not_matched": "The new scan found no package for the running kernel",
+    "reason_config_not_checked": "The configuration check did not run in the new scan",
     # appendix
     "app_notes": "Scan notes",
     "app_notes_none": "No notes were recorded.",
@@ -644,7 +715,71 @@ _NB: dict[str, str] = {
     "f_references": "Referanser",
     "label_cve_match": "Kjent sårbarhet (versjonstreff)",
     "label_eol": "Programvare uten støtte",
+    "label_ssh_package": "Manglende sikkerhetsoppdatering (autentisert)",
+    "label_os_eol": "Operativsystem uten støtte (autentisert)",
+    "label_kernel_reboot": "Kjerneoppdatering ikke aktiv (autentisert)",
     "hosts_none": "Det ble ikke funnet noen verter.",
+    "sec_ssh": "Autentisert skann (SSH)",
+    "ssh_intro": (
+        "Sussus logget inn én gang på hver vert som engasjementets ssh-del nevner, med "
+        "kontoen og legitimasjonen som står der, etter å ha kontrollert vertsnøkkelen. Bare "
+        "lesende kommandoer fra en fast tabell ble kjørt, og bare det tolkede resultatet ble "
+        "lagret, aldri rå utdata. Verter der innloggingen ikke skjedde, står med årsak: "
+        "deres autentiserte funn dekkes ikke av denne skanningen."
+    ),
+    "ssh_col_host": "Vert",
+    "ssh_col_login": "Innlogging",
+    "ssh_col_os": "Operativsystem",
+    "ssh_col_kernel": "Kjerne (kjørende)",
+    "ssh_col_packages": "Pakker",
+    "ssh_col_commands": "Kommandoer kjørt",
+    "ssh_incomplete": "ufullstendig",
+    "ssh_col_updates": "Sikkerhetsoppdateringer",
+    "ssh_col_config": "Konfigurasjon",
+    "ssh_sshd_checked": "sshd_config lest",
+    "ssh_ww_paths": "systemstier alle kan skrive til",
+    "ssh_not_checked": "ikke kontrollert",
+    "ssh_partial": "listen kan være ufullstendig",
+    "ssh_config_text": (
+        "På nivå config leste Sussus /etc/ssh/sshd_config og filene den inkluderer fra "
+        "/etc/ssh/sshd_config.d, og listet filer og kataloger uten sticky bit som alle kan "
+        "skrive til under /etc, /usr, /bin og /sbin, som skannekontoen. sshd-funnene er "
+        "sannsynlige: de bruker sshds regler (første verdi gjelder, Match-blokker overstyrer) på "
+        "filene kontoen kunne lese, men en annen Include-sti eller en Match-blokk kan endre hva "
+        "en bestemt innlogging får, og bare sshd -T som root viser den faktiske verdien. En "
+        "innstilling som bare er slått på i en Match-blokk, rapporteres ikke. En fil kontoen "
+        "ikke kan lese, rapporteres som ikke kontrollert."
+    ),
+    "label_sshd_config": "SSH-serverens konfigurasjon (autentisert)",
+    "label_world_writable": "Filrettigheter (autentisert)",
+    "ssh_missing": "pakker mangler oppdateringer",
+    "ssh_no_fix": "CVE-er uten rettelse ennå",
+    "ssh_no_data": "ingen advisory-data for denne versjonen",
+    "ssh_matching": (
+        "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "
+        "vertens versjon (Debian DSA/DLA og security tracker, Ubuntu USN og CVE-tracker, "
+        "Alpine secdb), aldri med oppstrøms versjonsintervaller. Ett funn per kildepakke som "
+        "mangler en publisert rettelse; sårbarheter distribusjonen ikke har rettet ennå, blir "
+        "bare telt. Bare kjernen som kjører, blir sammenlignet. Ubuntu-verter sammenlignes med "
+        "den vanlige utgaven: en rettelse som bare finnes i Ubuntu Pro, regnes som ikke "
+        "rettet. Alpine publiserer bare rettelser, så en pakke uten oppføring er ikke vist å "
+        "være upåvirket. Debian 11 og eldre dekkes bare av DSA- og DLA-varsler."
+    ),
+    "ssh_traces": (
+        "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "
+        "i auth.log eller secure, og oppføringer i wtmp og lastlog."
+    ),
+    "ssh_status_ok": "logget inn",
+    "ssh_status_auth_failed": "autentisering feilet",
+    "ssh_status_host_key_mismatch": "vertsnøkkelen stemmer ikke (ingen legitimasjon sendt)",
+    "ssh_status_host_key_unknown": "ingen godkjent vertsnøkkel (ingen tilkobling)",
+    "ssh_status_connect_failed": "fikk ikke koblet til",
+    "ssh_status_timeout": "tidsavbrudd",
+    "ssh_status_protocol_error": "feil i SSH-protokollen",
+    "ssh_status_credential_unavailable": "legitimasjon ikke tilgjengelig (agentnøkkel mangler)",
+    "ssh_status_refused": "innlogging ikke tillatt (scope eller tidsvindu)",
+    "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
+    "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
@@ -785,6 +920,13 @@ _NB: dict[str, str] = {
         "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
         "at det er rettet"
     ),
+    "reason_ssh_not_run": "Den nye skanningen logget ikke inn på verten (ingen SSH-oppføring)",
+    "reason_login_failed": "Den nye skanningen fikk ikke logget inn på verten",
+    "reason_host_key_unverified": "Vertsnøkkelen kunne ikke kontrolleres i den nye skanningen",
+    "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
+    "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
+    "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
+    "reason_config_not_checked": "Konfigurasjonssjekken ble ikke kjørt i den nye skanningen",
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",

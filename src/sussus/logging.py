@@ -33,7 +33,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
 import structlog
@@ -418,8 +418,34 @@ def _current_stderr_logger(*_: object) -> structlog.PrintLogger:
     return structlog.PrintLogger(sys.stderr)
 
 
+# Secrets read at run time (SSH passwords and passphrases), added by add_secrets.
+_RUNTIME_SECRETS: set[str] = set()
+_SETTINGS: dict[str, bool] | None = None
+
+
+def add_secrets(values: Iterable[str]) -> list[int]:
+    """Redact these values from every later log line as well.
+
+    Returns the lengths of values too short to be redacted by value (they are
+    skipped, as for ``SUSSUS_*`` variables): the caller should say so.
+    """
+    short = [len(v) for v in values if 0 < len(v) < _MIN_SECRET_LEN]
+    new = {v for v in values if len(v) >= _MIN_SECRET_LEN} - _RUNTIME_SECRETS
+    if new:
+        _RUNTIME_SECRETS.update(new)
+        if _SETTINGS is not None:
+            _configure(**_SETTINGS, warn=False)
+    return short
+
+
 def configure_logging(*, verbose: bool = False, json_output: bool = False) -> None:
-    secrets = collect_secrets()
+    global _SETTINGS
+    _SETTINGS = {"verbose": verbose, "json_output": json_output}
+    _configure(verbose=verbose, json_output=json_output, warn=True)
+
+
+def _configure(*, verbose: bool, json_output: bool, warn: bool) -> None:
+    secrets = collect_secrets() | frozenset(_RUNTIME_SECRETS)
     renderer: Any = (
         structlog.processors.JSONRenderer()
         if json_output
@@ -445,7 +471,7 @@ def configure_logging(*, verbose: bool = False, json_output: bool = False) -> No
         logger_factory=_current_stderr_logger,
         cache_logger_on_first_use=False,
     )
-    for name in unredactable_secret_names():
+    for name in unredactable_secret_names() if warn else ():
         structlog.get_logger("sussus.logging").warning(
             "secret_too_short_to_redact", variable=name, minimum_length=_MIN_SECRET_LEN
         )

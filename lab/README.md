@@ -75,6 +75,9 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .163 (8080) | Elmah.MVC 2.1.2 (Mono's MVC 3) at `/elmah`, `allowRemoteAccess="true"`, `requiresAuthentication=false` | `elmah-log-exposed` |
 | .164 / .165 (8080) | ElmahCore 2.1.2 on ASP.NET Core 8 with `AddElmah()`'s defaults (`OnPermissionCheck` lets everyone in) / cookie authentication and `OnPermissionCheck` = authenticated user (302 to the login page). All five ELMAH hosts hold three errors planted from 127.0.0.1 with cookie and query canaries, their host names are canaries (`CANARY-ELMAH-HOST-<n>`), and each logs every request to `/tmp/access.log`; .166-.169 are kept free | `elmah-log-exposed` |
 | .170 (9090) | Prometheus 3.16.0 without authentication under `--web.route-prefix=/prom` (admin and lifecycle off), the same planted configuration: the root API paths answer 404 and `GET /` answers 302 `Location: /prom`; the self-scrape is down because `/metrics` moved to `/prom/metrics` | `prometheus-no-auth` (route-prefix discovery) |
+| .180 / .181 (22) | SSH login targets (`compose.d/sshauth.yml`, `sshauth/`): Debian 12 from 2023-09, never upgraded, with `PermitRootLogin`, password and empty-password login on, a world-writable file and directory, key login / Debian 12 upgraded at build, hardened sshd, password login only for the scan account from the scanner (`Match`) | Authenticated SSH scanning (`docs/ssh-auth-scanning.md` section 9) |
+| .182 / .183 (22) | Alpine 3.17.0 (apk) / Rocky Linux 9.0 (rpm, `sshd_config` 0600), key login, nothing upgraded | SSH package parsers, end-of-life OS |
+| .184 / .185 (22) | Debian 12, in scope but not in the lab engagement's `ssh.targets` / listed with a pinned host key it does not serve | SSH canaries: no authentication attempt may reach either |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that
@@ -114,3 +117,32 @@ on a CI runner.
 
 Never add `ports:` mappings to the compose file: the lab services must not be
 reachable from outside the Docker host.
+
+## SSH login targets (.180-.185)
+
+The only lab hosts a scan logs in to. Each runs sshd at `LogLevel VERBOSE` (every
+authentication attempt in `docker logs`) with `ForceCommand /usr/local/sbin/sussus-lab-log`:
+the wrapper writes time, account, TTY and the requested command to a FIFO that a root
+process drains into `/var/log/sussus-lab/commands.log`, then runs the command. The scan
+account is `sussus-scan`; its key (`sshauth/keys/scan_ed25519`), its password
+(`sshauth/keys/scan-password`) and every host key are lab-only and committed. The lab
+engagement with an `ssh` section:
+
+```sh
+python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.185 \
+    --ssh inventory > lab/work/engagement-ssh.yaml
+```
+
+The credentials file must be 0600, so the integration test writes it, the key and the
+password file into the scanner account's home (`~/sshcreds/`), not into `/work`:
+
+```yaml
+lab-key:
+  key_file: scan_ed25519
+lab-password:
+  password_file: scan-password
+```
+
+Rocky's image carries systemd's `/run/nologin`, which makes PAM refuse every login (sshd
+then ends the connection with no answer, which Sussus records as `protocol_error`); the
+image removes it, as a real host's boot does.

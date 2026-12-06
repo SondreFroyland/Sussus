@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -17,7 +17,11 @@ from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
 from sussus.net.session import DEFAULT_READ_TIMEOUT, TcpSession, TlsResult
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress
-from sussus.scope.guard import OutOfScopeError, Permit, Proto, Reason, ScopeGuard
+from sussus.scope.guard import LoginPermit, OutOfScopeError, Permit, Proto, Reason, ScopeGuard
+
+if TYPE_CHECKING:
+    from sussus.engagement.ssh import HostKey
+    from sussus.net.ssh import SshAuth, SshConnection
 
 WINDOW_REASONS = (Reason.DENIED_WINDOW_ENDED, Reason.DENIED_WINDOW_NOT_STARTED)
 
@@ -150,6 +154,40 @@ class GuardedNet:
         finally:
             # Every start has an end record, also on timeout and Ctrl+C.
             self.audit("nmap_exit", {**record, **outcome})
+
+    async def ssh_connect(
+        self,
+        permit: Permit,
+        login: LoginPermit,
+        auth: SshAuth,
+        trusted: tuple[HostKey, ...],
+    ) -> SshConnection:
+        """Log in over SSH. Only ``sussus.net.ssh.GuardedSsh`` calls this, inside
+        the host's rate-limit slot, with the audit records around it."""
+        self._require_audit()
+        self.guard.verify_login(login, permit)
+        return await self._backend.ssh_connect(permit, login, auth, trusted, self._connect_timeout)
+
+    async def ssh_host_key(
+        self, ip: str | IPAddress, port: int, *, hostname: str | None = None
+    ) -> HostKey:
+        """The host key an SSH server offers: key exchange only, no credential sent.
+        Raises ``SshFailure`` (fixed reason codes) or ``OutOfScopeError``."""
+        host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
+        async with self.limiter.slot(host):
+            self._require_audit()
+            permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
+            record: dict[str, Any] = {"ip": host, "port": port}
+            try:
+                key = await self._backend.ssh_host_key(permit, self._connect_timeout)
+            except Exception as exc:
+                code = getattr(exc, "code", type(exc).__name__)
+                self.limiter.record_failure(host)
+                self.audit("ssh_host_key", {**record, "error": code})
+                raise
+            self.limiter.record_success(host)
+            self.audit("ssh_host_key", {**record, "type": key.type, "fingerprint": key.fingerprint})
+            return key
 
     async def connect_tcp(
         self,

@@ -93,6 +93,8 @@ ALLOWED_MODULES: Final = frozenset(
         "jinja2",
         "json",
         "logging",
+        # Canonical's Ubuntu tarball (sussus.vulndb.sources.distro): decompression only.
+        "lzma",
         "math",
         "msvcrt",
         "os",
@@ -109,6 +111,8 @@ ALLOWED_MODULES: Final = frozenset(
         "structlog.processors",
         "struct",
         "sys",
+        # Reads members of the Ubuntu tarball in memory; nothing is extracted to disk.
+        "tarfile",
         "threading",
         "time",
         "typer",
@@ -150,6 +154,23 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # that the web stage and the submitter refuse the same overrides.
     "sussus.net.forms": frozenset({"FormField", "FormRefusedError", "FormSpec", "method_override"}),
     "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
+    # Authenticated SSH: the credential loaders read local files only (key,
+    # agent fingerprint, password); the session can run table commands only.
+    # GuardedSsh, which logs in, is the composition root's (below).
+    "sussus.net.ssh": frozenset(
+        {
+            "REASONS",
+            "CommandOutput",
+            "KnownHosts",
+            "SshAuth",
+            "SshCredentialError",
+            "SshFailure",
+            "SshSession",
+            "agent_credential",
+            "load_key_file",
+            "password_credential",
+        }
+    ),
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.
     "sussus.net.sync_client": frozenset(
@@ -186,6 +207,8 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.callback": frozenset({"CallbackPool"}),
     # The only sender of POST (web level "full", with a submission permit).
     "sussus.net.forms": frozenset({"GuardedFormSubmitter"}),
+    # The only thing that logs in (one LoginPermit per host per scan).
+    "sussus.net.ssh": frozenset({"GuardedSsh"}),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
 # that path from ``NmapInfo``, so both must come out of ``sussus.net`` only.

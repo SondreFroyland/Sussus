@@ -171,6 +171,11 @@ _EN: dict[str, str] = {
     "not_found": "Page not found.",
     "expired": "The preview has expired. Fill in the form again.",
     "busy": "Another scan is running. Wait for it to finish, or stop it first.",
+    "ssh_needs_cli": (
+        "This engagement logs in over SSH (ssh level {level}). The web UI does not take "
+        "credentials: run it with sussus scan ENGAGEMENT --ssh-credentials PATH, or choose "
+        "a profile without SSH login."
+    ),
     "error": "Error",
     "production_warning": (
         "WARNING: These web applications are marked PRODUCTION and get form submission "

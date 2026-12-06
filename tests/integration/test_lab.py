@@ -10,7 +10,9 @@ deliberate connection.
 
 from __future__ import annotations
 
+import base64
 import csv
+import hashlib
 import io
 import json
 import os
@@ -148,10 +150,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def compose(
+    *args: str, check: bool = True, input: str | None = None
+) -> subprocess.CompletedProcess[str]:
     files = [LAB / "docker-compose.yml", *sorted((LAB / "compose.d").glob("*.yml"))]
     command = ["docker", "compose", *(f"-f{path}" for path in files), *args]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=900, check=False, input=input
+    )
     if check and result.returncode != 0:
         # CalledProcessError hides the output, which is the only clue in a CI log.
         output = f"{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
@@ -254,13 +260,15 @@ def lab() -> Iterator[None]:
     (work / "engagement.yaml").write_text(engagement.stdout, encoding="utf-8")
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
     shutil.copy(Path(__file__).with_name("lab_browser.py"), work / "lab_browser.py")
+    shutil.copy(Path(__file__).with_name("lab_ssh_control.py"), work / "lab_ssh_control.py")
     # Two waves: on a CI runner, building and starting every service at once left
     # MariaDB's entrypoint short of its 30 seconds to start the temporary server
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
-    # CouchDB, Consul, etcd, Prometheus) and the ELMAH family (Mono, ASP.NET Core) are
-    # built and started once the rest is healthy.
+    # CouchDB, Consul, etcd, Prometheus), the ELMAH family (Mono, ASP.NET Core) and the
+    # SSH login targets (MariaDB missed its 30 seconds again with them in the first wave,
+    # 2026-12-06) are built and started once the rest is healthy.
     services = compose("config", "--services").stdout.split()
-    first = (s for s in services if not s.startswith(("infra-", "elmah-")))
+    first = (s for s in services if not s.startswith(("infra-", "elmah-", "sshauth-")))
     compose("up", "-d", "--build", "--wait", *first)
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
@@ -345,6 +353,9 @@ def lab_state() -> dict[str, object]:
         ("elmah-mvc-open", "sh /lab/state.sh"),
         ("elmah-core-open", "bash /lab/state.sh"),
         ("elmah-core-auth", "bash /lab/state.sh"),
+        # The SSH login targets: system files, package databases and the scan account's
+        # home (logs, under /var/log, are left out: a login writes them).
+        *((service, SSHAUTH_STATE) for service in SSHAUTH_SERVICES.values()),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
     return state
@@ -1413,6 +1424,430 @@ def test_level_full_submits_only_allowed_forms_and_reports_what_it_left() -> Non
             assert len(accepted) < len(submissions), label
         state = compose("exec", "-T", service, "cat", "/srv/state").stdout
         assert state == "intact\n", (service, state)  # no trap requested
+
+
+# -- authenticated SSH (lab/compose.d/sshauth.yml, docs/ssh-auth-scanning.md section 9) --
+
+SSH_ID = "LAB-SSH"
+SSHAUTH_SERVICES = {
+    "172.28.0.180": "sshauth-debian-old",
+    "172.28.0.181": "sshauth-debian-current",
+    "172.28.0.182": "sshauth-alpine-old",
+    "172.28.0.183": "sshauth-rocky-old",
+    "172.28.0.184": "sshauth-canary-unlisted",
+    "172.28.0.185": "sshauth-canary-hostkey",
+}
+SSHAUTH_STATE = (
+    "find /etc /usr /var/lib/dpkg /var/lib/rpm /lib/apk /home/sussus-scan -xdev -type f "
+    "-exec sha256sum {} + 2>/dev/null | sort -k2 | sha256sum"
+)
+SSH_KEYS = LAB / "sshauth" / "keys"
+# The commands each listed host must have seen, in order, at level inventory.
+SSH_EXPECTED = {
+    "172.28.0.180": ("os-release", "uname", "dpkg"),
+    "172.28.0.181": ("os-release", "uname", "dpkg"),
+    "172.28.0.182": ("os-release", "uname", "apk"),
+    "172.28.0.183": ("os-release", "uname", "rpm"),
+}
+SSH_CANARIES = ("172.28.0.184", "172.28.0.185")
+# sshd (LogLevel VERBOSE) logs one of these per authentication request that carries a
+# credential; the "none" method (which methods are allowed) and the public-key query
+# ("Postponed publickey") carry none.
+_AUTH_ATTEMPT = re.compile(
+    r"\b(Accepted|Failed) (publickey|password|keyboard-interactive\S*|hostbased) for "
+)
+
+
+def _ssh_attempts(address: str) -> list[str]:
+    logs = compose("logs", "--no-color", SSHAUTH_SERVICES[address]).stdout
+    return [line for line in logs.splitlines() if _AUTH_ATTEMPT.search(line)]
+
+
+def _ssh_connections(address: str) -> int:
+    logs = compose("logs", "--no-color", SSHAUTH_SERVICES[address]).stdout
+    return sum("Connection from " in line for line in logs.splitlines())
+
+
+def _ssh_commands(address: str) -> list[list[str]]:
+    """The target's forced-command log: [time, account, tty=yes|no, command] per request."""
+    service = SSHAUTH_SERVICES[address]
+    log = compose("exec", "-T", service, "cat", "/var/log/sussus-lab/commands.log").stdout
+    return [line.split("\t", 3) for line in log.splitlines()]
+
+
+def _ssh_snapshot() -> dict[str, tuple[list[str], list[list[str]]]]:
+    return {a: (_ssh_attempts(a), _ssh_commands(a)) for a in SSHAUTH_SERVICES}
+
+
+def _scanner_file(path: str, text: str) -> None:
+    """A private file in the scanner account's home (Sussus refuses credential files
+    others can read; /work is a bind mount whose modes depend on the host)."""
+    compose(
+        "exec", "-T", "scanner", "sh", "-c",
+        f'umask 077 && mkdir -p "$(dirname {path})" && cat > {path}',
+        input=text,
+    )  # fmt: skip
+
+
+def _ssh_credentials(password: str) -> str:
+    _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
+    _scanner_file("sshcreds/scan-password", password + "\n")
+    _scanner_file(
+        "sshcreds/credentials.yaml",
+        "lab-key:\n  key_file: scan_ed25519\nlab-password:\n  password_file: scan-password\n",
+    )
+    return "sshcreds/credentials.yaml"
+
+
+def _ssh_engagement(level: str = "inventory") -> str:
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
+         "--include", "172.28.0.180-172.28.0.185", "--ssh", level],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    name = "engagement-ssh.yaml" if level == "inventory" else f"engagement-ssh-{level}.yaml"
+    (LAB / "work" / name).write_text(engagement, encoding="utf-8")
+    return f"/work/{name}"
+
+
+def _ssh_scan(engagement: str, *extra: str) -> str:
+    out = scanner(
+        "sussus", "scan", engagement, "--ports", "22", "--confirm-authorization", SSH_ID,
+        *extra,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out, out
+    return out
+
+
+def _ssh_report(engagement: str, scan_id: str) -> dict[str, dict[str, Any]]:
+    scanner(
+        "sussus", "report", engagement, "--scan", scan_id, "--format", "json",
+        "--lang", "en", "--out", "/home/sussus/reports",
+    )  # fmt: skip
+    document = json.loads(scanner("cat", f"/home/sussus/reports/{SSH_ID}-{scan_id}-en.json").stdout)
+    return {record["host"]: record for record in document["ssh_hosts"]}
+
+
+def _public_fingerprint(name: str) -> str:
+    blob = base64.b64decode((SSH_KEYS / name).read_text("ascii").split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
+    """Level inventory against .180-.185: one login per listed host, only the table's
+    commands, no TTY; nothing at all reaches the unlisted host (.184) or the host whose
+    key is not the pinned one (.185), after a control shows that a login there is seen."""
+    from sussus.net.ssh import COMMANDS
+
+    engagement = _ssh_engagement()
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+
+    # A dry run opens no connection at all.
+    connections = {a: _ssh_connections(a) for a in SSHAUTH_SERVICES}
+    out = scanner(
+        "sussus", "scan", engagement, "--ports", "22", "--dry-run",
+        "--confirm-authorization", SSH_ID,
+    ).stdout  # fmt: skip
+    assert "SSH login" in out, out
+    assert {a: _ssh_connections(a) for a in SSHAUTH_SERVICES} == connections
+
+    # Positive control: a deliberate login to each canary shows in both of its logs.
+    for address in SSH_CANARIES:
+        seen, ran = _ssh_attempts(address), _ssh_commands(address)
+        scanner("python", "/work/lab_ssh_control.py", address, "sshcreds/scan_ed25519")
+        attempts, commands = _ssh_attempts(address), _ssh_commands(address)
+        assert len(attempts) == len(seen) + 1, attempts[-3:]
+        assert commands[len(ran) :][0][3] == "lab-positive-control", commands[-2:]
+
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials)
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+
+    for address, expected in SSH_EXPECTED.items():
+        new_attempts = after[address][0][len(before[address][0]) :]
+        method = "password" if address == "172.28.0.181" else "publickey"
+        assert len(new_attempts) == 1, (address, new_attempts)
+        assert f"Accepted {method} for sussus-scan from 172.28.0.250" in new_attempts[0]
+        new_commands = after[address][1][len(before[address][1]) :]
+        assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in expected], (
+            address,
+            new_commands,
+        )
+        assert all(c[1:3] == ["sussus-scan", "tty=no"] for c in new_commands), new_commands
+        assert all(COMMANDS[i].level == "inventory" for i in expected)
+    for address in SSH_CANARIES:
+        assert after[address] == before[address], address  # no attempt, no command
+
+    hosts = _ssh_report(engagement, _scan_id(out))
+    assert set(hosts) == {*SSH_EXPECTED, "172.28.0.185"}, sorted(hosts)  # .184 untouched
+    for address, expected in SSH_EXPECTED.items():
+        record = hosts[address]
+        assert record["status"] == "ok", record["status"]
+        assert record["inventory_complete"] is True, address
+        assert record["package_format"] == expected[2]
+        assert len(record["packages"]) > 10, (address, len(record["packages"]))
+        assert record["kernel"]["name"] == "Linux"
+        assert [c["id"] for c in record["commands"]] == list(expected)
+        assert record["host_key"] == _public_fingerprint(
+            f"host_{address.rsplit('.', 1)[1]}_ed25519.pub"
+        )
+    assert {hosts[a]["os"]["id"] for a in SSH_EXPECTED} == {"debian", "alpine", "rocky"}
+    mismatch = hosts["172.28.0.185"]
+    assert mismatch["status"] == "host_key_mismatch"
+    assert mismatch["host_key"] == _public_fingerprint("host_185_ed25519.pub")  # offered
+    assert mismatch["commands"] == []
+
+    # The password reached nothing Sussus wrote: audit log, store, reports.
+    leaked = compose(
+        "exec", "-T", "-e", f"LAB_SECRET={password}", "scanner", "sh", "-c",
+        'grep -rlF --exclude-dir=sshcreds -- "$LAB_SECRET" /home/sussus || true',
+    ).stdout  # fmt: skip
+    assert leaked.strip() == "", leaked
+
+
+def _s2_vulndb() -> str:
+    """A vulnerability database for the S2 tests, built here from the recorded slices of
+    the Debian and Alpine exports (tests/fixtures/vulndb/distro) and endoflife.date's
+    Debian and Alpine products: frozen data, so the lab's findings do not drift with
+    the day's advisories. Journal mode DELETE: /work is mounted read-only."""
+    import sqlite3
+
+    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.sources.distro import OSV_BASE, AlpineSource, DebianSource
+    from sussus.vulndb.sources.eol import parse_dump
+    from tests.helpers import FakeSyncClient
+
+    fixtures = REPO / "tests" / "fixtures" / "vulndb"
+    path = LAB / "work" / "s2-vulndb.sqlite"
+    for stale in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        stale.unlink(missing_ok=True)
+    index = b"2026-12-06T17:00:00Z,X-1\n"
+    client = FakeSyncClient(
+        {
+            OSV_BASE + "Debian/modified_id.csv": index,
+            OSV_BASE + "Debian/all.zip": (fixtures / "distro" / "debian12-slice.zip").read_bytes(),
+            OSV_BASE + "Alpine/modified_id.csv": index,
+            OSV_BASE + "Alpine/all.zip": (fixtures / "distro" / "alpine-slice.zip").read_bytes(),
+        }
+    )
+    products = []
+    for name in ("debian", "alpine-linux"):
+        doc = json.loads((fixtures / "eol" / f"product_{name}.json").read_text("utf-8"))
+        dump = {"schema_version": "1.2.1", "total": 1, "result": [doc["result"]]}
+        products += parse_dump(json.dumps(dump).encode())[0]
+    cache = LAB / "work" / "s2-cache"
+    with VulnDb(path) as db:
+        for source in (DebianSource(), AlpineSource()):
+            source.sync(client, db, cache / source.name, lambda line: None)
+        with db.transaction():
+            db.replace_eol(products)
+    shutil.rmtree(cache, ignore_errors=True)
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA journal_mode=DELETE")
+    raw.close()
+    path.chmod(0o644)
+    return "/work/s2-vulndb.sqlite"
+
+
+def _scan_report(engagement: str, scan_id: str) -> dict[str, Any]:
+    _ssh_report(engagement, scan_id)  # writes the JSON report
+    return dict(
+        json.loads(scanner("cat", f"/home/sussus/reports/{SSH_ID}-{scan_id}-en.json").stdout)
+    )
+
+
+def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
+    """S2: .180 (old Debian 12) misses security updates, named by DSA/DLA with fixed
+    versions; .181 (upgraded at build) misses fewer; .182 (Alpine 3.17) misses some and
+    is end-of-life; .183 (Rocky) is parsed but has no advisory data. A second scan whose
+    key no longer works leaves the key hosts' findings "not re-tested" (login_failed),
+    never "closed"; the password host's are unchanged."""
+    engagement = _ssh_engagement()
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    db = _s2_vulndb()
+
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db)
+    first = _scan_id(out)
+    document = _scan_report(engagement, first)
+    hosts = {record["host"]: record for record in document["ssh_hosts"]}
+    by_host: dict[str, list[dict[str, Any]]] = {}
+    for finding in document["findings"]:
+        by_host.setdefault(finding["host"], []).append(finding)
+
+    def packages(address: str) -> list[dict[str, Any]]:
+        return [f for f in by_host.get(address, []) if f["plugin_id"] == "ssh-package-update"]
+
+    old, current = packages("172.28.0.180"), packages("172.28.0.181")
+    assert hosts["172.28.0.180"]["matching"]["release"] == "debian:12"
+    assert hosts["172.28.0.180"]["matching"]["data"] is True
+    glibc = [f for f in old if f["title"].startswith("Security updates missing: glibc (")]
+    assert glibc, [f["title"] for f in old]
+    assert "(installed 2.36-9+deb12u1, fixed in 2.36-9+deb12u" in glibc[0]["title"]
+    assert re.search(r"\b(DSA|DLA)-\d+-\d+\b", glibc[0]["evidence"]["summary"])
+    assert glibc[0]["confidence"] == "confirmed" and glibc[0]["port"] is None
+    assert all(f["cve"] or "DLA-" in f["evidence"]["summary"] for f in old)
+    assert len(current) < len(old), (len(current), len(old))
+    # Containers: the kernel is the lab host's, with no package for it.
+    assert hosts["172.28.0.180"]["matching"]["kernel"] == ""
+
+    alpine = by_host.get("172.28.0.182", [])
+    assert hosts["172.28.0.182"]["matching"]["release"] == "alpine:3.17"
+    assert any(f["plugin_id"] == "os-eol" and "Alpine Linux 3.17" in f["title"] for f in alpine)
+    assert any(
+        f["plugin_id"] == "ssh-package-update" and "ALPINE-CVE-" in f["evidence"]["summary"]
+        for f in alpine
+    ), [f["title"] for f in alpine]
+    rocky = hosts["172.28.0.183"]["matching"]
+    assert rocky["release"] is None and "no distribution advisories" in rocky["notes"][0]
+    assert not packages("172.28.0.183")
+    assert "matching" not in hosts["172.28.0.185"]  # host key mismatch: no login, no matching
+
+    for lang in ("en", "nb"):
+        scanner(
+            "sussus", "report", engagement, "--scan", first, "--format", "html",
+            "--lang", lang, "--out", "/home/sussus/reports",
+        )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
+    assert "Sikkerhetsoppdateringer" in html and "Manglende sikkerhetsoppdatering" in html
+
+    # The key stops working: a fresh key the targets do not know.
+    import asyncssh
+
+    stranger = asyncssh.generate_private_key("ssh-ed25519").export_private_key().decode()
+    _scanner_file("sshcreds/scan_ed25519", stranger)
+    try:
+        out = _ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db)
+    finally:
+        _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
+    second = _scan_id(out)
+    diff = _diff(engagement, first, second)
+    entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
+    for finding in old + [f for f in alpine if f["via"].startswith("ssh:")]:
+        entry = entries[(finding["host"], finding["id"])]
+        assert (entry["change"], entry["reason"]) == ("not_retested", "login_failed"), entry
+    for finding in current:
+        assert entries[(finding["host"], finding["id"])]["change"] == "unchanged"
+    assert diff["counts"]["closed"] == 0, diff["counts"]
+
+
+# The commands each listed host must see at level config, in order (S3): the
+# drop-in command only where sshd_config includes the stock directory (Debian),
+# none on Alpine (no Include) or where sshd_config is unreadable (Rocky).
+SSH_EXPECTED_CONFIG = {
+    "172.28.0.180": (*SSH_EXPECTED["172.28.0.180"], "sshd-config", "sshd-config-d",
+                     "world-writable"),
+    "172.28.0.181": (*SSH_EXPECTED["172.28.0.181"], "sshd-config", "sshd-config-d",
+                     "world-writable"),
+    "172.28.0.182": (*SSH_EXPECTED["172.28.0.182"], "sshd-config", "world-writable"),
+    "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
+}  # fmt: skip
+CONFIG_CHECKS = {
+    "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
+    "world-writable-system-path",
+}  # fmt: skip
+
+
+def test_ssh_level_config_finds_every_planted_case() -> None:
+    """S3: level config against .180-.185. .180 has every planted case (three sshd
+    settings, a world-writable file and directory); .181 is silent (its Match block
+    narrows password login); .182 is read and clean; .183 is reported "not checked"
+    (sshd_config 0600, no find). Only table commands run; find stays under its caps;
+    the canaries see nothing. A rescan at level inventory leaves the config findings
+    "not re-tested", never "closed"."""
+    from sussus.net.ssh import COMMANDS
+
+    engagement = _ssh_engagement("config")
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials)
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+    for address, expected in SSH_EXPECTED_CONFIG.items():
+        new_attempts = after[address][0][len(before[address][0]) :]
+        assert len(new_attempts) == 1, (address, new_attempts)
+        new_commands = after[address][1][len(before[address][1]) :]
+        assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in expected], (
+            address,
+            new_commands,
+        )
+        assert all(c[1:3] == ["sussus-scan", "tty=no"] for c in new_commands), new_commands
+    for address in SSH_CANARIES:
+        assert after[address] == before[address], address
+
+    first = _scan_id(out)
+    document = _scan_report(engagement, first)
+    hosts = {record["host"]: record for record in document["ssh_hosts"]}
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for finding in document["findings"]:
+        if finding["plugin_id"] in CONFIG_CHECKS:
+            found.setdefault(finding["host"], {})[finding["plugin_id"]] = finding
+
+    weak = found.get("172.28.0.180", {})
+    assert set(weak) == CONFIG_CHECKS, sorted(weak)
+    assert weak["sshd-permit-root-login"]["evidence"]["summary"].startswith(
+        "/etc/ssh/sshd_config line "
+    )
+    writable = weak["world-writable-system-path"]["evidence"]["summary"]
+    assert "/etc/lab-drop" in writable and "/usr/local/bin/lab-report-tool" in writable
+    assert "172.28.0.181" not in found and "172.28.0.182" not in found
+    narrowed = hosts["172.28.0.181"]["config"]["sshd"]["narrowed"]["passwordauthentication"]
+    assert narrowed[0]["match"] == "User sussus-scan Address 172.28.0.250"
+    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.182"):
+        config = hosts[address]["config"]
+        assert config["sshd"]["checked"] and config["world_writable"]["checked"], address
+        assert not config["world_writable"]["partial"], address
+        (run,) = [c for c in hosts[address]["commands"] if c["id"] == "world-writable"]
+        assert run["exit_status"] == 0 and not run["truncated"] and run["error"] is None
+        assert run["seconds"] < 60  # the lab engagement's command_timeout (default 60 s)
+        assert run["bytes"] < COMMANDS["world-writable"].max_output
+    rocky = hosts["172.28.0.183"]["config"]
+    assert rocky["sshd"] == {
+        "checked": False,
+        "reason": "/etc/ssh/sshd_config is not readable as the scan account (exit status 1)",
+    }
+    assert rocky["world_writable"]["reason"] == "find is not installed (exit status 127)"
+    assert "172.28.0.183" not in found
+    assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None
+
+    for lang in ("en", "nb"):
+        scanner(
+            "sussus", "report", engagement, "--scan", first, "--format", "html",
+            "--lang", lang, "--out", "/home/sussus/reports",
+        )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
+    assert "Konfigurasjon" in html and "sshd_config: ikke kontrollert" in html
+
+    # A rescan at level inventory runs no config command: not re-tested, not closed.
+    out = _ssh_scan(_ssh_engagement(), "--ssh-credentials", credentials)
+    diff = _diff(engagement, first, _scan_id(out))
+    entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
+    for finding in weak.values():
+        entry = entries[(finding["host"], finding["id"])]
+        assert (entry["change"], entry["reason"]) == ("not_retested", "config_not_checked"), entry
+    assert diff["counts"]["closed"] == 0, diff["counts"]
+
+
+def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
+    engagement = _ssh_engagement()
+    credentials = _ssh_credentials("not-the-lab-password")
+    address = "172.28.0.181"
+    before = _ssh_snapshot()
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials)
+    after = _ssh_snapshot()
+    new_attempts = after[address][0][len(before[address][0]) :]
+    assert len(new_attempts) == 1, new_attempts
+    assert "Failed password for sussus-scan from 172.28.0.250" in new_attempts[0]
+    assert after[address][1] == before[address][1]  # no command ran
+    assert _ssh_report(engagement, _scan_id(out))[address]["status"] == "auth_failed"
+    for canary in SSH_CANARIES:
+        assert after[canary] == before[canary], canary
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

@@ -27,6 +27,7 @@ from pydantic import (
 )
 
 from sussus.engagement.models import load_strict_yaml
+from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import WebLevel
 from sussus.plugins.api import Category, Plugin
 from sussus.scan.plan import PlanError, parse_ports
@@ -75,6 +76,9 @@ class ScanProfile(_Model):
     web: WebLevel = "full"
     # False turns the engagement's intrusive probes off for this run.
     web_intrusive: bool = True
+    # Authenticated SSH: the highest level this profile allows, as for web
+    # ("config" leaves the engagement's level as it is).
+    ssh: SshLevel = "config"
 
     @field_validator("ports")
     @classmethod
@@ -105,6 +109,7 @@ def _builtin(
     ports: str,
     checks: CheckSelection,
     web: WebLevel = "full",
+    ssh: SshLevel = "config",
 ) -> ScanProfile:
     return ScanProfile(
         id=id_,
@@ -114,6 +119,7 @@ def _builtin(
         ports=ports,
         checks=checks,
         web=web,
+        ssh=ssh,
     )
 
 
@@ -132,6 +138,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         ports="top-100",
         checks=CheckSelection(enabled=False),
         web="off",
+        ssh="off",
     ),
     _builtin(
         "quick",
@@ -142,6 +149,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         ports="top-100",
         checks=CheckSelection(),
         web="passive",
+        ssh="off",
     ),
     _builtin(
         "basic",
@@ -169,6 +177,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "Vanlige webporter; sjekker for webserver, webapplikasjon og TLS.",
         ports=WEB_PORTS,
         checks=CheckSelection(categories=("web", "tls")),
+        ssh="off",
     ),
     _builtin(
         "tls",
@@ -179,6 +188,7 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         ports=TLS_PORTS,
         checks=CheckSelection(categories=("tls",)),
         web="off",
+        ssh="off",
     ),
     _builtin(
         "infrastructure",
@@ -190,6 +200,20 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "(databaser, cacher, fildeling, fjerntilgang).",
         ports="top-1000",
         checks=CheckSelection(categories=("ssh", "smb", "rdp", "dns", "service")),
+        web="off",
+    ),
+    _builtin(
+        "inventory",
+        "SSH inventory",
+        "Host discovery and port 22, then the authenticated SSH stage only: OS, kernel and "
+        "installed packages of the hosts the engagement's ssh section names. Needs "
+        "--ssh-credentials; give --ports for an SSH port other than 22.",
+        "SSH-inventar",
+        "Vertsoppdagelse og port 22, deretter bare det autentiserte SSH-steget: OS, kjerne og "
+        "installerte pakker på vertene som engasjementets ssh-del nevner. Krever "
+        "--ssh-credentials; bruk --ports for en annen SSH-port enn 22.",
+        ports="22",
+        checks=CheckSelection(enabled=False),
         web="off",
     ),
 )

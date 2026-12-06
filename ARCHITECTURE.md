@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only: no exploitation, no data extraction | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5) |
+| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -167,7 +167,12 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   reviewed payloads), `http_get/head/options`, `tls_probe`, `dns_query`. There is no generic
   "send arbitrary HTTP method" for YAML plugins; the HTTP client rejects anything other than
   `GET`, `HEAD`, `OPTIONS`.
-- No credentials are ever guessed. No plugin takes a wordlist.
+- No credentials are ever guessed. No plugin takes a wordlist. The only credentials Sussus
+  uses are those the operator supplies for authenticated SSH scanning
+  (`docs/ssh-auth-scanning.md`): exactly one identity per listed host, offered once per
+  host per scan, never on a host it is not listed for, never retried after a failure, and
+  never stored, logged or reported. A host key that does not match the engagement's pin or
+  known_hosts ends the connection before any credential is sent.
 - Response bodies are capped (default 64 KiB read, 2 KiB stored as evidence).
 - **Evidence redaction**: when the evidence itself is sensitive (`.env`, `.git/config`,
   Redis `INFO`, phpinfo), the finding stores key names, sizes and a hash, with values masked.
@@ -188,6 +193,15 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   marker of `[a-z2-7]` and a delay. `ALLOWED_METHODS` of the HTTP client is unchanged; a form
   is sent only by `GuardedFormSubmitter` with its own permit. Every such request is audited,
   and every submission is reported as data left behind.
+- **Authenticated SSH** (`docs/ssh-auth-scanning.md`, approved 2026-12-06): commands are
+  constant strings from `net/ssh.py`'s table, chosen by id and level; nothing from the
+  target or the operator is ever put into a command. No PTY, no subsystems (SFTP), no
+  environment variables, no forwarding of any kind. The SSH "exec" request hands the
+  string to the account's login shell (sshd(8): "via the user's shell using its -c
+  option"), so "no shell" is not a property Sussus can promise; the guarantee is that the
+  string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
+  defensively, and only the parsed facts are stored. The report lists the commands that
+  ran and says that the login left records in the target's logs.
 
 Borderline checks that I want you to approve explicitly are listed in section 15.
 
@@ -432,7 +446,9 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 8 | Web testing: browser containment spike, level 2 probes and DOM XSS, intrusive probes and the callback listener | See `docs/web-app-testing.md` section 10 |
 | 9 | Web testing level 3: form submission on listed forms (amends rule 3) | See `docs/web-app-testing.md` section 10 |
 
-Later, not now: authenticated SSH scanning, scheduled scans. (A local web UI was added after
+| S0-S3 | Authenticated SSH scanning (amends rule 3 and section 5) | See `docs/ssh-auth-scanning.md` section 10 |
+
+Later, not now: scheduled scans; the `sudo` level of SSH scanning (decided after S3). (A local web UI was added after
 phase 6 at the owner's request; see the decision log.)
 
 ## 17. Decision log
@@ -2022,6 +2038,286 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   owner's WSL2: in a network namespace with only loopback (`unshare -rn`) the dry run is
   refused, and `_os_user()` under `unshare -r` with the sudo variables set reads as
   above.
+
+### Authenticated SSH scanning (2026-12-06): proposal and approval
+
+The owner chose authenticated SSH scanning as the next feature after the first
+real-network scan. It changes the rule that Sussus never logs in, so it went the way web
+testing did: a design (`docs/ssh-auth-scanning.md`), then approval. Approved on
+2026-12-06 with every recommendation of its section 11:
+
+1. asyncssh (`EPL-2.0 OR GPL-2.0-or-later`), pinned `asyncssh[bcrypt]>=2.24.2`, imported
+   by `net/ssh.py` only: a deliberate exception to "dependencies kept permissive". It is the
+   only candidate that is asyncio and runs over a socket Sussus opened itself to the
+   permit's IP; paramiko is LGPL and threaded, the system `ssh` cannot use Sussus's socket
+   and needs an askpass process for passwords. EPL-2.0 is weak copyleft on the library's
+   own files; it is used unmodified.
+2. Debian, Ubuntu and Alpine first, the RHEL family right after; Fedora has no OSV data.
+3. One finding per source package, 4. vulnerabilities without a fix counted only, 5.
+   `confirmed` when the installed version is below the distribution's fixed version,
+   6. `sudo` postponed until after S3, 7. password authentication supported (prompt or a
+   0600 file), 8. CLI only in v1 (the web UI refuses an engagement with SSH), 9. `root` as
+   the scan account only with `allow_root_login: true`, 10. Ubuntu's and Alpine's CC-BY-SA
+   data accepted with a link per advisory as attribution for a private tool, to be revisited
+   before the project is opened.
+
+Rule 3 and section 5 now carry the amendment text of the design's section 3.
+
+S0 (verification, 2026-12-06), facts the implementation relies on, checked against the
+source rather than taken from the research notes:
+
+- asyncssh 2.24.2 (installed source): `connect(sock=...)` calls
+  `loop.create_connection(conn_factory, sock=sock)` and opens nothing itself. The known
+  hosts argument may be the tuple of lists `(trusted host keys, trusted CA keys, revoked
+  keys)` "to load without doing any matching"; host keys are then checked with `key not in
+  self._trusted_host_keys` and the default client's `validate_host_public_key` returns
+  False. `known_hosts=None` leaves `_trusted_host_keys` at None, which accepts any key (the
+  wrapper never passes None). With `config=()` asyncssh reads `~/.ssh/config`; `client_keys`
+  of `()` or `[]` loads the default `~/.ssh/id_*` keys, `None` disables public-key
+  authentication and the agent; an empty `x509_trusted_certs` default reads
+  `~/.ssh/ca-bundle.crt`; GSS key exchange and authentication default to on;
+  `request_pty` defaults to the config's `RequestTTY`, true. `client_version` is an option.
+  An agent key is taken by Sussus itself (`connect_agent`, `get_keys`) and passed as the one
+  client key with `agent_path=None`, so asyncssh never asks the agent for others.
+- OSV distro records (fetched 2026-12-06): `DSA-5496-1` lists `upstream: ["CVE-2023-4863",
+  "DEBIAN-CVE-2023-4863"]`, `affected[].package` `{name: firefox-esr (source), ecosystem:
+  Debian:11|Debian:12}` and one `ECOSYSTEM` range `introduced 0, fixed
+  102.15.1esr-1~deb11u1`; `DEBIAN-CVE-2023-4863` has `ecosystem_specific.urgency`
+  ("unimportant" for chromium on Debian 12-14); `USN-6369-1` has `related`/`upstream` with
+  the CVE and `UBUNTU-CVE-*`, `ecosystem: Ubuntu:20.04:LTS` and
+  `ecosystem_specific.binaries`. Exports: Debian 90.9 MB, Ubuntu 931.9 MB, Alpine 10.2 MB
+  (`all.zip`, 2026-12-05), each with a `modified_id.csv` index.
+
+### Authenticated SSH, S1 lab (2026-12-06)
+
+Six login targets, .180-.185 (`lab/compose.d/sshauth.yml`, images in `lab/sshauth/`), as
+the design's section 9 planned, with these decisions and findings:
+
+- The forced-command log cannot be a root-owned file the wrapper appends to: sshd runs
+  `ForceCommand` as the logged-in account. The wrapper writes to a FIFO (mode 0622) that
+  a root process started by the entrypoint drains into
+  `/var/log/sussus-lab/commands.log`. The account could add a line but not change or
+  remove one, which is what the test needs: every request Sussus makes passes through
+  the wrapper.
+- .181 is the "hardened" twin and the password-login host. `PasswordAuthentication no`
+  globally plus a `Match User sussus-scan Address 172.28.0.250` block that allows it:
+  the planned `sshd-password-auth` check is silent when a `Match` block narrows password
+  login (6.3), so the twin stays clean and both login paths are tested.
+- Lab settings are put in front of the distribution's `sshd_config` (first value wins),
+  through `cat >` so the file keeps its packaged mode; that mode is the fact .183 exists
+  for. Verified in the lab: Debian 12 and Alpine 3.17 ship `sshd_config` 0644 (Alpine 3.17
+  has no `Include` and no drop-in directory); Rocky 9 (openssh-server 9.9p1-17.el9_9) ships
+  it 0600 with `sshd_config.d` 0700, so the scan account cannot read either (design 6.3
+  updated).
+- The Rocky 9.0 image carries systemd's `/run/nologin`; `pam_nologin` then refuses every
+  account. sshd ends that with `fatal()` after the signed public-key request, without a
+  `USERAUTH_FAILURE`, so asyncssh sees a lost connection and Sussus records
+  `protocol_error`, not `auth_failed`. That is accurate (the server did not answer the
+  request) and is left as it is; the image removes the file, as a real host's boot does.
+- An authentication attempt is an `Accepted`/`Failed` line for `publickey`, `password`,
+  `keyboard-interactive` or `hostbased` in sshd's VERBOSE log. sshd also logs
+  `Failed none` (on .180, where empty passwords are allowed) and `Postponed publickey`
+  (the key query); neither carries a credential.
+- Canary silence on .184 and .185 is asserted after a positive control:
+  `tests/integration/lab_ssh_control.py` logs in to each from the scanner with the lab
+  key (accepting any host key; test code), and the test sees that login in both logs.
+
+Verified in a cloud session (Docker 29.9.3, kernel without IPv6), not with the full lab:
+the six images build with the session proxy's CA added in a scratch copy of the
+Dockerfiles; a scratch compose file (IPv4 only) ran a slim scanner image (no Chromium)
+and the six targets, and `test_ssh_stage_logs_in_once_and_runs_only_table_commands`,
+`test_ssh_wrong_password_costs_one_attempt_and_runs_nothing` and the targets' state
+hashes passed twice in a row, with `test_lab.compose` pointed at that file. Results:
+.180-.183 logged in once each (key, password, key, key), ran `os-release`, `uname` and
+their package command (111 dpkg packages on .180/.181, 18 apk, rpm on .183), no TTY;
+.185 `host_key_mismatch` with the key it offered; .184 untouched; a wrong password gave
+one `Failed password` and no command. The full CI lab job then passed with them (PR #10
+at 0a17ead: 25 passed, 4 skipped, 40 minutes of tests, 42 of the job's 60 minutes). Not
+yet run in the owner's WSL lab.
+
+### Xvfb reset race (2026-12-06)
+
+The CI lab job failed twice on PR #10 (a docs-only commit after a green run of the same
+code) before any test: `netsvc-rdp-nla` exited 255 with "failed to open display: :0"
+although its Xvfb had reported ready. Root cause: FreeRDP's shadow server opens the X
+display, closes it and opens it again (strace: two `connect` calls to
+`@/tmp/.X11-unix/X0` 6 ms apart), and Xvfb resets itself when its last client
+disconnects unless started with `-noreset`; a reopen during the reset fails. Reproduced
+in the image with Xvfb pinned to a busy CPU: an immediate second `xdpyinfo` failed 4, 4
+and 2 times in 200 without `-noreset`, 0 of 200 three times with it. A throwaway
+workflow on the runners (12 lab first-wave starts, with and without the SSH targets) did
+not hit it, so its rate on CI is low and load-dependent; the earlier fixes (waiting for
+the display) narrowed the window but could not close it. `start-shadow.sh` now passes
+`-noreset`.
+
+The run with that fix (c84e11b) then failed on MariaDB instead: its entrypoint gave up on
+the temporary server after 34 s, the first-wave failure that made the infra and ELMAH
+families a second wave (2026-12-04). The six SSH targets had joined the first wave; they
+start in the second wave now too.
+
+### Authenticated SSH, S2 (2026-12-06): distribution advisories and matching
+
+S2 of `docs/ssh-auth-scanning.md`: the logged-in hosts' packages are matched against
+their distribution's own advisories. Facts and their sources are in
+`docs/data-sources.md`, "OSV (distribution advisories)". Decisions:
+
+- **Sources.** `debian` and `alpine` read OSV's per-ecosystem `all.zip`. The download is
+  skipped while the first line of `modified_id.csv` is unchanged. `ubuntu` reads
+  Canonical's `osv-all.tar.xz` (70 MB against OSV's 932 MB, up to about two days older),
+  in memory, so `security-metadata.canonical.com` joined the sync allow-list and `lzma` and
+  `tarfile` the architecture allow-list. Red Hat, Rocky and AlmaLinux come later (owner's
+  order). The vulnerability database moves to schema 2: `distro_fix` holds one row per
+  (release, package, CVE, advisory) with the lowest fixed version, and `distro_open` holds
+  the CVE ids without a fix per (release, package). A schema-1 file is upgraded when it is
+  opened for writing; opened read-only, it works without distribution data.
+- **Size and time.** A run against downloaded real data (fed through a fake client,
+  because cloud sessions cannot run `db sync`): Alpine 2 s (121,101 fixes), Debian 7 s
+  (238,809), Ubuntu 113 s (1,220,608 fixes; 2.39 million no-fix entries kept as 16,156
+  lists). The database grew to 191 MB. The advisory URL is derived from the id, not
+  stored, which saved 85 MB.
+- **Rule per (package, CVE).** A published advisory (DSA, DLA, DTSA, USN, Alpine) wins,
+  with its lowest fixed version. Otherwise a tracker row (`DEBIAN-CVE`, `UBUNTU-CVE`)
+  counts, unless it is Debian urgency `unimportant`. Otherwise the CVE has no fix and is
+  counted, not reported (owner's decision). One finding per source package,
+  `ssh-package-update`, confidence confirmed, rated by its worst CVE (KEV and the highest
+  EPSS carried along). Its title names the installed version and the version that
+  closes every missing advisory.
+- **Advisories without a CVE count.** In the lab, .180 gets "Security updates missing:
+  tzdata", from a DLA with no CVE (Debian 12 is in LTS, and LTS ships tzdata as DLAs).
+  Kept: the distribution published it as an advisory, and the finding names the DLA.
+- **Ubuntu Pro** and FIPS/Realtime ecosystems are skipped. A host is matched against its
+  plain release, so a fix published only in Pro (ESM) counts as "no fix".
+- **Versions.** The comparators agree with the tools on every pair tested: dpkg 1.21.22
+  (4,013 pairs), `rpm.vercmp` 4.16.1.3 (1,260) and apk-tools 2.12.10 (2,616). They are
+  stricter than the tools on malformed versions (`a1.0` and `1.0-r_1` for dpkg; `1.0-1-2`
+  for rpm; `v1.0` and an empty version for apk). Such a version raises `BadVersion`, and
+  the package is reported as not matched rather than guessed.
+- **Kernel.** Only the running kernel's image package is matched (`linux-image-<uname -r>`
+  or `-unsigned-`), with its own binary version. `linux-signed[-x]` maps to `linux[-x]`
+  on Ubuntu, and `linux-signed-*` to `linux` on Debian. Other kernel source packages are
+  set aside: an installed but not running kernel is not a finding. A newer installed
+  kernel than the running one gives `kernel-reboot-pending`, rated like the running kernel's
+  missing updates and at least Low. In containers (the lab), the
+  kernel is the host's and has no package, so the note "kernel not matched" appears.
+- **OS end of life.** `os-eol` (High) comes from endoflife.date's `debian`, `ubuntu` and
+  `alpine-linux` products.
+- **Only logged-in hosts are matched.** The lab showed an empty `matching` record on .185
+  (host-key mismatch); now a host without a login gets none, and its status says why.
+- **Diff.** For `via: ssh:*` findings, rules S1-S5 (`report/diff.py`): a missing finding
+  is "not re-tested" when the stage did not run, the login failed, the host key was not
+  verified, the inventory command failed, the database had no data for the release, or
+  the kernel was not matched; otherwise it is "closed".
+
+Lab (`test_ssh_findings_from_distribution_advisories_and_their_diff`). The test builds
+`lab/work/s2-vulndb.sqlite` from recorded slices (`tests/fixtures/vulndb/distro/`) and
+endoflife.date fixtures, so the findings do not drift with the day's advisories. Run in a
+cloud session against the scratch IPv4 lab used for S1, with a rebuilt slim scanner:
+.180 had 21 packages missing updates out of 78 matched (glibc `2.36-9+deb12u1`, fixed in
+`2.36-9+deb12u14`, with DSA/DLA ids) and 169 no-fix CVEs; .181 had 0; .182 (Alpine 3.17)
+had 3 (openssl, busybox, musl) and an `os-eol` finding; .183 (Rocky) was parsed with the
+note "no distribution advisories". The package findings are unrated there because the lab
+database has no NVD or CVE List data. A second scan with a key the targets do not know
+left every finding on .180 and .182 "not re-tested" (`login_failed`). The password host
+.181 stayed "unchanged", and nothing was "closed". The wrong-password test and the
+targets' state hashes passed in the same run.
+
+Not demonstrated in the lab: "closed" after an upgrade. Upgrading a package on a target
+would break the unchanged-state invariant every lab run asserts, so that rule is covered by
+unit tests (`test_report_diff.py`). Not verified: `db sync` over the network (blocked from
+cloud sessions; the adapters ran on downloaded files), the full lab and the owner's WSL,
+an Ubuntu target (Ubuntu is covered by recorded fixtures only), and a real kernel package
+(unit tests only).
+
+### Authenticated SSH, S3 (2026-12-06): level config
+
+S3 of `docs/ssh-auth-scanning.md`: `sshd_config` checks and world-writable system paths, at
+`ssh.level: config`. Facts are in `docs/data-sources.md`, "sshd_config and find". Each rule
+the evaluator applies was run through `sshd -T` in the lab's Debian 12 image first. The
+unit test's twelve cases were then run through `sshd -T` again and all twelve agreed.
+Decisions:
+
+- **Evaluation** (`ssh/sshd_config.py`):
+  - The first value wins.
+  - A matching Match block overrides the global value, and `Match all` matches every
+    connection.
+  - `Include` is read where it stands and inherits that line's Match context. A Match
+    inside an included file ends with that file.
+  - Keywords and yes/no values are case-insensitive, and `=`, quotes and a trailing
+    comment are accepted.
+  - The checks use the **general** value: the one a connection gets when no specific
+    Match block selects it. A setting enabled only inside a Match block narrows it and is
+    not a finding. It is kept in the record as `narrowed`, which is how .181 stays silent.
+  - Other `Include` paths are named as unread in the evidence. Rocky's `50-redhat.conf`
+    includes a crypto-policies file, for example.
+  - Confidence is `probable` for all three sshd checks. Only `sshd -T` as root shows the
+    effective value, which is a question for S4.
+- **Defaults count.** OpenSSH defaults to `PasswordAuthentication yes` on Debian 12,
+  Ubuntu 24.04, Alpine 3.17 and Rocky 9. A stock host therefore gets `sshd-password-auth`
+  (Low), with "not set; OpenSSH's default is yes" as evidence. That is what sshd does.
+  Hiding it because it is the default would report a host as closed to password guessing
+  when it is not.
+- **Severities** (Sussus policy, stated in `severity_source`):
+  - `sshd-permit-root-login`: Medium.
+  - `sshd-password-auth`: Low.
+  - `sshd-empty-passwords`: High.
+  - `world-writable-system-path`: High.
+- **World-writable findings.** One `world-writable-system-path` finding per host lists the
+  paths (50 shown, 200 kept, the count). It is `confirmed`, because find listed them. All
+  four checks are host-level (`port` null).
+- **Command changes** (the table digest changed with them):
+  - `sshd-config-d` now prints `#sussus-unreadable <path>` for a drop-in or a directory
+    the account cannot read. Before, Rocky's 0700 directory looked the same as an empty
+    one.
+  - `world-writable` prints with `-print0`. A file name with a newline can no longer
+    forge a path line, and the parser keeps only entries that end with NUL, so a cut
+    tail is dropped.
+  - Busybox find on Alpine 3.17 accepts every option used.
+- **When the commands run.** The drop-in command runs only when `sshd_config` includes the
+  stock directory: on Debian, not on Alpine (no Include), and not when the file is
+  unreadable. That is one command fewer on a target that does not need it.
+- **find's exit status.** Exit 1 (some directories unreadable to a plain account) is
+  common. On this session's Ubuntu-based container, find gave exit 1 over 104,802 entries
+  for `/etc/redis`, `/etc/polkit-1/rules.d` and others, in 0.22 s with a warm cache. The
+  list counts as checked and is marked `partial`. Exit 127 means find is not installed
+  (Rocky 9 minimal), and the check is "not checked". A timeout keeps the sshd result and
+  marks find as not finished.
+- **Where findings are made.** They need no vulnerability database, so the runner stores
+  them when the host's SSH run ends. The host record keeps a compact `config` part:
+  values with file and line, narrowed settings, unread includes, and paths. Raw output is
+  never kept.
+- **Diff rule SC.** A config finding closes when its check ran in the newer scan.
+  Otherwise it is "not re-tested" (`config_not_checked`), with the record's reason: level
+  config not run, file unreadable, find missing, or a command that did not finish.
+- `CommandRun` records `seconds`, so the report and the lab can show find's time.
+
+Lab (`test_ssh_level_config_finds_every_planted_case`), run in a cloud session against the
+scratch IPv4 lab with a rebuilt scanner, together with the S1 and S2 SSH tests and the
+wrong-password test. All passed, and the targets' state hashes were unchanged:
+
+| Host | Result |
+|---|---|
+| .180 | `PermitRootLogin yes` (Medium), `PasswordAuthentication yes` (Low) and `PermitEmptyPasswords yes` (High) from `/etc/ssh/sshd_config` lines 15-17; `/etc/lab-drop` and `/usr/local/bin/lab-report-tool` (High) |
+| .181 | no config finding; the `Match User sussus-scan Address 172.28.0.250` block recorded as narrowed |
+| .182 | read and clean |
+| .183 | "not checked": `sshd_config` exit 1, find exit 127 |
+
+- Commands on each target were the table's, in order, without a TTY. The canaries saw
+  nothing.
+- find took 10-24 ms there and printed at most 45 bytes against its 256 KiB cap and the
+  60 s command timeout.
+- A rescan at level inventory left the four .180 findings "not re-tested"
+  (`config_not_checked`), and nothing was "closed".
+
+Recorded fixtures (`tests/fixtures/ssh/lab180`-`lab183`, `ubuntu2404`) are the exact
+commands' output as the scan account; stock Ubuntu 24.04 is the source of the
+exit-1-with-no-paths case.
+
+Not verified:
+- find's time on a large real host with a cold cache; the lab's containers are small.
+- The full lab job, the owner's WSL, and Windows.
+- An Ubuntu target in the lab; Ubuntu is covered by fixtures only.
+- A remote process killed after a timeout: asyncssh's channel is left to close with the
+  connection, and whether sshd stops `find` then was not tested.
 
 ## 18. Known limits of what I can verify
 

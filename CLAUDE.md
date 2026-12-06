@@ -108,7 +108,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `--ssh-credentials`, `net/ssh.py` on asyncssh, `ssh/` stage and parsers, store schema 5,
   report section, `sussus ssh fingerprints`). Lab .180-.185 (`lab/compose.d/sshauth.yml`,
   `lab/sshauth/`), tests `test_ssh_*` in `test_lab.py`: passed against a scratch IPv4 lab in
-  a cloud session, not yet in the full lab (decision log "Authenticated SSH, S1 lab").
+  a cloud session and in the CI lab job (PR #10: 25 passed, job 42 of its 60 minutes);
+  not yet in the owner's WSL (decision log "Authenticated SSH, S1 lab").
   Next: S2 (distribution advisories and matching).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,

@@ -2131,7 +2131,9 @@ hashes passed twice in a row, with `test_lab.compose` pointed at that file. Resu
 .180-.183 logged in once each (key, password, key, key), ran `os-release`, `uname` and
 their package command (111 dpkg packages on .180/.181, 18 apk, rpm on .183), no TTY;
 .185 `host_key_mismatch` with the key it offered; .184 untouched; a wrong password gave
-one `Failed password` and no command. The full lab job (CI, WSL) is still to run.
+one `Failed password` and no command. The full CI lab job then passed with them (PR #10
+at 0a17ead: 25 passed, 4 skipped, 40 minutes of tests, 42 of the job's 60 minutes). Not
+yet run in the owner's WSL lab.
 
 ## 18. Known limits of what I can verify
 

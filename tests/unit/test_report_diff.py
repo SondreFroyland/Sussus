@@ -802,3 +802,25 @@ def test_ssh_snapshot_from_store(tmp_path: Path) -> None:
     store.save_ssh_host(scan_id, HOST, ssh_record())
     assert ScanSnapshot.from_store(store, scan_id).ssh_hosts[HOST]["status"] == "ok"
     store.close()
+
+
+def test_sudo_findings_rule_sc() -> None:
+    """S4: sudo-nopasswd-all closes only when cvtsudoers ran; an sshd finding
+    closes when either the files or sshd -T were checked."""
+    sudo_ok = {"sshd": {"checked": True}, "sudoers": {"checked": True}}
+    refused = {"checked": False, "reason": "sudo refused the command (no sudoers rule for it)"}
+    sudo_refused = {"sshd": refused, "sudoers": refused}
+    nopasswd = finding("sudo-nopasswd-all", port=None, via="ssh:sudoers")
+    base = {"sshd": {"checked": True}, "world_writable": {"checked": True}}
+    entry = ssh_gone(nopasswd, ssh_record(config=base | {"sudo": sudo_ok}, matching=None))
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    entry = ssh_gone(nopasswd, ssh_record(config=base | {"sudo": sudo_refused}))
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED, "config_not_checked", refused["reason"],
+    )  # fmt: skip
+    entry = ssh_gone(nopasswd, ssh_record(config=base))
+    assert (entry.reason, entry.detail) == ("config_not_checked", "ssh.sudo not set")
+    # Rocky: the file is unreadable, but sshd -T ran: the sshd finding closes.
+    root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-effective")
+    unreadable = {"sshd": {"checked": False, "reason": "not readable"}, "sudo": sudo_ok}
+    assert ssh_gone(root, ssh_record(config=unreadable)).change is Change.CLOSED

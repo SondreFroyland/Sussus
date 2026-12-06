@@ -109,7 +109,6 @@ def _package(entry: Any) -> tuple[str, str] | None:
     return ecosystem, name
 
 
-
 def _strings(doc: dict[str, Any], key: str) -> list[str]:
     value = doc.get(key)
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []

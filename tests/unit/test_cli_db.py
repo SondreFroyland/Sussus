@@ -44,10 +44,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 
     def sources(api_key: str | None) -> dict[str, Source]:
         seen["api_key"] = api_key
-        return {
-            name: FakeSource(name, fail=(name == "epss"))
-            for name in SOURCE_ORDER
-        }
+        return {name: FakeSource(name, fail=(name == "epss")) for name in SOURCE_ORDER}
 
     monkeypatch.setattr(main, "default_sources", sources)
     monkeypatch.setattr(main, "SyncClient", lambda user_agent: FakeSyncClient())

@@ -141,6 +141,7 @@ def render_html(report: ReportData) -> str:
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "top_count": _TOP,
         "hosts": _hosts(report),
+        "ssh": _ssh(report),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -580,6 +581,44 @@ _MAX_SKIPPED_SHOWN = 50
 
 def _count(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _ssh(report: ReportData) -> list[dict[str, Any]]:
+    """One row per host the SSH stage handled (docs/ssh-auth-scanning.md 8.2)."""
+    lang = report.lang
+    rows = []
+    for record in report.ssh_hosts:
+        status = _text(record.get("status"))
+        os_data = _dict(record.get("os"))
+        kernel = _dict(record.get("kernel"))
+        packages = record.get("packages")
+        commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
+        rows.append(
+            {
+                "host": _text(record.get("host")),
+                "logged_in": status == "ok",
+                "login": label(lang, "ssh_status", status),
+                "account": f"{_text(record.get('user'))} ({_text(record.get('credential'))})",
+                "os": _text(os_data.get("pretty_name"))
+                or " ".join(
+                    filter(None, (_text(os_data.get("id")), _text(os_data.get("version_id"))))
+                ),
+                "kernel": _text(kernel.get("release")),
+                "packages": len(packages) if isinstance(packages, list) else 0,
+                "complete": bool(record.get("inventory_complete")),
+                "commands": ", ".join(
+                    _text(c.get("id"))
+                    + (
+                        ""
+                        if c.get("exit_status") == 0 and not c.get("error")
+                        else f" ({_text(c.get('error')) or 'exit ' + str(c.get('exit_status'))})"
+                    )
+                    for c in commands
+                ),
+                "notes": [_text(n) for n in record.get("notes") or []],
+            }
+        )
+    return rows
 
 
 def _web(report: ReportData) -> list[dict[str, Any]]:

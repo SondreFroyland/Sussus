@@ -185,6 +185,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
       {% if suppressed %}<li><a href="#suppressed">{{ t('sec_suppressed') }}</a></li>{% endif %}
       <li><a href="#hosts">{{ t('sec_hosts') }}</a></li>
+      {% if ssh %}
+      <li><a href="#ssh">{{ t('sec_ssh') }}</a></li>
+      {% endif %}
       {% if web %}
       <li><a href="#web">{{ t('sec_web') }}</a></li>
       {% endif %}
@@ -476,6 +479,30 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   </div>
   {% endfor %}
 </section>
+
+{% if ssh %}
+<section id="ssh" class="major">
+  <h2>{{ t('sec_ssh') }}</h2>
+  <p>{{ t('ssh_intro') }}</p>
+  <table>
+    <thead><tr><th>{{ t('ssh_col_host') }}</th><th>{{ t('ssh_col_login') }}</th><th>{{ t('ssh_col_os') }}</th><th>{{ t('ssh_col_kernel') }}</th><th class="num">{{ t('ssh_col_packages') }}</th><th>{{ t('ssh_col_commands') }}</th></tr></thead>
+    <tbody>
+    {% for s in ssh %}
+      <tr>
+        <td class="mono">{{ s.host }}</td>
+        <td>{% if s.logged_in %}{{ s.login }}{% else %}<span class="flag">{{ s.login }}</span>{% endif %}<br><span class="muted small">{{ s.account }}</span></td>
+        <td>{{ s.os }}</td>
+        <td class="mono small">{{ s.kernel }}</td>
+        <td class="num">{% if s.logged_in %}{{ s.packages }}{% if not s.complete %} <span class="flag">{{ t('ssh_incomplete') }}</span>{% endif %}{% endif %}</td>
+        <td class="mono small">{{ s.commands }}</td>
+      </tr>
+      {% if s.notes %}<tr><td></td><td colspan="5" class="muted small">{{ s.notes|join('; ') }}</td></tr>{% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">{{ t('ssh_traces') }}</p>
+</section>
+{% endif %}
 
 {% if web %}
 <section id="web" class="major">

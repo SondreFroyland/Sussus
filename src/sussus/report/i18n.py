@@ -255,6 +255,36 @@ _EN: dict[str, str] = {
     "label_eol": "Unsupported software",
     # hosts
     "hosts_none": "No hosts were found.",
+    "sec_ssh": "Authenticated scan (SSH)",
+    "ssh_intro": (
+        "Sussus logged in once to each host the engagement's ssh section names, with the "
+        "account and credential listed there, after verifying the host key. It ran only "
+        "read-only commands from a fixed table and stored the parsed result, never the raw "
+        "output. Hosts where no login happened are listed with the reason: their "
+        "authenticated findings are not covered by this scan."
+    ),
+    "ssh_col_host": "Host",
+    "ssh_col_login": "Login",
+    "ssh_col_os": "Operating system",
+    "ssh_col_kernel": "Kernel (running)",
+    "ssh_col_packages": "Packages",
+    "ssh_col_commands": "Commands run",
+    "ssh_incomplete": "incomplete",
+    "ssh_traces": (
+        "A login leaves records on the host: the account, source address and key "
+        "fingerprint in auth.log or secure, and entries in wtmp and lastlog."
+    ),
+    "ssh_status_ok": "logged in",
+    "ssh_status_auth_failed": "authentication failed",
+    "ssh_status_host_key_mismatch": "host key does not match (no credential sent)",
+    "ssh_status_host_key_unknown": "no trusted host key (no connection)",
+    "ssh_status_connect_failed": "could not connect",
+    "ssh_status_timeout": "timed out",
+    "ssh_status_protocol_error": "SSH protocol error",
+    "ssh_status_credential_unavailable": "credential not available (agent key missing)",
+    "ssh_status_refused": "login not permitted (scope or time window)",
+    "ssh_status_ssh_port_closed": "SSH port not open",
+    "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
@@ -645,6 +675,36 @@ _NB: dict[str, str] = {
     "label_cve_match": "Kjent sårbarhet (versjonstreff)",
     "label_eol": "Programvare uten støtte",
     "hosts_none": "Det ble ikke funnet noen verter.",
+    "sec_ssh": "Autentisert skann (SSH)",
+    "ssh_intro": (
+        "Sussus logget inn én gang på hver vert som engasjementets ssh-del nevner, med "
+        "kontoen og legitimasjonen som står der, etter å ha kontrollert vertsnøkkelen. Bare "
+        "lesende kommandoer fra en fast tabell ble kjørt, og bare det tolkede resultatet ble "
+        "lagret, aldri rå utdata. Verter der innloggingen ikke skjedde, står med årsak: "
+        "deres autentiserte funn dekkes ikke av denne skanningen."
+    ),
+    "ssh_col_host": "Vert",
+    "ssh_col_login": "Innlogging",
+    "ssh_col_os": "Operativsystem",
+    "ssh_col_kernel": "Kjerne (kjørende)",
+    "ssh_col_packages": "Pakker",
+    "ssh_col_commands": "Kommandoer kjørt",
+    "ssh_incomplete": "ufullstendig",
+    "ssh_traces": (
+        "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "
+        "i auth.log eller secure, og oppføringer i wtmp og lastlog."
+    ),
+    "ssh_status_ok": "logget inn",
+    "ssh_status_auth_failed": "autentisering feilet",
+    "ssh_status_host_key_mismatch": "vertsnøkkelen stemmer ikke (ingen legitimasjon sendt)",
+    "ssh_status_host_key_unknown": "ingen godkjent vertsnøkkel (ingen tilkobling)",
+    "ssh_status_connect_failed": "fikk ikke koblet til",
+    "ssh_status_timeout": "tidsavbrudd",
+    "ssh_status_protocol_error": "feil i SSH-protokollen",
+    "ssh_status_credential_unavailable": "legitimasjon ikke tilgjengelig (agentnøkkel mangler)",
+    "ssh_status_refused": "innlogging ikke tillatt (scope eller tidsvindu)",
+    "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
+    "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "

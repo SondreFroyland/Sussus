@@ -192,6 +192,7 @@ class TestJson:
             "check_runs",
             "web_targets",
             "incomplete_tasks",
+            "ssh_hosts",
         ]
         assert data["format"] == "sussus-report"
         assert data["format_version"] == 1

@@ -1499,14 +1499,15 @@ def _ssh_credentials(password: str) -> str:
     return "sshcreds/credentials.yaml"
 
 
-def _ssh_engagement() -> str:
+def _ssh_engagement(level: str = "inventory") -> str:
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
-         "--include", "172.28.0.180-172.28.0.185", "--ssh", "inventory"],
+         "--include", "172.28.0.180-172.28.0.185", "--ssh", level],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
-    (LAB / "work" / "engagement-ssh.yaml").write_text(engagement, encoding="utf-8")
-    return "/work/engagement-ssh.yaml"
+    name = "engagement-ssh.yaml" if level == "inventory" else f"engagement-ssh-{level}.yaml"
+    (LAB / "work" / name).write_text(engagement, encoding="utf-8")
+    return f"/work/{name}"
 
 
 def _ssh_scan(engagement: str, *extra: str) -> str:
@@ -1731,6 +1732,105 @@ def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
         assert (entry["change"], entry["reason"]) == ("not_retested", "login_failed"), entry
     for finding in current:
         assert entries[(finding["host"], finding["id"])]["change"] == "unchanged"
+    assert diff["counts"]["closed"] == 0, diff["counts"]
+
+
+# The commands each listed host must see at level config, in order (S3): the
+# drop-in command only where sshd_config includes the stock directory (Debian),
+# none on Alpine (no Include) or where sshd_config is unreadable (Rocky).
+SSH_EXPECTED_CONFIG = {
+    "172.28.0.180": (*SSH_EXPECTED["172.28.0.180"], "sshd-config", "sshd-config-d",
+                     "world-writable"),
+    "172.28.0.181": (*SSH_EXPECTED["172.28.0.181"], "sshd-config", "sshd-config-d",
+                     "world-writable"),
+    "172.28.0.182": (*SSH_EXPECTED["172.28.0.182"], "sshd-config", "world-writable"),
+    "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
+}  # fmt: skip
+CONFIG_CHECKS = {
+    "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
+    "world-writable-system-path",
+}  # fmt: skip
+
+
+def test_ssh_level_config_finds_every_planted_case() -> None:
+    """S3: level config against .180-.185. .180 has every planted case (three sshd
+    settings, a world-writable file and directory); .181 is silent (its Match block
+    narrows password login); .182 is read and clean; .183 is reported "not checked"
+    (sshd_config 0600, no find). Only table commands run; find stays under its caps;
+    the canaries see nothing. A rescan at level inventory leaves the config findings
+    "not re-tested", never "closed"."""
+    from sussus.net.ssh import COMMANDS
+
+    engagement = _ssh_engagement("config")
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials)
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+    for address, expected in SSH_EXPECTED_CONFIG.items():
+        new_attempts = after[address][0][len(before[address][0]) :]
+        assert len(new_attempts) == 1, (address, new_attempts)
+        new_commands = after[address][1][len(before[address][1]) :]
+        assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in expected], (
+            address,
+            new_commands,
+        )
+        assert all(c[1:3] == ["sussus-scan", "tty=no"] for c in new_commands), new_commands
+    for address in SSH_CANARIES:
+        assert after[address] == before[address], address
+
+    first = _scan_id(out)
+    document = _scan_report(engagement, first)
+    hosts = {record["host"]: record for record in document["ssh_hosts"]}
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for finding in document["findings"]:
+        if finding["plugin_id"] in CONFIG_CHECKS:
+            found.setdefault(finding["host"], {})[finding["plugin_id"]] = finding
+
+    weak = found.get("172.28.0.180", {})
+    assert set(weak) == CONFIG_CHECKS, sorted(weak)
+    assert weak["sshd-permit-root-login"]["evidence"]["summary"].startswith(
+        "/etc/ssh/sshd_config line "
+    )
+    writable = weak["world-writable-system-path"]["evidence"]["summary"]
+    assert "/etc/lab-drop" in writable and "/usr/local/bin/lab-report-tool" in writable
+    assert "172.28.0.181" not in found and "172.28.0.182" not in found
+    narrowed = hosts["172.28.0.181"]["config"]["sshd"]["narrowed"]["passwordauthentication"]
+    assert narrowed[0]["match"] == "User sussus-scan Address 172.28.0.250"
+    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.182"):
+        config = hosts[address]["config"]
+        assert config["sshd"]["checked"] and config["world_writable"]["checked"], address
+        assert not config["world_writable"]["partial"], address
+        (run,) = [c for c in hosts[address]["commands"] if c["id"] == "world-writable"]
+        assert run["exit_status"] == 0 and not run["truncated"] and run["error"] is None
+        assert run["seconds"] < 60  # the lab engagement's command_timeout (default 60 s)
+        assert run["bytes"] < COMMANDS["world-writable"].max_output
+    rocky = hosts["172.28.0.183"]["config"]
+    assert rocky["sshd"] == {
+        "checked": False,
+        "reason": "/etc/ssh/sshd_config is not readable as the scan account (exit status 1)",
+    }
+    assert rocky["world_writable"]["reason"] == "find is not installed (exit status 127)"
+    assert "172.28.0.183" not in found
+    assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None
+
+    for lang in ("en", "nb"):
+        scanner(
+            "sussus", "report", engagement, "--scan", first, "--format", "html",
+            "--lang", lang, "--out", "/home/sussus/reports",
+        )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
+    assert "Konfigurasjon" in html and "sshd_config: ikke kontrollert" in html
+
+    # A rescan at level inventory runs no config command: not re-tested, not closed.
+    out = _ssh_scan(_ssh_engagement(), "--ssh-credentials", credentials)
+    diff = _diff(engagement, first, _scan_id(out))
+    entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
+    for finding in weak.values():
+        entry = entries[(finding["host"], finding["id"])]
+        assert (entry["change"], entry["reason"]) == ("not_retested", "config_not_checked"), entry
     assert diff["counts"]["closed"] == 0, diff["counts"]
 
 

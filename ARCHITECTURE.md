@@ -2228,6 +2228,97 @@ cloud sessions; the adapters ran on downloaded files), the full lab and the owne
 an Ubuntu target (Ubuntu is covered by recorded fixtures only), and a real kernel package
 (unit tests only).
 
+### Authenticated SSH, S3 (2026-12-06): level config
+
+S3 of `docs/ssh-auth-scanning.md`: `sshd_config` checks and world-writable system paths, at
+`ssh.level: config`. Facts are in `docs/data-sources.md`, "sshd_config and find". Each rule
+the evaluator applies was run through `sshd -T` in the lab's Debian 12 image first. The
+unit test's twelve cases were then run through `sshd -T` again and all twelve agreed.
+Decisions:
+
+- **Evaluation** (`ssh/sshd_config.py`):
+  - The first value wins.
+  - A matching Match block overrides the global value, and `Match all` matches every
+    connection.
+  - `Include` is read where it stands and inherits that line's Match context. A Match
+    inside an included file ends with that file.
+  - Keywords and yes/no values are case-insensitive, and `=`, quotes and a trailing
+    comment are accepted.
+  - The checks use the **general** value: the one a connection gets when no specific
+    Match block selects it. A setting enabled only inside a Match block narrows it and is
+    not a finding. It is kept in the record as `narrowed`, which is how .181 stays silent.
+  - Other `Include` paths are named as unread in the evidence. Rocky's `50-redhat.conf`
+    includes a crypto-policies file, for example.
+  - Confidence is `probable` for all three sshd checks. Only `sshd -T` as root shows the
+    effective value, which is a question for S4.
+- **Defaults count.** OpenSSH defaults to `PasswordAuthentication yes` on Debian 12,
+  Ubuntu 24.04, Alpine 3.17 and Rocky 9. A stock host therefore gets `sshd-password-auth`
+  (Low), with "not set; OpenSSH's default is yes" as evidence. That is what sshd does.
+  Hiding it because it is the default would report a host as closed to password guessing
+  when it is not.
+- **Severities** (Sussus policy, stated in `severity_source`):
+  - `sshd-permit-root-login`: Medium.
+  - `sshd-password-auth`: Low.
+  - `sshd-empty-passwords`: High.
+  - `world-writable-system-path`: High.
+- **World-writable findings.** One `world-writable-system-path` finding per host lists the
+  paths (50 shown, 200 kept, the count). It is `confirmed`, because find listed them. All
+  four checks are host-level (`port` null).
+- **Command changes** (the table digest changed with them):
+  - `sshd-config-d` now prints `#sussus-unreadable <path>` for a drop-in or a directory
+    the account cannot read. Before, Rocky's 0700 directory looked the same as an empty
+    one.
+  - `world-writable` prints with `-print0`. A file name with a newline can no longer
+    forge a path line, and the parser keeps only entries that end with NUL, so a cut
+    tail is dropped.
+  - Busybox find on Alpine 3.17 accepts every option used.
+- **When the commands run.** The drop-in command runs only when `sshd_config` includes the
+  stock directory: on Debian, not on Alpine (no Include), and not when the file is
+  unreadable. That is one command fewer on a target that does not need it.
+- **find's exit status.** Exit 1 (some directories unreadable to a plain account) is
+  common. On this session's Ubuntu-based container, find gave exit 1 over 104,802 entries
+  for `/etc/redis`, `/etc/polkit-1/rules.d` and others, in 0.22 s with a warm cache. The
+  list counts as checked and is marked `partial`. Exit 127 means find is not installed
+  (Rocky 9 minimal), and the check is "not checked". A timeout keeps the sshd result and
+  marks find as not finished.
+- **Where findings are made.** They need no vulnerability database, so the runner stores
+  them when the host's SSH run ends. The host record keeps a compact `config` part:
+  values with file and line, narrowed settings, unread includes, and paths. Raw output is
+  never kept.
+- **Diff rule SC.** A config finding closes when its check ran in the newer scan.
+  Otherwise it is "not re-tested" (`config_not_checked`), with the record's reason: level
+  config not run, file unreadable, find missing, or a command that did not finish.
+- `CommandRun` records `seconds`, so the report and the lab can show find's time.
+
+Lab (`test_ssh_level_config_finds_every_planted_case`), run in a cloud session against the
+scratch IPv4 lab with a rebuilt scanner, together with the S1 and S2 SSH tests and the
+wrong-password test. All passed, and the targets' state hashes were unchanged:
+
+| Host | Result |
+|---|---|
+| .180 | `PermitRootLogin yes` (Medium), `PasswordAuthentication yes` (Low) and `PermitEmptyPasswords yes` (High) from `/etc/ssh/sshd_config` lines 15-17; `/etc/lab-drop` and `/usr/local/bin/lab-report-tool` (High) |
+| .181 | no config finding; the `Match User sussus-scan Address 172.28.0.250` block recorded as narrowed |
+| .182 | read and clean |
+| .183 | "not checked": `sshd_config` exit 1, find exit 127 |
+
+- Commands on each target were the table's, in order, without a TTY. The canaries saw
+  nothing.
+- find took 10-24 ms there and printed at most 45 bytes against its 256 KiB cap and the
+  60 s command timeout.
+- A rescan at level inventory left the four .180 findings "not re-tested"
+  (`config_not_checked`), and nothing was "closed".
+
+Recorded fixtures (`tests/fixtures/ssh/lab180`-`lab183`, `ubuntu2404`) are the exact
+commands' output as the scan account; stock Ubuntu 24.04 is the source of the
+exit-1-with-no-paths case.
+
+Not verified:
+- find's time on a large real host with a cold cache; the lab's containers are small.
+- The full lab job, the owner's WSL, and Windows.
+- An Ubuntu target in the lab; Ubuntu is covered by fixtures only.
+- A remote process killed after a timeout: asyncssh's channel is left to close with the
+  connection, and whether sshd stops `find` then was not tested.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

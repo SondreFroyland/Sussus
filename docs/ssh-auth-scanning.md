@@ -715,6 +715,11 @@ plan above: the lab shows "closed" only in unit tests, because upgrading a packa
 target would break the lab's unchanged-state invariant; Ubuntu is covered by recorded
 fixtures only (the lab has no Ubuntu target).
 
+S3 was built on 2026-12-06 (decision log "Authenticated SSH, S3"). Deviations: the
+evaluator lives in `ssh/sshd_config.py` and the record in `ssh/config.py` (section 5.1
+named `parse.py` and `checks.py` only); the stock default `PasswordAuthentication yes`
+is reported (Low); find's exit status 1 gives a partial list, not "not checked".
+
 Each phase: unit and scope tests first, `ruff`, `ruff format --check`, `mypy`, `pytest` on
 Windows; lab in WSL2; a decision-log entry; small commits; one PR for S1-S3 or one per
 phase, as the owner prefers.

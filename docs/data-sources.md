@@ -739,9 +739,44 @@ apk-tools 2.14.4 `src/version.c` (GPL-2.0-only: the algorithm was read there and
 anew, nothing copied). The comparators' tests use pairs whose order was taken from the
 tools themselves (`dpkg --compare-versions`, `rpm.vercmp`, `apk version -t`).
 
-Open: whether Canonical's own `security-metadata.canonical.com/osv/osv-all.tar.xz` (70 MB)
-holds the same records as OSV's 932 MB Ubuntu export (decides the Ubuntu download); an
-Ubuntu `linux-signed*` source mapped to its `linux*` name in the advisories.
+Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball):
+
+- **Ubuntu download.** `https://security-metadata.canonical.com/osv/osv-all.tar.xz`
+  (70,003,356 B, `last-modified` 2026-12-04 20:01 UTC when fetched on 2026-12-06 17:28)
+  holds `osv/usn/USN-*.json`, `osv/lsn/LSN-*.json` and `osv/cve/<year>/UBUNTU-CVE-*.json`:
+  78,722 records against 78,884 ids in OSV's `Ubuntu/modified_id.csv`. No id is in the
+  tarball only; every one of the 162 missing from it was modified on 2026-12-05, after the
+  tarball was built. Sixty records sampled at random: 52 have the same `affected`
+  (package, ecosystem, ranges, versions, binaries) and the same CVE set; the 8 that differ
+  were all modified after the tarball. OSV adds the plain CVE id to `upstream`
+  (`["CVE-2024-48916", "UBUNTU-CVE-2024-48916"]`) and fills `related`; Canonical's
+  `upstream` has only `UBUNTU-CVE-*`, so the adapter derives `CVE-x` from `UBUNTU-CVE-x`.
+  Decision: the Canonical tarball (70 MB instead of 932 MB), with a lag of up to about two
+  days, recorded as the Ubuntu data date.
+- **Ubuntu ecosystems.** Plain releases (`Ubuntu:22.04:LTS`, `Ubuntu:24.04:LTS`,
+  `Ubuntu:25.10`, `Ubuntu:26.04:LTS`, ...) and Pro/FIPS/Realtime/BlueField variants
+  (`Ubuntu:Pro:20.04:LTS`, `Ubuntu:Pro:FIPS-updates:22.04:LTS`, ...). v1 reads the plain
+  release only; a host with Ubuntu Pro (ESM) packages is matched against the plain
+  release, so a fix published only in Pro shows as "no fix" (the report says so).
+- **No-fix volume.** `UBUNTU-CVE-*` records carry 2,951,357 affected entries without a
+  `fixed` event (kernel flavours make most of them). They are stored per (release,
+  package) as a list of CVE ids, not row by row; only counts are reported.
+- **Kernel source names.** Neither export names a `linux-signed*` source. Ubuntu 24.04
+  lists `linux`, `linux-hwe-6.11`, `linux-aws`, ... (56 `linux*` names), with the image
+  binaries' versions (`6.8.0-100.100`) equal to the source version: `linux-signed-<x>` maps
+  to `linux-<x>`. Debian lists `linux` (60,501 entries) and `linux-6.12` and older
+  `linux-<version>` names; `linux-signed-<arch>` maps to `linux`.
+- **Debian record kinds** in the export: `DEBIAN-CVE` 67,229, `DSA` 6,755, `DLA` 5,160,
+  `DTSA` 207, and 290 records whose id is the CVE itself (`CVE-2004-2462`, old releases, no
+  `upstream`). For `Debian:12`, 18,626 (package, CVE) pairs have both a DSA/DLA/DTSA and a
+  `DEBIAN-CVE` row; they disagree in 17, all `lxd` with `DEBIAN-CVE` urgency
+  `end-of-life` and no fix while the DSA has one. `DEBIAN-CVE` urgencies for `Debian:12`:
+  `not yet assigned`, `low`, `medium`, `high`, `unimportant`, `end-of-life`. Rule: a DSA,
+  DLA or DTSA fixed version wins; else a `DEBIAN-CVE` fixed version unless the urgency is
+  `unimportant`; else no fix (counted).
+- **Alpine** export: 11,920 `ALPINE-CVE-*` records, every affected entry with a `fixed`
+  event (fix-only), ecosystems `Alpine:v3.3` to `Alpine:v3.25`; `VERSION_ID` `3.17.0` is
+  `Alpine:v3.17`.
 
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which

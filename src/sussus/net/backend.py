@@ -80,6 +80,8 @@ class NetBackend(Protocol):
         connect_timeout: float,
     ) -> SshConnection: ...
 
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey: ...
+
 
 async def _read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
     """Read to EOF but keep at most ``limit`` bytes; the rest is discarded."""
@@ -233,6 +235,14 @@ class LiveBackend:
 
         return await open_ssh(permit, login, auth, trusted, connect_timeout=connect_timeout)
 
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey:
+        if permit.proto != "tcp" or permit.port is None:
+            raise ValueError("permit is not for a TCP port")
+        self._guard.verify(permit)
+        from sussus.net.ssh import fetch_host_key
+
+        return await fetch_host_key(permit, connect_timeout=connect_timeout)
+
 
 class _RefusingTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -268,3 +278,6 @@ class DryRunBackend:
         connect_timeout: float,
     ) -> SshConnection:
         raise DryRunViolationError(f"SSH login to {permit.ip}:{permit.port} during dry run")
+
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey:
+        raise DryRunViolationError(f"SSH key exchange with {permit.ip}:{permit.port} in dry run")

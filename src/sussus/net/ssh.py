@@ -400,6 +400,51 @@ async def open_ssh(
     return _LiveConnection(conn, _fingerprint(host_key) if host_key is not None else "")
 
 
+async def fetch_host_key(permit: Permit, *, connect_timeout: float) -> HostKey:
+    """Complete key exchange with the permit's IP literal and return the host
+    key it offered. No authentication is attempted and no credential exists
+    here; nothing is read from ~/.ssh or an OpenSSH config."""
+    family = socket.AF_INET6 if permit.ip.version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setblocking(False)
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(connect_timeout):
+            await loop.sock_connect(sock, (str(permit.ip), permit.port or 22))
+    except TimeoutError:
+        sock.close()
+        raise SshFailure("timeout", "connect") from None
+    except OSError as exc:
+        sock.close()
+        raise SshFailure("connect_failed", type(exc).__name__) from None
+    try:
+        options = asyncssh.SSHClientConnectionOptions(
+            config=None,
+            client_keys=None,
+            agent_path=None,
+            gss_host=None,
+            gss_kex=False,
+            gss_auth=False,
+            pkcs11_provider=None,
+            client_version=CLIENT_VERSION,
+            connect_timeout=connect_timeout,
+        )
+        async with asyncio.timeout(LOGIN_TIMEOUT):
+            key = await asyncssh.get_server_host_key(sock=sock, config=None, options=options)
+    except TimeoutError:
+        sock.close()
+        raise SshFailure("timeout", "key exchange") from None
+    except (asyncssh.Error, OSError, ValueError) as exc:
+        sock.close()
+        raise SshFailure("protocol_error", type(exc).__name__) from None
+    if key is None:
+        raise SshFailure("protocol_error", "no host key offered")
+    try:
+        return parse_host_key(key.export_public_key().decode("ascii"))
+    except ValueError:
+        raise SshFailure("protocol_error", "host key type not supported") from None
+
+
 # -- known_hosts ------------------------------------------------------------------------
 
 

@@ -393,3 +393,25 @@ def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
     assert table_digest() == "210558d7b9534500bb49878af152bcb131c967b7ac5aa878eb06014706214bb1"
+
+
+async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:
+    guard = make_guard(["10.20.0.0/24"])
+    backend = FakeBackend()
+    key_line = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
+    backend.host_key = parse_host_key(key_line)
+    path = tmp_path / "audit.jsonl"
+    with AuditLog(path) as audit:
+        net = GuardedNet(guard, fast_limiter(), backend, audit)
+        with pytest.raises(OutOfScopeError):
+            await net.ssh_host_key("10.30.0.5", 22)
+        assert backend.contacted_hosts == set()
+        key = await net.ssh_host_key("10.20.0.5", 2222)
+        with pytest.raises(DryRunViolationError):
+            await DryRunBackend().ssh_host_key(guard.authorize("10.20.0.5", 22), 1.0)
+    assert key == backend.host_key
+    assert backend.contacted_hosts == {"10.20.0.5"}
+    (record,) = records(path, "ssh_host_key")
+    assert record == {
+        "ip": "10.20.0.5", "port": 2222, "type": "ssh-ed25519", "fingerprint": key.fingerprint
+    }  # fmt: skip

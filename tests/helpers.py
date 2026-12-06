@@ -125,6 +125,8 @@ class FakeBackend:
         self.ssh_logins: list[tuple[str, int | None, str, str]] = []
         # Set to a function returning the connection a login gets.
         self.ssh_handler: Callable[..., Any] | None = None
+        # The key ``ssh_host_key`` offers (``sussus ssh fingerprints``).
+        self.host_key: HostKey | None = None
 
     async def open_tcp(self, permit: Permit, connect_timeout: float) -> TcpStream:
         self.tcp_connects.append((str(permit.ip), permit.port))
@@ -158,6 +160,12 @@ class FakeBackend:
             raise SshFailure("connect_failed", "fake backend")
         result: SshConnection = self.ssh_handler(permit, login, auth, trusted)
         return result
+
+    async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey:
+        self.ssh_logins.append((str(permit.ip), permit.port, "", ""))  # traffic, no login
+        if self.host_key is None:
+            raise SshFailure("connect_failed", "fake backend")
+        return self.host_key
 
     async def resolve(self, hostname: str) -> list[IPAddress]:
         self.lookups.append(hostname)

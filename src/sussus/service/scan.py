@@ -35,7 +35,7 @@ from sussus.engagement.confirm import (
     confirm_production,
 )
 from sussus.engagement.models import LoadedEngagement
-from sussus.engagement.ssh import SshPlan
+from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -45,11 +45,11 @@ from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
 from sussus.net.forms import GuardedFormSubmitter
-from sussus.net.guarded import GuardedNet
+from sussus.net.guarded import GuardedNet, UnresolvableHostError
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
 from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
-from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError
+from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError, SshFailure
 from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import (
     LiveProbeContext,
@@ -65,7 +65,8 @@ from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_po
 from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
-from sussus.scope.guard import ScopeDecision, ScopeGuard
+from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
+from sussus.scope.targets import HostnameTarget
 from sussus.ssh.credentials import Credentials
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
@@ -193,6 +194,116 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         commands += ", sshd_config, world-writable system paths"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
     return lines
+
+
+@dataclass(frozen=True, slots=True)
+class OfferedKey:
+    """One line of ``sussus ssh fingerprints``."""
+
+    target: str  # the ssh.targets host entry
+    ip: str
+    port: int
+    key_line: str = ""  # "<type> <base64>", ready to paste into host_keys
+    fingerprint: str = ""
+    pinned: bool = False  # the key is one of the entry's host_keys already
+    problem: str = ""  # why there is no key
+
+
+def ssh_fingerprints(
+    loaded: LoadedEngagement,
+    *,
+    identity: dict[str, str],
+    audit_path: Path,
+    confirmation: str | None,
+    prompt: Callable[[str], str] | None,
+) -> list[OfferedKey]:
+    """The host keys the engagement's SSH hosts offer: key exchange only, no
+    credential, nothing written but the audit log (docs/ssh-auth-scanning.md 4.3).
+    Single addresses and listed names only; a network entry is reported, not swept."""
+    eng = loaded.engagement
+    if not eng.ssh.targets:
+        raise ScanRefused("the engagement has no ssh.targets")
+    if eng.info.window.state(utc_now()) != "open":
+        raise ScanRefused("the time window is not open: nothing was sent")
+    try:
+        confirmed_by = confirm_authorization(eng, supplied=confirmation, prompt=prompt)
+    except AuthorizationNotConfirmedError as exc:
+        raise ScanRefused(str(exc)) from exc
+    try:
+        own = local_addresses()
+    except OSError as exc:
+        raise ScanRefused(f"cannot list this machine's network addresses: {exc}") from exc
+
+    async def run(audit: AuditLog) -> list[OfferedKey]:
+        guard = ScopeGuard(eng, loaded.sha256, own_addresses=own)
+        limits = eng.limits
+        net = GuardedNet(
+            guard,
+            RateLimiter(
+                global_rps=limits.global_rps,
+                per_host_rps=limits.per_host_rps,
+                per_host_concurrency=limits.per_host_concurrency,
+            ),
+            LiveBackend(guard),
+            audit,
+            connect_timeout=limits.connect_timeout_s,
+        )
+        rows: list[OfferedKey] = []
+        for target in eng.ssh.targets:
+            pins = {k.fingerprint for k in target.host_keys}
+            for entry in target.hosts:
+                addresses: list[tuple[str, str | None]] = []
+                if isinstance(entry, HostnameTarget):
+                    try:
+                        permits = await net.authorize_hostname(entry.name, target.port)
+                    except (OutOfScopeError, UnresolvableHostError) as exc:
+                        rows.append(OfferedKey(entry.raw, "", target.port, problem=str(exc)))
+                        continue
+                    addresses = [(str(p.ip), entry.name) for p in permits]
+                else:
+                    single = single_address(entry)
+                    if single is None:
+                        rows.append(
+                            OfferedKey(
+                                entry.raw, "", target.port,
+                                problem="a network: list its hosts one by one to fetch their keys",
+                            )
+                        )  # fmt: skip
+                        continue
+                    addresses = [(str(single), None)]
+                for ip, name in addresses:
+                    try:
+                        key = await net.ssh_host_key(ip, target.port, hostname=name)
+                    except SshFailure as exc:
+                        rows.append(OfferedKey(entry.raw, ip, target.port, problem=exc.code))
+                        continue
+                    except OutOfScopeError as exc:
+                        rows.append(OfferedKey(entry.raw, ip, target.port, problem=str(exc)))
+                        continue
+                    rows.append(
+                        OfferedKey(
+                            entry.raw, ip, target.port, key.line, key.fingerprint,
+                            pinned=key.fingerprint in pins,
+                        )
+                    )  # fmt: skip
+        return rows
+
+    try:
+        with AuditLog(audit_path) as audit:
+            audit.write(
+                "ssh_fingerprints",
+                {
+                    **identity,
+                    "confirmed_by": confirmed_by,
+                    "engagement_id": eng.info.id,
+                    "engagement_sha256": loaded.sha256,
+                    "sussus_version": __version__,
+                },
+                durable=True,
+            )
+            return asyncio.run(run(audit))
+    except (AuditError, OSError) as exc:
+        raise ScanRefused(f"cannot write audit log: {exc}") from exc
 
 
 def load_checks(

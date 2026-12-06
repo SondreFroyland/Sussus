@@ -207,3 +207,40 @@ def test_known_hosts_file_is_hashed_and_used(tmp_path: Path, ssh_lab: SshLab) ->
     (tmp_path / "known_hosts").unlink()
     result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--ssh-credentials", str(creds)))
     assert result.exit_code == 2 and "ssh.known_hosts" in result.output
+
+
+def test_fingerprints_exchange_keys_and_send_no_credential(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    fingerprint = asyncssh.import_public_key(ssh_lab.host_line).get_fingerprint("sha256")
+    audit_dir = str(tmp_path / "audit")
+    cmd = ["ssh", "fingerprints", str(file), "--audit-dir", audit_dir]
+    refused = runner.invoke(app, cmd)  # no confirmation, no terminal: nothing sent
+    assert refused.exit_code == 2, refused.output
+    result = runner.invoke(app, [*cmd, "--confirm-authorization", ENGAGEMENT_ID])
+    assert result.exit_code == 0, result.output
+    assert f"127.0.0.1:{ssh_lab.port}  {ssh_lab.host_line}  {fingerprint}  (pinned)" in (
+        result.output
+    )
+    assert ssh_lab.auth == [] and ssh_lab.commands == []
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    events = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+    assert [e["event"] for e in events] == ["ssh_fingerprints", "ssh_host_key"]
+    assert events[1]["data"]["fingerprint"] == fingerprint
+
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+    data = yaml.safe_load(file.read_text("utf-8"))
+    data["ssh"]["targets"][0]["host_keys"] = [other]
+    file.write_text(yaml.safe_dump(data), "utf-8")
+    result = runner.invoke(app, [*cmd, "--confirm-authorization", ENGAGEMENT_ID])
+    assert "(not pinned)" in result.output
+
+
+def test_dry_run_shows_the_ssh_plan_and_logs_in_nowhere(tmp_path: Path, ssh_lab: SshLab) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    result = runner.invoke(app, [*scan_args(tmp_path, file, "--dry-run")])
+    assert result.exit_code == 0, result.output
+    assert "SSH login: level INVENTORY as 'sussus-scan' (credential lab-pw)" in result.output
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    record = json.loads(log.read_text("utf-8").splitlines()[0])["data"]
+    assert record["ssh"]["level"] == "inventory"
+    assert ssh_lab.auth == []

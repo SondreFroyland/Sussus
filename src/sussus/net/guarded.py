@@ -168,6 +168,27 @@ class GuardedNet:
         self.guard.verify_login(login, permit)
         return await self._backend.ssh_connect(permit, login, auth, trusted, self._connect_timeout)
 
+    async def ssh_host_key(
+        self, ip: str | IPAddress, port: int, *, hostname: str | None = None
+    ) -> HostKey:
+        """The host key an SSH server offers: key exchange only, no credential sent.
+        Raises ``SshFailure`` (fixed reason codes) or ``OutOfScopeError``."""
+        host = str(self.guard.authorize(ip, port, "tcp", hostname=hostname).ip)
+        async with self.limiter.slot(host):
+            self._require_audit()
+            permit = self.guard.authorize(ip, port, "tcp", hostname=hostname)
+            record: dict[str, Any] = {"ip": host, "port": port}
+            try:
+                key = await self._backend.ssh_host_key(permit, self._connect_timeout)
+            except Exception as exc:
+                code = getattr(exc, "code", type(exc).__name__)
+                self.limiter.record_failure(host)
+                self.audit("ssh_host_key", {**record, "error": code})
+                raise
+            self.limiter.record_success(host)
+            self.audit("ssh_host_key", {**record, "type": key.type, "fingerprint": key.fingerprint})
+            return key
+
     async def connect_tcp(
         self,
         ip: str | IPAddress,

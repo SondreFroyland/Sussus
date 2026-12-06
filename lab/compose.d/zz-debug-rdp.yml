@@ -1,0 +1,4 @@
+# Throwaway (PR #10 debug): netsvc-rdp-nla with tracing.
+services:
+  netsvc-rdp-nla:
+    build: ./netsvc/freerdp-debug

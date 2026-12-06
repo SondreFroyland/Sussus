@@ -1,0 +1,37 @@
+# Throwaway: reproduce the CI-only netsvc-rdp-nla start failure (PR #10). Not for merging.
+name: debug-rdp
+on:
+  push:
+    branches: [debug-rdp-ci-*]
+jobs:
+  up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [with-sshauth, without-sshauth]
+        attempt: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: First wave as in test_lab.py, three cycles
+        working-directory: lab
+        run: |
+          [ "${{ matrix.variant }}" = without-sshauth ] && git rm -q compose.d/sshauth.yml
+          F="-f docker-compose.yml $(for f in compose.d/*.yml; do printf -- '-f %s ' "$f"; done)"
+          mkdir -p work
+          first=$(docker compose $F config --services | grep -vE '^(infra-|elmah-)' | tr '\n' ' ')
+          fails=0
+          for cycle in 1 2 3; do
+            echo "=== cycle $cycle $(date -u +%T)"
+            if ! docker compose $F up -d --build --wait $first > up.log 2>&1; then
+              fails=$((fails+1)); tail -20 up.log
+            fi
+            echo "--- netsvc-rdp-nla state: $(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}}' sussus-lab-netsvc-rdp-nla-1)"
+            docker compose $F logs --no-color -t netsvc-rdp-nla | head -400
+            docker compose $F down -v > /dev/null 2>&1
+          done
+          uptime; free -m
+          echo "failures: $fails"

@@ -580,42 +580,48 @@ class VulnDb:
         ]
         found = []
         for name in names:
-            head = self._db.execute(
-                "SELECT label, category, link, eol_label FROM eol_product WHERE name = ?", (name,)
-            ).fetchone()
-            if head is None:
-                continue
-            releases = tuple(
-                EolRelease(
-                    r[0],
-                    r[1],
-                    r[2],
-                    r[3],
-                    r[4],
-                    r[5],
-                    None if r[6] is None else bool(r[6]),
-                    None if r[7] is None else bool(r[7]),
-                    r[8],
-                    bool(r[9]),
-                )
-                for r in self._db.execute(
-                    "SELECT name, label, release_date, eol_from, eoas_from, eoes_from, is_eol, "
-                    "is_maintained, latest, lts FROM eol_release WHERE eol_product = ?",
-                    (name,),
-                )
-            )
-            found.append(
-                EolProduct(
-                    name=name,
-                    label=head[0],
-                    category=head[1],
-                    link=head[2],
-                    eol_label=head[3],
-                    identifiers=((vendor, product),),
-                    releases=releases,
-                )
-            )
+            known = self.eol_product(name, identifiers=((vendor, product),))
+            if known is not None:
+                found.append(known)
         return found
+
+    def eol_product(
+        self, name: str, *, identifiers: tuple[tuple[str, str], ...] = ()
+    ) -> EolProduct | None:
+        """One endoflife.date product by its name (``debian``, ``alpine-linux``)."""
+        head = self._db.execute(
+            "SELECT label, category, link, eol_label FROM eol_product WHERE name = ?", (name,)
+        ).fetchone()
+        if head is None:
+            return None
+        releases = tuple(
+            EolRelease(
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                r[5],
+                None if r[6] is None else bool(r[6]),
+                None if r[7] is None else bool(r[7]),
+                r[8],
+                bool(r[9]),
+            )
+            for r in self._db.execute(
+                "SELECT name, label, release_date, eol_from, eoas_from, eoes_from, is_eol, "
+                "is_maintained, latest, lts FROM eol_release WHERE eol_product = ?",
+                (name,),
+            )
+        )
+        return EolProduct(
+            name=name,
+            label=head[0],
+            category=head[1],
+            link=head[2],
+            eol_label=head[3],
+            identifiers=identifiers,
+            releases=releases,
+        )
 
     def counts(self) -> dict[str, int]:
         tables: tuple[str, ...] = (

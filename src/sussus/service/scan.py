@@ -38,6 +38,7 @@ from sussus.engagement.models import LoadedEngagement
 from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
+from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
@@ -68,6 +69,7 @@ from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normali
 from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget
 from sussus.ssh.credentials import Credentials
+from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -948,10 +950,20 @@ def finalize_findings(
         try:
             store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
             if vulndb_path.is_file():
+                ssh_records = store.ssh_hosts(scan_id)
                 with VulnDb(vulndb_path, read_only=True) as db:
                     result.stale = stale_sources(db, now)
                     states = db.all_sync_states()
                     matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
+                    # Authenticated hosts: packages, kernel and OS end of life
+                    # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
+                    # what matching did, for the report and the diff.
+                    for record in ssh_records:
+                        ssh_match = ssh_host_findings(db, SshHostResult.load(record), now)
+                        matched += ssh_match.findings
+                        store.save_ssh_host(
+                            scan_id, record["host"], record | {"matching": ssh_match.record()}
+                        )
                 store.save_findings(scan_id, matched)
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(

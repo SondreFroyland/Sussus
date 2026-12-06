@@ -16,3 +16,12 @@ unauthenticated, with a generic User-Agent.
 | `UBUNTU-CVE-2024-48916.json` (`4adc8779047ba2774ae6c67a914ace97`) | same, member `osv/cve/2024/` | a tracker record, fixed in several releases |
 | `LSN-0065-1.json` (`1b30ab44c94de0cecabec3e8f5988e03`) | same, member `osv/lsn/` | Livepatch: skipped |
 | `ALPINE-CVE-2023-4863.json` (`f7f8121b3ec87fb22f5b4fa5e9ec402a`) | OSV `Alpine/all.zip` (10,218,049 B) | fix-only data, ecosystems `Alpine:v3.x` |
+
+Slices for the recorded inventories in `tests/fixtures/ssh/` (built with a script from the same
+exports; every member is a byte-exact record, only the container is new):
+
+| File | Holds | Records |
+|---|---|---|
+| `debian12-slice.zip` | every record of the Debian export with an entry for `Debian:12` and a source package installed in `ssh/debian12/packages` | 776 |
+| `alpine320-slice.zip` | every record of the Alpine export with an entry for `Alpine:v3.20` and an origin installed in `ssh/alpine320/packages` | 121 |
+| `ubuntu2404-slice.tar.xz` | every `osv/usn/` and `osv/cve/` member of Canonical's tarball with an entry for `Ubuntu:24.04:LTS` and a source package installed in `ssh/ubuntu2404/packages`, under its original member name | 320 |

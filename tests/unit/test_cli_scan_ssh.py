@@ -244,3 +244,45 @@ def test_dry_run_shows_the_ssh_plan_and_logs_in_nowhere(tmp_path: Path, ssh_lab:
     record = json.loads(log.read_text("utf-8").splitlines()[0])["data"]
     assert record["ssh"]["level"] == "inventory"
     assert ssh_lab.auth == []
+
+
+def test_scan_matches_the_inventory_against_distribution_advisories(
+    tmp_path: Path, ssh_lab: SshLab
+) -> None:
+    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.sources.distro import OSV_BASE, DebianSource
+    from tests.helpers import FakeSyncClient
+
+    slice_zip = Path(__file__).parents[1] / "fixtures" / "vulndb" / "distro" / "debian12-slice.zip"
+    db_path = tmp_path / "vulndb.sqlite"
+    client = FakeSyncClient(
+        {
+            OSV_BASE + "Debian/modified_id.csv": b"2026-12-06T17:00:00Z,X-1\n",
+            OSV_BASE + "Debian/all.zip": slice_zip.read_bytes(),
+        }
+    )
+    with VulnDb(db_path) as db:
+        DebianSource().sync(client, db, tmp_path / "cache", lambda line: None)
+    file = ssh_engagement(tmp_path, ssh_lab)
+    creds = credentials(tmp_path)
+    extra = ("--ssh-credentials", str(creds), "--db", str(db_path))
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, *extra))
+    assert result.exit_code == 0, result.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    (scan,) = store.scans(ENGAGEMENT_ID)
+    findings = [f for f in store.findings(scan.id) if f.plugin_id == "ssh-package-update"]
+    assert sorted(f.title.split(": ", 1)[1].split(" (", 1)[0] for f in findings) == [
+        "libzstd",
+        "pam",
+        "zlib",
+    ]
+    assert all(f.host == "127.0.0.1" and f.port is None for f in findings)
+    (host,) = store.ssh_hosts(scan.id)
+    assert host["matching"]["release"] == "debian:12"
+    assert host["matching"]["packages_missing_updates"] == 3
+    # The fixture's uname is a kernel with no installed image package (a container).
+    assert host["matching"]["notes"] == [
+        "kernel not matched: no installed package for the running kernel 6.1.0-18-amd64"
+    ]
+    store.close()

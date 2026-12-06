@@ -56,6 +56,8 @@ class Lab:
     user_key: asyncssh.SSHKey
     seen: Seen
     output: bytes = b'ID=debian\nVERSION_ID="12"\n'
+    errors: bytes = b""
+    exit_status: int = 0
 
     @property
     def host_line(self) -> str:
@@ -100,7 +102,9 @@ async def lab() -> AsyncIterator[Lab]:
         seen.terminals.append(process.get_terminal_type())
         seen.envs.append(dict(process.env))
         process.stdout.write(state.output)
-        process.exit(0)
+        if state.errors:
+            process.stderr.write(state.errors)
+        process.exit(state.exit_status)
 
     server = await asyncssh.create_server(
         Server,
@@ -279,6 +283,46 @@ async def test_level_and_unknown_commands_are_refused(lab: Lab) -> None:
     assert lab.seen.commands == []
 
 
+async def test_sudo_commands_need_the_sudo_switch(lab: Lab) -> None:
+    guard = guard_for(lab, level="config")
+    ssh = ssh_for(guard, None, key_auth(lab))
+    async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+        for command in ("sshd-effective", "sudoers"):
+            with pytest.raises(SshFailure, match=r"needs ssh\.sudo"):
+                await session.run(command)
+    assert lab.seen.commands == []
+
+
+@pytest.mark.parametrize(
+    ("command", "status", "errors", "refused"),
+    [
+        ("sshd-effective", 1, b"sudo: a password is required\n", True),
+        ("sudoers", 1, b"sudo: a password is required\n", True),
+        # sshd's own failure, sudo missing, success: not a refusal by sudo
+        ("sshd-effective", 255, b"/etc/ssh/sshd_config line 3: Bad\n", False),
+        ("sshd-effective", 127, b"sh: 1: sudo: not found\n", False),
+        ("sshd-effective", 0, b"sudo: unable to resolve host x\n", False),
+        # a command that is not a sudo command is never flagged
+        ("uname", 1, b"sudo: a password is required\n", False),
+    ],
+)  # fmt: skip
+async def test_sudo_refusal_is_one_flag(
+    lab: Lab, audit_path: Path, command: str, status: int, errors: bytes, refused: bool
+) -> None:
+    lab.errors, lab.exit_status = errors, status
+    guard = guard_for(lab, level="config", sudo=True)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, key_auth(lab))
+        async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+            out = await session.run(command)
+    assert out.exit_status == status and out.sudo_refused is refused
+    (rec,) = records(audit_path, "ssh_command")
+    assert rec.get("sudo_refused", False) is refused
+    assert "password" not in json.dumps(rec)  # stderr itself is never kept
+    if command != "uname":
+        assert lab.seen.commands[0].startswith("sudo -n /usr/")
+
+
 async def test_output_is_capped(lab: Lab) -> None:
     lab.output = b"x" * 200_000
     guard = guard_for(lab)
@@ -392,7 +436,7 @@ def test_host_key_lines_round_trip() -> None:
 def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
-    assert table_digest() == "909feae907c11ff5908048e5764d05ef110fabf5601660969c4061a8cfd3558e"
+    assert table_digest() == "fdf09d5ad885f7b10815a11119ec3e185a9cccb9d6dc4d2b016cea1e85b277ca"
 
 
 async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:

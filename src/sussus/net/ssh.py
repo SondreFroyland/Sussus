@@ -58,6 +58,9 @@ from sussus.scope.guard import LoginPermit, Permit, PermitError
 
 CLIENT_VERSION = f"Sussus_{__version__} authorized-security-scan"
 STDERR_CAP = 64 * 1024
+# sudo's own messages start so (seen: "sudo: a password is required");
+# docs/data-sources.md, "sudo, sshd -T and cvtsudoers".
+SUDO_PREFIX = b"sudo: "
 LOGIN_TIMEOUT = 30.0
 MAX_KNOWN_HOSTS = 4 * 1024 * 1024
 MAX_KEY_FILE = 64 * 1024
@@ -82,6 +85,8 @@ class Command:
     level: SshLevel
     text: str
     max_output: int | None = None  # bytes kept; None: the engagement's limit
+    # Runs as ``sudo -n`` and only with the plan's ``sudo`` switch (docs/ssh-sudo.md).
+    sudo: bool = False
 
 
 def _table(*commands: Command) -> Mapping[str, Command]:
@@ -128,12 +133,25 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
         "\\( -type f -o -type d \\) -perm -0002 ! -perm -1000 -print0",
         256 * 1024,
     ),
+    # docs/ssh-sudo.md: the target's sudoers rule names exactly these two texts
+    # after "sudo -n "; no argument holds "," or "=", which a rule must escape.
+    Command("sshd-effective", "config", "sudo -n /usr/sbin/sshd -T", 1024 * 1024, sudo=True),
+    Command(
+        "sudoers",
+        "config",
+        "sudo -n /usr/bin/cvtsudoers -f json /etc/sudoers",
+        4 * 1024 * 1024,
+        sudo=True,
+    ),
 )
 
 
 def table_digest() -> str:
     """SHA-256 over the table, for the test that pins it."""
-    text = "\n".join(f"{c.id}|{c.level}|{c.max_output}|{c.text}" for c in COMMANDS.values())
+    text = "\n".join(
+        f"{c.id}|{c.level}|{c.max_output}|{c.text}" + ("|sudo" if c.sudo else "")
+        for c in COMMANDS.values()
+    )
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -170,6 +188,9 @@ class CommandOutput:
     stdout: bytes = field(repr=False)
     truncated: bool
     seconds: float
+    # A sudo command that sudo itself refused (stderr began with "sudo: "):
+    # the only thing kept of stderr, which never leaves this module.
+    sudo_refused: bool = False
 
 
 class SshConnection(Protocol):
@@ -261,9 +282,13 @@ class _LiveConnection:
                     send_env=(),
                 )
 
+                head = bytearray()
+
                 async def drain_stderr() -> None:
                     total = 0
                     while chunk := await process.stderr.read(65536):
+                        if len(head) < len(SUDO_PREFIX):
+                            head.extend(chunk[: len(SUDO_PREFIX) - len(head)])
                         total += len(chunk)
                         if total > STDERR_CAP:
                             break
@@ -280,6 +305,11 @@ class _LiveConnection:
                         process.close()
                     else:
                         await process.wait()
+                        if command.sudo:
+                            # The channel has closed: what stderr holds is buffered;
+                            # let the drain read it before it is cancelled below.
+                            with contextlib.suppress(TimeoutError):
+                                await asyncio.wait_for(asyncio.shield(stderr), 2)
                 finally:
                     stderr.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -289,7 +319,8 @@ class _LiveConnection:
         except (asyncssh.Error, OSError) as exc:
             raise SshFailure("protocol_error", f"{command.id}: {type(exc).__name__}") from None
         status = None if truncated else process.exit_status
-        return CommandOutput(status, bytes(kept), truncated, loop.time() - started)
+        refused = command.sudo and status not in (None, 0) and bytes(head) == SUDO_PREFIX
+        return CommandOutput(status, bytes(kept), truncated, loop.time() - started, refused)
 
     async def close(self) -> None:
         self._conn.close()
@@ -521,6 +552,8 @@ class SshSession:
             raise SshFailure("refused", f"unknown command {command_id[:40]!r}")
         if level_rank(command.level) > level_rank(self._plan.level):
             raise SshFailure("refused", f"{command.id} needs level {command.level}")
+        if command.sudo and not self._plan.sudo:
+            raise SshFailure("refused", f"{command.id} needs ssh.sudo")
         # The window may close between commands: re-check the address (with the
         # listed name it came from, for a host in scope only through that name).
         self._net.guard.authorize(self._ip, self._port, "tcp", hostname=self._hostname)
@@ -539,6 +572,7 @@ class SshSession:
                 "bytes": len(output.stdout),
                 "truncated": output.truncated,
                 "seconds": round(output.seconds, 3),
+                **({"sudo_refused": True} if output.sudo_refused else {}),
             },
         )
         return output

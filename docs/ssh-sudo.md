@@ -1,6 +1,6 @@
 # Authenticated SSH, S4: `sudo: true` (design note)
 
-Status: **proposal, waiting for the owner's approval**. No code before then.
+Status: **approved by the owner on 2026-12-06**, with `sudo-nopasswd-all` at Medium. Question 3 stays as recommended (no third command).
 
 Builds on `docs/ssh-auth-scanning.md`: section 6.4 gives the idea and section 10 the S4 row
 ("own design note; lab sudoers rule limited to the commands; `sudo -n` only"). Every fact

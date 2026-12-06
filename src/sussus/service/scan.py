@@ -194,6 +194,8 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
     commands = "os-release, uname, dpkg-query | rpm -qa | apk"
     if plan.level == "config":
         commands += ", sshd_config, world-writable system paths"
+    if plan.sudo:
+        commands += "; sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
     return lines
 

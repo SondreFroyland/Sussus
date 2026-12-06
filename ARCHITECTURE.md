@@ -2135,6 +2135,21 @@ one `Failed password` and no command. The full CI lab job then passed with them 
 at 0a17ead: 25 passed, 4 skipped, 40 minutes of tests, 42 of the job's 60 minutes). Not
 yet run in the owner's WSL lab.
 
+### Xvfb reset race (2026-12-06)
+
+The CI lab job failed twice on PR #10 (a docs-only commit after a green run of the same
+code) before any test: `netsvc-rdp-nla` exited 255 with "failed to open display: :0"
+although its Xvfb had reported ready. Root cause: FreeRDP's shadow server opens the X
+display, closes it and opens it again (strace: two `connect` calls to
+`@/tmp/.X11-unix/X0` 6 ms apart), and Xvfb resets itself when its last client
+disconnects unless started with `-noreset`; a reopen during the reset fails. Reproduced
+in the image with Xvfb pinned to a busy CPU: an immediate second `xdpyinfo` failed 4, 4
+and 2 times in 200 without `-noreset`, 0 of 200 three times with it. A throwaway
+workflow on the runners (12 lab first-wave starts, with and without the SSH targets) did
+not hit it, so its rate on CI is low and load-dependent; the earlier fixes (waiting for
+the display) narrowed the window but could not close it. `start-shadow.sh` now passes
+`-noreset`.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

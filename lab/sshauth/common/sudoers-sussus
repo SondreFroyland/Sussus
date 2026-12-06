@@ -1,0 +1,4 @@
+# The rule docs/ssh-sudo.md section 2 documents, installed as written: the scan
+# account may run exactly these two commands as root, without a password.
+Cmnd_Alias SUSSUS_SCAN = /usr/sbin/sshd -T, /usr/bin/cvtsudoers -f json /etc/sudoers
+sussus-scan ALL=(root) NOPASSWD: SUSSUS_SCAN

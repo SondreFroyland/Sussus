@@ -8,26 +8,28 @@ x-sshauth-debian-current: &debian-current "debian:bookworm-20251229-slim@sha256:
 
 services:
   # Debian 12 from 2023-09, never upgraded; sshd with PermitRootLogin, password and
-  # empty-password login on; a world-writable file and directory. Key login.
+  # empty-password login on; a world-writable file and directory; sudo with the scan
+  # rule and a planted NOPASSWD: ALL service account. Key login.
   sshauth-debian-old:
     build:
       context: ./sshauth
       dockerfile: debian.Dockerfile
-      args: { BASE: *debian-old, HOST: "180", VARIANT: weak }
+      args: { BASE: *debian-old, HOST: "180", VARIANT: weak, SUDO: planted }
     networks:
       labnet: { ipv4_address: 172.28.0.180 }
 
   # Twin: Debian 12 upgraded at build, hardened sshd, nothing world-writable.
   # Password login, allowed only for the scan account from the scanner (Match).
+  # sudo with the scan rule only.
   sshauth-debian-current:
     build:
       context: ./sshauth
       dockerfile: debian.Dockerfile
-      args: { BASE: *debian-current, HOST: "181", UPGRADE: "yes", PASSWORD_MATCH: "yes" }
+      args: { BASE: *debian-current, HOST: "181", UPGRADE: "yes", PASSWORD_MATCH: "yes", SUDO: rule }
     networks:
       labnet: { ipv4_address: 172.28.0.181 }
 
-  # Alpine 3.17.0: apk database, an end-of-life release. Key login.
+  # Alpine 3.17.0: apk database, an end-of-life release. Key login. sudo, no rule.
   sshauth-alpine-old:
     build:
       context: ./sshauth
@@ -35,7 +37,8 @@ services:
     networks:
       labnet: { ipv4_address: 172.28.0.182 }
 
-  # Rocky Linux 9.0: rpm database; sshd_config is 0600 there. Key login.
+  # Rocky Linux 9.0: rpm database; sshd_config is 0600 there. Key login. sudo with
+  # the scan rule: sshd -T reads what the scan account cannot.
   sshauth-rocky-old:
     build:
       context: ./sshauth

@@ -8,6 +8,10 @@ effective configuration (``sshd -T``) needs root. A Match block that sets a
 value for some connections only is not a finding (it narrows the setting).
 ``world-writable-system-path`` is ``confirmed``: find listed the paths.
 
+With ``ssh.sudo`` (docs/ssh-sudo.md) the three sshd checks take sshd's own
+answer (``sudo -n sshd -T``) when it came, and are then ``confirmed``;
+``sudo-nopasswd-all`` reads the sudoers rules (``ssh/sudo.py``).
+
 Severities are Sussus policy, stated in ``severity_source``.
 """
 
@@ -24,8 +28,10 @@ ROOT_LOGIN_PLUGIN_ID = "sshd-permit-root-login"
 PASSWORD_AUTH_PLUGIN_ID = "sshd-password-auth"  # noqa: S105 (a check id)
 EMPTY_PASSWORDS_PLUGIN_ID = "sshd-empty-passwords"
 WORLD_WRITABLE_PLUGIN_ID = "world-writable-system-path"
+SUDO_NOPASSWD_PLUGIN_ID = "sudo-nopasswd-all"
 SSHD_PLUGIN_IDS = (ROOT_LOGIN_PLUGIN_ID, PASSWORD_AUTH_PLUGIN_ID, EMPTY_PASSWORDS_PLUGIN_ID)
-CONFIG_PLUGIN_IDS = (*SSHD_PLUGIN_IDS, WORLD_WRITABLE_PLUGIN_ID)
+CONFIG_PLUGIN_IDS = (*SSHD_PLUGIN_IDS, WORLD_WRITABLE_PLUGIN_ID, SUDO_NOPASSWD_PLUGIN_ID)
+SUDOERS_MAN_PAGE = "https://www.sudo.ws/docs/man/sudoers.man/"
 SHOWN_PATHS = 50
 MAN_PAGE = "https://man.openbsd.org/sshd_config"
 
@@ -130,10 +136,66 @@ def _caveats(sshd: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def _sshd_findings(result: SshHostResult, sshd: dict[str, Any], now: datetime) -> list[Finding]:
+def _effective_text(keyword: str, effective: dict[str, str], sshd: dict[str, Any]) -> str:
+    name = NAMES[keyword]
+    summary = f"sshd -T as root (through sudo): {keyword} {effective[keyword]}."
+    value = (sshd.get("values") or {}).get(keyword) if sshd.get("checked") else None
+    if isinstance(value, dict):
+        if value.get("value") == effective[keyword] and not value.get("default"):
+            summary += f" Set at {value.get('file')} line {value.get('line')}."
+        elif value.get("value") == effective[keyword]:
+            summary += f" {name} is not set in the files Sussus read; this is the default."
+        else:
+            summary += (
+                f" The files Sussus read give {value.get('value')}: the effective value comes"
+                " from a file or Include they do not cover."
+            )
+    else:
+        summary += " The configuration files are not readable as the scan account."
+    return summary
+
+
+def _sshd_findings(
+    result: SshHostResult,
+    sshd: dict[str, Any],
+    now: datetime,
+    effective: dict[str, str] | None = None,
+) -> list[Finding]:
     found = []
     values = sshd.get("values") or {}
     for keyword, plugin_id, bad, severity, title, why, fix in _SSHD_CHECKS:
+        if effective is not None:
+            if effective.get(keyword) != bad:
+                continue
+            summary = _effective_text(keyword, effective, sshd)
+            if keyword == "permitemptypasswords":
+                summary += f" passwordauthentication is {effective['passwordauthentication']}."
+            found.append(
+                _new(
+                    result,
+                    plugin_id,
+                    "ssh:sshd-effective",
+                    title=title,
+                    severity=severity,
+                    severity_source=_policy(
+                        f"{NAMES[keyword]} {bad} in sshd's effective configuration"
+                    ),
+                    confidence=Confidence.CONFIRMED,
+                    summary=summary,
+                    description=why
+                    + " sshd -T printed this as the value for a connection that no specific"
+                    " Match block selects.",
+                    remediation=fix,
+                    references=(
+                        Reference(
+                            url=f"{MAN_PAGE}#{NAMES[keyword]}",
+                            title=f"sshd_config(5): {NAMES[keyword]}",
+                        ),
+                    ),
+                    now=now,
+                )
+            )
+            continue
         value = values.get(keyword)
         if not isinstance(value, dict) or value.get("value") != bad:
             continue
@@ -207,6 +269,62 @@ def _world_writable_finding(
     )
 
 
+def _who(grant: dict[str, Any]) -> str:
+    users = ", ".join(str(u) for u in grant.get("users") or [])
+    text = "every user" if users == "ALL" else users
+    excluded = [str(u) for u in grant.get("excluded") or []]
+    if excluded:
+        text += f" except {', '.join(excluded)}"
+    detail = [str(grant.get("why") or "")] + [str(n) for n in grant.get("notes") or []]
+    return f"{text} (as {grant.get('runas')}; {'; '.join(d for d in detail if d)})"
+
+
+def _sudo_finding(result: SshHostResult, record: dict[str, Any], now: datetime) -> Finding | None:
+    grants = [g for g in record.get("grants") or [] if isinstance(g, dict)]
+    if not grants:
+        return None
+    count = int(record.get("count") or len(grants))
+    shown = "; ".join(_who(g) for g in grants[:SHOWN_PATHS])
+    if count > SHOWN_PATHS:
+        shown += f"; and {count - SHOWN_PATHS} more"
+    certain = any(g.get("certain") for g in grants)
+    summary = (
+        f"cvtsudoers as root (through sudo) shows {count} rule(s) that let a user other than"
+        f" root run any command as root without a password: {shown}."
+    )
+    if not certain:
+        summary += (
+            " Each depends on something Sussus cannot see (the host's name, group membership,"
+            " or a Defaults line whose binding cvtsudoers does not state)."
+        )
+    return _new(
+        result,
+        SUDO_NOPASSWD_PLUGIN_ID,
+        "ssh:sudoers",
+        title=f"sudo gives root without a password ({count})",
+        severity=Severity.MEDIUM,
+        severity_source=_policy("passwordless root through sudo"),
+        confidence=Confidence.CONFIRMED if certain else Confidence.PROBABLE,
+        summary=summary,
+        description=(
+            "Whoever controls one of these accounts, a compromised service or a stolen key"
+            " included, is root at once: sudo asks for no password that would stop them."
+        ),
+        remediation=(
+            "Limit each rule to the commands the account needs, or drop NOPASSWD (and"
+            " !authenticate) so that sudo asks for the user's password."
+        ),
+        references=(Reference(url=SUDOERS_MAN_PAGE, title="sudoers(5)"),),
+        now=now,
+    )
+
+
+def _sudo_part(config: dict[str, Any], part: str) -> dict[str, Any] | None:
+    sudo = config.get("sudo")
+    value = sudo.get(part) if isinstance(sudo, dict) else None
+    return value if isinstance(value, dict) else None
+
+
 def config_findings(result: SshHostResult, now: datetime) -> list[Finding]:
     """The config checks' findings for one host; none when the level or a
     command did not let a check run (the record says why)."""
@@ -215,11 +333,21 @@ def config_findings(result: SshHostResult, now: datetime) -> list[Finding]:
         return []
     found: list[Finding] = []
     sshd = config.get("sshd")
-    if isinstance(sshd, dict) and sshd.get("checked"):
+    effective = _sudo_part(config, "sshd")
+    if effective is not None and effective.get("checked"):
+        found += _sshd_findings(
+            result, sshd if isinstance(sshd, dict) else {}, now, effective["values"]
+        )
+    elif isinstance(sshd, dict) and sshd.get("checked"):
         found += _sshd_findings(result, sshd, now)
     writable = config.get("world_writable")
     if isinstance(writable, dict) and writable.get("checked"):
         finding = _world_writable_finding(result, writable, now)
+        if finding is not None:
+            found.append(finding)
+    sudoers = _sudo_part(config, "sudoers")
+    if sudoers is not None and sudoers.get("checked"):
+        finding = _sudo_finding(result, sudoers, now)
         if finding is not None:
             found.append(finding)
     return found
@@ -231,6 +359,16 @@ def check_state(record: dict[str, Any], plugin_id: str) -> tuple[bool, str]:
     config = record.get("config")
     if not isinstance(config, dict):
         return False, "level config not run"
+    if plugin_id == SUDO_NOPASSWD_PLUGIN_ID:
+        sudoers = _sudo_part(config, "sudoers")
+        if sudoers is None:
+            return False, "ssh.sudo not set"
+        if not sudoers.get("checked"):
+            return False, str(sudoers.get("reason") or "not checked")
+        return True, ""
+    effective = _sudo_part(config, "sshd")
+    if plugin_id in SSHD_PLUGIN_IDS and effective is not None and effective.get("checked"):
+        return True, ""
     part = config.get("world_writable" if plugin_id == WORLD_WRITABLE_PLUGIN_ID else "sshd")
     if not isinstance(part, dict):
         return False, "not run"

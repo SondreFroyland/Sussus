@@ -1,0 +1,3 @@
+# Planted on .180 only: a service account with passwordless root
+# (sudo-nopasswd-all). The account has no password and no login shell.
+deploy ALL=(ALL) NOPASSWD: ALL

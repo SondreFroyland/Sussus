@@ -1,0 +1,468 @@
+{
+    "Defaults": [
+        {
+            "Options": [
+                { "visiblepw": false }
+            ]
+        },
+        {
+            "Options": [
+                { "always_set_home": true }
+            ]
+        },
+        {
+            "Options": [
+                { "match_group_by_gid": true }
+            ]
+        },
+        {
+            "Options": [
+                { "always_query_group_plugin": true }
+            ]
+        },
+        {
+            "Options": [
+                { "env_reset": true }
+            ]
+        },
+        {
+            "Options": [
+                {
+                    "operation": "list_assign",
+                    "env_keep": [
+                        "COLORS",
+                        "DISPLAY",
+                        "HOSTNAME",
+                        "HISTSIZE",
+                        "KDEDIR",
+                        "LS_COLORS"
+                    ]
+                }
+            ]
+        },
+        {
+            "Options": [
+                {
+                    "operation": "list_add",
+                    "env_keep": [
+                        "MAIL",
+                        "PS1",
+                        "PS2",
+                        "QTDIR",
+                        "USERNAME",
+                        "LANG",
+                        "LC_ADDRESS",
+                        "LC_CTYPE"
+                    ]
+                }
+            ]
+        },
+        {
+            "Options": [
+                {
+                    "operation": "list_add",
+                    "env_keep": [
+                        "LC_COLLATE",
+                        "LC_IDENTIFICATION",
+                        "LC_MEASUREMENT",
+                        "LC_MESSAGES"
+                    ]
+                }
+            ]
+        },
+        {
+            "Options": [
+                {
+                    "operation": "list_add",
+                    "env_keep": [
+                        "LC_MONETARY",
+                        "LC_NAME",
+                        "LC_NUMERIC",
+                        "LC_PAPER",
+                        "LC_TELEPHONE"
+                    ]
+                }
+            ]
+        },
+        {
+            "Options": [
+                {
+                    "operation": "list_add",
+                    "env_keep": [
+                        "LC_TIME",
+                        "LC_ALL",
+                        "LANGUAGE",
+                        "LINGUAS",
+                        "_XKB_CHARSET",
+                        "XAUTHORITY"
+                    ]
+                }
+            ]
+        },
+        {
+            "Options": [
+                { "secure_path": "/sbin:/bin:/usr/sbin:/usr/bin" }
+            ]
+        },
+        {
+            "Binding": [
+                { "username": "carol" }
+            ],
+            "Options": [
+                { "authenticate": false }
+            ]
+        },
+        {
+            "Binding": [
+                { "usergroup": "nopw" }
+            ],
+            "Options": [
+                { "authenticate": false }
+            ]
+        }
+    ],
+    "User_Aliases": {
+        "ADMINS": [
+            { "username": "alice" },
+            { "usergroup": "wheel2" }
+        ]
+    },
+    "Runas_Aliases": {
+        "ROOTISH": [
+            { "username": "root" },
+            { "userid": 0 }
+        ]
+    },
+    "Command_Aliases": {
+        "EVERYTHING": [
+            { "command": "ALL" }
+        ]
+    },
+    "User_Specs": [
+        {
+            "User_List": [
+                { "username": "root" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "usergroup": "wheel" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "useralias": "ADMINS" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": false }
+                    ],
+                    "Commands": [
+                        { "cmndalias": "EVERYTHING" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "bob" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "runasalias": "ROOTISH" }
+                    ],
+                    "Options": [
+                        { "authenticate": false },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" },
+                        {
+                            "command": "/usr/bin/passwd",
+                            "negated": true
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "carol" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "root" }
+                    ],
+                    "Options": [
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "dave" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": false }
+                    ],
+                    "Commands": [
+                        { "command": "/usr/bin/rsync" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "erin" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "postgres" }
+                    ],
+                    "Options": [
+                        { "authenticate": false },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "frank" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "Options": [
+                        { "authenticate": false },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "henry" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": true },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "ivan" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": false }
+                    ],
+                    "Commands": [
+                        { "command": "/bin/ls" }
+                    ]
+                },
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": true },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "judy" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": false }
+                    ],
+                    "Commands": [
+                        { "command": "/bin/ls" },
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "ALL" },
+                {
+                    "username": "kim",
+                    "negated": true
+                }
+            ],
+            "Host_List": [
+                { "hostname": "web1" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "Options": [
+                        { "authenticate": false },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "usergroup": "nopw" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" }
+                    ],
+                    "runasgroups": [
+                        { "usergroup": "ALL" }
+                    ],
+                    "Options": [
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        },
+        {
+            "User_List": [
+                { "username": "mallory" }
+            ],
+            "Host_List": [
+                { "hostname": "ALL" }
+            ],
+            "Cmnd_Specs": [
+                {
+                    "runasusers": [
+                        { "username": "ALL" },
+                        {
+                            "username": "root",
+                            "negated": true
+                        }
+                    ],
+                    "Options": [
+                        { "authenticate": false },
+                        { "setenv": true }
+                    ],
+                    "Commands": [
+                        { "command": "ALL" }
+                    ]
+                }
+            ]
+        }
+    ]
+}

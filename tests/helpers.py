@@ -194,7 +194,8 @@ class FakeSshConnection:
     """A logged-in host for FakeBackend: canned output per command id.
 
     ``outputs`` maps a command id to stdout (exit 0), to ``(exit status,
-    stdout)``, or to an ``SshFailure`` to raise. An unlisted command exits 127
+    stdout)``, to ``(exit status, stdout, True)`` for a sudo command sudo
+    refused, or to an ``SshFailure`` to raise. An unlisted command exits 127
     with no output, as a shell does for a missing program.
     """
 
@@ -209,8 +210,9 @@ class FakeSshConnection:
         value = self.outputs.get(command.id, (127, b""))
         if isinstance(value, SshFailure):
             raise value
-        status, data = (0, value) if isinstance(value, bytes) else value
-        return CommandOutput(status, data[:max_output], len(data) > max_output, 0.01)
+        status, data, *refused = (0, value) if isinstance(value, bytes) else value
+        cut = len(data) > max_output
+        return CommandOutput(status, data[:max_output], cut, 0.01, bool(refused and refused[0]))
 
     async def close(self) -> None:
         self.closed = True

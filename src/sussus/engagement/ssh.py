@@ -12,6 +12,10 @@ Levels, each including the one before:
 * ``off``        no login (the default: older engagement files are unchanged);
 * ``inventory``  log in; read the OS release, the kernel and the package list;
 * ``config``     also read world-readable configuration (``docs`` 6.3).
+
+``sudo: true`` is a separate switch on top of ``config`` (``docs/ssh-sudo.md``):
+two table commands run as ``sudo -n``, which the target's own sudoers rule
+limits to exactly those commands.
 """
 
 from __future__ import annotations
@@ -171,6 +175,7 @@ class SshPlan:
     targets: tuple[SshTarget, ...]
     known_hosts: str | None
     limits: SshLimits
+    sudo: bool = False  # only with level config
 
     @property
     def enabled(self) -> bool:
@@ -185,13 +190,14 @@ class SshPlan:
     def describe(self) -> str:
         if not self.enabled:
             return "SSH login: off"
-        return f"SSH login: level {self.level}, {len(self.targets)} target entr" + (
-            "y" if len(self.targets) == 1 else "ies"
+        return (
+            f"SSH login: level {self.level}{' with sudo' if self.sudo else ''}, "
+            f"{len(self.targets)} target entr" + ("y" if len(self.targets) == 1 else "ies")
         )
 
     def record(self) -> dict[str, object]:
         """JSON-native, for ``scan_info`` and the audit log. Holds no secret."""
-        return {
+        record: dict[str, object] = {
             "level": self.level,
             "known_hosts": self.known_hosts,
             "targets": [
@@ -205,10 +211,17 @@ class SshPlan:
                 for t in self.targets
             ],
         }
+        if self.sudo:
+            # Only when set, so that a plan recorded before S4 still compares
+            # equal on resume.
+            record["sudo"] = True
+        return record
 
 
 class SshConfig(_Model):
     level: SshLevel = "off"
+    # Run the table's sudo commands as ``sudo -n`` (docs/ssh-sudo.md); needs level config.
+    sudo: bool = False
     # A path to an OpenSSH known_hosts file, relative to the engagement file.
     known_hosts: str | None = Field(default=None, min_length=1, max_length=4096)
     targets: tuple[SshTarget, ...] = Field(default=(), max_length=50)
@@ -227,6 +240,11 @@ class SshConfig(_Model):
             raise ValueError(
                 f"ssh.level {self.level!r} needs at least one entry in ssh.targets: Sussus "
                 "logs in only to hosts listed with their account and credential"
+            )
+        if self.sudo and self.level != "config":
+            raise ValueError(
+                "ssh.sudo needs ssh.level 'config': sudo reads configuration as root, "
+                "on top of what level config reads"
             )
         for target in self.targets:
             if not target.host_keys and self.known_hosts is None:
@@ -263,6 +281,7 @@ class SshConfig(_Model):
             targets=self.targets if level != "off" else (),
             known_hosts=self.known_hosts,
             limits=self.limits,
+            sudo=self.sudo and level == "config",
         )
 
 

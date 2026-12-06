@@ -1,9 +1,14 @@
 #!/bin/sh
 # Build step shared by every sshauth image: the scan account, its key and
 # password, the lab host key, and the sshd configuration.
-#   setup.sh <host> <weak|hardened> <password-match: yes|no>
+#   setup.sh <host> <weak|hardened> <password-match: yes|no> [sudo]
+#   sudo (docs/ssh-sudo.md; the image installs the sudo package first):
+#     none     no sudoers change (the default)
+#     norule   sudo installed, no rule for the scan account (.182)
+#     rule     the documented rule (sudoers-sussus)
+#     planted  the rule plus a service account with NOPASSWD: ALL (.180)
 set -eu
-host=$1 variant=$2 password_match=$3
+host=$1 variant=$2 password_match=$3 sudo=${4:-none}
 cd /lab
 id sussus-scan >/dev/null 2>&1 || {
     if command -v useradd >/dev/null; then
@@ -35,5 +40,21 @@ cat common/lab-head.conf "common/${variant}.conf" /tmp/distro.conf > /tmp/sshd_c
 if [ "$password_match" = yes ]; then cat common/password-match.conf >> /tmp/sshd_config; fi
 cat /tmp/sshd_config > "$config"
 rm -f /tmp/distro.conf /tmp/sshd_config
+case "$sudo" in
+    rule|planted)
+        install -m 0440 common/sudoers-sussus /etc/sudoers.d/sussus-scan
+        if [ "$sudo" = planted ]; then
+            if command -v useradd >/dev/null; then
+                useradd --no-create-home --shell /usr/sbin/nologin deploy
+            else
+                adduser -D -H -s /sbin/nologin deploy
+            fi
+            install -m 0440 common/sudoers-planted /etc/sudoers.d/lab-deploy
+        fi
+        visudo -c >/dev/null ;;
+    norule) visudo -c >/dev/null ;;
+    none) ;;
+    *) echo "setup.sh: unknown sudo mode $sudo" >&2; exit 1 ;;
+esac
 mkdir -p /run/sshd
 /usr/sbin/sshd -t

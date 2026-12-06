@@ -12,8 +12,25 @@ Level config (S3), recorded 2026-12-06 by running the exact command strings of
 |---|---|---|
 | `lab180` | lab image `sshauth-debian-old` (.180) | `weak.conf` planted settings, `/etc/lab-drop` and `/usr/local/bin/lab-report-tool` world-writable |
 | `lab181` | lab image `sshauth-debian-current` (.181) | hardened, password login only in a `Match User sussus-scan Address 172.28.0.250` block |
-| `lab182` | lab image `sshauth-alpine-old` (.182) | Alpine 3.17: no `Include`, so the drop-in command does not run there (its file is empty) |
+| `lab182` | lab image `sshauth-alpine-old` (.182) | Alpine 3.17: no `Include`, so the drop-in command does not run there (its file is empty). Since S4 the image has sudo, whose `/etc/sudoers.d` is 0750: `world-writable` exits 1 (re-recorded) |
 | `lab183` | lab image `sshauth-rocky-old` (.183) | Rocky 9: `sshd_config` 0600 (exit 1), `sshd_config.d` 0700 (`#sussus-unreadable`), no `find` (exit 127) |
 | `ubuntu2404` | stock `ubuntu:24.04` with `openssh-server` 1:9.6p1-3ubuntu13.20 from the archive, as a plain user | stock `sshd_config` (Include, defaults); `find` exits 1 with no paths (directories a plain user cannot read) |
 
 The lab images are built from `lab/sshauth/` (`lab/compose.d/sshauth.yml`).
+
+`ssh.sudo` (S4, `docs/ssh-sudo.md`), recorded 2026-12-06 the same way in the same lab
+images, built with sudo: `<lab18x>/sshd-effective` and `<lab18x>/sudoers` are the stdout of
+`sudo -n /usr/sbin/sshd -T` and `sudo -n /usr/bin/cvtsudoers -f json /etc/sudoers` as the
+scan account. `<command>.stderr` is kept where stderr was not empty. That is only .182,
+which has sudo but no rule ("sudo: a password is required", exit 1). .180 has the scan
+rule and the planted `deploy ALL=(ALL) NOPASSWD: ALL`; .181 and .183 have the scan rule
+only.
+
+`sudoers/<image>-<n>.json` are `cvtsudoers -f json /etc/sudoers` (as root) for the
+sudoers cases of the S4 truth table. `<image>` is a throwaway container of the lab image
+`sussus-lab-sshauth-<image>` with sudo installed: Debian 12 sudo 1.9.13p3, Alpine 3.17
+1.9.12p2, Rocky 9 1.9.17p2. `<image>-<n>.truth` is sudo's own answer for each test user:
+`yes` when `su <user> -c 'sudo -n -u root /usr/bin/id -u'` exited 0, else `no`. alice is
+in group wheel2 and lee in group nopw. Case 8 names the container's host name, so it was
+recorded on Debian only (Rocky's minimal image has no `hostname`). The three sudo versions
+gave the same answers in every case.

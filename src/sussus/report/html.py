@@ -47,6 +47,7 @@ from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
     ROOT_LOGIN_PLUGIN_ID,
+    SUDO_NOPASSWD_PLUGIN_ID,
     WORLD_WRITABLE_PLUGIN_ID,
 )
 from sussus.store.db import TriageRecord
@@ -74,6 +75,7 @@ _KIND_LABEL = {
     PASSWORD_AUTH_PLUGIN_ID: "label_sshd_config",
     EMPTY_PASSWORDS_PLUGIN_ID: "label_sshd_config",
     WORLD_WRITABLE_PLUGIN_ID: "label_world_writable",
+    SUDO_NOPASSWD_PLUGIN_ID: "label_sudoers",
 }
 _LIMITS = (
     "global_rps",
@@ -160,6 +162,7 @@ def render_html(report: ReportData) -> str:
         "hosts": _hosts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
+        "ssh_sudo": any(r["sudo"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -615,6 +618,8 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
         config = _dict(record.get("config"))
         sshd = _dict(config.get("sshd"))
         writable = _dict(config.get("world_writable"))
+        sudo = _dict(config.get("sudo"))
+        sudo_parts = [_dict(sudo.get(p)) for p in ("sshd", "sudoers")]
         rows.append(
             {
                 "host": _text(record.get("host")),
@@ -654,6 +659,12 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "ww_reason": _text(writable.get("reason")),
                 "ww_count": _count(writable.get("count")),
                 "ww_partial": bool(writable.get("partial")),
+                # ssh.sudo (S4): used, or why not (the first reason of the two).
+                "sudo": bool(sudo),
+                "sudo_checked": bool(sudo) and all(p.get("checked") for p in sudo_parts),
+                "sudo_reason": next(
+                    (_text(p.get("reason")) for p in sudo_parts if not p.get("checked")), ""
+                ),
             }
         )
     return rows

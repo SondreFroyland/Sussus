@@ -14,7 +14,9 @@ What runs, in order, on one connection:
 3. the one package command that the OS id (then ``ID_LIKE``) names; nothing
    is probed on an OS Sussus does not know;
 4. at level ``config`` (section 6.3): ``sshd-config``; ``sshd-config-d`` only
-   when that file includes the stock drop-in directory; ``world-writable``.
+   when that file includes the stock drop-in directory; ``world-writable``;
+5. with ``ssh.sudo`` (docs/ssh-sudo.md): ``sshd-effective`` and ``sudoers``,
+   each tried once; a refusal by sudo is recorded, not retried.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from sussus.ssh.config import sshd_record, world_writable_record
 from sussus.ssh.inventory import CommandRun, SshHostResult, package_format
 from sussus.ssh.parse import PARSERS, parse_os_release, parse_uname
 from sussus.ssh.sshd_config import includes_stock_dropins
+from sussus.ssh.sudo import sshd_effective_record, sudoers_record
 
 log = structlog.get_logger(__name__)
 
@@ -141,6 +144,7 @@ class SshStage:
                 len(output.stdout),
                 output.truncated,
                 seconds=round(output.seconds, 3),
+                sudo_refused=output.sudo_refused,
             )
         )
         return output.stdout
@@ -158,11 +162,25 @@ class SshStage:
             config["sshd"] = sshd_record(main_run, main, dropins_run, dropins)
             found = await self._run(session, result, "world-writable")
             config["world_writable"] = world_writable_record(result.commands[-1], found)
+            if self.plan.sudo:
+                sudo: dict[str, object] = {}
+                config["sudo"] = sudo
+                out = await self._run(session, result, "sshd-effective")
+                sudo["sshd"] = sshd_effective_record(result.commands[-1], out)
+                out = await self._run(session, result, "sudoers")
+                sudo["sudoers"] = sudoers_record(result.commands[-1], out)
         except _Stop:
             stopped = result.commands[-1]
             reason = f"command {stopped.id} did not finish ({stopped.error})"
             for part in ("sshd", "world_writable"):
                 config.setdefault(part, {"checked": False, "reason": reason})
+            if self.plan.sudo:
+                sudo_parts: dict[str, object] = {"sshd": None, "sudoers": None}
+                sudo_parts.update(config.get("sudo") or {})  # type: ignore[call-overload]
+                for part, value in sudo_parts.items():
+                    if value is None:
+                        sudo_parts[part] = {"checked": False, "reason": reason}
+                config["sudo"] = sudo_parts
             raise
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:

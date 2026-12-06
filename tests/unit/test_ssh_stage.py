@@ -39,8 +39,10 @@ def stage_for(
     outputs: dict[str, Any] | None = None,
     include: tuple[str, ...] = (),
     level: str = "inventory",
+    sudo: bool = False,
 ) -> tuple[SshStage, FakeBackend, list[FakeSshConnection]]:
-    guard = make_guard(["10.20.0.0/24", *include], ssh={"level": level, "targets": list(entries)})
+    section = {"level": level, "targets": list(entries), "sudo": sudo}
+    guard = make_guard(["10.20.0.0/24", *include], ssh=section)
     backend = FakeBackend()
     conns: list[FakeSshConnection] = []
 
@@ -230,3 +232,59 @@ async def test_a_timeout_in_find_keeps_the_sshd_result() -> None:
         "reason": "command world-writable did not finish (timeout)",
     }
     assert "command world-writable: timeout; remaining commands skipped" in result.notes
+
+
+def recorded_sudo(name: str) -> dict[str, Any]:
+    outputs: dict[str, Any] = {}
+    for command in ("sshd-effective", "sudoers"):
+        status = int((FIXTURES / name / f"{command}.exit").read_text().strip())
+        refused = (FIXTURES / name / f"{command}.stderr").exists()
+        outputs[command] = (status, fixture(name, command), refused)
+    return outputs
+
+
+async def test_sudo_runs_its_two_commands_last() -> None:
+    outputs = distro("debian12") | recorded_config("lab180") | recorded_sudo("lab180")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config", sudo=True)
+    result = await stage.run(host())
+    assert conns[0].ran[-3:] == ["world-writable", "sshd-effective", "sudoers"]
+    assert result.config is not None
+    sudo = result.config["sudo"]
+    assert sudo["sshd"]["values"]["permitrootlogin"] == "yes"
+    assert sudo["sudoers"]["grants"][0]["users"] == ["deploy"]
+    assert SshHostResult.load(result.record()).config == result.config
+
+
+async def test_without_the_switch_no_sudo_command_runs() -> None:
+    outputs = distro("debian12") | recorded_config("lab180") | recorded_sudo("lab180")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert "sshd-effective" not in conns[0].ran and "sudoers" not in conns[0].ran
+    assert result.config is not None and "sudo" not in result.config
+
+
+async def test_a_refusal_is_recorded_once_and_both_are_tried() -> None:
+    outputs = distro("alpine320") | recorded_config("lab182") | recorded_sudo("lab182")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config", sudo=True)
+    result = await stage.run(host())
+    assert conns[0].ran.count("sshd-effective") == 1 and conns[0].ran.count("sudoers") == 1
+    assert result.config is not None
+    assert result.config["sudo"]["sshd"]["reason"].startswith("sudo refused")
+    assert result.command("sudoers").sudo_refused  # type: ignore[union-attr]
+    assert result.record()["commands"][-1]["sudo_refused"] is True
+    assert result.config["sshd"]["checked"]  # the file reading stays
+
+
+async def test_a_timeout_in_sshd_t_marks_both_sudo_parts() -> None:
+    outputs = distro("debian12") | recorded_config("lab180")
+    outputs["sshd-effective"] = SshFailure("timeout", "sshd-effective")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config", sudo=True)
+    result = await stage.run(host())
+    assert result.config is not None
+    assert result.config["world_writable"]["checked"]
+    reason = "command sshd-effective did not finish (timeout)"
+    assert result.config["sudo"] == {
+        "sshd": {"checked": False, "reason": reason},
+        "sudoers": {"checked": False, "reason": reason},
+    }
+    assert "sudoers" not in conns[0].ran

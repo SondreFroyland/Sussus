@@ -65,9 +65,9 @@ SSH_TARGETS = (
 )
 
 
-def ssh_section(level: str) -> str:
+def ssh_section(level: str, sudo: bool = False) -> str:
     """The engagement's ``ssh`` section: one entry per host, each with its own pin."""
-    lines = ["", "ssh:", f"  level: {level}", "  targets:"]
+    lines = ["", "ssh:", f"  level: {level}", *(["  sudo: true"] if sudo else []), "  targets:"]
     for address, credential, key in SSH_TARGETS:
         public = " ".join((KEYS / key).read_text(encoding="ascii").split()[:2])
         lines += [
@@ -86,6 +86,11 @@ def main() -> None:
     parser.add_argument(
         "--ssh", choices=("inventory", "config"), help="add the sshauth targets at this level"
     )
+    parser.add_argument(
+        "--ssh-sudo",
+        action="store_true",
+        help="with --ssh config: also ssh.sudo (docs/ssh-sudo.md)",
+    )
     args = parser.parse_args()
     now = datetime.now(UTC).replace(microsecond=0)
     entries = args.include or DEFAULT_INCLUDE
@@ -96,7 +101,7 @@ def main() -> None:
             end=(now + timedelta(hours=4)).isoformat(),
             include="\n".join(f"    - {entry}" for entry in entries),
         )
-        + (ssh_section(args.ssh) if args.ssh else ""),
+        + (ssh_section(args.ssh, args.ssh_sudo) if args.ssh else ""),
         end="",
     )
 

@@ -1499,13 +1499,16 @@ def _ssh_credentials(password: str) -> str:
     return "sshcreds/credentials.yaml"
 
 
-def _ssh_engagement(level: str = "inventory") -> str:
+def _ssh_engagement(level: str = "inventory", sudo: bool = False) -> str:
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
-         "--include", "172.28.0.180-172.28.0.185", "--ssh", level],
+         "--include", "172.28.0.180-172.28.0.185", "--ssh", level,
+         *(["--ssh-sudo"] if sudo else [])],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     name = "engagement-ssh.yaml" if level == "inventory" else f"engagement-ssh-{level}.yaml"
+    if sudo:
+        name = f"engagement-ssh-{level}-sudo.yaml"
     (LAB / "work" / name).write_text(engagement, encoding="utf-8")
     return f"/work/{name}"
 
@@ -1802,9 +1805,15 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
     for address in ("172.28.0.180", "172.28.0.181", "172.28.0.182"):
         config = hosts[address]["config"]
         assert config["sshd"]["checked"] and config["world_writable"]["checked"], address
-        assert not config["world_writable"]["partial"], address
         (run,) = [c for c in hosts[address]["commands"] if c["id"] == "world-writable"]
-        assert run["exit_status"] == 0 and not run["truncated"] and run["error"] is None
+        assert not run["truncated"] and run["error"] is None
+        if address == "172.28.0.182":
+            # Alpine's sudo package makes /etc/sudoers.d 0750: find cannot read it,
+            # exits 1, and the list counts as checked but possibly incomplete.
+            assert run["exit_status"] == 1
+            assert config["world_writable"]["partial"].startswith("find reported errors")
+        else:
+            assert run["exit_status"] == 0 and not config["world_writable"]["partial"], address
         assert run["seconds"] < 60  # the lab engagement's command_timeout (default 60 s)
         assert run["bytes"] < COMMANDS["world-writable"].max_output
     rocky = hosts["172.28.0.183"]["config"]
@@ -1832,6 +1841,81 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
         entry = entries[(finding["host"], finding["id"])]
         assert (entry["change"], entry["reason"]) == ("not_retested", "config_not_checked"), entry
     assert diff["counts"]["closed"] == 0, diff["counts"]
+
+
+def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
+    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.185. Each host
+    sees the two sudo commands once, after the config commands. .180 (scan rule plus a
+    planted deploy NOPASSWD: ALL): the sshd findings come from sshd -T and are
+    confirmed, sudo-nopasswd-all names deploy. .181 (scan rule only): silent. .182 (sudo,
+    no rule): both refused by sudo, recorded once, S3's reading kept. .183 (scan rule,
+    0600 sshd_config): sshd -T reads what the scan account cannot. The canaries see
+    nothing."""
+    from sussus.net.ssh import COMMANDS
+
+    engagement = _ssh_engagement("config", sudo=True)
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials)
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+    for address, expected in SSH_EXPECTED_CONFIG.items():
+        new_attempts = after[address][0][len(before[address][0]) :]
+        assert len(new_attempts) == 1, (address, new_attempts)
+        new_commands = after[address][1][len(before[address][1]) :]
+        assert [c[3] for c in new_commands] == [
+            COMMANDS[i].text for i in (*expected, "sshd-effective", "sudoers")
+        ], (address, new_commands)
+        assert all(c[1:3] == ["sussus-scan", "tty=no"] for c in new_commands), new_commands
+    for address in SSH_CANARIES:
+        assert after[address] == before[address], address
+
+    scan_id = _scan_id(out)
+    document = _scan_report(engagement, scan_id)
+    hosts = {record["host"]: record for record in document["ssh_hosts"]}
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for finding in document["findings"]:
+        if finding["plugin_id"] in CONFIG_CHECKS | {"sudo-nopasswd-all"}:
+            found.setdefault(finding["host"], {})[finding["plugin_id"]] = finding
+
+    weak = found.get("172.28.0.180", {})
+    assert set(weak) == CONFIG_CHECKS | {"sudo-nopasswd-all"}, sorted(weak)
+    root = weak["sshd-permit-root-login"]
+    assert (root["via"], root["confidence"]) == ("ssh:sshd-effective", "confirmed")
+    assert root["evidence"]["summary"].startswith(
+        "sshd -T as root (through sudo): permitrootlogin yes. Set at /etc/ssh/sshd_config line "
+    )
+    sudo = weak["sudo-nopasswd-all"]
+    assert (sudo["severity"], sudo["confidence"]) == ("medium", "confirmed")
+    assert "deploy (as ALL; NOPASSWD tag)" in sudo["evidence"]["summary"]
+    assert "sussus-scan" not in sudo["evidence"]["summary"]  # its rule is not ALL
+    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.183"):
+        part = hosts[address]["config"]["sudo"]
+        assert part["sshd"]["checked"] and part["sudoers"]["checked"], (address, part)
+    assert "172.28.0.181" not in found and "172.28.0.183" not in found
+    refused = "sudo refused the command (no sudoers rule for it)"
+    alpine = hosts["172.28.0.182"]
+    assert alpine["config"]["sudo"] == {
+        "sshd": {"checked": False, "reason": refused},
+        "sudoers": {"checked": False, "reason": refused},
+    }
+    assert [c.get("sudo_refused") for c in alpine["commands"][-2:]] == [True, True]
+    assert alpine["config"]["sshd"]["checked"]  # S3's reading is kept
+    rocky = hosts["172.28.0.183"]["config"]
+    assert not rocky["sshd"]["checked"]
+    assert rocky["sudo"]["sshd"]["values"] == {
+        "permitrootlogin": "no", "passwordauthentication": "no", "permitemptypasswords": "no",
+    }  # fmt: skip
+    assert hosts["172.28.0.185"]["config"] is None
+
+    scanner(
+        "sussus", "report", engagement, "--scan", scan_id, "--format", "html",
+        "--lang", "nb", "--out", "/home/sussus/reports",
+    )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{scan_id}-nb.html").stdout
+    assert "sudo: sshd -T og sudoers lest" in html and "sudo: ikke kontrollert" in html
 
 
 def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:

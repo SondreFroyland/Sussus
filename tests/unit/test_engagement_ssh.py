@@ -118,3 +118,30 @@ def test_host_key_parsing() -> None:
         parse_host_key("ssh-ed25519 not*base64")
     with pytest.raises(ValueError, match="not one Sussus pins"):
         parse_host_key("ssh-ed25519-cert-v01@openssh.com AAAA")
+
+
+def test_sudo_needs_level_config_and_follows_the_profile_cap() -> None:
+    with pytest.raises(EngagementError, match=r"ssh\.sudo needs ssh\.level 'config'"):
+        load(["10.20.0.0/24"], ssh=ssh(target(), sudo=True))
+    eng = load(["10.20.0.0/24"], ssh=ssh(target(), level="config", sudo=True)).engagement
+    plan = eng.ssh.plan()
+    assert plan.sudo and plan.record()["sudo"] is True
+    assert "with sudo" in plan.describe()
+    # A profile that lowers the level switches sudo off with it.
+    assert not eng.ssh.plan("inventory").sudo
+    # Without sudo the record is as before S4, so an older scan still resumes.
+    plain = load(["10.20.0.0/24"], ssh=ssh(target(), level="config")).engagement.ssh.plan()
+    assert "sudo" not in plain.record()
+
+
+def test_confirmation_names_the_sudo_commands() -> None:
+    from sussus.service.scan import ssh_confirmation_lines
+
+    eng = load(["10.20.0.0/24"], ssh=ssh(target(), level="config", sudo=True)).engagement
+    lines = ssh_confirmation_lines(eng.ssh.plan())
+    assert lines[-1].endswith(
+        "sshd_config, world-writable system paths; sudo -n: sshd -T, "
+        "cvtsudoers -f json /etc/sudoers (read-only; listed in the report)"
+    )
+    plain = load(["10.20.0.0/24"], ssh=ssh(target(), level="config")).engagement
+    assert "sudo" not in ssh_confirmation_lines(plain.ssh.plan())[-1]

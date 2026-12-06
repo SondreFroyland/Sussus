@@ -73,13 +73,15 @@ class CommandRun:
     truncated: bool = False
     error: str | None = None  # a REASONS code when the command did not complete
     seconds: float | None = None  # wall time as the client saw it (absent before S3)
+    # A sudo command that sudo itself refused (docs/ssh-sudo.md); kept only when true.
+    sudo_refused: bool = False
 
     @property
     def succeeded(self) -> bool:
         return self.error is None and self.exit_status == 0 and not self.truncated
 
     def record(self) -> dict[str, object]:
-        return {
+        record: dict[str, object] = {
             "id": self.id,
             "exit_status": self.exit_status,
             "bytes": self.bytes,
@@ -87,6 +89,9 @@ class CommandRun:
             "error": self.error,
             "seconds": self.seconds,
         }
+        if self.sudo_refused:
+            record["sudo_refused"] = True
+        return record
 
 
 @dataclass(slots=True)

@@ -291,6 +291,16 @@ _EN: dict[str, str] = {
     ),
     "label_sshd_config": "SSH server configuration (authenticated)",
     "label_world_writable": "File permissions (authenticated)",
+    "label_sudoers": "sudo rules (authenticated)",
+    "ssh_sudo_used": "sudo: sshd -T and sudoers read",
+    "ssh_sudo_text": (
+        "With ssh.sudo the scan account ran two commands as root through sudo -n, which a "
+        "sudoers rule on the host limits to exactly these: sshd -T (the effective sshd values; "
+        "the sshd findings are then confirmed) and cvtsudoers -f json /etc/sudoers (rules that "
+        "give root without a password). Sussus never sends a sudo password; a host without the "
+        "rule refuses both, and is reported as not checked. Only the findings are kept, never "
+        "the sudoers file. Rules from LDAP or SSSD are not read."
+    ),
     "ssh_missing": "packages missing updates",
     "ssh_no_fix": "CVEs without a fix yet",
     "ssh_no_data": "no advisory data for this release",
@@ -752,6 +762,16 @@ _NB: dict[str, str] = {
     ),
     "label_sshd_config": "SSH-serverens konfigurasjon (autentisert)",
     "label_world_writable": "Filrettigheter (autentisert)",
+    "label_sudoers": "sudo-regler (autentisert)",
+    "ssh_sudo_used": "sudo: sshd -T og sudoers lest",
+    "ssh_sudo_text": (
+        "Med ssh.sudo kjørte skannekontoen to kommandoer som root gjennom sudo -n, som en "
+        "sudoers-regel på verten begrenser til nøyaktig disse: sshd -T (sshds faktiske verdier; "
+        "sshd-funnene er da bekreftet) og cvtsudoers -f json /etc/sudoers (regler som gir root "
+        "uten passord). Sussus sender aldri et sudo-passord; en vert uten regelen avviser "
+        "begge, og rapporteres som ikke kontrollert. Bare funnene lagres, aldri sudoers-filen. "
+        "Regler fra LDAP eller SSSD leses ikke."
+    ),
     "ssh_missing": "pakker mangler oppdateringer",
     "ssh_no_fix": "CVE-er uten rettelse ennå",
     "ssh_no_data": "ingen advisory-data for denne versjonen",

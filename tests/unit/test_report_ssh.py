@@ -167,3 +167,43 @@ def test_no_config_column_at_level_inventory(tmp_path: Path) -> None:
     store, scan = _store(tmp_path)
     page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
     assert "Configuration</th>" not in page
+
+
+@pytest.mark.parametrize(
+    ("lang", "used", "kind", "text"),
+    [
+        ("en", "sudo: sshd -T and sudoers read", "sudo rules (authenticated)",
+         "Sussus never sends a sudo password"),
+        ("nb", "sudo: sshd -T og sudoers lest", "sudo-regler (autentisert)",
+         "Sussus sender aldri et sudo-passord"),
+    ],
+)  # fmt: skip
+def test_sudo_state_and_finding(
+    tmp_path: Path, lang: Lang, used: str, kind: str, text: str
+) -> None:
+    from sussus.ssh.checks import config_findings
+    from tests.unit.test_ssh_sudo import with_sudo
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    weak = with_sudo("lab180")
+    store.save_ssh_host(scan, ok["host"], ok | {"config": weak.config})
+    weak.host = ok["host"]
+    store.save_findings(scan, config_findings(weak, NOW))
+    refused = with_sudo("lab182")
+    store.save_ssh_host(scan, "10.20.0.7", ok | {"host": "10.20.0.7", "config": refused.config})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert used in page and kind in page and text in page
+    assert "sudo gives root without a password (1)" in page
+    assert "sudo refused the command (no sudoers rule for it)" in page
+
+
+def test_no_sudo_text_without_the_switch(tmp_path: Path) -> None:
+    from tests.unit.test_ssh_config_checks import recorded
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    store.save_ssh_host(scan, ok["host"], ok | {"config": recorded("lab180").config})
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert "Configuration</th>" in page
+    assert "Sussus never sends a sudo password" not in page and "sudo: " not in page

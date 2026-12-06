@@ -480,7 +480,7 @@ scan cannot see, and that can be read without root on the common distributions:
 
 | Check | What | Why it earns a place | Readable without root |
 |---|---|---|---|
-| `sshd-permit-root-login` | `PermitRootLogin yes` | direct root login over the network; CIS and every hardening guide | Debian, Ubuntu, Alpine: `sshd_config` is world-readable as far as known; RHEL family is believed to ship it 0600 (not yet verified; lab host .183 and S0 check it). An unreadable file is reported as "not checked" |
+| `sshd-permit-root-login` | `PermitRootLogin yes` | direct root login over the network; CIS and every hardening guide | Debian 12 and Alpine 3.17: `sshd_config` is 0644 (lab, 2026-12-06; Alpine 3.17 has no `Include` and no drop-in directory); Rocky 9 (openssh-server 9.9p1-17.el9_9): `sshd_config` 0600 and `sshd_config.d` 0700, unreadable to the scan account (lab .183). Ubuntu not checked. An unreadable file is reported as "not checked" |
 | `sshd-password-auth` | `PasswordAuthentication yes` with no `Match` block narrowing it | exposes the host to password guessing from the network | as above |
 | `sshd-empty-passwords` | `PermitEmptyPasswords yes` | an account without a password can log in | as above |
 | `world-writable-system-path` | world-writable files, and world-writable directories without the sticky bit, under `/etc`, `/usr`, `/bin`, `/sbin` | any local user (or a compromised service account) can replace a system binary or configuration; a classic privilege-escalation path | yes (directory listing) |
@@ -644,34 +644,47 @@ range):
 
 | Address | Image | Planted |
 |---|---|---|
-| .180 | Debian 12 from a pinned, dated image (`debian:bookworm-<old date>`), no upgrades, openssh-server; `PermitRootLogin yes`, `PasswordAuthentication yes`, a world-writable file in `/usr/local/bin` | outdated packages, all three sshd checks, `world-writable-system-path` |
-| .181 | Debian 12 current (`apt-get upgrade` at build), hardened sshd, no world-writable files | twin: fewer package findings, no config findings |
-| .182 | Alpine from an old pinned tag | apk parser, `alpine-linux` EOL |
-| .183 | Rocky or AlmaLinux 9 from an old pinned tag | rpm parser; shows whether `sshd_config` is readable (if not: "not checked") |
+| .180 | Debian 12 from a pinned, dated image (`debian:bookworm-20230904-slim`), no upgrades, openssh-server; `PermitRootLogin yes`, `PasswordAuthentication yes`, `PermitEmptyPasswords yes`, a world-writable file in `/usr/local/bin` and a world-writable directory `/etc/lab-drop` | outdated packages, all three sshd checks, `world-writable-system-path` |
+| .181 | Debian 12 current (`apt-get upgrade` at build), hardened sshd, no world-writable files; password login allowed only by a `Match User sussus-scan Address 172.28.0.250` block | twin: fewer package findings, no config findings (the `Match` block narrows password login) |
+| .182 | Alpine 3.17.0 (pinned digest) | apk parser, `alpine-linux` EOL |
+| .183 | Rocky Linux 9.0 minimal (pinned digest) | rpm parser; `sshd_config` is 0600 there (verified), so the config checks report "not checked" |
 | .184 | Debian 12 with sshd, in scope but **not** in `ssh.targets` | canary: no authentication attempt may reach it |
 | .185 | Debian 12 whose host key differs from the pin in the lab engagement | host-key canary: connection ends before authentication |
 
 On every target:
 
-- `ForceCommand /usr/local/sbin/sussus-lab-log` in `sshd_config`: a root-owned wrapper that
-  appends `$SSH_ORIGINAL_COMMAND`, the time and whether a TTY was attached to a root-owned
-  log the scan account cannot write, then runs the command. `Subsystem sftp` removed,
-  `AllowTcpForwarding no`, `X11Forwarding no`, `PermitTunnel no`, `LogLevel VERBOSE` (sshd
-  logs each authentication attempt and the key fingerprint).
-- The lab keys and host keys are committed under `lab/sshauth/keys/` (lab-only, as the
-  lab's other passwords); .180 accepts the key, .181 a password (both paths tested).
+- `ForceCommand /usr/local/sbin/sussus-lab-log` in `sshd_config`. sshd runs it as the
+  logged-in account, so it cannot append to a root-owned file itself: it writes one line
+  (time, account, whether a TTY was attached, `$SSH_ORIGINAL_COMMAND`) to a FIFO that a
+  root process drains into `/var/log/sussus-lab/commands.log`, then runs the command. The
+  scan account could add a line but can neither change nor remove one. `Subsystem` lines
+  removed, `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
+  `AllowAgentForwarding no`, `X11Forwarding no`, `PermitTunnel no`, `LogLevel VERBOSE`
+  (sshd logs each authentication attempt and the key fingerprint, to `docker logs`).
+  The lab settings are put in front of the distribution's own `sshd_config` (the first
+  value wins), written through `cat >` so the file keeps its packaged mode.
+- The lab key, the host keys and the scan account's password are committed under
+  `lab/sshauth/keys/` (lab-only, as the lab's other passwords); .180, .182, .183 accept
+  the key, .181 the password (both paths tested). `authorized_keys` is owned by root.
 
 The integration test (`tests/integration/test_lab.py`) asserts, after a positive control:
 
 - every command in each target's forced-command log is in `COMMANDS` for the scan's level,
   in table order, none with a TTY;
-- each target's sshd log shows exactly one authentication attempt (a scan with a wrong
-  credential for .181 shows one failure and nothing more);
-- .184's and .185's logs show no authentication attempt, and .185 is reported as
-  `host_key_mismatch`;
+- each target's sshd log shows exactly one authentication attempt, an `Accepted` or
+  `Failed` line for `publickey` or `password` (the `none` method and the public-key
+  query carry no credential); a scan with a wrong password for .181 shows one failure
+  and no command;
+- .184's and .185's logs show no authentication attempt and no command, after a positive
+  control (`tests/integration/lab_ssh_control.py`, a deliberate login from the scanner
+  with the lab key) shows both logs record one; .185 is reported as `host_key_mismatch`
+  with the key it offered;
+- a dry run opens no connection to any of them, and the password appears in nothing
+  Sussus wrote (audit log, store, reports);
 - the existing canaries are silent;
-- `lab_state()` is unchanged: a hash of `/etc`, `/usr`, `/var/lib/dpkg` (or `rpm`, `apk`)
-  and the scan account's home on each target, with the log files excluded;
+- `lab_state()` is unchanged: a hash of `/etc`, `/usr`, `/var/lib/dpkg`, `/var/lib/rpm`,
+  `/lib/apk` and the scan account's home on each target (logs, under `/var/log`, are
+  left out);
 - relative facts on packages, not exact CVE lists (the "current" twin drifts as Debian
   publishes advisories): .180 has package findings, .181 has fewer than .180, every .180
   package finding has an advisory id and a fixed version newer than the installed one.

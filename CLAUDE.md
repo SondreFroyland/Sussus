@@ -103,6 +103,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
   honoured by `report` (own "suppressed" section, JSON `suppressed`, CSV columns) and
   `diff` (marks only). Decision log "Triage".
+- Authenticated SSH scanning (2026-12-06, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`;
+  design `docs/ssh-auth-scanning.md`, approved): S1 built (engagement `ssh:`,
+  `--ssh-credentials`, `net/ssh.py` on asyncssh, `ssh/` stage and parsers, store schema 5,
+  report section, `sussus ssh fingerprints`). Lab .180-.185 (`lab/compose.d/sshauth.yml`,
+  `lab/sshauth/`), tests `test_ssh_*` in `test_lab.py`: passed against a scratch IPv4 lab in
+  a cloud session, not yet in the full lab (decision log "Authenticated SSH, S1 lab").
+  Next: S2 (distribution advisories and matching).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 41 minutes of its

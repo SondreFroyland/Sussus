@@ -2088,6 +2088,51 @@ source rather than taken from the research notes:
   `ecosystem_specific.binaries`. Exports: Debian 90.9 MB, Ubuntu 931.9 MB, Alpine 10.2 MB
   (`all.zip`, 2026-12-05), each with a `modified_id.csv` index.
 
+### Authenticated SSH, S1 lab (2026-12-06)
+
+Six login targets, .180-.185 (`lab/compose.d/sshauth.yml`, images in `lab/sshauth/`), as
+the design's section 9 planned, with these decisions and findings:
+
+- The forced-command log cannot be a root-owned file the wrapper appends to: sshd runs
+  `ForceCommand` as the logged-in account. The wrapper writes to a FIFO (mode 0622) that
+  a root process started by the entrypoint drains into
+  `/var/log/sussus-lab/commands.log`. The account could add a line but not change or
+  remove one, which is what the test needs: every request Sussus makes passes through
+  the wrapper.
+- .181 is the "hardened" twin and the password-login host. `PasswordAuthentication no`
+  globally plus a `Match User sussus-scan Address 172.28.0.250` block that allows it:
+  the planned `sshd-password-auth` check is silent when a `Match` block narrows password
+  login (6.3), so the twin stays clean and both login paths are tested.
+- Lab settings are put in front of the distribution's `sshd_config` (first value wins),
+  through `cat >` so the file keeps its packaged mode; that mode is the fact .183 exists
+  for. Verified in the lab: Debian 12 and Alpine 3.17 ship `sshd_config` 0644 (Alpine 3.17
+  has no `Include` and no drop-in directory); Rocky 9 (openssh-server 9.9p1-17.el9_9) ships
+  it 0600 with `sshd_config.d` 0700, so the scan account cannot read either (design 6.3
+  updated).
+- The Rocky 9.0 image carries systemd's `/run/nologin`; `pam_nologin` then refuses every
+  account. sshd ends that with `fatal()` after the signed public-key request, without a
+  `USERAUTH_FAILURE`, so asyncssh sees a lost connection and Sussus records
+  `protocol_error`, not `auth_failed`. That is accurate (the server did not answer the
+  request) and is left as it is; the image removes the file, as a real host's boot does.
+- An authentication attempt is an `Accepted`/`Failed` line for `publickey`, `password`,
+  `keyboard-interactive` or `hostbased` in sshd's VERBOSE log. sshd also logs
+  `Failed none` (on .180, where empty passwords are allowed) and `Postponed publickey`
+  (the key query); neither carries a credential.
+- Canary silence on .184 and .185 is asserted after a positive control:
+  `tests/integration/lab_ssh_control.py` logs in to each from the scanner with the lab
+  key (accepting any host key; test code), and the test sees that login in both logs.
+
+Verified in a cloud session (Docker 29.9.3, kernel without IPv6), not with the full lab:
+the six images build with the session proxy's CA added in a scratch copy of the
+Dockerfiles; a scratch compose file (IPv4 only) ran a slim scanner image (no Chromium)
+and the six targets, and `test_ssh_stage_logs_in_once_and_runs_only_table_commands`,
+`test_ssh_wrong_password_costs_one_attempt_and_runs_nothing` and the targets' state
+hashes passed twice in a row, with `test_lab.compose` pointed at that file. Results:
+.180-.183 logged in once each (key, password, key, key), ran `os-release`, `uname` and
+their package command (111 dpkg packages on .180/.181, 18 apk, rpm on .183), no TTY;
+.185 `host_key_mismatch` with the key it offered; .184 untouched; a wrong password gave
+one `Failed password` and no command. The full lab job (CI, WSL) is still to run.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

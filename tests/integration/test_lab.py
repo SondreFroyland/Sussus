@@ -1608,6 +1608,132 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
     assert leaked.strip() == "", leaked
 
 
+def _s2_vulndb() -> str:
+    """A vulnerability database for the S2 tests, built here from the recorded slices of
+    the Debian and Alpine exports (tests/fixtures/vulndb/distro) and endoflife.date's
+    Debian and Alpine products: frozen data, so the lab's findings do not drift with
+    the day's advisories. Journal mode DELETE: /work is mounted read-only."""
+    import sqlite3
+
+    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.sources.distro import OSV_BASE, AlpineSource, DebianSource
+    from sussus.vulndb.sources.eol import parse_dump
+    from tests.helpers import FakeSyncClient
+
+    fixtures = REPO / "tests" / "fixtures" / "vulndb"
+    path = LAB / "work" / "s2-vulndb.sqlite"
+    for stale in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        stale.unlink(missing_ok=True)
+    index = b"2026-12-06T17:00:00Z,X-1\n"
+    client = FakeSyncClient(
+        {
+            OSV_BASE + "Debian/modified_id.csv": index,
+            OSV_BASE + "Debian/all.zip": (fixtures / "distro" / "debian12-slice.zip").read_bytes(),
+            OSV_BASE + "Alpine/modified_id.csv": index,
+            OSV_BASE + "Alpine/all.zip": (fixtures / "distro" / "alpine-slice.zip").read_bytes(),
+        }
+    )
+    products = []
+    for name in ("debian", "alpine-linux"):
+        doc = json.loads((fixtures / "eol" / f"product_{name}.json").read_text("utf-8"))
+        dump = {"schema_version": "1.2.1", "total": 1, "result": [doc["result"]]}
+        products += parse_dump(json.dumps(dump).encode())[0]
+    cache = LAB / "work" / "s2-cache"
+    with VulnDb(path) as db:
+        for source in (DebianSource(), AlpineSource()):
+            source.sync(client, db, cache / source.name, lambda line: None)
+        with db.transaction():
+            db.replace_eol(products)
+    shutil.rmtree(cache, ignore_errors=True)
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA journal_mode=DELETE")
+    raw.close()
+    path.chmod(0o644)
+    return "/work/s2-vulndb.sqlite"
+
+
+def _scan_report(engagement: str, scan_id: str) -> dict[str, Any]:
+    _ssh_report(engagement, scan_id)  # writes the JSON report
+    return dict(
+        json.loads(scanner("cat", f"/home/sussus/reports/{SSH_ID}-{scan_id}-en.json").stdout)
+    )
+
+
+def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
+    """S2: .180 (old Debian 12) misses security updates, named by DSA/DLA with fixed
+    versions; .181 (upgraded at build) misses fewer; .182 (Alpine 3.17) misses some and
+    is end-of-life; .183 (Rocky) is parsed but has no advisory data. A second scan whose
+    key no longer works leaves the key hosts' findings "not re-tested" (login_failed),
+    never "closed"; the password host's are unchanged."""
+    engagement = _ssh_engagement()
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    db = _s2_vulndb()
+
+    out = _ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db)
+    first = _scan_id(out)
+    document = _scan_report(engagement, first)
+    hosts = {record["host"]: record for record in document["ssh_hosts"]}
+    by_host: dict[str, list[dict[str, Any]]] = {}
+    for finding in document["findings"]:
+        by_host.setdefault(finding["host"], []).append(finding)
+
+    def packages(address: str) -> list[dict[str, Any]]:
+        return [f for f in by_host.get(address, []) if f["plugin_id"] == "ssh-package-update"]
+
+    old, current = packages("172.28.0.180"), packages("172.28.0.181")
+    assert hosts["172.28.0.180"]["matching"]["release"] == "debian:12"
+    assert hosts["172.28.0.180"]["matching"]["data"] is True
+    glibc = [f for f in old if f["title"].startswith("Security updates missing: glibc (")]
+    assert glibc, [f["title"] for f in old]
+    assert "(installed 2.36-9+deb12u1, fixed in 2.36-9+deb12u" in glibc[0]["title"]
+    assert re.search(r"\b(DSA|DLA)-\d+-\d+\b", glibc[0]["evidence"]["summary"])
+    assert glibc[0]["confidence"] == "confirmed" and glibc[0]["port"] is None
+    assert all(f["cve"] or "DLA-" in f["evidence"]["summary"] for f in old)
+    assert len(current) < len(old), (len(current), len(old))
+    # Containers: the kernel is the lab host's, with no package for it.
+    assert hosts["172.28.0.180"]["matching"]["kernel"] == ""
+
+    alpine = by_host.get("172.28.0.182", [])
+    assert hosts["172.28.0.182"]["matching"]["release"] == "alpine:3.17"
+    assert any(f["plugin_id"] == "os-eol" and "Alpine Linux 3.17" in f["title"] for f in alpine)
+    assert any(
+        f["plugin_id"] == "ssh-package-update" and "ALPINE-CVE-" in f["evidence"]["summary"]
+        for f in alpine
+    ), [f["title"] for f in alpine]
+    rocky = hosts["172.28.0.183"]["matching"]
+    assert rocky["release"] is None and "no distribution advisories" in rocky["notes"][0]
+    assert not packages("172.28.0.183")
+    assert "matching" not in hosts["172.28.0.185"]  # host key mismatch: no login, no matching
+
+    for lang in ("en", "nb"):
+        scanner(
+            "sussus", "report", engagement, "--scan", first, "--format", "html",
+            "--lang", lang, "--out", "/home/sussus/reports",
+        )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
+    assert "Sikkerhetsoppdateringer" in html and "Manglende sikkerhetsoppdatering" in html
+
+    # The key stops working: a fresh key the targets do not know.
+    import asyncssh
+
+    stranger = asyncssh.generate_private_key("ssh-ed25519").export_private_key().decode()
+    _scanner_file("sshcreds/scan_ed25519", stranger)
+    try:
+        out = _ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db)
+    finally:
+        _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
+    second = _scan_id(out)
+    diff = _diff(engagement, first, second)
+    entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
+    for finding in old + [f for f in alpine if f["via"].startswith("ssh:")]:
+        entry = entries[(finding["host"], finding["id"])]
+        assert (entry["change"], entry["reason"]) == ("not_retested", "login_failed"), entry
+    for finding in current:
+        assert entries[(finding["host"], finding["id"])]["change"] == "unchanged"
+    assert diff["counts"]["closed"] == 0, diff["counts"]
+
+
 def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
     engagement = _ssh_engagement()
     credentials = _ssh_credentials("not-the-lab-password")

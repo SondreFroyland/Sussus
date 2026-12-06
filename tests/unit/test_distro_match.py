@@ -354,7 +354,7 @@ def sliced(tmp_path_factory: pytest.TempPathFactory) -> VulnDb:
             OSV_BASE + "Debian/modified_id.csv": index,
             OSV_BASE + "Debian/all.zip": (DISTRO / "debian12-slice.zip").read_bytes(),
             OSV_BASE + "Alpine/modified_id.csv": index,
-            OSV_BASE + "Alpine/all.zip": (DISTRO / "alpine320-slice.zip").read_bytes(),
+            OSV_BASE + "Alpine/all.zip": (DISTRO / "alpine-slice.zip").read_bytes(),
             UBUNTU_URL: (DISTRO / "ubuntu2404-slice.tar.xz").read_bytes(),
         }
     )

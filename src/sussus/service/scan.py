@@ -959,7 +959,10 @@ def finalize_findings(
                     # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
                     # what matching did, for the report and the diff.
                     for record in ssh_records:
-                        ssh_match = ssh_host_findings(db, SshHostResult.load(record), now)
+                        ssh_result = SshHostResult.load(record)
+                        if not ssh_result.logged_in:
+                            continue  # nothing to match: the record's status says why
+                        ssh_match = ssh_host_findings(db, ssh_result, now)
                         matched += ssh_match.findings
                         store.save_ssh_host(
                             scan_id, record["host"], record | {"matching": ssh_match.record()}

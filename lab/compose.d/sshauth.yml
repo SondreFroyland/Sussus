@@ -1,0 +1,64 @@
+# Authenticated SSH scanning (docs/ssh-auth-scanning.md section 9): login targets,
+# 172.28.0.180-.185. Build contexts are relative to lab/. No ports are published.
+# Every target runs its commands through a ForceCommand that logs them
+# (/var/log/sussus-lab/commands.log) and sshd at LogLevel VERBOSE (docker logs: every
+# authentication attempt). The lab keys and password in sshauth/keys/ are lab-only.
+x-sshauth-debian-old: &debian-old "debian:bookworm-20230904-slim@sha256:050f00e86cc4d928b21de66096126fac52c2ea47885c232932b2e4c00f0c116d"
+x-sshauth-debian-current: &debian-current "debian:bookworm-20251229-slim@sha256:d5d3f9c23164ea16f31852f95bd5959aad1c5e854332fe00f7b3a20fcc9f635c"
+
+services:
+  # Debian 12 from 2023-09, never upgraded; sshd with PermitRootLogin, password and
+  # empty-password login on; a world-writable file and directory. Key login.
+  sshauth-debian-old:
+    build:
+      context: ./sshauth
+      dockerfile: debian.Dockerfile
+      args: { BASE: *debian-old, HOST: "180", VARIANT: weak }
+    networks:
+      labnet: { ipv4_address: 172.28.0.180 }
+
+  # Twin: Debian 12 upgraded at build, hardened sshd, nothing world-writable.
+  # Password login, allowed only for the scan account from the scanner (Match).
+  sshauth-debian-current:
+    build:
+      context: ./sshauth
+      dockerfile: debian.Dockerfile
+      args: { BASE: *debian-current, HOST: "181", UPGRADE: "yes", PASSWORD_MATCH: "yes" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.181 }
+
+  # Alpine 3.17.0: apk database, an end-of-life release. Key login.
+  sshauth-alpine-old:
+    build:
+      context: ./sshauth
+      dockerfile: alpine.Dockerfile
+    networks:
+      labnet: { ipv4_address: 172.28.0.182 }
+
+  # Rocky Linux 9.0: rpm database; sshd_config is 0600 there. Key login.
+  sshauth-rocky-old:
+    build:
+      context: ./sshauth
+      dockerfile: rocky.Dockerfile
+    networks:
+      labnet: { ipv4_address: 172.28.0.183 }
+
+  # Canary: in the lab engagement's scope with sshd open, but not in ssh.targets.
+  # No authentication attempt may reach it.
+  sshauth-canary-unlisted:
+    build:
+      context: ./sshauth
+      dockerfile: debian.Dockerfile
+      args: { BASE: *debian-current, HOST: "184", UPGRADE: "yes" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.184 }
+
+  # Canary: listed, but its host key is not the pinned one (keys/host_185_pinned_ed25519.pub
+  # is pinned). The connection must end before any credential is sent.
+  sshauth-canary-hostkey:
+    build:
+      context: ./sshauth
+      dockerfile: debian.Dockerfile
+      args: { BASE: *debian-current, HOST: "185", UPGRADE: "yes" }
+    networks:
+      labnet: { ipv4_address: 172.28.0.185 }

@@ -1,0 +1,17 @@
+#!/bin/sh
+# ForceCommand of every sshauth lab target (lab/README.md, "SSH login targets").
+# sshd runs this, as the logged-in account, instead of whatever the client asked
+# for. It writes one line per request to a FIFO that a root process drains into
+# /var/log/sussus-lab/commands.log (entrypoint.sh): the account can add a line but
+# can neither change nor remove one. Then it runs the client's command.
+#
+# Line: <UTC time> TAB <account> TAB tty=yes|no TAB <command, or "<shell>">
+tty=no
+[ -n "$SSH_TTY" ] && tty=yes
+cmd=${SSH_ORIGINAL_COMMAND-<shell>}
+# One write below PIPE_BUF (4096 bytes) is atomic; a longer command is cut.
+line=$(printf '%s\t%s\ttty=%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(id -un)" "$tty" "$cmd" | head -c 4000)
+printf '%s\n' "$line" > /run/sussus-lab/commands.fifo
+# Sussus never asks for a shell; nothing here gives one.
+[ -n "${SSH_ORIGINAL_COMMAND+x}" ] || exit 1
+exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"

@@ -340,6 +340,8 @@ section):
 | `sshd-config` | config | `cat /etc/ssh/sshd_config` | section 6.3 |
 | `sshd-config-d` | config | a `for` loop over `/etc/ssh/sshd_config.d/*.conf`: each readable file after a `#sussus-file <path>` line, each unreadable file or directory as `#sussus-unreadable <path>` (exact text in `net/ssh.py`; changed in S3 so that an unreadable directory is not mistaken for an empty one) | Debian's and Ubuntu's drop-ins |
 | `world-writable` | config | `nice -n 19 find /etc /usr /bin /sbin -xdev \( -type f -o -type d \) -perm -0002 ! -perm -1000 -print0` (paths fixed in S1; `-print0` since S3, so a file name with a newline cannot forge a path) | section 6.3; system paths only, never `/` |
+| `sshd-effective` | config, sudo | `sudo -n /usr/sbin/sshd -T` (S4) | `docs/ssh-sudo.md` |
+| `sudoers` | config, sudo | `sudo -n /usr/bin/cvtsudoers -f json /etc/sudoers` (S4) | `docs/ssh-sudo.md` |
 
 The package manager is chosen from `os-release` (`ID`, `ID_LIKE`); only that one runs.
 Field names and format strings are verified against the manuals before phase S1 (section
@@ -495,7 +497,7 @@ Considered and left out: SUID inventories (long lists, little signal without a b
 systemd timers (configuration review, not a vulnerability), listening sockets
 (`ss -tlnp` needs root for process names; the port scan already sees the network side).
 
-### 6.4 `sudo: true` (proposed for a later phase)
+### 6.4 `sudo: true` (built in S4: `docs/ssh-sudo.md`)
 
 Some high-value facts need root: the effective sshd configuration (`sshd -T`, which also
 covers an unreadable file and every `Include`), and `/etc/sudoers` with `sudoers.d` (rules
@@ -708,7 +710,7 @@ should add 2-4 minutes to the CI lab job, which uses about 41 of its 60 minutes 
 | S1 | `ssh:` engagement section and validation, `--ssh-credentials`, confirmation line, `LoginPermit`, `net/ssh.py` (command table, host-key check, one identity), `DryRunBackend` refusal, audit records, `sussus ssh fingerprints`, level `inventory` collection (no matching yet), store schema 5, report's authenticated section (login results, OS, kernel, package counts), lab hosts .180-.185 | `tests/scope/` FakeBackend tests: no login without a `LoginPermit`; forged, wrong-host, second-attempt and wrong-credential permits refused; unknown or higher-level command id refused; host-key mismatch sends no credential; dry run sends nothing. Lab: forced-command logs show only table commands; one auth attempt per host; .184 and .185 untouched; canaries silent; state unchanged |
 | S2 | Distribution advisory source and sync, dpkg/rpm/apk comparators, `matching/distro.py`, `ssh-package-update`, `os-eol`, kernel matching and `kernel-reboot-pending`, report and diff rules | Comparator tests from the specifications; recorded-fixture tests per distribution; lab: .180 findings with advisory ids and fixed versions, .181 fewer, .182/.183 parsed; diff demo: a failed login gives "not re-tested", an upgraded package gives "closed"; report in `nb` and `en` |
 | S3 | Level `config`: `sshd_config` checks, world-writable scan | Lab: every planted case on .180 found, .181 silent, .183 reported "not checked"; the `find` stays under its time and output caps |
-| S4 | `sudo: true` (only if approved after S3) | Own design note; lab sudoers rule limited to the commands; `sudo -n` only |
+| S4 | `sudo: true` (approved 2026-12-06; design note `docs/ssh-sudo.md`) | Own design note; lab sudoers rule limited to the commands; `sudo -n` only |
 
 S2 was built on 2026-12-06 (decision log "Authenticated SSH, S2"). Deviations from the
 plan above: the lab shows "closed" only in unit tests, because upgrading a package on a
@@ -719,6 +721,10 @@ S3 was built on 2026-12-06 (decision log "Authenticated SSH, S3"). Deviations: t
 evaluator lives in `ssh/sshd_config.py` and the record in `ssh/config.py` (section 5.1
 named `parse.py` and `checks.py` only); the stock default `PasswordAuthentication yes`
 is reported (Low); find's exit status 1 gives a partial list, not "not checked".
+
+S4 was built on 2026-12-06 (decision log "Authenticated SSH, S4"), as `docs/ssh-sudo.md`
+describes. Deviations: none in scope. Alpine's sudo package makes `/etc/sudoers.d` 0750,
+so find on .182 now reports a partial list.
 
 Each phase: unit and scope tests first, `ruff`, `ruff format --check`, `mypy`, `pytest` on
 Windows; lab in WSL2; a decision-log entry; small commits; one PR for S1-S3 or one per

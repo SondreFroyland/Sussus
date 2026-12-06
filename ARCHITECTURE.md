@@ -202,6 +202,9 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
   defensively, and only the parsed facts are stored. The report lists the commands that
   ran and says that the login left records in the target's logs.
+  With `ssh.sudo: true`, the two `sudo`-level commands of the table run as `sudo -n`;
+  Sussus never sends a sudo password, and the target's own sudoers rule
+  (`docs/ssh-sudo.md`) limits the account to exactly those commands.
 
 Borderline checks that I want you to approve explicitly are listed in section 15.
 
@@ -446,9 +449,9 @@ Development happens inside WSL. The repository stays in `D:\Sårbarhetsscanner`
 | 8 | Web testing: browser containment spike, level 2 probes and DOM XSS, intrusive probes and the callback listener | See `docs/web-app-testing.md` section 10 |
 | 9 | Web testing level 3: form submission on listed forms (amends rule 3) | See `docs/web-app-testing.md` section 10 |
 
-| S0-S3 | Authenticated SSH scanning (amends rule 3 and section 5) | See `docs/ssh-auth-scanning.md` section 10 |
+| S0-S4 | Authenticated SSH scanning (amends rule 3 and section 5); S4 `ssh.sudo` (`docs/ssh-sudo.md`) | See `docs/ssh-auth-scanning.md` section 10 |
 
-Later, not now: scheduled scans; the `sudo` level of SSH scanning (decided after S3). (A local web UI was added after
+Later, not now: scheduled scans. (The `sudo` switch of SSH scanning was approved and built after S3: S4.) (A local web UI was added after
 phase 6 at the owner's request; see the decision log.)
 
 ## 17. Decision log
@@ -2318,6 +2321,72 @@ Not verified:
 - An Ubuntu target in the lab; Ubuntu is covered by fixtures only.
 - A remote process killed after a timeout: asyncssh's channel is left to close with the
   connection, and whether sshd stops `find` then was not tested.
+
+### Authenticated SSH, S4 (2026-12-06): `ssh.sudo`
+
+S4 of `docs/ssh-auth-scanning.md`, as its own design note (`docs/ssh-sudo.md`), which the
+owner approved on 2026-12-06 with `sudo-nopasswd-all` at Medium. Facts are in
+`docs/data-sources.md`, "sudo, `sshd -T` and `cvtsudoers`". All were checked in the lab
+images, with sudo 1.9.12p2 (Alpine 3.17), 1.9.13p3 (Debian 12) and 1.9.17p2 (Rocky 9).
+
+Decisions:
+
+- **Two commands, as `sudo -n`.** The commands are `sudo -n /usr/sbin/sshd -T` and
+  `sudo -n /usr/bin/cvtsudoers -f json /etc/sudoers`. They are in the table at level
+  `config`, marked `sudo`. They run only with the plan's `sudo`, which needs level
+  `config` and is dropped by a profile that lowers the level. No argument holds `,` or
+  `=`, because a sudoers rule would have to escape those. sudo refused every other
+  argument list in the lab.
+- **`sshd -T` without `-C`.** sshd then prints the global values plus `Match all` and no
+  other block. That is S3's "general" value, now from sshd itself, so the three sshd checks
+  are `confirmed` (`via` `ssh:sshd-effective`). The evidence keeps S3's file and line where
+  the files were readable, and says so when they disagree. Rocky's 0600 file is "checked"
+  now.
+- **A refusal is one flag.** sudo's own messages start with `sudo: `. `net/ssh.py` reads
+  only that prefix of stderr, and only for a sudo command, and returns `sudo_refused`.
+  stderr itself is still never kept. Both commands are tried once each: a rule may name
+  one and not the other. A refusal is recorded, not retried.
+- **sudoers evaluation, checked against sudo.** 88 user cases from 26 sudoers setups were
+  recorded with sudo's own answer (`sudo -n -u root id`) on all three versions, which gave
+  the same answers. The cases are fixtures (`tests/fixtures/ssh/sudoers`), and the unit
+  test compares every one. What sudo showed:
+  - a `NOPASSWD:`/`PASSWD:` tag beats every Defaults;
+  - otherwise a user binding beats a runas binding, which beats the global value, in
+    either file order;
+  - `Defaults:root` does not apply to running as root;
+  - `(ALL, !root)` gives no root;
+  - `ALL, !/usr/bin/passwd` still gives everything else.
+- **What stays "probable".** cvtsudoers' JSON prints `Defaults:name` and `Defaults>name`
+  the same way. A grant that rests on such a binding is `probable`. So is a grant that
+  rests on group membership (not read) or on the host's name (not read). That is why
+  `Defaults:root !authenticate` is reported as probable although sudo ignores it for
+  running as root, and why a rule limited to host `web1` is probable on any host.
+- **Severity** `sudo-nopasswd-all`: Medium (owner's choice), Sussus policy. One finding per
+  host lists who, as whom, and why (at most 50 shown). The sudoers file is never kept.
+- **Diff, rule SC.** `sudo-nopasswd-all` closes only when cvtsudoers ran. An sshd finding
+  closes when the files or `sshd -T` were checked.
+
+Lab: sudo in .180 (the documented rule plus a planted `deploy ALL=(ALL) NOPASSWD: ALL`),
+.181 and .183 (the rule), and .182 (no rule). `test_ssh_sudo_reads_as_root_only_where_the_rule_allows`
+passed in a cloud session against the scratch IPv4 lab, together with the other four SSH
+tests, and the targets' state hashes were unchanged:
+
+| Host | Result |
+|---|---|
+| .180 | the three sshd findings confirmed through `sshd -T`; `sudo-nopasswd-all` names `deploy` (confirmed, NOPASSWD tag) |
+| .181 | silent; the password Match block is still narrowed |
+| .182 | both commands refused by sudo and recorded once; S3's file reading kept |
+| .183 | `sshd -T` read the values the scan account could not (`no`, `no`, `no`) |
+
+A side effect, kept: Alpine's sudo package makes `/etc/sudoers.d` 0750. find as the scan
+account now exits 1 on .182, and the list is "partial". The S3 lab test and the recorded
+fixture were updated to match.
+
+Not verified:
+- The full CI lab job, the owner's WSL, and Windows.
+- Syslog lines on the targets: the lab containers run no syslog.
+- sudo older than 1.9.12, and sudoers from LDAP or SSSD (the report says "sudoers file
+  only").
 
 ## 18. Known limits of what I can verify
 

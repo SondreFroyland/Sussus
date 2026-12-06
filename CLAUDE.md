@@ -127,8 +127,17 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`-print0`) changed. Fixtures `tests/fixtures/ssh/lab18x`, `ubuntu2404`. Lab test
   `test_ssh_level_config_finds_every_planted_case` passed in a cloud scratch lab and in
   CI's lab job (320ee0a: 27 passed, pytest 48 minutes, job 50 of its 60), not yet in WSL
-  (decision log "Authenticated SSH, S3"). The lab job prints its 15 slowest tests. Next: S4 (`sudo: true`) only if
-  the owner approves it.
+  (decision log "Authenticated SSH, S3"). The lab job prints its 15 slowest tests. PR #10
+  (S1-S3) merged.
+- SSH S4 (2026-12-06, same branch, PR #11; design `docs/ssh-sudo.md`, approved):
+  `ssh.sudo: true` (needs level config) runs `sudo -n /usr/sbin/sshd -T` and
+  `sudo -n /usr/bin/cvtsudoers -f json /etc/sudoers` (table entries marked `sudo`; a sudo
+  refusal is the flag `sudo_refused`). `ssh/sudo.py`: sshd -T values (sshd findings then
+  confirmed) and `sudo-nopasswd-all` (Medium), checked against sudo itself over 88 cases
+  (`tests/fixtures/ssh/sudoers`). Lab images got sudo (.180 rule plus planted `deploy`,
+  .181/.183 rule, .182 none; Alpine's 0750 `sudoers.d` makes .182's find partial). Lab
+  test `test_ssh_sudo_reads_as_root_only_where_the_rule_allows` passed in a cloud scratch
+  lab; not yet in CI's lab job or WSL (decision log "Authenticated SSH, S4").
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 50 minutes of its

@@ -12,7 +12,7 @@ Level config (S3), recorded 2026-12-06 by running the exact command strings of
 |---|---|---|
 | `lab180` | lab image `sshauth-debian-old` (.180) | `weak.conf` planted settings, `/etc/lab-drop` and `/usr/local/bin/lab-report-tool` world-writable |
 | `lab181` | lab image `sshauth-debian-current` (.181) | hardened, password login only in a `Match User sussus-scan Address 172.28.0.250` block |
-| `lab182` | lab image `sshauth-alpine-old` (.182) | Alpine 3.17: no `Include`, so the drop-in command does not run there (its file is empty) |
+| `lab182` | lab image `sshauth-alpine-old` (.182) | Alpine 3.17: no `Include`, so the drop-in command does not run there (its file is empty). Since S4 the image has sudo, whose `/etc/sudoers.d` is 0750: `world-writable` exits 1 (re-recorded) |
 | `lab183` | lab image `sshauth-rocky-old` (.183) | Rocky 9: `sshd_config` 0600 (exit 1), `sshd_config.d` 0700 (`#sussus-unreadable`), no `find` (exit 127) |
 | `ubuntu2404` | stock `ubuntu:24.04` with `openssh-server` 1:9.6p1-3ubuntu13.20 from the archive, as a plain user | stock `sshd_config` (Include, defaults); `find` exits 1 with no paths (directories a plain user cannot read) |
 

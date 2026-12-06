@@ -74,3 +74,60 @@ def test_json_carries_the_inventory(tmp_path: Path) -> None:
     ]
     assert hosts["10.20.0.5"]["inventory_complete"] is True
     assert hosts["10.20.0.6"]["status"] == "auth_failed"
+
+
+@pytest.mark.parametrize(
+    ("lang", "missing", "kind", "no_data"),
+    [
+        ("en", "1 packages missing updates", "Missing security update (authenticated)",
+         "no advisory data for this release"),
+        ("nb", "1 pakker mangler oppdateringer", "Manglende sikkerhetsoppdatering (autentisert)",
+         "ingen advisory-data for denne versjonen"),
+    ],
+)  # fmt: skip
+def test_matching_results_and_findings(
+    tmp_path: Path, lang: Lang, missing: str, kind: str, no_data: str
+) -> None:
+    from sussus.findings.models import Confidence, Evidence, Finding, Severity
+
+    store, scan = _store(tmp_path)
+    (ok,) = [r for r in store.ssh_hosts(scan) if r["status"] == "ok"]
+    matching = {
+        "release": "debian:12",
+        "data": True,
+        "packages_matched": 1,
+        "packages_missing_updates": 1,
+        "no_fix_cves": 7,
+        "kernel": "",
+        "notes": ["kernel not matched: no installed package for the running kernel"],
+    }
+    store.save_ssh_host(scan, ok["host"], ok | {"matching": matching})
+    finding = Finding(
+        id=Finding.new_id("10.20.0.5", "tcp", None, "ssh-package-update", "pkg:openssl"),
+        host="10.20.0.5",
+        port=None,
+        plugin_id="ssh-package-update",
+        via="ssh:dpkg",
+        title="Security updates missing: openssl (installed 3.0.11-1~deb12u2, fixed in 3.0.15-1)",
+        severity=Severity.HIGH,
+        severity_source="cna:openssl CVSS 3.1 (CVE-2026-1)",
+        cve=("CVE-2026-1",),
+        confidence=Confidence.CONFIRMED,
+        evidence=Evidence(summary="Installed openssl 3.0.11-1~deb12u2 (debian:12); DSA-1-1."),
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    store.save_findings(scan, [finding])
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert missing in page and "7 " in page and "(debian:12)" in page
+    assert kind in page
+    assert "kernel not matched" in page
+    assert "Security updates missing: openssl" in page
+
+    # A release without data is flagged instead of showing zero.
+    store.save_ssh_host(scan, ok["host"], ok | {"matching": matching | {"data": False}})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert no_data in page
+    data = report_to_dict(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    (host,) = [h for h in data["ssh_hosts"] if h["status"] == "ok"]
+    assert host["matching"]["no_fix_cves"] == 7

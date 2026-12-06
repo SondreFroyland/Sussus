@@ -158,6 +158,14 @@ never stored; this is the parsed result:
 | `packages` | `[name, version, arch, source, source_version]` per installed package; RPM versions are `epoch:version-release` |
 | `commands` | `{id, exit_status, bytes, truncated, error}` per command run (ids from `sussus.net.ssh.COMMANDS`) |
 | `notes` | why something was not read |
+| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside), `notes` |
+
+Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
+`ssh-package-update` (one per source package, discriminator `pkg:<source>`; `cve` lists the
+CVEs the installed version lacks a fix for, the evidence names the advisories),
+`os-eol` (`via` `ssh:os-release`) and `kernel-reboot-pending`. The diff decides them
+by the SSH rules S1-S5 in `report/diff.py` (reasons `ssh_not_run`, `login_failed`,
+`host_key_unverified`, `command_failed`, `no_database`, `kernel_not_matched`).
 
 ### `web_targets`
 

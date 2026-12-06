@@ -25,6 +25,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
+from sussus.matching.distro import OS_EOL_PLUGIN_ID, PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.report.diff import Change, DiffResult
@@ -57,7 +58,13 @@ SEVERITY_ORDER = (
 )
 # CSS classes come from this fixed table, never from report data.
 _SEVERITY_CSS = {severity: f"sev-{severity.value}" for severity in Severity}
-_KIND_LABEL = {MATCH_PLUGIN_ID: "label_cve_match", EOL_PLUGIN_ID: "label_eol"}
+_KIND_LABEL = {
+    MATCH_PLUGIN_ID: "label_cve_match",
+    EOL_PLUGIN_ID: "label_eol",
+    PACKAGE_PLUGIN_ID: "label_ssh_package",
+    OS_EOL_PLUGIN_ID: "label_os_eol",
+    REBOOT_PLUGIN_ID: "label_kernel_reboot",
+}
 _LIMITS = (
     "global_rps",
     "per_host_rps",
@@ -593,6 +600,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
         kernel = _dict(record.get("kernel"))
         packages = record.get("packages")
         commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
+        matching = _dict(record.get("matching"))
         rows.append(
             {
                 "host": _text(record.get("host")),
@@ -615,7 +623,15 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                     )
                     for c in commands
                 ),
-                "notes": [_text(n) for n in record.get("notes") or []],
+                "notes": [_text(n) for n in record.get("notes") or []]
+                + [_text(n) for n in matching.get("notes") or []],
+                # What matching against the distribution's advisories did (S2).
+                "matched": bool(matching),
+                "advisory_data": bool(matching.get("data")),
+                "release": _text(matching.get("release")),
+                "missing": _count(matching.get("packages_missing_updates")),
+                "no_fix": _count(matching.get("no_fix_cves")),
+                "kernel_package": _text(matching.get("kernel")),
             }
         )
     return rows

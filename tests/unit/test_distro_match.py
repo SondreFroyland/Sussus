@@ -197,6 +197,8 @@ class TestHost:
             "packages_missing_updates": 1,
             "no_fix_cves": 1,
             "kernel": "",
+            "kernel_source": "",
+            "kernel_sources": [],
             "notes": [],
         }
         # The id is stable per host and source package.

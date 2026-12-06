@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -676,3 +677,101 @@ def test_a_form_finding_closes_only_when_that_form_field_was_probed_again() -> N
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
     entry = _form_entry("web-sqli", {"forms": form_key, "forms_intrusive": form_key})
     assert entry.change == Change.CLOSED
+
+
+# -- authenticated (SSH) findings: rules S1-S5 ----------------------------------------
+
+
+def ssh_record(**changes: Any) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "host": HOST,
+        "status": "ok",
+        "package_format": "dpkg",
+        "inventory_complete": True,
+        "commands": [
+            {"id": "os-release", "exit_status": 0, "error": None, "truncated": False},
+            {"id": "uname", "exit_status": 0, "error": None, "truncated": False},
+            {"id": "dpkg", "exit_status": 0, "error": None, "truncated": False},
+        ],
+        "matching": {
+            "release": "debian:12",
+            "data": True,
+            "kernel": "linux-image-6.1.0-28-amd64 6.1.119-1",
+            "kernel_source": "linux",
+            "kernel_sources": ["linux"],
+        },
+    }
+    return record | changes
+
+
+def ssh_finding(plugin_id: str = "ssh-package-update", package: str = "openssl") -> Finding:
+    via = "ssh:os-release" if plugin_id == "os-eol" else "ssh:dpkg"
+    title = f"Security updates missing: {package} (installed 1, fixed in 2)"
+    return finding(plugin_id, port=None, via=via, title=title)
+
+
+def ssh_gone(old_finding: Finding, record: dict[str, Any] | None) -> DiffEntry:
+    old = snapshot("old", findings=[old_finding])
+    new = snapshot("new")
+    if record is not None:
+        new = dataclasses.replace(new, ssh_hosts={HOST: record})
+    return gone(old, new)
+
+
+def test_ssh_finding_closes_when_the_newer_scan_logged_in_and_matched() -> None:
+    entry = ssh_gone(ssh_finding(), ssh_record())
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    # No check runs and no services needed: the SSH record is the evidence.
+
+
+def test_ssh_rules() -> None:
+    commands = ssh_record()["commands"]
+    cases: list[tuple[Finding, dict[str, Any] | None, str]] = [
+        (ssh_finding(), None, "ssh_not_run"),
+        (ssh_finding(), ssh_record(status="auth_failed"), "login_failed"),
+        (ssh_finding(), ssh_record(status="host_key_mismatch"), "host_key_unverified"),
+        (ssh_finding(), ssh_record(status="host_key_unknown"), "host_key_unverified"),
+        (ssh_finding(), ssh_record(status="ssh_port_closed"), "login_failed"),
+        (
+            ssh_finding(),
+            ssh_record(commands=[*commands[:2], {"id": "dpkg", "exit_status": 1}]),
+            "command_failed",
+        ),
+        (ssh_finding(), ssh_record(inventory_complete=False), "command_failed"),
+        (ssh_finding("os-eol"), ssh_record(commands=commands[1:]), "command_failed"),
+        (ssh_finding(), ssh_record(matching=None), "no_database"),
+        (ssh_finding("os-eol"), ssh_record(matching=None), "no_database"),
+        (
+            ssh_finding(),
+            ssh_record(matching={"release": "debian:12", "data": False}),
+            "no_database",
+        ),
+        (
+            ssh_finding(package="linux"),
+            ssh_record(matching={"data": True, "kernel": "", "kernel_sources": ["linux"]}),
+            "kernel_not_matched",
+        ),
+        (
+            ssh_finding("kernel-reboot-pending"),
+            ssh_record(matching={"data": True, "kernel": "", "kernel_sources": []}),
+            "kernel_not_matched",
+        ),
+    ]
+    for old_finding, record, reason in cases:
+        entry = ssh_gone(old_finding, record)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, reason), (record, reason)
+    # The OS end of life closes even without advisory data for the release.
+    entry = ssh_gone(ssh_finding("os-eol"), ssh_record(matching={"data": False}))
+    assert entry.change is Change.CLOSED
+    # A kernel finding closes once the newer scan matched the running kernel.
+    assert ssh_gone(ssh_finding(package="linux"), ssh_record()).change is Change.CLOSED
+
+
+def test_ssh_snapshot_from_store(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "s.sqlite")
+    scan_id = store.create_scan(
+        engagement_id="eng", engagement_sha256="0" * 64, operator="tester", engine="nmap"
+    )
+    store.save_ssh_host(scan_id, HOST, ssh_record())
+    assert ScanSnapshot.from_store(store, scan_id).ssh_hosts[HOST]["status"] == "ok"
+    store.close()

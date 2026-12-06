@@ -51,6 +51,14 @@ PACKAGE_PLUGIN_ID = "ssh-package-update"
 OS_EOL_PLUGIN_ID = "os-eol"
 REBOOT_PLUGIN_ID = "kernel-reboot-pending"
 PLUGIN_IDS = (PACKAGE_PLUGIN_ID, OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID)
+_PACKAGE_TITLE = re.compile(r"Security update(?:s missing| status unknown): (\S+) \(")
+
+
+def finding_package(title: str) -> str | None:
+    """The source package a ``ssh-package-update`` finding is about, from its title."""
+    match = _PACKAGE_TITLE.match(title)
+    return match[1] if match else None
+
 
 # os-release ID -> the source adapter that holds its advisories.
 ADVISORY_SOURCES = {"debian": "debian", "ubuntu": "ubuntu", "alpine": "alpine"}
@@ -143,6 +151,10 @@ class HostMatch:
     packages_missing_updates: int = 0
     no_fix_cves: int = 0
     kernel: str = ""  # the running kernel's package and version, "" when not found
+    # Kernel sources set aside (not matched on their own), and the one matched
+    # for the running kernel: the diff needs both (report/diff.py, rule S4).
+    kernel_sources: list[str] = field(default_factory=list)
+    kernel_source: str = ""
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -154,6 +166,8 @@ class HostMatch:
             "packages_missing_updates": self.packages_missing_updates,
             "no_fix_cves": self.no_fix_cves,
             "kernel": self.kernel,
+            "kernel_sources": list(self.kernel_sources),
+            "kernel_source": self.kernel_source,
             "notes": list(self.notes),
         }
 
@@ -559,6 +573,7 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     match.data = True
     fmt = result.package_format or "dpkg"
     groups, kernel_sources = _source_groups(result, release)
+    match.kernel_sources = sorted(kernel_sources)
     for name, group in sorted(groups.items()):
         if name in kernel_sources:
             continue
@@ -578,6 +593,7 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
             )
         return match
     match.kernel = f"{running.binaries[0].name} {running.version}"
+    match.kernel_source = running.name
     verdict = judge(
         fmt,
         running.version,

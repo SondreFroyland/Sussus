@@ -72,6 +72,7 @@ class CommandRun:
     bytes: int = 0
     truncated: bool = False
     error: str | None = None  # a REASONS code when the command did not complete
+    seconds: float | None = None  # wall time as the client saw it (absent before S3)
 
     @property
     def succeeded(self) -> bool:
@@ -84,6 +85,7 @@ class CommandRun:
             "bytes": self.bytes,
             "truncated": self.truncated,
             "error": self.error,
+            "seconds": self.seconds,
         }
 
 
@@ -102,6 +104,10 @@ class SshHostResult:
     packages: list[Package] = field(default_factory=list)
     commands: list[CommandRun] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Level config (docs section 6.3): what the config commands showed, as
+    # plain data (ssh/config.py builds it, ssh/checks.py reads it); None when
+    # the level did not include them.
+    config: dict[str, Any] | None = None
 
     @property
     def logged_in(self) -> bool:
@@ -142,6 +148,7 @@ class SshHostResult:
             ],
             "commands": [c.record() for c in self.commands],
             "notes": list(self.notes),
+            "config": self.config,
         }
 
     @classmethod
@@ -170,4 +177,5 @@ class SshHostResult:
             packages=[Package(*row) for row in data.get("packages", [])],
             commands=[CommandRun(**c) for c in data.get("commands", [])],
             notes=list(data.get("notes", [])),
+            config=data.get("config"),
         )

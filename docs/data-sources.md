@@ -799,6 +799,23 @@ security tracker; Canonical security-metadata; secdb.alpinelinux.org; Red Hat se
 data; Debian Policy; man pages dpkg-query(1), rpm-version(7), rpm-queryformat(7),
 apk-package(5), apk(8); Debian kernel handbook; packages.debian.org.
 
+## sshd_config and find (authenticated SSH, level config)
+
+Checked 2026-12-06 for S3 (`docs/ssh-auth-scanning.md` 6.3) by running `sshd -T` and the
+table's commands in the lab images, not from memory. sshd_config(5) describes the same
+rules; the runs below are what the checks rely on.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Defaults | `PermitRootLogin` `without-password` (= `prohibit-password`), `PasswordAuthentication yes`, `PermitEmptyPasswords no` | `sshd -T` on stock configs: Debian 12 (OpenSSH 9.2p1), Alpine 3.17 (openssh from v3.17), Rocky 9 (9.9p1-17.el9_9, compiled defaults) |
+| First value wins | `PasswordAuthentication yes` then `no` gives `yes` | `sshd -T -f` |
+| Case, syntax | keywords and `yes`/`no` are case-insensitive; `Keyword=value`, a quoted value and a trailing `# comment` are accepted | `sshd -T -f` |
+| Match | a matching block overrides the global value; among matching blocks the first value wins; `Match all` applies to every connection; a later non-matching block does not | `sshd -T -C user=...,host=...,addr=...` |
+| Include | content is read where the `Include` line stands and inherits that line's Match context; a `Match` inside an included file ends at that file's end; a relative path is under `/etc/ssh`; a missing file is no error | same |
+| Stock layout | Debian 12: `Include /etc/ssh/sshd_config.d/*.conf` on line 12, `sshd_config` 0644, `sshd_config.d` 0755 and empty. Alpine 3.17: no `Include`, no `sshd_config.d`. Rocky 9: `Include /etc/ssh/sshd_config.d/*.conf`, `50-redhat.conf` with its own `Include /etc/crypto-policies/back-ends/opensshserver.config`; `sshd_config` 0600, `sshd_config.d` 0700 | the images |
+| Readable as the scan account | Debian 12 and Alpine 3.17: yes. Rocky 9: `cat /etc/ssh/sshd_config` exits 1 (Permission denied) and the drop-in glob does not expand | `docker run --user sussus-scan` |
+| `find` | Debian 12 findutils and Alpine 3.17 busybox both accept `-xdev`, `\( -type f -o -type d \)`, `-perm -0002`, `! -perm -1000` and `-print0`, exit 0 on the lab images; Rocky 9 minimal has no `find` (exit 127). `/bin` and `/sbin` are symlinks into `/usr` on Debian 12 and Rocky 9 (not followed: `-type f -o -type d` skips a symlink start point), real directories on Alpine | the images, as the scan account |
+
 ## EUVD (ENISA)
 
 EUVD (ENISA) has a working, unauthenticated, officially documented GET-only API at https://euvdservices.enisa.europa.eu, and - contrary to the 2026-12-01 assessment - two official whole-dataset downloads: a CVE-to-EUVD-id mapping CSV (12.7 MB) and a consolidated KEV JSON (278 KB, CISA KEV plus ENISA's EU KEV). There is still NO bulk export of the full vulnerability records (description, score, products, advisories); those are only reachable through /api/search (max 100 per page, 434,446 records = about 4,345 requests) or per-id lookups, and no rate limit is documented anywhere. Terms: no EUVD-specific data licence exists; the EUVD footer points to the general ENISA legal notice, which allows reproduction with source acknowledgement. Sync recommendation: fetch only the two dumps (2 requests per sync, whole datasets, nothing target-derived) and keep the full-record crawl deferred.

@@ -338,8 +338,8 @@ section):
 | `rpm` | inventory | `rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n'` | same for the RPM family (`EPOCHNUM` prints 0 for no epoch; whether old rpm 4.11 has it is checked in S0) |
 | `apk` | inventory | `cat /lib/apk/db/installed` | same for Alpine; apk(8) names this file as the installed database. That it uses the index letters `P`, `V`, `A`, `o` (origin) is not yet verified from a primary source (S0) |
 | `sshd-config` | config | `cat /etc/ssh/sshd_config` | section 6.3 |
-| `sshd-config-d` | config | `find /etc/ssh/sshd_config.d -maxdepth 1 -type f -name '*.conf' -exec cat {} +` | Debian's and Ubuntu's drop-ins |
-| `world-writable` | config | `nice -n 19 find /etc /usr/bin /usr/sbin /usr/local /bin /sbin -xdev ( -type f -o -type d ) -perm -0002 ! -perm -1000 -print` (exact quoting fixed in S1) | section 6.3; system paths only, never `/` |
+| `sshd-config-d` | config | a `for` loop over `/etc/ssh/sshd_config.d/*.conf`: each readable file after a `#sussus-file <path>` line, each unreadable file or directory as `#sussus-unreadable <path>` (exact text in `net/ssh.py`; changed in S3 so that an unreadable directory is not mistaken for an empty one) | Debian's and Ubuntu's drop-ins |
+| `world-writable` | config | `nice -n 19 find /etc /usr /bin /sbin -xdev \( -type f -o -type d \) -perm -0002 ! -perm -1000 -print0` (paths fixed in S1; `-print0` since S3, so a file name with a newline cannot forge a path) | section 6.3; system paths only, never `/` |
 
 The package manager is chosen from `os-release` (`ID`, `ID_LIKE`); only that one runs.
 Field names and format strings are verified against the manuals before phase S1 (section

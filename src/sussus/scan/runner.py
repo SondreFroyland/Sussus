@@ -31,6 +31,7 @@ from sussus.scan.plan import PortSpec, ScanPlan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeGuard
 from sussus.scope.targets import HostnameTarget
+from sussus.ssh.checks import config_findings
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.web.crawl import CrawlTarget
@@ -407,6 +408,9 @@ class ScanRunner:
                 log.error("host_ssh_failed", host=host.address, error=type(exc).__name__)
                 return
             self._store.save_ssh_host(self._scan_id, host.address, result.record())
+            # Level config's findings need no database (packages are matched
+            # after the scan, in service.scan.finalize_findings).
+            self._store.save_findings(self._scan_id, config_findings(result, self._clock()))
             detail = result.status
             if result.logged_in:
                 detail = f"{len(result.packages)} package(s)" + (

@@ -34,10 +34,10 @@ DEBIAN = {
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, up: Sequence[str]) -> None:
+    def __init__(self, tmp_path: Path, up: Sequence[str], level: str = "inventory") -> None:
         data = engagement_dict(["10.20.0.0/29"], ())
         data["ssh"] = {
-            "level": "inventory",
+            "level": level,
             "targets": [
                 {"hosts": ["10.20.0.0/29"], "user": "scan", "credential": "ops",
                  "host_keys": [HOST_KEY]}
@@ -115,6 +115,25 @@ async def test_inventory_and_failed_login_are_stored(tmp_path: Path) -> None:
     assert results == {"10.20.0.2": "ok", "10.20.0.3": "auth_failed", "10.20.0.4": "timeout"}
     assert {r["ip"] for r in h.records("ssh_host_done")} == set(results)
     assert any("10.20.0.3: ssh login not done (auth_failed)" in n for n in summary.notes)
+
+
+async def test_level_config_findings_are_stored_during_the_scan(tmp_path: Path) -> None:
+    from tests.unit.test_ssh_stage import recorded_config
+
+    h = Harness(tmp_path, up=["10.20.0.2"], level="config")
+    h.connect = lambda ip: FakeSshConnection(DEBIAN | recorded_config("lab180"))
+    summary = await h.run()
+    assert summary.status == "completed"
+    # No vulnerability database is involved: the runner stores them itself.
+    found = {f.plugin_id for f in h.store.findings(h.scan_id)}
+    assert found == {
+        "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
+        "world-writable-system-path",
+    }  # fmt: skip
+    (record,) = h.store.ssh_hosts(h.scan_id)
+    assert record["config"]["sshd"]["checked"] and record["config"]["world_writable"]["checked"]
+    commands = [r["command"] for r in h.records("ssh_command")]
+    assert commands[-3:] == ["sshd-config", "sshd-config-d", "world-writable"]
 
 
 class Blocking(FakeSshConnection):

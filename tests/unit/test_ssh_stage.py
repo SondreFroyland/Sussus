@@ -35,11 +35,12 @@ def entry(*hosts: str, **extra: Any) -> dict[str, Any]:
 
 
 def stage_for(
-    *entries: dict[str, Any], outputs: dict[str, Any] | None = None, include: tuple[str, ...] = ()
+    *entries: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
+    include: tuple[str, ...] = (),
+    level: str = "inventory",
 ) -> tuple[SshStage, FakeBackend, list[FakeSshConnection]]:
-    guard = make_guard(
-        ["10.20.0.0/24", *include], ssh={"level": "inventory", "targets": list(entries)}
-    )
+    guard = make_guard(["10.20.0.0/24", *include], ssh={"level": level, "targets": list(entries)})
     backend = FakeBackend()
     conns: list[FakeSshConnection] = []
 
@@ -167,3 +168,65 @@ async def test_failed_or_cut_package_list_is_incomplete() -> None:
     dpkg = result.command("dpkg")
     assert dpkg is not None and dpkg.error == "timeout"
     assert "remaining commands skipped" in result.notes[0]
+
+
+def recorded_config(name: str) -> dict[str, Any]:
+    """The config commands' recorded output (tests/fixtures/ssh/README.md)."""
+    outputs: dict[str, Any] = {}
+    for command in ("sshd-config", "sshd-config-d", "world-writable"):
+        status = int((FIXTURES / name / f"{command}.exit").read_text().strip())
+        outputs[command] = (status, fixture(name, command))
+    return outputs
+
+
+async def test_level_config_runs_the_config_commands_in_table_order() -> None:
+    outputs = distro("debian12") | recorded_config("lab180")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    # The main file includes the stock drop-in directory, so its command runs.
+    assert conns[0].ran == [
+        "os-release", "uname", "dpkg", "sshd-config", "sshd-config-d", "world-writable",
+    ]  # fmt: skip
+    assert result.config is not None
+    assert result.config["sshd"]["values"]["permitrootlogin"]["value"] == "yes"
+    assert result.config["world_writable"]["paths"] == [
+        "/etc/lab-drop", "/usr/local/bin/lab-report-tool",
+    ]  # fmt: skip
+    assert all(c.seconds is not None for c in result.commands)
+    assert SshHostResult.load(result.record()).config == result.config
+
+
+async def test_no_dropin_command_without_the_include() -> None:
+    outputs = distro("alpine320") | recorded_config("lab182")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    await stage.run(host())
+    assert conns[0].ran == ["os-release", "uname", "apk", "sshd-config", "world-writable"]
+
+
+async def test_unreadable_sshd_config_runs_no_dropin_command() -> None:
+    outputs = distro("rocky9") | recorded_config("lab183")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert conns[0].ran == ["os-release", "uname", "rpm", "sshd-config", "world-writable"]
+    assert result.config is not None and not result.config["sshd"]["checked"]
+    assert not result.config["world_writable"]["checked"]
+
+
+async def test_level_inventory_runs_no_config_command() -> None:
+    outputs = distro("debian12") | recorded_config("lab180")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs)
+    result = await stage.run(host())
+    assert conns[0].ran == ["os-release", "uname", "dpkg"] and result.config is None
+
+
+async def test_a_timeout_in_find_keeps_the_sshd_result() -> None:
+    outputs = distro("debian12") | recorded_config("lab180")
+    outputs["world-writable"] = SshFailure("timeout", "world-writable")
+    stage, _, _ = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert result.config is not None and result.config["sshd"]["checked"]
+    assert result.config["world_writable"] == {
+        "checked": False,
+        "reason": "command world-writable did not finish (timeout)",
+    }
+    assert "command world-writable: timeout; remaining commands skipped" in result.notes

@@ -392,7 +392,7 @@ def test_host_key_lines_round_trip() -> None:
 def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
-    assert table_digest() == "210558d7b9534500bb49878af152bcb131c967b7ac5aa878eb06014706214bb1"
+    assert table_digest() == "909feae907c11ff5908048e5764d05ef110fabf5601660969c4061a8cfd3558e"
 
 
 async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:

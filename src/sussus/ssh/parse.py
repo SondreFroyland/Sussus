@@ -205,3 +205,31 @@ def parse_apk(text: str) -> list[Package]:
 
 
 PARSERS = {"dpkg": parse_dpkg, "rpm": parse_rpm, "apk": parse_apk}
+
+
+# The world-writable command's start points (net/ssh.py); a path outside them
+# is not something that find printed.
+FIND_ROOTS = ("/etc", "/usr", "/bin", "/sbin")
+MAX_PATHS = 10_000
+MAX_PATH = 4096
+
+
+def parse_find0(output: bytes) -> list[str]:
+    """``find -print0`` output: NUL-terminated paths. When the output was cut,
+    the last entry may be a prefix of a real path and is dropped. Paths are
+    kept as printable text (a name with control characters shows them as
+    ``?``), in the order find printed them, without duplicates."""
+    # Complete entries end with NUL: the tail after the last one is empty, or
+    # the start of a path that max_output cut.
+    entries = output.split(b"\0")[:-1]
+    paths: list[str] = []
+    seen: set[str] = set()
+    for raw in entries[:MAX_PATHS]:
+        text = raw[:MAX_PATH].decode("utf-8", "replace")
+        if not any(text == r or text.startswith(r + "/") for r in FIND_ROOTS):
+            continue
+        shown = "".join(c if c.isprintable() else "?" for c in text)
+        if shown not in seen:
+            seen.add(shown)
+            paths.append(shown)
+    return paths

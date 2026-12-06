@@ -12,7 +12,9 @@ What runs, in order, on one connection:
 1. ``os-release`` (``usr-os-release`` when /etc/os-release gives no ``ID``);
 2. ``uname``;
 3. the one package command that the OS id (then ``ID_LIKE``) names; nothing
-   is probed on an OS Sussus does not know.
+   is probed on an OS Sussus does not know;
+4. at level ``config`` (section 6.3): ``sshd-config``; ``sshd-config-d`` only
+   when that file includes the stock drop-in directory; ``world-writable``.
 """
 
 from __future__ import annotations
@@ -23,11 +25,13 @@ from typing import Protocol
 import structlog
 
 from sussus.discovery.models import Host
-from sussus.engagement.ssh import SshPlan, SshTarget
+from sussus.engagement.ssh import SshPlan, SshTarget, level_rank
 from sussus.net.ssh import CommandOutput, SshFailure
 from sussus.scope.addresses import normalize_ip
+from sussus.ssh.config import sshd_record, world_writable_record
 from sussus.ssh.inventory import CommandRun, SshHostResult, package_format
 from sussus.ssh.parse import PARSERS, parse_os_release, parse_uname
+from sussus.ssh.sshd_config import includes_stock_dropins
 
 log = structlog.get_logger(__name__)
 
@@ -113,6 +117,8 @@ class SshStage:
                 result.host_key = session.host_key
                 with suppress(_Stop):
                     await self._inventory(session, result)
+                    if level_rank(self.plan.level) >= level_rank("config"):
+                        await self._config(session, result)
         except SshFailure as exc:
             if result.status == "ok":
                 raise  # not raised by the login: _inventory records its own failures
@@ -129,9 +135,35 @@ class SshStage:
             result.notes.append(f"command {command_id}: {exc.code}; remaining commands skipped")
             raise _Stop from None
         result.commands.append(
-            CommandRun(command_id, output.exit_status, len(output.stdout), output.truncated)
+            CommandRun(
+                command_id,
+                output.exit_status,
+                len(output.stdout),
+                output.truncated,
+                seconds=round(output.seconds, 3),
+            )
         )
         return output.stdout
+
+    async def _config(self, session: Session, result: SshHostResult) -> None:
+        config: dict[str, object] = {}
+        result.config = config
+        try:
+            main = await self._run(session, result, "sshd-config")
+            main_run = result.commands[-1]
+            dropins_run, dropins = None, b""
+            if main_run.succeeded and includes_stock_dropins(main.decode("utf-8", "replace")):
+                dropins = await self._run(session, result, "sshd-config-d")
+                dropins_run = result.commands[-1]
+            config["sshd"] = sshd_record(main_run, main, dropins_run, dropins)
+            found = await self._run(session, result, "world-writable")
+            config["world_writable"] = world_writable_record(result.commands[-1], found)
+        except _Stop:
+            stopped = result.commands[-1]
+            reason = f"command {stopped.id} did not finish ({stopped.error})"
+            for part in ("sshd", "world_writable"):
+                config.setdefault(part, {"checked": False, "reason": reason})
+            raise
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:
         run = await self._run(session, result, "os-release")

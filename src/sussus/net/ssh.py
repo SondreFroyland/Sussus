@@ -110,15 +110,22 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
     Command(
         "sshd-config-d",
         "config",
-        "for f in /etc/ssh/sshd_config.d/*.conf; do "
-        'test -f "$f" && echo "#sussus-file $f" && cat "$f"; done; true',
+        # Each readable drop-in after a marker line, in glob (sshd's) order; a
+        # directory or file the account cannot read is named, so that "no
+        # drop-ins" and "cannot see them" stay apart (docs/data-sources.md).
+        "d=/etc/ssh/sshd_config.d; "
+        'if [ -d "$d" ] && ! { [ -r "$d" ] && [ -x "$d" ]; }; '
+        'then echo "#sussus-unreadable $d"; fi; '
+        'for f in "$d"/*.conf; do if [ -f "$f" ]; then '
+        'if [ -r "$f" ]; then echo "#sussus-file $f"; cat "$f"; echo; '
+        'else echo "#sussus-unreadable $f"; fi; fi; done; true',
         1024 * 1024,
     ),
     Command(
         "world-writable",
         "config",
         "nice -n 19 find /etc /usr /bin /sbin -xdev "
-        "\\( -type f -o -type d \\) -perm -0002 ! -perm -1000 -print",
+        "\\( -type f -o -type d \\) -perm -0002 ! -perm -1000 -print0",
         256 * 1024,
     ),
 )

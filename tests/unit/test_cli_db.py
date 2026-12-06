@@ -13,6 +13,7 @@ from sussus.net.sync_client import SyncClient
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import KevEntry
 from sussus.vulndb.source import Source, SourceError, SyncResult
+from sussus.vulndb.sync import SOURCE_ORDER
 from tests.helpers import FakeSyncClient
 
 runner = CliRunner()
@@ -45,7 +46,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
         seen["api_key"] = api_key
         return {
             name: FakeSource(name, fail=(name == "epss"))
-            for name in ("kev", "epss", "eol", "osv", "cvelist", "nvd")
+            for name in SOURCE_ORDER
         }
 
     monkeypatch.setattr(main, "default_sources", sources)

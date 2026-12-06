@@ -107,6 +107,46 @@ class EolProduct:
 
 
 @dataclass(frozen=True, slots=True)
+class DistroFix:
+    """A distribution's fixed version of one source package in one release.
+
+    ``release`` is ``<distribution>:<release>`` (``debian:12``,
+    ``ubuntu:24.04``, ``alpine:3.17``); ``package`` the source package
+    (Debian, Ubuntu) or origin (Alpine). ``kind`` is ``advisory`` for a
+    published update (DSA, DLA, DTSA, USN; every Alpine record) and
+    ``tracker`` for the per-CVE tracker records (``DEBIAN-CVE-*``,
+    ``UBUNTU-CVE-*``). ``cve_id`` is "" when the advisory names no CVE.
+    """
+
+    release: str
+    package: str
+    cve_id: str
+    advisory: str
+    kind: str  # "advisory" or "tracker"
+    fixed: str
+    urgency: str = ""  # Debian tracker urgency ("unimportant", "end-of-life", ...)
+
+    @property
+    def url(self) -> str:
+        """The advisory's page. Patterns from the records' own references, each
+        fetched on 2026-12-06 (docs/data-sources.md); not stored per row."""
+        head = self.advisory.split("-", 1)[0]
+        if head in ("DSA", "DLA", "DTSA"):
+            return f"https://security-tracker.debian.org/tracker/{self.advisory}"
+        if head == "USN":
+            return f"https://ubuntu.com/security/notices/{self.advisory}"
+        if not self.cve_id:
+            return ""
+        if head in ("DEBIAN", "CVE"):
+            return f"https://security-tracker.debian.org/tracker/{self.cve_id}"
+        if head == "UBUNTU":
+            return f"https://ubuntu.com/security/{self.cve_id}"
+        if head == "ALPINE":
+            return f"https://security.alpinelinux.org/vuln/{self.cve_id}"
+        return ""
+
+
+@dataclass(frozen=True, slots=True)
 class SyncState:
     source: str
     last_success: str = ""

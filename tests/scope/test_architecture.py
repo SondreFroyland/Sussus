@@ -93,6 +93,8 @@ ALLOWED_MODULES: Final = frozenset(
         "jinja2",
         "json",
         "logging",
+        # Canonical's Ubuntu tarball (sussus.vulndb.sources.distro): decompression only.
+        "lzma",
         "math",
         "msvcrt",
         "os",
@@ -109,6 +111,8 @@ ALLOWED_MODULES: Final = frozenset(
         "structlog.processors",
         "struct",
         "sys",
+        # Reads members of the Ubuntu tarball in memory; nothing is extracted to disk.
+        "tarfile",
         "threading",
         "time",
         "typer",

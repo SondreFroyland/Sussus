@@ -36,8 +36,10 @@ ALLOWED_HOSTS: Mapping[str, frozenset[str]] = {
     "www.cisa.gov": frozenset(),
     "epss.empiricalsecurity.com": frozenset({"epss.empiricalsecurity.com"}),
     "endoflife.date": frozenset(),
-    # OSV.dev npm export (docs/data-sources.md, "OSV").
+    # OSV.dev exports: npm, Debian, Alpine (docs/data-sources.md, "OSV").
     "storage.googleapis.com": frozenset(),
+    # Canonical's Ubuntu OSV tarball (docs/data-sources.md, "OSV (distribution advisories)").
+    "security-metadata.canonical.com": frozenset(),
 }
 
 MAX_REDIRECTS = 3

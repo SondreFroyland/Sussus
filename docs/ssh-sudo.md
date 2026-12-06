@@ -118,7 +118,7 @@ Left out, and why:
 |---|---|---|---|
 | .180 | Debian (weak) | installed, the documented rule, plus `deploy ALL=(ALL) NOPASSWD: ALL` in `sudoers.d` | `sudo-nopasswd-all` fires; the sshd findings become confirmed |
 | .181 | Debian (hardened twin) | installed, the documented rule only | silent: `sudo-nopasswd-all` absent, the narrowed Match block still narrowed |
-| .182 | Alpine | installed, **no rule** | "sudo refused"; S3's results unchanged (Alpine's sudo wrote no `logfile` line for a refusal, so the lab asserts no log line here) |
+| .182 | Alpine | installed, **no rule** | "sudo refused"; S3's results unchanged (Alpine's sudo wrote no `logfile` line for a refusal, so the lab does not check for one here) |
 | .183 | Rocky (0600 config) | installed, the documented rule | `sshd -T` gives values S3 could not read: "not checked" becomes checked |
 
 - The images gain the sudo package and a `sudoers.d` file at build time. The planted rule

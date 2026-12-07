@@ -148,7 +148,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide
-  `docs/self-hosted-runner.md`, not yet set up; the Actions
+  `docs/self-hosted-runner.md`; runner `wsl-lab` set up 2026-12-07 on the owner's laptop, WSL Ubuntu 26.04 with
+  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
+  job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
   quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
   timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
@@ -220,6 +222,8 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   limit, so CouchDB started with 2.2 GB resident and `mem_limit` killed it, and `lsof`
   never answers, so `solr start`'s port wait timed out. Both anchors in
   `lab/compose.d/infra.yml` now pin `nofile`, as `ftp` and Elasticsearch already did.
+- Ubuntu 26.04's `docker.io` gives containers and build steps a `nofile` limit of 2^31: old apt
+  (Debian 8 in `lab/ssh/legacy`) spins closing descriptors, so that build step sets `ulimit -n 1024`.
 - Docker 29 has no `.NetworkSettings.IPAddress`; use `{{range .NetworkSettings.Networks}}`.
 - WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
   it in the same `wsl` invocation, or run `docker compose up -d` again first.

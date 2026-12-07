@@ -2,11 +2,12 @@
 
 The `lab` job (`.github/workflows/lab.yml`, 35-50 minutes) can run on the owner's own PC instead
 of on GitHub's runners, so it does not use the account's Actions minutes. This guide sets up a
-GitHub Actions runner in WSL2 Debian, the same distribution the lab already runs in
-(`CLAUDE.md`, "Commands").
+GitHub Actions runner in WSL2 (Debian or Ubuntu).
 
 The GitHub and WSL facts below were read from GitHub's and Microsoft's documentation on
-2026-12-07 (sources at the end). **None of the steps have been run on the owner's PC yet.**
+2026-12-07 (sources at the end). On 2026-12-07 the owner set it up this way on a laptop with
+WSL 3.0.5 and **Ubuntu 26.04** (runner `wsl-lab`, runner version 2.338.2). The fixes that took
+are written into the steps below. The Debian variant has not been run.
 
 ## 0. Before you start
 
@@ -68,16 +69,35 @@ waits for jobs.
    With `instanceIdleTimeout=-1` the distro should then stay up. This is not verified: check
    it with `wsl --list --running` a few minutes later.
 
-## 2. A user for the runner, with Docker access
+## 2. Docker, and a user for the runner
 
-In Debian:
+Install Docker from the distribution's own packages, inside WSL, not through Docker Desktop.
+The lab has been run under Debian's `docker.io`, and this way Docker starts with systemd,
+without any Windows app running. On Ubuntu 26.04, `docker.io` does not bring Compose v2 or
+buildx, and the lab needs both (`docker compose`, and `up --build`). Without them,
+`docker compose ...` fails with "unknown shorthand flag: 'f'":
+
+```sh
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 docker-buildx
+sudo systemctl enable --now docker
+```
+
+If Docker Desktop is installed too, leave its WSL integration off for this distribution.
+
+Then, still inside the distribution:
 
 ```sh
 sudo useradd --create-home --shell /bin/bash ghrunner
 sudo usermod -aG docker ghrunner
 sudo -u ghrunner docker ps          # must work without sudo
 sudo -u ghrunner df -h ~ghrunner    # the lab's images take tens of GB
+sudo -u ghrunner docker compose version && sudo -u ghrunner docker buildx version
 ```
+
+Commands in this guide run **inside** the distribution (prompt `user@host:~$`). Run
+`wsl -d Ubuntu` (or `Debian`) in PowerShell first: in PowerShell itself, `sudo` is Windows'
+own and refuses. Paste one line at a time. A line pasted after `exit` or `sudo -iu` goes to the
+wrong shell.
 
 The runner's work folder and the uv cache live in `~ghrunner`, on the Linux disk. That keeps
 them off `/mnt/d`, as for the venv.
@@ -102,19 +122,27 @@ them off `/mnt/d`, as for the venv.
    - additional labels: `sussus-lab`;
    - work folder: keep `_work`.
 
+   On Ubuntu 26.04, `config.sh` first stopped with "Libicu's dependencies is missing for
+   Dotnet Core 6.0". Install them from your own user (`ghrunner` has no sudo), then run
+   `config.sh` again (the token stays valid for its hour):
+
+   ```sh
+   sudo /home/ghrunner/actions-runner/bin/installdependencies.sh
+   ```
+
    Then check that it connects by running `./run.sh` once. It should print
    "Connected to GitHub" and then "Listening for Jobs". Stop it with Ctrl+C. Then `exit`
    back to your own user.
 
 ## 4. Run it as a service
 
-From your own user in Debian:
+From your own user. Ubuntu makes home directories 0750, so your own user cannot `cd` into
+`~ghrunner`; let sudo do it:
 
 ```sh
-cd ~ghrunner/actions-runner
-sudo ./svc.sh install ghrunner
-sudo ./svc.sh start
-sudo ./svc.sh status
+sudo sh -c 'cd /home/ghrunner/actions-runner && ./svc.sh install ghrunner'
+sudo sh -c 'cd /home/ghrunner/actions-runner && ./svc.sh start'
+sudo sh -c 'cd /home/ghrunner/actions-runner && ./svc.sh status'
 ```
 
 The runner now starts with the distro. Under **Settings → Actions → Runners** it should show
@@ -144,7 +172,14 @@ Notes:
   prune`, or `docker system df` to see the space used.
 - The runner updates itself.
 - The lab's own gotchas apply here too (`CLAUDE.md`, "Gotchas"), for example the pinned
-  `nofile` limits under Debian's `docker.io`. The lab tests have passed in this WSL before.
+  `nofile` limits under Debian's `docker.io`. Under Ubuntu 26.04's `docker.io` the limit is
+  2^31, even for build steps: Debian 8's `apt-get update` in `lab/ssh/legacy` spun at 100% CPU
+  until the lab's 900 s start-up limit ran out, until its Dockerfile lowered the limit for that
+  step.
+- The first run builds every lab image. A build that stops progressing shows up only as
+  "timed out after 900 seconds" in the job log. To see where it is stuck, build by hand as
+  `ghrunner` in `~/actions-runner/_work/Sussus/Sussus/lab`:
+  `docker compose -f docker-compose.yml $(printf -- '-f %s ' compose.d/*.yml) build --progress=plain`.
 
 ## 6. Stop or remove it
 

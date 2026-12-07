@@ -9,7 +9,12 @@ import asyncssh
 import pytest
 
 from sussus.logging import add_secrets, redact
-from sussus.ssh.credentials import CredentialsFileError, load_credentials
+from sussus.ssh.credentials import (
+    CredentialsFileError,
+    SecretsNeeded,
+    load_credentials,
+    prompt_text,
+)
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 PASSWORD = "correct horse battery staple"
@@ -31,7 +36,7 @@ def key_file(tmp_path: Path, passphrase: str | None = None) -> tuple[Path, str]:
     return write(tmp_path / "id_scan", data), key.get_fingerprint("sha256")
 
 
-def never(_: str) -> str:
+def never(_name: str, _kind: str) -> str:
     raise AssertionError("no prompt expected")
 
 
@@ -51,8 +56,8 @@ def test_encrypted_key_asks_once_for_the_passphrase(tmp_path: Path) -> None:
     creds_path = write(tmp_path / "creds.yaml", "ops-key:\n  key_file: id_scan\n")
     asked: list[str] = []
 
-    def prompt(text: str) -> str:
-        asked.append(text)
+    def prompt(name: str, kind: str) -> str:
+        asked.append(prompt_text(name, kind))  # type: ignore[arg-type]
         return PASSPHRASE
 
     creds = load_credentials(creds_path, ["ops-key"], prompt)
@@ -65,7 +70,7 @@ def test_wrong_passphrase_and_no_terminal(tmp_path: Path) -> None:
     key_file(tmp_path, PASSPHRASE)
     creds_path = write(tmp_path / "creds.yaml", "ops-key:\n  key_file: id_scan\n")
     with pytest.raises(CredentialsFileError, match="wrong or missing passphrase") as info:
-        load_credentials(creds_path, ["ops-key"], lambda _: "not it at all")
+        load_credentials(creds_path, ["ops-key"], lambda _n, _k: "not it at all")
     assert "not it at all" not in str(info.value)
     with pytest.raises(CredentialsFileError, match="no terminal"):
         load_credentials(creds_path, ["ops-key"], None)
@@ -77,7 +82,9 @@ def test_password_prompt_and_password_file(tmp_path: Path) -> None:
         tmp_path / "creds.yaml",
         "legacy-pw:\n  password: prompt\nlegacy-pw-ci:\n  password_file: pw\n",
     )
-    creds = load_credentials(creds_path, ["legacy-pw", "legacy-pw-ci"], lambda _: "typed-secret")
+    creds = load_credentials(
+        creds_path, ["legacy-pw", "legacy-pw-ci"], lambda _n, _k: "typed-secret"
+    )
     assert creds.by_name["legacy-pw"].password == "typed-secret"
     assert creds.by_name["legacy-pw-ci"].password == PASSWORD
     assert creds.secrets == {"typed-secret", PASSWORD}
@@ -148,3 +155,25 @@ def test_runtime_secrets_are_redacted() -> None:
         assert redact({"event": f"x {PASSWORD} y"}, secrets)["event"] == "x [REDACTED] y"
     finally:
         sussus_logging._RUNTIME_SECRETS.discard(PASSWORD)
+
+
+def test_a_prompt_without_the_secret_names_every_one_still_needed(tmp_path: Path) -> None:
+    key_file(tmp_path, PASSPHRASE)
+    write(tmp_path / "pw", PASSWORD + "\n")
+    creds_path = write(
+        tmp_path / "creds.yaml",
+        "ops-key:\n  key_file: id_scan\nlegacy-pw:\n  password: prompt\n"
+        "legacy-pw-ci:\n  password_file: pw\n",
+    )
+    needed = ["ops-key", "legacy-pw", "legacy-pw-ci"]
+    with pytest.raises(SecretsNeeded) as info:
+        load_credentials(creds_path, needed, lambda _n, _k: None)
+    assert info.value.needed == [("ops-key", "passphrase"), ("legacy-pw", "password")]
+    assert PASSWORD not in str(info.value)
+    given = {"ops-key": PASSPHRASE}
+    with pytest.raises(SecretsNeeded) as info:
+        load_credentials(creds_path, needed, lambda n, _k: given.get(n))
+    assert info.value.needed == [("legacy-pw", "password")]
+    given["legacy-pw"] = "typed-secret"
+    creds = load_credentials(creds_path, needed, lambda n, _k: given.get(n))
+    assert set(creds.by_name) == set(needed)

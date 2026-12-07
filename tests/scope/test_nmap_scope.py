@@ -883,3 +883,15 @@ class TestDiscoveryFailures:
         backend = FakeBackend()
         assert await scanner_for(backend).discover([]) == {}
         assert backend.nmap_runs == []
+
+
+class TestPortProgress:
+    async def test_a_privileged_scan_counts_tcp_and_udp_ports(self) -> None:
+        backend = FakeBackend()
+        backend.nmap_handler = everything_is_up
+        seen: list[tuple[int, int]] = []
+        await scanner_for(backend, info=PRIVILEGED).scan_host(
+            targets("10.20.0.5")[0], TOP_100, progress=lambda d, t: seen.append((d, t))
+        )
+        # The fake's XML has no progress lines: each run counts when it ends.
+        assert seen == [(0, 105), (100, 105), (105, 105)]

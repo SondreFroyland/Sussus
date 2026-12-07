@@ -128,7 +128,10 @@ function progressPolling() {
       const bar = row.querySelector("progress");
       bar.max = stage.total || 1;
       bar.value = stage.done;
-      row.querySelector("[data-count]").textContent = `${stage.done}/${stage.total}`;
+      row.querySelector("[data-count]").textContent =
+        stage.unit === "ports"
+          ? `${stage.done}/${stage.total} ${labels.ports_unit || "ports"} · ${stage.hosts_done}/${stage.hosts_total} ${labels.hosts_unit || "hosts"}`
+          : `${stage.done}/${stage.total}`;
       row.classList.toggle("current", data.stage === name);
     }
     for (const [sev, n] of Object.entries(data.findings)) {

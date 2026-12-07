@@ -74,7 +74,13 @@ from sussus.service.scan import (
     store_path_for,
     write_dry_run,
 )
-from sussus.ssh.credentials import Credentials, CredentialsFileError, load_credentials
+from sussus.ssh.credentials import (
+    Credentials,
+    CredentialsFileError,
+    SecretKind,
+    load_credentials,
+    prompt_text,
+)
 from sussus.store.db import EngagementStore, TriageRecord, TriageState
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
@@ -568,7 +574,11 @@ def _ssh_credentials(loaded: LoadedEngagement, profile: ScanProfile, path: Path)
             "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
             "engagement or the profile; nothing was sent)"
         )
-    prompt = (lambda text: getpass.getpass(text)) if sys.stdin.isatty() else None
+
+    def ask(name: str, kind: SecretKind) -> str:
+        return getpass.getpass(prompt_text(name, kind))
+
+    prompt = ask if sys.stdin.isatty() else None
     try:
         credentials = load_credentials(path, ssh_credential_names(loaded, profile), prompt)
     except CredentialsFileError as exc:

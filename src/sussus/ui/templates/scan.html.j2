@@ -9,7 +9,7 @@
 {% include "_errors.html.j2" %}
 <div id="progress" data-url="/api/scans/{{ engagement_id }}/{{ scan_id }}"
      data-running="{{ 'yes' if data.running else 'no' }}"
-     data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}"}'>
+     data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}", "ports_unit": "{{ t("unit_ports") }}", "hosts_unit": "{{ t("unit_hosts") }}"}'>
 <section class="panel">
   <p class="status-line"><strong>{{ t("status") }}</strong> <span class="status status-{{ data.status }}" data-field="status">{{ t("status_" ~ data.status) }}</span>
   {% if data.running %}<span class="spinner" aria-hidden="true"></span>{% endif %}</p>
@@ -19,7 +19,7 @@
     <div class="stage" data-stage="{{ name }}">
       <span>{{ t("stage_" ~ name) }}</span>
       <progress max="{{ st.total or 1 }}" value="{{ st.done }}"></progress>
-      <span class="small" data-count>{{ st.done }}/{{ st.total }}</span>
+      <span class="small" data-count>{{ st.done }}/{{ st.total }}{% if st.get("unit") == "ports" %} {{ t("unit_ports") }} · {{ st.hosts_done }}/{{ st.hosts_total }} {{ t("unit_hosts") }}{% endif %}</span>
     </div>
   {% endfor %}
   </div>
@@ -43,6 +43,7 @@
   <p class="help">{{ t("resume_help") }}</p>
   <label for="confirm">{{ t("confirm_label", id=engagement_id) }}</label>
   <input id="confirm" name="confirm" autocomplete="off" class="mono" required data-expect="{{ engagement_id }}">
+  {% include "_ssh_credentials.html.j2" %}
   {% include "_production_confirm.html.j2" %}
   <label class="check"><input type="checkbox" name="accept_scope_change"> {{ t("accept_scope_change") }}</label>
   <div class="actions"><button type="submit" class="primary" data-confirm-button>{{ t("resume") }}</button></div>

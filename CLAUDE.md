@@ -140,6 +140,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   lab and in CI's lab job (77b4786: 28 passed, 4 skipped, pytest 35 minutes, job 37 of its
   60; the sudo test 23 s); not yet in WSL (decision log "Authenticated SSH, S4"). PR #11
   merged (cf8b8cf).
+- Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
+  sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
+  sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, 37 minutes of its 60-minute

@@ -294,6 +294,9 @@ class OperatorSettings:
     language: str = "nb"
     profile: str = "basic"
     speed: str = "normal"
+    # The path of the SSH credentials file last used in the web UI: a path,
+    # never a secret (docs/ssh-ui.md).
+    ssh_credentials_path: str = ""
 
     @classmethod
     def load(cls, path: Path) -> OperatorSettings:

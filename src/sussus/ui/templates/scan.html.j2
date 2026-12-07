@@ -43,6 +43,7 @@
   <p class="help">{{ t("resume_help") }}</p>
   <label for="confirm">{{ t("confirm_label", id=engagement_id) }}</label>
   <input id="confirm" name="confirm" autocomplete="off" class="mono" required data-expect="{{ engagement_id }}">
+  {% include "_ssh_credentials.html.j2" %}
   {% include "_production_confirm.html.j2" %}
   <label class="check"><input type="checkbox" name="accept_scope_change"> {{ t("accept_scope_change") }}</label>
   <div class="actions"><button type="submit" class="primary" data-confirm-button>{{ t("resume") }}</button></div>

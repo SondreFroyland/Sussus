@@ -1,6 +1,7 @@
 # Authenticated SSH in the web UI (design note)
 
-Status: **draft, waiting for the owner's approval** (2026-12-07).
+Status: **approved by the owner on 2026-12-07** (all three recommendations). Part 1 built
+the same day; see "Built" at the end.
 
 Builds on `docs/ssh-auth-scanning.md` (the login, the credentials file in 4.1, the
 confirmation in 2.3) and `docs/ui.md` (loopback listener, token cookie, CSRF, previews).
@@ -30,8 +31,8 @@ When the SSH plan is on, the preview gets a section "SSH login" with:
    host for each target, and the read-only commands (with the two `sudo -n` commands when
    `sudo: true`).
 2. Host-key pinning: for each target, the number of pinned `host_keys`, and
-   `ssh.known_hosts` with its file name, or a warning when a target has neither (the scan
-   then reports the host as `host_key_unknown` and does not log in).
+   `ssh.known_hosts` with its file name. (A target with neither cannot occur: the engagement
+   model refuses it, `engagement/ssh.py`.)
 3. A field **Credentials file**: the path of the operator's credentials file (the same YAML
    as `--ssh-credentials`). It is pre-filled with the path used last time. The path is
    remembered in `~/.sussus/operator.json` (a path, not a secret). The file itself stays
@@ -79,7 +80,8 @@ In addition:
 - Every secret read is passed to `add_secrets`, as in the CLI, so it is redacted from every
   later log line. In the long-lived `sussus ui` process the redaction list keeps them until
   the process ends. That is the same memory the secret already sits in, and no new place.
-  The CLI's warning about secrets too short to redact becomes a note on the scan page.
+  The CLI's warning about secrets too short to redact is a warning in the `sussus ui`
+  terminal log (`ssh_secret_too_short_to_redact`, with the length only).
 - The UI does not log request bodies (`ui/http.py`), and no error text holds a value.
 - The fields are `type="password"` with `autocomplete="off"`. Browsers may still offer to
   save a password field. The operator should decline. This cannot be prevented from the
@@ -105,7 +107,7 @@ What is recorded does not change: credential names and key fingerprints
 | Where | Change |
 |---|---|
 | `ssh/credentials.py` | the prompt callback gets the credential name and kind (passphrase or password); the CLI wraps `getpass` around it |
-| `service/scan.py` | a `CredentialsNeeded` result (names and kinds), so the UI can ask without parsing errors |
+| `ssh/credentials.py` | `SecretsNeeded` (names and kinds), raised once every other identity loaded, so the UI can ask without parsing errors |
 | `ui/app.py` | drop the `ssh_needs_cli` refusal; SSH section in the preview; load credentials in `_start` and `_resume`; remember the path |
 | `ui/templates/preview.html.j2`, `scan.html.j2` | the SSH section, the path field, the password fields |
 | `engagement/builder.py` settings | `ssh_credentials_path` in `operator.json` |
@@ -148,5 +150,22 @@ before it is built.
 2. **Remembering the path** in `operator.json`. Recommendation: yes. It is a path, not a
    secret.
 3. **A target with no pinned key** (neither `host_keys` nor `known_hosts`): only a warning
-   in the preview, or refuse to start? Today the CLI starts and reports `host_key_unknown`.
-   Recommendation: the warning, the same as the CLI.
+   in the preview, or refuse to start? Recommendation: the warning, the same as the CLI.
+   (Found while building: the engagement model already refuses such a target, so the case
+   cannot reach the UI and no warning was added.)
+
+## Built (2026-12-07)
+
+- `ssh/credentials.py`: the prompt callback is `(name, kind) -> str | None`; None collects
+  the secret into `SecretsNeeded`. The CLI wraps `getpass` with the same prompt text.
+- `ui/app.py`: no `ssh_needs_cli` refusal; `_ssh_view` (preview and resume fields),
+  `_ssh_credentials` (load, `add_secrets`, remember the path); `_start` and `_resume` load
+  the credentials before `confirm`, as the CLI does. Field names: `ssh_credentials`,
+  `ssh_ask` (`name:kind`, checked against the credential-name pattern) and
+  `ssh_secret.<name>`.
+- Templates `_ssh_credentials.html.j2`, `preview.html.j2`, `scan.html.j2`.
+- Tests: `tests/unit/test_ssh_credentials.py` (`SecretsNeeded`), `tests/unit/test_ui_app.py`
+  (an asyncssh server on 127.0.0.1: path missing, password asked on the page, a wrong
+  confirmation asks again with an empty field, one login, the password in no response,
+  file or log output, the path remembered; file errors; forged `ssh_ask` values ignored).
+- Not run: the lab's SSH hosts through the UI, a browser, Windows.

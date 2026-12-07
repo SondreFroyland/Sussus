@@ -230,4 +230,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .group { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.55rem 0.8rem; background: var(--soft); }
 .group-head { border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; }
 .confirm label { margin-top: 0; }
+.confirm fieldset.ssh { border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 0.6rem 0.9rem 0.8rem; margin: 0.8rem 0; }
+.confirm fieldset.ssh legend { font-weight: 700; padding: 0 0.4rem; }
+.confirm fieldset.ssh label { margin-top: 0.5rem; }
 [hidden] { display: none !important; }

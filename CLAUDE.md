@@ -143,6 +143,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
   sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
   sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
+- SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
+  engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
+  form takes the credentials file's path (remembered in `operator.json`) and asks for
+  passphrases and `password: prompt` values on the page (`SecretsNeeded` in
+  `ssh/credentials.py`). Tested in-process against asyncssh on 127.0.0.1; not run against the
+  lab or in a browser. Part 2 (the New-scan form writes `ssh:`) needs its own note first.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

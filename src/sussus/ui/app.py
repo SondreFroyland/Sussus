@@ -23,6 +23,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 from pydantic import ValidationError
 
 from sussus import __version__
+from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.builder import (
     DraftError,
     EngagementDraft,
@@ -41,8 +42,11 @@ from sussus.engagement.models import (
     load_engagement,
     parse_engagement,
 )
+from sussus.findings.verdict import LEVELS
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
+from sussus.report.i18n import t as report_t
+from sussus.report.verdict import host_verdicts
 from sussus.scan.profiles import (
     BUILTIN_IDS,
     CATEGORIES,
@@ -73,7 +77,7 @@ from sussus.service.scan import (
     store_path_for,
     write_dry_run,
 )
-from sussus.store.db import EngagementStore, ScanRecord
+from sussus.store.db import EngagementStore, ScanRecord, VerdictRecord
 from sussus.ui.http import UiRequest, UiResponse, html, json_response, redirect
 from sussus.ui.i18n import Lang, t
 from sussus.ui.jobs import ScanJob, progress
@@ -240,6 +244,8 @@ class UiApp:
                 return self._stop(self._engagement_id(eid), self._scan_id(sid))
             case ["scans", eid, sid, "resume"] if post:
                 return self._resume(self._engagement_id(eid), self._scan_id(sid), form)
+            case ["scans", eid, sid, "verdict"] if post:
+                return self._verdict(self._engagement_id(eid), self._scan_id(sid), form)
             case ["scans", eid, sid, "report"] if post:
                 return self._report(self._engagement_id(eid), self._scan_id(sid), form)
             case ["reports", eid, name] if get:
@@ -785,6 +791,8 @@ class UiApp:
         ]
         return self._render(
             "scan.html.j2",
+            verdicts=[] if data["running"] else self._verdict_rows(engagement_id, scan_id),
+            levels=[(level, report_t("en", f"level_{level}")) for level in LEVELS],
             report_language=self._settings().language,
             engagement_id=engagement_id,
             scan_id=scan_id,
@@ -794,6 +802,94 @@ class UiApp:
             errors=errors,
             production=self._production_labels(engagement_id, scan_id),
         )
+
+    def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:
+        """Each host's suggested level, its basis and the operator's level, for the page."""
+        try:
+            store = EngagementStore.read_only(self._store_path(engagement_id))
+        except sqlite3.Error:
+            return []
+        try:
+            rows = host_verdicts(store, scan_id, datetime.now(UTC).date())
+        except sqlite3.Error:
+            return []
+        finally:
+            store.close()
+        return [
+            {
+                "address": row.host.address,
+                "level": row.level,
+                "level_text": report_t("en", f"level_{row.level}"),
+                "suggested": report_t("en", f"level_{row.suggested.level}"),
+                "basis": [
+                    report_t("en", f"verdict_reason_{r.key}", count=r.count)
+                    + (f" ({'; '.join(r.examples)})" if r.examples else "")
+                    for r in row.suggested.reasons
+                ]
+                or [report_t("en", "verdict_reason_none")],
+                "override": row.override,
+            }
+            for row in rows
+        ]
+
+    def _verdict(self, engagement_id: str, scan_id: str, form: dict[str, list[str]]) -> UiResponse:
+        """Set (or clear, with level "suggested") the operator's level for one host."""
+        job = self.job
+        if job is not None and job.scan_id == scan_id and job.alive:
+            return self._scan_page(engagement_id, scan_id, [t("verdict_running")])
+        address = _first(form, "host")
+        level = _first(form, "level")
+        reason = _first(form, "reason").strip()
+        if level != "suggested" and level not in LEVELS:
+            return self._scan_page(engagement_id, scan_id, [t("verdict_bad_level")])
+        if level != "suggested" and len(reason) < 3:
+            return self._scan_page(engagement_id, scan_id, [t("verdict_reason_needed")])
+        path = self._store_path(engagement_id)
+        if not path.is_file():
+            raise _HttpError(404, "not_found")
+        operator = self._settings().operator_name.strip() or self.config.os_user
+        try:
+            store = EngagementStore(path)
+            try:
+                if scan_id not in {s.id for s in store.scans(engagement_id)}:
+                    raise _HttpError(404, "not_found")
+                if address not in {h.address for h in store.hosts(scan_id)}:
+                    return self._scan_page(engagement_id, scan_id, [t("verdict_no_host")])
+                if level == "suggested":
+                    changed = store.clear_verdict(scan_id, address)
+                    event: dict[str, Any] = {"host": address}
+                else:
+                    store.set_verdict(
+                        VerdictRecord(
+                            scan_id=scan_id,
+                            host=address,
+                            level=next(v for v in LEVELS if v == level),
+                            reason=reason[:500],
+                            operator=operator,
+                            decided_at=datetime.now(UTC).isoformat(),
+                        )
+                    )
+                    changed = True
+                    event = {"host": address, "level": level, "reason": reason[:500]}
+            finally:
+                store.close()
+            if changed:
+                with AuditLog(audit_path_for(self.config.audit_dir, engagement_id)) as audit:
+                    audit.write(
+                        "host_verdict" if level != "suggested" else "host_verdict_cleared",
+                        {
+                            "engagement": engagement_id,
+                            "scan_id": scan_id,
+                            **event,
+                            "operator": operator,
+                            "os_user": self.config.os_user,
+                            "via": "ui",
+                        },
+                        durable=True,
+                    )
+        except (sqlite3.Error, AuditError, OSError) as exc:
+            return self._scan_page(engagement_id, scan_id, [str(exc)])
+        return redirect(f"/scans/{engagement_id}/{scan_id}#verdicts")
 
     def _production_labels(self, engagement_id: str, scan_id: str) -> list[str]:
         """Production web targets a resume of this scan would need a yes for."""

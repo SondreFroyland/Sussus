@@ -166,6 +166,7 @@ def render_html(report: ReportData) -> str:
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "top_count": _TOP,
         "hosts": _hosts(report),
+        "verdicts": _verdicts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
         "ssh_sudo": any(r["sudo"] for r in ssh_rows),
@@ -544,6 +545,47 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
         ],
         "triage": _triage(lang, item.triage),
     }
+
+
+_LEVEL_CSS = {
+    "likely_vulnerable": "sev-critical",
+    "somewhat_vulnerable": "sev-medium",
+    "likely_not_vulnerable": "sev-info",
+}
+
+
+def _verdicts(report: ReportData) -> list[dict[str, Any]]:
+    """One row per host: the level that holds, why it was suggested, and any override."""
+    lang = report.lang
+    # Examples are finding titles; show the check's name in the report's language.
+    titles = {item.finding.title: item.name for item in report.all_findings()}
+    rows = []
+    for verdict in report.verdicts:
+        basis = [
+            t(lang, f"verdict_reason_{r.key}", count=r.count)
+            + (f" ({'; '.join(titles.get(e, e) for e in r.examples)})" if r.examples else "")
+            for r in verdict.suggested.reasons
+        ] or [t(lang, "verdict_reason_none")]
+        override = verdict.override
+        rows.append(
+            {
+                "address": verdict.host.address,
+                "level": t(lang, f"level_{verdict.level}"),
+                "css": _LEVEL_CSS[verdict.level],
+                "basis": basis,
+                "override": ""
+                if override is None
+                else t(
+                    lang,
+                    "verdict_override",
+                    operator=override.operator,
+                    date=override.decided_at[:10],
+                    suggested=t(lang, f"level_{verdict.suggested.level}"),
+                    reason=override.reason,
+                ),
+            }
+        )
+    return rows
 
 
 def _hosts(report: ReportData) -> list[dict[str, Any]]:

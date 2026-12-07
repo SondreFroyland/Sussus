@@ -30,12 +30,14 @@ from sussus.engagement.builder import (
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
+from sussus.findings.verdict import Level
 from sussus.logging import add_secrets, configure_logging
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
 from sussus.report.model import LANGUAGES
+from sussus.report.verdict import host_verdicts
 from sussus.scan.plan import ScanPlan
 from sussus.scan.profiles import (
     DEFAULT_PROFILE,
@@ -75,7 +77,7 @@ from sussus.service.scan import (
     write_dry_run,
 )
 from sussus.ssh.credentials import Credentials, CredentialsFileError, load_credentials
-from sussus.store.db import EngagementStore, TriageRecord, TriageState
+from sussus.store.db import EngagementStore, TriageRecord, TriageState, VerdictRecord
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
@@ -108,6 +110,11 @@ app.add_typer(plugins_app, name="plugins")
 app.add_typer(audit_app, name="audit")
 app.add_typer(profiles_app, name="profiles")
 app.add_typer(triage_app, name="triage")
+verdict_app = typer.Typer(
+    no_args_is_help=True,
+    help="Assess each host: most likely, somewhat or most likely not vulnerable.",
+)
+app.add_typer(verdict_app, name="verdict")
 ssh_app = typer.Typer(no_args_is_help=True, help="Authenticated SSH scanning helpers.")
 app.add_typer(ssh_app, name="ssh")
 
@@ -1418,3 +1425,156 @@ def _triage_target(target: tuple[str, int | None, str] | None) -> str:
         return "no scan in this store holds that finding any more"
     host, port, plugin_id = target
     return f"{host}{'' if port is None else f':{port}'} {plugin_id}"
+
+
+# -- verdict ------------------------------------------------------------------
+#
+# Sussus suggests a level per host from the scan's findings and coverage
+# (findings/verdict.py); the operator may set another for that scan. Reports
+# show both, with who set it and why. The decision is written to the audit log.
+
+LEVEL_NAMES: dict[str, Level] = {
+    "likely": "likely_vulnerable",
+    "somewhat": "somewhat_vulnerable",
+    "unlikely": "likely_not_vulnerable",
+}
+_LEVEL_TEXT: dict[Level, str] = {
+    "likely_vulnerable": "most likely vulnerable",
+    "somewhat_vulnerable": "somewhat vulnerable",
+    "likely_not_vulnerable": "most likely not vulnerable",
+}
+ScanIdOption = Annotated[
+    str | None, typer.Option("--scan", metavar="SCAN_ID", help="Scan (default: latest).")
+]
+HostArg = Annotated[str, typer.Argument(metavar="HOST", help="Host address as the scan lists it.")]
+
+
+def _verdict_scan(
+    file: Path, scan_id: str | None, data_dir: Path
+) -> tuple[LoadedEngagement, EngagementStore, str]:
+    loaded, store = _triage_store(file, data_dir)
+    try:
+        chosen = _scan_or_fail(store, loaded.engagement.info.id, scan_id)
+    except BaseException:
+        store.close()
+        raise
+    return loaded, store, chosen
+
+
+@verdict_app.command("list")
+def verdict_list(
+    file: EngagementArg,
+    scan_id: ScanIdOption = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """Show each host's suggested level, and the operator's where one is set."""
+    _, store, chosen = _verdict_scan(file, scan_id, data_dir)
+    try:
+        rows = host_verdicts(store, chosen, _utc_now().date())
+    except sqlite3.Error as exc:
+        _fail(f"cannot read the scan: {exc}")
+    finally:
+        store.close()
+    if as_json:
+        data = {"scan": chosen, "hosts": [{"host": v.host.address} | v.record() for v in rows]}
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    if not rows:
+        typer.echo(f"Scan {chosen} has no hosts.")
+        return
+    typer.echo(f"Scan {chosen}")
+    for row in rows:
+        typer.echo(f"{row.host.address}  {_LEVEL_TEXT[row.level]}")
+        suggested = _LEVEL_TEXT[row.suggested.level]
+        for reason in row.suggested.reasons:
+            examples = f": {'; '.join(reason.examples)}" if reason.examples else ""
+            typer.echo(f"    {reason.key} x{reason.count}{examples}")
+        if row.override is not None:
+            o = row.override
+            typer.echo(f"    set by {o.operator} on {o.decided_at} (suggested: {suggested})")
+            typer.echo(f"    {o.reason}")
+
+
+@verdict_app.command("set")
+def verdict_set(
+    file: EngagementArg,
+    host: HostArg,
+    level: Annotated[
+        str, typer.Argument(metavar="LEVEL", help="likely, somewhat or unlikely (vulnerable).")
+    ],
+    reason: ReasonOption,
+    scan_id: ScanIdOption = None,
+    operator: OperatorOption = None,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: AuditDirOption = Path("audit"),
+) -> None:
+    """Set the level of one host in a scan, in place of the suggested one."""
+    stored = LEVEL_NAMES.get(level)
+    if stored is None:
+        _fail(f"LEVEL must be one of: {', '.join(LEVEL_NAMES)}")
+    if len(reason.strip()) < 3:
+        _fail("--reason must say why; a report shows it to the client")
+    loaded, store, chosen = _verdict_scan(file, scan_id, data_dir)
+    try:
+        if host not in {h.address for h in store.hosts(chosen)}:
+            _fail(f"scan {chosen} has no host {host!r}")
+        record = VerdictRecord(
+            scan_id=chosen,
+            host=host,
+            level=stored,
+            reason=reason.strip(),
+            operator=operator or _os_user(),
+            decided_at=_utc_now().isoformat(),
+        )
+        store.set_verdict(record)
+    except sqlite3.Error as exc:
+        _fail(f"cannot store the level: {exc}")
+    finally:
+        store.close()
+    _audit_triage(
+        audit_dir,
+        loaded.engagement.info.id,
+        "host_verdict",
+        {
+            "engagement": loaded.engagement.info.id,
+            "scan_id": chosen,
+            "host": host,
+            "level": record.level,
+            "reason": record.reason,
+            "operator": record.operator,
+            "os_user": _os_user(),
+        },
+    )
+    typer.echo(f"{host} in scan {chosen}: {_LEVEL_TEXT[stored]}. Reports show it with the reason.")
+
+
+@verdict_app.command("clear")
+def verdict_clear(
+    file: EngagementArg,
+    host: HostArg,
+    scan_id: ScanIdOption = None,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: AuditDirOption = Path("audit"),
+) -> None:
+    """Remove the operator's level for one host: the suggested one holds again."""
+    loaded, store, chosen = _verdict_scan(file, scan_id, data_dir)
+    try:
+        if not store.clear_verdict(chosen, host):
+            _fail(f"no level was set for {host!r} in scan {chosen}")
+    except sqlite3.Error as exc:
+        _fail(f"cannot remove the level: {exc}")
+    finally:
+        store.close()
+    _audit_triage(
+        audit_dir,
+        loaded.engagement.info.id,
+        "host_verdict_cleared",
+        {
+            "engagement": loaded.engagement.info.id,
+            "scan_id": chosen,
+            "host": host,
+            "os_user": _os_user(),
+        },
+    )
+    typer.echo(f"{host} in scan {chosen}: the suggested level holds again.")

@@ -42,7 +42,7 @@ from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
-from sussus.matching.windows import windows_findings
+from sussus.matching.windows import correlate, windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
@@ -996,6 +996,12 @@ def finalize_findings(
             else:
                 store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
                 result.vulndb_missing = True
+            # Direct tests replace version guesses about the same Windows flaw.
+            correlated = correlate(
+                store.findings(scan_id), store.check_runs(scan_id), store.hosts(scan_id)
+            )
+            store.delete_findings(scan_id, correlated.dropped)
+            store.save_findings(scan_id, correlated.changed)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

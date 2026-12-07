@@ -118,6 +118,20 @@ _EN: dict[str, str] = {
     "resume_help": "The scan continues where it stopped, with the same ports and checks.",
     "accept_scope_change": "The engagement file changed; continue under the new file",
     "report": "Report",
+    "verdicts": "Assessment per host",
+    "verdict_help": (
+        "Sussus suggests a level from the findings and from what it could not check. Pick "
+        "another where you know better; the report shows both, with your name and reason."
+    ),
+    "verdict_suggested": "Suggested",
+    "verdict_keep": "Sussus's suggestion",
+    "verdict_reason": "Reason (shown in the report)",
+    "verdict_save": "Save",
+    "verdict_set_by": "Set by {operator} on {date}: {reason}",
+    "verdict_running": "The scan is still running: assess its hosts when it has finished.",
+    "verdict_bad_level": "Choose one of the levels.",
+    "verdict_reason_needed": "Give a reason of at least three characters; the report shows it.",
+    "verdict_no_host": "That host is not in this scan.",
     "make_report": "Create report",
     "baseline": "Compare with",
     "none": "none",

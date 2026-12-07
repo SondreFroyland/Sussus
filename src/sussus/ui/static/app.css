@@ -231,3 +231,9 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .group-head { border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; }
 .confirm label { margin-top: 0; }
 [hidden] { display: none !important; }
+
+/* host assessment */
+.verdict { display: inline-block; padding: 0 .5rem; border-radius: 3px; font-size: .9em; margin-left: .4rem; }
+.verdict-likely_vulnerable { background: #fbe9e9; color: #8a1c1c; border: 1px solid #d64545; }
+.verdict-somewhat_vulnerable { background: #fdf6e7; color: #6b4105; border: 1px solid #d9a03f; }
+.verdict-likely_not_vulnerable { background: #eaf5ec; color: #1f5f2c; border: 1px solid #4c9a5b; }

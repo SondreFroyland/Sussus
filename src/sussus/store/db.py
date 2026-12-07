@@ -29,11 +29,12 @@ from typing import Any, Literal
 
 from sussus.discovery.models import Host
 from sussus.findings.models import CheckRun, Finding
+from sussus.findings.verdict import LEVELS, Level
 
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -147,6 +148,19 @@ CREATE TABLE IF NOT EXISTS ssh_hosts (
     data TEXT NOT NULL,
     PRIMARY KEY (scan_id, host)
 );
+
+-- Schema 6. The operator's assessment of a host in one scan, where it differs
+-- from the one Sussus suggests (findings/verdict.py). Keyed by scan: a host
+-- patched since is a different matter. Reports show both, and who set it.
+CREATE TABLE IF NOT EXISTS host_verdicts (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    level TEXT NOT NULL,  -- likely_vulnerable | somewhat_vulnerable | likely_not_vulnerable
+    reason TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    PRIMARY KEY (scan_id, host)
+);
 """
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
@@ -206,6 +220,18 @@ class TriageRecord:
 
     def replace(self, **changes: object) -> TriageRecord:
         return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True, slots=True)
+class VerdictRecord:
+    """The operator's level for one host of one scan, and why."""
+
+    scan_id: str
+    host: str
+    level: Level
+    reason: str
+    operator: str
+    decided_at: str
 
 
 def _now() -> str:
@@ -315,6 +341,14 @@ class EngagementStore:
                 (scan_id, f.id, f.host, f.port, f.plugin_id, f.severity.value, f.model_dump_json())
                 for f in findings
             ],
+        )
+        self._db.commit()
+
+    def delete_findings(self, scan_id: str, finding_ids: Iterable[str]) -> None:
+        """Remove findings of one scan that a later step replaced (``windows.correlate``)."""
+        self._db.executemany(
+            "DELETE FROM findings WHERE scan_id = ? AND id = ?",
+            [(scan_id, key) for key in finding_ids],
         )
         self._db.commit()
 
@@ -443,6 +477,47 @@ class EngagementStore:
     def active_triage(self, on: date) -> dict[str, TriageRecord]:
         """The decisions that still hold on ``on``; an expired one changes nothing."""
         return {key: record for key, record in self.triage().items() if record.active(on)}
+
+    def set_verdict(self, record: VerdictRecord) -> None:
+        """Store (or replace) the operator's level for one host of one scan."""
+        if record.level not in LEVELS:
+            raise ValueError(f"unknown level {record.level!r}")
+        self._db.execute(
+            "INSERT OR REPLACE INTO host_verdicts"
+            "(scan_id, host, level, reason, operator, decided_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                record.scan_id,
+                record.host,
+                record.level,
+                record.reason,
+                record.operator,
+                record.decided_at,
+            ),
+        )
+        self._db.commit()
+
+    def clear_verdict(self, scan_id: str, host: str) -> bool:
+        """Remove the operator's level for one host. False: there was none."""
+        cursor = self._db.execute(
+            "DELETE FROM host_verdicts WHERE scan_id = ? AND host = ?", (scan_id, host)
+        )
+        self._db.commit()
+        return cursor.rowcount > 0
+
+    def verdicts(self, scan_id: str) -> dict[str, VerdictRecord]:
+        """The operator's levels in one scan, by host; empty before schema 6.
+
+        A stored level that is not one of ``LEVELS`` (a damaged row) is left
+        out, so it can never pass for a decision."""
+        try:
+            rows = self._db.execute(
+                "SELECT scan_id, host, level, reason, operator, decided_at FROM host_verdicts "
+                "WHERE scan_id = ?",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return {}  # a store opened read-only that predates schema 6
+        return {row[1]: VerdictRecord(*row) for row in rows if row[2] in LEVELS}
 
     def save_web_target(
         self,

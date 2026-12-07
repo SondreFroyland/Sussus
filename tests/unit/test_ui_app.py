@@ -479,3 +479,77 @@ def test_production_with_the_checkbox_starts(ui: UiApp, tmp_path: Path, http_por
 def test_no_checkbox_without_production(ui: UiApp, http_port: int) -> None:
     form = own_system_form(http_port, web_level="passive")
     assert 'name="confirm_production"' not in body(post(ui, "/new", form))
+
+
+# -- host assessment ------------------------------------------------------------------------
+
+
+def _scanned_engagement(tmp_path: Path) -> tuple[str, str]:
+    from datetime import UTC, datetime
+
+    from sussus.discovery.models import Host, Service
+    from sussus.findings.models import Confidence, Evidence, Finding, Severity
+    from sussus.store.db import EngagementStore
+
+    data = engagement_dict(["10.20.0.0/29"])
+    eid = data["engagement"]["id"]
+    directory = tmp_path / "engagements" / eid
+    directory.mkdir(parents=True)
+    (directory / "engagement.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    store = EngagementStore(directory / "engagement.sqlite")
+    scan = store.create_scan(engagement_id=eid, engagement_sha256="x", operator="o", engine="c")
+    store.save_host(scan, Host(address="10.20.0.5", services=(Service(port=445),)))
+    when = datetime(2026, 12, 7, tzinfo=UTC)
+    store.save_findings(
+        scan,
+        [
+            Finding(
+                id=Finding.new_id("10.20.0.5", "tcp", 445, "smb-ms17-010"),
+                host="10.20.0.5",
+                port=445,
+                plugin_id="smb-ms17-010",
+                title="MS17-010",
+                severity=Severity.CRITICAL,
+                severity_source="t",
+                confidence=Confidence.CONFIRMED,
+                evidence=Evidence(summary="0xC0000205"),
+                first_seen=when,
+                last_seen=when,
+            )
+        ],
+    )
+    store.set_scan_status(scan, "completed")
+    store.close()
+    return eid, scan
+
+
+def test_assess_a_host_on_the_scan_page(ui: UiApp, tmp_path: Path) -> None:
+    eid, scan = _scanned_engagement(tmp_path)
+    page = body(get(ui, f"/scans/{eid}/{scan}"))
+    assert 'id="verdicts"' in page and "Most likely vulnerable" in page
+    assert "Critical or high findings, confirmed or probable: 1 (MS17-010)" in page
+
+    target = f"/scans/{eid}/{scan}/verdict"
+    refused = body(post(ui, target, {"host": "10.20.0.5", "level": "somewhat_vulnerable"}))
+    assert "Give a reason" in refused
+    assert "Choose one of the levels" in body(post(ui, target, {"host": "10.20.0.5", "level": "x"}))
+    assert "not in this scan" in body(
+        post(ui, target, {"host": "10.20.0.9", "level": "somewhat_vulnerable", "reason": "why"})
+    )
+    assert not (tmp_path / "audit" / f"{eid}.jsonl").exists()  # nothing refused is recorded
+
+    done = post(
+        ui, target, {"host": "10.20.0.5", "level": "somewhat_vulnerable", "reason": "<i>VLAN</i>"}
+    )
+    assert done.status == 303
+    page = body(get(ui, f"/scans/{eid}/{scan}"))
+    assert "Somewhat vulnerable" in page and "(Suggested: Most likely vulnerable)" in page
+    assert "Set by tester on" in page and "&lt;i&gt;VLAN&lt;/i&gt;" in page
+
+    assert post(ui, target, {"host": "10.20.0.5", "level": "suggested"}).status == 303
+    assert "Set by tester" not in body(get(ui, f"/scans/{eid}/{scan}"))
+    log = tmp_path / "audit" / f"{eid}.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
+    assert events == ["host_verdict", "host_verdict_cleared"]
+    assert verify_audit_log(log).ok
+    assert post(ui, target, {"host": "10.20.0.5", "level": "suggested"}, csrf=False).status == 403

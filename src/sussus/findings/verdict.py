@@ -1,0 +1,106 @@
+"""A per-host assessment in three levels, suggested from the findings and coverage.
+
+The owner asked (2026-12-07) for a mark per host: most likely vulnerable,
+somewhat vulnerable, most likely not vulnerable. Sussus suggests one; the
+operator may set another (store table ``host_verdicts``), and reports show
+both, with who overrode it and why.
+
+The suggestion, first rule that applies:
+
+1. **likely_vulnerable**: an open finding rated critical or high that is
+   confirmed or probable, or an open finding in CISA's KEV catalogue that is
+   confirmed or probable. "Open" means not marked a false positive; an
+   accepted risk is still a weakness and still counts.
+2. **somewhat_vulnerable**: an open finding rated medium or higher (or unrated)
+   at any confidence, which takes in a critical version match that is only
+   possible (the patch level is unknown); or a coverage gap: the host's scan
+   stopped early, or a check reached a service but could not tell
+   (``no_result``) or failed (``error``). A host that could not be fully
+   checked is never called "most likely not vulnerable".
+3. **likely_not_vulnerable**: nothing above; only low and informational
+   findings, or none, on a host checked to the end.
+
+Checks that did not run because they do not apply (``not_run``: needs Nmap,
+no web stage) are not gaps here: the report's coverage section lists them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from sussus.discovery.models import Host
+from sussus.findings.models import CheckRun, Confidence, Finding, Severity
+
+type Level = Literal["likely_vulnerable", "somewhat_vulnerable", "likely_not_vulnerable"]
+LEVELS: tuple[Level, ...] = ("likely_vulnerable", "somewhat_vulnerable", "likely_not_vulnerable")
+
+_SERIOUS = frozenset({Severity.CRITICAL, Severity.HIGH})
+_NOTABLE = frozenset({Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.UNRATED})
+_FIRM = frozenset({Confidence.CONFIRMED, Confidence.PROBABLE})
+MAX_EXAMPLES = 3
+
+
+@dataclass(frozen=True, slots=True)
+class Reason:
+    """Why a level was suggested: a key the report and UI translate, a count, and examples."""
+
+    key: Literal[
+        "serious_firm", "kev_firm", "notable", "serious_possible", "host_incomplete", "check_gaps"
+    ]
+    count: int
+    examples: tuple[str, ...] = ()
+
+    def record(self) -> dict[str, object]:
+        return {"key": self.key, "count": self.count, "examples": list(self.examples)}
+
+
+@dataclass(frozen=True, slots=True)
+class Assessment:
+    level: Level
+    reasons: tuple[Reason, ...] = field(default=())
+
+    def record(self) -> dict[str, object]:
+        return {"level": self.level, "reasons": [r.record() for r in self.reasons]}
+
+
+def _examples(findings: Iterable[Finding]) -> tuple[str, ...]:
+    titles = list(dict.fromkeys(f.title for f in findings))
+    return tuple(titles[:MAX_EXAMPLES])
+
+
+def assess(host: Host, findings: Iterable[Finding], runs: Iterable[CheckRun]) -> Assessment:
+    """The suggested level for ``host``.
+
+    ``findings`` are the scan's open findings (false positives already left
+    out); only those on ``host`` are read, and the same for ``runs``."""
+    mine = [f for f in findings if f.host == host.address]
+    serious_firm = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
+    kev_firm = [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious_firm]
+    if serious_firm or kev_firm:
+        reasons = []
+        if serious_firm:
+            reasons.append(Reason("serious_firm", len(serious_firm), _examples(serious_firm)))
+        if kev_firm:
+            reasons.append(Reason("kev_firm", len(kev_firm), _examples(kev_firm)))
+        return Assessment("likely_vulnerable", tuple(reasons))
+
+    serious_possible = [f for f in mine if f.severity in _SERIOUS]
+    notable = [f for f in mine if f.severity in _NOTABLE and f not in serious_possible]
+    gaps = [r for r in runs if r.host == host.address and r.status in ("no_result", "error")]
+    reasons = []
+    if serious_possible:
+        reasons.append(
+            Reason("serious_possible", len(serious_possible), _examples(serious_possible))
+        )
+    if notable:
+        reasons.append(Reason("notable", len(notable), _examples(notable)))
+    if not host.complete:
+        reasons.append(Reason("host_incomplete", 1, (host.note,) if host.note else ()))
+    if gaps:
+        named = tuple(dict.fromkeys(f"{r.plugin_id} ({r.port})" for r in gaps))
+        reasons.append(Reason("check_gaps", len(gaps), named[:MAX_EXAMPLES]))
+    if reasons:
+        return Assessment("somewhat_vulnerable", tuple(reasons))
+    return Assessment("likely_not_vulnerable")

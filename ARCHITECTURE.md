@@ -2520,6 +2520,58 @@ Version field set to 6.1.7601), a run against a fully synced database (how many 
 findings a 2008 R2 host gets, and how long the lookup takes), LDAP rootDSE as a second
 source (not built).
 
+### Host assessment, MS15-034, direct tests over version guesses (2026-12-07)
+
+The owner asked that a scan can mark each host as most likely vulnerable, somewhat
+vulnerable or most likely not vulnerable, and chose "suggested, with override": Sussus
+suggests a level, the operator can set another in the web UI or the CLI, and the report
+shows both and who set it.
+
+- **Suggestion** (`findings/verdict.py`, first rule that applies): critical/high
+  confirmed or probable, or KEV confirmed or probable -> *likely_vulnerable*; medium,
+  unrated, critical/high only possible, an incomplete host, or a check with `no_result`
+  or `error` on the host -> *somewhat_vulnerable*; else *likely_not_vulnerable*. False
+  positives do not count; accepted risks do (a real weakness the owner lives with).
+  `not_run` is no gap here: it means "does not apply" (needs Nmap, no web stage), and the
+  report's coverage section lists it. A host that could not be fully checked is never
+  called most likely not vulnerable.
+- **Override**: store schema 6, table `host_verdicts` keyed by (scan, host): a host
+  patched since is a different matter, unlike triage, which follows the finding id. A
+  damaged level in the table is ignored. `sussus verdict list|set|clear` and the scan page
+  of the web UI (POST with the CSRF token, refused while the scan runs) write
+  `host_verdict` / `host_verdict_cleared` to the audit log.
+- **Report**: a table in the summary (level, basis, override with operator, date and
+  reason); JSON `hosts[].verdict` (`level`, `suggested`, `override`), added without
+  raising `format_version`. The shared code is `report/verdict.py`, so CLI, UI and
+  report show the same thing.
+- **`http-ms15-034`** (Critical, CVE-2015-1635): one `GET /` with
+  `Range: bytes=0-18446744073709551615`, as Nmap's `http-vuln-cve2015-1635` (categories
+  vuln, safe). A range starting at 0 reads nothing out of bounds; the denial-of-service
+  variant starts later and is never sent. 416 "Requested Range Not Satisfiable" from a
+  Microsoft `Server` is a finding, "invalid header name" is patched, another Microsoft
+  answer is `no_result`, a non-Microsoft server nothing. It asks only HTTP services with
+  no product or a Microsoft one. `Range` was already on the HTTP client's header
+  allow-list. Recordings are SYNTHETIC (no Windows in reach).
+- **Direct tests over version guesses** (`matching.windows.correlate`, run in
+  `finalize_findings`): where `smb-ms17-010` or `http-ms15-034` ran on the host, the
+  `windows-kev` findings for the same CVEs are removed (the direct test's own finding
+  stands when it found the flaw); where it gave `no_result`, the guess stays with the
+  reason. BlueKeep (CVE-2019-0708) becomes Probable when `rdp-no-nla` found RDP without
+  NLA; with NLA enforced, or no RDP port open, the evidence says so and it stays
+  Possible. On a rerun nothing changes twice.
+- **Not built**: a separate anonymous IPC$ check. Anonymous IPC$ tree connects succeed
+  by default on Windows that still restrict what a null session can read, so the bare
+  connect is a poor signal; the real exposure is what LSA/SAMR return to a null session,
+  which needs RPC queries beyond the one rule 3 exception. `smb-ms17-010` already
+  reports a refused null session as `no_result`. SMBGhost: no check of its own; the
+  release table now has Windows 10 1903/1909, so `windows-kev` reports CVE-2020-0796
+  there. Print Spooler over the endpoint mapper (135): not built yet.
+
+Verified: unit tests; a scan of the three Samba servers in the cloud namespace, then
+`sussus verdict list` (.2 and .4 somewhat vulnerable on SMB signing and SMBv1, .3 also
+with the MS17-010 gap), `verdict set`, and the Norwegian HTML report (screenshot
+checked). Not verified: any of it against a Windows host.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

@@ -45,6 +45,7 @@ from datetime import UTC, datetime
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
+    CheckRun,
     Confidence,
     CvssMetric,
     Evidence,
@@ -445,3 +446,98 @@ def _eol_finding(
         first_seen=now,
         last_seen=now,
     )
+
+
+# -- after the checks: what the direct tests say -------------------------------------
+#
+# A KEV finding from the version is a guess at the patch level. Where a check
+# tested the same flaw directly, its answer replaces the guess: the check's own
+# finding stands when it found the flaw, and the guess is dropped either way.
+# A direct test that could not tell (``no_result``) leaves the guess, with the
+# reason. BlueKeep (CVE-2019-0708) is reachable before login only when RDP does
+# not require NLA, which ``rdp-no-nla`` tells.
+
+DIRECT_TESTS: dict[str, frozenset[str]] = {
+    "smb-ms17-010": frozenset(f"CVE-2017-{n:04d}" for n in range(143, 149)),
+    "http-ms15-034": frozenset({"CVE-2015-1635"}),
+}
+BLUEKEEP = "CVE-2019-0708"
+RDP_CHECK = "rdp-no-nla"
+RDP_PORT = 3389
+RDP_SERVICE = "ms-wbt-server"
+
+
+@dataclass(frozen=True, slots=True)
+class Correlated:
+    changed: list[Finding]  # to save in place of the stored ones (same id)
+    dropped: list[str]  # ids of version guesses a direct test answered
+
+
+def _with_note(f: Finding, note: str, **changes: object) -> Finding | None:
+    """``f`` with ``note`` added to its evidence once; None when nothing changes."""
+    summary = f.evidence.summary
+    if note in summary and all(getattr(f, k) == v for k, v in changes.items()):
+        return None
+    if note not in summary:
+        summary = f"{summary} {note}"[:2000]
+    evidence = f.evidence.model_copy(update={"summary": summary})
+    return f.model_copy(update={"evidence": evidence, **changes})
+
+
+def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) -> Correlated:
+    """Apply the direct tests of a scan to its ``windows-kev`` findings."""
+    by_host_check: dict[tuple[str, str], list[CheckRun]] = {}
+    for run in runs:
+        by_host_check.setdefault((run.host, run.plugin_id), []).append(run)
+    found = {(f.host, f.plugin_id): f for f in findings}
+    services = {h.address: h.services for h in hosts}
+    changed: list[Finding] = []
+    dropped: list[str] = []
+    for f in findings:
+        if f.plugin_id != KEV_PLUGIN_ID or not f.cve:
+            continue
+        cve = f.cve[0]
+        updated: Finding | None = None
+        for check, cves in DIRECT_TESTS.items():
+            if cve not in cves:
+                continue
+            host_runs = by_host_check.get((f.host, check), [])
+            if any(r.status == "ran" for r in host_runs):
+                dropped.append(f.id)
+                break
+            gaps = [r for r in host_runs if r.status == "no_result"]
+            if gaps:
+                detail = gaps[0].detail or "no answer"
+                updated = _with_note(f, f"The direct test {check} could not tell: {detail}.")
+        if f.id in dropped:
+            continue
+        if cve == BLUEKEEP:
+            updated = _bluekeep(f, found.get((f.host, RDP_CHECK)), by_host_check, services)
+        if updated is not None:
+            changed.append(updated)
+    return Correlated(changed, dropped)
+
+
+def _bluekeep(
+    f: Finding,
+    no_nla: Finding | None,
+    runs: dict[tuple[str, str], list[CheckRun]],
+    services: dict[str, tuple[Service, ...]],
+) -> Finding | None:
+    if no_nla is not None:
+        return _with_note(
+            f,
+            f"RDP on port {no_nla.port} accepts connections without NLA ({RDP_CHECK}), so the "
+            "flaw is reachable before any login.",
+            confidence=Confidence.PROBABLE,
+        )
+    if any(r.status == "ran" for r in runs.get((f.host, RDP_CHECK), [])):
+        return _with_note(
+            f,
+            f"RDP requires NLA ({RDP_CHECK} ran and found it enforced): an attacker needs "
+            "valid credentials before reaching the flaw.",
+        )
+    rdp = [s for s in services.get(f.host, ()) if s.port == RDP_PORT or s.name == RDP_SERVICE]
+    if not rdp:
+        return _with_note(f, "No RDP port was open in this scan.")
+    return None

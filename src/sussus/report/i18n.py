@@ -75,6 +75,32 @@ _EN: dict[str, str] = {
     "top_heading": "Highest-priority findings",
     "top_none": "There are no findings to list.",
     "risk_heading": "Assessment",
+    "verdict_heading": "Assessment per host",
+    "verdict_intro": (
+        "Each host gets one of three levels. Sussus suggests one from the findings and from "
+        "what it could not check; where the operator set another, both are shown."
+    ),
+    "level_likely_vulnerable": "Most likely vulnerable",
+    "level_somewhat_vulnerable": "Somewhat vulnerable",
+    "level_likely_not_vulnerable": "Most likely not vulnerable",
+    "col_host": "Host",
+    "col_basis": "Basis",
+    "verdict_reason_serious_firm": ("Critical or high findings, confirmed or probable: {count}"),
+    "verdict_reason_kev_firm": (
+        "Findings exploited in the wild (KEV), confirmed or probable: {count}"
+    ),
+    "verdict_reason_serious_possible": (
+        "Critical or high findings from version information only (possible): {count}"
+    ),
+    "verdict_reason_notable": ("Medium or unrated findings: {count}"),
+    "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
+    "verdict_reason_check_gaps": ("Checks that reached a service but could not tell: {count}"),
+    "verdict_reason_none": (
+        "Only low or informational findings, or none, on a host checked to the end"
+    ),
+    "verdict_override": (
+        "Set by {operator} on {date}. Sussus suggested: {suggested}. Reason: {reason}"
+    ),
     # risk statement (generated from the counts only)
     "risk_none": (
         "No findings were recorded within the tested scope. This does not prove that the "
@@ -552,6 +578,34 @@ _NB: dict[str, str] = {
     "top_heading": "Funn med høyest prioritet",
     "top_none": "Det er ingen funn å vise.",
     "risk_heading": "Vurdering",
+    "verdict_heading": "Vurdering per vert",
+    "verdict_intro": (
+        "Hver vert får ett av tre nivåer. Sussus foreslår et ut fra funnene og ut fra det den "
+        "ikke fikk sjekket; der operatøren har satt et annet, vises begge."
+    ),
+    "level_likely_vulnerable": "Mest sannsynlig sårbar",
+    "level_somewhat_vulnerable": "Lite sårbar",
+    "level_likely_not_vulnerable": "Mest sannsynlig ikke sårbar",
+    "col_host": "Vert",
+    "col_basis": "Grunnlag",
+    "verdict_reason_serious_firm": (
+        "Kritiske eller høye funn, bekreftet eller sannsynlig: {count}"
+    ),
+    "verdict_reason_kev_firm": (
+        "Funn som utnyttes aktivt (KEV), bekreftet eller sannsynlig: {count}"
+    ),
+    "verdict_reason_serious_possible": (
+        "Kritiske eller høye funn bare ut fra versjonsinformasjon (mulig): {count}"
+    ),
+    "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
+    "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
+    "verdict_reason_check_gaps": ("Sjekker som nådde en tjeneste, men ikke kunne avgjøre: {count}"),
+    "verdict_reason_none": (
+        "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
+    ),
+    "verdict_override": (
+        "Satt av {operator} {date}. Sussus foreslo: {suggested}. Begrunnelse: {reason}"
+    ),
     "risk_none": (
         "Det ble ikke registrert funn innenfor det testede omfanget. Det betyr ikke at "
         "systemene er uten sårbarheter; se merknadene om dekning under Omfang og metode."

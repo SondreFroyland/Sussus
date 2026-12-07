@@ -155,6 +155,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
   `windows-kev` per KEV CVE naming the release. Fixtures `tests/fixtures/vulndb/windows/`.
   Not run against a live Windows or a fully synced database.
+- Host assessment and MS15-034 (2026-12-07, same branch; decision log "Host assessment,
+  MS15-034, direct tests over version guesses"): `findings/verdict.py` suggests a level per
+  host, the operator overrides per scan (store schema 6 `host_verdicts`, `sussus verdict`,
+  scan page in the UI), reports show both. `http-ms15-034` (54 checks). `windows.correlate`
+  drops `windows-kev` guesses a direct test answered; BlueKeep follows `rdp-no-nla`.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

@@ -129,6 +129,18 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    sussus triage list engagement.yaml
    sussus triage clear engagement.yaml FINDING_ID
    ```
+
+   Each host also gets an assessment: *most likely vulnerable*, *somewhat
+   vulnerable* or *most likely not vulnerable*. Sussus suggests one from the
+   findings, KEV and what it could not check (rules in `findings/verdict.py`);
+   the operator can set another per scan, on the scan page of the web UI or
+   here. Reports show both, with who set it and why; it is written to the audit log:
+
+   ```sh
+   sussus verdict list engagement.yaml [--scan ID] [--json]
+   sussus verdict set engagement.yaml HOST likely|somewhat|unlikely --reason "..." [--scan ID]
+   sussus verdict clear engagement.yaml HOST [--scan ID]
+   ```
 5. **Verify the audit log.** Each scan appends to a hash-chained JSONL log
    (`audit/<engagement id>.jsonl`) and prints its *head* (record count and last
    hash) at the end. Keep the head somewhere other than the scan host:

@@ -12,11 +12,12 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Severity
+from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
     build_of,
+    correlate,
     releases_for,
     remote,
     windows_findings,
@@ -220,3 +221,79 @@ def test_remote(metrics: tuple[Metric, ...], expected: bool) -> None:
 )  # fmt: skip
 def test_every_windows_10_and_11_release_is_known(build: str, key: str) -> None:
     assert [r.key for r in releases_for(build, host())] == [key]
+
+
+# -- correlate: direct tests over version guesses ----------------------------------------
+
+
+def kev(cve: str, host: str = "192.0.2.10") -> Finding:
+    return Finding(
+        id=Finding.new_id(host, "tcp", 445, KEV_PLUGIN_ID, cve),
+        host=host,
+        port=445,
+        plugin_id=KEV_PLUGIN_ID,
+        title=cve,
+        severity=Severity.CRITICAL,
+        severity_source="t",
+        confidence=Confidence.POSSIBLE,
+        kev=True,
+        cve=(cve,),
+        evidence=Evidence(summary="Windows 6.1.7601."),
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+
+
+def check_run(plugin_id: str, status: CheckStatus, port: int = 445, detail: str = "") -> CheckRun:
+    return CheckRun(host="192.0.2.10", port=port, plugin_id=plugin_id, status=status, detail=detail)
+
+
+def plain(plugin_id: str, port: int) -> Finding:
+    return kev("CVE-0000-0000").model_copy(
+        update={"id": plugin_id, "plugin_id": plugin_id, "port": port, "cve": (), "kev": False}
+    )
+
+
+RDP = Service(port=3389, name="ms-wbt-server")
+
+
+def test_a_direct_test_that_ran_replaces_the_guess() -> None:
+    guesses = [
+        kev("CVE-2017-0144"),
+        kev("CVE-2017-0148"),
+        kev("CVE-2015-1635"),
+        kev("CVE-2020-1472"),
+    ]
+    runs = [check_run("smb-ms17-010", "ran"), check_run("http-ms15-034", "no_result", 80, "x")]
+    result = correlate(guesses, runs, [host()])
+    assert set(result.dropped) == {guesses[0].id, guesses[1].id}
+    [ms15] = result.changed
+    assert ms15.id == guesses[2].id
+    assert ms15.evidence.summary.endswith("The direct test http-ms15-034 could not tell: x.")
+    # Run again on what was saved: nothing changes a second time.
+    again = correlate([ms15, guesses[3]], runs[1:], [host()])
+    assert again.changed == [] and again.dropped == []
+
+
+def test_ms17_guess_stays_when_the_check_could_not_run() -> None:
+    runs = [check_run("smb-ms17-010", "no_result", detail="anonymous SMB session refused")]
+    [kept] = correlate([kev("CVE-2017-0144")], runs, [host()]).changed
+    assert "anonymous SMB session refused" in kept.evidence.summary
+    assert kept.confidence is Confidence.POSSIBLE
+
+
+def test_bluekeep_follows_nla() -> None:
+    guess = kev("CVE-2019-0708")
+    without_nla = correlate([guess, plain("rdp-no-nla", 3389)], [], [host(RDP)])
+    [probable] = without_nla.changed
+    assert probable.confidence is Confidence.PROBABLE
+    assert "without NLA" in probable.evidence.summary
+
+    with_nla = correlate([guess], [check_run("rdp-no-nla", "ran", 3389)], [host(RDP)])
+    [noted] = with_nla.changed
+    assert noted.confidence is Confidence.POSSIBLE and "requires NLA" in noted.evidence.summary
+
+    [closed] = correlate([guess], [], [host()]).changed
+    assert "No RDP port was open" in closed.evidence.summary
+    # RDP open but the check did not run: nothing to add.
+    assert correlate([guess], [check_run("rdp-no-nla", "not_run", 3389)], [host(RDP)]).changed == []

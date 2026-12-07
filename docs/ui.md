@@ -113,7 +113,10 @@ resumed), and a second Ctrl+C exits at once with code 5.
 
 Pages: the dashboard (engagements and their scans), *New scan* (profile cards, then the
 form), the preview, the scan page (stages, hosts and open services, findings per severity,
-updated every two seconds; Stop and Resume), the engagement page (rescan with another
+updated every two seconds; Stop and Resume; once the scan has stopped, the assessment per
+host: Sussus's suggested level with its basis, and a form to set another level with a reason,
+written to the audit log with `"via": "ui"` and the operator name from the last form, or
+the OS account), the engagement page (rescan with another
 profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
 also be pasted on the dashboard.
 

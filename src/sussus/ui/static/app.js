@@ -68,7 +68,7 @@ function selectAll() {
   });
 }
 
-function renderHosts(container, hosts, emptyText) {
+function renderHosts(container, hosts, emptyText, labels = {}) {
   container.replaceChildren();
   if (!hosts.length) {
     const p = document.createElement("p");
@@ -89,6 +89,15 @@ function renderHosts(container, hosts, emptyText) {
       span.className = "muted";
       span.textContent = " (" + host.hostnames.join(", ") + ")";
       div.append(span);
+    }
+    if (!host.complete) {
+      const badge = document.createElement("span");
+      badge.className = "badge-warn";
+      badge.textContent = labels.incomplete || "port scan not complete";
+      const why = document.createElement("span");
+      why.className = "small muted";
+      why.textContent = " " + (host.note || "");
+      div.append(" ", badge, why);
     }
     const list = document.createElement("ul");
     list.className = "tight small mono";
@@ -139,7 +148,7 @@ function progressPolling() {
       if (el) el.textContent = String(n);
     }
     const hosts = root.querySelector('[data-field="hosts"]');
-    if (hosts) renderHosts(hosts, data.hosts, labels.no_hosts || "");
+    if (hosts) renderHosts(hosts, data.hosts, labels.no_hosts || "", labels);
     setTimeout(tick, 2000);
   };
   tick();

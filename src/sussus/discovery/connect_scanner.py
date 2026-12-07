@@ -109,7 +109,11 @@ type _Outcome = Literal["open", "closed", "filtered"]
 
 
 def port_scan_limiter(
-    limits: Limits, *, clock: Clock = time.monotonic, sleep: Sleep = asyncio.sleep
+    limits: Limits,
+    *,
+    port_rate: float = 0.0,
+    clock: Clock = time.monotonic,
+    sleep: Sleep = asyncio.sleep,
 ) -> RateLimiter:
     """The rate limiter for the ``GuardedNet`` that a ``ConnectScanner`` uses.
 
@@ -122,12 +126,16 @@ def port_scan_limiter(
     and never retried, at no more than the budgeted rate, with at most
     ``MAX_PORT_WORKERS`` connections to a host, inside the host timeout.
 
+    ``port_rate`` is the plan's share per host (``ScanPlan.port_rate``: the
+    budget over the hosts that can be scanned at once); 0 splits it over
+    ``max_hosts_parallel``.
+
     Only the composition root can build the ``GuardedNet`` itself, because
     that takes the raw backend.
     """
     return RateLimiter(
         global_rps=limits.port_scan_pps,
-        per_host_rps=limits.port_scan_pps / limits.max_hosts_parallel,
+        per_host_rps=port_rate or limits.port_scan_pps / limits.max_hosts_parallel,
         per_host_concurrency=MAX_PORT_WORKERS,
         failure_threshold=_BREAKER_OFF,
         clock=clock,

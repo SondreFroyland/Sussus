@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from sussus.engagement.models import Limits
 from sussus.scope.guard import ScopeGuard
 from sussus.scope.targets import HostnameTarget, IPTarget, TargetIndex
 
@@ -95,6 +96,11 @@ class ScanPlan:
     profile: str | None = None
     # Ids of the checks that would run; None when no checks run.
     checks: tuple[str, ...] | None = None
+    # Port-scan probes per second each host gets (the budget shared by the
+    # hosts scanned at once), and a warning when that cannot cover the ports
+    # within the host timeout.
+    port_rate: float = 0.0
+    warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -187,4 +193,40 @@ def build_plan(
         deferred=tuple(deferred),
         profile=profile,
         checks=None if checks is None else tuple(checks),
+        port_rate=port_rate_per_host(engagement.limits, len(targets), bool(deferred)),
+        warnings=port_scan_warnings(engagement.limits, ports, len(targets), bool(deferred)),
+    )
+
+
+def port_scan_hosts(limits: Limits, targets: int, deferred: bool) -> int:
+    """How many hosts share the port-scan budget at once: the engagement's
+    max_hosts_parallel, or fewer when the plan has fewer addresses. Names
+    resolved at scan time can add addresses, so then the maximum counts."""
+    if deferred:
+        return limits.max_hosts_parallel
+    return max(1, min(limits.max_hosts_parallel, targets))
+
+
+def port_rate_per_host(limits: Limits, targets: int, deferred: bool) -> float:
+    """Probes per second for one host's port scan. The hosts scanned at once
+    never send more than ``port_scan_pps`` together."""
+    return max(1.0, limits.port_scan_pps / port_scan_hosts(limits, targets, deferred))
+
+
+def port_scan_warnings(
+    limits: Limits, ports: PortSpec, targets: int, deferred: bool
+) -> tuple[str, ...]:
+    """A warning when one host's port scan cannot finish within the host
+    timeout: Nmap then gives up on the host and keeps none of its ports."""
+    count = ports.top if ports.top is not None else len(ports.ports)
+    rate = port_rate_per_host(limits, targets, deferred)
+    seconds = count / rate
+    # Version detection comes on top of the sweep, so warn with some margin.
+    if seconds < 0.8 * limits.host_timeout_s:
+        return ()
+    return (
+        f"the port scan of one host takes at least {seconds / 60:.0f} min ({count} ports at "
+        f"{rate:g} probes/s), against a host timeout of {limits.host_timeout_s / 60:.0f} min: "
+        "a host that does not finish in time is reported with no open ports and no checks. "
+        "Choose fewer ports, a faster speed, or a longer host timeout",
     )

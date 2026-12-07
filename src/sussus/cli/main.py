@@ -288,6 +288,9 @@ def _print_plan(plan: ScanPlan, profile: ScanProfile) -> None:
     typer.echo("Stages     :")
     for number, stage in enumerate(plan.stages, start=1):
         typer.echo(f"  {number}. {stage}")
+    typer.echo(f"Port rate  : {plan.port_rate:g} probes/s per host")
+    for warning in plan.warnings:
+        typer.echo(f"WARNING    : {warning}")
     typer.echo(f"Would scan : {len(plan.targets)} address(es)")
     for target in plan.targets:
         typer.echo(f"  {target.address:<40} from {target.source}")

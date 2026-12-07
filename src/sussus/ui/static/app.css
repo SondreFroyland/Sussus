@@ -235,3 +235,5 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .confirm fieldset.ssh legend { font-weight: 700; padding: 0 0.4rem; }
 .confirm fieldset.ssh label { margin-top: 0.5rem; }
 [hidden] { display: none !important; }
+.badge-warn { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem;
+  border-radius: 999px; background: #fff4e5; color: #8a4b00; border: 1px solid #f5c77e; }

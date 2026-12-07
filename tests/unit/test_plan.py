@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from sussus.scan.plan import MAX_ENUMERATED_ADDRESSES, PlanError, ScanPlan, build_plan, parse_ports
+from sussus.engagement.models import Limits
+from sussus.scan.plan import (
+    MAX_ENUMERATED_ADDRESSES,
+    PlanError,
+    ScanPlan,
+    build_plan,
+    parse_ports,
+    port_rate_per_host,
+    port_scan_hosts,
+    port_scan_warnings,
+)
 from sussus.scope.addresses import IPAddress
 from sussus.scope.guard import Proto, ScopeDecision, ScopeGuard
 from tests.helpers import make_guard
@@ -193,3 +203,36 @@ class TestPlanCost:
         result = plan_for(guard)
         assert len(result.targets) == 1500
         assert len(result.skipped) == 500
+
+
+class TestPortRateIsSharedByTheHostsScannedAtOnce:
+    def limits(self, **values: float) -> Limits:
+        return Limits(**{"port_scan_pps": 1000, "max_hosts_parallel": 16, **values})
+
+    def test_one_host_gets_the_whole_budget(self) -> None:
+        # The owner's scan (2026-12-07): one host got 1000/16 = 62.5 probes/s,
+        # and 65535 ports could not finish within the 900 s host timeout.
+        assert port_scan_hosts(self.limits(), 1, deferred=False) == 1
+        assert port_rate_per_host(self.limits(), 1, deferred=False) == 1000
+
+    def test_the_split_never_exceeds_the_budget(self) -> None:
+        limits = self.limits()
+        for targets in (1, 2, 5, 16, 17, 4096):
+            hosts = port_scan_hosts(limits, targets, deferred=False)
+            assert hosts == min(16, targets)
+            assert hosts * port_rate_per_host(limits, targets, deferred=False) <= 1000
+
+    def test_names_resolved_later_count_as_the_maximum(self) -> None:
+        assert port_scan_hosts(self.limits(), 1, deferred=True) == 16
+
+    def test_a_plan_records_the_rate(self) -> None:
+        assert plan(["10.0.0.5"]).port_rate == Limits().port_scan_pps
+        assert plan(["10.0.0.0/28"]).port_rate == Limits().port_scan_pps / 10
+
+    def test_warns_when_a_host_cannot_finish_within_the_host_timeout(self) -> None:
+        full = parse_ports("1-65535")
+        (warning,) = port_scan_warnings(self.limits(max_hosts_parallel=16), full, 16, False)
+        assert "65535 ports at 62.5 probes/s" in warning
+        assert "host timeout of 15 min" in warning
+        assert port_scan_warnings(self.limits(), full, 1, False) == ()
+        assert port_scan_warnings(self.limits(), parse_ports("top-1000"), 16, False) == ()

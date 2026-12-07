@@ -9,7 +9,7 @@
 {% include "_errors.html.j2" %}
 <div id="progress" data-url="/api/scans/{{ engagement_id }}/{{ scan_id }}"
      data-running="{{ 'yes' if data.running else 'no' }}"
-     data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}", "ports_unit": "{{ t("unit_ports") }}", "hosts_unit": "{{ t("unit_hosts") }}"}'>
+     data-labels='{"discovery": "{{ t("stage_discovery") }}", "ports": "{{ t("stage_ports") }}", "checks": "{{ t("stage_checks") }}", "no_hosts": "{{ t("no_hosts_yet") }}", "ports_unit": "{{ t("unit_ports") }}", "hosts_unit": "{{ t("unit_hosts") }}", "incomplete": "{{ t("port_scan_incomplete") }}"}'>
 <section class="panel">
   <p class="status-line"><strong>{{ t("status") }}</strong> <span class="status status-{{ data.status }}" data-field="status">{{ t("status_" ~ data.status) }}</span>
   {% if data.running %}<span class="spinner" aria-hidden="true"></span>{% endif %}</p>
@@ -55,6 +55,7 @@
   <div data-field="hosts">
   {% for h in data.hosts %}
     <div class="host"><strong class="mono">{{ h.address }}</strong>{% if h.hostnames %} <span class="muted">({{ h.hostnames|join(", ") }})</span>{% endif %}
+      {% if not h.complete %}<span class="badge-warn">{{ t("port_scan_incomplete") }}</span> <span class="small muted">{{ h.note }}</span>{% endif %}
       <ul class="tight small mono">{% for s in h.services %}<li>{{ s.port }}/{{ s.proto }} {{ s.name }} {{ s.product }}</li>{% endfor %}</ul></div>
   {% else %}<p class="muted">{{ t("no_hosts_yet") }}</p>{% endfor %}
   </div>

@@ -23,7 +23,9 @@ negotiable:
   short, fixed and written in the plugin. The only logins a check may try are
   anonymous FTP (a published, non-secret account) and the anonymous SMB null
   session of `smb-ms17-010` (empty account and passwords, never `guest`), both
-  decided by the owner.
+  decided by the owner. An unauthenticated DCE/RPC bind (no credentials, no
+  authentication verifier), as `print-spooler-running` makes to read the
+  endpoint map on port 135, is not a login.
 - **Say when you cannot tell.** A check that reached the service but cannot
   decide (its tool printed nothing readable, the service refused a step the
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not

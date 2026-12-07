@@ -297,3 +297,60 @@ def test_bluekeep_follows_nla() -> None:
     assert "No RDP port was open" in closed.evidence.summary
     # RDP open but the check did not run: nothing to add.
     assert correlate([guess], [check_run("rdp-no-nla", "not_run", 3389)], [host(RDP)]).changed == []
+
+
+# -- the Print Spooler -------------------------------------------------------------------
+
+EPMAP = Service(port=135, name="msrpc")
+KERBEROS = Service(port=88, name="kerberos-sec")
+LDAP = Service(port=389, name="ldap")
+
+
+def spooler_guess() -> Finding:
+    return kev("CVE-2021-34527").model_copy(
+        update={
+            "title": "CVE-2021-34527: Windows Print Spooler Remote Code Execution Vulnerability"
+        }
+    )
+
+
+def spooler_finding() -> Finding:
+    return plain("print-spooler-running", 135).model_copy(
+        update={"severity": Severity.MEDIUM, "confidence": Confidence.CONFIRMED}
+    )
+
+
+def test_spooler_guesses_say_whether_the_spooler_runs() -> None:
+    guess = spooler_guess()
+    [running] = correlate([guess, spooler_finding()], [], [host(EPMAP)]).changed
+    assert running.confidence is Confidence.POSSIBLE  # the patch level is still unknown
+    assert "The Print Spooler is running" in running.evidence.summary
+
+    ran = [check_run("print-spooler-running", "ran", 135)]
+    [stopped] = correlate([guess], ran, [host(EPMAP)]).changed
+    assert "looks stopped" in stopped.evidence.summary
+    assert stopped.id == guess.id and stopped.severity is guess.severity
+
+    gap = [check_run("print-spooler-running", "no_result", 135, "fault 0x00000005")]
+    [unknown] = correlate([guess], gap, [host(EPMAP)]).changed
+    assert "unknown (print-spooler-running: fault 0x00000005)" in unknown.evidence.summary
+
+    assert correlate([guess], [], [host()]).changed == []  # 135 not scanned: nothing to say
+    assert correlate([kev("CVE-2020-1472")], ran, [host(EPMAP)]).changed == []
+
+
+def test_spooler_is_high_on_a_domain_controller() -> None:
+    finding = spooler_finding()
+    [raised] = correlate([finding], [], [host(EPMAP, KERBEROS, LDAP)]).changed
+    assert raised.severity is Severity.HIGH and raised.confidence is Confidence.CONFIRMED
+    assert "domain controller" in raised.evidence.summary
+    assert raised.severity_source == "plugin print-spooler-running; High on a domain controller"
+    # Saved and correlated again (a resumed scan): no second note, nothing changes.
+    assert correlate([raised], [], [host(EPMAP, KERBEROS, LDAP)]).changed == []
+
+    for services in ((EPMAP,), (EPMAP, KERBEROS), (EPMAP, LDAP)):
+        assert correlate([finding], [], [host(*services)]).changed == []
+    global_catalog = Service(port=3268, name="globalcatLDAP")
+    assert correlate([finding], [], [host(EPMAP, KERBEROS, global_catalog)]).changed
+    kerberos_iv = Service(port=750, name="kerberos")  # not Active Directory's Kerberos
+    assert correlate([finding], [], [host(EPMAP, kerberos_iv, LDAP)]).changed == []

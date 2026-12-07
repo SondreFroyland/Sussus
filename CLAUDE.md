@@ -160,6 +160,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   host, the operator overrides per scan (store schema 6 `host_verdicts`, `sussus verdict`,
   scan page in the UI), reports show both. `http-ms15-034` (54 checks). `windows.correlate`
   drops `windows-kev` guesses a direct test answered; BlueKeep follows `rdp-no-nla`.
+- Print Spooler (2026-12-07, same branch; decision log "Print Spooler over the endpoint
+  mapper"): `print-spooler-running` (55 checks) asks the endpoint mapper on 135
+  anonymously (no login) for MS-RPRN/MS-PAR; High on a domain controller
+  (`windows.correlate`), and it annotates the PrintNightmare `windows-kev` guess. Verified
+  against Samba's samba-dcerpcd in a cloud namespace; not against Windows.
 - SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
   engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
   form takes the credentials file's path (remembered in `operator.json`) and asks for

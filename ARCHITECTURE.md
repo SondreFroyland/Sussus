@@ -2565,7 +2565,7 @@ shows both and who set it.
   which needs RPC queries beyond the one rule 3 exception. `smb-ms17-010` already
   reports a refused null session as `no_result`. SMBGhost: no check of its own; the
   release table now has Windows 10 1903/1909, so `windows-kev` reports CVE-2020-0796
-  there. Print Spooler over the endpoint mapper (135): not built yet.
+  there. Print Spooler over the endpoint mapper (135): built since (entry "Print Spooler over the endpoint mapper").
 
 Verified: unit tests; a scan of the three Samba servers in the cloud namespace, then
 `sussus verdict list` (.2 and .4 somewhat vulnerable on SMB signing and SMBv1, .3 also
@@ -2652,3 +2652,61 @@ probes/s per host).
   control.
 - Source documentation marked "still to verify" above is not yet confirmed and nothing will be
   implemented from memory.
+
+### Print Spooler over the endpoint mapper (2026-12-07)
+
+The owner asked for the Print Spooler check that the previous entry left unbuilt.
+`print-spooler-running` (Medium, CVSS 3.1 AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N: a domain
+user makes the host authenticate elsewhere, the "printer bug") asks the DCE/RPC endpoint
+mapper on TCP 135 whether the spooler's interfaces are registered: MS-RPRN
+(12345678-1234-ABCD-EF00-0123456789AB v1.0) and MS-PAR
+(76F03F96-CDFD-44FC-A22C-64950A001209 v1.0). The endpoint map drops a server's entries
+when it stops (RpcEpRegister remarks), so an entry means the service runs.
+
+- **Rule 3.** The bind carries no credentials and no authentication verifier (auth_type
+  none), so nothing logs in; `ept_lookup` reads the endpoint map, the directory every
+  RPC client reads before it connects (`rpcdump.py` does the same, over the whole map).
+  No new exception was needed. The lookup asks only about the two print interfaces
+  (`RPC_C_EP_MATCH_BY_IF`), and a lookup handle left open is released
+  (`ept_lookup_handle_free`).
+- **Native, not Nmap.** Nmap has no anonymous endpoint-mapper script (`msrpc-enum` goes
+  through SMB and its guest fallback). The PDUs are built from C706 chapters 12 and 14
+  and Appendices I, L, N, O and [MS-RPCE] 2.2.1.2.4/2.2.1.2.8; the bind is byte for byte
+  impacket 0.13.1's. A research pass read the specifications, impacket, Wireshark's
+  dissector and Samba's source; a second pass tried to refute that layout field by field
+  and decoded every captured PDU with its own parser. The facts and their sources are in
+  the plugin's docstring.
+- **Servers differ from the specification**, so the check reads with care:
+  - Samba returns `ept_s_not_registered` (0x16C9A0D6) together with its last entries
+    (MS-RPCE says 0), so impacket's rpcdump shows nothing against Samba. Entries decide,
+    not the status alone.
+  - Samba numbers `vers_option` from 0 and compares the requested major version with the
+    registered minor. The lookup sends version 0.0 with `RPC_C_VERS_ALL`, which MS-RPCE
+    says matches every version and which Samba answers.
+  - Samba applies `max_ents` before filtering, so an empty page with a live handle means
+    "more pages". The walk follows the handle, stops after 8 pages (`no_result`) and
+    releases it.
+  - The server's filter is not trusted: an entry counts only when its tower's first
+    floor names the interface (a Netlogon UUID differs from MS-RPRN in the last bytes).
+- **Outcomes.** An entry: a finding, confirmed when a remote binding (ncacn_ip_tcp,
+  ncacn_np, ncacn_http) is listed, probable when only ncalrpc is (Windows does not
+  register the well-known `\pipe\spoolss`, so remote calls may still get through).
+  Neither registered: no finding. A fault (access denied under `RestrictRemoteClients`,
+  the default on Windows client SKUs), a refused bind, another status, or an unreadable
+  answer: `no_result`.
+- **Correlation** (`windows.correlate`): the `print-spooler-running` finding becomes
+  High on a host that offers Kerberos (88) and LDAP (389/636/3268/3269): a domain
+  controller, where Microsoft (Defender for Identity) wants the spooler off. A
+  `windows-kev` guess whose title names the Print Spooler (of the KEV entries naming it,
+  only CVE-2021-34527 passes the remote filter) is annotated: running, looks stopped, or
+  unknown with the reason. It is not dropped: the check does not tell the patch level,
+  and a stopped spooler can be started again.
+
+Verified: unit tests (requests against impacket's and Samba-accepted bytes, every refusal
+and broken answer, paging, fragments, full-pointer aliases); a scan with Nmap 7.94 of two
+Samba 4.19.5 samba-dcerpcd servers in a cloud namespace (.2 with `rpcd_spoolss`: Medium,
+confirmed, `ncacn_np:[\pipe\spoolss]` and `ncalrpc:[rpcd_spoolss]`; .3 without it: no
+finding); recordings of both. The Windows-shaped recording is SYNTHETIC. Not verified:
+any Windows host (which bindings a Windows spooler registers, the status Windows returns
+on the last page, the fault under `RestrictRemoteClients`), and the DC rating against a
+live domain controller.

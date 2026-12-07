@@ -455,7 +455,11 @@ def _eol_finding(
 # finding stands when it found the flaw, and the guess is dropped either way.
 # A direct test that could not tell (``no_result``) leaves the guess, with the
 # reason. BlueKeep (CVE-2019-0708) is reachable before login only when RDP does
-# not require NLA, which ``rdp-no-nla`` tells.
+# not require NLA, which ``rdp-no-nla`` tells. The Print Spooler flaws need the
+# spooler running, which ``print-spooler-running`` tells (from the endpoint
+# mapper); that check's own finding is High on a domain controller, where
+# Microsoft wants the spooler off (Defender for Identity: any domain user can
+# make it authenticate to a host of their choice).
 
 DIRECT_TESTS: dict[str, frozenset[str]] = {
     "smb-ms17-010": frozenset(f"CVE-2017-{n:04d}" for n in range(143, 149)),
@@ -465,6 +469,11 @@ BLUEKEEP = "CVE-2019-0708"
 RDP_CHECK = "rdp-no-nla"
 RDP_PORT = 3389
 RDP_SERVICE = "ms-wbt-server"
+SPOOLER_CHECK = "print-spooler-running"
+_SPOOLER = re.compile(r"print spooler", re.IGNORECASE)
+# Nmap's service names (nmap-services) and the connect engine's (discovery/ports.py).
+_KERBEROS = ({88}, {"kerberos-sec"})
+_LDAP = ({389, 636, 3268, 3269}, {"ldap", "ldapssl", "ldaps", "globalcatLDAP", "globalcatLDAPssl"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,7 +494,8 @@ def _with_note(f: Finding, note: str, **changes: object) -> Finding | None:
 
 
 def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) -> Correlated:
-    """Apply the direct tests of a scan to its ``windows-kev`` findings."""
+    """Apply the direct tests of a scan to its ``windows-kev`` findings, and rate the
+    spooler finding of a domain controller."""
     by_host_check: dict[tuple[str, str], list[CheckRun]] = {}
     for run in runs:
         by_host_check.setdefault((run.host, run.plugin_id), []).append(run)
@@ -513,9 +523,58 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             continue
         if cve == BLUEKEEP:
             updated = _bluekeep(f, found.get((f.host, RDP_CHECK)), by_host_check, services)
+        elif _SPOOLER.search(f.title):
+            updated = _spooler(f, found.get((f.host, SPOOLER_CHECK)), by_host_check)
         if updated is not None:
             changed.append(updated)
+    for f in findings:
+        if f.plugin_id == SPOOLER_CHECK and domain_controller(services.get(f.host, ())):
+            raised = _with_note(
+                f,
+                "The host offers Kerberos and LDAP, so it looks like a domain controller: "
+                "Microsoft wants the spooler disabled there, because a domain user can make "
+                "the domain controller's account authenticate to a host of their choice.",
+                severity=Severity.HIGH,
+                severity_source=f"plugin {SPOOLER_CHECK}; High on a domain controller",
+            )
+            if raised is not None:
+                changed.append(raised)
     return Correlated(changed, dropped)
+
+
+def domain_controller(services: tuple[Service, ...]) -> bool:
+    """Kerberos and LDAP both open: what a domain controller offers."""
+
+    def has(kind: tuple[set[int], set[str]]) -> bool:
+        ports, names = kind
+        return any(s.port in ports or s.name in names for s in services if s.proto == "tcp")
+
+    return has(_KERBEROS) and has(_LDAP)
+
+
+def _spooler(
+    f: Finding, running: Finding | None, runs: dict[tuple[str, str], list[CheckRun]]
+) -> Finding | None:
+    if running is not None:
+        return _with_note(
+            f,
+            f"The Print Spooler is running: the RPC endpoint mapper lists it "
+            f"({SPOOLER_CHECK}, port {running.port}).",
+        )
+    host_runs = runs.get((f.host, SPOOLER_CHECK), [])
+    if any(r.status == "ran" for r in host_runs):
+        return _with_note(
+            f,
+            f"The RPC endpoint mapper does not list the Print Spooler ({SPOOLER_CHECK}): "
+            "the service looks stopped, and the flaw needs it running.",
+        )
+    gaps = [r for r in host_runs if r.status == "no_result"]
+    if gaps:
+        detail = gaps[0].detail or "no answer"
+        return _with_note(
+            f, f"Whether the Print Spooler runs is unknown ({SPOOLER_CHECK}: {detail})."
+        )
+    return None
 
 
 def _bluekeep(

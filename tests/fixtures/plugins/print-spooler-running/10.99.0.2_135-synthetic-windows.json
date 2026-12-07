@@ -1,0 +1,77 @@
+{
+ "format": 1,
+ "plugin": "print-spooler-running",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 135,
+  "proto": "tcp",
+  "state": "open",
+  "name": "msrpc",
+  "product": "Microsoft Windows RPC",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:o:microsoft:windows:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "BQALAxAAAABIAAAAAQAAALgQuBAAAAAAAQAAAAAAAQAIg6/hH13JEZGkCAArFKD6AwAAAARdiIrrHMkRn+gIACsQSGACAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQAMAxAAAAA8AAAAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 44,
+     "data": "uBC4EO1mAAAEADEzNQAAAAEAAAAAAAAABF2IiuscyRGf6AgAKxBIYAIAAAA="
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAgAAADwAAAAAAAIAAQAAAAAAAAABAAAAeFY0EjQSzavvAAEjRWeJqwAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAAA0AQAAAgAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 292,
+     "data": "HAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAD0AQAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAEAAAAAAAAAWAAAAFgAAAAEABMADXhWNBI0Es2r7wABI0VniasBAAIAAAATAA0EXYiK6xzJEZ/oCAArEEhgAgACAAAAAQAMAgAAAAEAEBgATFJQQy1lZDkzMDY3M2RkNjBjYzY3YmUASwAAAEsAAAAFABMADXhWNBI0Es2r7wABI0VniasBAAIAAAATAA0EXYiK6xzJEZ/oCAArEEhgAgACAAAAAQALAgAAAAEABwIAwgsBAAkEAApjAAIAAAAAAA=="
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAwAAADwAAAAAAAIAAQAAAAAAAAABAAAAlj/wdv3N/ESiLGSVCgASCQAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAAA0AQAAAwAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 292,
+     "data": "HAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAD0AQAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAEAAAAAAAAASwAAAEsAAAAFABMADZY/8Hb9zfxEoixklQoAEgkBAAIAAAATAA0EXYiK6xzJEZ/oCAArEEhgAgACAAAAAQALAgAAAAEABwIAwgsBAAkEAApjAAIAWAAAAFgAAAAEABMADZY/8Hb9zfxEoixklQoAEgkBAAIAAAATAA0EXYiK6xzJEZ/oCAArEEhgAgACAAAAAQAMAgAAAAEAEBgATFJQQy1lZDkzMDY3M2RkNjBjYzY3YmUAAAAAAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "MS-PAR (Print System Asynchronous Remote Protocol) at ncacn_ip_tcp:10.99.0.2[49675]",
+  "note": "SYNTHETIC: the .2 recording's bind and Samba's bind_ack kept; the two lookup answers replaced by ones shaped like published rpcdump output of Windows (Server 2016 OpenVAS sample: MS-RPRN and MS-PAR at one dynamic ncacn_ip_tcp port; ncalrpc LRPC endpoints), status 0 and a null handle as MS-RPCE specifies, empty annotations. No Windows was reachable from the session; replace with a live recording of a Windows host."
+ }
+}

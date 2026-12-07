@@ -87,6 +87,37 @@ async def test_inventory_runs_one_package_command(name: str, fmt: str, count: in
     assert backend.ssh_logins == [("10.20.0.5", 22, "scan", "ops")]
 
 
+async def test_module_streams_are_read_only_when_a_module_build_is_installed() -> None:
+    # tests/fixtures/ssh/alma8-nodejs20: AlmaLinux 8.10 with the nodejs:20 module.
+    outputs = {
+        "os-release": fixture("alma8-nodejs20", "os-release"),
+        "uname": b"Linux 4.18.0-553.el8_10.x86_64 x86_64\n",
+        "rpm": fixture("alma8-nodejs20", "packages"),
+        "rpm-modules": fixture("alma8-nodejs20", "rpm-modules"),
+    }
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs)
+    result = await stage.run(host())
+    assert conns[0].ran == ["os-release", "uname", "rpm", "rpm-modules"]
+    assert result.modules_known and result.notes == []
+    assert result.modules == dict.fromkeys(
+        ("nodejs", "nodejs-docs", "nodejs-full-i18n", "npm"), "nodejs:20"
+    )
+    assert SshHostResult.load(result.record()).modules == result.modules
+
+
+async def test_a_failed_module_query_is_noted_not_guessed() -> None:
+    outputs = {
+        "os-release": fixture("alma8-nodejs20", "os-release"),
+        "uname": b"Linux 4.18.0 x86_64\n",
+        "rpm": fixture("alma8-nodejs20", "packages"),
+        "rpm-modules": (1, b"error: incorrect format: unknown tag\n"),
+    }
+    stage, _, _ = stage_for(entry("10.20.0.5"), outputs=outputs)
+    result = await stage.run(host())
+    assert result.inventory_complete and not result.modules_known and result.modules == {}
+    assert result.notes == ["module streams not read: module packages not matched"]
+
+
 async def test_record_round_trip() -> None:
     stage, _, _ = stage_for(entry("10.20.0.5"), outputs=distro("debian12"))
     result = await stage.run(host())

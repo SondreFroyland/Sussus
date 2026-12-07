@@ -97,7 +97,12 @@ class TestJudge:
         ("ubuntu", "24.04", "ubuntu:24.04"),
         ("alpine", "3.20.10", "alpine:3.20"),
         ("alpine", "3.17", "alpine:3.17"),
-        ("rocky", "9.6", None),
+        ("rocky", "9.6", "rocky:9"),
+        ("almalinux", "8.10", "almalinux:8"),
+        ("rhel", "10.3", "rhel:10"),
+        ("rhel", "9", "rhel:9"),
+        ("ol", "9.4", None),  # Oracle Linux: no advisory data
+        ("centos", "9", None),
         ("raspbian", "12", None),
     ],
 )
@@ -199,6 +204,9 @@ class TestHost:
             "kernel": "",
             "kernel_source": "",
             "kernel_sources": [],
+            "module_packages": 0,
+            "modules_not_checked": 0,
+            "unchecked_sources": [],
             "notes": [],
         }
         # The id is stable per host and source package.
@@ -264,7 +272,7 @@ class TestHost:
     @pytest.mark.parametrize(
         ("change", "note"),
         [
-            ({"os": OsRelease("rocky", "9.6", "", ("rhel",), "")}, "no distribution advisories"),
+            ({"os": OsRelease("ol", "9.4", "", ("fedora",), "")}, "no distribution advisories"),
             ({"commands": [CommandRun("dpkg", exit_status=0, truncated=True)]}, "incomplete"),
             ({"os": OsRelease("debian", "11", "", (), "")}, "no advisory data for debian:11"),
         ],

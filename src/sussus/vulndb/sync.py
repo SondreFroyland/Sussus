@@ -17,7 +17,20 @@ from sussus.net.sync_client import SyncClient, SyncHttpError
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.source import Source, SourceError, SyncResult
 
-SOURCE_ORDER = ("kev", "epss", "eol", "osv", "alpine", "debian", "ubuntu", "cvelist", "nvd")
+SOURCE_ORDER = (
+    "kev",
+    "epss",
+    "eol",
+    "osv",
+    "alpine",
+    "debian",
+    "ubuntu",
+    "redhat",
+    "rocky",
+    "almalinux",
+    "cvelist",
+    "nvd",
+)
 # Older than this and a scan warns that the vulnerability data is stale.
 STALE_AFTER = timedelta(days=7)
 
@@ -31,7 +44,14 @@ class SyncFailure:
 def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
     # Imported here so that `sussus scan` never loads the adapters.
     from sussus.vulndb.sources.cvelist import CveListSource
-    from sussus.vulndb.sources.distro import AlpineSource, DebianSource, UbuntuSource
+    from sussus.vulndb.sources.distro import (
+        AlmaSource,
+        AlpineSource,
+        DebianSource,
+        RedHatSource,
+        RockySource,
+        UbuntuSource,
+    )
     from sussus.vulndb.sources.eol import EolSource
     from sussus.vulndb.sources.epss import EpssSource
     from sussus.vulndb.sources.kev import KevSource
@@ -46,6 +66,9 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
         AlpineSource(),
         DebianSource(),
         UbuntuSource(),
+        RedHatSource(),
+        RockySource(),
+        AlmaSource(),
         CveListSource(),
         NvdSource(api_key=nvd_api_key),
     ]

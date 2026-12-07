@@ -20,6 +20,13 @@ Kernel: only the running kernel's package is matched (the image package of
 (headers, ``linux-libc-dev``, kernels installed but not running) are not
 matched on their own: in a container they would report the host's kernel
 CVEs against a header package.
+
+RHEL family (Red Hat, Rocky Linux, AlmaLinux; docs/ssh-rpm.md): the advisories
+name binary RPMs, so each installed binary is judged against its own rows and
+the findings are grouped by source RPM. A module build is judged only against
+module rows of its own stream (``rpm-modules``); every package built from
+``kernel`` is matched, the installonly kernel packages at the running kernel's
+version (else, as in a container, at their newest installed version).
 """
 
 from __future__ import annotations
@@ -43,7 +50,7 @@ from sussus.matching.matcher import _band, _usable
 from sussus.matching.pkgversion import BadVersion, PackageFormat, compare
 from sussus.matching.versions import release_numbers
 from sussus.ssh.inventory import SshHostResult
-from sussus.ssh.parse import OsRelease, Package
+from sussus.ssh.parse import OsRelease, Package, is_module_build
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
 
@@ -61,7 +68,14 @@ def finding_package(title: str) -> str | None:
 
 
 # os-release ID -> the source adapter that holds its advisories.
-ADVISORY_SOURCES = {"debian": "debian", "ubuntu": "ubuntu", "alpine": "alpine"}
+ADVISORY_SOURCES = {
+    "debian": "debian",
+    "ubuntu": "ubuntu",
+    "alpine": "alpine",
+    "rhel": "redhat",
+    "rocky": "rocky",
+    "almalinux": "almalinux",
+}
 # os-release ID -> endoflife.date product (docs/ssh-auth-scanning.md 6.2).
 EOL_PRODUCTS = {
     "debian": "debian",
@@ -94,11 +108,16 @@ def release_key(os: OsRelease | None) -> str | None:
         return f"ubuntu:{version}"
     if os.id == "alpine" and (m := re.fullmatch(r"([0-9]{1,2}\.[0-9]{1,3})(?:\.[0-9]+)?", version)):
         return f"alpine:{m[1]}"
+    if os.id in ("rhel", "rocky", "almalinux") and (
+        m := re.fullmatch(r"([0-9]{1,2})(?:\.[0-9]{1,3})?", version)
+    ):
+        return f"{os.id}:{m[1]}"
     return None
 
 
 def advisory_source(release: str) -> str:
-    """The name of the adapter that syncs ``release`` (``debian:12`` -> ``debian``)."""
+    """The release key's distribution (``debian:12`` -> ``debian``, ``rhel:9`` ->
+    ``rhel``): the prefix the adapter stores its rows under."""
     return release.split(":", 1)[0]
 
 
@@ -155,6 +174,11 @@ class HostMatch:
     # for the running kernel: the diff needs both (report/diff.py, rule S4).
     kernel_sources: list[str] = field(default_factory=list)
     kernel_source: str = ""
+    # RPM module packages (docs/ssh-rpm.md section 3): judged in their stream, or
+    # not checked; the sources with an unchecked one, for the diff.
+    module_packages: int = 0
+    modules_not_checked: int = 0
+    unchecked_sources: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -168,6 +192,9 @@ class HostMatch:
             "kernel": self.kernel,
             "kernel_sources": list(self.kernel_sources),
             "kernel_source": self.kernel_source,
+            "module_packages": self.module_packages,
+            "modules_not_checked": self.modules_not_checked,
+            "unchecked_sources": list(self.unchecked_sources),
             "notes": list(self.notes),
         }
 
@@ -274,6 +301,202 @@ def _running_kernel(result: SshHostResult, release: str) -> SourceGroup | None:
     return None
 
 
+# -- RHEL family (rpm) ------------------------------------------------------------
+
+# dnf's installonly kernel packages: several versions installed side by side.
+_RPM_INSTALLONLY = re.compile(
+    r"kernel(?:-rt|-64k|-debug|-rt-debug|-64k-debug)?"
+    r"(?:-core|-modules|-modules-core|-modules-extra|-modules-internal|-devel"
+    r"|-devel-matched|-uki-virt)?"
+)
+_RPM_KERNEL_SOURCES = frozenset({"kernel", "kernel-rt"})
+_RPM_KERNEL_IMAGES = ("kernel-core", "kernel-rt-core", "kernel")  # EL8+ first, then EL7
+
+
+def _rpm_vra(package: Package) -> str:
+    """``0:5.14.0-741.29.1.el9_9`` on x86_64 -> ``5.14.0-741.29.1.el9_9.x86_64``."""
+    return f"{package.version.partition(':')[2] or package.version}.{package.arch}"
+
+
+def _runs(package: Package, uname: str) -> bool:
+    vra = _rpm_vra(package)
+    return uname == vra or uname.startswith(vra + "+")  # "+rt" style suffixes: not verified
+
+
+def _rpm_kernel_package(result: SshHostResult) -> Package | None:
+    """The installed kernel image package that ``uname -r`` names."""
+    if result.kernel is None:
+        return None
+    for name in _RPM_KERNEL_IMAGES:
+        for package in result.packages:
+            if package.name == name and _runs(package, result.kernel.release):
+                return package
+    return None
+
+
+@dataclass(slots=True)
+class _RpmGroup:
+    """The binaries of one source RPM, each at the version that is judged."""
+
+    name: str
+    judged: list[Package] = field(default_factory=list)
+
+
+def _rpm_groups(result: SshHostResult) -> tuple[dict[str, _RpmGroup], bool]:
+    """Binaries by source RPM, and whether the running kernel was found.
+
+    A binary installed more than once (multilib, installonly kernels) is
+    judged once: an installonly kernel package at the running kernel's version,
+    or at its newest when none runs; any other at its oldest.
+    """
+    uname = result.kernel.release if result.kernel else ""
+    running = _rpm_kernel_package(result) is not None
+    by_name: dict[str, list[Package]] = {}
+    for package in result.packages:
+        by_name.setdefault(package.name, []).append(package)
+    groups: dict[str, _RpmGroup] = {}
+    for name, copies in sorted(by_name.items()):
+        chosen = copies[0]
+        installonly = copies[0].source in _RPM_KERNEL_SOURCES and _RPM_INSTALLONLY.fullmatch(name)
+        if installonly:
+            live = [p for p in copies if _runs(p, uname)] if running else []
+            if live:
+                chosen = live[0]
+            elif running:
+                continue  # an older or newer kernel kept beside the running one
+            else:
+                for package in copies[1:]:
+                    if _sorts("rpm", package.version, chosen.version) > 0:
+                        chosen = package
+        else:
+            for package in copies[1:]:
+                if _sorts("rpm", package.version, chosen.version) < 0:
+                    chosen = package
+        groups.setdefault(chosen.source, _RpmGroup(chosen.source)).judged.append(chosen)
+    return groups, running
+
+
+def _rpm_rows(
+    result: SshHostResult, package: Package, fixes: list[DistroFix]
+) -> list[DistroFix] | None:
+    """The rows that apply to ``package``; None when it cannot be judged.
+
+    A module build is judged only against module rows of its own stream: None
+    when its stream is unknown, or when the binary has module rows but none of
+    that stream (a stream the summaries spell otherwise). Any other package is
+    judged against the rows that are not module builds.
+    """
+    if not is_module_build(package.version):
+        return [f for f in fixes if f.kind != "module"]
+    stream = result.modules.get(package.name) if result.modules_known else None
+    if stream is None:
+        return None
+    module_rows = [f for f in fixes if f.kind == "module"]
+    own = [f for f in module_rows if stream in f.streams]
+    if module_rows and not own:
+        return None
+    return own
+
+
+def _merge(verdicts: list[PackageVerdict]) -> PackageVerdict:
+    """One verdict for a source RPM from its binaries' verdicts."""
+    merged = PackageVerdict()
+    by_cve: dict[str, Missing] = {}
+    for verdict in verdicts:
+        if verdict.unparsed and not merged.unparsed:
+            merged.unparsed = verdict.unparsed
+        merged.no_fix |= verdict.no_fix
+        for item in verdict.missing:
+            key = item.cve_id or "advisory:" + ",".join(item.advisories)
+            old = by_cve.get(key)
+            if old is None:
+                by_cve[key] = item
+                continue
+            by_cve[key] = Missing(
+                cve_id=item.cve_id,
+                fixed=item.fixed if _sorts("rpm", item.fixed, old.fixed) > 0 else old.fixed,
+                advisories=tuple(sorted(set(old.advisories) | set(item.advisories))),
+                urls=tuple(sorted(set(old.urls) | set(item.urls))),
+            )
+    merged.missing = list(by_cve.values())
+    return merged
+
+
+def _rpm_host(
+    db: VulnDb, result: SshHostResult, release: str, match: HostMatch, now: datetime
+) -> None:
+    """Package, kernel and reboot findings for an rpm host (docs/ssh-rpm.md)."""
+    match.notes.append("the advisory data lists fixes only: CVEs without a fix are not counted")
+    if release.startswith("rhel:"):
+        match.notes.append(
+            "matched against RHEL's main stream: an EUS, AUS or other extended-support host"
+            " may be shown fixes from a newer minor release"
+        )
+    groups, _ = _rpm_groups(result)
+    kernel_image = _rpm_kernel_package(result)
+    unchecked: set[str] = set()
+    kernel_finding = None
+    for name, group in sorted(groups.items()):
+        verdicts = []
+        has_rows = False
+        for package in group.judged:
+            fixes = db.distro_fixes(release, package.name)
+            module = is_module_build(package.version)
+            match.module_packages += module
+            rows = _rpm_rows(result, package, fixes)
+            if rows is None:
+                match.modules_not_checked += 1
+                unchecked.add(name)
+                continue
+            has_rows = has_rows or bool(rows)
+            verdicts.append(judge("rpm", package.version, rows, ()))
+        match.packages_matched += 1
+        verdict = _merge(verdicts)
+        if not (verdict.missing or (verdict.unparsed and has_rows)):
+            continue
+        match.packages_missing_updates += 1
+        oldest = group.judged[0].version
+        for package in group.judged[1:]:
+            if _sorts("rpm", package.version, oldest) < 0:
+                oldest = package.version
+        is_kernel = name in _RPM_KERNEL_SOURCES and kernel_image is not None
+        source = SourceGroup(name, oldest, list(group.judged))
+        finding = _package_finding(db, result, release, source, verdict, now, kernel=is_kernel)
+        if name in _RPM_KERNEL_SOURCES:
+            kernel_finding = finding if kernel_finding is None else kernel_finding
+        match.findings.append(finding)
+    match.unchecked_sources = sorted(unchecked)
+    if match.modules_not_checked:
+        match.notes.append(
+            f"{match.modules_not_checked} module package(s) not checked: their stream is not"
+            " known, or the advisories name it otherwise"
+        )
+    if kernel_image is not None:
+        match.kernel = f"{kernel_image.name} {kernel_image.version}"
+        match.kernel_source = kernel_image.source
+        reboot = _rpm_reboot_finding(result, kernel_image, kernel_finding, now)
+        if reboot is not None:
+            match.findings.append(reboot)
+    elif any(p.source in _RPM_KERNEL_SOURCES for p in result.packages):
+        match.notes.append(
+            "the running kernel"
+            + (f" {result.kernel.release}" if result.kernel else "")
+            + " has no installed package (a container?): kernel packages were judged at their"
+            " newest installed version"
+        )
+
+
+def _rpm_reboot_finding(
+    result: SshHostResult, image: Package, kernel_finding: Finding | None, now: datetime
+) -> Finding | None:
+    newer = [
+        p
+        for p in result.packages
+        if p.name == image.name and _sorts("rpm", p.version, image.version) > 0
+    ]
+    return _reboot(result, image, newer, kernel_finding, now, "rpm")
+
+
 # -- findings ----------------------------------------------------------------------
 
 
@@ -331,6 +554,8 @@ def _upgrade_hint(fmt: PackageFormat, binaries: list[str]) -> str:
     names = " ".join(binaries[:MAX_LISTED])
     if fmt == "apk":
         return f"apk upgrade {names}"
+    if fmt == "rpm":
+        return f"dnf upgrade {names}"
     return f"apt-get update && apt-get install --only-upgrade {names}"
 
 
@@ -504,11 +729,22 @@ def _reboot_finding(
         and p.name != image.name
         and _sorts("dpkg", p.version, image.version) > 0
     ]
+    return _reboot(result, image, newer, kernel_finding, now, "dpkg")
+
+
+def _reboot(
+    result: SshHostResult,
+    image: Package,
+    newer: list[Package],
+    kernel_finding: Finding | None,
+    now: datetime,
+    fmt: PackageFormat,
+) -> Finding | None:
     if not newer:
         return None
     newest = newer[0]
     for package in newer[1:]:
-        if _sorts("dpkg", package.version, newest.version) > 0:
+        if _sorts(fmt, package.version, newest.version) > 0:
             newest = package
     severity = kernel_finding.severity if kernel_finding is not None else Severity.LOW
     if severity in (Severity.UNRATED, Severity.INFO):
@@ -523,7 +759,7 @@ def _reboot_finding(
         host=result.host,
         port=None,
         plugin_id=REBOOT_PLUGIN_ID,
-        via="ssh:dpkg",
+        via=f"ssh:{fmt}",
         title=f"Reboot pending: kernel {newest.version} installed, {image.version} running",
         severity=severity,
         severity_source=source,
@@ -572,6 +808,9 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         return match
     match.data = True
     fmt = result.package_format or "dpkg"
+    if fmt == "rpm":
+        _rpm_host(db, result, release, match, now)
+        return match
     groups, kernel_sources = _source_groups(result, release)
     match.kernel_sources = sorted(kernel_sources)
     for name, group in sorted(groups.items()):

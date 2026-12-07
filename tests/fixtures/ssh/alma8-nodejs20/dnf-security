@@ -1,0 +1,15 @@
+ALSA-2026:100637 Moderate/Sec.  python3-rpm-4.14.3-34.el8_10.x86_64
+ALSA-2026:100637 Moderate/Sec.  rpm-4.14.3-34.el8_10.x86_64
+ALSA-2026:100637 Moderate/Sec.  rpm-build-libs-4.14.3-34.el8_10.x86_64
+ALSA-2026:100637 Moderate/Sec.  rpm-libs-4.14.3-34.el8_10.x86_64
+ALSA-2026:100671 Important/Sec. expat-2.5.0-10.el8_10.x86_64
+ALSA-2026:102194 Moderate/Sec.  curl-7.61.1-34.el8_10.21.x86_64
+ALSA-2026:102194 Moderate/Sec.  libcurl-minimal-7.61.1-34.el8_10.21.x86_64
+ALSA-2026:102648 Important/Sec. sqlite-libs-3.26.0-28.el8_10.x86_64
+ALSA-2026:103486 Moderate/Sec.  openssl-1:1.1.1k-19.el8_10.x86_64
+ALSA-2026:103486 Moderate/Sec.  openssl-libs-1:1.1.1k-19.el8_10.x86_64
+ALSA-2026:104755 Important/Sec. krb5-libs-1.18.2-34.el8_10.1.x86_64
+ALSA-2026:104763 Moderate/Sec.  libmodulemd-2.13.0-2.el8_10.x86_64
+ALSA-2026:106698 Important/Sec. platform-python-3.6.8-82.el8_10.alma.1.x86_64
+ALSA-2026:106698 Important/Sec. python3-libs-3.6.8-82.el8_10.alma.1.x86_64
+ALSA-2026:109206 Moderate/Sec.  glib2-2.56.4-179.el8_10.x86_64

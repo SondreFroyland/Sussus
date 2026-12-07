@@ -1,5 +1,5 @@
 # Authenticated SSH scanning (docs/ssh-auth-scanning.md section 9): login targets,
-# 172.28.0.180-.185. Build contexts are relative to lab/. No ports are published.
+# 172.28.0.180-.186. Build contexts are relative to lab/. No ports are published.
 # Every target runs its commands through a ForceCommand that logs them
 # (/var/log/sussus-lab/commands.log) and sshd at LogLevel VERBOSE (docker logs: every
 # authentication attempt). The lab keys and password in sshauth/keys/ are lab-only.
@@ -45,6 +45,16 @@ services:
       dockerfile: rocky.Dockerfile
     networks:
       labnet: { ipv4_address: 172.28.0.183 }
+
+  # AlmaLinux 8.10 with the nodejs:20 module stream (docs/ssh-rpm.md): rpm matching
+  # against AlmaLinux's advisories, module packages by stream; nodejs:22's advisories
+  # must not touch nodejs:20. sshd_config 0600; sudo with the scan rule. Key login.
+  sshauth-alma:
+    build:
+      context: ./sshauth
+      dockerfile: alma.Dockerfile
+    networks:
+      labnet: { ipv4_address: 172.28.0.186 }
 
   # Canary: in the lab engagement's scope with sshd open, but not in ssh.targets.
   # No authentication attempt may reach it.

@@ -50,5 +50,5 @@ allow in a file name, so it is `_` in the file name only; each file is still byt
 
 | Slice | Holds | Records |
 |---|---|---|
-| `rocky9-slice.zip` | every record of the Rocky export above with an entry for `Rocky Linux:9` and a binary installed in `ssh/rocky99/packages` | 123 |
-| `alma8-slice.zip` | every record of the AlmaLinux export above with an entry for `AlmaLinux:8` and a binary installed in `ssh/alma8-nodejs20/packages` | 358 |
+| `rocky9-slice.zip` | every record of the Rocky export above with an entry for `Rocky Linux:9` and a binary installed in `ssh/rocky99/packages` or in lab .183 | 167 |
+| `alma8-slice.zip` | every record of the AlmaLinux export above with an entry for `AlmaLinux:8` and a binary installed in `ssh/alma8-nodejs20/packages` or in lab .186 | 375 |

@@ -181,3 +181,23 @@ Questions (answered 2026-12-07):
 4. Lab host .186 (AlmaLinux 8 with the `nodejs:20` module): **yes**. Its slice holds a
    `nodejs:20` advisory, expected as a finding, and a `nodejs:22` advisory, expected as
    none. Together they are the positive and negative control of the stream rule.
+
+## 9. Built (2026-12-07)
+
+As above (decision log "Authenticated SSH for the RHEL family"). Lab host .186
+(`lab/sshauth/alma.Dockerfile`: AlmaLinux 8.10 by digest, `dnf module install
+nodejs:20/minimal`, openssh-server and sudo, the scan rule). The lab database adds the
+Rocky and Alma slices (`tests/fixtures/vulndb/distro`, now also covering .183 and .186).
+In a scratch lab in a cloud session, every SSH lab test passed with .186 included:
+
+- .183 (Rocky 9.0): release `rocky:9`, 33 of 107 source packages miss updates, each
+  finding with RLSA ids; openssh-server (installed at build from the current
+  repositories) has none.
+- .186: release `almalinux:8`, 9 source packages, the same 9 `dnf updateinfo list
+  --security` listed for the recorded host; `rpm-modules` ran, 4 module packages, all
+  `nodejs:20`, none unchecked; no finding cites one of the slice's `nodejs:22`
+  advisories. At level config its `sshd_config` is unreadable (0600) and `sshd -T`
+  through sudo reads it; `find` runs.
+- A rescan whose key no longer works leaves both hosts' findings "not re-tested".
+
+Not run yet: the lab job in CI and the owner's WSL runner with .186.

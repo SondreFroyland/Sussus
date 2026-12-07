@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from sussus.audit.log import AuditLog
-from sussus.net.backend import NetBackend, NmapCommand, ProcessResult, TcpStream
+from sussus.net.backend import NetBackend, NmapCommand, OutputListener, ProcessResult, TcpStream
 from sussus.net.session import DEFAULT_READ_TIMEOUT, TcpSession, TlsResult
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress
@@ -115,6 +115,7 @@ class GuardedNet:
         *,
         run_timeout: float,
         purpose: str = "",
+        on_output: OutputListener | None = None,
     ) -> ProcessResult:
         """Run Nmap against in-scope addresses only.
 
@@ -145,7 +146,7 @@ class GuardedNet:
         self.audit("nmap_start", record)
         outcome: dict[str, Any] = {"error": "cancelled"}
         try:
-            result = await self._backend.run_nmap(command, permits, run_timeout)
+            result = await self._backend.run_nmap(command, permits, run_timeout, on_output)
             outcome = {"returncode": result.returncode}
             return result
         except Exception as exc:

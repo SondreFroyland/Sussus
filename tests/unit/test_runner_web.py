@@ -12,7 +12,7 @@ import httpx
 import yaml
 
 from sussus.audit.log import AuditLog, verify_audit_log
-from sussus.discovery.base import ScanTarget
+from sussus.discovery.base import PortProgress, ScanTarget
 from sussus.discovery.models import Host, Service
 from sussus.engagement.models import parse_engagement
 from sussus.net.http import GuardedHttpClient
@@ -32,8 +32,10 @@ LISTED = "http://www.lab.test/shop/"
 class WebScanner(FakeScanner):
     """Every host runs a web server on port 80 besides SSH."""
 
-    async def scan_host(self, target: ScanTarget, ports: PortSpec) -> Host:
-        host = await super().scan_host(target, ports)
+    async def scan_host(
+        self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
+    ) -> Host:
+        host = await super().scan_host(target, ports, progress)
         web = Service(port=80, name="http", product="nginx")
         return host.model_copy(update={"services": (*host.services, web)})
 

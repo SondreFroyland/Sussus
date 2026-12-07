@@ -76,7 +76,13 @@ from sussus.service.scan import (
     store_path_for,
     write_dry_run,
 )
-from sussus.ssh.credentials import Credentials, CredentialsFileError, load_credentials
+from sussus.ssh.credentials import (
+    Credentials,
+    CredentialsFileError,
+    SecretKind,
+    load_credentials,
+    prompt_text,
+)
 from sussus.store.db import EngagementStore, TriageRecord, TriageState, VerdictRecord
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
@@ -289,6 +295,9 @@ def _print_plan(plan: ScanPlan, profile: ScanProfile) -> None:
     typer.echo("Stages     :")
     for number, stage in enumerate(plan.stages, start=1):
         typer.echo(f"  {number}. {stage}")
+    typer.echo(f"Port rate  : {plan.port_rate:g} probes/s per host")
+    for warning in plan.warnings:
+        typer.echo(f"WARNING    : {warning}")
     typer.echo(f"Would scan : {len(plan.targets)} address(es)")
     for target in plan.targets:
         typer.echo(f"  {target.address:<40} from {target.source}")
@@ -575,7 +584,11 @@ def _ssh_credentials(loaded: LoadedEngagement, profile: ScanProfile, path: Path)
             "--ssh-credentials was given, but this scan logs in nowhere (ssh level off in the "
             "engagement or the profile; nothing was sent)"
         )
-    prompt = (lambda text: getpass.getpass(text)) if sys.stdin.isatty() else None
+
+    def ask(name: str, kind: SecretKind) -> str:
+        return getpass.getpass(prompt_text(name, kind))
+
+    prompt = ask if sys.stdin.isatty() else None
     try:
         credentials = load_credentials(path, ssh_credential_names(loaded, profile), prompt)
     except CredentialsFileError as exc:

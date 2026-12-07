@@ -108,6 +108,8 @@ _EN: dict[str, str] = {
     "stage_discovery": "Host discovery",
     "stage_ports": "Port scan",
     "stage_checks": "Checks",
+    "unit_ports": "ports",
+    "unit_hosts": "hosts",
     "hosts": "Hosts",
     "services": "Services",
     "findings": "Findings",
@@ -185,12 +187,28 @@ _EN: dict[str, str] = {
     "not_found": "Page not found.",
     "expired": "The preview has expired. Fill in the form again.",
     "busy": "Another scan is running. Wait for it to finish, or stop it first.",
-    "ssh_needs_cli": (
-        "This engagement logs in over SSH (ssh level {level}). The web UI does not take "
-        "credentials: run it with sussus scan ENGAGEMENT --ssh-credentials PATH, or choose "
-        "a profile without SSH login."
+    "ssh_login": "SSH login",
+    "ssh_help": (
+        "This scan logs in over SSH and runs only the read-only commands listed. The "
+        "credentials file is the same YAML as sussus scan --ssh-credentials (chmod 600), "
+        "read on this machine when you press Start."
     ),
+    "ssh_credentials": "Credentials file (path on this machine)",
+    "ssh_credentials_missing": "Give the path of the SSH credentials file.",
+    "ssh_secrets_needed": ("Type the secret for SSH credential {names} below. Nothing was sent."),
+    "ssh_secret_help": (
+        "Used for this scan only and never stored. If the browser offers to save it, decline."
+    ),
+    "ssh_host_keys": "Host keys",
+    "ssh_known_hosts": "known_hosts file: {path}",
+    "ssh_pinned": "{n} pinned",
     "error": "Error",
+    "warning": "Warning",
+    "port_scan_incomplete": "port scan not complete",
+    "incomplete_host_note": (
+        "{address}: the port scan did not finish ({note}). Open ports, and the checks on "
+        "them, may be missing for this host."
+    ),
     "production_warning": (
         "WARNING: These web applications are marked PRODUCTION and get form submission "
         "(test data is left behind) or intrusive probes:"

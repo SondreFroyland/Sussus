@@ -8,9 +8,11 @@ from __future__ import annotations
 import http.server
 import json
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -19,10 +21,17 @@ import pytest
 import yaml
 
 from sussus.audit.log import verify_audit_log
+from sussus.discovery.models import Host
+from sussus.store.db import EngagementStore
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest, UiResponse
+from sussus.ui.jobs import _port_stage, progress
 from sussus.ui.security import COOKIE, Gate
 from tests.helpers import engagement_dict
+from tests.unit.test_cli_scan_ssh import PASSWORD, SshLab, ssh_lab
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+__all__ = ["ssh_lab"]  # the fixture
 
 PORT = 8765
 
@@ -299,6 +308,15 @@ def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: in
     hosts = data["hosts"]
     assert isinstance(hosts, list) and len(hosts) == 1
     assert [s["port"] for s in hosts[0]["services"]] == [http_port]
+    # The port stage counts ports (one here), with the hosts beside them.
+    assert data["stages"]["ports"] == {
+        "done": 1,
+        "total": 1,
+        "unit": "ports",
+        "hosts_done": 1,
+        "hosts_total": 1,
+    }
+    assert "1/1 ports · 1/1 hosts" in body(get(ui, location))
 
     # The engagement file was written with the scan, and the page shows it.
     assert (tmp_path / "engagements" / engagement_id / "engagement.yaml").is_file()
@@ -553,3 +571,191 @@ def test_assess_a_host_on_the_scan_page(ui: UiApp, tmp_path: Path) -> None:
     assert events == ["host_verdict", "host_verdict_cleared"]
     assert verify_audit_log(log).ok
     assert post(ui, target, {"host": "10.20.0.5", "level": "suggested"}, csrf=False).status == 403
+
+
+# -- authenticated SSH (docs/ssh-ui.md) ---------------------------------------------------
+
+
+def _ssh_engagement(ui: UiApp, lab: SshLab) -> str:
+    data = engagement_dict(
+        ["127.0.0.1"],
+        ssh={
+            "level": "inventory",
+            "targets": [
+                {
+                    "hosts": ["127.0.0.1"],
+                    "port": lab.port,
+                    "user": "sussus-scan",
+                    "credential": "lab-pw",
+                    "host_keys": [lab.host_line],
+                }
+            ],
+        },
+    )
+    now = datetime.now(UTC)
+    data["engagement"]["window"] = {
+        "start": (now - timedelta(hours=1)).isoformat(),
+        "end": (now + timedelta(hours=2)).isoformat(),
+    }
+    assert post(ui, "/engagements/import", {"yaml": yaml.safe_dump(data)}).status == 303
+    return str(data["engagement"]["id"])
+
+
+def _ssh_preview(ui: UiApp, engagement_id: str, lab: SshLab) -> tuple[str, str]:
+    form = {"profile": "basic", "ports": str(lab.port), "skip_discovery": "on"}
+    response = post(ui, f"/engagements/{engagement_id}/scan", form)
+    assert response.status == 200, body(response)
+    page = body(response)
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    assert pending, page
+    return pending.group(1), page
+
+
+def _private(path: Path, text: str) -> Path:
+    path.write_text(text, "utf-8")
+    path.chmod(0o600)
+    return path
+
+
+@posix_only
+def test_ssh_scan_asks_for_the_secret_on_the_page_and_never_echoes_it(
+    ui: UiApp, tmp_path: Path, ssh_lab: SshLab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engagement_id = _ssh_engagement(ui, ssh_lab)
+    pending, page = _ssh_preview(ui, engagement_id, ssh_lab)
+    # The preview shows the login and asks for the file; nothing was sent.
+    assert "SSH login: level INVENTORY as &#39;sussus-scan&#39; (credential lab-pw)" in page
+    assert 'name="ssh_credentials"' in page and 'type="password"' not in page
+    assert ssh_lab.auth == []
+
+    start = {"pending": pending, "confirm": engagement_id}
+    page = body(post(ui, "/start", start))
+    assert "Give the path of the SSH credentials file" in page
+
+    creds = _private(tmp_path / "creds.yaml", "lab-pw:\n  password: prompt\n")
+    page = body(post(ui, "/start", start | {"ssh_credentials": str(creds)}))
+    assert "Type the secret for SSH credential lab-pw" in page
+    assert 'name="ssh_ask" value="lab-pw:password"' in page
+    assert 'type="password" name="ssh_secret.lab-pw"' in page
+    assert str(creds) in page  # the path is kept, the secret is not
+    assert ssh_lab.auth == []
+
+    # A wrong confirmation: the field comes back empty, nothing is sent.
+    fields = start | {
+        "ssh_credentials": str(creds),
+        "ssh_ask": "lab-pw:password",
+        "ssh_secret.lab-pw": PASSWORD,
+    }
+    page = body(post(ui, "/start", fields | {"confirm": "WRONG"}))
+    assert PASSWORD not in page
+    assert 'type="password" name="ssh_secret.lab-pw"' in page
+    assert ssh_lab.auth == []
+
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    location = response.header("Location") or ""
+    scan_id = location.rsplit("/", 1)[1]
+    data = _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")
+    assert data["status"] == "completed", data
+    assert ssh_lab.auth == ["sussus-scan"]  # the positive control: one login
+    assert PASSWORD not in body(get(ui, location))
+
+    # The secret is nowhere on disk or in the log output; the path is remembered.
+    for path in tmp_path.rglob("*"):
+        if path.is_file() and path.name not in ("creds.yaml",):
+            assert PASSWORD.encode() not in path.read_bytes(), path
+    assert PASSWORD not in capsys.readouterr().err
+    settings = json.loads((tmp_path / "operator.json").read_text("utf-8"))
+    assert settings["ssh_credentials_path"] == str(creds)
+    _, page = _ssh_preview(ui, engagement_id, ssh_lab)
+    assert f'value="{creds}"' in page
+
+
+@posix_only
+def test_ssh_scan_with_a_password_file_starts_at_once(
+    ui: UiApp, tmp_path: Path, ssh_lab: SshLab
+) -> None:
+    engagement_id = _ssh_engagement(ui, ssh_lab)
+    pending, _ = _ssh_preview(ui, engagement_id, ssh_lab)
+    _private(tmp_path / "pw", PASSWORD + "\n")
+    creds = _private(tmp_path / "creds.yaml", "lab-pw:\n  password_file: pw\n")
+    fields = {"pending": pending, "confirm": engagement_id, "ssh_credentials": str(creds)}
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    assert ssh_lab.auth == ["sussus-scan"]
+
+
+@posix_only
+def test_ssh_credentials_file_errors_are_shown_without_secrets(
+    ui: UiApp, tmp_path: Path, ssh_lab: SshLab
+) -> None:
+    engagement_id = _ssh_engagement(ui, ssh_lab)
+    pending, _ = _ssh_preview(ui, engagement_id, ssh_lab)
+    loose = tmp_path / "loose.yaml"
+    loose.write_text("lab-pw:\n  password: prompt\n", "utf-8")
+    loose.chmod(0o644)
+    fields = {"pending": pending, "confirm": engagement_id}
+    page = body(post(ui, "/start", fields | {"ssh_credentials": str(loose)}))
+    assert "chmod 600" in page
+    stale = _private(
+        tmp_path / "stale.yaml", "lab-pw:\n  password: prompt\nold:\n  password: prompt\n"
+    )
+    page = body(post(ui, "/start", fields | {"ssh_credentials": str(stale)}))
+    assert "does not use: old" in page
+    # A forged ask for a name or kind the page never offers is ignored.
+    creds = _private(tmp_path / "creds.yaml", "lab-pw:\n  password: prompt\n")
+    forged = fields | {"ssh_credentials": str(creds), "ssh_ask": ["../x:password", "lab-pw:pin"]}
+    page = body(post(ui, "/start", list(_flatten(forged))))
+    assert "../x" not in page and "lab-pw:pin" not in page
+    assert ssh_lab.auth == []
+    assert not (tmp_path / "operator.json").exists()
+
+
+def _flatten(fields: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    for key, value in fields.items():
+        for item in value if isinstance(value, list) else [value]:
+            yield key, item
+
+
+def test_port_stage_counts_ports_of_started_finished_and_waiting_hosts() -> None:
+    tasks = [("10.0.0.1", True), ("10.0.0.2", False), ("10.0.0.3", False), ("10.0.0.4", True)]
+    counted = {"10.0.0.1": (1000, 1000), "10.0.0.2": (250, 1000), "10.0.0.4": (400, 1000)}
+    stage = _port_stage({"done": 2, "total": 4}, tasks, counted)
+    # .4 stopped early at 400; .3 has not started and counts as 1000 to go.
+    assert stage == {
+        "done": 1650,
+        "total": 4000,
+        "unit": "ports",
+        "hosts_done": 2,
+        "hosts_total": 4,
+    }
+
+
+def test_preview_warns_when_hosts_cannot_finish_their_port_scan(ui: UiApp) -> None:
+    form = own_system_form("1-65535", targets="10.0.0.0/28", speed="gentle")
+    page = body(post(ui, "/new", form))
+    # 16 addresses, 4 at a time: 25 probes/s each, about 44 minutes per host.
+    assert "65535 ports at 25 probes/s" in page
+    assert "host timeout of 15 min" in page
+    single = body(post(ui, "/new", own_system_form("1-65535", targets="10.0.0.5")))
+    assert "host timeout of" not in single
+
+
+def test_an_incomplete_host_is_marked_and_noted(tmp_path: Path) -> None:
+    store_path = tmp_path / "engagement.sqlite"
+    store = EngagementStore(store_path)
+    scan_id = store.create_scan(
+        engagement_id="X-1", engagement_sha256="0" * 64, operator="t", engine="nmap"
+    )
+    note = "TCP scan: Nmap did not finish the host within --host-timeout"
+    store.save_host(scan_id, Host(address="10.0.0.5", complete=False, note=note))
+    store.save_host(scan_id, Host(address="10.0.0.6"))
+    store.close()
+    data = progress(store_path, scan_id, None)
+    assert [h["complete"] for h in data["hosts"]] == [False, True]
+    (first, *_) = data["notes"]
+    assert first.startswith("10.0.0.5: the port scan did not finish (TCP scan: Nmap did not")
+    assert "may be missing" in first
+    assert not any("10.0.0.6" in n for n in data["notes"])

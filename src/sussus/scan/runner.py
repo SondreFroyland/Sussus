@@ -84,6 +84,7 @@ class ScanRunner:
         skip_discovery: bool = False,
         clock: Callable[[], datetime] = _utc_now,
         on_host: Callable[[Host], None] | None = None,
+        on_ports: Callable[[str, int, int], None] | None = None,
         checks: Callable[[Host], Awaitable[HostResult]] | None = None,
         web: WebStage | None = None,
         ssh: SshStage | None = None,
@@ -100,6 +101,7 @@ class ScanRunner:
         self._skip_discovery = skip_discovery
         self._clock = clock
         self._on_host = on_host
+        self._on_ports = on_ports
         self._checks = checks
         self._web = web
         self._ssh = ssh
@@ -267,7 +269,16 @@ class ScanRunner:
             if self._should_stop():
                 return
             try:
-                host = await self._scanner.scan_host(target, self._ports)
+                on_ports = self._on_ports
+                if on_ports is None:
+                    host = await self._scanner.scan_host(target, self._ports)
+                else:
+                    address = str(target.address)
+                    host = await self._scanner.scan_host(
+                        target,
+                        self._ports,
+                        progress=lambda done, total: on_ports(address, done, total),
+                    )
             except OutOfScopeError as exc:
                 self._handle_out_of_scope(exc, f"{target.address}")
                 if not self._window_closed:

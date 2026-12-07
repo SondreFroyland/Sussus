@@ -75,6 +75,12 @@ sussus profiles show web          # the profile as YAML, with the checks it sele
 sussus scan engagement.yaml --profile tls [--ports 443,8443]   # --ports overrides the profile
 ```
 
+The port-scan budget (`port_scan_pps`, set by the speed) is shared by the hosts scanned at
+once: one host gets all of it, many hosts get `port_scan_pps / max_hosts_parallel` each.
+`full` on many hosts at a gentle speed can need longer per host than the host timeout
+(15 minutes); the dry run and the preview warn when that is likely, because a host that
+times out is reported without any open port.
+
 `--no-checks` is the same as a profile without checks. A resumed scan must use the
 profile it started with. The whole profile is stored with the scan; the `scan_authorized`
 and `dry_run` audit records name it and list the checks it selected, and the report names it.
@@ -132,6 +138,27 @@ engagement file) and writes a `dry_run` record with `"via": "web-ui"` to the aud
 no packet is sent and the engagement file is not written yet. Start is enabled once you
 type the engagement id, and it starts exactly the previewed file and plan.
 
+### Authenticated SSH
+
+An engagement with an `ssh:` section (imported or opened; the *New scan* form cannot write
+one yet) logs in from the UI as from the CLI (`docs/ssh-ui.md`). The preview lists the SSH
+targets, the level and the read-only commands, and the pinned host keys or the
+`known_hosts` file. The confirmation form takes the path of the credentials file, the same
+YAML as `--ssh-credentials`, read by the `sussus ui` process when you press Start; a
+relative path is read from the directory `sussus ui` was started in. The path is remembered
+in `~/.sussus/operator.json`.
+
+A key with a passphrase or a `password: prompt` entry: Start sends nothing and the page
+comes back with one password field per such credential. The values go only in that POST,
+are passed to the log redactor, are never written or sent back in a page, and are dropped
+with the scan, so a retry (or a resume) asks again. A browser may offer to save a password
+field; decline. Errors are the CLI's texts and name the credential, never a value.
+
+The scan page counts the port stage in ports (checked/to check) next to the hosts. With
+the connect engine the count is exact. With Nmap it is Nmap's own percentage of its port
+scan, every 2 seconds, and only when `sussus ui` runs in a terminal (Nmap writes no
+progress without one); otherwise a host's ports count when its scan ends.
+
 One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
 side would double the load on a target.
 
@@ -158,6 +185,8 @@ grants access to the UI: do not paste it anywhere.
 
 ## Not verified
 
+- SSH from the UI is tested in-process against an asyncssh server on 127.0.0.1
+  (`tests/unit/test_ui_app.py`); not run against the lab's SSH hosts or in a browser.
 - The web UI was walked through in Chromium (Playwright) on Linux, against a local test
   server, with the connect engine. Other browsers, Windows/WSL and a scan through the UI
   with the Nmap engine or against the Docker lab have not been run.

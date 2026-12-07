@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import socket
 import ssl
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 MAX_NMAP_OUTPUT = 64 * 1024 * 1024
 
 type TcpStream = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+# Sees Nmap's stdout as it arrives (progress only; the result is ProcessResult).
+type OutputListener = Callable[[bytes], None]
 
 
 class DryRunViolationError(RuntimeError):
@@ -68,7 +70,11 @@ class NetBackend(Protocol):
     def http_transport(self) -> httpx.AsyncBaseTransport: ...
 
     async def run_nmap(
-        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+        self,
+        command: NmapCommand,
+        permits: Sequence[Permit],
+        run_timeout: float,
+        on_output: OutputListener | None = None,
     ) -> ProcessResult: ...
 
     async def ssh_connect(
@@ -83,10 +89,17 @@ class NetBackend(Protocol):
     async def ssh_host_key(self, permit: Permit, connect_timeout: float) -> HostKey: ...
 
 
-async def _read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
+async def _read_capped(
+    stream: asyncio.StreamReader, limit: int, on_output: OutputListener | None = None
+) -> bytes:
     """Read to EOF but keep at most ``limit`` bytes; the rest is discarded."""
     kept = bytearray()
     while chunk := await stream.read(65536):
+        if on_output is not None and len(kept) < limit:
+            try:
+                on_output(chunk)
+            except Exception:  # progress must never break a scan
+                on_output = None
         if len(kept) < limit:
             kept += chunk[: limit - len(kept)]
     return bytes(kept)
@@ -186,7 +199,11 @@ class LiveBackend:
         )
 
     async def run_nmap(
-        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+        self,
+        command: NmapCommand,
+        permits: Sequence[Permit],
+        run_timeout: float,
+        on_output: OutputListener | None = None,
     ) -> ProcessResult:
         if not permits:
             raise ValueError("nmap needs at least one authorised target")
@@ -209,7 +226,7 @@ class LiveBackend:
                 assert process.stdout is not None and process.stderr is not None
                 # Bounded reads: a runaway Nmap must not exhaust our memory.
                 stdout, stderr = await asyncio.gather(
-                    _read_capped(process.stdout, MAX_NMAP_OUTPUT),
+                    _read_capped(process.stdout, MAX_NMAP_OUTPUT, on_output),
                     _read_capped(process.stderr, 64 * 1024),
                 )
                 await process.wait()
@@ -265,7 +282,11 @@ class DryRunBackend:
         return _RefusingTransport()
 
     async def run_nmap(
-        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+        self,
+        command: NmapCommand,
+        permits: Sequence[Permit],
+        run_timeout: float,
+        on_output: OutputListener | None = None,
     ) -> ProcessResult:
         raise DryRunViolationError("Nmap run attempted during dry run")
 

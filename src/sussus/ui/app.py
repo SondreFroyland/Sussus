@@ -42,7 +42,9 @@ from sussus.engagement.models import (
     load_engagement,
     parse_engagement,
 )
+from sussus.engagement.ssh import SshPlan
 from sussus.findings.verdict import LEVELS
+from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
 from sussus.report.i18n import t as report_t
@@ -73,9 +75,18 @@ from sussus.service.scan import (
     load_checks,
     open_scan,
     plan_scan,
+    ssh_confirmation_lines,
+    ssh_credential_names,
     ssh_plan,
     store_path_for,
     write_dry_run,
+)
+from sussus.ssh.credentials import (
+    Credentials,
+    CredentialsFileError,
+    SecretsNeeded,
+    load_credentials,
+    prompt_text,
 )
 from sussus.store.db import EngagementStore, ScanRecord, VerdictRecord
 from sussus.ui.http import UiRequest, UiResponse, html, json_response, redirect
@@ -91,6 +102,9 @@ _SCAN_ID = re.compile(r"^[0-9a-f]{12}$")
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 _REPORT_FILE = re.compile(r"^[A-Za-z0-9._-]{1,120}\.(html|json|csv)$")
 _STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
+_CREDENTIAL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SECRET_KINDS = ("passphrase", "password")
+MAX_ASKED = 50
 PENDING_TTL = timedelta(hours=1)
 MAX_PENDING = 50
 
@@ -108,6 +122,28 @@ class _HttpError(Exception):
         super().__init__(key)
         self.status = status
         self.key = key
+
+
+class _SshInput(Exception):
+    """The SSH credentials could not be loaded: the page asks again.
+
+    ``asked`` is every (credential, kind) the page should offer a password
+    field for. The message never holds a secret."""
+
+    def __init__(self, message: str, asked: list[tuple[str, str]]) -> None:
+        super().__init__(message)
+        self.message = message
+        self.asked = asked
+
+
+def _asked(form: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """The password fields the page showed (hidden ``ssh_ask`` = "name:kind")."""
+    asked: list[tuple[str, str]] = []
+    for value in form.get("ssh_ask", [])[:MAX_ASKED]:
+        name, _, kind = value.partition(":")
+        if _CREDENTIAL.fullmatch(name) and kind in _SECRET_KINDS and (name, kind) not in asked:
+            asked.append((name, kind))
+    return asked
 
 
 @dataclass(slots=True)
@@ -584,11 +620,6 @@ class UiApp:
             "operator": operator.strip() or self.config.os_user,
         }
         eng = loaded.engagement
-        ssh = ssh_plan(loaded, profile)
-        if ssh.enabled:
-            # Credentials are read from a file with prompts at the terminal; a
-            # browser form is not the place for them.
-            return back(*back_args, [t("ssh_needs_cli", level=ssh.level)])
         try:
             plugins = checks_for(profile)
             planned = plan_scan(loaded, ports or profile.ports, checks=plugins, profile=profile)
@@ -627,8 +658,11 @@ class UiApp:
         notes: list[str],
         errors: list[str],
         audit_head: tuple[int, str] | None = None,
+        form: dict[str, list[str]] | None = None,
+        asked: list[tuple[str, str]] | None = None,
     ) -> UiResponse:
         loaded = pending.loaded
+        plan = ssh_plan(loaded, pending.profile)
         return self._render(
             "preview.html.j2",
             pending=pending,
@@ -648,7 +682,72 @@ class UiApp:
             errors=errors,
             audit_head=audit_head,
             yaml_text=loaded.raw.decode("utf-8", "replace"),
+            ssh=self._ssh_view(plan, form, asked) if plan.enabled else None,
         )
+
+    def _ssh_view(
+        self,
+        plan: SshPlan,
+        form: dict[str, list[str]] | None,
+        asked: list[tuple[str, str]] | None,
+    ) -> dict[str, Any]:
+        """The SSH part of a confirmation form. Never holds a secret: a typed
+        value is not sent back, so a second attempt needs it typed again."""
+        if asked is None:
+            asked = [] if form is None else _asked(form)
+        path = _first(form, "ssh_credentials") if form is not None else ""
+        return {
+            "lines": [line.strip() for line in ssh_confirmation_lines(plan)],
+            "known_hosts": plan.known_hosts,
+            "pins": [(target.label, len(target.host_keys)) for target in plan.targets],
+            "path": path or self._settings().ssh_credentials_path,
+            "asked": [
+                {"name": name, "kind": kind, "label": prompt_text(name, kind).rstrip(": ")}  # type: ignore[arg-type]
+                for name, kind in asked
+            ],
+        }
+
+    def _ssh_credentials(
+        self, loaded: LoadedEngagement, profile: ScanProfile, form: dict[str, list[str]]
+    ) -> Credentials | None:
+        """Read the operator's credentials file, with the secrets typed on the
+        page (docs/ssh-ui.md). None when the scan logs in nowhere."""
+        if not ssh_plan(loaded, profile).enabled:
+            return None
+        asked = _asked(form)
+        typed = {name: _first(form, f"ssh_secret.{name}") for name, _ in asked}
+        # Redacted from every later log line, before anything can fail.
+        for length in add_secrets([value for value in typed.values() if value]):
+            log.warning("ssh_secret_too_short_to_redact", length=length)
+        raw = _first(form, "ssh_credentials").strip()
+        if not raw:
+            raise _SshInput(t("ssh_credentials_missing"), asked)
+
+        def prompt(name: str, kind: str) -> str | None:
+            if (name, kind) not in asked:
+                asked.append((name, kind))
+            return typed.get(name) or None
+
+        try:
+            credentials = load_credentials(
+                Path(raw).expanduser(), ssh_credential_names(loaded, profile), prompt
+            )
+        except SecretsNeeded as exc:
+            for item in exc.needed:
+                if item not in asked:
+                    asked.append(item)
+            names = ", ".join(name for name, _ in exc.needed)
+            raise _SshInput(t("ssh_secrets_needed", names=names), asked) from None
+        except CredentialsFileError as exc:
+            raise _SshInput(f"SSH credentials file: {exc}", asked) from None
+        settings = self._settings()
+        if settings.ssh_credentials_path != raw:
+            settings.ssh_credentials_path = raw
+            try:
+                settings.save(self.config.settings_path)
+            except OSError as exc:
+                log.warning("settings_not_saved", error=str(exc))
+        return credentials
 
     def _start(self, form: dict[str, list[str]]) -> UiResponse:
         with self._lock:
@@ -656,7 +755,7 @@ class UiApp:
         if pending is None:
             raise _HttpError(410, "expired")
         if self.job is not None and self.job.alive:
-            return self._render_preview(pending, notes=[], errors=[t("busy")])
+            return self._render_preview(pending, notes=[], errors=[t("busy")], form=form)
         loaded = pending.loaded
         eng = loaded.engagement
         request = ScanRequest(
@@ -673,6 +772,13 @@ class UiApp:
         )
         typed = _first(form, "confirm")
         try:
+            # Read before the confirmation, as the CLI reads --ssh-credentials.
+            request.ssh_credentials = self._ssh_credentials(loaded, pending.profile, form)
+        except _SshInput as exc:
+            return self._render_preview(
+                pending, notes=[], errors=[exc.message], form=form, asked=exc.asked
+            )
+        try:
             # The operator typed the id on the page: the same check as the CLI prompt.
             confirmed_by = confirm(
                 request, None, lambda _question: typed, production_prompt=_production(form)
@@ -683,9 +789,9 @@ class UiApp:
                     self._remember(pending.draft, pending.profile.id)
             session = open_scan(request, confirmed_by)
         except ScanRefused as exc:
-            return self._render_preview(pending, notes=[], errors=[exc.message])
+            return self._render_preview(pending, notes=[], errors=[exc.message], form=form)
         except DraftError as exc:
-            return self._render_preview(pending, notes=[], errors=exc.problems)
+            return self._render_preview(pending, notes=[], errors=exc.problems, form=form)
         with self._lock:
             self._pending.pop(pending.id, None)
         self._launch(session, eng.info.id)
@@ -781,7 +887,15 @@ class UiApp:
             data["status"] = "stopping"
         return data
 
-    def _scan_page(self, engagement_id: str, scan_id: str, errors: list[str]) -> UiResponse:
+    def _scan_page(
+        self,
+        engagement_id: str,
+        scan_id: str,
+        errors: list[str],
+        *,
+        form: dict[str, list[str]] | None = None,
+        asked: list[tuple[str, str]] | None = None,
+    ) -> UiResponse:
         data = self._progress(engagement_id, scan_id)
         scans = [s for s in self._scans(engagement_id) if s.id != scan_id]
         reports = [
@@ -801,6 +915,7 @@ class UiApp:
             reports=reports,
             errors=errors,
             production=self._production_labels(engagement_id, scan_id),
+            ssh=self._resume_ssh(engagement_id, scan_id, form, asked),
         )
 
     def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:
@@ -891,6 +1006,32 @@ class UiApp:
             return self._scan_page(engagement_id, scan_id, [str(exc)])
         return redirect(f"/scans/{engagement_id}/{scan_id}#verdicts")
 
+    def _resume_ssh(
+        self,
+        engagement_id: str,
+        scan_id: str,
+        form: dict[str, list[str]] | None,
+        asked: list[tuple[str, str]] | None,
+    ) -> dict[str, Any] | None:
+        """The SSH fields of the resume form, when the scan logged in somewhere."""
+        try:
+            loaded = self._load_engagement(engagement_id)
+            store = EngagementStore.read_only(self._store_path(engagement_id))
+        except (ScanRefused, sqlite3.Error):
+            return None
+        try:
+            started = store.scan_info(scan_id).get("ssh")
+        except sqlite3.Error:
+            started = None
+        finally:
+            store.close()
+        if not started:
+            return None
+        level = (started.get("plan") or {}).get("level")
+        if level not in ("inventory", "config"):
+            return None
+        return self._ssh_view(loaded.engagement.ssh.plan(level), form, asked)
+
     def _production_labels(self, engagement_id: str, scan_id: str) -> list[str]:
         """Production web targets a resume of this scan would need a yes for."""
         try:
@@ -959,14 +1100,19 @@ class UiApp:
                 accept_scope_change=_first(form, "accept_scope_change") == "on",
                 profile=profile,
             )
+            request.ssh_credentials = self._ssh_credentials(loaded, profile, form)
             typed = _first(form, "confirm")
             confirmed_by = confirm(
                 request, None, lambda _question: typed, production_prompt=_production(form)
             )
             session = open_scan(request, confirmed_by)
+        except _SshInput as exc:
+            return self._scan_page(
+                engagement_id, scan_id, [exc.message], form=form, asked=exc.asked
+            )
         except (ScanRefused, sqlite3.Error) as exc:
             message = exc.message if isinstance(exc, ScanRefused) else str(exc)
-            return self._scan_page(engagement_id, scan_id, [message])
+            return self._scan_page(engagement_id, scan_id, [message], form=form)
         self._launch(session, engagement_id)
         return redirect(f"/scans/{engagement_id}/{scan_id}")
 

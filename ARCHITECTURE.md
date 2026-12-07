@@ -2572,6 +2572,54 @@ Verified: unit tests; a scan of the three Samba servers in the cloud namespace, 
 with the MS17-010 gap), `verdict set`, and the Norwegian HTML report (screenshot
 checked). Not verified: any of it against a Windows host.
 
+### Port count on the scan page (2026-12-07)
+
+The owner asked for the port stage to show ports checked out of ports to check, not hosts.
+Scanners take an optional `progress(done, total)` (`discovery/base.PortProgress`); the
+runner passes it per host (`on_ports`), and the UI's `ScanJob` keeps the latest pair per
+address in memory. `ui/jobs._port_stage` sums them: a host not started yet counts the usual
+total, a host stopped early keeps the count it reached. Hosts are still shown beside it.
+
+- Connect engine: exact, one call per port checked.
+- Nmap: port scans now carry `--stats-every 2s` (output only; on the option allow-list),
+  and `LiveBackend.run_nmap` hands stdout chunks to a listener as they arrive. The count is
+  `<taskprogress percent>` of the `Connect Scan`, `SYN Stealth Scan` or `UDP Scan` task
+  times the run's `<scaninfo numservices>`; any later task (Service scan) and the end of
+  the run count the run in full. Checked against Nmap 7.94 on 127.0.0.1: SYN, connect and
+  UDP runs write those names, the XML stays parseable, and a UI scan of 4000 TCP + 5 UDP
+  ports counted up in steps to 4005/4005.
+- Found while checking: Nmap 7.94 writes the progress lines only when the process has a
+  controlling terminal. Run from this session's shell, which has none, it wrote none; under
+  `script` it did, also with stdin and stdout redirected. `sussus ui` started from a
+  terminal has one; under a service or in CI the count stays at 0 until each run ends. Not
+  worked around (no pty for Nmap).
+- Not verified: Windows Nmap, and a run of several hosts in parallel against a real
+  network.
+
+### Port-scan budget, host timeout and incomplete hosts (2026-12-07)
+
+The owner's scan of one web host with profile `full` ("Fast": `port_scan_pps` 1000,
+`max_hosts_parallel` 16) found no open port. The audit log showed why: Nmap got
+`--max-rate 62.5` (1000 / 16, although only one host was planned) for `-p 1-65535`, about
+17.5 minutes of probes against `--host-timeout 900s`. Nmap gave up on the host exactly 900 s
+later and kept none of its ports (`host_scanned`: `complete: false`, `open: []`); with no
+service there were no checks, and the scan page said "completed" with nothing about it.
+With the builder's presets, `full` could finish no host at any speed (62.5, 30 or 25
+probes/s per host).
+
+- The budget is split over the hosts that can be scanned at once:
+  `min(max_hosts_parallel, addresses in the plan)`, or `max_hosts_parallel` when names are
+  resolved at scan time (`scan/plan.py`, `ScanPlan.port_rate`). The hosts scanned at once
+  still never exceed `port_scan_pps` together. Nmap (`--max-rate`, also for check scripts)
+  and the connect engine's per-host limit take the plan's rate.
+- `ScanPlan.warnings`: when one host needs at least 80 % of the host timeout for its ports
+  at that rate (version detection comes on top), the dry run and the UI preview warn.
+- The scan page marks a host whose port scan did not finish ("port scan not complete" and
+  the scanner's note) and puts a line about it first under Notes.
+- Verified: unit tests, and a UI scan through Nmap 7.94 (root, so SYN and UDP) of
+  127.0.0.1, `1-65535` at "Fast": `--max-rate 1000`, the host complete with its 3 open
+  ports in 3 minutes, version detection included. Not verified: a real network.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

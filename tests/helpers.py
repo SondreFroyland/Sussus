@@ -139,13 +139,20 @@ class FakeBackend:
         raise ConnectionRefusedError("fake backend")
 
     async def run_nmap(
-        self, command: NmapCommand, permits: Sequence[Permit], run_timeout: float
+        self,
+        command: NmapCommand,
+        permits: Sequence[Permit],
+        run_timeout: float,
+        on_output: Callable[[bytes], None] | None = None,
     ) -> ProcessResult:
         targets = tuple(str(p.ip) for p in permits)
         self.nmap_runs.append((command.options, targets))
         if self.nmap_handler is None:
             return ProcessResult(1, b"", b"fake backend: no nmap handler")
-        return self.nmap_handler(command, targets)
+        result = self.nmap_handler(command, targets)
+        if on_output is not None:
+            on_output(result.stdout)
+        return result
 
     async def ssh_connect(
         self,

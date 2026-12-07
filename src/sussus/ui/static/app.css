@@ -230,7 +230,13 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .group { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.55rem 0.8rem; background: var(--soft); }
 .group-head { border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; }
 .confirm label { margin-top: 0; }
+.confirm fieldset.ssh { border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 0.6rem 0.9rem 0.8rem; margin: 0.8rem 0; }
+.confirm fieldset.ssh legend { font-weight: 700; padding: 0 0.4rem; }
+.confirm fieldset.ssh label { margin-top: 0.5rem; }
 [hidden] { display: none !important; }
+.badge-warn { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem;
+  border-radius: 999px; background: #fff4e5; color: #8a4b00; border: 1px solid #f5c77e; }
 
 /* host assessment */
 .verdict { display: inline-block; padding: 0 .5rem; border-radius: 3px; font-size: .9em; margin-left: .4rem; }

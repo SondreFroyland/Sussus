@@ -54,7 +54,7 @@ from sussus.discovery.banners import (
     plain_http_refusal,
     sanitize_banner,
 )
-from sussus.discovery.base import ScanTarget
+from sussus.discovery.base import PortProgress, ScanTarget
 from sussus.discovery.cpe import service_cpes
 from sussus.discovery.models import Host, Service
 from sussus.discovery.ports import (
@@ -109,7 +109,11 @@ type _Outcome = Literal["open", "closed", "filtered"]
 
 
 def port_scan_limiter(
-    limits: Limits, *, clock: Clock = time.monotonic, sleep: Sleep = asyncio.sleep
+    limits: Limits,
+    *,
+    port_rate: float = 0.0,
+    clock: Clock = time.monotonic,
+    sleep: Sleep = asyncio.sleep,
 ) -> RateLimiter:
     """The rate limiter for the ``GuardedNet`` that a ``ConnectScanner`` uses.
 
@@ -122,12 +126,16 @@ def port_scan_limiter(
     and never retried, at no more than the budgeted rate, with at most
     ``MAX_PORT_WORKERS`` connections to a host, inside the host timeout.
 
+    ``port_rate`` is the plan's share per host (``ScanPlan.port_rate``: the
+    budget over the hosts that can be scanned at once); 0 splits it over
+    ``max_hosts_parallel``.
+
     Only the composition root can build the ``GuardedNet`` itself, because
     that takes the raw backend.
     """
     return RateLimiter(
         global_rps=limits.port_scan_pps,
-        per_host_rps=limits.port_scan_pps / limits.max_hosts_parallel,
+        per_host_rps=port_rate or limits.port_scan_pps / limits.max_hosts_parallel,
         per_host_concurrency=MAX_PORT_WORKERS,
         failure_threshold=_BREAKER_OFF,
         clock=clock,
@@ -154,6 +162,12 @@ class _Sweep:
     filtered: int = 0
     # Why the sweep was given up before the last port, when it was.
     stopped: str = ""
+    total: int = 0
+    progress: PortProgress | None = None
+
+    def report(self) -> None:
+        if self.progress is not None:
+            self.progress(self.checked, self.total)
 
 
 async def _close(writer: asyncio.StreamWriter) -> None:
@@ -314,7 +328,9 @@ class ConnectScanner:
 
     # --- port scan -----------------------------------------------------------
 
-    async def scan_host(self, target: ScanTarget, ports: PortSpec) -> Host:
+    async def scan_host(
+        self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
+    ) -> Host:
         port_list = resolve_ports(ports)
         self._last_port_count = len(port_list)
         address = str(target.address)
@@ -322,7 +338,8 @@ class ConnectScanner:
         # or a closed window fails here, with nothing sent.
         self._net.authorize(target.address, None, hostname=target.hostname)
 
-        sweep = _Sweep()
+        sweep = _Sweep(total=len(port_list), progress=progress)
+        sweep.report()
         queue = iter(port_list)
         timed_out = False
         try:
@@ -342,13 +359,13 @@ class ConnectScanner:
                 f"top-{ports.top} was requested, but the connect engine only has a curated "
                 f"list of {len(COMMON_TCP_PORTS)} ports"
             )
-        progress = f"{sweep.checked} of {len(port_list)} ports were checked"
+        checked = f"{sweep.checked} of {len(port_list)} ports were checked"
         if sweep.stopped:
-            notes.append(f"scan stopped early: {sweep.stopped}; {progress}")
+            notes.append(f"scan stopped early: {sweep.stopped}; {checked}")
         if timed_out:
             notes.append(
                 f"scan stopped early: host timeout of {self._limits.host_timeout_s:g} s "
-                f"reached; {progress}"
+                f"reached; {checked}"
             )
         if sweep.services:
             up_reason = "syn-ack"
@@ -398,6 +415,7 @@ class ConnectScanner:
                 )
                 return
             sweep.checked += 1
+            sweep.report()
             if service is not None:
                 sweep.services.append(service)
             elif outcome == "closed":

@@ -676,7 +676,12 @@ class ScanSession:
         if loop is not None and stop is not None:
             loop.call_soon_threadsafe(stop.set)
 
-    def run(self, *, on_host: Callable[[Host], None] | None = None) -> ScanOutcome:
+    def run(
+        self,
+        *,
+        on_host: Callable[[Host], None] | None = None,
+        on_ports: Callable[[str, int, int], None] | None = None,
+    ) -> ScanOutcome:
         """Run the scan to its end (completed, interrupted or paused). Closes the store.
 
         Raises :class:`ScanAborted` after an abort (``KeyboardInterrupt``) and
@@ -733,7 +738,7 @@ class ScanSession:
                     durable=True,
                 )
                 try:
-                    summary = asyncio.run(self._run(audit, on_host))
+                    summary = asyncio.run(self._run(audit, on_host, on_ports))
                 finally:
                     head = audit.head
         except KeyboardInterrupt:
@@ -747,7 +752,12 @@ class ScanSession:
             self._store.close()
         return ScanOutcome(summary, head)
 
-    async def _run(self, audit: AuditLog, on_host: Callable[[Host], None] | None) -> ScanSummary:
+    async def _run(
+        self,
+        audit: AuditLog,
+        on_host: Callable[[Host], None] | None,
+        on_ports: Callable[[str, int, int], None] | None = None,
+    ) -> ScanSummary:
         request = self.request
         loaded = request.loaded
         eng = loaded.engagement
@@ -782,13 +792,15 @@ class ScanSession:
         scanner: Scanner
         exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
         if info is not None:
-            scanner = NmapScanner(net, info, limits, exclusions)
+            scanner = NmapScanner(
+                net, info, limits, exclusions, port_rate=request.planned.plan.port_rate
+            )
         else:
             # Port scanning has its own budget and no circuit breaker: an
             # unanswered port is a result, not a failing host.
             scan_net = GuardedNet(
                 guard,
-                port_scan_limiter(limits),
+                port_scan_limiter(limits, port_rate=request.planned.plan.port_rate),
                 backend,
                 audit,
                 connect_timeout=port_connect_timeout(limits),
@@ -852,7 +864,8 @@ class ScanSession:
                         mode="scripts",
                         ports=parse_ports(str(port)),
                         ipv6=":" in address,
-                        max_rate=max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
+                        max_rate=request.planned.plan.port_rate
+                        or max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
                         host_timeout_s=limits.host_timeout_s,
                         exclude_networks=exclusions,
                         scripts=scripts,
@@ -923,6 +936,7 @@ class ScanSession:
                 stop=stop,
                 skip_discovery=request.skip_discovery,
                 on_host=on_host,
+                on_ports=on_ports,
                 checks=None if engine_ is None else engine_.check_host,
                 web=web_stage,
                 ssh=ssh_stage,

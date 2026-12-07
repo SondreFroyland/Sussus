@@ -30,6 +30,7 @@ import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -50,12 +51,30 @@ _FORMS = (
     "key_file: PATH, agent: true with key: SHA256:..., password: prompt, or password_file: PATH"
 )
 
-# Asks the operator for a secret without echo; None when there is no terminal.
-type Prompt = Callable[[str], str]
+# Asks the operator for one secret: called with the credential name and the
+# kind of secret ("passphrase" for an encrypted key, "password" for
+# ``password: prompt``). It returns the value, or None when the operator has
+# not given it yet (the web UI then asks on the page: :class:`SecretsNeeded`).
+type SecretKind = Literal["passphrase", "password"]
+type Prompt = Callable[[str, SecretKind], str | None]
+
+
+def prompt_text(name: str, kind: SecretKind) -> str:
+    """How the CLI asks for a secret at the terminal."""
+    return f"{kind.capitalize()} for SSH credential {name}: "
 
 
 class CredentialsFileError(ValueError):
     """The credentials file cannot be used. The message never holds a secret."""
+
+
+class SecretsNeeded(CredentialsFileError):
+    """Every other identity loaded, but these need a secret the prompt did not give."""
+
+    def __init__(self, needed: list[tuple[str, SecretKind]]) -> None:
+        self.needed = needed
+        names = ", ".join(f"{name} ({kind})" for name, kind in needed)
+        super().__init__(f"these SSH credentials need a secret: {names}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +214,9 @@ def _checked_password(name: str, password: str) -> str:
     return password
 
 
-def _key_file(entry: _Entry, prompt: Prompt | None, secrets: set[str]) -> SshAuth:
+def _key_file(
+    entry: _Entry, prompt: Prompt | None, secrets: set[str], missing: list[tuple[str, SecretKind]]
+) -> SshAuth | None:
     assert entry.path is not None
     _private_file(entry.path, f"key file of credential {entry.name}")
     try:
@@ -208,7 +229,10 @@ def _key_file(entry: _Entry, prompt: Prompt | None, secrets: set[str]) -> SshAut
             f"credential {entry.name}: the key is encrypted and there is no terminal to ask "
             "for its passphrase"
         )
-    passphrase = prompt(f"Passphrase for SSH credential {entry.name}: ")
+    passphrase = prompt(entry.name, "passphrase")
+    if passphrase is None:
+        missing.append((entry.name, "passphrase"))
+        return None
     if passphrase:
         secrets.add(passphrase)
     try:
@@ -219,7 +243,10 @@ def _key_file(entry: _Entry, prompt: Prompt | None, secrets: set[str]) -> SshAut
 
 def load_credentials(path: Path, needed: Collection[str], prompt: Prompt | None) -> Credentials:
     """Read the file and every identity in it. ``prompt`` asks without echo
-    (None: no terminal; a credential that needs a prompt is then refused)."""
+    (None: no terminal; a credential that needs a prompt is then refused).
+
+    When ``prompt`` returns None for some secrets, the rest is still loaded and
+    checked, then :class:`SecretsNeeded` names every secret still wanted."""
     entries = read_credentials_file(path, needed)
     if prompt is None:
         asking = [e.name for e in entries if e.kind == "prompt"]
@@ -229,20 +256,27 @@ def load_credentials(path: Path, needed: Collection[str], prompt: Prompt | None)
                 "password_file for runs without one"
             )
     secrets: set[str] = set()
+    missing: list[tuple[str, SecretKind]] = []
     found: dict[str, SshAuth] = {}
     for entry in entries:
         if entry.kind == "key_file":
-            found[entry.name] = _key_file(entry, prompt, secrets)
+            auth = _key_file(entry, prompt, secrets, missing)
+            if auth is not None:
+                found[entry.name] = auth
         elif entry.kind == "agent":
             found[entry.name] = agent_credential(entry.name, entry.fingerprint)
         else:
             if entry.kind == "prompt":
                 assert prompt is not None
-                password = _checked_password(
-                    entry.name, prompt(f"Password for SSH credential {entry.name}: ")
-                )
+                typed = prompt(entry.name, "password")
+                if typed is None:
+                    missing.append((entry.name, "password"))
+                    continue
+                password = _checked_password(entry.name, typed)
             else:
                 password = _password_file(entry)
             secrets.add(password)
             found[entry.name] = password_credential(entry.name, password)
+    if missing:
+        raise SecretsNeeded(missing)
     return Credentials(found, frozenset(secrets))

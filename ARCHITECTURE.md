@@ -367,12 +367,14 @@ Borderline checks that I want you to approve explicitly are listed in section 15
   - `C = highest stored CVSS base score / 10` (3.1 or 4.0), or the midpoint of the severity
     band for a finding without one; `E = EPSS probability`, or `E = C` when no EPSS exists
     (configuration findings are not penalised for lacking a CVE).
-  - KEV: `score = 90 + 10·C`. Otherwise: `score = 90 · (0.5·E + 0.5·C)`.
+  - KEV and `confirmed`: `score = 95 + 5·C`; KEV otherwise (a version match): `score = 90 + 5·C`.
+    Otherwise: `score = 90 · (0.5·E + 0.5·C)`. (Until 2026-12-07 KEV was `90 + 10·C` for
+    every confidence; decision log "KEV for check findings, confirmed before guesses".)
   - `unrated` findings are not scored. They sort just below a High with CVSS 7.0 and no EPSS
-    (62.999), or, when in KEV, just below a KEV finding with CVSS 7.0 (96.999): never below
-    Low, and a KEV finding always outranks a non-KEV one. Confidence is shown and used as a
-    tie-breaker, never as a multiplier — a `possible` KEV match still deserves to be looked
-    at first.
+    (62.999), or, when in KEV, just below a KEV finding with CVSS 7.0 in their band (98.499
+    confirmed, 93.499 otherwise): never below Low, and a KEV finding always outranks a
+    non-KEV one. Outside KEV, confidence is shown and used as a tie-breaker, never as a
+    multiplier — a `possible` KEV match still comes before every non-KEV finding.
 - **Reports**: one self-contained HTML file (inline CSS, no scripts, no external requests,
   print stylesheet for PDF) with executive summary, scope and method, findings by priority,
   per-host view, optional changes since a baseline scan, raw-data appendix; plus JSON and CSV
@@ -2438,9 +2440,9 @@ Decisions:
   are patched. A refused session or `IPC$` connection, and any other status, are
   `no_result`. NVD rates CVE-2017-0144 8.8 with PR:L; the finding exists only where an
   anonymous session worked, so PR:N.
-- Plugin findings that name CVEs do not get KEV/EPSS from the local database (only
-  version matches do). MS17-010 is in KEV. The finding still ranks near the top
-  (Critical), but it is not marked KEV. Left for later.
+- Plugin findings that name CVEs did not get KEV/EPSS from the local database (only
+  version matches did). Fixed on 2026-12-07: decision log "KEV for check findings,
+  confirmed before guesses".
 
 Verified (cloud session, Samba 4.19.5 in a network namespace, three servers on
 10.99.0.2-4: NT1 with anonymous access, NT1 with `restrict anonymous = 2`, SMB2_02
@@ -2691,6 +2693,37 @@ SYNTHETIC. Not verified:
 any Windows host (which bindings a Windows spooler registers, the status Windows returns
 on the last page, the fault under `RestrictRemoteClients`), and the DC rating against a
 live domain controller.
+
+### KEV for check findings, confirmed before guesses (2026-12-07)
+
+The owner's first scan of their Windows domain controller from Kali (Nmap 7.991,
+unprivileged; 23 findings) put 15 `possible` `windows-kev` guesses at the top (99.8 and
+100.0) and the confirmed `smb-ms17-010` (EternalBlue) out of sight under "... and 8 more".
+Two causes:
+
+- A check's finding named its CVEs but never got KEV or EPSS: only the matcher looked
+  them up. `matching.matcher.exploit_data` now does it for every stored finding with
+  CVEs, in `finalize_findings` while the database is open (a finding is in KEV when any
+  of its CVEs is; EPSS is the highest; values already set are kept). Today that is
+  `smb-ms17-010` and `http-ms15-034`.
+- Even in KEV, EternalBlue (9.8, 99.8) would have tied with ten guesses scored 9.8 and
+  ranked below Zerologon and SIGRed (10.0, 100.0): the formula let confidence only break
+  ties. A Windows build in the KEV catalogue brings a dozen remote KEV guesses at once,
+  most 9.8 or 10, so a confirmed finding there can never lead. The KEV range is now two
+  bands: `95 + 5·C` for `confirmed` and `90 + 5·C` for everything else (`probable`
+  included: BlueKeep with NLA off is still a guess at the patch level). A confirmed KEV
+  finding outranks every KEV guess (at 95.0 the two meet; confidence breaks the tie), and
+  every KEV finding still outranks every non-KEV one (at most 90). Outside KEV nothing
+  changed: there the reason for "confidence only breaks ties" (a `possible` KEV match on a
+  back-ported package should not sink below hardening items) still holds.
+
+Effect: KEV guesses that scored 99.8 now score 94.9, so the lab ordering in
+`docs/priority.md` keeps its order with new numbers. Test:
+`test_windows_match.py::test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses`
+(the module's real Microsoft, NVD and KEV records, constructed EPSS scores, through
+`finalize_findings`; it caught the first version calling the database after it was
+closed). Not run against the owner's scan yet: they rerun `sussus scan` (the report
+reads stored findings, so an old scan keeps its old flags).
 
 ## 18. Known limits of what I can verify
 

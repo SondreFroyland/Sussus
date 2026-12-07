@@ -149,7 +149,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   check moves to the next port), SMB checks read Nmap 7.94's `2:0:2` dialects (signing was
   silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
   Verified against Samba in a cloud namespace; not yet against the owner's Windows .152 or
-  in the lab job. Plugin CVE findings get no KEV/EPSS yet.
+  in the lab job.
 - Windows version (2026-12-07, same branch; decision log "Windows version, end of life and
   KEV per release"): `windows-version` (53 checks) reads the NTLM challenge (SMB2, no
   AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
@@ -175,6 +175,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes
   progress only with a controlling terminal (decision log "Port count on the scan page").
+- KEV for check findings (2026-12-07, after the owner's Kali scan of the DC .152 ranked a
+  confirmed EternalBlue below 15 `possible` KEV guesses): `matcher.exploit_data` gives every
+  finding with CVEs its KEV flag and EPSS in `finalize_findings`; the KEV range is split,
+  `95 + 5·C` confirmed and `90 + 5·C` otherwise (`docs/priority.md`, decision log "KEV for
+  check findings, confirmed before guesses"). Not rerun against .152 yet.
 - Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
   nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits
   `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`

@@ -41,7 +41,7 @@ from sussus.findings.models import CheckRun, Finding
 from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.matcher import component_findings, findings_for_host
+from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
 from sussus.matching.windows import correlate, windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
@@ -986,7 +986,11 @@ def finalize_findings(
                         store.save_ssh_host(
                             scan_id, record["host"], record | {"matching": ssh_match.record()}
                         )
-                store.save_findings(scan_id, matched)
+                    store.save_findings(scan_id, matched)
+                    # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so
+                    # that a confirmed flaw ranks with the exploited ones
+                    # (findings/priority.py).
+                    store.save_findings(scan_id, exploit_data(db, store.findings(scan_id)))
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(
                     scan_id,

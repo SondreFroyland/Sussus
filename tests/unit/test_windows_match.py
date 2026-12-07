@@ -387,3 +387,62 @@ def test_spooler_is_high_on_a_domain_controller() -> None:
     # Another host's services do not count.
     other = Host(address="192.0.2.99", services=(KERBEROS, LDAP))
     assert correlate([finding], [], [host(EPMAP), other]).changed == []
+
+
+def test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses(
+    db: VulnDb, tmp_path: Path
+) -> None:
+    """The owner's DC (2026-12-07): EternalBlue was confirmed, yet a dozen KEV guesses
+    ranked above it, because a check's finding carried no KEV flag or EPSS."""
+    from sussus.findings.priority import sort_key
+    from sussus.matching.matcher import exploit_data
+    from sussus.scan.runner import ScanSummary
+    from sussus.service.scan import finalize_findings
+    from sussus.store.db import EngagementStore
+
+    target = host(*DC.services[1:], Service(port=389, name="ldap"))
+    guesses = windows_findings(db, target, SMB, windows("6.3.9600"), NOW)
+    eternalblue = plain("smb-ms17-010", 445).model_copy(
+        update={
+            "cve": tuple(f"CVE-2017-{n:04d}" for n in range(143, 149)),
+            "severity": Severity.CRITICAL,
+            "cvss": (
+                CvssMetric(
+                    version="3.1",
+                    vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                    base_score=9.8,
+                    source="plugin",
+                ),
+            ),
+            "confidence": Confidence.CONFIRMED,
+        }
+    )
+    # Constructed EPSS scores (the fixtures carry none); removed again below.
+    with db.transaction():
+        db.replace_epss([("CVE-2017-0143", 0.94, 0.99), ("CVE-2017-0144", 0.97, 0.99)])
+    try:
+        [marked] = exploit_data(db, [eternalblue, plain("ftp-anonymous", 21)])
+        assert marked.kev and marked.epss == 0.97
+        assert exploit_data(db, [marked]) == []  # nothing left to change
+
+        store_path = tmp_path / "engagement.sqlite"
+        store = EngagementStore(store_path)
+        scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+        store.save_host(scan, target)
+        store.save_findings(scan, [eternalblue, *guesses])
+        store.save_check_runs(scan, [check_run("smb-ms17-010", "ran")])
+        store.close()
+        summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[target])
+        result = finalize_findings(summary, scan, store_path, db.path)
+    finally:
+        with db.transaction():
+            db.replace_epss([])
+    assert result.error is None
+    ranked = sorted(result.findings, key=sort_key)
+    assert ranked[0].plugin_id == "smb-ms17-010"
+    assert ranked[0].kev and ranked[0].epss == 0.97
+    assert priority(ranked[0]) == 99.9
+    zerologon = next(f for f in ranked if f.cve == ("CVE-2020-1472",))
+    assert zerologon.confidence is Confidence.POSSIBLE and priority(zerologon) == 95.0
+    # The direct test answered the EternalBlue guesses.
+    assert not {"CVE-2017-0143", "CVE-2017-0144"} & {c for f in ranked[1:] for c in f.cve}

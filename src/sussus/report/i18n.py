@@ -225,7 +225,8 @@ _EN: dict[str, str] = {
     ),
     "priority_text_2": (
         "Vulnerabilities in CISA's catalogue of known exploited vulnerabilities (KEV) score "
-        "90 + 10 × C and therefore always come first. "  # noqa: RUF001
+        "95 + 5 × C when a check confirmed them and 90 + 5 × C when they are matched from a "  # noqa: RUF001
+        "version, and therefore always come first, the confirmed ones before the guesses. "
         "Other findings score 90 × (0.5 × E + 0.5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -233,8 +234,8 @@ _EN: dict[str, str] = {
         "low: an unrated finding is placed just below a High finding with CVSS 7.0 and no EPSS "
         "value, among the findings in KEV when it is in KEV and among the others when it is "
         "not. Within its group it therefore comes before every Low and Info finding and before "
-        "every Medium finding without an EPSS value. Confidence is shown next to the score and "
-        "only decides the order between findings with the same score."
+        "every Medium finding without an EPSS value. Outside KEV, confidence is shown next to "
+        "the score and only decides the order between findings with the same score."
     ),
     # findings
     "findings_none": "No findings were recorded.",
@@ -728,7 +729,8 @@ _NB: dict[str, str] = {
     ),
     "priority_text_2": (
         "Sårbarheter i CISAs katalog over kjent utnyttede sårbarheter (KEV) får "
-        "90 + 10 × C og kommer derfor alltid først. "  # noqa: RUF001
+        "95 + 5 × C når en sjekk har bekreftet dem og 90 + 5 × C når de er funnet ut fra en "  # noqa: RUF001
+        "versjon, og kommer derfor alltid først, de bekreftede foran gjetningene. "
         "Andre funn får 90 × (0,5 × E + 0,5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -736,8 +738,8 @@ _NB: dict[str, str] = {
         "slikt funn plasseres rett under et Høy-funn med CVSS 7,0 og uten EPSS-verdi, blant "
         "KEV-funnene når det står i KEV og blant de andre funnene når det ikke gjør det. "
         "Innenfor sin gruppe kommer det derfor foran alle Lav- og Info-funn og foran alle "
-        "Middels-funn uten EPSS-verdi. Konfidens vises ved siden av prioriteten og avgjør bare "
-        "rekkefølgen mellom funn med lik prioritet."
+        "Middels-funn uten EPSS-verdi. Utenfor KEV vises konfidens ved siden av prioriteten og "
+        "avgjør bare rekkefølgen mellom funn med lik prioritet."
     ),
     "findings_none": "Det ble ikke registrert funn.",
     # triage (undertrykte funn)

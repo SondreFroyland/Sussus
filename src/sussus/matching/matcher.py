@@ -513,3 +513,28 @@ def component_findings(
             findings.append(finding)
     eol = eol_finding(db, host, library, now, seen=seen[:500])
     return findings if eol is None else [*findings, eol]
+
+
+def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:
+    """Findings that name CVEs, with CISA KEV and EPSS from the local database.
+
+    A check that tests a flaw directly (``smb-ms17-010``) names its CVEs but
+    cannot know whether they are exploited in the wild; without this its
+    confirmed finding ranks below every version guess on a KEV CVE. A finding
+    is in KEV when any of its CVEs is; its EPSS is the highest of theirs.
+    Returns only the findings that change; values already set are kept.
+    """
+    changed: list[Finding] = []
+    for finding in findings:
+        if not finding.cve:
+            continue
+        kev = finding.kev or any(db.kev(cve) is not None for cve in finding.cve)
+        scores = [
+            row[0] for row in (db.epss(cve) for cve in finding.cve) if row and 0 <= row[0] <= 1
+        ]
+        epss = finding.epss
+        if scores and (epss is None or max(scores) > epss):
+            epss = max(scores)
+        if kev != finding.kev or epss != finding.epss:
+            changed.append(finding.model_copy(update={"kev": kev, "epss": epss}))
+    return changed

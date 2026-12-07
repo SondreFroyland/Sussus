@@ -11,9 +11,15 @@ lab data and lists what it cannot do.
 C = CVSS base score / 10                 (no CVSS: the midpoint of the severity band)
 E = EPSS probability                     (no EPSS: E = C)
 
-in CISA KEV:  priority = 90 + 10 * C
-otherwise:    priority = 90 * (0.5 * E + 0.5 * C)
+in CISA KEV, confirmed:      priority = 95 + 5 * C
+in CISA KEV, not confirmed:  priority = 90 + 5 * C
+otherwise:                   priority = 90 * (0.5 * E + 0.5 * C)
 ```
+
+"Confirmed" is the finding's confidence: a check saw the flaw (`smb-ms17-010`
+found EternalBlue). Version matches are `possible` (or `probable`) and use the
+lower band. Until 2026-12-07 every KEV finding scored `90 + 10 * C`; see "What
+was tuned".
 
 The result is rounded to one decimal. Severity band midpoints, used when a
 finding has a severity but no CVSS 3.1/4.0 score: Critical 9.5, High 8.0,
@@ -28,14 +34,19 @@ HTML report, "n/a" in the scan summary, `null` in JSON and an empty cell in
 CSV. They sort at a fixed position:
 
 - not in KEV: just below a High finding with CVSS 7.0 and no EPSS (position 62.999);
-- in KEV: just below a KEV finding with CVSS 7.0 (position 96.999).
+- in KEV: just below a KEV finding with CVSS 7.0 in its band (position 98.499
+  when confirmed, 93.499 otherwise).
 
 ## Why each part exists
 
 - **KEV first (90 to 100).** CISA's Known Exploited Vulnerabilities list is
   evidence that the CVE is exploited in practice. Every non-KEV finding scores
-  at most 90, so any KEV finding outranks any non-KEV one. CVSS only orders the
-  KEV findings among themselves.
+  at most 90, so any KEV finding outranks any non-KEV one.
+- **Inside KEV, confirmed before guessed (95 to 100, then 90 to 95).** One old
+  Windows build brings a dozen remote KEV guesses at once, most of them scored
+  9.8 or 10. With a single KEV band a confirmed EternalBlue (9.8) ranked below
+  Zerologon and SIGRed guesses (10.0) on the same host. CVSS orders the
+  findings inside each band.
 - **EPSS and CVSS weigh the same (0 to 90).** EPSS estimates how likely
   exploitation activity is in the next 30 days; CVSS describes how bad it is
   when it happens. Half and half keeps a 9.8 nobody exploits (EPSS 0.005,
@@ -52,10 +63,11 @@ CSV. They sort at a fixed position:
 - **Unrated is not low.** A CVE without a score is "we do not know", not "low
   risk". It sorts after a High without EPSS and never below Low. A KEV entry
   without a score stays in the KEV range: KEV is the stronger signal.
-- **Confidence only breaks ties.** A `possible` match on an actively exploited
-  CVE still deserves the first look; multiplying by confidence would bury it
-  below confirmed hardening items. Confidence is shown next to every finding
-  so the reader can judge.
+- **Outside KEV, confidence only breaks ties.** A `possible` match on an
+  actively exploited CVE still deserves an early look (it stays above every
+  non-KEV finding); multiplying by confidence would bury it below confirmed
+  hardening items. Confidence is shown next to every finding so the reader can
+  judge.
 
 ## Worked examples (lab data)
 
@@ -63,8 +75,9 @@ Values from the lab scans described under "Data used" below.
 
 | Finding | KEV | CVSS | EPSS | Calculation | Priority |
 |---|---|---|---|---|---|
-| Apache 2.4.49 path traversal (CVE-2021-41773), `possible` | yes | 9.8 | 0.99992 | 90 + 10 * 0.98 | 99.8 |
-| nginx 1.18, HTTP/2 Rapid Reset (CVE-2023-44487), `possible` | yes | 7.5 | 0.99999 | 90 + 10 * 0.75 | 97.5 |
+| SMBv1 server is missing MS17-010 (EternalBlue), `confirmed` (the owner's DC, 2026-12-07) | yes | 9.8 | not used in KEV | 95 + 5 * 0.98 | 99.9 |
+| Apache 2.4.49 path traversal (CVE-2021-41773), `possible` | yes | 9.8 | 0.99992 | 90 + 5 * 0.98 | 94.9 |
+| nginx 1.18, HTTP/2 Rapid Reset (CVE-2023-44487), `possible` | yes | 7.5 | 0.99999 | 90 + 5 * 0.75 | 93.8 |
 | Docker Engine API without authentication, `confirmed` | no | 10.0 | none | 90 * 1.00 | 90.0 |
 | Redis without authentication, `confirmed` | no | 9.8 | none | 90 * 0.98 | 88.2 |
 | OpenSSH 9.2p1 Debian, regreSSHion (CVE-2024-6387), `possible` | no | 8.1 | 0.99506 | 90 * (0.4975 + 0.405) | 81.2 |
@@ -92,14 +105,14 @@ Top 15:
 
 | # | Priority | Severity | Confidence | Plugin | Finding |
 |---|---|---|---|---|---|
-| 1 | 99.8 | critical | possible | cve-version-match | CVE-2021-42013, Apache 2.4.49 path traversal/RCE (KEV), IPv6 |
-| 2 | 99.8 | critical | possible | cve-version-match | CVE-2021-41773, Apache 2.4.49 path traversal (KEV) |
-| 3 | 99.8 | critical | possible | cve-version-match | CVE-2021-41773, same host, IPv6 |
-| 4 | 99.8 | critical | possible | cve-version-match | CVE-2021-42013 |
-| 5 | 99.1 | critical | possible | cve-version-match | CVE-2024-38475, Apache mod_rewrite (KEV) |
-| 6 | 99.1 | critical | possible | cve-version-match | CVE-2024-38475, IPv6 |
-| 7 | 98.1 | high | possible | cve-version-match | CVE-2026-123158, OpenSSH sshd with musl libc (KEV), Debian package |
-| 8 | 97.5 | high | possible | cve-version-match | CVE-2023-44487, HTTP/2 Rapid Reset on nginx 1.18 (KEV) |
+| 1 | 94.9 | critical | possible | cve-version-match | CVE-2021-42013, Apache 2.4.49 path traversal/RCE (KEV), IPv6 |
+| 2 | 94.9 | critical | possible | cve-version-match | CVE-2021-41773, Apache 2.4.49 path traversal (KEV) |
+| 3 | 94.9 | critical | possible | cve-version-match | CVE-2021-41773, same host, IPv6 |
+| 4 | 94.9 | critical | possible | cve-version-match | CVE-2021-42013 |
+| 5 | 94.5 | critical | possible | cve-version-match | CVE-2024-38475, Apache mod_rewrite (KEV) |
+| 6 | 94.5 | critical | possible | cve-version-match | CVE-2024-38475, IPv6 |
+| 7 | 94.0 | high | possible | cve-version-match | CVE-2026-123158, OpenSSH sshd with musl libc (KEV), Debian package |
+| 8 | 93.8 | high | possible | cve-version-match | CVE-2023-44487, HTTP/2 Rapid Reset on nginx 1.18 (KEV) |
 | 9 | 90.0 | critical | confirmed | docker-api-exposed | Docker Engine API without authentication |
 | 10 | 88.2 | critical | confirmed | redis-no-auth | Redis without authentication |
 | 11 | 88.2 | critical | confirmed | mongodb-no-auth | MongoDB without authentication |
@@ -181,8 +194,19 @@ One change, found by reading the code rather than from the lab data (the lab
 scan had no unrated finding): an unrated finding that is in KEV used to sort
 at 62.999 like any unrated finding, below every non-KEV finding scoring 63
 or more, which broke "a KEV finding always outranks a non-KEV one". It now
-sorts at 96.999, just below a KEV finding with CVSS 7.0. Its priority is still
+sorted at 96.999, just below a KEV finding with CVSS 7.0 (since the second
+change below: 98.499 when confirmed, 93.499 otherwise). Its priority is still
 `None`. Test: `tests/unit/test_findings.py::TestPriority`.
+
+Second change (2026-12-07, after the owner's first scan of a Windows domain
+controller): the KEV range was split by confidence, `95 + 5 * C` for confirmed
+findings and `90 + 5 * C` for the rest (it was `90 + 10 * C`). That scan's 15
+top rows were all `possible` Windows KEV guesses (99.8 and 100.0) while the
+confirmed EternalBlue was below them; check findings also had no KEV flag then
+(now looked up for every finding with CVEs). The lab ordering above keeps its
+order: its KEV rows are all `possible`, and only their numbers changed (99.8 to
+94.9, 99.1 to 94.5, 98.1 to 94.0, 97.5 to 93.8). Test:
+`tests/unit/test_findings.py::TestPriority::test_a_confirmed_kev_finding_outranks_every_kev_guess`.
 
 ## Known limits
 
@@ -203,9 +227,10 @@ sorts at 96.999, just below a KEV finding with CVSS 7.0. Its priority is still
   NVD's 7.5 scored with CISA ADP's 9.1: 41.7 instead of 34.5). Scores of
   CVSS 3.0 and 2.0 are not stored, so a CVE scored only in those versions uses
   its band midpoint (an NVD 2.0 "Critical" counts as 9.5).
-- **Confidence only as a tie-breaker.** Deliberate (a `possible` KEV match
-  stays on top), but it means `possible` and `confirmed` findings with the same
-  inputs score the same.
+- **Confidence only as a tie-breaker outside KEV.** Deliberate (a `possible`
+  KEV match stays above every non-KEV finding), but it means non-KEV `possible`
+  and `confirmed` findings with the same inputs score the same. Inside KEV,
+  `probable` counts as a guess.
 - **Unrated is a fixed position.** It sits below a High without EPSS, which
   in the lab data is above 143 Critical and High CVE rows whose low EPSS pulls
   them under 63. "After the High band" holds for findings without EPSS, not

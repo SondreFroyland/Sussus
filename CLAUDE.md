@@ -148,13 +148,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   session only, rule 3 exception), `NoResult` in the plugin API (coverage gap; a per-host
   check moves to the next port), SMB checks read Nmap 7.94's `2:0:2` dialects (signing was
   silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
-  Verified against Samba in a cloud namespace; not yet against the owner's Windows .152 or
-  in the lab job.
+  Verified against Samba in a cloud namespace and on the owner's Windows Server 2012 R2 DC
+  .152 (2026-12-07: EternalBlue confirmed); not in the lab job.
 - Windows version (2026-12-07, same branch; decision log "Windows version, end of life and
   KEV per release"): `windows-version` (53 checks) reads the NTLM challenge (SMB2, no
   AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
   `windows-kev` per KEV CVE naming the release. Fixtures `tests/fixtures/vulndb/windows/`.
-  Not run against a live Windows or a fully synced database.
+  Run on .152 with a fully synced database (2026-12-07: 6.3.9600, Server 2012 R2).
 - Host assessment and MS15-034 (2026-12-07, same branch; decision log "Host assessment,
   MS15-034, direct tests over version guesses"): `findings/verdict.py` suggests a level per
   host, the operator overrides per scan (store schema 6 `host_verdicts`, `sussus verdict`,
@@ -164,7 +164,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   mapper"): `print-spooler-running` (55 checks) asks the endpoint mapper on 135
   anonymously (no login) for MS-RPRN/MS-PAR; High on a domain controller
   (`windows.correlate`), and it annotates the PrintNightmare `windows-kev` guess. Verified
-  against Samba's samba-dcerpcd in a cloud namespace; not against Windows.
+  against Samba's samba-dcerpcd in a cloud namespace and on .152 (High, a DC).
 - SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
   engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
   form takes the credentials file's path (remembered in `operator.json`) and asks for

@@ -27,6 +27,15 @@ with warnings.catch_warnings():
     from sussus.ui.security import COOKIE, Gate
 
 PORT = 8765
+
+
+def errors(page: str) -> list[str]:
+    """What the page says is wrong: the error box and warnings, for the CI log."""
+    found = re.findall(r'<div class="error-box">(.*?)</div>', page, re.S)
+    found += re.findall(r'<p class="warn-box">(.*?)</p>', page, re.S)
+    return [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", f)).strip() for f in found]
+
+
 HOME = Path.home() / "ui-lab"  # the scanner account's home
 
 
@@ -56,7 +65,7 @@ def main(
 
     def page(fields: dict[str, str], *extra: tuple[str, str]) -> str:
         response = send("POST", "/new", [*fields.items(), *extra])
-        assert response.status == 200, response.body[:2000]
+        assert response.status == 200, errors(response.body.decode("utf-8"))
         return response.body.decode("utf-8")
 
     form = {
@@ -93,7 +102,7 @@ def main(
 
     preview = page(form | {"action": "preview"})
     pending = re.search(r'name="pending" value="([^"]+)"', preview)
-    assert pending, preview[:4000]
+    assert pending, errors(preview)
     response = send(
         "POST",
         "/start",
@@ -103,7 +112,7 @@ def main(
             ("ssh_credentials", str(Path(credentials).absolute())),
         ],
     )
-    assert response.status == 303, response.body[:4000]
+    assert response.status == 303, errors(response.body.decode("utf-8"))
     location = response.header("Location") or ""
     scan_id = location.rsplit("/", 1)[1]
     deadline = time.monotonic() + 600

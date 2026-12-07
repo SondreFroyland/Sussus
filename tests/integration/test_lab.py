@@ -1944,7 +1944,10 @@ def test_ssh_scan_set_up_in_the_web_ui_logs_in_once() -> None:
 
     address = "172.28.0.180"
     password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
-    credentials = _ssh_credentials(password)
+    _ssh_credentials(password)  # the key file
+    # Only the credential this engagement names: a file with unused names is refused.
+    credentials = "sshcreds/ui-credentials.yaml"
+    _scanner_file(credentials, "lab-key:\n  key_file: scan_ed25519\n")
     expected_key = _public_fingerprint("host_180_ed25519.pub")
     before = _ssh_snapshot()
     hits = canary_hits()

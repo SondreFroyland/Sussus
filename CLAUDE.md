@@ -143,6 +143,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
   sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
   sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
+- Windows/SMB (2026-12-07, branch `claude/nice-pasteur-n3z7rq`; decision log "Windows/SMB:
+  MS17-010, silent SMB checks, NoResult"): `smb-ms17-010` (52 checks; native, anonymous null
+  session only, rule 3 exception), `NoResult` in the plugin API (coverage gap; a per-host
+  check moves to the next port), SMB checks read Nmap 7.94's `2:0:2` dialects (signing was
+  silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
+  Verified against Samba in a cloud namespace; not yet against the owner's Windows .152 or
+  in the lab job. Plugin CVE findings get no KEV/EPSS yet.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

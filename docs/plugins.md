@@ -20,8 +20,15 @@ negotiable:
   reviewed payloads. Nothing that changes state on the target, nothing that
   could take it down.
 - **No guessing.** No credentials, no wordlists, no brute force. A path list is
-  short, fixed and written in the plugin. The only login a check may try is
-  anonymous FTP (a published, non-secret account), decided by the owner.
+  short, fixed and written in the plugin. The only logins a check may try are
+  anonymous FTP (a published, non-secret account) and the anonymous SMB null
+  session of `smb-ms17-010` (empty account and passwords, never `guest`), both
+  decided by the owner.
+- **Say when you cannot tell.** A check that reached the service but cannot
+  decide (its tool printed nothing readable, the service refused a step the
+  check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
+  there"; the report then calls the coverage complete. `NoResult` is a coverage
+  gap, and a `per_host` check is tried again on the host's next port.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.

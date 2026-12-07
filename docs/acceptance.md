@@ -138,4 +138,4 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 51 checks and runs a dry run).
+installed on its own outside the checkout, lists 52 checks and runs a dry run).

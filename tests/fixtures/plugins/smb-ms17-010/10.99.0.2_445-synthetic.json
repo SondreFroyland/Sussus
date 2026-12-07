@@ -1,0 +1,119 @@
+{
+ "format": 1,
+ "plugin": "smb-ms17-010",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAYQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 97,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQARAAAHMgABAARBAAAAAAEAQwkAAPzzgADwg5+sY4bdAQAACBwA7kOG+uADvvNMAEEAQgAAAFQATwBQAEUATgAAAA=="
+    },
+    {
+     "op": "send",
+     "data": "AAAATf9TTUJzAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAIADf8AAAAEEQEAAABDCQAAAAAAAAAAAABAAAAAEAAAAFN1c3N1cwBTdXNzdXMA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAATQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 77,
+     "data": "/1NNQnMAAAAAiANAAAAAAAAAAAAAAAAAAABTU5TpAgAD/wAAAAAAJABXaW5kb3dzIDYuMQBTYW1iYSA0LjE5LjUtVWJ1bnR1AExBQgA="
+    },
+    {
+     "op": "send",
+     "data": "AAAAQ/9TTUJ1AAAAABgBQAAAAAAAAAAAAAAAAAAAU1OU6QMABP8AAAAAAAEAGAAAXFwxMC45OS4wLjJcSVBDJAA/Pz8/PwA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAALg=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 46,
+     "data": "/1NNQnUAAAAAiANAAAAAAAAAAAAAAAAAv7dTU5TpAwAD/wAAAAEABQBJUEMAAA=="
+    },
+    {
+     "op": "send",
+     "data": "AAAASv9TTUIlAAAAABgBQAAAAAAAAAAAAAAAAL+3U1OU6QQAEAAAAAD/////AAAAAAAAAAAAAAAASgAAAEoAAgAjAAAABwBcUElQRVwA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAIw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 35,
+     "data": "/1NNQiUFAgDAiANAAAAAAAAAAAAAAAAAv7dTU5TpBAAAAAA="
+    },
+    {
+     "op": "send",
+     "data": "AAAAI/9TTUJxAAAAABgBQAAAAAAAAAAAAAAAAL+3U1OU6QUAAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAIw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 35,
+     "data": "/1NNQnEAAAAAiANAAAAAAAAAAAAAAAAAv7dTU5TpBQAAAAA="
+    },
+    {
+     "op": "send",
+     "data": "AAAAJ/9TTUJ0AAAAABgBQAAAAAAAAAAAAAAAAAAAU1OU6QYAAv8AAAAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAJw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 39,
+     "data": "/1NNQnQAAAAAiANAAAAAAAAAAAAAAAAAAABTU5TpBgAC/wAAAAAA"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "STATUS_INSUFF_SERVER_RESOURCES",
+  "note": "SYNTHETIC: the .2 recording with one change, the NT status of the SMB_COM_TRANSACTION reply set to 0xC0000205 (STATUS_INSUFF_SERVER_RESOURCES), the answer Nmap's and Metasploit's checks take as a missing MS17-010. No unpatched Windows was available to the session; replace with a live recording of an unpatched server."
+ }
+}

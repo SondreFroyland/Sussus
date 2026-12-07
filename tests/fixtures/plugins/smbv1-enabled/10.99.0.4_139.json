@@ -1,0 +1,38 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "10.99.0.4",
+ "hostname": null,
+ "service": {
+  "port": 139,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "4.6.2",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Samba smbd 4.6.2",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:4.6.2:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {
+    "smb-protocols": "dialects: 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), SMB2_02 minimum: only 2:0:2 ... 3:1:1 listed."
+ }
+}

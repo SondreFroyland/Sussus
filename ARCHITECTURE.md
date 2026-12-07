@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
+| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. One more exception (owner, 2026-12-07): the check `smb-ms17-010` opens an anonymous SMB session (empty account name, empty passwords; never `guest` or any named account) to reach `IPC$` and send one fixed transaction. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -2387,6 +2387,79 @@ Not verified:
 - Syslog lines on the targets: the lab containers run no syslog.
 - sudo older than 1.9.12, and sudoers from LDAP or SSSD (the report says "sudoers file
   only").
+
+### Windows/SMB: MS17-010, silent SMB checks, NoResult (2026-12-07)
+
+The owner scanned a Windows Server 2008 R2 - 2012 domain controller they know is
+vulnerable to EternalBlue (Nmap 7.991, connect scan, profile infrastructure). The scan
+gave no findings, and every check was recorded as `ran`.
+
+What was found:
+
+- **Nmap's own version probe saw SMBv1.** The -sV match "Microsoft Windows Server 2008 R2 -
+  2012 microsoft-ds" in `nmap-service-probes` matches only a reply to the SMBv1
+  `SMBProgNeg` probe (`\xffSMBr`, dialect index 7, NT LM 0.12). So `smbv1-enabled`
+  should have reported. It ran on port 139 (the first applicable port), and
+  `smb-protocols` printed nothing it could read there. The check returned "no
+  finding", the engine recorded `ran`, and the report called the coverage complete.
+  Why the script printed nothing on 139 is not known: the owner's output was not seen.
+- **Nmap 7.94 (Debian package) spells SMB2 dialects `2:0:2` ... `3:1:1`**, because its
+  `stdnse.tohex` ignores the separator. 7.93 printed `202`, and the current source prints
+  `2.0.2`, `2.1`, `3.0`. Neither SMB check read the colon form. `smb-signing-not-required`
+  therefore missed every unsigned server under 7.94 without a sign. The scratch Samba
+  below showed it.
+- **Windows vulnerabilities are not version-matched, and that is deliberate.** Nmap gives
+  only `cpe:/o:microsoft:windows` and "2008 R2 - 2012", which says nothing about the
+  patch level. `service_cpes` keeps only part `a`.
+
+Decisions:
+
+- **`NoResult` in the plugin API.** A plugin that reached the service but cannot tell
+  raises `NoResult(detail)`. The engine records `no_result` with the detail. That counts
+  as a coverage gap in the report and is never "closed" in `diff`. It does not count
+  towards `SILENT_PORT_LIMIT` (the port answered). A per-host check is then tried on the
+  host's next port, so 445 runs after 139 fails. `smbv1-enabled` and
+  `smb-signing-not-required` raise it when the script prints nothing they can read.
+  Before, they returned "no finding".
+- **`smbv1-enabled` falls back on 445** to one SMB1 NEGOTIATE offering only NT LM 0.12.
+  This is the same request `smb-ms17-010` opens with, and it is not a login. An NT LM
+  0.12 response (word count 17, dialect index 0) is a confirmed finding. A refusal
+  (0xFFFF), an SMB2 reply or a closed connection is no finding.
+- **All three dialect spellings are read** by both SMB checks.
+- **`smb-ms17-010` (Critical, PR:N 9.8).** The owner chose a native check with only a
+  null session (not Nmap's `smb-vuln-ms17-010`), and rule 3 now names that exception.
+  Nmap's smbauth adds `guest` with an empty password to the accounts it tries. The
+  scratch run's debug log showed it trying `guest`, which is a default-credential
+  attempt, and `--script-args smbnoguest` is not on the option allow-list. The exchange
+  is NEGOTIATE (NT LM 0.12, no extended security, no Unicode), anonymous
+  SESSION_SETUP_ANDX, TREE_CONNECT_ANDX `IPC$`, then the transaction Nmap and Metasploit
+  send (TRANS_PEEK_NMPIPE on FID 0, byte for byte, a test asserts it). It ends with
+  TREE_DISCONNECT and LOGOFF_ANDX. 0xC0000205 is a finding. 0xC0000008 and 0xC0000022
+  are patched. A refused session or `IPC$` connection, and any other status, are
+  `no_result`. NVD rates CVE-2017-0144 8.8 with PR:L; the finding exists only where an
+  anonymous session worked, so PR:N.
+- Plugin findings that name CVEs do not get KEV/EPSS from the local database (only
+  version matches do). MS17-010 is in KEV. The finding still ranks near the top
+  (Critical), but it is not marked KEV. Left for later.
+
+Verified (cloud session, Samba 4.19.5 in a network namespace, three servers on
+10.99.0.2-4: NT1 with anonymous access, NT1 with `restrict anonymous = 2`, SMB2_02
+minimum; Nmap 7.94SVN; a full `sussus scan --record-dir`, profile infrastructure, ports
+139,445):
+
+- `smb-ms17-010`: .2 `ran`, no finding (STATUS_INVALID_HANDLE; Nmap's script says the
+  same of it). .3 `no_result` ("anonymous connection to IPC$ refused (status
+  0xc0000022)"). .4 `ran`, no finding (dialect refused).
+- `smbv1-enabled` found .2 and .3, not .4. `smb-signing-not-required` found all three
+  (`server signing = auto`). Before the dialect fix it found none.
+- Recordings are in `tests/fixtures/plugins/smb-ms17-010/` and the two other SMB checks.
+  The positive MS17-010 recording is SYNTHETIC: the live .2 exchange with the
+  transaction status set to 0xC0000205.
+
+Not verified: a live unpatched Windows (the owner's .152 is the first), Windows that
+refuse null sessions (2016 and later; expect `no_result`), port 139 for MS17-010 (not
+offered: it needs a NetBIOS session request), and why `smb-protocols` printed nothing
+on the owner's port 139.
 
 ## 18. Known limits of what I can verify
 

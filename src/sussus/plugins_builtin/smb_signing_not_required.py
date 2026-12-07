@@ -8,9 +8,16 @@ negotiated dialect with one line. Nmap 7.93 against the lab's Samba printed
     311:
       Message signing enabled but not required
 
-(the script's documentation shows the key as "3.1.1"; both are accepted) and
+(the script's documentation and current source show the key as "3.1.1", the
+Nmap 7.94 Debian package as "3:1:1"; all three are accepted. Before
+2026-12-07 the colon form was not, and the check reported nothing) and
 the scanner collapses whitespace: ``311: Message signing enabled but not
 required``. The four possible lines are fixed strings in the script.
+
+Any other output (none at all, an error, "Couldn't establish a SMBv2
+connection.") is ``NoResult``: the check could not see the signing state, so
+it must not count as "not found", and the engine tries the host's other SMB
+port.
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -40,8 +48,15 @@ STATES = {
 # The hex dialect codes (MS-SMB2 2.2.3) as the usual version names.
 DIALECT_NAMES = {"202": "2.0.2", "210": "2.1", "300": "3.0", "302": "3.0.2", "311": "3.1.1"}
 _RESULT = re.compile(
-    r"^([23]\.?[0-9]{1,2}(?:\.?[0-9]{1,2})?): (Message signing [A-Za-z ]{1,40}!?)$"
+    r"^([23][.:]?[0-9]{1,2}(?:[.:]?[0-9]{1,2})?): (Message signing [A-Za-z ]{1,40}!?)$"
 )
+
+
+def dialect_name(token: str) -> str:
+    """The usual name of a dialect in any of the script's spellings ("3:1:1" -> "3.1.1")."""
+    parts = re.split(r"[.:]", token)
+    code = token if len(parts) == 1 else "".join(parts).ljust(3, "0")
+    return DIALECT_NAMES.get(code, token)
 
 
 class SmbSigningNotRequired(Plugin):
@@ -102,10 +117,12 @@ class SmbSigningNotRequired(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         outputs = await ctx.nse((SCRIPT,))
         parsed = self.parse(outputs.get(SCRIPT, ""))
-        if parsed is None or STATES[parsed[1]]:
+        if parsed is None:
+            raise NoResult(f"{SCRIPT} printed no signing state")
+        if STATES[parsed[1]]:
             return []
         dialect, line = parsed
-        dialect = DIALECT_NAMES.get(dialect, dialect)
+        dialect = dialect_name(dialect)
         return [
             Observation(
                 summary=(

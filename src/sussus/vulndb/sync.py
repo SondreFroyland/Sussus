@@ -17,7 +17,20 @@ from sussus.net.sync_client import SyncClient, SyncHttpError
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.source import Source, SourceError, SyncResult
 
-SOURCE_ORDER = ("kev", "epss", "eol", "osv", "alpine", "debian", "ubuntu", "cvelist", "nvd")
+SOURCE_ORDER = (
+    "kev",
+    "epss",
+    "eol",
+    "osv",
+    "alpine",
+    "debian",
+    "ubuntu",
+    "redhat",
+    "rocky",
+    "almalinux",
+    "cvelist",
+    "nvd",
+)
 # Older than this and a scan warns that the vulnerability data is stale.
 STALE_AFTER = timedelta(days=7)
 

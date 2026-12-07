@@ -40,3 +40,10 @@ gave the same answers in every case.
 after `dnf module install nodejs:20/minimal`, recorded as a plain user with the exact texts
 of the `rpm` and `rpm-modules` commands: `os-release`, `packages`, `rpm-modules` and its
 `.exit`. Four packages carry the label `nodejs:20:8100020260415210249:9edba152`.
+
+`rocky99` and `alma8-nodejs20/dnf-security` (2026-12-07, `docs/ssh-rpm.md`): `rockylinux:9`
+at `sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4` (Rocky 9.9),
+recorded the same way (`os-release`, `packages`, `rpm-modules`), plus `dnf-security`: the
+sorted output of `dnf -q updateinfo list --security` run as root in the same container
+right after, against the live repositories. The matcher test expects the same source
+packages and advisories from the recorded slices (`tests/fixtures/vulndb/distro`).

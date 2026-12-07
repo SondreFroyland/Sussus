@@ -47,3 +47,8 @@ allow in a file name, so it is `_` in the file name only; each file is still byt
 | `ALSA-2026_103486.json` (`6467d0f521037580b8424d01a992c657`) | Alma 8 openssl; its page is `errata.almalinux.org/8/...` |
 | `ALBA-2019_0973.json` (`4f2cb405b3ac495390df50e54631e09a`) | a bug-fix erratum without a CVE, skipped |
 | `ALSA-2026_5578.json` (`e7b6c03d0dde718633732b06ad921f78`) | two streams in one summary (`virt:rhel and virt-devel:rhel`) |
+
+| Slice | Holds | Records |
+|---|---|---|
+| `rocky9-slice.zip` | every record of the Rocky export above with an entry for `Rocky Linux:9` and a binary installed in `ssh/rocky99/packages` | 123 |
+| `alma8-slice.zip` | every record of the AlmaLinux export above with an entry for `AlmaLinux:8` and a binary installed in `ssh/alma8-nodejs20/packages` | 358 |

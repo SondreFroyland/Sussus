@@ -331,8 +331,11 @@ class TestLoopbackScan:
         ):
             dead_port = await closed_port()
             scanner = ConnectScanner(live_net(), LIMITS, UA, http_ports={web_port})
+            counts: list[tuple[int, int]] = []
             host = await scanner.scan_host(
-                LOOPBACK, ports(ssh_port, web_port, quiet_port, dead_port)
+                LOOPBACK,
+                ports(ssh_port, web_port, quiet_port, dead_port),
+                progress=lambda done, total: counts.append((done, total)),
             )
             await ssh.wait_for(1)
             await web.wait_for(1)
@@ -343,6 +346,8 @@ class TestLoopbackScan:
         assert host.complete is True
         assert host.note == ""
         assert host.up_reason == "syn-ack"
+        # One count before the first probe and one per port checked.
+        assert counts == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
         assert [s.port for s in host.services] == sorted([ssh_port, web_port, quiet_port])
         by_port = {s.port: s for s in host.services}
         assert all(s.state == "open" and s.proto == "tcp" for s in host.services)

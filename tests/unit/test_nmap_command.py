@@ -303,6 +303,11 @@ class TestModes:
         assert value_of(command, "-p") == "53,111,123,2049,11211"
         assert not {"-sS", "-sT", "--top-ports"} & set(options)
 
+    def test_only_port_scans_report_progress(self) -> None:
+        assert value_of(build(), "--stats-every") == "2s"
+        assert value_of(build(PRIVILEGED, mode="udp"), "--stats-every") == "2s"
+        assert "--stats-every" not in build(mode="discovery", ports=None).options
+
     def test_udp_list_leaves_out_snmp(self) -> None:
         # Nmap registers the probe "SNMPv1public" to port 161 and sends it
         # both as the UDP scan's payload (7.94 and later) and during version

@@ -104,6 +104,11 @@ MAX_SCRIPT_DB_BYTES: Final = 4 * 1024 * 1024
 # read in script.db of Nmap 7.93 and 7.95 (2026-12-03): categories discovery
 # and safe, plus default for smb2-security-mode. ssl-enum-ciphers and
 # dns-zone-transfer are "intrusive" there, so those checks are native code.
+# How often a port scan writes a <taskprogress> element (the web UI's port
+# count). Nmap 7.94 writes them only when it has a controlling terminal
+# (checked 2026-12-07): under a service or in CI the count stays at 0 until the
+# host is done.
+STATS_EVERY: Final = "2s"
 ALLOWED_NSE_SCRIPTS: frozenset[str] = frozenset(
     {"nfs-showmount", "rdp-enum-encryption", "smb-protocols", "smb2-security-mode"}
 )
@@ -217,6 +222,8 @@ ALLOWED_VALUE_OPTIONS: Final[Mapping[str, re.Pattern[str]]] = {
     "--version-intensity": re.compile(str(UDP_VERSION_INTENSITY)),
     "--exclude": re.compile(r"[0-9a-f:./]{1,64}(?:,[0-9a-f:./]{1,64})*"),
     "--script": re.compile(r"[a-z0-9][a-z0-9._-]{0,95}(?:,[a-z0-9][a-z0-9._-]{0,95})*"),
+    # Progress lines (<taskprogress>) in the XML; output only, no probe.
+    "--stats-every": re.compile(re.escape(STATS_EVERY)),
 }
 # Options whose value is attached to the option itself ("-PS22,80").
 ALLOWED_OPTION_PREFIXES: Final[Mapping[str, re.Pattern[str]]] = {
@@ -723,6 +730,8 @@ def build_command(
         options += ["-Pn", "-sS" if info.raw_port_scan else "-sT", *version]
         options += ["--host-timeout", host_timeout, *parallelism]
         options += ["--open", *_port_options(ports)]
+        if mode == "ports":
+            options += ["--stats-every", STATS_EVERY]
     else:
         if not info.privileged:
             raise NmapOptionError("UDP scanning needs raw sockets (run as root)")
@@ -733,6 +742,7 @@ def build_command(
         options += ["-Pn", "-sU", "-sV", "--version-intensity", str(UDP_VERSION_INTENSITY)]
         options += ["--host-timeout", host_timeout, *parallelism]
         options += ["-p", format_port_list(UDP_PORTS)]
+        options += ["--stats-every", STATS_EVERY]
 
     excluded = _format_exclusions(exclude_networks, ipv6)
     if excluded:

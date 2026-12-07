@@ -15,13 +15,17 @@ Contract for implementations:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from sussus.discovery.models import Host
 from sussus.scan.plan import PortSpec
 from sussus.scope.addresses import IPAddress
+
+# Told (ports checked so far, ports to check) while one host's port scan runs.
+# For Nmap the count comes from its own percentage, so it is approximate.
+type PortProgress = Callable[[int, int], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,9 @@ class Scanner(Protocol):
         """
         ...
 
-    async def scan_host(self, target: ScanTarget, ports: PortSpec) -> Host:
-        """Port-scan one host and identify its services."""
+    async def scan_host(
+        self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
+    ) -> Host:
+        """Port-scan one host and identify its services. ``progress``, when
+        given, is called as ports are checked; it must not raise."""
         ...

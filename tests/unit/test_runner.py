@@ -12,7 +12,7 @@ from typing import Literal
 import pytest
 
 from sussus.audit.log import AuditLog, verify_audit_log
-from sussus.discovery.base import ScanTarget
+from sussus.discovery.base import PortProgress, ScanTarget
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.plugins.engine import HostResult
@@ -44,7 +44,9 @@ class FakeScanner:
         self.discover_calls.append([str(t.address) for t in targets])
         return {str(t.address): "syn-ack" for t in targets if str(t.address) in self.up}
 
-    async def scan_host(self, target: ScanTarget, ports: PortSpec) -> Host:
+    async def scan_host(
+        self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
+    ) -> Host:
         address = str(target.address)
         if self.guard is not None:
             self.guard.authorize(target.address, None)  # a real engine checks scope here

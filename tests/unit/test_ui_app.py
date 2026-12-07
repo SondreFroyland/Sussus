@@ -23,6 +23,7 @@ import yaml
 from sussus.audit.log import verify_audit_log
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest, UiResponse
+from sussus.ui.jobs import _port_stage
 from sussus.ui.security import COOKIE, Gate
 from tests.helpers import engagement_dict
 from tests.unit.test_cli_scan_ssh import PASSWORD, SshLab, ssh_lab
@@ -305,6 +306,15 @@ def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: in
     hosts = data["hosts"]
     assert isinstance(hosts, list) and len(hosts) == 1
     assert [s["port"] for s in hosts[0]["services"]] == [http_port]
+    # The port stage counts ports (one here), with the hosts beside them.
+    assert data["stages"]["ports"] == {
+        "done": 1,
+        "total": 1,
+        "unit": "ports",
+        "hosts_done": 1,
+        "hosts_total": 1,
+    }
+    assert "1/1 ports · 1/1 hosts" in body(get(ui, location))
 
     # The engagement file was written with the scan, and the page shows it.
     assert (tmp_path / "engagements" / engagement_id / "engagement.yaml").is_file()
@@ -631,3 +641,17 @@ def _flatten(fields: dict[str, Any]) -> Iterator[tuple[str, str]]:
     for key, value in fields.items():
         for item in value if isinstance(value, list) else [value]:
             yield key, item
+
+
+def test_port_stage_counts_ports_of_started_finished_and_waiting_hosts() -> None:
+    tasks = [("10.0.0.1", True), ("10.0.0.2", False), ("10.0.0.3", False), ("10.0.0.4", True)]
+    counted = {"10.0.0.1": (1000, 1000), "10.0.0.2": (250, 1000), "10.0.0.4": (400, 1000)}
+    stage = _port_stage({"done": 2, "total": 4}, tasks, counted)
+    # .4 stopped early at 400; .3 has not started and counts as 1000 to go.
+    assert stage == {
+        "done": 1650,
+        "total": 4000,
+        "unit": "ports",
+        "hosts_done": 2,
+        "hosts_total": 4,
+    }

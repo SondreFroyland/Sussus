@@ -108,6 +108,8 @@ _EN: dict[str, str] = {
     "stage_discovery": "Host discovery",
     "stage_ports": "Port scan",
     "stage_checks": "Checks",
+    "unit_ports": "ports",
+    "unit_hosts": "hosts",
     "hosts": "Hosts",
     "services": "Services",
     "findings": "Findings",

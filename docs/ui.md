@@ -145,6 +145,11 @@ are passed to the log redactor, are never written or sent back in a page, and ar
 with the scan, so a retry (or a resume) asks again. A browser may offer to save a password
 field; decline. Errors are the CLI's texts and name the credential, never a value.
 
+The scan page counts the port stage in ports (checked/to check) next to the hosts. With
+the connect engine the count is exact. With Nmap it is Nmap's own percentage of its port
+scan, every 2 seconds, and only when `sussus ui` runs in a terminal (Nmap writes no
+progress without one); otherwise a host's ports count when its scan ends.
+
 One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
 side would double the load on a target.
 

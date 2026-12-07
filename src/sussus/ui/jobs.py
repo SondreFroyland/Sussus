@@ -43,6 +43,10 @@ class ScanJob:
     error: str | None = None
     notes: list[str] = field(default_factory=list)
     hosts_seen: int = 0
+    # Per host address: (ports checked, ports to check) of its port scan, as
+    # the scanner reports them. Memory only: a reopened page after a restart
+    # counts hosts again.
+    ports: dict[str, tuple[int, int]] = field(default_factory=dict)
     findings: FindingsResult | None = None
     audit_head: tuple[int, str] | None = None
     _thread: threading.Thread | None = None
@@ -79,13 +83,17 @@ class ScanJob:
         with self._lock:
             self.hosts_seen += 1
 
+    def _ports(self, address: str, done: int, total: int) -> None:
+        with self._lock:
+            self.ports[address] = (done, total)
+
     def _run(self) -> None:
         with self._lock:
             if self.state == "starting":
                 self.state = "running"
         request = self.session.request
         try:
-            outcome = self.session.run(on_host=self._host)
+            outcome = self.session.run(on_host=self._host, on_ports=self._ports)
         except ScanAborted:
             self._finish("interrupted", None)
             return
@@ -125,6 +133,7 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
         "error": None,
         "audit_head": None,
     }
+    port_tasks: list[tuple[str, bool]] = []  # (host address, finished)
     try:
         store = EngagementStore.read_only(store_path_)
     except sqlite3.Error:
@@ -138,6 +147,8 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
                 data["finished_at"] = record.finished_at
                 data["operator"] = record.operator
             for task in store.tasks(scan_id):
+                if task.stage == "ports":
+                    port_tasks.append((task.target, task.status != "pending"))
                 stage = data["stages"].get(task.stage)
                 if stage is None:
                     continue
@@ -173,6 +184,7 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
             store.close()
     pending = [s for s in STAGES if data["stages"][s]["done"] < data["stages"][s]["total"]]
     data["stage"] = pending[0] if pending else None
+    counted: dict[str, tuple[int, int]] = {}
     if job is not None and job.scan_id == scan_id:
         with job._lock:
             data["running"] = job.alive
@@ -183,4 +195,32 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
                 data["notes"] = job.notes
             if job.audit_head is not None:
                 data["audit_head"] = list(job.audit_head)
+            counted = dict(job.ports)
+        if counted:
+            data["stages"]["ports"] = _port_stage(data["stages"]["ports"], port_tasks, counted)
     return data
+
+
+def _port_stage(
+    hosts: dict[str, Any], tasks: list[tuple[str, bool]], counted: dict[str, tuple[int, int]]
+) -> dict[str, Any]:
+    """The port stage in ports rather than hosts: what the scanner reported for
+    the hosts it has started, and the same port count for the others."""
+    usual = max(total for _, total in counted.values())
+    done = total = 0
+    for address, finished in tasks:
+        seen = counted.get(address)
+        host_total = seen[1] if seen is not None else usual
+        total += host_total
+        if seen is not None:
+            # A host stopped early (timeout, back-off) keeps the count it reached.
+            done += seen[0]
+        elif finished:
+            done += host_total
+    return {
+        "done": done,
+        "total": total,
+        "unit": "ports",
+        "hosts_done": hosts["done"],
+        "hosts_total": hosts["total"],
+    }

@@ -17,13 +17,14 @@ returned as incomplete with a note saying what happened.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
 import structlog
 
-from sussus.discovery.base import ScanTarget
+from sussus.discovery.base import PortProgress, ScanTarget
 from sussus.discovery.models import Host, Service
 from sussus.discovery.nmap_xml import (
     NmapHost,
@@ -56,6 +57,68 @@ RUN_GRACE_S: Final = 60.0
 DISCOVERY_BASE_TIMEOUT_S: Final = 300.0
 _MAX_NOTE: Final = 300
 _MAX_STDERR: Final = 200
+
+
+# The <taskprogress> tasks that are the port scan itself (names as Nmap 7.94
+# writes them, checked 2026-12-07). Others (Service scan, NSE) come after it.
+_PORT_TASKS: Final = frozenset({"Connect Scan", "SYN Stealth Scan", "UDP Scan"})
+_SCANINFO = re.compile(rb'<scaninfo [^>]*\bnumservices="(\d{1,6})"')
+_TASK = re.compile(rb'<taskprogress task="([^"]{1,64})"[^>]*?\bpercent="(\d{1,3}(?:\.\d{1,4})?)"')
+_TAIL: Final = 512
+
+# Sees Nmap's stdout as it arrives (net.backend.OutputListener).
+type OutputListener = Callable[[bytes], None]
+
+
+class _PortCount:
+    """Ports checked on one host, read from Nmap's XML as it arrives.
+
+    Nmap reports a percentage of its port-scan task, so the count is that
+    share of the run's ports (``<scaninfo numservices>``). A run's ports count
+    in full once the run has ended, whatever it reported before."""
+
+    def __init__(self, progress: PortProgress, expected: list[int]) -> None:
+        self._progress = progress
+        self._expected = expected  # ports per run, replaced by Nmap's own count
+        self._run = -1
+        self._done_before = 0
+        self._in_run = 0
+        self._tail = b""
+        self._report()
+
+    def _report(self) -> None:
+        self._progress(self._done_before + self._in_run, sum(self._expected))
+
+    def listener(self) -> OutputListener:
+        self._run += 1
+        self._in_run = 0
+        self._tail = b""
+        return self._feed
+
+    def _feed(self, chunk: bytes) -> None:
+        text = self._tail + chunk
+        # Keep an unfinished element for the next chunk; a complete one ends in ">".
+        cut = text.rfind(b">") + 1
+        self._tail = text[cut:][-_TAIL:]
+        for match in _SCANINFO.finditer(text, 0, cut):
+            if self._run < len(self._expected):
+                self._expected[self._run] = int(match.group(1))
+        ports = self._expected[self._run] if self._run < len(self._expected) else 0
+        changed = False
+        for match in _TASK.finditer(text, 0, cut):
+            task = match.group(1).decode("ascii", "replace")
+            share = 1.0 if task not in _PORT_TASKS else min(float(match.group(2)), 100.0) / 100
+            count = max(self._in_run, round(share * ports))
+            if count != self._in_run:
+                self._in_run, changed = count, True
+        if changed:
+            self._report()
+
+    def run_ended(self) -> None:
+        if 0 <= self._run < len(self._expected):
+            self._done_before += self._expected[self._run]
+        self._in_run = 0
+        self._report()
 
 
 class NmapRunError(RuntimeError):
@@ -132,6 +195,7 @@ class NmapScanner:
         requested: Sequence[IPAddress],
         run_timeout: float,
         purpose: str,
+        on_output: OutputListener | None = None,
     ) -> _Outcome:
         """Run Nmap and parse its output. Only scope errors propagate."""
         # What Nmap may legitimately report on: the requested addresses that
@@ -147,7 +211,7 @@ class NmapScanner:
         asked = {str(address) for address in requested if self._net.in_scope(address)}
         try:
             result = await self._net.run_nmap(
-                command, requested, run_timeout=run_timeout, purpose=purpose
+                command, requested, run_timeout=run_timeout, purpose=purpose, on_output=on_output
             )
         except TimeoutError:
             # The backend has already terminated Nmap; its output is gone.
@@ -280,15 +344,21 @@ class NmapScanner:
         proto: Literal["tcp", "udp"],
         *,
         open_only: bool,
+        count: _PortCount | None = None,
     ) -> tuple[NmapHost | None, str]:
         """Run one port scan. Returns the host record and a note ("" = complete)."""
         label = f"{proto.upper()} scan"
-        outcome = await self._run(
-            command,
-            [address],
-            self._limits.host_timeout_s + RUN_GRACE_S,
-            f"{proto} port scan with version detection",
-        )
+        try:
+            outcome = await self._run(
+                command,
+                [address],
+                self._limits.host_timeout_s + RUN_GRACE_S,
+                f"{proto} port scan with version detection",
+                on_output=None if count is None else count.listener(),
+            )
+        finally:
+            if count is not None:
+                count.run_ended()
         run = outcome.run
         host = run.host(str(address)) if run is not None else None
         if outcome.problem:
@@ -313,7 +383,9 @@ class NmapScanner:
             return host, f"{label}: Nmap reported the host as {host.state}"
         return host, ""
 
-    async def scan_host(self, target: ScanTarget, ports: PortSpec) -> Host:
+    async def scan_host(
+        self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
+    ) -> Host:
         address = normalize_ip(target.address)
         ipv6 = address.version == 6
         # The port-scan budget is shared by the hosts scanned in parallel.
@@ -337,11 +409,21 @@ class NmapScanner:
 
         records: list[tuple[NmapHost | None, Literal["tcp", "udp"]]] = []
         notes: list[str] = []
-        tcp, note = await self._scan_protocol(address, command("ports"), "tcp", open_only=True)
+        count = None
+        if progress is not None:
+            expected = [ports.top if ports.top is not None else len(ports.ports)]
+            if self._info.raw_port_scan:
+                expected.append(len(UDP_PORTS))
+            count = _PortCount(progress, expected)
+        tcp, note = await self._scan_protocol(
+            address, command("ports"), "tcp", open_only=True, count=count
+        )
         records.append((tcp, "tcp"))
         notes.append(note)
         if self._info.raw_port_scan:
-            udp, note = await self._scan_protocol(address, command("udp"), "udp", open_only=False)
+            udp, note = await self._scan_protocol(
+                address, command("udp"), "udp", open_only=False, count=count
+            )
             records.append((udp, "udp"))
             notes.append(note)
 

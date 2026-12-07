@@ -2388,6 +2388,30 @@ Not verified:
 - sudo older than 1.9.12, and sudoers from LDAP or SSSD (the report says "sudoers file
   only").
 
+### Port count on the scan page (2026-12-07)
+
+The owner asked for the port stage to show ports checked out of ports to check, not hosts.
+Scanners take an optional `progress(done, total)` (`discovery/base.PortProgress`); the
+runner passes it per host (`on_ports`), and the UI's `ScanJob` keeps the latest pair per
+address in memory. `ui/jobs._port_stage` sums them: a host not started yet counts the usual
+total, a host stopped early keeps the count it reached. Hosts are still shown beside it.
+
+- Connect engine: exact, one call per port checked.
+- Nmap: port scans now carry `--stats-every 2s` (output only; on the option allow-list),
+  and `LiveBackend.run_nmap` hands stdout chunks to a listener as they arrive. The count is
+  `<taskprogress percent>` of the `Connect Scan`, `SYN Stealth Scan` or `UDP Scan` task
+  times the run's `<scaninfo numservices>`; any later task (Service scan) and the end of
+  the run count the run in full. Checked against Nmap 7.94 on 127.0.0.1: SYN, connect and
+  UDP runs write those names, the XML stays parseable, and a UI scan of 4000 TCP + 5 UDP
+  ports counted up in steps to 4005/4005.
+- Found while checking: Nmap 7.94 writes the progress lines only when the process has a
+  controlling terminal. Run from this session's shell, which has none, it wrote none; under
+  `script` it did, also with stdin and stdout redirected. `sussus ui` started from a
+  terminal has one; under a service or in CI the count stays at 0 until each run ends. Not
+  worked around (no pty for Nmap).
+- Not verified: Windows Nmap, and a run of several hosts in parallel against a real
+  network.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

@@ -675,7 +675,12 @@ class ScanSession:
         if loop is not None and stop is not None:
             loop.call_soon_threadsafe(stop.set)
 
-    def run(self, *, on_host: Callable[[Host], None] | None = None) -> ScanOutcome:
+    def run(
+        self,
+        *,
+        on_host: Callable[[Host], None] | None = None,
+        on_ports: Callable[[str, int, int], None] | None = None,
+    ) -> ScanOutcome:
         """Run the scan to its end (completed, interrupted or paused). Closes the store.
 
         Raises :class:`ScanAborted` after an abort (``KeyboardInterrupt``) and
@@ -732,7 +737,7 @@ class ScanSession:
                     durable=True,
                 )
                 try:
-                    summary = asyncio.run(self._run(audit, on_host))
+                    summary = asyncio.run(self._run(audit, on_host, on_ports))
                 finally:
                     head = audit.head
         except KeyboardInterrupt:
@@ -746,7 +751,12 @@ class ScanSession:
             self._store.close()
         return ScanOutcome(summary, head)
 
-    async def _run(self, audit: AuditLog, on_host: Callable[[Host], None] | None) -> ScanSummary:
+    async def _run(
+        self,
+        audit: AuditLog,
+        on_host: Callable[[Host], None] | None,
+        on_ports: Callable[[str, int, int], None] | None = None,
+    ) -> ScanSummary:
         request = self.request
         loaded = request.loaded
         eng = loaded.engagement
@@ -920,6 +930,7 @@ class ScanSession:
                 stop=stop,
                 skip_discovery=request.skip_discovery,
                 on_host=on_host,
+                on_ports=on_ports,
                 checks=None if engine_ is None else engine_.check_host,
                 web=web_stage,
                 ssh=ssh_stage,

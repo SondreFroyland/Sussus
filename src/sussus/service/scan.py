@@ -791,13 +791,15 @@ class ScanSession:
         scanner: Scanner
         exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
         if info is not None:
-            scanner = NmapScanner(net, info, limits, exclusions)
+            scanner = NmapScanner(
+                net, info, limits, exclusions, port_rate=request.planned.plan.port_rate
+            )
         else:
             # Port scanning has its own budget and no circuit breaker: an
             # unanswered port is a result, not a failing host.
             scan_net = GuardedNet(
                 guard,
-                port_scan_limiter(limits),
+                port_scan_limiter(limits, port_rate=request.planned.plan.port_rate),
                 backend,
                 audit,
                 connect_timeout=port_connect_timeout(limits),
@@ -861,7 +863,8 @@ class ScanSession:
                         mode="scripts",
                         ports=parse_ports(str(port)),
                         ipv6=":" in address,
-                        max_rate=max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
+                        max_rate=request.planned.plan.port_rate
+                        or max(1.0, limits.port_scan_pps / limits.max_hosts_parallel),
                         host_timeout_s=limits.host_timeout_s,
                         exclude_networks=exclusions,
                         scripts=scripts,

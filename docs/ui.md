@@ -75,6 +75,12 @@ sussus profiles show web          # the profile as YAML, with the checks it sele
 sussus scan engagement.yaml --profile tls [--ports 443,8443]   # --ports overrides the profile
 ```
 
+The port-scan budget (`port_scan_pps`, set by the speed) is shared by the hosts scanned at
+once: one host gets all of it, many hosts get `port_scan_pps / max_hosts_parallel` each.
+`full` on many hosts at a gentle speed can need longer per host than the host timeout
+(15 minutes); the dry run and the preview warn when that is likely, because a host that
+times out is reported without any open port.
+
 `--no-checks` is the same as a profile without checks. A resumed scan must use the
 profile it started with. The whole profile is stored with the scan; the `scan_authorized`
 and `dry_run` audit records name it and list the checks it selected, and the report names it.

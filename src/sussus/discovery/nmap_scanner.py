@@ -142,8 +142,13 @@ class NmapScanner:
         info: NmapInfo,
         limits: Limits,
         exclude_networks: Sequence[IPNetwork] = (),
+        *,
+        port_rate: float = 0.0,
     ) -> None:
         self._net = net
+        # Probes per second for one host (ScanPlan.port_rate); 0: the budget
+        # split over max_hosts_parallel.
+        self._port_rate = port_rate
         self._info = info
         self._limits = limits
         self._exclude = tuple(exclude_networks)
@@ -389,7 +394,9 @@ class NmapScanner:
         address = normalize_ip(target.address)
         ipv6 = address.version == 6
         # The port-scan budget is shared by the hosts scanned in parallel.
-        rate = max(1.0, self._limits.port_scan_pps / self._limits.max_hosts_parallel)
+        rate = self._port_rate or max(
+            1.0, self._limits.port_scan_pps / self._limits.max_hosts_parallel
+        )
 
         def command(mode: Literal["ports", "udp"]) -> NmapCommand:
             return build_command(

@@ -27,6 +27,7 @@ from sussus.service.scan import (
     finalize_findings,
 )
 from sussus.store.db import EngagementStore
+from sussus.ui.i18n import t
 
 log = structlog.get_logger(__name__)
 
@@ -170,6 +171,7 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
                             for s in host.services
                         ],
                         "note": host.note or "",
+                        "complete": host.complete,
                     }
                 )
             findings = store.findings(scan_id)
@@ -198,6 +200,14 @@ def progress(store_path_: Any, scan_id: str, job: ScanJob | None) -> dict[str, A
             counted = dict(job.ports)
         if counted:
             data["stages"]["ports"] = _port_stage(data["stages"]["ports"], port_tasks, counted)
+    # A host whose port scan did not finish reads like a host with nothing
+    # open: say so where the notes are, not only in the report.
+    incomplete = [
+        t("incomplete_host_note", address=host["address"], note=host["note"] or "no reason given")
+        for host in data["hosts"]
+        if not host["complete"]
+    ]
+    data["notes"] = incomplete + list(data["notes"])
     return data
 
 

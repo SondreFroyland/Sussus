@@ -229,7 +229,8 @@ class Limits(_Model):
     read_timeout_s: float = Field(default=10, gt=0, le=120)
     # Port scanning sends many tiny probes, so it has its own budget: total
     # probes per second across all hosts. It is split evenly between the
-    # hosts scanned in parallel.
+    # hosts scanned in parallel: max_hosts_parallel, or the plan's address
+    # count when that is smaller (scan.plan.port_rate_per_host).
     port_scan_pps: float = Field(default=300, ge=1, le=10000)
     # Give up on a host whose port scan takes longer than this.
     host_timeout_s: float = Field(default=900, ge=30, le=7200)

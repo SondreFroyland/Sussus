@@ -189,6 +189,12 @@ _EN: dict[str, str] = {
     "ssh_known_hosts": "known_hosts file: {path}",
     "ssh_pinned": "{n} pinned",
     "error": "Error",
+    "warning": "Warning",
+    "port_scan_incomplete": "port scan not complete",
+    "incomplete_host_note": (
+        "{address}: the port scan did not finish ({note}). Open ports, and the checks on "
+        "them, may be missing for this host."
+    ),
     "production_warning": (
         "WARNING: These web applications are marked PRODUCTION and get form submission "
         "(test data is left behind) or intrusive probes:"

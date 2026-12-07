@@ -153,6 +153,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes
   progress only with a controlling terminal (decision log "Port count on the scan page").
+- Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
+  nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits
+  `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`
+  when a host needs >= 80 % of the host timeout; the scan page marks incomplete hosts
+  (decision log "Port-scan budget, host timeout and incomplete hosts").
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

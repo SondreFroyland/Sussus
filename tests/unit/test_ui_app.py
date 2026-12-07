@@ -21,9 +21,11 @@ import pytest
 import yaml
 
 from sussus.audit.log import verify_audit_log
+from sussus.discovery.models import Host
+from sussus.store.db import EngagementStore
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest, UiResponse
-from sussus.ui.jobs import _port_stage
+from sussus.ui.jobs import _port_stage, progress
 from sussus.ui.security import COOKIE, Gate
 from tests.helpers import engagement_dict
 from tests.unit.test_cli_scan_ssh import PASSWORD, SshLab, ssh_lab
@@ -655,3 +657,31 @@ def test_port_stage_counts_ports_of_started_finished_and_waiting_hosts() -> None
         "hosts_done": 2,
         "hosts_total": 4,
     }
+
+
+def test_preview_warns_when_hosts_cannot_finish_their_port_scan(ui: UiApp) -> None:
+    form = own_system_form("1-65535", targets="10.0.0.0/28", speed="gentle")
+    page = body(post(ui, "/new", form))
+    # 16 addresses, 4 at a time: 25 probes/s each, about 44 minutes per host.
+    assert "65535 ports at 25 probes/s" in page
+    assert "host timeout of 15 min" in page
+    single = body(post(ui, "/new", own_system_form("1-65535", targets="10.0.0.5")))
+    assert "host timeout of" not in single
+
+
+def test_an_incomplete_host_is_marked_and_noted(tmp_path: Path) -> None:
+    store_path = tmp_path / "engagement.sqlite"
+    store = EngagementStore(store_path)
+    scan_id = store.create_scan(
+        engagement_id="X-1", engagement_sha256="0" * 64, operator="t", engine="nmap"
+    )
+    note = "TCP scan: Nmap did not finish the host within --host-timeout"
+    store.save_host(scan_id, Host(address="10.0.0.5", complete=False, note=note))
+    store.save_host(scan_id, Host(address="10.0.0.6"))
+    store.close()
+    data = progress(store_path, scan_id, None)
+    assert [h["complete"] for h in data["hosts"]] == [False, True]
+    (first, *_) = data["notes"]
+    assert first.startswith("10.0.0.5: the port scan did not finish (TCP scan: Nmap did not")
+    assert "may be missing" in first
+    assert not any("10.0.0.6" in n for n in data["notes"])

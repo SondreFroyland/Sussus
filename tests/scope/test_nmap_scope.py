@@ -895,3 +895,23 @@ class TestPortProgress:
         )
         # The fake's XML has no progress lines: each run counts when it ends.
         assert seen == [(0, 105), (100, 105), (105, 105)]
+
+
+class TestPortRate:
+    async def test_the_plans_rate_per_host_is_used(self) -> None:
+        backend = FakeBackend()
+        backend.nmap_handler = everything_is_up
+        guard = make_guard(INCLUDE, EXCLUDE)
+        scanner = NmapScanner(
+            make_net(guard, backend), UNPRIVILEGED, LIMITS, exclusions(guard), port_rate=300
+        )
+        await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
+        (options, _), *_ = backend.nmap_runs
+        assert option_value(options, "--max-rate") == "300"
+
+    async def test_without_it_the_budget_is_split_over_the_maximum(self) -> None:
+        backend = FakeBackend()
+        backend.nmap_handler = everything_is_up
+        await scanner_for(backend).scan_host(targets("10.20.0.5")[0], TOP_100)
+        (options, _), *_ = backend.nmap_runs
+        assert option_value(options, "--max-rate") == "30"

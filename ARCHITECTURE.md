@@ -2412,6 +2412,30 @@ total, a host stopped early keeps the count it reached. Hosts are still shown be
 - Not verified: Windows Nmap, and a run of several hosts in parallel against a real
   network.
 
+### Port-scan budget, host timeout and incomplete hosts (2026-12-07)
+
+The owner's scan of one web host with profile `full` ("Fast": `port_scan_pps` 1000,
+`max_hosts_parallel` 16) found no open port. The audit log showed why: Nmap got
+`--max-rate 62.5` (1000 / 16, although only one host was planned) for `-p 1-65535`, about
+17.5 minutes of probes against `--host-timeout 900s`. Nmap gave up on the host exactly 900 s
+later and kept none of its ports (`host_scanned`: `complete: false`, `open: []`); with no
+service there were no checks, and the scan page said "completed" with nothing about it.
+With the builder's presets, `full` could finish no host at any speed (62.5, 30 or 25
+probes/s per host).
+
+- The budget is split over the hosts that can be scanned at once:
+  `min(max_hosts_parallel, addresses in the plan)`, or `max_hosts_parallel` when names are
+  resolved at scan time (`scan/plan.py`, `ScanPlan.port_rate`). The hosts scanned at once
+  still never exceed `port_scan_pps` together. Nmap (`--max-rate`, also for check scripts)
+  and the connect engine's per-host limit take the plan's rate.
+- `ScanPlan.warnings`: when one host needs at least 80 % of the host timeout for its ports
+  at that rate (version detection comes on top), the dry run and the UI preview warn.
+- The scan page marks a host whose port scan did not finish ("port scan not complete" and
+  the scanner's note) and puts a line about it first under Notes.
+- Verified: unit tests, and a UI scan through Nmap 7.94 (root, so SYN and UDP) of
+  127.0.0.1, `1-65535` at "Fast": `--max-rate 1000`, the host complete with its 3 open
+  ports in 3 minutes, version detection included. Not verified: a real network.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

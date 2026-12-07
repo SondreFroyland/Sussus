@@ -151,7 +151,7 @@ never stored; this is the parsed result:
 | `status` | `ok` (logged in), a login failure (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `connect_failed`, `timeout`, `protocol_error`, `credential_unavailable`, `refused`), `ssh_port_closed` or `ambiguous_target` (two entries name the host: no login) |
 | `identity` | key type and SHA-256 fingerprint, or `password`; never the secret |
 | `host_key` | fingerprint of the host key the server proved (or offered, on a mismatch) |
-| `os` | `{id, version_id, codename, id_like, pretty_name}` from os-release, or null |
+| `os` | `{id, version_id, codename, id_like, pretty_name, name}` from os-release (`name` is `NAME`, absent in records before 2026-12-08), or null |
 | `kernel` | `{name, release, machine}` from `uname -s -r -m`, or null |
 | `package_format` | `dpkg`, `rpm`, `apk`, or null (OS not known: no package command ran) |
 | `inventory_complete` | true when the package command ran to the end with exit 0 and was not cut at `max_output` |

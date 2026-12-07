@@ -2730,14 +2730,18 @@ the `possible` guesses followed from 95.0 (Zerologon, SIGRed) down. Still open f
 scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985, and KEV guesses
 for services the host does not show (WSUS, the SMB client, win32k).
 
-The surviving MS15-034 guess carried no note at all, so its test did not end in
-`no_result`. A scan of a fake HTTPAPI server on 127.0.0.1:5985 (404, `Server:
-Microsoft-HTTPAPI/2.0`, the body HTTP.sys sends) gave exactly that: `no_result`
-"Microsoft server answered 404 without either marker", and the note. `correlate` noted
-only `no_result`; a test that failed (`error`) or did not run (`not_run`) left the guess
-silent. It now says which (`_gap`: no_result first, then error, then not_run; the spooler
-guess the same). What happened on .152 is still unknown: the owner's `check_runs` for
-5985 are asked for.
+The surviving MS15-034 guess looked as if it carried no note. The owner's `check_runs`
+for scan `8349a3a252b1` show `http-ms15-034` on 5985 ended in `no_result` ("Microsoft
+server answered 404 without either marker"), and a fake HTTPAPI server on 127.0.0.1:5985
+(404, `Server: Microsoft-HTTPAPI/2.0`, the body HTTP.sys sends) gave the same. With that
+run `correlate` adds "The direct test http-ms15-034 could not tell: ..." (checked through
+`finalize_findings` with a script). The evidence the owner pasted came from the older
+report (`9d1ad22449e5`): the `jq` ran before the newer report was written. A guess survives
+`no_result` by design; only `ran` drops it. Separately, `correlate` noted only
+`no_result`, so a test that failed (`error`) or did not run (`not_run`) left a guess
+silent; it now says which (`_gap`: no_result first, then error, then not_run; the spooler
+guess the same). `check_gaps` is not among the verdict's reasons on .152 because a firm
+serious finding decides the level first (`findings/verdict.py`).
 
 ### Windows KEV guesses the host does not show (2026-12-07)
 
@@ -2768,9 +2772,31 @@ deleting them. Each move is a stated rule, researched from primary sources the s
   check did not run cleanly the guess stays with "unknown". RTP suspects the flaw may not
   be specific to SMB (Kerberos); no other route is published.
 
-`_set_aside` adds the CVE to the host's summary finding (or makes one from the guess when
-the host has none). `diff` shows a set-aside guess as closed against an older scan (its
-version check ran); the summary lists it. Not run against .152 yet.
+`_set_aside` adds the CVE to the host's summary finding, under its own heading ("A setting
+of this host blocks the published exploit of these:"), or makes one from the guess when the
+host has none (with the guess's `via`, so `diff` can close it later).
+
+Reviewed adversarially the same day (two reviewers, each finding verified by a third
+agent; seven confirmed, all fixed):
+
+- The summary's description was cut at 2000 characters; it is the only list of its CVEs
+  (Server 2008 R2 sets aside about 110), so ids fell off and `_set_aside` then counted
+  fewer. It is no longer cut.
+- The WSUS rule took ports the scan never probed as closed: 8530 and 8531 are in neither
+  Nmap's top 1000 nor the connect engine's list. `windows_findings` now gets the TCP ports
+  of an explicit port list (`scanned`; None for a top-N list) and sets the guess aside only
+  when all four ports were scanned on a complete host; otherwise the guess stays and says
+  which ports were not scanned. On the owner's default (top-1000) scan the WSUS guess
+  therefore stays; `--ports` with 80,443,8530,8531 settles it.
+- A summary made by `_set_aside` had no `via`; `diff` called a set-aside guess "closed".
+  It is now not re-tested [`set_aside`] with the summary's title.
+- The signing case was filed under "These need a service this host did not show".
+- Two documentation errors: the MS15-034 paragraph above, and the priority text, which
+  said version matches use the lower KEV band. The band follows confidence: the SSH stage's
+  `ssh-package-update` and `kernel-reboot-pending` are `confirmed` (the distribution's own
+  fixed version against the installed package) and use the upper band.
+
+Not run against .152 yet.
 
 ## 18. Known limits of what I can verify
 

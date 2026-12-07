@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -87,8 +87,10 @@ def windows(version: str) -> Component:
                      seen_at="the SMB2 NTLM challenge", display_name="Windows")  # fmt: skip
 
 
-def kev_cves(db: VulnDb, target: Host, version: str) -> set[str]:
-    found = windows_findings(db, target, SMB, windows(version), NOW)
+def kev_cves(
+    db: VulnDb, target: Host, version: str, scanned: frozenset[int] | None = None
+) -> set[str]:
+    found = windows_findings(db, target, SMB, windows(version), NOW, scanned)
     return {f.cve[0] for f in found if f.plugin_id == KEV_PLUGIN_ID}
 
 
@@ -117,8 +119,11 @@ def test_server_2008_r2_domain_controller(db: VulnDb) -> None:
 
 
 def test_server_2012_r2_and_2012(db: VulnDb) -> None:
-    # BlueKeep stops at 2008 R2; WSUS (CVE-2025-59287) is set aside: no WSUS port is open.
-    expected = {"CVE-2017-0143", "CVE-2017-0144", "CVE-2020-1472", "CVE-2025-33073"}
+    # BlueKeep stops at 2008 R2. WSUS (CVE-2025-59287, 2012 and later) stays a guess while
+    # the port list is unknown (test_wsus_flaw_needs_its_ports_scanned_or_iis).
+    expected = {
+        "CVE-2017-0143", "CVE-2017-0144", "CVE-2020-1472", "CVE-2025-33073", "CVE-2025-59287",
+    }  # fmt: skip
     assert kev_cves(db, DC, "6.3.9600") == expected
     assert kev_cves(db, DC, "6.2.9200") == expected
 
@@ -132,8 +137,10 @@ def test_windows_7_is_not_a_domain_controller(db: VulnDb) -> None:
 def test_newer_releases_get_only_what_names_them(db: VulnDb) -> None:
     # 10.0.17763: Server 2019 or Windows 10 1809. Only ZeroLogon names Server 2019;
     # MS17-010 names Windows 10 up to 1607, not 1809.
-    assert kev_cves(db, host(), "10.0.17763") == {"CVE-2020-1472", "CVE-2025-33073"}
-    assert kev_cves(db, host(), "10.0.26100") == {"CVE-2025-33073"}
+    assert kev_cves(db, host(), "10.0.17763") == {
+        "CVE-2020-1472", "CVE-2025-33073", "CVE-2025-59287",
+    }  # fmt: skip
+    assert kev_cves(db, host(), "10.0.26100") == {"CVE-2025-33073", "CVE-2025-59287"}
 
 
 def test_kev_finding_is_possible_and_says_why(db: VulnDb) -> None:
@@ -193,14 +200,18 @@ def test_local_kev_cves_are_one_info_finding(db: VulnDb) -> None:
     assert not {"CVE-2018-8120", "CVE-2015-2360"} & kev_cves(db, WORKSTATION, "6.1.7601")
 
 
-def test_wsus_flaw_needs_a_wsus_port_or_iis(db: VulnDb) -> None:
+WSUS_SCANNED = frozenset({88, 445, 80, 443, 8530, 8531, 5985})
+
+
+def test_wsus_flaw_needs_its_ports_scanned_or_iis(db: VulnDb) -> None:
     """The owner's DC (2026-12-07): CVE-2025-59287 (WSUS) on a host with no WSUS port."""
-    found = windows_findings(db, DC, SMB, windows("6.3.9600"), NOW)
+    found = windows_findings(db, DC, SMB, windows("6.3.9600"), NOW, WSUS_SCANNED)
     [other] = [f for f in found if f.plugin_id == KEV_OTHER_PLUGIN_ID]
     assert other.title.startswith("2 more exploited")  # 59287 and the Win32k 2015-2360
     assert (
         "These need a service this host did not show: CVE-2025-59287 (needs the WSUS server "
-        "role: none of its ports (80, 443, 8530, 8531) and no IIS service is open)."
+        "role: its ports (80, 443, 8530, 8531) were scanned and none is open, nor is any IIS "
+        "service)."
     ) in other.description
     assert "a service this host did not show" in other.evidence.summary
     for service in (
@@ -208,10 +219,31 @@ def test_wsus_flaw_needs_a_wsus_port_or_iis(db: VulnDb) -> None:
         Service(port=443, name="https"),
         Service(port=9530, name="http", product="Microsoft IIS httpd 8.5"),  # moved ports
     ):
-        assert "CVE-2025-59287" in kev_cves(db, host(*DC.services[1:], service), "6.3.9600")
+        target = host(*DC.services[1:], service)
+        assert "CVE-2025-59287" in kev_cves(db, target, "6.3.9600", WSUS_SCANNED)
     # Not WSUS: an HTTPAPI port (WinRM) is not IIS.
     winrm = Service(port=5985, name="http", product="Microsoft HTTPAPI httpd 2.0")
-    assert "CVE-2025-59287" not in kev_cves(db, host(*DC.services[1:], winrm), "6.3.9600")
+    target = host(*DC.services[1:], winrm)
+    assert "CVE-2025-59287" not in kev_cves(db, target, "6.3.9600", WSUS_SCANNED)
+
+
+@pytest.mark.parametrize(
+    ("scanned", "complete", "said"),
+    [
+        (None, True, "(80, 443, 8530, 8531) was in the scan's port list"),  # top-1000
+        (frozenset({80, 443, 445}), True, "(8530, 8531) was in the scan's port list"),
+        (WSUS_SCANNED, False, "the host's scan did not finish"),
+    ],
+)  # fmt: skip
+def test_wsus_flaw_stays_when_its_ports_were_not_all_scanned(
+    db: VulnDb, scanned: frozenset[int] | None, complete: bool, said: str
+) -> None:
+    """8530/8531 are in neither Nmap's top 1000 nor the connect engine's list."""
+    target = DC.model_copy(update={"complete": complete})
+    found = windows_findings(db, target, SMB, windows("6.3.9600"), NOW, scanned)
+    [guess] = [f for f in found if f.cve == ("CVE-2025-59287",)]
+    assert guess.plugin_id == KEV_PLUGIN_ID
+    assert said in guess.evidence.summary and "the WSUS server role" in guess.evidence.summary
 
 
 def metric(vector: str, version: str = "3.1", source: str = "nvd") -> Metric:
@@ -512,14 +544,15 @@ def test_smb_reflection_flaw_follows_smb_signing(db: VulnDb) -> None:
     result = correlate(found, required, [DC])
     assert guess.id in result.dropped
     [moved] = [f for f in result.changed if f.plugin_id == KEV_OTHER_PLUGIN_ID]
-    assert moved.id == summary.id and moved.title.startswith("3 more exploited")
+    assert moved.id == summary.id and moved.title.startswith("2 more exploited")
     assert moved.description.endswith(
-        "; CVE-2025-33073 (the published exploit relays the host's own login back to it over "
-        "SMB, and the host requires SMB signing (smb-signing-not-required ran and found it "
-        "required))."
+        " A setting of this host blocks the published exploit of these: CVE-2025-33073 (the "
+        "published exploit relays the host's own login back to it over SMB, and the host "
+        "requires SMB signing (smb-signing-not-required ran and found it required))."
     )
+    assert "did not show" not in moved.description
     assert moved.evidence.summary.startswith("The SMB2 NTLM challenge reports Windows 6.3.9600")
-    assert "; 3 CVEs in CISA's KEV catalogue" in moved.evidence.summary
+    assert "; 2 CVEs in CISA's KEV catalogue" in moved.evidence.summary
     # Saved and run again: nothing more to do.
     rest = [moved if f.id == moved.id else f for f in found if f.id not in result.dropped]
     again = correlate(rest, required, [DC])
@@ -540,10 +573,11 @@ def test_smb_reflection_flaw_follows_smb_signing(db: VulnDb) -> None:
 def test_smb_reflection_flaw_makes_a_summary_when_there_is_none() -> None:
     guess = kev("CVE-2025-33073").model_copy(
         update={
+            "via": "windows-version",
             "evidence": Evidence(
                 summary="The SMB2 NTLM challenge reports Windows 10.0.26100 (Windows Server "
                 "2025); nvd list Windows Server 2025 as affected, and CISA lists it."
-            )
+            ),
         }
     )
     result = correlate([guess], [check_run("smb-signing-not-required", "ran")], [host()])
@@ -556,3 +590,27 @@ def test_smb_reflection_flaw_makes_a_summary_when_there_is_none() -> None:
         "The SMB2 NTLM challenge reports Windows 10.0.26100 (Windows Server 2025); 1 CVEs"
     )
     assert made.severity is Severity.INFO
+    assert made.via == guess.via == "windows-version"  # diff needs it to close the summary
+
+
+def test_a_long_summary_keeps_every_cve() -> None:
+    """Server 2008 R2 lists about 110 local KEV CVEs: the description is the summary's
+    only list of them and is never cut, and adding one counts one more."""
+    from sussus.matching.windows import _other_finding, _set_aside
+
+    many = [f"CVE-2016-{n:04d}" for n in range(1000, 1130)]
+    place: tuple[str, str | None, Literal["tcp"], int] = ("192.0.2.10", None, "tcp", 445)
+    labels = "Windows Server 2008 R2 SP1 or Windows 7 SP1"
+    prefix = f"The SMB2 NTLM challenge reports Windows 6.1.7601 ({labels})"
+    summary = _other_finding(place, many, [("CVE-2025-59287", "why")], [], prefix, labels, NOW)
+    assert all(c in summary.description for c in many) and len(summary.description) > 2000
+    assert summary.title.startswith("131 more")
+    guess = kev("CVE-2025-33073").model_copy(update={"evidence": Evidence(summary=prefix)})
+    moved = _set_aside(summary, guess, "signing")
+    assert moved.title.startswith("132 more") and "; 132 CVEs" in moved.evidence.summary
+    assert moved.description.endswith(" A setting of this host blocks the published exploit "
+                                      "of these: CVE-2025-33073 (signing).")  # fmt: skip
+    again = _set_aside(moved, kev("CVE-2017-0101"), "signing")
+    assert again.title.startswith("133 more") and again.description.endswith(
+        "CVE-2025-33073 (signing); CVE-2017-0101 (signing)."
+    )

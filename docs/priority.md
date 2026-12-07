@@ -17,9 +17,11 @@ otherwise:                   priority = 90 * (0.5 * E + 0.5 * C)
 ```
 
 "Confirmed" is the finding's confidence: a check saw the flaw (`smb-ms17-010`
-found EternalBlue). Version matches are `possible` (or `probable`) and use the
-lower band. Until 2026-12-07 every KEV finding scored `90 + 10 * C`; see "What
-was tuned".
+found EternalBlue), or the authenticated SSH stage compared the distribution's own
+fixed version with the installed package (`ssh-package-update`,
+`kernel-reboot-pending`). Network version matches (`cve-version-match`, the Windows
+KEV guesses) are `possible` (or `probable`) and use the lower band. Until 2026-12-07
+every KEV finding scored `90 + 10 * C`; see "What was tuned".
 
 The result is rounded to one decimal. Severity band midpoints, used when a
 finding has a severity but no CVSS 3.1/4.0 score: Critical 9.5, High 8.0,

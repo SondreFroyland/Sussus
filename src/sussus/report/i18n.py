@@ -225,8 +225,10 @@ _EN: dict[str, str] = {
     ),
     "priority_text_2": (
         "Vulnerabilities in CISA's catalogue of known exploited vulnerabilities (KEV) score "
-        "95 + 5 × C when a check confirmed them and 90 + 5 × C when they are matched from a "  # noqa: RUF001
-        "version, and therefore always come first, the confirmed ones before the guesses. "
+        "95 + 5 × C when they are confirmed (a check saw the flaw, or the distribution's fixed "  # noqa: RUF001
+        "version is newer than the installed package) and 90 + 5 × C otherwise (a match on a "  # noqa: RUF001
+        "version seen over the network), and therefore always come first, the confirmed ones "
+        "before the guesses. "
         "Other findings score 90 × (0.5 × E + 0.5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -493,6 +495,10 @@ _EN: dict[str, str] = {
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
+    "reason_set_aside": (
+        "The new scan lists it in the summary of exploited vulnerabilities this host shows no "
+        "way in for; it was set aside, not fixed"
+    ),
     "reason_callback_not_proof": (
         "SSRF is seen only when the target calls back; no call is not proof it is fixed"
     ),
@@ -729,8 +735,10 @@ _NB: dict[str, str] = {
     ),
     "priority_text_2": (
         "Sårbarheter i CISAs katalog over kjent utnyttede sårbarheter (KEV) får "
-        "95 + 5 × C når en sjekk har bekreftet dem og 90 + 5 × C når de er funnet ut fra en "  # noqa: RUF001
-        "versjon, og kommer derfor alltid først, de bekreftede foran gjetningene. "
+        "95 + 5 × C når de er bekreftet (en sjekk så feilen, eller distribusjonens rettede "  # noqa: RUF001
+        "versjon er nyere enn den installerte pakken) og 90 + 5 × C ellers (treff på en "  # noqa: RUF001
+        "versjon sett over nettet), og kommer derfor alltid først, de bekreftede foran "
+        "gjetningene. "
         "Andre funn får 90 × (0,5 × E + 0,5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -996,6 +1004,10 @@ _NB: dict[str, str] = {
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",
+    "reason_set_aside": (
+        "Den nye skanningen fører den opp i samlefunnet for utnyttede sårbarheter verten ikke "
+        "viser noen vei inn for; den ble lagt til side, ikke rettet"
+    ),
     "reason_callback_not_proof": (
         "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
         "at det er rettet"

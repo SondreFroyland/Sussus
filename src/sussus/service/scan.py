@@ -901,11 +901,15 @@ class ScanSession:
                     json.dumps(data, indent=1), encoding="utf-8"
                 )
 
+            spec = request.planned.ports
+            # The TCP ports the port list names; a top-N list is not known here.
+            scanned = frozenset(spec.ports) if spec.top is None else None
+
             def components(host: Host, service: Service, part: Component) -> list[Finding]:
                 # Local lookup only: the library and version never leave this machine.
                 with VulnDb(vulndb_path, read_only=True) as vdb:
                     if part.ecosystem == "windows":
-                        return windows_findings(vdb, host, service, part, utc_now())
+                        return windows_findings(vdb, host, service, part, utc_now(), scanned)
                     return component_findings(vdb, host, service, part, utc_now())
 
             engine_ = CheckEngine(

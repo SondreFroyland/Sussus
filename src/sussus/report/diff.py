@@ -76,6 +76,10 @@ brackets):
      the service, and ``windows-version`` must have reported a version there
      again: a Windows update that changes no build, or a database sync, closes
      a KEV finding only when it is gone from the newer match;
+   - a ``windows-kev`` guess whose CVE the newer scan lists in the host's
+     ``windows-kev-other`` summary was set aside, not fixed (a role the host does
+     not show, a setting that blocks the exploit, a local-only description) ->
+     not re-tested [``set_aside``], the summary's title as detail;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -127,6 +131,8 @@ from sussus.matching.distro import PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID, finding_
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
@@ -280,6 +286,19 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
+        summary = next(
+            (
+                g
+                for g in new.findings
+                if g.host == f.host
+                and g.plugin_id == WINDOWS_KEV_OTHER_PLUGIN_ID
+                and f.cve[0] in g.description
+            ),
+            None,
+        )
+        if summary is not None:
+            return not_retested("set_aside", summary.title)
     if f.via == _WINDOWS_VIA:
         checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
     else:
@@ -442,6 +461,7 @@ _REASONS = {
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
+    "set_aside": "set aside into the summary finding, not fixed",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw

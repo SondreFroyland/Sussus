@@ -883,3 +883,26 @@ class TestWindowsFindings:
         runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
         entry = self.entry(runs=runs, reported=False)
         assert entry.detail == f"{WINDOWS_VIA}: no version reported"
+
+    def test_a_guess_set_aside_is_not_closed(self) -> None:
+        """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the
+        summary finding; the host was not patched (decision log, 2026-12-07)."""
+        guess = finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+            update={"cve": ("CVE-2025-33073",)}
+        )
+        other = finding("windows-kev-other", port=445, via=WINDOWS_VIA, title="2 more").model_copy(
+            update={"description": "... blocks the published exploit of these: CVE-2025-33073 (x)."}
+        )
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        seen = [finding(WINDOWS_VIA, port=445), other]
+        new = snapshot("new", findings=seen, hosts=[host(445)], runs=runs)
+        result = diff_scans(snapshot("old", findings=[guess], hosts=[host(445)]), new)
+        [entry] = [e for e in result.entries if e.finding.id == guess.id]
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "set_aside", "2 more",
+        )  # fmt: skip
+        # Another CVE's guess that is gone is closed as before.
+        other_cve = guess.model_copy(update={"cve": ("CVE-2020-1472",)})
+        result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
+        [entry] = [e for e in result.entries if e.finding.id == guess.id]
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")

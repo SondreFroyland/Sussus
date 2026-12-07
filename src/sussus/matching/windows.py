@@ -71,9 +71,11 @@ VIA_PLUGIN_ID = "windows-version"  # the check that reads the version (plugins_b
 KEV_VENDOR = "Microsoft"
 OTHER_SUMMARY = (
     "{count} CVEs in CISA's KEV catalogue name it but need local access, an adjacent network, "
-    "a user's action (CVSS) or a service this host did not show."
+    "a user's action (CVSS) or a service this host did not show, or a setting of the host "
+    "blocks the published exploit."
 )
 NOT_SHOWN = "These need a service this host did not show:"
+BLOCKED = "A setting of this host blocks the published exploit of these:"
 EOL_SEVERITY_SOURCE = "end of life (endoflife.date)"
 
 
@@ -234,9 +236,18 @@ def _cpe_version(cpe: str) -> str:
 
 
 def windows_findings(
-    db: VulnDb, host: Host, service: Service, component: Component, now: datetime
+    db: VulnDb,
+    host: Host,
+    service: Service,
+    component: Component,
+    now: datetime,
+    scanned: frozenset[int] | None = None,
 ) -> list[Finding]:
-    """End of life and KEV findings for the Windows version a check read on ``service``."""
+    """End of life and KEV findings for the Windows version a check read on ``service``.
+
+    ``scanned``: the TCP ports the scan's port list named (None for a top-N list,
+    whose members this module cannot know). A CVE that needs a server role is set
+    aside only when every port of that role was scanned and none is open."""
     build = build_of(component.version)
     if build is None:
         return []
@@ -266,15 +277,17 @@ def windows_findings(
         if not remote(record.metrics) or local_only(record):
             other.append(cve_id)
             continue
-        missing = missing_service(record, host)
-        if missing is not None:
-            absent.append((cve_id, missing))
+        missing = missing_service(record, host, scanned)
+        if missing is not None and missing[0]:
+            absent.append((cve_id, missing[1]))
             continue
-        findings.append(_kev_finding(db, host, service, record, named, seen, labels, now))
+        note = "" if missing is None else missing[1]
+        findings.append(_kev_finding(db, host, service, record, named, seen, labels, now, note))
     if other or absent:
         hostname = host.hostnames[0] if host.hostnames else None
         place = (host.address, hostname, service.proto, service.port)
-        findings.append(_other_finding(place, other, absent, f"{seen} ({labels})", labels, now))
+        prefix = f"{seen} ({labels})"
+        findings.append(_other_finding(place, other, absent, [], prefix, labels, now))
     return findings
 
 
@@ -303,6 +316,7 @@ def _kev_finding(
     seen: str,
     labels: str,
     now: datetime,
+    note: str = "",
 ) -> Finding:
     cve_id = record.cve_id
     metrics = _usable(record.metrics)
@@ -327,7 +341,7 @@ def _kev_finding(
         f"{seen} ({labels}); {', '.join(sources)} list {' and '.join(which)} as affected, and "
         f"CISA lists {cve_id} as exploited in the wild. The patch level (build revision) is "
         "not visible from the network: the host is affected unless the update that fixes it "
-        "is installed."
+        f"is installed.{f' {note}' if note else ''}"
     )
     return Finding(
         id=Finding.new_id(host.address, service.proto, service.port, KEV_PLUGIN_ID, cve_id),
@@ -395,8 +409,12 @@ PREREQUISITES: tuple[Prerequisite, ...] = (
 )
 
 
-def missing_service(record: CveRecord, host: Host) -> str | None:
-    """Why the host does not show what the CVE needs, or None when it might."""
+def missing_service(
+    record: CveRecord, host: Host, scanned: frozenset[int] | None
+) -> tuple[bool, str] | None:
+    """For a CVE that needs a server role the host shows no sign of: ``(True, reason)``
+    when every port of the role was scanned (set it aside), ``(False, note)`` when some
+    were not (keep the guess, say so). None when the role may be there."""
     text = f"{record.title} {record.description}"
     services = [s for s in host.services if s.proto == "tcp" and s.state == "open"]
     for need in PREREQUISITES:
@@ -405,7 +423,21 @@ def missing_service(record: CveRecord, host: Host) -> str | None:
         if any(s.port in need.ports or need.product.search(s.product) for s in services):
             continue
         ports = ", ".join(str(p) for p in sorted(need.ports))
-        return f"needs {need.role}: none of its ports ({ports}) and no IIS service is open"
+        unscanned = sorted(need.ports - scanned) if scanned is not None else sorted(need.ports)
+        if scanned is None or unscanned or not host.complete:
+            which = ", ".join(str(p) for p in unscanned) if scanned is not None else ports
+            return False, (
+                f"It needs {need.role}, which this scan cannot rule out: no IIS service was "
+                f"seen, but not every port it uses ({which}) was in the scan's port list "
+                "(a top-N list counts as not naming them)."
+                if host.complete
+                else f"It needs {need.role}; the host's scan did not finish."
+            )
+        return (
+            True,
+            f"needs {need.role}: its ports ({ports}) were scanned and none is open, nor is any "
+            "IIS service",
+        )
     return None
 
 
@@ -428,13 +460,17 @@ def _other_finding(
     place: _Place,
     cve_ids: list[str],
     absent: list[tuple[str, str]],
+    blocked: list[tuple[str, str]],
     prefix: str,
     labels: str,
     now: datetime,
+    via: str = "",
 ) -> Finding:
     """One Info finding for the KEV CVEs of the release that need more than the network,
-    or a service the host does not show."""
-    count = len(cve_ids) + len(absent)
+    or a service the host does not show, or whose exploit a setting of the host blocks.
+
+    The description is the finding's only list of these CVEs: it is never cut."""
+    count = len(cve_ids) + len(absent) + len(blocked)
     description = (
         f"CISA lists these vulnerabilities as exploited in the wild, and Microsoft or NVD list "
         f"{labels} as affected."
@@ -447,6 +483,8 @@ def _other_finding(
         )
     if absent:
         description += f" {NOT_SHOWN} {_absent_text(absent)}."
+    if blocked:
+        description += f" {BLOCKED} {_absent_text(blocked)}."
     address, hostname, proto, port = place
     return Finding(
         id=Finding.new_id(address, proto, port, KEV_OTHER_PLUGIN_ID),
@@ -460,7 +498,8 @@ def _other_finding(
         severity_source="plugin",
         confidence=Confidence.POSSIBLE,
         evidence=Evidence(summary=f"{prefix}; {OTHER_SUMMARY.format(count=count)}"[:1000]),
-        description=description[:2000],
+        description=description,
+        via=via,
         remediation=(
             "Install Microsoft's current cumulative update; if the release no longer receives "
             "updates, upgrade it."
@@ -702,14 +741,17 @@ def _set_aside(summary: Finding | None, guess: Finding, why: str) -> Finding:
         found = re.search(r"\(([^()]+)\)$", prefix)
         labels = found.group(1) if found else "this Windows release"
         place = (guess.host, guess.hostname, guess.proto, guess.port)
-        return _other_finding(place, [], [(cve, why)], prefix, labels, guess.last_seen)
+        return _other_finding(
+            place, [], [], [(cve, why)], prefix, labels, guess.last_seen, via=guess.via
+        )
     description = summary.description
     if cve in description:
         return summary
-    if NOT_SHOWN in description:
+    # Only this function writes the BLOCKED section, always last: extend it in place.
+    if BLOCKED in description:
         description = f"{description.rstrip('.')}; {cve} ({why})."
     else:
-        description = f"{description} {NOT_SHOWN} {cve} ({why})."
+        description = f"{description} {BLOCKED} {cve} ({why})."
     count = _cve_count(description)
     head = summary.evidence.summary.split("; ", 1)[0]
     evidence = summary.evidence.model_copy(

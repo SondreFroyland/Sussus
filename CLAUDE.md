@@ -182,9 +182,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   check findings, confirmed before guesses"). Verified on .152 the same day: EternalBlue first
   (99.9, KEV, EPSS 1.00), the Zerologon and SIGRed guesses next (95.0).
 - Windows KEV guesses the host does not show (2026-12-07, owner's choice): set aside into
-  `windows-kev-other`: "allows local users" (CVE-2015-2360), WSUS without a WSUS port or
-  IIS (CVE-2025-59287), and CVE-2025-33073 only when `smb-signing-not-required` found
-  signing required (it is an authenticated remote attack otherwise). A no_result,
+  `windows-kev-other`: "allows local users" (CVE-2015-2360), WSUS (CVE-2025-59287) only
+  when an explicit port list scanned 80, 443, 8530 and 8531, none is open and no IIS is
+  seen (a top-N scan keeps the guess), and CVE-2025-33073 only when
+  `smb-signing-not-required` found signing required (an authenticated remote attack
+  otherwise). `diff` reason `set_aside`. Reviewed adversarially (7 fixes). A no_result,
   error or not_run direct test now notes the guess. Decision log entry of that name.
 - Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
   nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits

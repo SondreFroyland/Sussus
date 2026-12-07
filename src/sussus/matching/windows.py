@@ -25,7 +25,12 @@ vulnerability here is "possible". Two kinds of finding:
   and R2 SP1; Windows 7 SP1; ... Windows Server 2012 Gold and R2", product
   "Windows SMB"). A statement counts when its CPE product (and version) or its
   text names the release, it says "affected", and any build it states is the
-  release's build.
+  release's build. Only CVEs that can be attacked over the network without a
+  user's action (``remote``: a CVSS vector with AV:N and UI:N) get a finding
+  of their own; the others are one Info finding (``windows-kev-other``)
+  listing them. Measured against the full catalogue (2026-12-04, 392
+  Microsoft CVEs, CVE List records only): Server 2008 R2 is named by 127, of
+  which 17 are remote; Server 2022 by 107 and 8.
 
 The release table below was built from endoflife.date (cycles, builds), NVD's
 CPE dictionary (product names, checked 2026-12-07) and the CNA records of
@@ -51,9 +56,10 @@ from sussus.matching.eol import _date, _is_eol, _newest_supported
 from sussus.matching.matcher import _band, _references, _title, _usable
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Affected, EolProduct, EolRelease
+from sussus.vulndb.models import Affected, CveRecord, EolProduct, EolRelease, Metric
 
 KEV_PLUGIN_ID = "windows-kev"
+KEV_OTHER_PLUGIN_ID = "windows-kev-other"
 EOL_PLUGIN_ID = "windows-eol"
 VIA_PLUGIN_ID = "windows-version"  # the check that reads the version (plugins_builtin)
 KEV_VENDOR = "Microsoft"
@@ -127,19 +133,23 @@ RELEASES: tuple[Release, ...] = (
     *(
         _client(f"10-{v}", f"Windows 10 version {v.upper()}", f"10.0.{b}", _editions(f"10-{v}"),
                 f"windows_10_{v}", rf"windows 10 version {v}\b")
-        for v, b in (("1507", 10240), ("1607", 14393), ("1809", 17763), ("2004", 19041),
-                     ("20h2", 19042), ("21h1", 19043), ("21h2", 19044), ("22h2", 19045))
+        for v, b in (("1507", 10240), ("1511", 10586), ("1607", 14393), ("1703", 15063),
+                     ("1709", 16299), ("1803", 17134), ("1809", 17763), ("1903", 18362),
+                     ("1909", 18363), ("2004", 19041), ("20h2", 19042), ("21h1", 19043),
+                     ("21h2", 19044), ("22h2", 19045))
     ),
     *(
         _client(f"11-{v}", f"Windows 11 version {v.upper()}", f"10.0.{b}", _editions(f"11-{v}"),
                 f"windows_11_{v}", rf"windows 11 version {v}\b")
         for v, b in (("21h2", 22000), ("22h2", 22621), ("23h2", 22631), ("24h2", 26100),
-                     ("25h2", 26200))
+                     ("25h2", 26200), ("26h2", 26300), ("26h1", 28000))
     ),
 )  # fmt: skip
 
 _SERVER_HINT = re.compile(r"windows server|active directory", re.IGNORECASE)
 _CLIENT_HINT = re.compile(r"windows (?:xp|vista|7|8|8\.1|10|11)\b", re.IGNORECASE)
+_REMOTE = re.compile(r"(?:^|/)AV:N(?:/|$)")
+_NO_UI = re.compile(r"(?:^|/)UI:N(?:/|$)")
 _BUILD = re.compile(r"^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,5})(?:\.[0-9]{1,6})?$")
 
 
@@ -228,6 +238,7 @@ def windows_findings(
     eol = _eol_finding(db, host, service, releases, build, seen, labels, now)
     if eol is not None:
         findings.append(eol)
+    other: list[str] = []
     for cve_id in db.kev_ids(KEV_VENDOR):
         named = [
             (row.source, r)
@@ -235,26 +246,47 @@ def windows_findings(
             for r in releases
             if names_release(row, r)
         ]
-        if named:
-            finding = _kev_finding(db, host, service, cve_id, named, seen, labels, now)
-            if finding is not None:
-                findings.append(finding)
+        if not named:
+            continue
+        record = db.cve(cve_id)
+        if record is None or record.state == "REJECTED":
+            continue
+        if not remote(record.metrics):
+            other.append(cve_id)
+            continue
+        findings.append(_kev_finding(db, host, service, record, named, seen, labels, now))
+    if other:
+        findings.append(_other_finding(host, service, other, seen, labels, now))
     return findings
+
+
+def remote(metrics: tuple[Metric, ...]) -> bool:
+    """Whether a CVE can be attacked over the network without a user's action.
+
+    True when any stored CVSS 3.x or 4.0 vector says AV:N and UI:N (sources
+    disagree: Microsoft scores Zerologon AV:L, NVD AV:N), or when there is only
+    a CVSS 2.0 vector with AV:N (2.0 has no user-interaction metric), or no
+    vector at all: what cannot be told apart is shown, not hidden."""
+    usable = _usable(metrics)
+    modern = [m for m in usable if m.cvss_version != "2.0"]
+    if modern:
+        return any(_REMOTE.search(m.vector) and _NO_UI.search(m.vector) for m in modern)
+    if usable:
+        return any(_REMOTE.search(m.vector) for m in usable)
+    return True
 
 
 def _kev_finding(
     db: VulnDb,
     host: Host,
     service: Service,
-    cve_id: str,
+    record: CveRecord,
     named: list[tuple[str, Release]],
     seen: str,
     labels: str,
     now: datetime,
-) -> Finding | None:
-    record = db.cve(cve_id)
-    if record is None or record.state == "REJECTED":
-        return None
+) -> Finding:
+    cve_id = record.cve_id
     metrics = _usable(record.metrics)
     severity, severity_source = Severity.UNRATED, "none"
     if metrics:
@@ -303,6 +335,43 @@ def _kev_finding(
             "updates, upgrade or isolate the host."
         ),
         references=_references(record),
+        first_seen=now,
+        last_seen=now,
+    )
+
+
+def _other_finding(
+    host: Host, service: Service, cve_ids: list[str], seen: str, labels: str, now: datetime
+) -> Finding:
+    """One Info finding for the KEV CVEs of the release that need more than the network."""
+    listed = ", ".join(cve_ids)
+    return Finding(
+        id=Finding.new_id(host.address, service.proto, service.port, KEV_OTHER_PLUGIN_ID),
+        host=host.address,
+        hostname=host.hostnames[0] if host.hostnames else None,
+        port=service.port,
+        proto=service.proto,
+        plugin_id=KEV_OTHER_PLUGIN_ID,
+        title=f"{len(cve_ids)} more exploited vulnerabilities list this Windows release",
+        severity=Severity.INFO,
+        severity_source="plugin",
+        confidence=Confidence.POSSIBLE,
+        evidence=Evidence(
+            summary=(
+                f"{seen} ({labels}); {len(cve_ids)} CVEs in CISA's KEV catalogue name it but "
+                "need local access, an adjacent network or a user's action (CVSS)."
+            )[:1000]
+        ),
+        description=(
+            "CISA lists these vulnerabilities as exploited in the wild, and Microsoft or NVD "
+            f"list {labels} as affected. None of them can be attacked from the network alone "
+            "by its CVSS vectors: they matter once an attacker has an account on the host, "
+            f"shares its network segment, or gets a user to open something. {listed}."
+        ),
+        remediation=(
+            "Install Microsoft's current cumulative update; if the release no longer receives "
+            "updates, upgrade it."
+        ),
         first_seen=now,
         last_seen=now,
     )

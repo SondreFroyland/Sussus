@@ -2,7 +2,7 @@
   "title": "CISA Catalog of Known Exploited Vulnerabilities",
   "catalogVersion": "2026.12.04",
   "dateReleased": "2026-12-04T18:49:17.5459Z",
-  "count": 6,
+  "count": 7,
   "vulnerabilities": [
     {
       "cveID": "CVE-2017-0147",
@@ -98,6 +98,22 @@
       "notes": "Reference CISA's ED 20-04 (https://www.cisa.gov/news-events/directives/ed-20-04-mitigate-netlogon-elevation-privilege-vulnerability-august-2020-patch-tuesday) for further guidance and requirements. Note: The due date for addressing this vulnerability aligns with the requirements outlined in ED 20-04. https://nvd.nist.gov/vuln/detail/CVE-2020-1472",
       "cwes": [
         "CWE-330"
+      ]
+    },
+    {
+      "cveID": "CVE-2018-8120",
+      "vendorProject": "Microsoft",
+      "product": "Win32k",
+      "vulnerabilityName": "Microsoft Win32k Privilege Escalation Vulnerability",
+      "dateAdded": "2022-03-15",
+      "shortDescription": "A privilege escalation vulnerability exists in Windows when the Win32k component fails to properly handle objects in memory.",
+      "requiredAction": "Apply updates per vendor instructions.",
+      "dueDate": "2022-04-05",
+      "knownRansomwareCampaignUse": "Known",
+      "forensicTriage": "No",
+      "notes": "https://nvd.nist.gov/vuln/detail/CVE-2018-8120",
+      "cwes": [
+        "CWE-404"
       ]
     }
   ]

@@ -2494,6 +2494,18 @@ release.
   stated build must be the release's), and free text in older records ("Windows Server
   2008 SP2 and R2 SP1; ... Windows Server 2012 Gold and R2", product "Windows SMB").
   The build revision (patch level) is not on the wire, hence Possible.
+- **Only what the network reaches.** Measured against the whole catalogue (2026-12-04:
+  392 Microsoft CVEs, their CVE List records fetched from cvelistV5): Server 2008 R2 is
+  named by 127 KEV CVEs, Server 2019 by 165, Windows 10 22H2 by 83. Most are local
+  privilege escalations or need a user to open something. A finding of its own goes only
+  to a CVE whose CVSS says AV:N and UI:N in any stored 3.x/4.0 vector (Microsoft scores
+  Zerologon AV:L, NVD AV:N: either is enough), or AV:N in a 2.0-only record, or that has
+  no vector; 17 for Server 2008 R2 (MS17-010, BlueKeep, SIGRed, PrintNightmare,
+  noPac, PetitPotam ...), 8 for Server 2022. The rest are one Info finding,
+  `windows-kev-other`, listing them. Some remote ones need a role the host may not run
+  (DNS server for SIGRed, WSUS, IKE): still Possible.
+- Release table: every Windows 10 and 11 release in endoflife.date (1903/1909 for
+  SMBGhost included).
 - **Diff.** Both kinds sit on the port the version was read from and have `via`
   `windows-version`. They have no check run of their own: rule 6 needs the runs of
   `windows-version` and `cve-match` (recorded only when a database was used) and a

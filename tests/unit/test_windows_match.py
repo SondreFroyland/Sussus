@@ -14,13 +14,16 @@ import pytest
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import Confidence, Severity
 from sussus.matching.windows import (
+    KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
     build_of,
     releases_for,
+    remote,
     windows_findings,
 )
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
+from sussus.vulndb.models import Metric
 from sussus.vulndb.sources.cvelist import parse_record
 from sussus.vulndb.sources.eol import parse_dump
 from sussus.vulndb.sources.kev import parse_catalog
@@ -158,3 +161,62 @@ def test_end_of_life(db: VulnDb) -> None:
 def test_unknown_builds_give_nothing(db: VulnDb) -> None:
     for version in ("6.1.0", "6.9.9999", "not a version"):
         assert windows_findings(db, DC, SMB, windows(version), NOW) == []
+
+
+def test_local_kev_cves_are_one_info_finding(db: VulnDb) -> None:
+    # CVE-2018-8120 (Win32k, AV:L) names Server 2008 R2 and Windows 7 but needs an account.
+    found = windows_findings(db, DC, SMB, windows("6.1.7601"), NOW)
+    [other] = [f for f in found if f.plugin_id == KEV_OTHER_PLUGIN_ID]
+    assert other.severity is Severity.INFO and other.port == 445
+    assert other.title.startswith("1 more exploited")
+    assert "CVE-2018-8120" in other.description
+    assert not [f for f in found if f.cve == ("CVE-2018-8120",)]
+    # 2012 R2 is not named by it: no summary.
+    found = windows_findings(db, DC, SMB, windows("6.3.9600"), NOW)
+    assert not [f for f in found if f.plugin_id == KEV_OTHER_PLUGIN_ID]
+
+
+def metric(vector: str, version: str = "3.1", source: str = "nvd") -> Metric:
+    return Metric(source=source, cvss_version=version, vector=vector, base_score=8.0)
+
+
+@pytest.mark.parametrize(
+    ("metrics", "expected"),
+    [
+        ((metric("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),), True),
+        ((metric("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"),), False),  # a user opens it
+        ((metric("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),), False),
+        ((metric("CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),), False),
+        # Zerologon: Microsoft AV:L, NVD AV:N. Either source saying remote is enough.
+        (
+            (
+                metric("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", source="microsoft"),
+                metric("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"),
+            ),
+            True,
+        ),
+        ((metric("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", "4.0"),), True),
+        ((metric("AV:N/AC:L/Au:N/C:C/I:C/A:C", "2.0"),), True),  # 2.0 has no UI metric
+        ((metric("AV:L/AC:L/Au:N/C:C/I:C/A:C", "2.0"),), False),
+        # A 3.x vector decides over a 2.0 one.
+        (
+            (
+                metric("AV:N/AC:M/Au:N/C:C/I:C/A:C", "2.0"),
+                metric("CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"),
+            ),
+            False,
+        ),
+        ((), True),  # no vector: shown, not hidden
+    ],
+)
+def test_remote(metrics: tuple[Metric, ...], expected: bool) -> None:
+    assert remote(metrics) is expected
+
+
+@pytest.mark.parametrize(
+    ("build", "key"),
+    [("10.0.18362", "10-1903"), ("10.0.18363", "10-1909"), ("10.0.17134", "10-1803"),
+     ("10.0.10586", "10-1511"), ("10.0.28000", "11-26h1")],
+)  # fmt: skip
+def test_every_windows_10_and_11_release_is_known(build: str, key: str) -> None:
+    assert [r.key for r in releases_for(build, host())] == [key]

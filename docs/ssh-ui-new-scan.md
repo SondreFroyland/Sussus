@@ -1,6 +1,7 @@
 # Authenticated SSH in the web UI, part 2: the New-scan form (design note)
 
-Status: **draft, for the owner's approval** (2026-12-07). Nothing here is built yet.
+Status: **approved by the owner on 2026-12-07**: questions 1, 2 and 4 as recommended; on
+question 3 the owner chose a root checkbox (section 2).
 
 Part 1 (`docs/ssh-ui.md`, built and merged in PR #15) runs an engagement that already has
 an `ssh:` section from the UI. Part 2 lets the **New scan** form write that section, so an
@@ -24,7 +25,8 @@ application testing":
   - credential name (the name in the operator's credentials file, not the key);
   - port (22 by default);
   - host keys (a text area: one public-key line per line, as in
-    `/etc/ssh/ssh_host_ed25519_key.pub`).
+    `/etc/ssh/ssh_host_ed25519_key.pub`);
+  - a checkbox **allow root login** (unticked), which writes `allow_root_login: true`.
 
   The form starts with one row, and a button **Add a login** shows one more (up to the
   model's 50). Most scans need one row: one scan account on every host.
@@ -36,7 +38,8 @@ application testing":
 
 Errors come from the engagement model, as for every other field (`DraftError`): a host
 outside the scope, overlapping hosts in two rows, a row without host keys and no
-known_hosts file, a malformed key line, user `root` (below), sudo without config. Each
+known_hosts file, a malformed key line, user `root` without the checkbox, sudo without
+config. Each
 row's message names the row's hosts.
 
 The scan profile still caps the level, as it does for a hand-written file. If the chosen
@@ -84,8 +87,11 @@ rest of the file today.
   adds nothing.
 - No secret in the form or the file: only credential *names*. The credentials file and
   the passphrases stay part 1's (Start, `_ssh_credentials`).
-- **user `root`** is refused, with the model's own text. `allow_root_login: true` is not
-  offered in the UI. It stays a deliberate edit in a hand-written file (question 3).
+- **user `root`** needs the row's **allow root login** checkbox (the owner's choice,
+  question 3); without it the model's own text refuses it. The checkbox's help says that
+  the authoriser must have agreed to a root login and that `docs/ssh-scan-account.md`
+  sets up a non-root account. The preview's SSH lines name the user, so root is visible
+  before Start.
 - No trust on first use: fetched keys are offered, never pinned on their own.
 - The fetch is network contact. It is confirmed, within the window and in scope, through
   `GuardedNet`, and written to the audit log (`ssh_fingerprints`, now with `"via":

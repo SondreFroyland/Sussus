@@ -1,0 +1,44 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ t("ssh_fetch_title") }}{% endblock %}
+{% set nav = "new" %}
+{% block content %}
+<nav class="crumbs"><a href="/">{{ t("breadcrumb_home") }}</a><span class="sep">›</span><a href="/new">{{ t("nav_new") }}</a><span class="sep">›</span><span>{{ t("ssh_fetch_title") }}</span></nav>
+<h1>{{ t("ssh_fetch_title") }} <span class="subtitle">· {{ eng.info.id }}</span></h1>
+{% include "_errors.html.j2" %}
+<form method="post" action="/new" class="panel confirm">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for name, value in carry %}<textarea name="{{ name }}" hidden>{{ value }}</textarea>{% endfor %}
+  {# Enter submits the first button: the page's own action, not Back. #}
+  <button type="submit" name="action" value="{{ 'fetch_confirm' if results is none else 'use_keys' }}" class="default-submit" tabindex="-1" aria-hidden="true">{{ t("ssh_fetch") }}</button>
+  {% if results is none %}
+  <p class="help">{{ t("ssh_fetch_help") }}</p>
+  <ul class="tight small mono">{% for h in hosts %}<li>{{ h }}</li>{% endfor %}</ul>
+  <label for="confirm">{{ t("confirm_own", id=eng.info.id) if eng.info.basis == "own_system" else t("confirm_label", id=eng.info.id) }}</label>
+  <input id="confirm" name="confirm" autocomplete="off" spellcheck="false" class="mono" required data-expect="{{ eng.info.id }}">
+  <div class="actions">
+    <button type="submit" name="action" value="edit" formnovalidate>{{ t("back") }}</button>
+    <button type="submit" name="action" value="fetch_confirm" class="primary" data-confirm-button>{{ t("ssh_fetch") }}</button>
+  </div>
+  {% else %}
+  <p class="warn-box">{{ t("ssh_compare") }}</p>
+  <table class="small">
+    <thead><tr><th></th><th>{{ t("ssh_hosts") }}</th><th>{{ t("ssh_keys") }}</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+    <tr>
+      <td>{% if r.key_line and not r.pinned %}<input type="checkbox" name="pick" value="{{ r.row }}|{{ r.key_line }}" id="pick{{ loop.index }}">{% endif %}</td>
+      <td class="mono"><label for="pick{{ loop.index }}">{{ r.where }}</label>{% if r.target != r.where.rsplit(":", 1)[0] %} <span class="muted">({{ r.target }})</span>{% endif %}</td>
+      <td>{% if r.problem %}<span class="muted">{{ t("ssh_no_key", problem=r.problem) }}</span>
+        {% else %}<span class="mono">{{ r.fingerprint }}</span>{% if r.pinned %} <span class="muted">({{ t("ssh_already_pinned") }})</span>{% endif %}
+        <br><span class="mono small muted">{{ r.key_line }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="actions">
+    <button type="submit" name="action" value="edit" formnovalidate>{{ t("back") }}</button>
+    <button type="submit" name="action" value="use_keys" class="primary">{{ t("ssh_use_keys") }}</button>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

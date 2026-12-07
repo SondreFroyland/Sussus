@@ -23,7 +23,8 @@ repeats the rule. No `/etc/shadow`. No shell and no other arguments.
 
 ## 2. The rule the target's administrator installs
 
-Sussus documents the rule; the target's administrator installs it:
+Sussus documents the rule; the target's administrator installs it (step by step, with the
+scan account itself: `docs/ssh-scan-account.md`):
 
 ```
 # /etc/sudoers.d/sussus-scan   (0440, check with: visudo -cf /etc/sudoers.d/sussus-scan)

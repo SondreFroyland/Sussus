@@ -140,9 +140,16 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   lab and in CI's lab job (77b4786: 28 passed, 4 skipped, pytest 35 minutes, job 37 of its
   60; the sudo test 23 s); not yet in WSL (decision log "Authenticated SSH, S4"). PR #11
   merged (cf8b8cf).
+- Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
+  sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
+  sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
-- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, 37 minutes of its 60-minute
+- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
+  mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
+  (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
+  or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide
+  `docs/self-hosted-runner.md`, not yet set up; the Actions
+  quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
   timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.

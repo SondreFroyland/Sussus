@@ -201,6 +201,9 @@ guessing" convention stands; its wording gets the same exception as section 3.2.
 
 ### 4.1 Where credentials come from
 
+Setting up the account, key, host keys and credentials file on a real target, step by
+step: `docs/ssh-scan-account.md`.
+
 `sussus scan ENGAGEMENT --ssh-credentials PATH`: a YAML file outside the engagement,
 modelled on `--web-session-file` (`web/session.py`): at most 64 KiB; on POSIX refused if
 readable by group or others; every credential name the engagement uses must be in it, and

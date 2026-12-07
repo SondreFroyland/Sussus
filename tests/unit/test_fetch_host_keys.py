@@ -57,7 +57,7 @@ def test_only_in_scope_single_hosts_are_asked(tmp_path: Path, ssh_lab: SshLab) -
     first = log[0]["data"]
     assert isinstance(first, dict)
     assert first["via"] == "web-ui"
-    assert f"127.0.0.1:{ssh_lab.port}" in first["hosts"]  # type: ignore[operator]
+    assert f"127.0.0.1:{ssh_lab.port}" in first["hosts"]
 
 
 def test_nothing_is_sent_without_confirmation_or_outside_the_window(

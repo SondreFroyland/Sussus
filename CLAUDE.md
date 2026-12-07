@@ -150,6 +150,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
   Verified against Samba in a cloud namespace; not yet against the owner's Windows .152 or
   in the lab job. Plugin CVE findings get no KEV/EPSS yet.
+- Windows version (2026-12-07, same branch; decision log "Windows version, end of life and
+  KEV per release"): `windows-version` (53 checks) reads the NTLM challenge (SMB2, no
+  AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
+  `windows-kev` per KEV CVE naming the release. Fixtures `tests/fixtures/vulndb/windows/`.
+  Not run against a live Windows or a fully synced database.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

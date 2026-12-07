@@ -1,0 +1,378 @@
+"""Windows releases from a version the network shows, and what the local data says of them.
+
+A check (``windows-version``) reads "major.minor.build" from the NTLM
+challenge. That names a release, or two: 6.1.7601 is Windows 7 SP1 and
+Windows Server 2008 R2 SP1, which share one code base. The host's other
+services decide between server and client where they can ("Windows Server" in
+a banner, Active Directory LDAP or Kerberos: a domain controller); otherwise
+both are kept and the findings say so.
+
+The build revision (the patch level) is not on the wire, so every
+vulnerability here is "possible". Two kinds of finding:
+
+* **end of life** (``windows-eol``, High): endoflife.date's ``windows-server`` and
+  ``windows`` cycles of the candidate releases, by name (10.0.17763 is both
+  Server 2019 and the long-retired 1809 SAC). Claimed only when every
+  candidate cycle, every edition included, is past its end.
+* **known exploited vulnerabilities** (``windows-kev``, one finding per CVE):
+  every CVE in CISA's KEV catalogue under vendor Microsoft whose stored
+  applicability statements (CVE List, Microsoft as CNA; NVD) name the release.
+  Microsoft's records come in three shapes, all seen in the data
+  (2026-12-07): CPEs (``windows_server_2008_R2``; NVD writes
+  ``windows_server_2008`` with version ``r2``), product names with build
+  ranges ("Windows Server 2008 R2 Service Pack 1", 6.1.7601.0 to
+  6.1.7601.27277) and, in older records, free text ("Windows Server 2008 SP2
+  and R2 SP1; Windows 7 SP1; ... Windows Server 2012 Gold and R2", product
+  "Windows SMB"). A statement counts when its CPE product (and version) or its
+  text names the release, it says "affected", and any build it states is the
+  release's build.
+
+The release table below was built from endoflife.date (cycles, builds), NVD's
+CPE dictionary (product names, checked 2026-12-07) and the CNA records of
+CVE-2017-0144, CVE-2019-0708, CVE-2020-1472 and CVE-2024-38063.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import (
+    Confidence,
+    CvssMetric,
+    Evidence,
+    Finding,
+    Reference,
+    Severity,
+)
+from sussus.matching.eol import _date, _is_eol, _newest_supported
+from sussus.matching.matcher import _band, _references, _title, _usable
+from sussus.plugins.api import Component
+from sussus.vulndb.db import VulnDb
+from sussus.vulndb.models import Affected, EolProduct, EolRelease
+
+KEV_PLUGIN_ID = "windows-kev"
+EOL_PLUGIN_ID = "windows-eol"
+VIA_PLUGIN_ID = "windows-version"  # the check that reads the version (plugins_builtin)
+KEV_VENDOR = "Microsoft"
+EOL_SEVERITY_SOURCE = "end of life (endoflife.date)"
+
+
+@dataclass(frozen=True, slots=True)
+class Release:
+    key: str
+    label: str
+    family: str  # "server" or "client"
+    builds: tuple[str, ...]  # "major.minor.build" values that are this release
+    eol_product: str  # endoflife.date product
+    eol_cycles: tuple[str, ...]  # its cycle names that can be this release (editions)
+    cpes: tuple[tuple[str, str | None], ...]  # (CPE product, version or None for any)
+    names: tuple[str, ...]  # regular expressions over lower-cased product text
+
+
+def _editions(cycle: str) -> tuple[str, ...]:
+    """endoflife.date's cycles of one Windows 10/11 version: plain, (E), (W), LTS, IoT."""
+    return tuple(f"{cycle}{suffix}" for suffix in ("", "-e", "-w", "-e-lts", "-iot-lts", "-iot"))
+
+
+# Builds from endoflife.date (``latest`` of each cycle). 6002 and 6003 are both
+# Server 2008 SP2 (6003 after the 2019 servicing change).
+def _server(
+    key: str,
+    label: str,
+    builds: tuple[str, ...],
+    cycle: str,
+    cpes: tuple[tuple[str, str | None], ...],
+    *names: str,
+) -> Release:
+    return Release(key, label, "server", builds, "windows-server", (cycle,), cpes, names)
+
+
+def _client(
+    key: str, label: str, build: str, cycles: tuple[str, ...], cpe: str, *names: str
+) -> Release:
+    return Release(key, label, "client", (build,), "windows", cycles, ((cpe, None),), names)
+
+
+RELEASES: tuple[Release, ...] = (
+    _server("server-2003", "Windows Server 2003", ("5.2.3790",), "2003-sp2",
+            (("windows_server_2003", None),), r"windows server 2003"),
+    _server("server-2008", "Windows Server 2008 SP2", ("6.0.6002", "6.0.6003"), "2008-sp2",
+            (("windows_server_2008", "-"), ("windows_server_2008", "sp2")),
+            r"windows server 2008(?! r2)"),
+    _server("server-2008-r2", "Windows Server 2008 R2 SP1", ("6.1.7601",), "2008-r2-sp1",
+            (("windows_server_2008", "r2"), ("windows_server_2008_r2", None)),
+            r"windows server 2008 r2", r"windows server 2008 (?:sp2|service pack 2) and r2"),
+    _server("server-2012", "Windows Server 2012", ("6.2.9200",), "2012",
+            (("windows_server_2012", "-"),), r"windows server 2012(?! r2)"),
+    _server("server-2012-r2", "Windows Server 2012 R2", ("6.3.9600",), "2012-r2",
+            (("windows_server_2012", "r2"), ("windows_server_2012_r2", None)),
+            r"windows server 2012 r2", r"windows server 2012 gold and r2"),
+    _server("server-2016", "Windows Server 2016", ("10.0.14393",), "2016",
+            (("windows_server_2016", None),), r"windows server 2016"),
+    _server("server-2019", "Windows Server 2019", ("10.0.17763",), "2019",
+            (("windows_server_2019", None),), r"windows server 2019"),
+    _server("server-2022", "Windows Server 2022", ("10.0.20348",), "2022",
+            (("windows_server_2022", None),), r"windows server 2022(?!,? 23h2)"),
+    _server("server-2025", "Windows Server 2025", ("10.0.26100",), "2025",
+            (("windows_server_2025", None),), r"windows server 2025"),
+    _client("xp", "Windows XP", "5.1.2600", ("5-sp3",), "windows_xp", r"windows xp"),
+    _client("vista", "Windows Vista SP2", "6.0.6002", ("6-sp2",), "windows_vista",
+            r"windows vista"),
+    _client("7", "Windows 7 SP1", "6.1.7601", ("7-sp1",), "windows_7", r"windows 7\b"),
+    _client("8", "Windows 8", "6.2.9200", ("8",), "windows_8", r"windows 8\b(?!\.)"),
+    _client("8.1", "Windows 8.1", "6.3.9600", ("8.1",), "windows_8.1", r"windows 8\.1\b"),
+    *(
+        _client(f"10-{v}", f"Windows 10 version {v.upper()}", f"10.0.{b}", _editions(f"10-{v}"),
+                f"windows_10_{v}", rf"windows 10 version {v}\b")
+        for v, b in (("1507", 10240), ("1607", 14393), ("1809", 17763), ("2004", 19041),
+                     ("20h2", 19042), ("21h1", 19043), ("21h2", 19044), ("22h2", 19045))
+    ),
+    *(
+        _client(f"11-{v}", f"Windows 11 version {v.upper()}", f"10.0.{b}", _editions(f"11-{v}"),
+                f"windows_11_{v}", rf"windows 11 version {v}\b")
+        for v, b in (("21h2", 22000), ("22h2", 22621), ("23h2", 22631), ("24h2", 26100),
+                     ("25h2", 26200))
+    ),
+)  # fmt: skip
+
+_SERVER_HINT = re.compile(r"windows server|active directory", re.IGNORECASE)
+_CLIENT_HINT = re.compile(r"windows (?:xp|vista|7|8|8\.1|10|11)\b", re.IGNORECASE)
+_BUILD = re.compile(r"^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,5})(?:\.[0-9]{1,6})?$")
+
+
+def build_of(version: str) -> str | None:
+    """ "major.minor.build" of a version string ("6.1.7601.27277" -> "6.1.7601"), or None."""
+    match = _BUILD.match(version.strip())
+    return ".".join(match.groups()) if match else None
+
+
+def family_hints(host: Host) -> set[str]:
+    """ "server" and/or "client", from what the host's other services said about it."""
+    hints: set[str] = set()
+    for service in host.services:
+        text = " ".join((service.product, service.extra_info, service.os_hint, service.banner))
+        if _SERVER_HINT.search(text) or service.name == "kerberos-sec":
+            hints.add("server")
+        if _CLIENT_HINT.search(text):
+            hints.add("client")
+    return hints
+
+
+def releases_for(build: str, host: Host) -> list[Release]:
+    """The releases a build can be, narrowed by the host's other services when they agree."""
+    found = [r for r in RELEASES if build in r.builds]
+    hints = family_hints(host)
+    if len(hints) == 1:
+        narrowed = [r for r in found if r.family in hints]
+        found = narrowed or found
+    return found
+
+
+def _row_text(row: Affected) -> str:
+    return " ".join((row.raw_product, row.version)).lower()
+
+
+def _row_build_ok(row: Affected, release: Release) -> bool:
+    """False when the row states a build of another release ("6.0.6003.0" for 2008 R2).
+
+    A bound whose build is 0 ("6.1.0", "10.0.0": Microsoft's "every build of
+    this major version") and text bounds ("publication") say nothing here.
+    """
+    for value in (row.version, row.start_incl, row.start_excl, row.end_incl, row.end_excl):
+        build = build_of(value)
+        if build is not None and not build.endswith(".0") and build not in release.builds:
+            return False
+    return True
+
+
+def names_release(row: Affected, release: Release) -> bool:
+    """Whether one applicability statement says ``release`` is affected."""
+    if row.status != "affected":
+        return False
+    product = row.product.lower()
+    for cpe_product, cpe_version in release.cpes:
+        if product != cpe_product:
+            continue
+        if cpe_version is None:
+            return _row_build_ok(row, release)
+        version = (row.version or _cpe_version(row.cpe)).lower()
+        if version == cpe_version or (cpe_version == "-" and version in ("", "*", "-")):
+            return _row_build_ok(row, release)
+    text = _row_text(row)
+    if "windows" not in text:
+        return False
+    return any(re.search(p, text) for p in release.names) and _row_build_ok(row, release)
+
+
+def _cpe_version(cpe: str) -> str:
+    parts = cpe.split(":")
+    return parts[5] if len(parts) > 5 else ""
+
+
+def windows_findings(
+    db: VulnDb, host: Host, service: Service, component: Component, now: datetime
+) -> list[Finding]:
+    """End of life and KEV findings for the Windows version a check read on ``service``."""
+    build = build_of(component.version)
+    if build is None:
+        return []
+    releases = releases_for(build, host)
+    if not releases:
+        return []
+    seen = f"{component.seen_at[:1].upper()}{component.seen_at[1:]} reports Windows {build}"
+    labels = " or ".join(r.label for r in releases)
+    findings: list[Finding] = []
+    eol = _eol_finding(db, host, service, releases, build, seen, labels, now)
+    if eol is not None:
+        findings.append(eol)
+    for cve_id in db.kev_ids(KEV_VENDOR):
+        named = [
+            (row.source, r)
+            for row in db.affected_for_cve(cve_id)
+            for r in releases
+            if names_release(row, r)
+        ]
+        if named:
+            finding = _kev_finding(db, host, service, cve_id, named, seen, labels, now)
+            if finding is not None:
+                findings.append(finding)
+    return findings
+
+
+def _kev_finding(
+    db: VulnDb,
+    host: Host,
+    service: Service,
+    cve_id: str,
+    named: list[tuple[str, Release]],
+    seen: str,
+    labels: str,
+    now: datetime,
+) -> Finding | None:
+    record = db.cve(cve_id)
+    if record is None or record.state == "REJECTED":
+        return None
+    metrics = _usable(record.metrics)
+    severity, severity_source = Severity.UNRATED, "none"
+    if metrics:
+        severity = _band(metrics[0].base_score)
+        severity_source = f"{metrics[0].source} CVSS {metrics[0].cvss_version}"
+    cvss = tuple(
+        CvssMetric(
+            version="4.0" if m.cvss_version == "4.0" else "3.1",
+            vector=m.vector,
+            base_score=m.base_score,
+            source=m.source,
+        )
+        for m in metrics
+        if m.cvss_version in ("4.0", "3.1")
+    )
+    epss = db.epss(cve_id)
+    sources = sorted({source for source, _ in named})
+    which = sorted({r.label for _, r in named})
+    summary = (
+        f"{seen} ({labels}); {', '.join(sources)} list {' and '.join(which)} as affected, and "
+        f"CISA lists {cve_id} as exploited in the wild. The patch level (build revision) is "
+        "not visible from the network: the host is affected unless the update that fixes it "
+        "is installed."
+    )
+    return Finding(
+        id=Finding.new_id(host.address, service.proto, service.port, KEV_PLUGIN_ID, cve_id),
+        host=host.address,
+        hostname=host.hostnames[0] if host.hostnames else None,
+        port=service.port,
+        proto=service.proto,
+        plugin_id=KEV_PLUGIN_ID,
+        title=_title(record),
+        severity=severity,
+        severity_source=severity_source,
+        cvss=cvss,
+        cve=(cve_id,),
+        cwe=tuple(dict.fromkeys(cwe for _, cwe in record.cwes)),
+        kev=True,
+        epss=epss[0] if epss is not None and 0 <= epss[0] <= 1 else None,
+        confidence=Confidence.POSSIBLE,
+        evidence=Evidence(summary=summary[:1000]),
+        description=record.description,
+        remediation=(
+            f"Install Microsoft's security update for {cve_id} (any later cumulative update "
+            f"includes it) and confirm it on the host; if {labels} no longer receives "
+            "updates, upgrade or isolate the host."
+        ),
+        references=_references(record),
+        first_seen=now,
+        last_seen=now,
+    )
+
+
+def _eol_cycles(product: EolProduct, release: Release) -> list[EolRelease]:
+    """The cycles of ``product`` that can be ``release`` (one per edition)."""
+    return [c for c in product.releases if c.name in release.eol_cycles]
+
+
+def _eol_finding(
+    db: VulnDb,
+    host: Host,
+    service: Service,
+    releases: list[Release],
+    build: str,
+    seen: str,
+    labels: str,
+    now: datetime,
+) -> Finding | None:
+    """One finding when every candidate release is past its end of life."""
+    today = now.astimezone(UTC).date()
+    hits: list[tuple[EolProduct, EolRelease]] = []
+    for release in releases:
+        product = db.eol_product(release.eol_product)
+        cycles = [] if product is None else _eol_cycles(product, release)
+        if product is None or not cycles:
+            return None  # a candidate without data: nothing is claimed
+        hits += [(product, cycle) for cycle in cycles]
+    if not hits or not all(_is_eol(cycle, today) for _, cycle in hits):
+        return None
+    product, cycle = hits[0]
+    label = cycle.label or f"{product.label} {cycle.name}"
+    since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
+    description = (
+        f"{labels} is end-of-life {since} according to endoflife.date: Microsoft no longer "
+        "publishes security updates for it."
+    )
+    extended = _date(cycle.eoes_from)
+    if extended is not None:
+        if extended >= today:
+            description += f" Paid Extended Security Updates are listed until {cycle.eoes_from}."
+        else:
+            description += f" Extended Security Updates ended {cycle.eoes_from} as well."
+    newer = _newest_supported(product, cycle, today)
+    remediation = "Upgrade to a supported Windows release"
+    if newer is not None:
+        remediation += f", for example {newer.label or newer.name}"
+    link = product.link if product.link.startswith("https://") else ""
+    return Finding(
+        # On the port the version was read from, like the KEV findings, so that
+        # ``diff`` can tell whether the newer scan read it again.
+        id=Finding.new_id(
+            host.address, service.proto, service.port, EOL_PLUGIN_ID, f"{product.name}/{cycle.name}"
+        ),
+        host=host.address,
+        hostname=host.hostnames[0] if host.hostnames else None,
+        port=service.port,
+        proto=service.proto,
+        plugin_id=EOL_PLUGIN_ID,
+        title=f"{label} is end-of-life",
+        severity=Severity.HIGH,
+        severity_source=EOL_SEVERITY_SOURCE,
+        confidence=Confidence.CONFIRMED if len(releases) == 1 else Confidence.PROBABLE,
+        evidence=Evidence(
+            summary=f"{seen} ({labels}); endoflife.date lists it as end-of-life {since}."
+        ),
+        description=description,
+        remediation=remediation + ".",
+        references=(Reference(url=link, title=f"endoflife.date: {product.label}"),) if link else (),
+        first_seen=now,
+        last_seen=now,
+    )

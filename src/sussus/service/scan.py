@@ -42,6 +42,7 @@ from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, findings_for_host
+from sussus.matching.windows import windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
@@ -890,6 +891,8 @@ class ScanSession:
             def components(host: Host, service: Service, part: Component) -> list[Finding]:
                 # Local lookup only: the library and version never leave this machine.
                 with VulnDb(vulndb_path, read_only=True) as vdb:
+                    if part.ecosystem == "windows":
+                        return windows_findings(vdb, host, service, part, utc_now())
                     return component_findings(vdb, host, service, part, utc_now())
 
             engine_ = CheckEngine(

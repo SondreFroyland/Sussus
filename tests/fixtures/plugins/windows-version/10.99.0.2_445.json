@@ -1,0 +1,62 @@
+{
+ "format": 1,
+ "plugin": "windows-version",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAbP5TTUJAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkAAQAAQAAAAAAAABTdXNzdXMtc2Nhbm5lcgAAAAAAAAAAAAACAhACAAMCAw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAyg=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 202,
+     "data": "/lNNQkAAAAAAAAAAAAABAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEEAAQACAwAAdG9wZW4AAAAAAAAAAAAAAAcAAAAAAIAAAACAAAAAgADu45kiZobdAQAAAAAAAAAAgABKAAAAAABgSAYGKwYBBQUCoD4wPKAOMAwGCisGAQQBgjcCAgqjKjAooCYbJG5vdF9kZWZpbmVkX2luX1JGQzQxNzhAcGxlYXNlX2lnbm9yZQ=="
+    },
+    {
+     "op": "send",
+     "data": "AAAAov5TTUJAAAAAAAAAAAEAAQAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZAAABAAAAAAAAAABYAEoAAAAAAAAAAABgSAYGKwYBBQUCoD4wPKAOMAwGCisGAQQBgjcCAgqiKgQoTlRMTVNTUAABAAAABYIIogAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAA3w=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 223,
+     "data": "/lNNQkAAAAAWAADAAQABAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAET+HbgAAAAAAAAAAAAAAAAAAAAAAAAAAAkAAABIAJcAoYGUMIGRoAMKAQGhDAYKKwYBBAGCNwICCqJ8BHpOVExNU1NQAAIAAAAKAAoAOAAAAAWCiqJcVMoErD1FfwAAAAAAAAAAOAA4AEIAAAAGAQAAAAAAD1QATwBQAEUATgACAAoAVABPAFAARQBOAAEACgBUAE8AUABFAE4ABAAAAAMABAB2AG0ABwAIAP5VmiJmht0BAAAAAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Samba 4.19 answers with Version 6.1.0: build 0 is no Windows release, so no finding."
+ }
+}

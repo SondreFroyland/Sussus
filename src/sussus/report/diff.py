@@ -69,6 +69,13 @@ brackets):
      scripts it fetches), so a library removed from the site closes its
      matches. A start page that no longer answers 200 (a login redirect, a
      503) also counts as a clean run and closes them: accepted;
+   - a Windows finding (``via`` is ``windows-version``: ``windows-kev`` and
+     the Windows ``os-eol``, ``matching/windows.py``) has no check run of its
+     own. It needs the run of ``f.via`` and of version matching
+     (``cve-match``, recorded only when a vulnerability database was used) on
+     the service, and ``windows-version`` must have reported a version there
+     again: a Windows update that changes no build, or a database sync, closes
+     a KEV finding only when it is gone from the newer match;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -120,6 +127,7 @@ from sussus.matching.distro import PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID, finding_
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -202,6 +210,9 @@ type _RunKey = tuple[str, str, int | None, str]
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+# Findings derived from the Windows version (matching/windows.py) carry this
+# via and have no check run of their own.
+_WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 # Via checks whose clean run normally shows the component is gone (rule 6):
 # the library inventory reports what it recognises on a start page answering
 # 200 (up to eight scripts); a start page that stops answering 200 also reads
@@ -269,7 +280,11 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
-    for plugin_id in (f.plugin_id, f.via) if f.via else (f.plugin_id,):
+    if f.via == _WINDOWS_VIA:
+        checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
+    else:
+        checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
+    for plugin_id in checked:
         run = runs.get((f.host, f.proto, f.port, plugin_id))
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
@@ -280,7 +295,7 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
-    if f.plugin_id in _VERSION_PLUGINS and f.via:
+    if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
         # finding from it means no version was matched this time (unless that
         # silence shows the component itself is gone).

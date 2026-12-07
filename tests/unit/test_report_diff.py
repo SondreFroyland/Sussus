@@ -12,6 +12,9 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
+from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -824,3 +827,41 @@ def test_sudo_findings_rule_sc() -> None:
     root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-effective")
     unreadable = {"sshd": {"checked": False, "reason": "not readable"}, "sudo": sudo_ok}
     assert ssh_gone(root, ssh_record(config=unreadable)).change is Change.CLOSED
+
+
+class TestWindowsFindings:
+    """windows-kev and windows-eol come from the version windows-version read (rule 6)."""
+
+    def entry(self, *, runs: list[CheckRun], reported: bool) -> DiffEntry:
+        old = [
+            finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA),
+            finding(WINDOWS_EOL, port=445, via=WINDOWS_VIA),
+        ]
+        seen = [finding(WINDOWS_VIA, port=445)] if reported else []
+        new = snapshot("new", findings=seen, hosts=[host(445)], runs=runs)
+        result = diff_scans(snapshot("old", findings=old, hosts=[host(445)]), new)
+        gone_ = [e for e in result.entries if e.change is not Change.NEW]
+        assert len(gone_) == 2
+        assert len({(e.change, e.reason, e.detail) for e in gone_}) == 1
+        return gone_[0]
+
+    def test_closed_when_the_version_was_read_and_matched_again(self) -> None:
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        entry = self.entry(runs=runs, reported=True)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_not_retested_without_a_database(self) -> None:
+        entry = self.entry(runs=[run(WINDOWS_VIA, port=445)], reported=True)
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED,
+            "check_not_run",
+            f"{MATCH_PLUGIN_ID}: no run recorded",
+        )
+
+    def test_not_retested_when_no_version_was_read(self) -> None:
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, "no_result", port=445)]
+        entry = self.entry(runs=runs, reported=False)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        entry = self.entry(runs=runs, reported=False)
+        assert entry.detail == f"{WINDOWS_VIA}: no version reported"

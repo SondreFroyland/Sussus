@@ -2461,6 +2461,53 @@ refuse null sessions (2016 and later; expect `no_result`), port 139 for MS17-010
 offered: it needs a NetBIOS session request), and why `smb-protocols` printed nothing
 on the owner's port 139.
 
+### Windows version, end of life and KEV per release (2026-12-07)
+
+The owner asked that a host running old software be checked for the most common
+vulnerabilities of its version, and chose "KEV, one finding per CVE": one Possible
+finding per CVE in CISA's KEV catalogue that the local data lists for the detected
+release.
+
+- **The version.** `windows-version` (Info, port 445, per host) sends SMB2 NEGOTIATE and
+  one SESSION_SETUP carrying an SPNEGO NegTokenInit with an NTLM NEGOTIATE that names no
+  user, reads the NTLM CHALLENGE (Version field: major, minor, build; AV pairs: NetBIOS
+  and DNS names) and closes. No AUTHENTICATE message is ever sent, so this is no login
+  and needs no rule 3 exception (a test asserts no type 3 message leaves). Nmap's
+  `smb-os-discovery` was not used: it goes through `smbauth`, which tries `guest`.
+  Samba answers 6.1.0 (build 0): no finding. A challenge without a version (Windows
+  before Vista) is an Info finding without a component. No challenge is `no_result`.
+- **The release.** `matching/windows.py` maps the build to a release table
+  (Server 2003 to 2025, XP to 11 with every Windows 10/11 feature release in
+  endoflife.date). 6.1.7601 is both Windows 7 SP1 and Server 2008 R2 SP1; Kerberos,
+  "Windows Server" or "Active Directory" in the host's banners pick the server, a
+  client name picks the client, otherwise both are kept and the findings say "or".
+- **End of life** (`windows-eol`, High): only when every candidate endoflife.date cycle
+  (every edition) is past its end; Confirmed with one candidate, Probable with two. The
+  text says when paid ESU ends or ended. Not `os-eol`: the report labels that one
+  "authenticated".
+- **KEV** (`windows-kev`, Possible, `kev=True`, EPSS from the database, severity from
+  the CVE's CVSS): every KEV CVE under vendor "Microsoft" with a stored applicability
+  statement (CVE List CNA or NVD, status affected) naming the release. Microsoft's data
+  has three shapes, all in the fixtures (`tests/fixtures/vulndb/windows/`, fetched
+  2026-12-07): CNA CPEs (`windows_server_2008_R2`; NVD writes `windows_server_2008`
+  version `r2`), product names with build ranges (6.1.7601.0 to 6.1.7601.27277; a
+  stated build must be the release's), and free text in older records ("Windows Server
+  2008 SP2 and R2 SP1; ... Windows Server 2012 Gold and R2", product "Windows SMB").
+  The build revision (patch level) is not on the wire, hence Possible.
+- **Diff.** Both kinds sit on the port the version was read from and have `via`
+  `windows-version`. They have no check run of their own: rule 6 needs the runs of
+  `windows-version` and `cve-match` (recorded only when a database was used) and a
+  version reported again on that port.
+
+Verified: unit tests over the real fixtures (DC 6.1.7601 with Kerberos: MS17-010
+CVE-2017-0143/0144, BlueKeep CVE-2019-0708, Zerologon CVE-2020-1472; 2012 R2: no
+BlueKeep; 10.0.17763: Zerologon only; CVE-2024-38063, not in KEV, never). The check
+against Samba 4.19.5 in a cloud namespace (6.1.0, no finding). Not verified: a live
+Windows challenge (the positive recording is SYNTHETIC: the Samba exchange with the
+Version field set to 6.1.7601), a run against a fully synced database (how many KEV
+findings a 2008 R2 host gets, and how long the lookup takes), LDAP rootDSE as a second
+source (not built).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

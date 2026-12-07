@@ -256,6 +256,8 @@ _EN: dict[str, str] = {
     "label_ssh_package": "Missing security update (authenticated)",
     "label_os_eol": "Unsupported operating system (authenticated)",
     "label_kernel_reboot": "Kernel update not active (authenticated)",
+    "label_windows_kev": "Known exploited vulnerability (Windows release)",
+    "label_windows_eol": "Unsupported Windows release",
     # hosts
     "hosts_none": "No hosts were found.",
     "sec_ssh": "Authenticated scan (SSH)",
@@ -728,6 +730,8 @@ _NB: dict[str, str] = {
     "label_ssh_package": "Manglende sikkerhetsoppdatering (autentisert)",
     "label_os_eol": "Operativsystem uten støtte (autentisert)",
     "label_kernel_reboot": "Kjerneoppdatering ikke aktiv (autentisert)",
+    "label_windows_kev": "Aktivt utnyttet sårbarhet (Windows-utgave)",
+    "label_windows_eol": "Windows-utgave uten støtte",
     "hosts_none": "Det ble ikke funnet noen verter.",
     "sec_ssh": "Autentisert skann (SSH)",
     "ssh_intro": (

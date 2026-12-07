@@ -1,0 +1,160 @@
+"""Windows releases from an NTLM version, matched against real Microsoft, NVD, KEV and
+endoflife.date records (tests/fixtures/vulndb/windows, fetched 2026-12-07)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import Confidence, Severity
+from sussus.matching.windows import (
+    KEV_PLUGIN_ID,
+    build_of,
+    releases_for,
+    windows_findings,
+)
+from sussus.plugins.api import Component
+from sussus.vulndb.db import VulnDb
+from sussus.vulndb.sources.cvelist import parse_record
+from sussus.vulndb.sources.eol import parse_dump
+from sussus.vulndb.sources.kev import parse_catalog
+from sussus.vulndb.sources.nvd import parse_cve
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "vulndb" / "windows"
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+SMB = Service(port=445, name="microsoft-ds")
+
+
+def _load(name: str) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    return data
+
+
+@pytest.fixture(scope="module")
+def db(tmp_path_factory: pytest.TempPathFactory) -> Iterator[VulnDb]:
+    path = tmp_path_factory.mktemp("vulndb") / "v.sqlite"
+    with VulnDb(path) as database:
+        with database.transaction():
+            cves = sorted(FIXTURES.glob("cvelist-*.json"))
+            database.upsert_cves("cvelist", [r for p in cves if (r := parse_record(_load(p.name)))])
+            nvd = [parse_cve(_load(p.name)["vulnerabilities"][0]) for p in FIXTURES.glob("nvd-*")]
+            database.upsert_cves("nvd", [r for r in nvd if r is not None])
+            kev, _, _ = parse_catalog((FIXTURES / "kev.trimmed.json").read_bytes())
+            database.replace_kev(kev)
+            products = [
+                _load("eol-windows-server.json")["result"],
+                _load("eol-windows.json")["result"],
+            ]
+            dump = {"schema_version": "1.2.0", "total": 2, "result": products}
+            parsed, _, _, _ = parse_dump(json.dumps(dump).encode())
+            database.replace_eol(parsed)
+        yield database
+
+
+def host(*services: Service) -> Host:
+    return Host(address="192.0.2.10", services=(SMB, *services))
+
+
+NMAP_445 = "Microsoft Windows Server 2008 R2 - 2012 microsoft-ds"  # the owner's DC, 2026-12-07
+DC = host(
+    Service(port=88, name="kerberos-sec", product="Microsoft Windows Kerberos"),
+    Service(port=445, name="microsoft-ds", product=NMAP_445),
+)
+WORKSTATION = host(Service(port=3389, name="ms-wbt-server", os_hint="Windows 7"))
+
+
+def windows(version: str) -> Component:
+    return Component(ecosystem="windows", name="microsoft:windows", version=version,
+                     seen_at="the SMB2 NTLM challenge", display_name="Windows")  # fmt: skip
+
+
+def kev_cves(db: VulnDb, target: Host, version: str) -> set[str]:
+    found = windows_findings(db, target, SMB, windows(version), NOW)
+    return {f.cve[0] for f in found if f.plugin_id == KEV_PLUGIN_ID}
+
+
+@pytest.mark.parametrize(
+    ("version", "build"),
+    [("6.1.7601", "6.1.7601"), ("6.1.7601.27277", "6.1.7601"), ("10.0.17763", "10.0.17763"),
+     ("6.1", None), ("publication", None), ("", None), ("6.1.7601.1.2", None)],
+)  # fmt: skip
+def test_build_of(version: str, build: str | None) -> None:
+    assert build_of(version) == build
+
+
+def test_hints_narrow_a_shared_build() -> None:
+    assert [r.key for r in releases_for("6.1.7601", DC)] == ["server-2008-r2"]
+    assert [r.key for r in releases_for("6.1.7601", WORKSTATION)] == ["7"]
+    assert [r.key for r in releases_for("6.1.7601", host())] == ["server-2008-r2", "7"]
+    assert releases_for("6.1.0", DC) == []  # Samba's NTLM version
+
+
+def test_server_2008_r2_domain_controller(db: VulnDb) -> None:
+    # Free text (0143, 0144), "Windows Server" + version text (0708), CNA CPE (1472).
+    assert kev_cves(db, DC, "6.1.7601") == {
+        "CVE-2017-0143", "CVE-2017-0144", "CVE-2019-0708", "CVE-2020-1472",
+    }  # fmt: skip
+
+
+def test_server_2012_r2_and_2012(db: VulnDb) -> None:
+    expected = {"CVE-2017-0143", "CVE-2017-0144", "CVE-2020-1472"}  # BlueKeep stops at 2008 R2
+    assert kev_cves(db, DC, "6.3.9600") == expected
+    assert kev_cves(db, DC, "6.2.9200") == expected
+
+
+def test_windows_7_is_not_a_domain_controller(db: VulnDb) -> None:
+    assert kev_cves(db, WORKSTATION, "6.1.7601") == {
+        "CVE-2017-0143", "CVE-2017-0144", "CVE-2019-0708",
+    }  # fmt: skip
+
+
+def test_newer_releases_get_only_what_names_them(db: VulnDb) -> None:
+    # 10.0.17763: Server 2019 or Windows 10 1809. Only ZeroLogon names Server 2019;
+    # MS17-010 names Windows 10 up to 1607, not 1809.
+    assert kev_cves(db, host(), "10.0.17763") == {"CVE-2020-1472"}
+    assert kev_cves(db, host(), "10.0.26100") == set()
+
+
+def test_kev_finding_is_possible_and_says_why(db: VulnDb) -> None:
+    found = windows_findings(db, DC, SMB, windows("6.1.7601"), NOW)
+    [zerologon] = [f for f in found if f.cve == ("CVE-2020-1472",)]
+    assert zerologon.confidence is Confidence.POSSIBLE and zerologon.kev
+    assert zerologon.severity is Severity.CRITICAL
+    assert "reports Windows 6.1.7601 (Windows Server 2008 R2 SP1)" in zerologon.evidence.summary
+    assert "patch level" in zerologon.evidence.summary
+    assert zerologon.port == 445
+
+
+def test_end_of_life(db: VulnDb) -> None:
+    [eol] = [
+        f
+        for f in windows_findings(db, DC, SMB, windows("6.3.9600"), NOW)
+        if f.plugin_id == "windows-eol"
+    ]
+    assert eol.severity is Severity.HIGH and eol.confidence is Confidence.CONFIRMED
+    assert "end-of-life since 2023-10-10" in eol.evidence.summary
+    assert "Extended Security Updates ended 2026-10-13" in eol.description
+    # Both candidates past their end: one finding, probable (which one is unknown).
+    [both] = [
+        f
+        for f in windows_findings(db, host(), SMB, windows("6.1.7601"), NOW)
+        if f.plugin_id == "windows-eol"
+    ]
+    assert both.confidence is Confidence.PROBABLE
+    # Server 2019 is supported, Windows 10 1809 (W) is not: no claim.
+    assert not [
+        f
+        for f in windows_findings(db, host(), SMB, windows("10.0.17763"), NOW)
+        if f.plugin_id == "windows-eol"
+    ]
+
+
+def test_unknown_builds_give_nothing(db: VulnDb) -> None:
+    for version in ("6.1.0", "6.9.9999", "not a version"):
+        assert windows_findings(db, DC, SMB, windows(version), NOW) == []

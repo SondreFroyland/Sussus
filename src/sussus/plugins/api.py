@@ -154,7 +154,9 @@ class Component:
 
     # "npm": name is the package ("jquery"). "cpe": name is the CPE "vendor:product"
     # as NVD spells it ("wordpress:wordpress"), for server-side software.
-    ecosystem: Literal["npm", "cpe"]
+    # "windows": version is the Windows version "major.minor.build" ("6.1.7601");
+    # matched by release (matching/windows.py), not by CPE.
+    ecosystem: Literal["npm", "cpe", "windows"]
     name: str
     version: str
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"

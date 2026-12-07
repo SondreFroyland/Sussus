@@ -516,6 +516,41 @@ class VulnDb:
             for r in rows
         ]
 
+    def affected_for_cve(self, cve_id: str) -> list[Affected]:
+        """Every applicability statement of one CVE, from every source."""
+        rows = self._db.execute(
+            "SELECT source, vendor, product, cpe, version, start_incl, start_excl, "
+            "end_incl, end_excl, version_type, status, conditional, raw_product "
+            "FROM affected WHERE cve_id = ?",
+            (cve_id,),
+        ).fetchall()
+        return [
+            Affected(
+                source=r[0],
+                vendor=r[1],
+                product=r[2],
+                cpe=r[3],
+                version=r[4],
+                start_incl=r[5],
+                start_excl=r[6],
+                end_incl=r[7],
+                end_excl=r[8],
+                version_type=r[9],
+                status=r[10],
+                conditional=bool(r[11]),
+                raw_product=r[12],
+            )
+            for r in rows
+        ]
+
+    def kev_ids(self, vendor_project: str) -> list[str]:
+        """CVE ids in the KEV catalogue for one vendor (as KEV spells it, case ignored)."""
+        rows = self._db.execute(
+            "SELECT cve_id FROM kev WHERE lower(vendor_project) = lower(?) ORDER BY cve_id",
+            (vendor_project,),
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def cve(self, cve_id: str) -> CveRecord | None:
         row = self._db.execute(
             "SELECT state, published, modified, title, description, assigner, tags, nvd_status "

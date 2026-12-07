@@ -28,6 +28,8 @@ from sussus.findings.priority import priority
 from sussus.matching.distro import OS_EOL_PLUGIN_ID, PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.report.diff import Change, DiffResult
 from sussus.report.i18n import (
     change_label,
@@ -76,6 +78,8 @@ _KIND_LABEL = {
     EMPTY_PASSWORDS_PLUGIN_ID: "label_sshd_config",
     WORLD_WRITABLE_PLUGIN_ID: "label_world_writable",
     SUDO_NOPASSWD_PLUGIN_ID: "label_sudoers",
+    WINDOWS_KEV_PLUGIN_ID: "label_windows_kev",
+    WINDOWS_EOL_PLUGIN_ID: "label_windows_eol",
 }
 _LIMITS = (
     "global_rps",

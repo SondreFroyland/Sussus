@@ -470,6 +470,7 @@ RDP_CHECK = "rdp-no-nla"
 RDP_PORT = 3389
 RDP_SERVICE = "ms-wbt-server"
 SPOOLER_CHECK = "print-spooler-running"
+DC_RATING = "High on a domain controller"  # in severity_source; the diff explains it
 _SPOOLER = re.compile(r"print spooler", re.IGNORECASE)
 # Nmap's service names (nmap-services) and the connect engine's (discovery/ports.py).
 _KERBEROS = ({88}, {"kerberos-sec"})
@@ -535,7 +536,10 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
                 "Microsoft wants the spooler disabled there, because a domain user can make "
                 "the domain controller's account authenticate to a host of their choice.",
                 severity=Severity.HIGH,
-                severity_source=f"plugin {SPOOLER_CHECK}; High on a domain controller",
+                severity_source=f"plugin {SPOOLER_CHECK}; {DC_RATING}",
+                # The check's CVSS (5.4) rates the printer bug on any host; kept, it would
+                # rank this High finding as a Medium one (priority reads the score).
+                cvss=(),
             )
             if raised is not None:
                 changed.append(raised)

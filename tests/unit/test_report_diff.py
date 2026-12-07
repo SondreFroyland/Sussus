@@ -460,11 +460,29 @@ class TestOutput:
         assert "New:           1" in text
         assert "Not re-tested: 1" in text
         assert "check did not run (not_run: needs [31mNmap)" in text
-        assert "severity changed: medium -> high" in text
+        assert "severity changed: medium -> high\n" in text  # same source: no rating line
         title_line = next(line for line in text.splitlines() if " evil " in line)
         assert title_line.endswith("...")
         assert "Banner [2J]0;pwned ok" in title_line
         assert "10.0.0.5:6379/tcp" in text
+
+    def test_a_rating_from_another_source_is_named(self) -> None:
+        # print-spooler-running is High on a domain controller only when 88 and LDAP were
+        # scanned; a later scan without those ports rates it as the check does.
+        rated = finding("print-spooler-running", port=135).model_copy(
+            update={"severity_source": "plugin print-spooler-running; High on a domain controller"}
+        )
+        plain = rated.model_copy(
+            update={"severity": Severity.MEDIUM,
+                    "severity_source": "plugin print-spooler-running (CVSS 3.1)"}
+        )  # fmt: skip
+        text = render_diff_text(
+            diff_scans(snapshot("old", findings=[rated]), snapshot("new", findings=[plain]))
+        )
+        assert (
+            "severity changed: high -> medium (rated by plugin print-spooler-running; High on "
+            "a domain controller -> plugin print-spooler-running (CVSS 3.1))"
+        ) in text
 
     def test_dict_is_json_native(self) -> None:
         data = diff_to_dict(self.result())

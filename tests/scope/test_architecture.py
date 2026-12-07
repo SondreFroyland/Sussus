@@ -153,7 +153,8 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # its own Submitter protocol. method_override is a pure function, shared so
     # that the web stage and the submitter refuse the same overrides.
     "sussus.net.forms": frozenset({"FormField", "FormRefusedError", "FormSpec", "method_override"}),
-    "sussus.net.session": frozenset({"TlsResult", "TcpSession"}),
+    # MAX_READ: the replay session applies the live session's read-size rule.
+    "sussus.net.session": frozenset({"MAX_READ", "TlsResult", "TcpSession"}),
     # Authenticated SSH: the credential loaders read local files only (key,
     # agent fingerprint, password); the session can run table commands only.
     # GuardedSsh, which logs in, is the composition root's (below).

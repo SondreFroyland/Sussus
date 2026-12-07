@@ -2620,39 +2620,6 @@ probes/s per host).
   127.0.0.1, `1-65535` at "Fast": `--max-rate 1000`, the host complete with its 3 open
   ports in 3 minutes, version detection included. Not verified: a real network.
 
-## 18. Known limits of what I can verify
-
-- The lab is one Docker host. Behaviour on real switched networks, through firewalls that
-  drop instead of reject, and at engagement scale is not verified from here.
-- ICMP echo discovery is requested as root but, on a local Ethernet segment, Nmap uses ARP
-  instead; it has not been observed on the wire.
-- Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
-  as unprivileged because `--privileged` is not on the option allow-list. Every other run
-  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap. Under
-  WSL (a kernel release containing "microsoft", outside a Docker container) a root scan
-  uses `-sT` for ports and scripts and runs no UDP scan; only discovery keeps its raw
-  probes.
-- The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
-  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test
-  instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the
-  server answers that with a 400 (Go, nginx) the check reads as `ran` with nothing found,
-  and diff rule 5 keeps an Nmap scan's findings there not re-tested.
-- A TLS port that wants a client certificate gets three HTTP checks and one `HEAD /`;
-  the rest of its HTTP checks are recorded `no_result` without being sent (its TLS checks
-  run). A port whose own `HEAD /` is also dropped while some other path would answer is
-  treated the same way.
-- A web server that Nmap does not recognise is named `http` only when its fingerprint
-  shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
-  answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its
-  port-table name, and the checks that select by name skip it unless it is on one of
-  their ports.
-- A trusted Python plugin runs in the scanner process. The guarded context is its only
-  sanctioned way out, and the import check refuses the known ways around it, but a
-  determined author could still reach the raw backend; `--trust-plugin-code` is the
-  control.
-- Source documentation marked "still to verify" above is not yet confirmed and nothing will be
-  implemented from memory.
-
 ### Print Spooler over the endpoint mapper (2026-12-07)
 
 The owner asked for the Print Spooler check that the previous entry left unbuilt.
@@ -2693,10 +2660,18 @@ when it stops (RpcEpRegister remarks), so an entry means the service runs.
   register the well-known `\pipe\spoolss`, so remote calls may still get through).
   Neither registered: no finding. A fault (access denied under `RestrictRemoteClients`,
   the default on Windows client SKUs), a refused bind, another status, or an unreadable
-  answer: `no_result`.
+  answer: `no_result`. When the MS-RPRN lookup found the spooler and the MS-PAR lookup
+  then fails, the finding stands and says so. The check asks port 135 only: Nmap names
+  Windows' dynamic RPC ports `msrpc` too, and a per-host check that gets no result moves
+  on to the next matching port.
 - **Correlation** (`windows.correlate`): the `print-spooler-running` finding becomes
   High on a host that offers Kerberos (88) and LDAP (389/636/3268/3269): a domain
-  controller, where Microsoft (Defender for Identity) wants the spooler off. A
+  controller, where Microsoft (Defender for Identity) wants the spooler off. The raised
+  finding drops the check's CVSS (5.4, the printer bug on any host), which would
+  otherwise rank it as a Medium one. The rating depends on 88 and LDAP being scanned:
+  when a later scan leaves those ports out, the diff shows the severity change with both
+  ratings' sources ("plugin print-spooler-running; High on a domain controller ->
+  plugin print-spooler-running (CVSS 3.1)"). A
   `windows-kev` guess whose title names the Print Spooler (of the KEV entries naming it,
   only CVE-2021-34527 passes the remote filter) is annotated: running, looks stopped, or
   unknown with the reason. It is not dropped: the check does not tell the patch level,
@@ -2706,7 +2681,46 @@ Verified: unit tests (requests against impacket's and Samba-accepted bytes, ever
 and broken answer, paging, fragments, full-pointer aliases); a scan with Nmap 7.94 of two
 Samba 4.19.5 samba-dcerpcd servers in a cloud namespace (.2 with `rpcd_spoolss`: Medium,
 confirmed, `ncacn_np:[\pipe\spoolss]` and `ncalrpc:[rpcd_spoolss]`; .3 without it: no
-finding); recordings of both. The Windows-shaped recording is SYNTHETIC. Not verified:
+finding); recordings of both. An adversarial review (four lenses, each finding put to a
+skeptic) found ten problems, all fixed: a header-only PDU (a shutdown) crashed the check
+on the live session's read-size rule, which the replay session now applies too; the
+replay now also checks that a check ending in `no_result` did everything it recorded;
+the dynamic-port retries, the lost MS-RPRN finding, the CVSS of the raised finding, the
+diff text, and tests that did not reach their branch. The Windows-shaped recording is
+SYNTHETIC. Not verified:
 any Windows host (which bindings a Windows spooler registers, the status Windows returns
 on the last page, the fault under `RestrictRemoteClients`), and the DC rating against a
 live domain controller.
+
+## 18. Known limits of what I can verify
+
+- The lab is one Docker host. Behaviour on real switched networks, through firewalls that
+  drop instead of reject, and at engagement scale is not verified from here.
+- ICMP echo discovery is requested as root but, on a local Ethernet segment, Nmap uses ARP
+  instead; it has not been observed on the wire.
+- Nmap runs a SYN scan only as root; a capability (`CAP_NET_RAW`) on the binary is treated
+  as unprivileged because `--privileged` is not on the option allow-list. Every other run
+  gets `--unprivileged`, also on Windows, where Nmap would otherwise use Npcap. Under
+  WSL (a kernel release containing "microsoft", outside a Docker container) a root scan
+  uses `-sT` for ports and scripts and runs no UDP scan; only discovery keeps its raw
+  probes.
+- The connect engine recognises TLS only on its conventional HTTP and HTTPS ports, and
+  cannot run the Nmap-based checks (SMB, RDP); the diff marks what it could not re-test
+  instead of closing it. On any other TLS port an HTTP check speaks plain HTTP; when the
+  server answers that with a 400 (Go, nginx) the check reads as `ran` with nothing found,
+  and diff rule 5 keeps an Nmap scan's findings there not re-tested.
+- A TLS port that wants a client certificate gets three HTTP checks and one `HEAD /`;
+  the rest of its HTTP checks are recorded `no_result` without being sent (its TLS checks
+  run). A port whose own `HEAD /` is also dropped while some other path would answer is
+  treated the same way.
+- A web server that Nmap does not recognise is named `http` only when its fingerprint
+  shows an HTTP/1.x status line (decision log, 2026-12-04). One that never starts an
+  answer to Nmap's probes with one (an HTTP/2-only server, for example) keeps its
+  port-table name, and the checks that select by name skip it unless it is on one of
+  their ports.
+- A trusted Python plugin runs in the scanner process. The guarded context is its only
+  sanctioned way out, and the import check refuses the known ways around it, but a
+  determined author could still reach the raw backend; `--trust-plugin-code` is the
+  control.
+- Source documentation marked "still to verify" above is not yet confirmed and nothing will be
+  implemented from memory.

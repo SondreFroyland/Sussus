@@ -477,6 +477,12 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
     elif entry.previous is not None and entry.previous.severity != f.severity:
         line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"
+        if entry.previous.severity_source != f.severity_source:
+            # e.g. a rating that depends on other ports of the host, scanned only once
+            line += (
+                f" (rated by {_clean(entry.previous.severity_source)} -> "
+                f"{_clean(f.severity_source)})"
+            )
     decision = triage.get(f.id)
     if decision is not None:
         end = "no end date" if decision.until is None else f"through {decision.until}"

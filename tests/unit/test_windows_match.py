@@ -12,7 +12,16 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import (
+    CheckRun,
+    CheckStatus,
+    Confidence,
+    CvssMetric,
+    Evidence,
+    Finding,
+    Severity,
+)
+from sussus.findings.priority import priority
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
@@ -315,8 +324,12 @@ def spooler_guess() -> Finding:
 
 
 def spooler_finding() -> Finding:
+    cvss = CvssMetric(
+        version="3.1", vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N", base_score=5.4,
+        source="plugin",
+    )  # fmt: skip
     return plain("print-spooler-running", 135).model_copy(
-        update={"severity": Severity.MEDIUM, "confidence": Confidence.CONFIRMED}
+        update={"severity": Severity.MEDIUM, "confidence": Confidence.CONFIRMED, "cvss": (cvss,)}
     )
 
 
@@ -345,6 +358,10 @@ def test_spooler_is_high_on_a_domain_controller() -> None:
     assert raised.severity is Severity.HIGH and raised.confidence is Confidence.CONFIRMED
     assert "domain controller" in raised.evidence.summary
     assert raised.severity_source == "plugin print-spooler-running; High on a domain controller"
+    # The check's CVSS (5.4) would rank it as Medium: priority reads the score.
+    assert raised.cvss == () and finding.cvss
+    original, now = priority(finding), priority(raised)
+    assert original is not None and now is not None and now > original
     # Saved and correlated again (a resumed scan): no second note, nothing changes.
     assert correlate([raised], [], [host(EPMAP, KERBEROS, LDAP)]).changed == []
 
@@ -354,3 +371,19 @@ def test_spooler_is_high_on_a_domain_controller() -> None:
     assert correlate([finding], [], [host(EPMAP, KERBEROS, global_catalog)]).changed
     kerberos_iv = Service(port=750, name="kerberos")  # not Active Directory's Kerberos
     assert correlate([finding], [], [host(EPMAP, kerberos_iv, LDAP)]).changed == []
+
+    dc = host(EPMAP, KERBEROS, LDAP)
+    # Only the spooler finding is rated; other findings on a DC keep their severity.
+    changed = correlate([finding, plain("smbv1-enabled", 445)], [], [dc]).changed
+    assert [f.plugin_id for f in changed] == ["print-spooler-running"]
+    # TCP only: Kerberos seen over UDP alone is not enough.
+    udp_kerberos = Service(port=88, proto="udp", name="kerberos-sec")
+    assert correlate([finding], [], [host(EPMAP, udp_kerberos, LDAP)]).changed == []
+    # By port or by name.
+    assert correlate(
+        [finding], [], [host(EPMAP, KERBEROS, Service(port=10389, name="ldap"))]
+    ).changed
+    assert correlate([finding], [], [host(EPMAP, KERBEROS, Service(port=389, name="x"))]).changed
+    # Another host's services do not count.
+    other = Host(address="192.0.2.99", services=(KERBEROS, LDAP))
+    assert correlate([finding], [], [host(EPMAP), other]).changed == []

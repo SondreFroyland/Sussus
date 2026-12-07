@@ -82,9 +82,16 @@ def tower(interface: bytes, transport: str, endpoint: str = "", *, major: int = 
     if transport == "tcp":
         floors += [floor(b"\x0b", b"\x00\x00"), floor(b"\x07", struct.pack(">H", int(endpoint))),
                    floor(b"\x09", bytes([10, 99, 0, 2]))]  # fmt: skip
-    elif transport == "np":
-        floors += [floor(b"\x0b", b"\x00\x00"), floor(b"\x0f", endpoint.encode() + b"\x00"),
+    elif transport in ("np", "np10"):  # np10: the legacy SMB pipe id ([MS-RPCE] 2.1.1.2)
+        pipe = b"\x0f" if transport == "np" else b"\x10"
+        floors += [floor(b"\x0b", b"\x00\x00"), floor(pipe, endpoint.encode() + b"\x00"),
                    floor(b"\x11", b"\x00")]  # fmt: skip
+    elif transport == "http":
+        floors += [floor(b"\x0b", b"\x00\x00"), floor(b"\x1f", struct.pack(">H", int(endpoint))),
+                   floor(b"\x09", bytes([10, 99, 0, 2]))]  # fmt: skip
+    elif transport == "udp":
+        floors += [floor(b"\x0a", b"\x00\x00"), floor(b"\x08", struct.pack(">H", int(endpoint))),
+                   floor(b"\x09", bytes([10, 99, 0, 2]))]  # fmt: skip
     else:
         floors += [floor(b"\x0c", b"\x00\x00"), floor(b"\x10", endpoint.encode() + b"\x00")]
     return struct.pack("<H", len(floors)) + b"".join(floors)
@@ -126,7 +133,7 @@ def reads(message: bytes) -> list[dict[str, Any]]:
         return steps
     frag, auth = struct.unpack_from("<HH", message, 8)
     sane = message[0] == 5 and message[1] == 0 and message[4] & 0xF0 == 0x10
-    if sane and 16 <= frag <= M.FRAG_SIZE and not auth:
+    if sane and 16 < frag <= M.FRAG_SIZE and not auth:
         steps.append({"op": "read_exactly", "max": frag - 16, "data": b64(message[16:])})
     return steps
 
@@ -229,6 +236,8 @@ def test_applies_to_the_endpoint_mapper_once_per_host() -> None:
     assert PLUGIN.meta.per_host
     assert PLUGIN.applies(Service(port=135, proto="tcp", state="open", name="msrpc"))
     assert not PLUGIN.applies(Service(port=445, proto="tcp", state="open", name="microsoft-ds"))
+    # Nmap names Windows' dynamic RPC ports msrpc too; they are not the endpoint mapper.
+    assert not PLUGIN.applies(Service(port=49664, proto="tcp", state="open", name="msrpc"))
 
 
 # -- reading Samba's answers -------------------------------------------------------------
@@ -256,8 +265,14 @@ def test_bindings_of_every_transport() -> None:
     assert binding(tower(M.MS_PAR, "tcp", "49675")) == "ncacn_ip_tcp:10.99.0.2[49675]"
     assert binding(tower(M.MS_RPRN, "np", "\\pipe\\spoolss")) == "ncacn_np:[\\pipe\\spoolss]"
     assert binding(tower(M.MS_RPRN, "lrpc", "LRPC-ed93")) == "ncalrpc:[LRPC-ed93]"
+    assert binding(tower(M.MS_RPRN, "np10", "\\pipe\\spoolss")) == "ncacn_np:[\\pipe\\spoolss]"
+    assert binding(tower(M.MS_RPRN, "http", "593")) == "ncacn_http:10.99.0.2[593]"
+    assert binding(tower(M.MS_RPRN, "udp", "1234")) == "ncadg_ip_udp:10.99.0.2[1234]"
     odd = tower(M.MS_RPRN, "lrpc", "x").replace(b"\x01\x00\x0c", b"\x01\x00\x0e")
     assert binding(odd).startswith("unknown binding")
+    # 0x0F (an SMB pipe) after the ncalrpc protocol floor is no binding we know.
+    lrpc_pipe = tower(M.MS_RPRN, "lrpc", "x").replace(b"\x01\x00\x10", b"\x01\x00\x0f")
+    assert binding(lrpc_pipe) == "unknown binding (protocol 0x0c, endpoint 0x0f)"
 
 
 @pytest.mark.parametrize(
@@ -265,7 +280,6 @@ def test_bindings_of_every_transport() -> None:
     [
         b"",
         struct.pack("<H", 0),
-        struct.pack("<H", 1000) + bytes(10),
         struct.pack("<H", 1) + struct.pack("<H", 50),  # lhs longer than the tower
         struct.pack("<H", 1) + floor(b"\x09" + bytes(18), b""),  # first floor not an interface
     ],
@@ -273,6 +287,15 @@ def test_bindings_of_every_transport() -> None:
 def test_unreadable_towers(octets: bytes) -> None:
     with pytest.raises(M.Unreadable):
         M.parse_tower(octets)
+
+
+def test_floor_limit() -> None:
+    nine = struct.pack("<H", 9) + floor(b"", b"") * 9
+    with pytest.raises(M.Unreadable, match="tower with 9 floors"):
+        M.parse_tower(nine)
+    eight = struct.pack("<H", 8) + floor(b"", b"") * 8
+    with pytest.raises(M.Unreadable, match="first floor is not an interface"):
+        M.parse_tower(eight)  # read to the end: the floor count was accepted
 
 
 # -- outcomes ----------------------------------------------------------------------------
@@ -315,6 +338,21 @@ async def test_entries_of_other_interfaces_are_not_trusted() -> None:
     assert await run(exchange((rprn(), response(2, foreign)), (par(), response(3, MISS)))) == []
 
 
+async def test_http_binding_is_remote_and_udp_is_not() -> None:
+    lrpc = tower(M.MS_RPRN, "lrpc", "LRPC-1")
+    http = lookup_stub([tower(M.MS_PAR, "http", "593"), lrpc], status=0)
+    [obs] = await run(exchange((rprn(), response(2, MISS)), (par(), response(3, http))))
+    assert obs.confidence is Confidence.CONFIRMED and "only local" not in obs.summary
+    udp = lookup_stub([tower(M.MS_PAR, "udp", "1234"), lrpc], status=0)
+    [obs] = await run(exchange((rprn(), response(2, MISS)), (par(), response(3, udp))))
+    assert obs.confidence is Confidence.PROBABLE
+
+
+async def test_par_towers_in_the_rprn_lookup_are_not_rprn() -> None:
+    stub = lookup_stub([tower(M.MS_PAR, "tcp", "49675")], status=0)
+    assert await run(exchange((rprn(), response(2, stub)), (par(), response(3, MISS)))) == []
+
+
 async def test_samba_style_status_with_entries_counts() -> None:
     stub = lookup_stub([tower(M.MS_RPRN, "np", "\\pipe\\spoolss")], status=M.EPT_S_NOT_REGISTERED)
     [obs] = await run(exchange((rprn(), response(2, stub)), (par(), response(3, MISS))))
@@ -326,6 +364,18 @@ async def test_pages_are_followed_through_empty_ones() -> None:
     last = lookup_stub([tower(M.MS_RPRN, "np", "\\pipe\\spoolss")], status=0)
     steps = exchange(
         (rprn(2), response(2, empty_page)),
+        (rprn(3, OPEN_HANDLE), response(3, last)),
+        (par(4), response(4, MISS)),
+    )
+    [obs] = await run(steps)
+    assert "\\pipe\\spoolss" in obs.summary
+
+
+async def test_a_match_on_an_earlier_page_survives_an_empty_last_page() -> None:
+    first = lookup_stub([tower(M.MS_RPRN, "np", "\\pipe\\spoolss")], status=0, handle=OPEN_HANDLE)
+    last = lookup_stub([], status=M.EPT_S_NOT_REGISTERED)
+    steps = exchange(
+        (rprn(2), response(2, first)),
         (rprn(3, OPEN_HANDLE), response(3, last)),
         (par(4), response(4, MISS)),
     )
@@ -364,6 +414,47 @@ async def test_a_free_that_gets_no_answer_does_not_change_the_result() -> None:
     steps += [send(par(4)), *reads(response(4, MISS))]
     [obs] = await run(steps)
     assert "MS-RPRN" in obs.summary
+
+
+async def test_a_late_answer_to_the_free_is_skipped() -> None:
+    # The free's answer misses CLEANUP_WAIT and arrives before the next lookup's answer.
+    page = lookup_stub([tower(M.MS_RPRN, "np", "\\pipe\\spoolss")], status=0x6D8,
+                       handle=OPEN_HANDLE)  # fmt: skip
+    steps = exchange((rprn(2), response(2, page)))
+    steps += [send(M.handle_free_request(3, OPEN_HANDLE)), {"op": "read_exactly", "max": 16,
+              "data": ""}]  # fmt: skip
+    steps += [send(par(4)), *reads(response(3, OPEN_HANDLE + bytes(4))), *reads(response(4, MISS))]
+    [obs] = await run(steps)
+    assert "could not finish" not in obs.summary
+
+
+async def test_a_failed_second_lookup_keeps_the_first_finding() -> None:
+    found = response(2, lookup_stub([tower(M.MS_RPRN, "np", "\\pipe\\spoolss")], status=0))
+    for answer, gap in (
+        (fault(3, M.ACCESS_DENIED), "refused the anonymous lookup"),
+        (response(3, MISS[:30]), "unreadable endpoint mapper answer: ept_lookup answer ends early"),
+    ):
+        [obs] = await run(exchange((rprn(), found), (par(), answer)))
+        assert "\\pipe\\spoolss" in obs.summary
+        assert "The other lookup could not finish" in obs.summary and gap in obs.summary
+    steps = exchange((rprn(), found))
+    steps += [send(par()), {"op": "read_exactly", "max": 16, "error": "ConnectionResetError"}]
+    [obs] = await run(steps)
+    assert "ReplayedError during the lookup for MS-PAR" in obs.summary
+
+
+async def test_a_failed_first_lookup_is_a_gap_and_stops() -> None:
+    # Nothing more is asked on an association that just failed.
+    assert "refused" in await no_result(exchange((rprn(), fault(2, M.ACCESS_DENIED))))
+
+
+async def test_header_only_pdus_are_refusals_not_crashes() -> None:
+    shutdown = struct.pack("<BBBB4sHHI", 5, 0, 17, 3, M.DREP, 16, 0, 0)
+    detail = await no_result([send(M.bind_request()), *reads(shutdown)])
+    assert (
+        detail == "the endpoint mapper did not accept the bind: PDU type 17 in answer to the bind"
+    )
+    assert "PDU type 17" in await no_result(exchange((rprn(), shutdown)))
 
 
 async def test_fragments_are_reassembled_at_any_boundary() -> None:
@@ -407,6 +498,13 @@ async def test_bind_nak_is_a_gap() -> None:
     assert detail == "the endpoint mapper did not accept the bind: bind_nak (reason 4)"
 
 
+async def test_bind_ack_for_another_call_is_a_gap() -> None:
+    ack = bind_ack()
+    other = ack[:12] + struct.pack("<I", 7) + ack[16:]
+    detail = await no_result([send(M.bind_request()), *reads(other)])
+    assert detail.endswith("PDU type 12 in answer to the bind")
+
+
 async def test_rejected_context_is_a_gap() -> None:
     steps = [send(M.bind_request()), *reads(bind_ack(result=2, reason=1, syntax=bytes(20)))]
     assert "context rejected (result 2, reason 1)" in await no_result(steps)
@@ -441,10 +539,21 @@ async def test_close_during_the_lookup_is_a_gap() -> None:
         (pdu(M.PTYPE_RESPONSE, 2, bytes(4)), "short response"),
         (response(2, MISS[:30]), "ends early"),
         (response(2, NULL + struct.pack("<IIIII", 0, 500, 0, 5, 0)), "entries array 500/0/5"),
+        (response(2, NULL + struct.pack("<IIIII", 1, 1, 1, 1, 0)), "entries array 1/1/1"),
+        (response(2, NULL + struct.pack("<IIIII", 2, 1, 0, 2, 0)), "entries array 1/0/2"),
+        (response(2, NULL + struct.pack("<IIII", 1, 500, 0, 1) + bytes(16)
+                  + struct.pack("<III", 0, 1, 1) + b"\x00"), "annotation 1/1"),
+        (response(2, NULL + struct.pack("<IIII", 1, 500, 0, 1) + bytes(16)
+                  + struct.pack("<III", 2, 0, 1) + b"\x00" + bytes(3)
+                  + struct.pack("<II", 10, 9) + bytes(12)), "tower of 9 octets in 10"),
+        (struct.pack("<BBBB4sHHI", 5, 0, 2, 3, M.DREP, 8, 0, 2), "fragment length 8"),
+        (fault(9, M.ACCESS_DENIED), "PDU type 3, call 9 in answer to 2"),
         (response(2, lookup_stub([tower(M.MS_RPRN, "np", "x")], annotation=b"a" * 65)),
          "annotation 0/65"),
     ],
-    ids=["drep", "frag", "auth", "version", "call", "short", "truncated", "array", "annotation"],
+    ids=["drep", "frag", "auth", "version", "call", "short", "truncated", "array", "offset",
+         "max-count", "annotation-offset", "tower-size", "frag-8", "fault-other-call",
+         "annotation"],
 )  # fmt: skip
 async def test_broken_answers_are_unreadable(answer: bytes, detail: str) -> None:
     text = await no_result(exchange((rprn(), answer)))

@@ -54,7 +54,10 @@ Outcomes:
   0x16C9A0D6): no finding;
 * anything else (bind refused, a fault such as access denied under
   RestrictRemoteClients, an unexpected status, an unreadable answer): the
-  check cannot tell, ``NoResult``.
+  check cannot tell, ``NoResult``. When the first lookup found the spooler and
+  the second one fails, the finding stands and says so.
+
+Only port 135 is asked: Nmap names Windows' dynamic RPC ports "msrpc" too.
 
 Section 2, rule 3: the bind carries no credentials and no authentication
 verifier, so nothing logs in; the lookup reads the endpoint map, the same
@@ -197,7 +200,8 @@ async def read_pdu(session: Session, wait: float = WAIT) -> Pdu | None:
         raise Unreadable(f"fragment length {frag_length}")
     if auth_length:
         raise Unreadable("an authentication verifier on an unauthenticated association")
-    body = await session.read_exactly(frag_length - 16, wait=wait)
+    # A header-only PDU (a shutdown, PTYPE 17) has no body to read.
+    body = await session.read_exactly(frag_length - 16, wait=wait) if frag_length > 16 else b""
     if len(body) < frag_length - 16:
         return None
     return Pdu(ptype, flags, call_id, body)
@@ -234,14 +238,18 @@ def bind_refusal(pdu: Pdu | None) -> str | None:
     return None
 
 
-async def read_response(session: Session, call_id: int) -> bytes:
+async def read_response(session: Session, call_id: int, late: set[int] | None = None) -> bytes:
     """The reassembled stub of the response to ``call_id``.
 
     A fault ends the check with NoResult; anything else unexpected is
-    Unreadable."""
+    Unreadable. ``late`` holds earlier calls whose answer did not come in time:
+    one answer to each is skipped."""
     stub = b""
     while True:
         pdu = await read_pdu(session)
+        if pdu is not None and late and pdu.call_id in late and not stub:
+            late.discard(pdu.call_id)
+            continue
         if pdu is None:
             raise NoResult("the endpoint mapper closed the connection or did not answer")
         if pdu.ptype == PTYPE_FAULT and pdu.call_id == call_id:
@@ -415,6 +423,7 @@ class Lookup:
     def __init__(self, session: Session) -> None:
         self.session = session
         self.call_id = 1
+        self.late: set[int] = set()  # handle frees whose answer did not come in time
 
     def next_call(self) -> int:
         self.call_id += 1
@@ -429,7 +438,7 @@ class Lookup:
             for _ in range(MAX_PAGES):
                 call_id = self.next_call()
                 await self.session.send(lookup_request(call_id, interface.wire, handle))
-                reply = parse_lookup(await read_response(self.session, call_id))
+                reply = parse_lookup(await read_response(self.session, call_id, self.late))
                 handle, status = reply.handle, reply.status
                 for entry in reply.entries:
                     if entry.tower is None:
@@ -458,10 +467,11 @@ class Lookup:
 
     async def release(self, handle: bytes) -> None:
         """ept_lookup_handle_free. Courtesy: the handle ends with the association."""
+        call_id = self.next_call()
         try:
-            call_id = self.next_call()
             await self.session.send(handle_free_request(call_id, handle))
-            await read_pdu(self.session, CLEANUP_WAIT)
+            if await read_pdu(self.session, CLEANUP_WAIT) is None:
+                self.late.add(call_id)
         except (OSError, Unreadable):
             pass
 
@@ -514,7 +524,9 @@ class PrintSpoolerRunning(Plugin):
             "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rprn/848b8334-134a-4d02-aea4-03b673d6c515",
             "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rpce/290c38b1-92fe-4229-91e6-4fc376610c15",
         ),
-        applies_to=AppliesTo(services=("msrpc", "epmap"), ports=(135,)),
+        # Port 135 only: Nmap also names Windows' dynamic RPC ports "msrpc", and a
+        # per-host check that gets no result moves on to the host's next matching port.
+        applies_to=AppliesTo(ports=(135,)),
         per_host=True,
         translations={
             "nb": LocalizedText(
@@ -543,6 +555,8 @@ class PrintSpoolerRunning(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        registered: list[Registered] = []
+        gap = ""
         try:
             async with ctx.tcp() as session:
                 await session.send(bind_request())
@@ -550,14 +564,27 @@ class PrintSpoolerRunning(Plugin):
                 if refusal is not None:
                     raise NoResult(f"the endpoint mapper did not accept the bind: {refusal}")
                 lookup = Lookup(session)
-                registered = [
-                    reg
-                    for interface in INTERFACES
-                    if (reg := await lookup.interface(interface)) is not None
-                ]
+                for interface in INTERFACES:
+                    # A failed lookup ends the association, but keeps what an earlier
+                    # one found: one registered interface is the finding.
+                    try:
+                        reg = await lookup.interface(interface)
+                    except NoResult as exc:
+                        gap = exc.detail
+                    except Unreadable as exc:
+                        gap = f"unreadable endpoint mapper answer: {exc}"
+                    except OSError as exc:
+                        gap = f"{type(exc).__name__} during the lookup for {interface.name}"
+                    else:
+                        if reg is not None:
+                            registered.append(reg)
+                        continue
+                    break
         except Unreadable as exc:
             raise NoResult(f"unreadable endpoint mapper answer: {exc}") from None
         if not registered:
+            if gap:
+                raise NoResult(gap)
             return []
         text, excerpt, remote = describe(registered)
         where = (
@@ -569,7 +596,8 @@ class PrintSpoolerRunning(Plugin):
         return [
             Observation(
                 summary=(
-                    f"The RPC endpoint mapper lists {text}, {where}. The Print Spooler is running."
+                    f"The RPC endpoint mapper lists {text}, {where}. The Print Spooler is "
+                    "running." + (f" The other lookup could not finish: {gap}." if gap else "")
                 ),
                 excerpt=excerpt,
                 request=(

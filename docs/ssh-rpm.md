@@ -200,4 +200,5 @@ In a scratch lab in a cloud session, every SSH lab test passed with .186 include
   through sudo reads it; `find` runs.
 - A rescan whose key no longer works leaves both hosts' findings "not re-tested".
 
-Not run yet: the lab job in CI and the owner's WSL runner with .186.
+The lab job on the owner's WSL runner (`wsl-lab`) passed at c7fbaaf: 29 passed, 4 skipped,
+pytest 26 minutes.

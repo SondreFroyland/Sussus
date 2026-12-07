@@ -171,7 +171,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   by source RPM, module rows by stream, kernels at the running version), command
   `rpm-modules` (only when a `.module` build is installed), diff rule SM. Recorded Rocky 9.9
   and Alma 8.10 hosts equal `dnf updateinfo list --security`. Lab host .186 (AlmaLinux 8,
-  `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab;
+  `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
+  and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
   no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,

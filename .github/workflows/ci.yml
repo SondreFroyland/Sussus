@@ -52,7 +52,9 @@ jobs:
         if: runner.environment != 'github-hosted'
         run: uv run playwright install --no-shell chromium
       - name: Tests
-        run: uv run pytest
+        # A test still running after 120 s dumps every thread's stack to the
+        # log, so a hang shows where it is before the job's timeout cancels it.
+        run: uv run pytest -o faulthandler_timeout=120
         env:
           # tests/scope/test_browser_containment.py fails instead of skipping.
           SUSSUS_REQUIRE_BROWSER: "1"

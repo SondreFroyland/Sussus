@@ -2796,7 +2796,11 @@ agent; seven confirmed, all fixed):
   `ssh-package-update` and `kernel-reboot-pending` are `confirmed` (the distribution's own
   fixed version against the installed package) and use the upper band.
 
-Not run against .152 yet.
+Verified on .152 the same day (owner, Kali, Nmap -sT, `--ports 135,445,5985,80,443,8530,8531`): open were 135, 445 and 5985 (WinRM, HTTPAPI);
+20 findings instead of 23, EternalBlue first, and the summary "154 more" (151 before):
+CVE-2015-2360, CVE-2025-59287 and CVE-2025-33073 moved into it. A first rerun still
+showed 23: it ran on a checkout from before the change (the summary's old wording gave
+it away).
 
 ## 18. Known limits of what I can verify
 

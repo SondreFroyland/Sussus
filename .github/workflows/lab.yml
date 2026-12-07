@@ -6,8 +6,8 @@ name: Lab
 # so a merge to main does not start it again.
 #
 # Runner: GitHub's ubuntu-latest, unless the repository variable LAB_RUNNER
-# names another (for example "self-hosted" for a runner on the owner's own
-# machine, whose minutes are free). The steps that change the machine run on
+# names another (for example "sussus-lab" for the runner in the owner's WSL,
+# docs/self-hosted-runner.md). The steps that change the machine run on
 # GitHub's runners only.
 on:
   pull_request:

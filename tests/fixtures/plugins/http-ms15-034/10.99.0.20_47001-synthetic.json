@@ -1,0 +1,65 @@
+{
+ "format": 1,
+ "plugin": "http-ms15-034",
+ "address": "10.99.0.20",
+ "hostname": null,
+ "service": {
+  "port": 47001,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Microsoft HTTPAPI httpd",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Microsoft HTTPAPI httpd",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {
+    "Range": "bytes=0-18446744073709551615"
+   },
+   "follow_redirects": false,
+   "response": {
+    "url": "http://10.99.0.20:47001/",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=us-ascii"
+     ],
+     [
+      "server",
+      "Microsoft-HTTPAPI/2.0"
+     ],
+     [
+      "date",
+      "Mon, 07 Dec 2026 12:00:00 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "315"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiJodHRwOi8vd3d3LnczLm9yZy9UUi9odG1sNC9zdHJpY3QuZHRkIj4NCjxIVE1MPjxIRUFEPjxUSVRMRT5Ob3QgRm91bmQ8L1RJVExFPg0KPE1FVEEgSFRUUC1FUVVJVj0iQ29udGVudC1UeXBlIiBDb250ZW50PSJ0ZXh0L2h0bWw7IGNoYXJzZXQ9dXMtYXNjaWkiPjwvSEVBRD4NCjxCT0RZPjxoMj5Ob3QgRm91bmQ8L2gyPg0KPGhyPjxwPkhUVFAgRXJyb3IgNDA0LiBUaGUgcmVxdWVzdGVkIHJlc291cmNlIGlzIG5vdCBmb3VuZC48L3A+DQo8L0JPRFk+PC9IVE1MPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "no_result": "Microsoft server answered 404 without either marker",
+  "note": "SYNTHETIC: no Windows host was available to the session. The response is built around the strings Nmap's http-vuln-cve2015-1635 matches (body, status, Server header); the rest of the HTML is HTTP.sys's error-page layout as commonly seen, not captured. Replace with a live recording. Neither marker: a coverage gap, not a clean result."
+ }
+}

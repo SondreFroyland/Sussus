@@ -4,7 +4,7 @@ Usage:
     python lab/make_engagement.py > lab/work/engagement.yaml
     python lab/make_engagement.py --id LAB-TLS --include 172.28.0.40-172.28.0.49 \\
         > lab/work/engagement-tls.yaml
-    python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.185 \\
+    python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.186 \\
         --ssh inventory > lab/work/engagement-ssh.yaml
 
 A real engagement has a window agreed with the client. The lab generates a
@@ -62,6 +62,7 @@ SSH_TARGETS = (
     ("172.28.0.182", "lab-key", "host_182_ed25519.pub"),
     ("172.28.0.183", "lab-key", "host_183_ed25519.pub"),
     ("172.28.0.185", "lab-key", "host_185_pinned_ed25519.pub"),
+    ("172.28.0.186", "lab-key", "host_186_ed25519.pub"),
 )
 
 

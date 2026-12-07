@@ -20,8 +20,9 @@ are written into the steps below. The Debian variant has not been run.
 - `lab.yml` skips two steps on a self-hosted runner (`runner.environment != 'github-hosted'`):
   the AppArmor `sysctl` and the disk cleanup that deletes toolchains. Nothing in the workflow
   changes your machine outside the runner's work folder and Docker.
-- Only the lab moves. `quality` and `package` stay on GitHub. They are short, and `quality`
-  installs system packages with sudo.
+- Since 2026-12-07 the `CI` jobs (`quality`, `package`) run there too: `ci.yml` reads
+  `CI_RUNNER`, else `LAB_RUNNER`. They need Chromium's system libraries once (section 5,
+  "CI jobs"). With one runner, the jobs run one after another.
 
 ## 1. WSL: systemd and no idle shutdown
 
@@ -162,6 +163,25 @@ variable to go back to GitHub's runners.
 
 Test it with **Actions → Lab → Run workflow**. While it runs, `docker ps` in Debian shows the
 lab containers.
+
+### CI jobs
+
+`quality` (ruff, mypy, pytest on Python 3.12 and 3.13) and `package` follow `LAB_RUNNER`
+unless the variable `CI_RUNNER` names another runner label. Delete both to send them back
+to GitHub. On a self-hosted runner `quality` skips the AppArmor `sysctl` and installs
+Chromium without `--with-deps` (that needs sudo). Its system libraries are installed once,
+from your own user, with the Playwright of the checkout the lab job has already synced
+(Playwright 1.65 lists Ubuntu 26.04):
+
+```sh
+sudo /home/ghrunner/actions-runner/_work/Sussus/Sussus/.venv/bin/playwright install-deps chromium
+```
+
+Without them, `tests/scope/test_browser_containment.py` does not fail: on `wsl-lab` it hung
+at about 5% of the tests until the job's 10-minute timeout cancelled it (2026-12-07). The
+Tests step runs pytest with `faulthandler_timeout=120`, so a test that hangs prints its stack
+to the log. With the libraries installed, both `quality` jobs and `package` passed there
+(5528 tests in about 2 minutes 15 seconds). uv downloads Python 3.12 and 3.13 itself.
 
 Notes:
 

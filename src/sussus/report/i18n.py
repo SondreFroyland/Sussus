@@ -508,6 +508,7 @@ _EN: dict[str, str] = {
     "reason_command_failed": "The command the finding rests on did not complete",
     "reason_no_database": "The new scan had no advisory data for the host's release",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
+    "reason_module_not_checked": "The new scan could not tell the package's module stream",
     "reason_config_not_checked": "The configuration check did not run in the new scan",
     # appendix
     "app_notes": "Scan notes",
@@ -1018,6 +1019,7 @@ _NB: dict[str, str] = {
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
     "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
+    "reason_module_not_checked": "Den nye skanningen kunne ikke se pakkens modul-stream",
     "reason_config_not_checked": "Konfigurasjonssjekken ble ikke kjørt i den nye skanningen",
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",

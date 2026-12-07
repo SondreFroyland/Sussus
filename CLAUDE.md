@@ -171,6 +171,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   passphrases and `password: prompt` values on the page (`SecretsNeeded` in
   `ssh/credentials.py`). Tested in-process against asyncssh on 127.0.0.1; not run against the
   lab or in a browser. Part 2 (the New-scan form writes `ssh:`) needs its own note first.
+- SSH in the web UI, part 2 (2026-12-07, same branch; design `docs/ssh-ui-new-scan.md`,
+  approved, root gets a checkbox): the New-scan form writes `ssh:` (login rows, level, sudo,
+  known_hosts); **Fetch host keys** (`service.scan.fetch_host_keys`, also behind `ssh
+  fingerprints`) runs against the form's engagement without its ssh section, after a typed
+  confirmation, and offers keys unticked. Lab test `test_ssh_scan_set_up_in_the_web_ui_logs_in_once`
+  (`tests/integration/lab_ui_ssh.py`, .180); walked through in headless Chromium.
 - Port count on the scan page (2026-12-07, same PR): the port stage shows ports
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes
@@ -193,13 +199,24 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`
   when a host needs >= 80 % of the host timeout; the scan page marks incomplete hosts
   (decision log "Port-scan budget, host timeout and incomplete hosts").
+- RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
+  `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
+  `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys
+  `rhel:N`/`rocky:N`/`almalinux:N`, rpm matching in `matching/distro.py` (binaries grouped
+  by source RPM, module rows by stream, kernels at the running version), command
+  `rpm-modules` (only when a `.module` build is installed), diff rule SM. Recorded Rocky 9.9
+  and Alma 8.10 hosts equal `dnf updateinfo list --security`. Lab host .186 (AlmaLinux 8,
+  `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
+  and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
+  no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide
   `docs/self-hosted-runner.md`; runner `wsl-lab` set up 2026-12-07 on the owner's laptop, WSL Ubuntu 26.04 with
-  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
+  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-07 `ci.yml`'s
+  `quality` and `package` follow `CI_RUNNER`, else `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
   quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
   timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).

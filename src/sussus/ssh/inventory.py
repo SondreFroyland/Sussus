@@ -113,6 +113,15 @@ class SshHostResult:
     # plain data (ssh/config.py builds it, ssh/checks.py reads it); None when
     # the level did not include them.
     config: dict[str, Any] | None = None
+    # RPM module packages and their stream (``nodejs`` -> ``nodejs:20``), read by
+    # ``rpm-modules`` when the list holds a module build (docs/ssh-rpm.md section 3).
+    modules: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def modules_known(self) -> bool:
+        """The module streams were read: ``rpm-modules`` ran to the end, exit 0, uncut."""
+        run = self.command("rpm-modules")
+        return run is not None and run.succeeded
 
     @property
     def logged_in(self) -> bool:
@@ -154,6 +163,7 @@ class SshHostResult:
             "commands": [c.record() for c in self.commands],
             "notes": list(self.notes),
             "config": self.config,
+            "modules": dict(self.modules),
         }
 
     @classmethod
@@ -183,4 +193,5 @@ class SshHostResult:
             commands=[CommandRun(**c) for c in data.get("commands", [])],
             notes=list(data.get("notes", [])),
             config=data.get("config"),
+            modules=dict(data.get("modules") or {}),
         )

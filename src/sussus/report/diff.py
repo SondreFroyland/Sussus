@@ -106,6 +106,9 @@ S3. Matching did not run on the host (no vulnerability database), or, for
 S4. A kernel finding (a kernel source package, or ``kernel-reboot-pending``)
     and the newer scan found no installed package for the running kernel
     -> not re-tested [``kernel_not_matched``].
+SM. A package finding whose source RPM had a module package that the newer
+    scan could not judge (its stream unknown: ``matching.unchecked_sources``)
+    -> not re-tested [``module_not_checked``] (docs/ssh-rpm.md section 3).
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
@@ -406,6 +409,8 @@ def _ssh_gone(
     kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
     if kernel and not matching.get("kernel"):
         return not_retested("kernel_not_matched", "")
+    if package is not None and package in (matching.get("unchecked_sources") or []):
+        return not_retested("module_not_checked", package)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 

@@ -777,6 +777,11 @@ def test_ssh_rules() -> None:
             ssh_record(matching={"data": True, "kernel": "", "kernel_sources": []}),
             "kernel_not_matched",
         ),
+        (
+            ssh_finding(package="nodejs"),
+            ssh_record(matching={"data": True, "unchecked_sources": ["nodejs"]}),
+            "module_not_checked",
+        ),
     ]
     for old_finding, record, reason in cases:
         entry = ssh_gone(old_finding, record)

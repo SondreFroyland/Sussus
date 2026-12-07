@@ -32,7 +32,13 @@ from sussus.net.ssh import CommandOutput, SshFailure
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.config import sshd_record, world_writable_record
 from sussus.ssh.inventory import CommandRun, SshHostResult, package_format
-from sussus.ssh.parse import PARSERS, parse_os_release, parse_uname
+from sussus.ssh.parse import (
+    PARSERS,
+    is_module_build,
+    parse_os_release,
+    parse_rpm_modules,
+    parse_uname,
+)
 from sussus.ssh.sshd_config import includes_stock_dropins
 from sussus.ssh.sudo import sshd_effective_record, sudoers_record
 
@@ -209,3 +215,10 @@ class SshStage:
             status = None if ran is None else ran.exit_status
             why = "cut at max_output" if ran and ran.truncated else f"exit status {status}"
             result.notes.append(f"package list incomplete ({why})")
+            return
+        if fmt == "rpm" and any(is_module_build(p.version) for p in result.packages):
+            labels = await self._run(session, result, "rpm-modules")
+            if result.modules_known:
+                result.modules = parse_rpm_modules(labels.decode("utf-8", "replace"))
+            else:
+                result.notes.append("module streams not read: module packages not matched")

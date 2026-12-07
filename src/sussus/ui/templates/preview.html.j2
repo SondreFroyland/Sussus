@@ -7,6 +7,7 @@
 <p class="help">{{ t("preview_help") }}</p>
 {% include "_errors.html.j2" %}
 {% for n in notes %}<p class="note">{{ n }}</p>{% endfor %}
+{% if ssh_capped %}<p class="warn-box">{{ t("ssh_capped", profile=profile_text.name) }}</p>{% endif %}
 {% for w in plan.warnings %}<p class="warn-box">{{ t("warning") }}: {{ w }}.</p>{% endfor %}
 <div class="two">
 <section class="panel">
@@ -36,7 +37,8 @@
   <dl class="facts">
     <dt>{{ t("ssh_host_keys") }}</dt><dd>
       {% if ssh.known_hosts %}<span class="small">{{ t("ssh_known_hosts", path=ssh.known_hosts) }}</span><br>{% endif %}
-      {% for label, n in ssh.pins %}<span class="mono small">{{ label }}</span> <span class="small muted">{{ t("ssh_pinned", n=n) }}</span><br>{% endfor %}
+      {% for label, fps in ssh.pins %}<span class="mono small">{{ label }}</span>
+        {% for fp in fps %}<br><span class="mono small muted">· {{ fp }}</span>{% else %} <span class="small muted">{{ t("ssh_no_pins") }}</span>{% endfor %}<br>{% endfor %}
     </dd>
   </dl>
 </section>

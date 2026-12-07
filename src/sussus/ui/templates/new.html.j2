@@ -6,8 +6,11 @@
 <h1>{{ t("new_title") }}: {{ profile_text.name }}</h1>
 <p class="help">{{ profile_text.description }}</p>
 {% include "_errors.html.j2" %}
+{% for n in notes %}<p class="note">{{ n }}</p>{% endfor %}
 <form method="post" action="/new" class="form" id="new-scan">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+{# Enter in a field submits the form's first button: let that be Preview, not "Add a login". #}
+<button type="submit" name="action" value="preview" class="default-submit" tabindex="-1" aria-hidden="true">{{ t("preview") }}</button>
 
 <fieldset>
   <legend>1. {{ t("step_what") }}</legend>
@@ -96,6 +99,40 @@
   <input id="web_forms_allow" name="web_forms_allow" value="{{ values.web_forms_allow }}" class="mono" placeholder="/comments">
 </fieldset>
 
+<fieldset id="ssh">
+  <legend>{{ t("ssh_section") }}</legend>
+  <p class="help">{{ t("ssh_section_help") }}</p>
+  <div class="row">
+    <div><label for="ssh_level">{{ t("web_level") }}</label>
+      <select id="ssh_level" name="ssh_level">
+        {% for level in ("off", "inventory", "config") %}<option value="{{ level }}" {% if values.ssh_level == level %}selected{% endif %}>{{ t("ssh_level_" ~ level) }}</option>{% endfor %}
+      </select></div>
+    <div><label for="ssh_known_hosts">{{ t("ssh_known_hosts_field") }}</label>
+      <input id="ssh_known_hosts" name="ssh_known_hosts" value="{{ values.ssh_known_hosts }}" class="mono" placeholder="~/.ssh/known_hosts">
+      <p class="help">{{ t("ssh_known_hosts_help") }}</p></div>
+  </div>
+  <label class="check"><input type="checkbox" name="ssh_sudo" {% if values.ssh_sudo == "on" %}checked{% endif %}> {{ t("ssh_sudo_label") }}</label>
+  <input type="hidden" name="ssh_rows" value="{{ ssh_rows|length }}">
+  {% for row in ssh_rows %}{% set i = loop.index0 %}
+  <div class="ssh-row">
+    <h3>{{ t("ssh_row", n=loop.index) }}</h3>
+    <div class="row">
+      <div><label for="ssh_hosts.{{ i }}">{{ t("ssh_hosts") }}</label><input id="ssh_hosts.{{ i }}" name="ssh_hosts.{{ i }}" value="{{ row.hosts }}" class="mono" placeholder="192.168.1.10 192.168.1.11"></div>
+      <div><label for="ssh_user.{{ i }}">{{ t("ssh_user") }}</label><input id="ssh_user.{{ i }}" name="ssh_user.{{ i }}" value="{{ row.user }}" class="mono" placeholder="sussus-scan"></div>
+      <div><label for="ssh_credential.{{ i }}">{{ t("ssh_credential") }}</label><input id="ssh_credential.{{ i }}" name="ssh_credential.{{ i }}" value="{{ row.credential }}" class="mono" placeholder="ops-key"></div>
+      <div><label for="ssh_port.{{ i }}">{{ t("ssh_port") }}</label><input id="ssh_port.{{ i }}" name="ssh_port.{{ i }}" value="{{ row.port }}" inputmode="numeric" class="short"></div>
+    </div>
+    <label for="ssh_keys.{{ i }}">{{ t("ssh_keys") }}</label>
+    <textarea id="ssh_keys.{{ i }}" name="ssh_keys.{{ i }}" rows="2" class="mono small" placeholder="ssh-ed25519 AAAA...">{{ row["keys"] }}</textarea>
+    <label class="check"><input type="checkbox" name="ssh_root.{{ i }}" {% if row.root == "on" %}checked{% endif %}> {{ t("ssh_root_label") }}</label>
+  </div>
+  {% endfor %}
+  <div class="actions left">
+    <button type="submit" name="action" value="add_ssh_row" formnovalidate>{{ t("ssh_add_row") }}</button>
+    <button type="submit" name="action" value="fetch_keys" formnovalidate>{{ t("ssh_fetch") }}</button>
+  </div>
+</fieldset>
+
 <details class="panel">
   <summary>{{ t("advanced") }}</summary>
   <div class="row">
@@ -113,7 +150,7 @@
 
 <div class="actions">
   <a class="button" href="/new">{{ t("back") }}</a>
-  <button type="submit" class="primary">{{ t("preview") }} →</button>
+  <button type="submit" name="action" value="preview" class="primary">{{ t("preview") }} →</button>
 </div>
 </form>
 {% endblock %}

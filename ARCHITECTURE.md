@@ -2802,6 +2802,83 @@ CVE-2015-2360, CVE-2025-59287 and CVE-2025-33073 moved into it. A first rerun st
 showed 23: it ran on a checkout from before the change (the summary's old wording gave
 it away).
 
+### SSH logins in the New-scan form (2026-12-07)
+
+Part 2 of SSH in the web UI (`docs/ssh-ui-new-scan.md`, approved by the owner): the New-scan
+form writes the `ssh:` section, and **Fetch host keys** gets the keys to pin without the
+terminal.
+
+- The section is written by the engagement builder and read back by `parse_engagement`, so
+  the form gets every rule of a hand-written file (scope, overlap, pins or known_hosts,
+  root, sudo with config) as the model's own text.
+- Fetching keys needs an engagement, and the model refuses a login row with no pin. The
+  fetch therefore runs against the form's engagement *without* its ssh section (scope and
+  window as typed), through `fetch_host_keys`, which `ssh_fingerprints` now calls too. The
+  scope guard, not the request list, decides what is contacted. The fetch has its own typed
+  confirmation and audit record, and the generated engagement id is kept from the fetch on,
+  so the fetch, the preview and the scan share one audit file.
+- No trust on first use: offered keys are unticked. A ticked key comes back from the
+  browser as `row|line` and is only taken when the row exists and the line parses.
+- The owner chose a root checkbox per row (the note recommended leaving root to
+  hand-written files). It writes `allow_root_login: true`; its text says the authoriser
+  must have agreed.
+- The preview lists pinned fingerprints, and warns when the engagement logs in but the
+  profile does not (Discovery, Quick, Web, TLS).
+- Verified: unit tests, including the whole path against asyncssh on 127.0.0.1; the lab
+  script against that server; and a walk through the pages in headless Chromium. The lab
+  test for .180 runs in the CI lab job. Not verified: other browsers, Windows.
+
+### Authenticated SSH for the RHEL family (2026-12-07)
+
+Design `docs/ssh-rpm.md`, approved by the owner: all three sources; module packages matched
+by stream (not left out); every kernel package matched (not only the running kernel); a
+new lab host .186.
+
+- Data: OSV's `Red Hat`, `Rocky Linux` and `AlmaLinux` exports, read on 2026-12-07
+  (`docs/data-sources.md`, "Checked for the RHEL family"). Adapters `redhat`, `rocky` and
+  `almalinux` in `vulndb/sources/distro.py`, in `SOURCE_ORDER` after `ubuntu`. Release
+  keys `rhel:N`, `rocky:N`, `almalinux:N`. Each distribution is matched only against its
+  own data, because Rocky and Alma rebuild packages.
+- Rows are binary RPMs. CVEs come from `upstream` and `related` (26 Rocky records have
+  them only in `related`). Skipped:
+  - bug-fix and enhancement errata without a CVE;
+  - withdrawn records;
+  - RHEL's extended streams (EUS, AUS, TUS, E4S, ELS) and layered products;
+  - Rocky's `RXSA` cloud-SIG kernels.
+- RHEL 10 has one ecosystem per minor release. Per (binary, CVE), the rows of the newest
+  minor win, which is the build `dnf upgrade` installs.
+- A missing Alma epoch is 0. The design note first proposed giving it the installed
+  epoch; a comparison with Rocky's rows showed that Alma leaves it out only when it is 0.
+- Module builds: no field names the stream, so the adapter reads `module:stream` from the
+  summary (one or more, `virt:rhel and virt-devel:rhel`). It keeps those rows as kind
+  `module`, with the streams in the `urgency` column (no schema change). Records that name
+  none (Red Hat 398, Rocky 269, Alma 237 rows) are counted in the sync detail.
+  - On the host, the new command `rpm-modules` (`%{MODULARITYLABEL}`) runs only when a
+    module build is installed: rpm 4.11 rejects the tag for the whole query.
+  - A module build is judged only against module rows of its stream. It is "not checked"
+    when its stream is unknown, or when the binary has module rows but none of its stream
+    (a stream spelled otherwise, like Rocky's `go-toolset:Rocky Linux8`).
+  - Diff rule SM keeps such a source's finding "not re-tested" (`module_not_checked`).
+- Kernel: installonly kernel packages (`kernel`, `kernel-core`, `kernel-modules*`,
+  `-devel`, `-rt`, `-64k` ...) are judged at the running kernel
+  (`<version>-<release>.<arch>` = `uname -r`). Without a running one, as in a container,
+  they are judged at their newest installed version, and a note says so. Older kernels kept
+  beside the running one are not judged. `kernel-tools`, `kernel-headers` and the other
+  binaries from `kernel` are judged like any package. `kernel-reboot-pending` compares the
+  newest installed `kernel-core` with the running one.
+- Findings stay one per source RPM (`openssl`), with remediation `dnf upgrade <binaries>`
+  and links to the errata pages. Notes: the data lists fixes only (no "no fix" counts);
+  RHEL hosts are matched against the main stream.
+- Verified: unit tests with recorded records. Recorded Rocky 9.9 and AlmaLinux 8.10 (with
+  `nodejs:20`) hosts give exactly the source packages `dnf updateinfo list --security`
+  listed in the same containers (6 and 9), against the slices and against the full
+  exports. The Alma host's `nodejs:22` and `nodejs:24` advisories do not match.
+  - Full exports through the adapters: Red Hat 930,635 rows in 16 s, Rocky 111,176 in 3 s,
+    Alma 435,649 in 5 s; 171 MB of database for the three.
+  - Not verified: a subscribed RHEL host or an EUS one, a real-time or 64k kernel's
+    `uname -r` (a `+rt` suffix is accepted, unchecked), `uname -r` on a booted Rocky or
+    Alma machine, and a real `db sync` of the three sources.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

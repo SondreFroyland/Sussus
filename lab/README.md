@@ -77,6 +77,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .170 (9090) | Prometheus 3.16.0 without authentication under `--web.route-prefix=/prom` (admin and lifecycle off), the same planted configuration: the root API paths answer 404 and `GET /` answers 302 `Location: /prom`; the self-scrape is down because `/metrics` moved to `/prom/metrics` | `prometheus-no-auth` (route-prefix discovery) |
 | .180 / .181 (22) | SSH login targets (`compose.d/sshauth.yml`, `sshauth/`): Debian 12 from 2023-09, never upgraded, with `PermitRootLogin`, password and empty-password login on, a world-writable file and directory, key login / Debian 12 upgraded at build, hardened sshd, password login only for the scan account from the scanner (`Match`); sudo with the documented scan rule on both, plus a planted `deploy ALL=(ALL) NOPASSWD: ALL` on .180 | Authenticated SSH scanning (`docs/ssh-auth-scanning.md` section 9) |
 | .182 / .183 (22) | Alpine 3.17.0 (apk) / Rocky Linux 9.0 (rpm, `sshd_config` 0600), key login, nothing upgraded; sudo without a rule for the scan account / sudo with the documented scan rule | SSH package parsers, end-of-life OS |
+| .186 (22) | AlmaLinux 8.10 (rpm, `sshd_config` 0600) with the `nodejs:20` module stream, key login, nothing upgraded but openssh-server, sudo and the module; sudo with the documented scan rule | RHEL-family matching (`docs/ssh-rpm.md`): module packages by stream |
 | .184 / .185 (22) | Debian 12, in scope but not in the lab engagement's `ssh.targets` / listed with a pinned host key it does not serve | SSH canaries: no authentication attempt may reach either |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
@@ -118,7 +119,7 @@ on a CI runner.
 Never add `ports:` mappings to the compose file: the lab services must not be
 reachable from outside the Docker host.
 
-## SSH login targets (.180-.185)
+## SSH login targets (.180-.186)
 
 The only lab hosts a scan logs in to. Each runs sshd at `LogLevel VERBOSE` (every
 authentication attempt in `docker logs`) with `ForceCommand /usr/local/sbin/sussus-lab-log`:
@@ -129,7 +130,7 @@ account is `sussus-scan`; its key (`sshauth/keys/scan_ed25519`), its password
 engagement with an `ssh` section:
 
 ```sh
-python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.185 \
+python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.186 \
     --ssh inventory > lab/work/engagement-ssh.yaml
 ```
 

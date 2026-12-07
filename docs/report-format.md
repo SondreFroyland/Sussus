@@ -169,9 +169,10 @@ never stored; this is the parsed result:
 | `package_format` | `dpkg`, `rpm`, `apk`, or null (OS not known: no package command ran) |
 | `inventory_complete` | true when the package command ran to the end with exit 0 and was not cut at `max_output` |
 | `packages` | `[name, version, arch, source, source_version]` per installed package; RPM versions are `epoch:version-release` |
+| `modules` | RPM module packages and their stream, `{binary: "module:stream"}` (`{"nodejs": "nodejs:20"}`), from the `rpm-modules` command, which runs only when a module build is installed; `{}` otherwise |
 | `commands` | `{id, exit_status, bytes, truncated, error, seconds}` per command run (ids from `sussus.net.ssh.COMMANDS`); `sudo_refused: true` is added when sudo itself refused a sudo command |
 | `notes` | why something was not read |
-| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside), `notes` |
+| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `notes` |
 | `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default}`, `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
@@ -182,9 +183,10 @@ CVEs the installed version lacks a fix for, the evidence names the advisories),
 `ssh:sshd-config`, confidence probable) and `world-writable-system-path` (`via`
 `ssh:world-writable`); with `ssh.sudo` the three sshd checks come from `sshd -T`
 (`via` `ssh:sshd-effective`, confidence confirmed) and `sudo-nopasswd-all` (`via`
-`ssh:sudoers`, Medium) is added. The diff decides them by the SSH rules S1-S5 and SC in
+`ssh:sudoers`, Medium) is added. The diff decides them by the SSH rules S1-S5, SM and SC in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
-`command_failed`, `no_database`, `kernel_not_matched`, `config_not_checked`). Under SC an
+`command_failed`, `no_database`, `kernel_not_matched`, `module_not_checked`,
+`config_not_checked`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
 

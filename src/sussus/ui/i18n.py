@@ -201,7 +201,53 @@ _EN: dict[str, str] = {
     ),
     "ssh_host_keys": "Host keys",
     "ssh_known_hosts": "known_hosts file: {path}",
-    "ssh_pinned": "{n} pinned",
+    "ssh_no_pins": "no pinned key: the known_hosts file is used",
+    "ssh_capped": (
+        "The engagement has SSH logins, but the profile {profile} does not log in: this "
+        "scan sends no credential. Choose a profile with SSH (for example Basic) to log in."
+    ),
+    "ssh_section": "SSH login (optional)",
+    "ssh_section_help": (
+        "Log in to the listed hosts with an account set up for scanning, and read the OS, "
+        "the packages and (level config) the SSH configuration. Read-only commands only. "
+        "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md. "
+        "With an agreement, the logins must be covered by it."
+    ),
+    "ssh_level_off": "off",
+    "ssh_level_inventory": "inventory (OS, kernel, packages)",
+    "ssh_level_config": "config (also the SSH configuration and world-writable paths)",
+    "ssh_sudo_label": (
+        "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "
+        "the sudoers rule from docs/ssh-scan-account.md)"
+    ),
+    "ssh_known_hosts_field": "known_hosts file (optional)",
+    "ssh_known_hosts_help": "A path on this machine, instead of or as well as the host keys below.",
+    "ssh_row": "Login {n}",
+    "ssh_hosts": "Hosts",
+    "ssh_user": "User",
+    "ssh_credential": "Credential name",
+    "ssh_port": "Port",
+    "ssh_keys": "Host keys (one public-key line each)",
+    "ssh_root_label": (
+        "Allow root login: only if the authoriser agreed to it. A separate scan account is safer."
+    ),
+    "ssh_add_row": "Add a login",
+    "ssh_fetch": "Fetch host keys",
+    "ssh_fetch_none": "Give the hosts of a login first.",
+    "ssh_fetch_title": "Fetch host keys",
+    "ssh_fetch_help": (
+        "Sussus completes the SSH key exchange with these hosts and sends no credential. "
+        "Every connection is in the audit log. Networks are not swept: list single hosts."
+    ),
+    "ssh_compare": (
+        "Compare each fingerprint with the one on the server (ssh-keygen -lf "
+        "/etc/ssh/ssh_host_ed25519_key.pub) before you tick it. A key seen over the network "
+        "is only as trustworthy as the network."
+    ),
+    "ssh_no_key": "no key: {problem}",
+    "ssh_already_pinned": "already in the form",
+    "ssh_use_keys": "Use the ticked keys",
+    "ssh_keys_added": "{n} host key(s) added to the form.",
     "error": "Error",
     "warning": "Warning",
     "port_scan_incomplete": "port scan not complete",

@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -261,6 +262,7 @@ def lab() -> Iterator[None]:
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
     shutil.copy(Path(__file__).with_name("lab_browser.py"), work / "lab_browser.py")
     shutil.copy(Path(__file__).with_name("lab_ssh_control.py"), work / "lab_ssh_control.py")
+    shutil.copy(Path(__file__).with_name("lab_ui_ssh.py"), work / "lab_ui_ssh.py")
     # Two waves: on a CI runner, building and starting every service at once left
     # MariaDB's entrypoint short of its 30 seconds to start the temporary server
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
@@ -1436,6 +1438,7 @@ SSHAUTH_SERVICES = {
     "172.28.0.183": "sshauth-rocky-old",
     "172.28.0.184": "sshauth-canary-unlisted",
     "172.28.0.185": "sshauth-canary-hostkey",
+    "172.28.0.186": "sshauth-alma",
 }
 SSHAUTH_STATE = (
     "find /etc /usr /var/lib/dpkg /var/lib/rpm /lib/apk /home/sussus-scan -xdev -type f "
@@ -1448,6 +1451,8 @@ SSH_EXPECTED = {
     "172.28.0.181": ("os-release", "uname", "dpkg"),
     "172.28.0.182": ("os-release", "uname", "apk"),
     "172.28.0.183": ("os-release", "uname", "rpm"),
+    # Module builds installed (nodejs:20): their streams are read.
+    "172.28.0.186": ("os-release", "uname", "rpm", "rpm-modules"),
 }
 SSH_CANARIES = ("172.28.0.184", "172.28.0.185")
 # sshd (LogLevel VERBOSE) logs one of these per authentication request that carries a
@@ -1502,7 +1507,7 @@ def _ssh_credentials(password: str) -> str:
 def _ssh_engagement(level: str = "inventory", sudo: bool = False) -> str:
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
-         "--include", "172.28.0.180-172.28.0.185", "--ssh", level,
+         "--include", "172.28.0.180-172.28.0.186", "--ssh", level,
          *(["--ssh-sudo"] if sudo else [])],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
@@ -1538,7 +1543,7 @@ def _public_fingerprint(name: str) -> str:
 
 
 def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
-    """Level inventory against .180-.185: one login per listed host, only the table's
+    """Level inventory against .180-.186: one login per listed host, only the table's
     commands, no TTY; nothing at all reaches the unlisted host (.184) or the host whose
     key is not the pinned one (.185), after a control shows that a login there is seen."""
     from sussus.net.ssh import COMMANDS
@@ -1598,7 +1603,12 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
         assert record["host_key"] == _public_fingerprint(
             f"host_{address.rsplit('.', 1)[1]}_ed25519.pub"
         )
-    assert {hosts[a]["os"]["id"] for a in SSH_EXPECTED} == {"debian", "alpine", "rocky"}
+    assert {hosts[a]["os"]["id"] for a in SSH_EXPECTED} == {
+        "debian",
+        "alpine",
+        "rocky",
+        "almalinux",
+    }
     mismatch = hosts["172.28.0.185"]
     assert mismatch["status"] == "host_key_mismatch"
     assert mismatch["host_key"] == _public_fingerprint("host_185_ed25519.pub")  # offered
@@ -1614,13 +1624,20 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
 
 def _s2_vulndb() -> str:
     """A vulnerability database for the S2 tests, built here from the recorded slices of
-    the Debian and Alpine exports (tests/fixtures/vulndb/distro) and endoflife.date's
+    the Debian, Alpine, Rocky Linux and AlmaLinux exports (tests/fixtures/vulndb/distro)
+    and endoflife.date's
     Debian and Alpine products: frozen data, so the lab's findings do not drift with
     the day's advisories. Journal mode DELETE: /work is mounted read-only."""
     import sqlite3
 
     from sussus.vulndb.db import VulnDb
-    from sussus.vulndb.sources.distro import OSV_BASE, AlpineSource, DebianSource
+    from sussus.vulndb.sources.distro import (
+        OSV_BASE,
+        AlmaSource,
+        AlpineSource,
+        DebianSource,
+        RockySource,
+    )
     from sussus.vulndb.sources.eol import parse_dump
     from tests.helpers import FakeSyncClient
 
@@ -1635,6 +1652,12 @@ def _s2_vulndb() -> str:
             OSV_BASE + "Debian/all.zip": (fixtures / "distro" / "debian12-slice.zip").read_bytes(),
             OSV_BASE + "Alpine/modified_id.csv": index,
             OSV_BASE + "Alpine/all.zip": (fixtures / "distro" / "alpine-slice.zip").read_bytes(),
+            OSV_BASE + "Rocky Linux/modified_id.csv": index,
+            OSV_BASE + "Rocky Linux/all.zip": (
+                fixtures / "distro" / "rocky9-slice.zip"
+            ).read_bytes(),
+            OSV_BASE + "AlmaLinux/modified_id.csv": index,
+            OSV_BASE + "AlmaLinux/all.zip": (fixtures / "distro" / "alma8-slice.zip").read_bytes(),
         }
     )
     products = []
@@ -1644,7 +1667,7 @@ def _s2_vulndb() -> str:
         products += parse_dump(json.dumps(dump).encode())[0]
     cache = LAB / "work" / "s2-cache"
     with VulnDb(path) as db:
-        for source in (DebianSource(), AlpineSource()):
+        for source in (DebianSource(), AlpineSource(), RockySource(), AlmaSource()):
             source.sync(client, db, cache / source.name, lambda line: None)
         with db.transaction():
             db.replace_eol(products)
@@ -1666,7 +1689,10 @@ def _scan_report(engagement: str, scan_id: str) -> dict[str, Any]:
 def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
     """S2: .180 (old Debian 12) misses security updates, named by DSA/DLA with fixed
     versions; .181 (upgraded at build) misses fewer; .182 (Alpine 3.17) misses some and
-    is end-of-life; .183 (Rocky) is parsed but has no advisory data. A second scan whose
+    is end-of-life; .183 (Rocky 9.0) misses Rocky's updates (RLSA), except for the
+    openssh-server installed at build; .186 (AlmaLinux 8 with nodejs:20) misses Alma's
+    (ALSA), its module packages are matched by stream, and nodejs:22's advisories do not
+    touch them (docs/ssh-rpm.md). A second scan whose
     key no longer works leaves the key hosts' findings "not re-tested" (login_failed),
     never "closed"; the password host's are unchanged."""
     engagement = _ssh_engagement()
@@ -1705,9 +1731,47 @@ def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
         f["plugin_id"] == "ssh-package-update" and "ALPINE-CVE-" in f["evidence"]["summary"]
         for f in alpine
     ), [f["title"] for f in alpine]
-    rocky = hosts["172.28.0.183"]["matching"]
-    assert rocky["release"] is None and "no distribution advisories" in rocky["notes"][0]
-    assert not packages("172.28.0.183")
+    rocky, alma = hosts["172.28.0.183"]["matching"], hosts["172.28.0.186"]["matching"]
+    assert (rocky["release"], rocky["data"]) == ("rocky:9", True)
+    assert (alma["release"], alma["data"]) == ("almalinux:8", True)
+    for address, prefix in (("172.28.0.183", "RLSA-"), ("172.28.0.186", "ALSA-")):
+        found = packages(address)
+        assert len(found) >= 5, (address, [f["title"] for f in found])
+        assert all(prefix in f["evidence"]["summary"] for f in found), address
+        assert all("dnf upgrade " in f["remediation"] for f in found), address
+        # openssh-server comes from the current repositories (built today): no finding.
+        assert not any(f["title"].startswith("Security updates missing: openssh ") for f in found)
+    assert any(
+        f["title"].startswith("Security updates missing: glibc (") for f in packages("172.28.0.183")
+    )
+    assert any(
+        f["title"].startswith("Security updates missing: openssl (")
+        for f in packages("172.28.0.186")
+    )
+    # Modules: the stream was read for each module package and every one was checked.
+    assert alma["module_packages"] >= 1 and alma["modules_not_checked"] == 0, alma
+    assert alma["unchecked_sources"] == []
+    assert set(hosts["172.28.0.186"]["modules"].values()) == {"nodejs:20"}
+    # Negative control: nodejs:22's advisories are in the database (positive control) and
+    # name newer nodejs builds than nodejs:20's, yet no finding cites them.
+    from sussus.vulndb.sources.distro import Parsed, parse_alma
+
+    parsed = Parsed("rpm")
+    with zipfile.ZipFile(REPO / "tests/fixtures/vulndb/distro/alma8-slice.zip") as archive:
+        for member in archive.namelist():
+            parse_alma(json.loads(archive.read(member)), parsed)
+    other_stream = {
+        fix.advisory
+        for fix in parsed.fixes.values()
+        if fix.release == "almalinux:8" and fix.package == "nodejs" and "nodejs:22" in fix.streams
+    }
+    assert other_stream, "the slice has no nodejs:22 advisory"
+    cited = " ".join(f["evidence"]["summary"] for f in packages("172.28.0.186"))
+    assert not any(advisory in cited for advisory in other_stream), other_stream
+    assert not any(
+        f["title"].startswith("Security updates missing: nodejs (")
+        for f in packages("172.28.0.186")
+    )
     assert "matching" not in hosts["172.28.0.185"]  # host key mismatch: no login, no matching
 
     for lang in ("en", "nb"):
@@ -1730,7 +1794,8 @@ def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
     second = _scan_id(out)
     diff = _diff(engagement, first, second)
     entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
-    for finding in old + [f for f in alpine if f["via"].startswith("ssh:")]:
+    rpm_hosts = packages("172.28.0.183") + packages("172.28.0.186")
+    for finding in old + [f for f in alpine if f["via"].startswith("ssh:")] + rpm_hosts:
         entry = entries[(finding["host"], finding["id"])]
         assert (entry["change"], entry["reason"]) == ("not_retested", "login_failed"), entry
     for finding in current:
@@ -1748,6 +1813,7 @@ SSH_EXPECTED_CONFIG = {
                      "world-writable"),
     "172.28.0.182": (*SSH_EXPECTED["172.28.0.182"], "sshd-config", "world-writable"),
     "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
+    "172.28.0.186": (*SSH_EXPECTED["172.28.0.186"], "sshd-config", "world-writable"),
 }  # fmt: skip
 CONFIG_CHECKS = {
     "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
@@ -1756,12 +1822,12 @@ CONFIG_CHECKS = {
 
 
 def test_ssh_level_config_finds_every_planted_case() -> None:
-    """S3: level config against .180-.185. .180 has every planted case (three sshd
+    """S3: level config against .180-.186. .180 has every planted case (three sshd
     settings, a world-writable file and directory); .181 is silent (its Match block
     narrows password login); .182 is read and clean; .183 is reported "not checked"
-    (sshd_config 0600, no find). Only table commands run; find stays under its caps;
-    the canaries see nothing. A rescan at level inventory leaves the config findings
-    "not re-tested", never "closed"."""
+    (sshd_config 0600, no find); .186 has sshd_config 0600 but find. Only table commands
+    run; find stays under its caps; the canaries see nothing. A rescan at level inventory
+    leaves the config findings "not re-tested", never "closed"."""
     from sussus.net.ssh import COMMANDS
 
     engagement = _ssh_engagement("config")
@@ -1823,6 +1889,12 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
     }
     assert rocky["world_writable"]["reason"] == "find is not installed (exit status 127)"
     assert "172.28.0.183" not in found
+    alma = hosts["172.28.0.186"]["config"]  # AlmaLinux 8: sshd_config 0600 too, find there
+    assert alma["sshd"] == {
+        "checked": False,
+        "reason": "/etc/ssh/sshd_config is not readable as the scan account (exit status 1)",
+    }
+    assert alma["world_writable"]["checked"] and "172.28.0.186" not in found
     assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None
 
     for lang in ("en", "nb"):
@@ -1844,12 +1916,13 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
 
 
 def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
-    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.185. Each host
+    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.186. Each host
     sees the two sudo commands once, after the config commands. .180 (scan rule plus a
     planted deploy NOPASSWD: ALL): the sshd findings come from sshd -T and are
     confirmed, sudo-nopasswd-all names deploy. .181 (scan rule only): silent. .182 (sudo,
     no rule): both refused by sudo, recorded once, S3's reading kept. .183 (scan rule,
-    0600 sshd_config): sshd -T reads what the scan account cannot. The canaries see
+    0600 sshd_config) and .186 (the same on AlmaLinux 8): sshd -T reads what the scan
+    account cannot. The canaries see
     nothing."""
     from sussus.net.ssh import COMMANDS
 
@@ -1891,10 +1964,10 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     assert (sudo["severity"], sudo["confidence"]) == ("medium", "confirmed")
     assert "deploy (as ALL; NOPASSWD tag)" in sudo["evidence"]["summary"]
     assert "sussus-scan" not in sudo["evidence"]["summary"]  # its rule is not ALL
-    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.183"):
+    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.183", "172.28.0.186"):
         part = hosts[address]["config"]["sudo"]
         assert part["sshd"]["checked"] and part["sudoers"]["checked"], (address, part)
-    assert "172.28.0.181" not in found and "172.28.0.183" not in found
+    assert not {"172.28.0.181", "172.28.0.183", "172.28.0.186"} & set(found), sorted(found)
     refused = "sudo refused the command (no sudoers rule for it)"
     alpine = hosts["172.28.0.182"]
     assert alpine["config"]["sudo"] == {
@@ -1903,11 +1976,12 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     }
     assert [c.get("sudo_refused") for c in alpine["commands"][-2:]] == [True, True]
     assert alpine["config"]["sshd"]["checked"]  # S3's reading is kept
-    rocky = hosts["172.28.0.183"]["config"]
-    assert not rocky["sshd"]["checked"]
-    assert rocky["sudo"]["sshd"]["values"] == {
-        "permitrootlogin": "no", "passwordauthentication": "no", "permitemptypasswords": "no",
-    }  # fmt: skip
+    for address in ("172.28.0.183", "172.28.0.186"):  # 0600 sshd_config, read by sshd -T
+        rpm_host = hosts[address]["config"]
+        assert not rpm_host["sshd"]["checked"], address
+        assert rpm_host["sudo"]["sshd"]["values"] == {
+            "permitrootlogin": "no", "passwordauthentication": "no", "permitemptypasswords": "no",
+        }, address  # fmt: skip
     assert hosts["172.28.0.185"]["config"] is None
 
     scanner(
@@ -1932,6 +2006,56 @@ def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
     assert _ssh_report(engagement, _scan_id(out))[address]["status"] == "auth_failed"
     for canary in SSH_CANARIES:
         assert after[canary] == before[canary], canary
+
+
+def test_ssh_scan_set_up_in_the_web_ui_logs_in_once() -> None:
+    """docs/ssh-ui-new-scan.md: .180 set up in the web UI's New-scan form (Fetch host
+    keys, the key ticked after comparing its fingerprint, Start with the credentials
+    file), driven in-process in the scanner. The same login and commands as the CLI
+    scan above, and the same SSH record in the report."""
+    from sussus.net.ssh import COMMANDS
+
+    address = "172.28.0.180"
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    _ssh_credentials(password)  # the key file
+    # Only the credential this engagement names: a file with unused names is refused.
+    credentials = "sshcreds/ui-credentials.yaml"
+    _scanner_file(credentials, "lab-key:\n  key_file: scan_ed25519\n")
+    expected_key = _public_fingerprint("host_180_ed25519.pub")
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = scanner("python", "/work/lab_ui_ssh.py", address, expected_key, credentials).stdout
+    print(out)
+    result = json.loads(out.strip().splitlines()[-1])
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+    assert result["status"] == "completed", result
+    # Key exchange for the fetch, then the scan: the audit log has both, in order.
+    events = result["events"]
+    assert events[:2] == ["ssh_fingerprints", "ssh_host_key"], events
+    assert events.count("ssh_login") == 1, events
+
+    new_attempts = after[address][0][len(before[address][0]) :]
+    assert len(new_attempts) == 1, new_attempts
+    assert "Accepted publickey for sussus-scan from 172.28.0.250" in new_attempts[0]
+    new_commands = after[address][1][len(before[address][1]) :]
+    assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in SSH_EXPECTED[address]]
+    for other in SSHAUTH_SERVICES:
+        if other != address:
+            assert after[other] == before[other], other  # not listed in the form
+
+    engagement, scan_id = result["engagement_file"], result["scan_id"]
+    scanner(
+        "sussus", "report", engagement, "--scan", scan_id, "--format", "json", "--lang", "en",
+        "--data-dir", str(Path(engagement).parents[1]), "--out", "/home/sussus/reports",
+    )  # fmt: skip
+    name = f"{result['engagement_id']}-{scan_id}-en.json"
+    document = json.loads(scanner("cat", f"/home/sussus/reports/{name}").stdout)
+    (record,) = document["ssh_hosts"]
+    assert record["host"] == address and record["status"] == "ok", record["status"]
+    assert record["inventory_complete"] is True
+    assert record["package_format"] == "dpkg" and len(record["packages"]) > 10
+    assert record["host_key"] == expected_key
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

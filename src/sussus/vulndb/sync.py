@@ -31,7 +31,14 @@ class SyncFailure:
 def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
     # Imported here so that `sussus scan` never loads the adapters.
     from sussus.vulndb.sources.cvelist import CveListSource
-    from sussus.vulndb.sources.distro import AlpineSource, DebianSource, UbuntuSource
+    from sussus.vulndb.sources.distro import (
+        AlmaSource,
+        AlpineSource,
+        DebianSource,
+        RedHatSource,
+        RockySource,
+        UbuntuSource,
+    )
     from sussus.vulndb.sources.eol import EolSource
     from sussus.vulndb.sources.epss import EpssSource
     from sussus.vulndb.sources.kev import KevSource
@@ -46,6 +53,9 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
         AlpineSource(),
         DebianSource(),
         UbuntuSource(),
+        RedHatSource(),
+        RockySource(),
+        AlmaSource(),
         CveListSource(),
         NvdSource(api_key=nvd_api_key),
     ]

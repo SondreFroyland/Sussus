@@ -1,4 +1,5 @@
-"""Distribution advisories for authenticated SSH scanning: Debian, Ubuntu, Alpine.
+"""Distribution advisories for authenticated SSH scanning: Debian, Ubuntu, Alpine,
+and the RHEL family (Red Hat, Rocky Linux, AlmaLinux).
 
 Layout, fields and rules are from docs/data-sources.md, "OSV (distribution
 advisories)" (checked 2026-12-06), not from memory:
@@ -10,6 +11,9 @@ advisories)" (checked 2026-12-06), not from memory:
   zip; the same records, up to about two days older). Its ``upstream`` holds
   only ``UBUNTU-CVE-x``, so the CVE id is derived from it. Livepatch (LSN)
   records are skipped: they name kernel modules, not packages.
+* Red Hat, Rocky Linux, AlmaLinux: OSV's exports, as for Debian; binary RPM
+  names, checked 2026-12-07 (docs/data-sources.md, "Checked for the RHEL
+  family"; rules in docs/ssh-rpm.md).
 
 Every row keeps its advisory id. What the rows mean is decided at match time
 (``matching/distro.py``): a published advisory (DSA, DLA, DTSA, USN, Alpine)
@@ -51,6 +55,7 @@ _CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,19}")
 _UBUNTU_CVE = re.compile(r"UBUNTU-(CVE-[0-9]{4}-[0-9]{4,19})")
 _ADVISORY_ID = re.compile(r"[A-Z]{2,10}(?:-[A-Za-z0-9.]{1,20}){1,4}")
 _PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.\-_]{0,127}")
+_RPM_PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+.\-_]{0,127}")  # NetworkManager, SLOF
 _VERSION = re.compile(r"[A-Za-z0-9.+~:_\-^]{1,128}")
 _INDEX_HEAD = re.compile(rb"([0-9T:.\-]{19,40}Z),")
 
@@ -70,11 +75,29 @@ class Parsed:
     fixes: dict[tuple[str, str, str, str], DistroFix] = field(default_factory=dict)
     open_cves: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     records: int = 0
+    skipped_modules: int = 0  # module rows whose record names no stream
+    # RHEL 10: per (release, package, CVE) only the newest minor release's rows.
+    _minor: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    _keys: dict[tuple[str, str, str], set[tuple[str, str, str, str]]] = field(default_factory=dict)
+
+    def add_rpm_fix(self, fix: DistroFix, minor: int) -> None:
+        triple = (fix.release, fix.package, fix.cve_id)
+        best = self._minor.get(triple)
+        if best is not None and minor < best:
+            return
+        if best is not None and minor > best:
+            for key in self._keys.pop(triple, set()):
+                self.fixes.pop(key, None)
+        self._minor[triple] = minor
+        self._keys.setdefault(triple, set()).add((*triple, fix.advisory))
+        self.add_fix(fix)
 
     def add_fix(self, fix: DistroFix) -> None:
         key = (fix.release, fix.package, fix.cve_id, fix.advisory)
         old = self.fixes.get(key)
         if old is not None:
+            if old.kind != fix.kind:
+                return  # a module build and a plain build under one key: keep the first
             try:  # one advisory naming a package twice: its lowest fixed version
                 if compare(self.fmt, old.fixed, fix.fixed) <= 0:
                     return
@@ -97,14 +120,14 @@ def _events(entry: dict[str, Any]) -> tuple[bool, list[str]]:
     return seen, fixed
 
 
-def _package(entry: Any) -> tuple[str, str] | None:
+def _package(entry: Any, names: re.Pattern[str] = _PACKAGE) -> tuple[str, str] | None:
     """(ecosystem, package name) of an affected entry, or None."""
     if not isinstance(entry, dict) or not isinstance(entry.get("package"), dict):
         return None
     ecosystem, name = entry["package"].get("ecosystem"), entry["package"].get("name")
     if not isinstance(ecosystem, str) or not isinstance(name, str):
         return None
-    if not _PACKAGE.fullmatch(name):
+    if not names.fullmatch(name):
         return None
     return ecosystem, name
 
@@ -236,6 +259,121 @@ def parse_alpine(doc: Any, out: Parsed) -> None:
             out.add_fix(DistroFix(release, name, cve, record_id, "advisory", version))
 
 
+# -- RHEL family (Red Hat, Rocky Linux, AlmaLinux) ---------------------------------
+#
+# docs/data-sources.md, "Checked for the RHEL family"; rules in docs/ssh-rpm.md.
+# The records name binary RPMs; every entry has a fixed version (no "no fix"
+# data). Module builds (``.module`` in the release) are kept only when the
+# summary names their stream(s), and as kind ``module`` with the streams in
+# ``urgency``: the matcher compares them only with packages of those streams.
+
+_RPM_ID = re.compile(r"(RH|RL|AL)(SA|BA|EA)-[0-9]{4}:[A-Z0-9]{1,12}")
+_RPM_SECURITY = ("RHSA", "RLSA", "ALSA")
+# ``nodejs:22`` in "nodejs:22 security update"; not "Advisory: nodejs" (space).
+_MODULE_STREAM = re.compile(
+    r"(?<![\w:.+-])([a-z][a-z0-9_.+-]{0,63}):([A-Za-z0-9][A-Za-z0-9_.+-]{0,63})(?=[ ,])"
+)
+_REDHAT_ECOSYSTEM = re.compile(
+    r"Red Hat:enterprise_linux:(8|9|10)(?:\.([0-9]{1,2}))?(?:::[a-z0-9_]{1,40})?"
+)
+_ROCKY_ECOSYSTEM = re.compile(r"Rocky Linux:([0-9]{1,2})")
+_ALMA_ECOSYSTEM = re.compile(r"AlmaLinux:([0-9]{1,2})")
+MAX_STREAMS = 8
+
+
+def module_streams(summary: str) -> str:
+    """The ``module:stream`` names a summary gives, space-separated, sorted."""
+    found = {f"{m[1]}:{m[2]}" for m in _MODULE_STREAM.finditer(summary[:400])}
+    return " ".join(sorted(found)[:MAX_STREAMS])
+
+
+def _rpm_record(doc: Any) -> tuple[str, list[str]] | None:
+    """(id, CVE ids or [""]) of a record the RHEL-family adapters read."""
+    if not isinstance(doc, dict) or doc.get("withdrawn"):
+        return None
+    if not str(doc.get("schema_version") or "1.0.0").startswith("1."):
+        return None
+    record_id = doc.get("id")
+    if not isinstance(record_id, str) or not _RPM_ID.fullmatch(record_id):
+        return None
+    cves = sorted(
+        {c for c in _strings(doc, "upstream") + _strings(doc, "related") if _CVE.fullmatch(c)}
+    )
+    if not cves:
+        if record_id[:4] not in _RPM_SECURITY:
+            return None  # a bug-fix or enhancement erratum without a CVE
+        cves = [""]
+    return record_id, cves
+
+
+def _parse_rpm_family(
+    doc: Any, out: Parsed, release_of: Callable[[str], tuple[str, int] | None]
+) -> None:
+    found = _rpm_record(doc)
+    if found is None:
+        return
+    record_id, cves = found
+    summary = doc.get("summary")
+    streams = module_streams(summary) if isinstance(summary, str) else ""
+    out.records += 1
+    for entry in doc.get("affected") or ():
+        package = _package(entry, _RPM_PACKAGE)
+        if package is None:
+            continue
+        ecosystem, name = package
+        where = release_of(ecosystem)
+        if where is None:
+            continue
+        release, minor = where
+        _, fixed = _events(entry)
+        for version in fixed:
+            module = ".module" in version
+            if module and not streams:
+                out.skipped_modules += 1
+                continue
+            kind, note = ("module", streams) if module else ("advisory", "")
+            for cve in cves:
+                fix = DistroFix(release, name, cve, record_id, kind, version, note)
+                out.add_rpm_fix(fix, minor)
+
+
+def _redhat_release(ecosystem: str) -> tuple[str, int] | None:
+    """``rhel:<major>`` and the minor release (RHEL 10's ecosystems name one)."""
+    match = _REDHAT_ECOSYSTEM.fullmatch(ecosystem)
+    if match is None:
+        return None
+    major, minor = match[1], match[2]
+    if major == "10":
+        # ``enterprise_linux:10::fastdatapath`` has no minor: below every minor's rows.
+        return "rhel:10", int(minor) if minor is not None else -1
+    if minor is not None:
+        return None
+    return f"rhel:{major}", 0
+
+
+def _major_release(
+    pattern: re.Pattern[str], prefix: str
+) -> Callable[[str], tuple[str, int] | None]:
+    def release_of(ecosystem: str) -> tuple[str, int] | None:
+        match = pattern.fullmatch(ecosystem)
+        return (f"{prefix}:{match[1]}", 0) if match else None
+
+    return release_of
+
+
+def parse_redhat(doc: Any, out: Parsed) -> None:
+    _parse_rpm_family(doc, out, _redhat_release)
+
+
+def parse_rocky(doc: Any, out: Parsed) -> None:
+    # RXSA (Rocky's cloud SIG kernels) is not matched by _RPM_ID: other builds of ``kernel``.
+    _parse_rpm_family(doc, out, _major_release(_ROCKY_ECOSYSTEM, "rocky"))
+
+
+def parse_alma(doc: Any, out: Parsed) -> None:
+    _parse_rpm_family(doc, out, _major_release(_ALMA_ECOSYSTEM, "almalinux"))
+
+
 # -- archives ----------------------------------------------------------------------
 
 
@@ -337,9 +475,10 @@ class _OsvZipSource:
         finally:
             download.path.unlink(missing_ok=True)
         written = _store(db, self.name, self.prefix, parsed, {"modified": newest})
-        return SyncResult(
-            self.name, True, written, f"{parsed.records} records, index as of {newest}"
-        )
+        detail = f"{parsed.records} records, index as of {newest}"
+        if parsed.skipped_modules:
+            detail += f"; {parsed.skipped_modules} module rows without a named stream skipped"
+        return SyncResult(self.name, True, written, detail)
 
 
 class DebianSource(_OsvZipSource):
@@ -402,3 +541,48 @@ class UbuntuSource:
         return SyncResult(
             self.name, True, written, f"{parsed.records} records, published {modified}"
         )
+
+
+class RedHatSource(_OsvZipSource):
+    name = "redhat"
+    ecosystem = "Red Hat"
+    prefix = "rhel:"
+    fmt: PackageFormat = "rpm"
+    size_hint = "about 31 MB"
+    attribution = (
+        "Red Hat Security Data (https://access.redhat.com/security/data), via OSV.dev "
+        "(https://osv.dev), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+    )
+
+    def parse(self, doc: Any, out: Parsed) -> None:
+        parse_redhat(doc, out)
+
+
+class RockySource(_OsvZipSource):
+    name = "rocky"
+    ecosystem = "Rocky Linux"
+    prefix = "rocky:"
+    fmt: PackageFormat = "rpm"
+    size_hint = "about 7 MB"
+    attribution = (
+        "Rocky Linux errata (https://errata.rockylinux.org), via OSV.dev (https://osv.dev), "
+        "BSD licence."
+    )
+
+    def parse(self, doc: Any, out: Parsed) -> None:
+        parse_rocky(doc, out)
+
+
+class AlmaSource(_OsvZipSource):
+    name = "almalinux"
+    ecosystem = "AlmaLinux"
+    prefix = "almalinux:"
+    fmt: PackageFormat = "rpm"
+    size_hint = "about 8 MB"
+    attribution = (
+        "AlmaLinux errata (https://errata.almalinux.org), via OSV.dev (https://osv.dev), "
+        "MIT licence."
+    )
+
+    def parse(self, doc: Any, out: Parsed) -> None:
+        parse_alma(doc, out)

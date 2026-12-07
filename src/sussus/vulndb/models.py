@@ -116,6 +116,11 @@ class DistroFix:
     published update (DSA, DLA, DTSA, USN; every Alpine record) and
     ``tracker`` for the per-CVE tracker records (``DEBIAN-CVE-*``,
     ``UBUNTU-CVE-*``). ``cve_id`` is "" when the advisory names no CVE.
+
+    RHEL family (``rhel:9``, ``rocky:9``, ``almalinux:8``): ``package`` is the
+    binary RPM; ``kind`` is ``advisory``, or ``module`` for a module build, whose
+    ``urgency`` then holds the module streams the advisory names
+    (``nodejs:22``, space-separated; docs/ssh-rpm.md section 3).
     """
 
     release: str
@@ -124,7 +129,12 @@ class DistroFix:
     advisory: str
     kind: str  # "advisory" or "tracker"
     fixed: str
-    urgency: str = ""  # Debian tracker urgency ("unimportant", "end-of-life", ...)
+    urgency: str = ""  # Debian tracker urgency; for kind "module" the module streams
+
+    @property
+    def streams(self) -> frozenset[str]:
+        """The module streams of a ``module`` row (empty otherwise)."""
+        return frozenset(self.urgency.split()) if self.kind == "module" else frozenset()
 
     @property
     def url(self) -> str:
@@ -135,6 +145,13 @@ class DistroFix:
             return f"https://security-tracker.debian.org/tracker/{self.advisory}"
         if head == "USN":
             return f"https://ubuntu.com/security/notices/{self.advisory}"
+        if head in ("RHSA", "RHBA", "RHEA"):
+            return f"https://access.redhat.com/errata/{self.advisory}"
+        if head in ("RLSA", "RLBA", "RLEA"):
+            return f"https://errata.rockylinux.org/{self.advisory}"
+        if head in ("ALSA", "ALBA", "ALEA"):
+            major = self.release.removeprefix("almalinux:")
+            return f"https://errata.almalinux.org/{major}/{self.advisory.replace(':', '-')}.html"
         if not self.cve_id:
             return ""
         if head in ("DEBIAN", "CVE"):

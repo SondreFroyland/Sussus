@@ -137,8 +137,17 @@ type the engagement id, and it starts exactly the previewed file and plan.
 
 ### Authenticated SSH
 
-An engagement with an `ssh:` section (imported or opened; the *New scan* form cannot write
-one yet) logs in from the UI as from the CLI (`docs/ssh-ui.md`). The preview lists the SSH
+An engagement with an `ssh:` section logs in from the UI as from the CLI
+(`docs/ssh-ui.md`). The section comes from an imported or opened file, or from the *New
+scan* form's "SSH login" fieldset (`docs/ssh-ui-new-scan.md`): a level, sudo, an optional
+`known_hosts` path, and one row per login (hosts, user, credential name, port, host keys,
+allow root login). **Fetch host keys** asks for the engagement id, then completes the key
+exchange with the rows' single hosts (no credential, on the audit log) and lists each
+offered key with its fingerprint, unticked. Compare it with the server's own
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and tick it: only ticked keys go back
+into the row. The engagement id stays the same from that fetch to the scan. A profile
+without SSH (Discovery, Quick, Web, TLS) gets a warning in the preview: it logs in
+nowhere. The preview lists the SSH
 targets, the level and the read-only commands, and the pinned host keys or the
 `known_hosts` file. The confirmation form takes the path of the credentials file, the same
 YAML as `--ssh-credentials`, read by the `sussus ui` process when you press Start; a
@@ -183,7 +192,8 @@ grants access to the UI: do not paste it anywhere.
 ## Not verified
 
 - SSH from the UI is tested in-process against an asyncssh server on 127.0.0.1
-  (`tests/unit/test_ui_app.py`); not run against the lab's SSH hosts or in a browser.
+  (`tests/unit/test_ui_app.py`). A New-scan SSH scan of the lab's .180 is in the lab job
+  (`test_ssh_scan_set_up_in_the_web_ui_logs_in_once`). Not run in a browser.
 - The web UI was walked through in Chromium (Playwright) on Linux, against a local test
   server, with the connect engine. Other browsers, Windows/WSL and a scan through the UI
   with the Nmap engine or against the Docker lab have not been run.

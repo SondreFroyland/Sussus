@@ -43,7 +43,7 @@ config. Each
 row's message names the row's hosts.
 
 The scan profile still caps the level, as it does for a hand-written file. If the chosen
-profile has `ssh: off` (Basic, Quick, Web, TLS), the preview says so, so that the
+profile has `ssh: off` (Discovery, Quick, Web, TLS), the preview says so, so that the
 operator does not miss that nothing will log in.
 
 ### Fetch host keys
@@ -146,3 +146,32 @@ rest of the file today.
    the authoriser chose.
 4. **A lab test through the UI** in the CI lab job (on `wsl-lab`, about a minute more)?
    Recommendation: yes. It also covers part 1's untested lab path.
+
+## Built (2026-12-07)
+
+- `engagement/builder.py`: `SshDraftTarget` and `EngagementDraft.ssh_*`; `_ssh_data` writes
+  the section (key comments dropped, port 22 left out, known_hosts absolute, empty rows
+  skipped). `tests/unit/test_builder.py`.
+- `service/scan.py`: `KeyRequest` and `fetch_host_keys`; `ssh_fingerprints` calls it. The
+  audit record `ssh_fingerprints` now names the hosts asked (`hosts`) and, from the UI,
+  `via: web-ui`. `tests/unit/test_fetch_host_keys.py` (scope: out-of-scope address,
+  network, unlisted name, bad entry; window; confirmation).
+- `ui/app.py`: form fields `ssh_level`, `ssh_sudo`, `ssh_known_hosts`, `ssh_rows` and per
+  row `ssh_hosts.N`, `ssh_user.N`, `ssh_credential.N`, `ssh_port.N`, `ssh_keys.N`,
+  `ssh_root.N`. One form, steered by `action`: `add_ssh_row`, `fetch_keys` (the
+  confirmation page), `fetch_confirm`, `use_keys`, `edit`, `preview`. The host-key pages
+  carry the form in hidden text areas. A ticked key comes back as `row|line` and is taken
+  only if the row exists and the line parses (`parse_host_key`). A hidden first submit
+  button makes Enter mean Preview (or the key page's own action), not Add or Back.
+- Templates `new.html.j2` (fieldset), `ssh_keys.html.j2`, `preview.html.j2` (pins with
+  fingerprints, a warning when the profile does not log in).
+- `tests/unit/test_ui_app.py`: rows kept and added, Enter's button, root needs its
+  checkbox, the profile warning, and the whole path against asyncssh on 127.0.0.1 (no
+  contact before the typed id, nothing pinned unticked, forged picks ignored, one login,
+  the file's `ssh:` section, one engagement id from fetch to scan).
+- Lab: `test_ssh_scan_set_up_in_the_web_ui_logs_in_once` runs
+  `tests/integration/lab_ui_ssh.py` in the scanner for .180. Smoke-run here against the unit
+  tests' asyncssh server (a wrong expected fingerprint is not ticked); the lab run is the
+  CI lab job's.
+- Not run: a browser (the hidden default button and the hidden text areas are standard
+  HTML, but no browser has submitted these pages), Windows.

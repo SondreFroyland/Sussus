@@ -190,7 +190,7 @@ _EN: dict[str, str] = {
     "ssh_no_pins": "no pinned key: the known_hosts file is used",
     "ssh_capped": (
         "The engagement has SSH logins, but the profile {profile} does not log in: this "
-        "scan sends no credential. Choose a profile with SSH (for example Full) to log in."
+        "scan sends no credential. Choose a profile with SSH (for example Basic) to log in."
     ),
     "ssh_section": "SSH login (optional)",
     "ssh_section_help": (

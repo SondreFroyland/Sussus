@@ -614,3 +614,26 @@ def test_a_long_summary_keeps_every_cve() -> None:
     assert again.title.startswith("133 more") and again.description.endswith(
         "CVE-2025-33073 (signing); CVE-2017-0101 (signing)."
     )
+
+
+def test_the_owners_rerun_sets_aside_all_three(db: VulnDb) -> None:
+    """The owner's DC rerun (2026-12-07): --ports 135,445,5985,80,443,8530,8531 found 135,
+    445 and WinRM on 5985; smb-signing-not-required ran and found signing required."""
+    target = Host(
+        address="192.0.2.10",
+        services=(
+            Service(port=135, name="msrpc", product="Microsoft Windows RPC"),
+            Service(port=445, name="microsoft-ds", product=NMAP_445),
+            Service(port=5985, name="http", product="Microsoft HTTPAPI httpd 2.0"),
+        ),
+    )
+    scanned = frozenset({135, 445, 5985, 80, 443, 8530, 8531})
+    found = windows_findings(db, target, SMB, windows("6.3.9600"), NOW, scanned)
+    result = correlate(found, [check_run("smb-signing-not-required", "ran")], [target])
+    changed = {f.id: f for f in result.changed}
+    final = [changed.get(f.id, f) for f in found if f.id not in result.dropped]
+    guesses = {f.cve[0] for f in final if f.plugin_id == KEV_PLUGIN_ID}
+    [other] = [f for f in final if f.plugin_id == KEV_OTHER_PLUGIN_ID]
+    assert other.title.startswith("3 more exploited")
+    for cve in ("CVE-2025-59287", "CVE-2025-33073", "CVE-2015-2360"):
+        assert cve not in guesses and cve in other.description

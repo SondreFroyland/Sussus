@@ -291,6 +291,29 @@ def test_ms17_guess_stays_when_the_check_could_not_run() -> None:
     assert kept.confidence is Confidence.POSSIBLE
 
 
+@pytest.mark.parametrize(
+    ("runs", "note"),
+    [
+        ([("error", "ValueError")], "The direct test http-ms15-034 failed: ValueError."),
+        ([("not_run", "needs Nmap")], "The direct test http-ms15-034 did not run: needs Nmap."),
+        # The port that answered says more than the one that failed.
+        ([("error", "ValueError"), ("no_result", "404")],
+         "The direct test http-ms15-034 could not tell: 404."),
+        ([("no_result", "")], "The direct test http-ms15-034 could not tell: no detail."),
+    ],
+)  # fmt: skip
+def test_a_guess_says_why_its_direct_test_gave_no_answer(
+    runs: list[tuple[CheckStatus, str]], note: str
+) -> None:
+    """The owner's DC (2026-12-07): the MS15-034 guess stood with no word on its test."""
+    gaps = [check_run("http-ms15-034", status, 5985 + i, d) for i, (status, d) in enumerate(runs)]
+    [kept] = correlate([kev("CVE-2015-1635")], gaps, [host()]).changed
+    assert kept.evidence.summary.endswith(note)
+    # A run that answered on another port still decides.
+    ran = [*gaps, check_run("http-ms15-034", "ran", 80)]
+    assert correlate([kev("CVE-2015-1635")], ran, [host()]).dropped
+
+
 def test_bluekeep_follows_nla() -> None:
     guess = kev("CVE-2019-0708")
     without_nla = correlate([guess, plain("rdp-no-nla", 3389)], [], [host(RDP)])
@@ -346,7 +369,9 @@ def test_spooler_guesses_say_whether_the_spooler_runs() -> None:
 
     gap = [check_run("print-spooler-running", "no_result", 135, "fault 0x00000005")]
     [unknown] = correlate([guess], gap, [host(EPMAP)]).changed
-    assert "unknown (print-spooler-running: fault 0x00000005)" in unknown.evidence.summary
+    assert "unknown (print-spooler-running could not tell: fault 0x00000005)" in (
+        unknown.evidence.summary
+    )
 
     assert correlate([guess], [], [host()]).changed == []  # 135 not scanned: nothing to say
     assert correlate([kev("CVE-2020-1472")], ran, [host(EPMAP)]).changed == []

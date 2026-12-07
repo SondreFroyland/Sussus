@@ -2727,9 +2727,17 @@ closed). The report reads stored findings, so an old scan keeps its old flags.
 Verified the same day: the owner reran the full scan of .152 from Kali (scan
 `8349a3a252b1`, 23 findings). `smb-ms17-010` was first, 99.9, marked KEV with EPSS 1.00;
 the `possible` guesses followed from 95.0 (Zerologon, SIGRed) down. Still open from that
-scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985 (probably
-`no_result`, a 404 without either marker; not yet seen), and KEV guesses for services the
-host does not show (WSUS, the SMB client, win32k).
+scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985, and KEV guesses
+for services the host does not show (WSUS, the SMB client, win32k).
+
+The surviving MS15-034 guess carried no note at all, so its test did not end in
+`no_result`. A scan of a fake HTTPAPI server on 127.0.0.1:5985 (404, `Server:
+Microsoft-HTTPAPI/2.0`, the body HTTP.sys sends) gave exactly that: `no_result`
+"Microsoft server answered 404 without either marker", and the note. `correlate` noted
+only `no_result`; a test that failed (`error`) or did not run (`not_run`) left the guess
+silent. It now says which (`_gap`: no_result first, then error, then not_run; the spooler
+guess the same). What happened on .152 is still unknown: the owner's `check_runs` for
+5985 are asked for.
 
 ## 18. Known limits of what I can verify
 

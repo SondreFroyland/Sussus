@@ -453,13 +453,14 @@ def _eol_finding(
 # A KEV finding from the version is a guess at the patch level. Where a check
 # tested the same flaw directly, its answer replaces the guess: the check's own
 # finding stands when it found the flaw, and the guess is dropped either way.
-# A direct test that could not tell (``no_result``) leaves the guess, with the
-# reason. BlueKeep (CVE-2019-0708) is reachable before login only when RDP does
-# not require NLA, which ``rdp-no-nla`` tells. The Print Spooler flaws need the
-# spooler running, which ``print-spooler-running`` tells (from the endpoint
-# mapper); that check's own finding is High on a domain controller, where
-# Microsoft wants the spooler off (Defender for Identity: any domain user can
-# make it authenticate to a host of their choice).
+# A direct test that could not tell (``no_result``), failed (``error``) or did not
+# run (``not_run``) leaves the guess, with the reason. BlueKeep (CVE-2019-0708) is
+# reachable before login only when RDP does not require NLA, which ``rdp-no-nla``
+# tells. The Print Spooler flaws need the spooler running, which
+# ``print-spooler-running`` tells (from the endpoint mapper); that check's own
+# finding is High on a domain controller, where Microsoft wants the spooler off
+# (Defender for Identity: any domain user can make it authenticate to a host of
+# their choice).
 
 DIRECT_TESTS: dict[str, frozenset[str]] = {
     "smb-ms17-010": frozenset(f"CVE-2017-{n:04d}" for n in range(143, 149)),
@@ -516,10 +517,9 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             if any(r.status == "ran" for r in host_runs):
                 dropped.append(f.id)
                 break
-            gaps = [r for r in host_runs if r.status == "no_result"]
-            if gaps:
-                detail = gaps[0].detail or "no answer"
-                updated = _with_note(f, f"The direct test {check} could not tell: {detail}.")
+            gap = _gap(host_runs)
+            if gap is not None:
+                updated = _with_note(f, f"The direct test {check} {gap}.")
         if f.id in dropped:
             continue
         if cve == BLUEKEEP:
@@ -544,6 +544,20 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             if raised is not None:
                 changed.append(raised)
     return Correlated(changed, dropped)
+
+
+_GAP_WORDS = {"no_result": "could not tell", "error": "failed", "not_run": "did not run"}
+
+
+def _gap(runs: list[CheckRun]) -> str | None:
+    """Why a check that did not run cleanly on the host gave no answer, or None.
+
+    ``no_result`` first: a port that answered says more than one that failed."""
+    for status in ("no_result", "error", "not_run"):
+        run = next((r for r in runs if r.status == status), None)
+        if run is not None:
+            return f"{_GAP_WORDS[status]}: {run.detail or 'no detail'}"
+    return None
 
 
 def domain_controller(services: tuple[Service, ...]) -> bool:
@@ -572,12 +586,9 @@ def _spooler(
             f"The RPC endpoint mapper does not list the Print Spooler ({SPOOLER_CHECK}): "
             "the service looks stopped, and the flaw needs it running.",
         )
-    gaps = [r for r in host_runs if r.status == "no_result"]
-    if gaps:
-        detail = gaps[0].detail or "no answer"
-        return _with_note(
-            f, f"Whether the Print Spooler runs is unknown ({SPOOLER_CHECK}: {detail})."
-        )
+    gap = _gap(host_runs)
+    if gap is not None:
+        return _with_note(f, f"Whether the Print Spooler runs is unknown ({SPOOLER_CHECK} {gap}).")
     return None
 
 

@@ -1,6 +1,8 @@
 # Authenticated SSH: the RHEL family (Red Hat, Rocky, AlmaLinux) (design note)
 
-Status: **draft for the owner**, 2026-12-07. Questions in section 8.
+Status: **approved by the owner on 2026-12-07**: questions 1 and 4 as recommended; on
+question 2 the owner chose matching module packages by stream (section 3), on question 3
+matching every kernel package (section 4).
 
 Builds on `docs/ssh-auth-scanning.md`. Question 2 there was answered "Debian, Ubuntu and
 Alpine in S2, the RHEL family right after", and S2 built the rpm comparator, the `rpm`
@@ -25,7 +27,8 @@ from the exports and from stock containers on 2026-12-07
     theirs.
 - `ssh-package-update`, `kernel-reboot-pending` and the report and diff rules from S2,
   working on rpm hosts.
-- No command changes. No schema change: the rows fit `distro_fix` as it is.
+- One new read-only command, `rpm-modules` (section 3). No schema change: the rows fit
+  `distro_fix` as it is.
 
 Not covered, and the report says so as it does today: Fedora, CentOS 7 and CentOS Stream,
 Oracle Linux and Amazon Linux. OSV has no export for them, and their builds differ from
@@ -53,35 +56,48 @@ streams. An advisory for `nodejs:22` lists `nodejs 1:22.23.5-...module...`. Comp
 installed `nodejs 1:20.20.2-...module...` from stream 20, that would wrongly say "update
 missing".
 
-Rule for v1:
+Rule (the owner's choice, question 2): module packages are matched **within their stream**.
 
-- A fixed version with `.module` in its release is never compared with a package whose
-  release lacks it, and the other way round.
-- **Installed module packages are not matched.** The host record and the report count
-  them: "N packages from modules not checked". The release text shows which packages are
-  module builds (`1.module_el8.10.0+4165+3f200bda`), so the `rpm` command stays as it is.
-  `%{MODULARITYLABEL}` would name the stream, but rpm 4.11 (CentOS 7) refuses the whole
-  query with "unknown tag" (checked).
-
-The alternative is to read the stream from the advisory's summary (`nodejs:22 security
-update`) and match it against the installed stream. That would need `MODULARITYLABEL`, so
-a second command for EL8+. The summary text names the stream in about 95 % of module
-records, but not in all (`go-toolset:Rocky Linux8`, "Advanced Virtualization"). Module
-packages are AppStream add-ons (language runtimes, databases), not the base system. RHEL
-10 has no modules.
+- The host side. A second read-only command, `rpm-modules`, lists
+  `rpm -qa --qf '%{NAME}\t%{MODULARITYLABEL}\n'`. It runs only on hosts whose release has
+  RHEL-family data (`rhel`, `rocky`, `almalinux`, 8 and later). rpm 4.11 (CentOS 7)
+  refuses the whole query with "unknown tag" (checked), so the inventory command stays as
+  it is. A label reads `nodejs:20:8100020260415210249:9edba152`; Sussus keeps
+  `<module>:<stream>` (`nodejs:20`).
+- The advisory side. A record whose fixed versions are module builds (`.module` in the
+  release) names its stream only in the summary (`nodejs:22 security update`). The adapter
+  takes it from there with one strict pattern. A record that names exactly one
+  `<module>:<stream>` gives rows with `kind` `module` and the stream kept with the row. A
+  record that names none or several (about 5 %: `go-toolset:Rocky Linux8`, "Advanced
+  Virtualization", two streams in one advisory) gives no module rows; the sync detail counts
+  them.
+- Matching:
+  - an installed module package is compared only with module rows of its own stream;
+  - a package that is not a module build is compared only with rows that are not;
+  - a module package whose stream is unknown (the command failed or was refused, no label,
+    or no rows for that stream) is counted as "not checked", never guessed.
+- `diff`: a module package that could not be checked in the newer scan is "not re-tested",
+  as for an unreadable version.
 
 ## 4. Kernel
 
-- The running kernel is the installed `kernel-core` whose `<version>-<release>.<arch>`
-  equals `uname -r` (`kernel` on EL7, `kernel-rt-core` for real-time). It is matched under
-  its source RPM `kernel` against the rows for its own binary name, as for Debian (one
-  finding, "the running kernel").
-- Other installed kernels (`installonly_limit=3` keeps several) and the other binaries
-  built from `kernel` (`kernel-tools`, `kernel-headers`, `python3-perf` ...) are set aside,
-  as Debian's are. In a container they would report the host's kernel against a header
-  package. `dnf updateinfo` would list them too; the report notes the difference.
-- `kernel-reboot-pending`: a newer `kernel-core` is installed than the one running.
-- No matching package (containers, as on lab .183): "kernel not matched", as today.
+The owner's choice (question 3): every binary built from `kernel` is matched, as dnf
+reports them, not only the running kernel as on Debian.
+
+- **Installonly kernel packages** (`kernel`, `kernel-core`, `kernel-modules*`,
+  `kernel-devel`, the `-rt` and `-64k` variants). Several versions are installed at once
+  (`installonly_limit=3`). Each name is judged at the version that runs: the one whose
+  `<version>-<release>.<arch>` equals `uname -r` (`kernel` on EL7). If none runs (a
+  container, as lab .183), each name is judged at its newest installed version, and the
+  finding says the kernel is not running there. Older kernels kept for fallback are not
+  findings of their own.
+- **The other binaries from `kernel`** (`kernel-tools`, `kernel-headers`, `python3-perf`,
+  `bpftool` ...) are matched like any package.
+- All of it is one finding for the source RPM `kernel`. Its text names the running kernel
+  when there is one. Nothing is set aside, so S2's diff rule S4 ("kernel not matched") does
+  not arise for rpm hosts.
+- `kernel-reboot-pending`: a newer `kernel-core` is installed than the one running, as on
+  Debian.
 
 ## 5. Finding text
 
@@ -119,7 +135,8 @@ Rocky (Ubuntu has 1.2 million). Reading each export takes about 5 seconds or les
 | `vulndb/sources/distro.py` | `parse_redhat`, `parse_rocky`, `parse_alma` (shared helper); `RedHatSource`, `RockySource`, `AlmaSource` on `_OsvZipSource`; the RHEL 10 minor rule at parse time |
 | `vulndb/models.py` | `DistroFix.url` for the three id forms |
 | `vulndb/sync.py` | the three sources in `default_sources` |
-| `matching/distro.py` | `release_key` for `rhel`, `rocky`, `almalinux`; rpm path: per-binary judging grouped by source RPM, module rule, epoch rule, running kernel by `kernel-core`, reboot rule, `dnf upgrade` hint; host record `module_packages` |
+| `net/ssh.py`, `ssh/` | command `rpm-modules` (level inventory, RHEL family 8+ only) and its parser |
+| `matching/distro.py` | `release_key` for `rhel`, `rocky`, `almalinux`; rpm path: per-binary judging grouped by source RPM, module rule by stream, epoch rule, kernel rule, reboot rule, `dnf upgrade` hint; host record `module_packages` (matched, not checked) |
 | `report/` | the note texts (modules not checked, fix-only data, EUS), nb and en |
 | `docs/` | `ssh-auth-scanning.md` (status), `ssh-scan-account.md` (RHEL family: `/etc/ssh/sshd_config` is 0600, so `sudo: true` is the way to read it), decision log |
 
@@ -137,9 +154,10 @@ Lab:
   `rocky9-slice.zip`, built like the Debian slice. The test checks a named package with
   its RLSA id and that openssh-server, installed new, has none.
 - **Question 4:** a new **.186** AlmaLinux 8 (pinned digest) with the `nodejs:20` module
-  installed and a slice that also holds a `nodejs:22` advisory. That gives:
+  installed, and a slice with a `nodejs:20` and a `nodejs:22` advisory. That gives:
   - an epoch-less positive control (`openssl-libs` on the pinned image);
-  - the module rule as a negative control (no nodejs finding);
+  - the stream rule, as a positive control (the `nodejs:20` advisory) and a negative one
+    (no finding from `nodejs:22`);
   - an EL8 host.
 - `lab_state` covers `/var/lib/rpm` already.
 
@@ -154,15 +172,11 @@ Not verified:
 - `uname -r` on a booted Rocky or Alma machine. The `/lib/modules` name in the package
   was checked; the containers run the host's kernel.
 
-Questions:
+Questions (answered 2026-12-07):
 
-1. **All three sources** (Red Hat, Rocky, AlmaLinux)? Recommendation: yes. They share one
-   adapter shape, and a home or small-business network is more likely to run Rocky or Alma
-   than a subscribed RHEL.
-2. **Module packages not matched in v1**, only counted (section 3)? The alternative reads
-   the stream from summary text and adds a command. Recommendation: not matched.
-3. **Kernel as for Debian** (section 4): only the running kernel, other kernel binaries set
-   aside? Recommendation: yes.
-4. **A new lab host .186** (AlmaLinux 8 with a module)? It adds one small image and about a
-   minute to the lab job. Recommendation: yes. It is the only lab check of the Alma epoch
-   rule and the module rule.
+1. All three sources: **yes**.
+2. Module packages: **matched by stream** (section 3), not left out.
+3. Kernel: **every kernel package matched** (section 4), not only the running kernel.
+4. Lab host .186 (AlmaLinux 8 with the `nodejs:20` module): **yes**. Its slice holds a
+   `nodejs:20` advisory, expected as a finding, and a `nodejs:22` advisory, expected as
+   none. Together they are the positive and negative control of the stream rule.

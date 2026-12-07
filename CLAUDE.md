@@ -137,11 +137,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`tests/fixtures/ssh/sudoers`). Lab images got sudo (.180 rule plus planted `deploy`,
   .181/.183 rule, .182 none; Alpine's 0750 `sudoers.d` makes .182's find partial). Lab
   test `test_ssh_sudo_reads_as_root_only_where_the_rule_allows` passed in a cloud scratch
-  lab; not yet in CI's lab job or WSL (decision log "Authenticated SSH, S4").
+  lab and in CI's lab job (77b4786: 28 passed, 4 skipped, pytest 35 minutes, job 37 of its
+  60; the sudo test 23 s); not yet in WSL (decision log "Authenticated SSH, S4"). PR #11
+  merged (cf8b8cf).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: job `quality` (ruff,
-  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, about 50 minutes of its
-  60-minute timeout at 320ee0a, up from 40 at 788f469; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
+  mypy, pytest; 3.12 and 3.13), job `lab` (integration tests, 37 minutes of its 60-minute
+  timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

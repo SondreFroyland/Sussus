@@ -261,6 +261,7 @@ def lab() -> Iterator[None]:
     shutil.copy(Path(__file__).with_name("lab_redirects.py"), work / "lab_redirects.py")
     shutil.copy(Path(__file__).with_name("lab_browser.py"), work / "lab_browser.py")
     shutil.copy(Path(__file__).with_name("lab_ssh_control.py"), work / "lab_ssh_control.py")
+    shutil.copy(Path(__file__).with_name("lab_ui_ssh.py"), work / "lab_ui_ssh.py")
     # Two waves: on a CI runner, building and starting every service at once left
     # MariaDB's entrypoint short of its 30 seconds to start the temporary server
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
@@ -1932,6 +1933,53 @@ def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
     assert _ssh_report(engagement, _scan_id(out))[address]["status"] == "auth_failed"
     for canary in SSH_CANARIES:
         assert after[canary] == before[canary], canary
+
+
+def test_ssh_scan_set_up_in_the_web_ui_logs_in_once() -> None:
+    """docs/ssh-ui-new-scan.md: .180 set up in the web UI's New-scan form (Fetch host
+    keys, the key ticked after comparing its fingerprint, Start with the credentials
+    file), driven in-process in the scanner. The same login and commands as the CLI
+    scan above, and the same SSH record in the report."""
+    from sussus.net.ssh import COMMANDS
+
+    address = "172.28.0.180"
+    password = (SSH_KEYS / "scan-password").read_text("ascii").splitlines()[0]
+    credentials = _ssh_credentials(password)
+    expected_key = _public_fingerprint("host_180_ed25519.pub")
+    before = _ssh_snapshot()
+    hits = canary_hits()
+    out = scanner("python", "/work/lab_ui_ssh.py", address, expected_key, credentials).stdout
+    print(out)
+    result = json.loads(out.strip().splitlines()[-1])
+    after = _ssh_snapshot()
+    assert canary_hits() == hits
+    assert result["status"] == "completed", result
+    # Key exchange for the fetch, then the scan: the audit log has both, in order.
+    events = result["events"]
+    assert events[:2] == ["ssh_fingerprints", "ssh_host_key"], events
+    assert events.count("ssh_login") == 1, events
+
+    new_attempts = after[address][0][len(before[address][0]) :]
+    assert len(new_attempts) == 1, new_attempts
+    assert "Accepted publickey for sussus-scan from 172.28.0.250" in new_attempts[0]
+    new_commands = after[address][1][len(before[address][1]) :]
+    assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in SSH_EXPECTED[address]]
+    for other in SSHAUTH_SERVICES:
+        if other != address:
+            assert after[other] == before[other], other  # not listed in the form
+
+    engagement, scan_id = result["engagement_file"], result["scan_id"]
+    scanner(
+        "sussus", "report", engagement, "--scan", scan_id, "--format", "json", "--lang", "en",
+        "--data-dir", str(Path(engagement).parents[1]), "--out", "/home/sussus/reports",
+    )  # fmt: skip
+    name = f"{result['engagement_id']}-{scan_id}-en.json"
+    document = json.loads(scanner("cat", f"/home/sussus/reports/{name}").stdout)
+    (record,) = document["ssh_hosts"]
+    assert record["host"] == address and record["status"] == "ok", record["status"]
+    assert record["inventory_complete"] is True
+    assert record["package_format"] == "dpkg" and len(record["packages"]) > 10
+    assert record["host_key"] == expected_key
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

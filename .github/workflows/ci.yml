@@ -17,9 +17,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Runner: the repository variable CI_RUNNER, else LAB_RUNNER (the owner's WSL
+# runner, docs/self-hosted-runner.md), else GitHub's.
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || vars.LAB_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -39,9 +41,16 @@ jobs:
         run: uv run mypy
       - name: Allow unprivileged user namespaces (the browser's empty network namespace)
         # Ubuntu's AppArmor blocks them by default; Debian and WSL2 allow them.
+        if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Chromium for the browser containment tests
+        if: runner.environment == 'github-hosted'
         run: uv run playwright install --with-deps --no-shell chromium
+      - name: Chromium for the browser containment tests (self-hosted, no sudo)
+        # Its system libraries are installed once by the owner
+        # (docs/self-hosted-runner.md, "CI jobs").
+        if: runner.environment != 'github-hosted'
+        run: uv run playwright install --no-shell chromium
       - name: Tests
         run: uv run pytest
         env:
@@ -50,7 +59,7 @@ jobs:
 
   # The built wheel, installed on its own, outside the checkout.
   package:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || vars.LAB_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -59,7 +68,8 @@ jobs:
         run: uv build
       - name: Wheel carries the report template, YAML checks and py.typed
         run: |
-          unzip -l dist/*.whl > wheel-files.txt
+          # Python's zipfile, not unzip: a self-hosted runner may not have it.
+          uv run --no-project --python 3.12 python -m zipfile -l dist/*.whl > wheel-files.txt
           grep -q 'sussus/py.typed' wheel-files.txt
           grep -q 'sussus/report/templates/report.html.j2' wheel-files.txt
           grep -q 'sussus/plugins_builtin/http-security-headers.yaml' wheel-files.txt

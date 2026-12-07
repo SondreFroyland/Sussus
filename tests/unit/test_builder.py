@@ -14,6 +14,7 @@ from sussus.engagement.builder import (
     DraftError,
     EngagementDraft,
     OperatorSettings,
+    SshDraftTarget,
     build,
     engagement_file,
     generate_id,
@@ -23,6 +24,7 @@ from sussus.engagement.builder import (
 )
 from sussus.engagement.models import EngagementError, load_engagement, parse_engagement
 from tests.helpers import engagement_dict
+from tests.unit.test_engagement_ssh import host_key_line
 
 NOW = datetime(2026, 12, 3, 14, 15, 30, tzinfo=UTC)
 
@@ -178,3 +180,88 @@ def test_web_target_outside_the_targets_is_reported(tmp_path: Path) -> None:
     with pytest.raises(DraftError) as info:
         build(draft, NOW, tmp_path / "e.yaml")
     assert any("not listed in scope.include" in p for p in info.value.problems)
+
+
+# -- the ssh section (docs/ssh-ui-new-scan.md) -----------------------------------------
+
+
+def _ssh_row(**changes: object) -> SshDraftTarget:
+    row = SshDraftTarget(
+        hosts=["192.168.1.10"],
+        user="sussus-scan",
+        credential="ops-key",
+        host_keys=[host_key_line("root@web1")],
+    )
+    for key, value in changes.items():
+        setattr(row, key, value)
+    return row
+
+
+def test_ssh_off_writes_no_ssh_section(tmp_path: Path) -> None:
+    loaded = build(_own(ssh_targets=[_ssh_row()]), NOW, tmp_path / "e.yaml")
+    assert "ssh" not in yaml.safe_load(loaded.raw)
+    assert loaded.engagement.ssh.level == "off"
+
+
+def test_ssh_draft_round_trips(tmp_path: Path) -> None:
+    key = host_key_line("root@web1")
+    draft = _own(
+        ssh_level="config",
+        ssh_sudo=True,
+        ssh_targets=[
+            _ssh_row(host_keys=[key, "  "]),
+            SshDraftTarget(),  # an empty row is not written
+            _ssh_row(hosts=["10.0.0.1"], user="root", allow_root_login=True, port=2222),
+        ],
+        ssh_known_hosts="~/known_hosts",
+    )
+    path = tmp_path / "e.yaml"
+    loaded = build(draft, NOW, path)
+    section = yaml.safe_load(loaded.raw)["ssh"]
+    assert section["level"] == "config" and section["sudo"] is True
+    assert section["known_hosts"] == str(Path("~/known_hosts").expanduser())
+    first, second = section["targets"]
+    # The key's comment is dropped; the default port is left out.
+    assert first == {
+        "hosts": ["192.168.1.10"],
+        "user": "sussus-scan",
+        "credential": "ops-key",
+        "host_keys": [" ".join(key.split()[:2])],
+    }
+    assert second["port"] == 2222 and second["allow_root_login"] is True
+    eng = loaded.engagement
+    assert eng.ssh.level == "config" and eng.ssh.sudo
+    assert [t.user for t in eng.ssh.targets] == ["sussus-scan", "root"]
+    assert parse_engagement(loaded.raw, path).sha256 == loaded.sha256
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ({"user": "root"}, "allow_root_login"),
+        ({"hosts": ["10.9.9.9"]}, "10.9.9.9"),
+        ({"host_keys": []}, "host_keys or ssh.known_hosts"),
+        ({"host_keys": ["ssh-ed25519 notbase64!"]}, "base64"),
+        ({"credential": "has space"}, "credential"),
+    ],
+)
+def test_ssh_problems_reach_the_form(tmp_path: Path, row: dict[str, object], expected: str) -> None:
+    with pytest.raises(DraftError) as info:
+        build(_own(ssh_level="inventory", ssh_targets=[_ssh_row(**row)]), NOW, tmp_path / "e.yaml")
+    assert any(expected in p for p in info.value.problems), info.value.problems
+
+
+def test_ssh_sudo_needs_level_config(tmp_path: Path) -> None:
+    with pytest.raises(DraftError) as info:
+        build(
+            _own(ssh_level="inventory", ssh_sudo=True, ssh_targets=[_ssh_row()]),
+            NOW,
+            tmp_path / "e.yaml",
+        )
+    assert any("ssh.sudo" in p for p in info.value.problems)
+
+
+def test_ssh_level_without_a_login_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(DraftError) as info:
+        build(_own(ssh_level="inventory", ssh_targets=[SshDraftTarget()]), NOW, tmp_path / "e.yaml")
+    assert any("ssh.targets" in p for p in info.value.problems)

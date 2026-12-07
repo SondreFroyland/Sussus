@@ -61,6 +61,29 @@ _OWN_AGREEMENT = {
 }
 
 
+@dataclass(slots=True)
+class SshDraftTarget:
+    """One login row of the form: an ``ssh.targets`` entry (docs/ssh-ui-new-scan.md)."""
+
+    hosts: list[str] = field(default_factory=list)
+    user: str = ""
+    credential: str = ""  # a name in the operator's credentials file, never the secret
+    port: int = 22
+    host_keys: list[str] = field(default_factory=list)  # OpenSSH public-key lines
+    allow_root_login: bool = False
+
+    @property
+    def empty(self) -> bool:
+        return not (self.hosts or self.user.strip() or self.credential.strip() or self.host_keys)
+
+
+def key_line(text: str) -> str:
+    """A pasted public-key line without its comment: ``<type> <base64>``.
+    Anything shorter is kept as typed, for the model to refuse with its own text."""
+    parts = text.split()
+    return " ".join(parts[:2]) if len(parts) >= 2 else text.strip()
+
+
 class DraftError(Exception):
     """The answers do not make a valid engagement. ``problems`` lists each one."""
 
@@ -96,6 +119,11 @@ class EngagementDraft:
     web_targets: list[str] = field(default_factory=list)  # base URLs
     web_environment: Literal["production", "staging", "test"] = "test"
     web_forms_allow: list[str] = field(default_factory=list)  # level "full" only
+    # Authenticated SSH (docs/ssh-ui-new-scan.md). "off" writes no ssh section.
+    ssh_level: Literal["off", "inventory", "config"] = "off"
+    ssh_sudo: bool = False
+    ssh_known_hosts: str = ""  # a path; written absolute
+    ssh_targets: list[SshDraftTarget] = field(default_factory=list)
 
 
 def split_entries(text: str) -> list[str]:
@@ -195,7 +223,38 @@ def draft_to_data(draft: EngagementDraft, now: datetime) -> dict[str, Any]:
         "limits": dict(SPEEDS[draft.speed]),
         "report": {"language": lang},
         **({} if draft.web_level == "off" else {"web": _web_data(draft)}),
+        **({} if draft.ssh_level == "off" else {"ssh": _ssh_data(draft)}),
     }
+
+
+def _ssh_data(draft: EngagementDraft) -> dict[str, Any]:
+    data: dict[str, Any] = {"level": draft.ssh_level}
+    if draft.ssh_sudo:
+        data["sudo"] = True
+    if draft.ssh_known_hosts.strip():
+        # The engagement file lives in the data folder, and a relative path would
+        # be read from there: write what the operator meant.
+        data["known_hosts"] = str(Path(draft.ssh_known_hosts.strip()).expanduser().absolute())
+    targets: list[dict[str, Any]] = []
+    for row in draft.ssh_targets:
+        if row.empty:
+            continue
+        target: dict[str, Any] = {
+            "hosts": [normalize_entry(h)[0] for h in row.hosts],
+            "user": row.user.strip(),
+            "credential": row.credential.strip(),
+        }
+        if row.port != 22:
+            target["port"] = row.port
+        keys = [key_line(k) for k in row.host_keys if k.strip()]
+        if keys:
+            target["host_keys"] = keys
+        if row.allow_root_login:
+            target["allow_root_login"] = True
+        targets.append(target)
+    if targets:
+        data["targets"] = targets
+    return data
 
 
 def _web_data(draft: EngagementDraft) -> dict[str, Any]:

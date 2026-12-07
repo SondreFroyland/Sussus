@@ -46,7 +46,7 @@ Red Hat's. They still get `os-eol`.
 | Red Hat has one ecosystem per stream and repository | `rhel:8`/`rhel:9`: every `enterprise_linux:<major>::<repository>`. The EUS, AUS, TUS, E4S and ELS streams and the layered products (OpenShift, Satellite, JBoss ...) are skipped. A host on an EUS subscription is therefore compared with the main stream, and the report says so. |
 | RHEL 10 has one ecosystem per minor release (`enterprise_linux:10.0` ... `10.3`), and 12 % of (binary, CVE) pairs have different fixed versions in different minors | `rhel:10`: per (binary, CVE), the rows of the newest minor that has any. That is the build a plain `dnf upgrade` installs, and an older minor's lower build would hide a missing fix. |
 | Every affected entry has a fixed version; there is no "no fix yet" data | No-fix counts stay 0 for rpm hosts. The report says the RHEL-family data lists fixes only, as it does for Alpine. |
-| Alma leaves the epoch out of most fixed versions, also for packages whose epoch is not 0 (`perl-File-Temp`) | An epoch-less fixed version takes the installed package's epoch. Without that, an Alma host's epoch-1 package would never look old. |
+| Alma leaves the epoch out of most fixed versions, only where it is 0 (checked against Rocky's rows) | Nothing special: a missing epoch is 0, as in rpm. |
 | Module builds (`...module+el8.10.0+...`, Alma `.module_el9...`): one record can list a binary several times for different streams, and no field names the stream | See section 3. |
 
 ## 3. Modules (question 2)
@@ -66,11 +66,12 @@ Rule (the owner's choice, question 2): module packages are matched **within thei
   `<module>:<stream>` (`nodejs:20`).
 - The advisory side. A record whose fixed versions are module builds (`.module` in the
   release) names its stream only in the summary (`nodejs:22 security update`). The adapter
-  takes it from there with one strict pattern. A record that names exactly one
-  `<module>:<stream>` gives rows with `kind` `module` and the stream kept with the row. A
-  record that names none or several (about 5 %: `go-toolset:Rocky Linux8`, "Advanced
-  Virtualization", two streams in one advisory) gives no module rows; the sync detail counts
-  them.
+  takes it from there with one strict pattern. Some name two
+  (`virt:rhel and virt-devel:rhel`, `pki-core:10.6 and pki-deps:10.6`). A record that names
+  one or more `<module>:<stream>` gives rows with `kind` `module` and those streams kept
+  with the row; a row applies to an installed module package whose stream is among them.
+  A record that names none (about 5 %: `go-toolset:Rocky Linux8`, "Advanced
+  Virtualization") gives no module rows, and the sync detail counts them.
 - Matching:
   - an installed module package is compared only with module rows of its own stream;
   - a package that is not a module build is compared only with rows that are not;
@@ -113,13 +114,13 @@ As for Debian, with the RPM family's own wording:
 ## 6. Checked before writing this note
 
 A prototype of these rules (binary match, CVEs from `upstream` and `related`, module rule,
-Alma epoch rule, lowest fixed version per CVE, grouping by source RPM) was run against
+lowest fixed version per CVE, grouping by source RPM) was run against
 real images:
 
 - `rockylinux:9`: the same 6 source packages and RLSA ids as
   `dnf updateinfo list --security` in the container.
 - `almalinux:8`: the same 9 source packages and ALSA ids as dnf. This includes
-  `openssl-libs 1:1.1.1k-18.el8_6`, where the Alma epoch rule is needed.
+  `openssl-libs 1:1.1.1k-18.el8_6`.
 - `ubi9/ubi:9.4` against Red Hat's data: UBI's repositories have no updateinfo, so the
   check was against `dnf check-update`. 46 source packages were flagged, and each of the
   25 checked had an update at or above the fixed version. The current `ubi9/ubi` gave
@@ -136,14 +137,14 @@ Rocky (Ubuntu has 1.2 million). Reading each export takes about 5 seconds or les
 | `vulndb/models.py` | `DistroFix.url` for the three id forms |
 | `vulndb/sync.py` | the three sources in `default_sources` |
 | `net/ssh.py`, `ssh/` | command `rpm-modules` (level inventory, RHEL family 8+ only) and its parser |
-| `matching/distro.py` | `release_key` for `rhel`, `rocky`, `almalinux`; rpm path: per-binary judging grouped by source RPM, module rule by stream, epoch rule, kernel rule, reboot rule, `dnf upgrade` hint; host record `module_packages` (matched, not checked) |
+| `matching/distro.py` | `release_key` for `rhel`, `rocky`, `almalinux`; rpm path: per-binary judging grouped by source RPM, module rule by stream, kernel rule, reboot rule, `dnf upgrade` hint; host record `module_packages` (matched, not checked) |
 | `report/` | the note texts (modules not checked, fix-only data, EUS), nb and en |
 | `docs/` | `ssh-auth-scanning.md` (status), `ssh-scan-account.md` (RHEL family: `/etc/ssh/sshd_config` is 0600, so `sudo: true` is the way to read it), decision log |
 
 Tests:
 
 - recorded records per source (`tests/fixtures/vulndb/distro/RHSA-*.json`, `RLSA-*`,
-  `ALSA-*`, a module record, an `RXSA`, an epoch-less Alma record, a RHEL 10 minor pair);
+  `ALSA-*`, a module record, a two-stream record, an `RXSA`, an Alma bug-fix record without a CVE, a RHEL 10 minor pair);
 - matcher tests for each rule above, with the dnf results of section 6 as a test case
   (`rockylinux:9`'s package list and the slice of rows it needs, expecting exactly dnf's six
   sources).
@@ -155,7 +156,7 @@ Lab:
   its RLSA id and that openssh-server, installed new, has none.
 - **Question 4:** a new **.186** AlmaLinux 8 (pinned digest) with the `nodejs:20` module
   installed, and a slice with a `nodejs:20` and a `nodejs:22` advisory. That gives:
-  - an epoch-less positive control (`openssl-libs` on the pinned image);
+  - a positive control from Alma's own data (`openssl-libs` on the pinned image);
   - the stream rule, as a positive control (the `nodejs:20` advisory) and a negative one
     (no finding from `nodejs:22`);
   - an EL8 host.

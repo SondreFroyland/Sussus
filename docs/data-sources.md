@@ -817,10 +817,12 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   upstream file; Rocky ranges carry `database_specific.yum_repository` (`BaseOS`,
   `AppStream`, `CRB`, `PowerTools`, `RT`, `NFV`, ...; `cloud-kernel` and `cloud-common`
   only in the 28 `RXSA` records, kernels of Rocky's cloud SIG under the name `kernel`).
-- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`). Alma mostly leaves it
-  out (72,202 of 90,116 rows), and 24 Alma (release, name) pairs have rows both with a
-  non-zero epoch and without one (`perl-File-Temp`: `1:` and none). An epoch-less Alma
-  fixed version therefore cannot be read as epoch 0.
+- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`). Alma leaves it out
+  in 72,202 of 90,116 rows, and only where it is 0: no (release, binary) outside modules
+  has an epoch-less Alma row while Rocky's rows for it carry an epoch above 0. The 24
+  Alma (release, binary) pairs with both forms are module packages from different streams
+  (`perl-File-Temp`: `0.230.600-2.module_el8...` and `1:0.230.900-439.module_el8...`). A
+  missing epoch is therefore 0, as rpm itself reads it.
 - **CVE link.** `upstream` holds plain CVE ids (Red Hat: 26,402 of 26,403 records). 26
   Rocky `RLSA` records have an empty `upstream` and their CVEs in `related` only
   (`RLSA-2024:10218`); Alma fills `related` as a copy. Alma's `ALBA`/`ALEA` (bug-fix and
@@ -848,11 +850,13 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   `/lib/modules/<version>-<release>.<arch>` is the `uname -r` of that kernel (Rocky 9.9:
   `5.14.0-741.29.1.el9_9.x86_64`); `installonly_limit=3` keeps several installed at once.
 - **Prototype against dnf.** Matching each installed binary by name against its release's
-  rows (CVEs from `upstream` and `related`, module rows only against module packages, an
-  epoch-less fixed version given the installed epoch, lowest fixed per CVE) and grouping
+  rows (CVEs from `upstream` and `related`, module rows only against module packages,
+  lowest fixed per CVE) and grouping
   by source RPM gave the same packages and advisories as `dnf updateinfo list --security`
   on `rockylinux:9` (6 sources, 8 binaries, RLSA ids equal) and `almalinux:8` (9 sources,
   14 binaries, ALSA ids equal, including `openssl-libs 1:1.1.1k-18.el8_6` < `1:...-19.el8_10`).
+  (The prototype also gave an epoch-less fixed version the installed epoch; with the rows
+  above that changes nothing.)
   UBI repositories carry no updateinfo; on `ubi9/ubi:9.4` against
   `enterprise_linux:9::{baseos,appstream,crb}` 46 sources were flagged, and each of the
   25 checked had an update in `dnf check-update` at or above the fixed version. The

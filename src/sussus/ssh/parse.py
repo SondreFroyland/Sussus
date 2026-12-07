@@ -176,6 +176,34 @@ def parse_rpm(text: str) -> list[Package]:
     return found
 
 
+_MODULE_LABEL = re.compile(r"([a-z][a-z0-9_.+-]{0,63}):([A-Za-z0-9][A-Za-z0-9_.+-]{0,63}):\S*")
+
+
+def is_module_build(version: str) -> bool:
+    """An RPM built in a module stream: ``.module`` in its release
+    (``1.module_el8.10.0+4165+3f200bda``, Red Hat ``module+el8``)."""
+    return ".module" in version.rpartition("-")[2]
+
+
+def parse_rpm_modules(text: str) -> dict[str, str]:
+    """``rpm -qa --qf '%{NAME}\\t%{MODULARITYLABEL}\\n'`` -> {binary: "module:stream"}.
+
+    A label is ``name:stream:version:context`` (``nodejs:20:8100020260415210249:9edba152``);
+    ``(none)`` marks a package outside any module and is left out.
+    """
+    found: dict[str, str] = {}
+    for line in complete_lines(text):
+        name, tab, label = line.partition("\t")
+        if not tab or not _safe_fields([name, label]) or label == "(none)":
+            continue
+        match = _MODULE_LABEL.fullmatch(label)
+        if match is not None:
+            found[name] = f"{match[1]}:{match[2]}"
+        if len(found) >= MAX_PACKAGES:
+            break
+    return found
+
+
 def parse_apk(text: str) -> list[Package]:
     found: list[Package] = []
     record: dict[str, str] = {}

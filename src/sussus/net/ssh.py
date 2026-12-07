@@ -110,6 +110,11 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
         "rpm -qa --qf '%{NAME}\\t%{EPOCHNUM}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}"
         "\\t%{SOURCERPM}\\n'",
     ),
+    # Run only when the rpm list holds a module build (docs/ssh-rpm.md section 3):
+    # rpm 4.11 (CentOS 7) refuses the whole query for the unknown tag.
+    Command(
+        "rpm-modules", "inventory", "rpm -qa --qf '%{NAME}\\t%{MODULARITYLABEL}\\n'", 1024 * 1024
+    ),
     Command("apk", "inventory", "cat /lib/apk/db/installed"),
     Command("sshd-config", "config", "cat /etc/ssh/sshd_config", 1024 * 1024),
     Command(

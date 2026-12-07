@@ -34,3 +34,9 @@ sudoers cases of the S4 truth table. `<image>` is a throwaway container of the l
 in group wheel2 and lee in group nopw. Case 8 names the container's host name, so it was
 recorded on Debian only (Rocky's minimal image has no `hostname`). The three sudo versions
 gave the same answers in every case.
+
+`alma8-nodejs20` (2026-12-07, `docs/ssh-rpm.md`): `almalinux:8` at
+`sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342` (AlmaLinux 8.10)
+after `dnf module install nodejs:20/minimal`, recorded as a plain user with the exact texts
+of the `rpm` and `rpm-modules` commands: `os-release`, `packages`, `rpm-modules` and its
+`.exit`. Four packages carry the label `nodejs:20:8100020260415210249:9edba152`.

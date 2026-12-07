@@ -59,11 +59,11 @@ missing".
 Rule (the owner's choice, question 2): module packages are matched **within their stream**.
 
 - The host side. A second read-only command, `rpm-modules`, lists
-  `rpm -qa --qf '%{NAME}\t%{MODULARITYLABEL}\n'`. It runs only on hosts whose release has
-  RHEL-family data (`rhel`, `rocky`, `almalinux`, 8 and later). rpm 4.11 (CentOS 7)
-  refuses the whole query with "unknown tag" (checked), so the inventory command stays as
-  it is. A label reads `nodejs:20:8100020260415210249:9edba152`; Sussus keeps
-  `<module>:<stream>` (`nodejs:20`).
+  `rpm -qa --qf '%{NAME}\t%{MODULARITYLABEL}\n'`. It runs only when the rpm list holds a
+  module build (`.module` in a release), so most hosts never run it, and CentOS 7, whose
+  rpm 4.11 refuses the whole query with "unknown tag" (checked), has no module builds. The
+  inventory command stays as it is. A label reads
+  `nodejs:20:8100020260415210249:9edba152`; Sussus keeps `<module>:<stream>` (`nodejs:20`).
 - The advisory side. A record whose fixed versions are module builds (`.module` in the
   release) names its stream only in the summary (`nodejs:22 security update`). The adapter
   takes it from there with one strict pattern. Some name two
@@ -136,7 +136,7 @@ Rocky (Ubuntu has 1.2 million). Reading each export takes about 5 seconds or les
 | `vulndb/sources/distro.py` | `parse_redhat`, `parse_rocky`, `parse_alma` (shared helper); `RedHatSource`, `RockySource`, `AlmaSource` on `_OsvZipSource`; the RHEL 10 minor rule at parse time |
 | `vulndb/models.py` | `DistroFix.url` for the three id forms |
 | `vulndb/sync.py` | the three sources in `default_sources` |
-| `net/ssh.py`, `ssh/` | command `rpm-modules` (level inventory, RHEL family 8+ only) and its parser |
+| `net/ssh.py`, `ssh/` | command `rpm-modules` (level inventory, only when a module build is installed) and its parser |
 | `matching/distro.py` | `release_key` for `rhel`, `rocky`, `almalinux`; rpm path: per-binary judging grouped by source RPM, module rule by stream, kernel rule, reboot rule, `dnf upgrade` hint; host record `module_packages` (matched, not checked) |
 | `report/` | the note texts (modules not checked, fix-only data, EUS), nb and en |
 | `docs/` | `ssh-auth-scanning.md` (status), `ssh-scan-account.md` (RHEL family: `/etc/ssh/sshd_config` is 0600, so `sudo: true` is the way to read it), decision log |

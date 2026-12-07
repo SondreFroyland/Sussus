@@ -164,6 +164,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`
   when a host needs >= 80 % of the host timeout; the scan page marks incomplete hosts
   (decision log "Port-scan budget, host timeout and incomplete hosts").
+- RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
+  `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
+  `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys
+  `rhel:N`/`rocky:N`/`almalinux:N`, rpm matching in `matching/distro.py` (binaries grouped
+  by source RPM, module rows by stream, kernels at the running version), command
+  `rpm-modules` (only when a `.module` build is installed), diff rule SM. Recorded Rocky 9.9
+  and Alma 8.10 hosts equal `dnf updateinfo list --security`. Lab host .186 still to come;
+  no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

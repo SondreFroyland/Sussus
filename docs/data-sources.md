@@ -861,6 +861,10 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   `enterprise_linux:9::{baseos,appstream,crb}` 46 sources were flagged, and each of the
   25 checked had an update in `dnf check-update` at or above the fixed version. The
   current `ubi9/ubi` gave none, as did dnf.
+- **Full exports through the adapters** (2026-12-07): Red Hat 930,635 rows from 26,381
+  records in 16 s, Rocky 111,176 from 5,247 in 3 s, Alma 435,649 from 5,790 in 5 s; the
+  three take about 171 MB of the database. The recorded Rocky 9.9 and Alma 8.10 hosts
+  give the same source packages against the full exports as against the slices.
 
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which

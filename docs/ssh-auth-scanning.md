@@ -7,6 +7,10 @@ and the "no credentials" bullet of section 5 (exact text in section 3 below), so
 took (`docs/web-app-testing.md`): design, owner's decisions, then phases with "done when"
 criteria and a lab demo for each.
 
+Later additions have their own notes: `docs/ssh-sudo.md` (S4), `docs/ssh-ui.md` and
+`docs/ssh-ui-new-scan.md` (web UI), `docs/ssh-rpm.md` (RHEL-family advisories: Red Hat,
+Rocky Linux, AlmaLinux).
+
 Today Sussus never logs in. Everything it knows about a host comes from what the host
 shows a stranger: banners, protocol answers, web pages. That leaves three blind spots that
 only a login can close:

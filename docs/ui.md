@@ -193,7 +193,8 @@ grants access to the UI: do not paste it anywhere.
 
 - SSH from the UI is tested in-process against an asyncssh server on 127.0.0.1
   (`tests/unit/test_ui_app.py`). A New-scan SSH scan of the lab's .180 is in the lab job
-  (`test_ssh_scan_set_up_in_the_web_ui_logs_in_once`). Not run in a browser.
+  (`test_ssh_scan_set_up_in_the_web_ui_logs_in_once`). The New-scan SSH path was walked
+  through in headless Chromium against 127.0.0.1 (`docs/ssh-ui-new-scan.md`, "Built").
 - The web UI was walked through in Chromium (Playwright) on Linux, against a local test
   server, with the connect engine. Other browsers, Windows/WSL and a scan through the UI
   with the Nmap engine or against the Docker lab have not been run.

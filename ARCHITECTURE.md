@@ -2458,9 +2458,9 @@ terminal.
   must have agreed.
 - The preview lists pinned fingerprints, and warns when the engagement logs in but the
   profile does not (Discovery, Quick, Web, TLS).
-- Verified: unit tests, including the whole path against asyncssh on 127.0.0.1, and the lab
-  script against that server. The lab test for .180 runs in the CI lab job. Not verified: a
-  browser.
+- Verified: unit tests, including the whole path against asyncssh on 127.0.0.1; the lab
+  script against that server; and a walk through the pages in headless Chromium. The lab
+  test for .180 runs in the CI lab job. Not verified: other browsers, Windows.
 
 ## 18. Known limits of what I can verify
 

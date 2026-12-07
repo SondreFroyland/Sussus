@@ -154,7 +154,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   known_hosts); **Fetch host keys** (`service.scan.fetch_host_keys`, also behind `ssh
   fingerprints`) runs against the form's engagement without its ssh section, after a typed
   confirmation, and offers keys unticked. Lab test `test_ssh_scan_set_up_in_the_web_ui_logs_in_once`
-  (`tests/integration/lab_ui_ssh.py`, .180); not run in a browser.
+  (`tests/integration/lab_ui_ssh.py`, .180); walked through in headless Chromium.
 - Port count on the scan page (2026-12-07, same PR): the port stage shows ports
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes

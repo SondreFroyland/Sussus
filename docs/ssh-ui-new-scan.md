@@ -173,5 +173,9 @@ rest of the file today.
   `tests/integration/lab_ui_ssh.py` in the scanner for .180. Smoke-run here against the unit
   tests' asyncssh server (a wrong expected fingerprint is not ticked); the lab run is the
   CI lab job's.
-- Not run: a browser (the hidden default button and the hidden text areas are standard
-  HTML, but no browser has submitted these pages), Windows.
+- Walked through in Chromium (Playwright, headless) against `sussus ui` and an asyncssh
+  server on 127.0.0.1: Enter in a login field previews (the unpinned row refused), Add a
+  login keeps the typed values, the confirmation page sends nothing, the offered key is
+  unticked, the ticked one lands in its row, the id stays, the preview lists the
+  fingerprint, and the scan logs in once and runs its 3 commands. Not run: other browsers,
+  Windows.

@@ -13,7 +13,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ from sussus.engagement.builder import (
     Mode,
     OperatorSettings,
     Speed,
+    SshDraftTarget,
     build_in,
     engagement_file,
     normalize_entry,
@@ -41,7 +42,7 @@ from sussus.engagement.models import (
     load_engagement,
     parse_engagement,
 )
-from sussus.engagement.ssh import SshPlan
+from sussus.engagement.ssh import SshPlan, parse_host_key
 from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
@@ -61,6 +62,8 @@ from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
 from sussus.service.report import FORMATS, ReportError, report_stem, write_reports
 from sussus.service.scan import (
+    KeyRequest,
+    OfferedKey,
     PlannedScan,
     ScanRefused,
     ScanRequest,
@@ -68,6 +71,7 @@ from sussus.service.scan import (
     checks_for,
     confirm,
     dry_run_record,
+    fetch_host_keys,
     load_checks,
     open_scan,
     plan_scan,
@@ -188,6 +192,65 @@ def _production(form: dict[str, list[str]]) -> Callable[[str], str]:
 def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
     values = form.get(name)
     return values[-1].strip() if values else default
+
+
+MAX_SSH_ROWS = 50  # the model's limit on ssh.targets
+# Fields that only steer one request of the New-scan form; never carried on.
+_NOT_CARRIED = frozenset({"csrf", "action", "confirm", "pick", "pending"})
+
+
+def _ssh_rows(form: dict[str, list[str]] | None) -> list[dict[str, str]]:
+    """The login rows of the New-scan form, as typed (docs/ssh-ui-new-scan.md)."""
+    form = form or {}
+    try:
+        count = int(_first(form, "ssh_rows", "1"))
+    except ValueError:
+        count = 1
+    count = min(max(count, 1), MAX_SSH_ROWS)
+    return [
+        {
+            "hosts": _first(form, f"ssh_hosts.{i}"),
+            "user": _first(form, f"ssh_user.{i}"),
+            "credential": _first(form, f"ssh_credential.{i}"),
+            "port": _first(form, f"ssh_port.{i}", "22") or "22",
+            "keys": "\n".join(
+                line.strip() for line in _raw(form, f"ssh_keys.{i}").splitlines() if line.strip()
+            ),
+            "root": _first(form, f"ssh_root.{i}"),
+        }
+        for i in range(count)
+    ]
+
+
+def _raw(form: dict[str, list[str]], name: str) -> str:
+    values = form.get(name)
+    return values[-1] if values else ""
+
+
+def _port(text: str) -> int:
+    """A typed port; 0 (which the model refuses with its own text) when not one."""
+    return int(text) if text.isdigit() and 0 < int(text) < 65536 else 0
+
+
+def _ssh_draft_rows(form: dict[str, list[str]]) -> list[SshDraftTarget]:
+    return [
+        SshDraftTarget(
+            hosts=split_entries(row["hosts"]),
+            user=row["user"],
+            credential=row["credential"],
+            port=_port(row["port"]),
+            host_keys=row["keys"].splitlines(),
+            allow_root_login=row["root"] == "on",
+        )
+        for row in _ssh_rows(form)
+    ]
+
+
+def _carry(form: dict[str, list[str]], **changes: str) -> list[tuple[str, str]]:
+    """The New-scan form's fields, to carry through the host-key pages."""
+    values = {k: _raw(form, k) for k in form if k not in _NOT_CARRIED}
+    values.update(changes)
+    return sorted(values.items())
 
 
 def _local_input(value: str) -> datetime | None:
@@ -499,6 +562,17 @@ class UiApp:
         draft.web_targets = split_entries(_first(form, "web_targets"))
         draft.web_intrusive = _first(form, "web_intrusive") == "on"
         draft.web_forms_allow = split_entries(_first(form, "web_forms_allow"))
+        ssh_level = _first(form, "ssh_level", "off")
+        draft.ssh_level = (
+            "inventory"
+            if ssh_level == "inventory"
+            else "config"
+            if ssh_level == "config"
+            else "off"
+        )
+        draft.ssh_sudo = _first(form, "ssh_sudo") == "on"
+        draft.ssh_known_hosts = _first(form, "ssh_known_hosts")
+        draft.ssh_targets = _ssh_draft_rows(form)
         if _first(form, "window") == "custom":
             draft.window_start = _local_input(_first(form, "window_start"))
             draft.window_end = _local_input(_first(form, "window_end"))
@@ -518,6 +592,7 @@ class UiApp:
         profile_id: str,
         form: dict[str, list[str]] | None,
         errors: list[str],
+        notes: list[str] | None = None,
     ) -> UiResponse:
         profiles, problem = self._profiles()
         if profile_id not in profiles:
@@ -550,6 +625,9 @@ class UiApp:
             "web_environment": "test",
             "web_intrusive": "",
             "web_forms_allow": "",
+            "ssh_level": "off",
+            "ssh_sudo": "",
+            "ssh_known_hosts": "",
         }
         if form is not None:
             values.update({k: v[-1] for k, v in form.items() if k in values})
@@ -560,10 +638,23 @@ class UiApp:
             profiles=[(p.id, p.text("en").name) for p in profiles.values()],
             profile=profiles[profile_id] if profile_id in profiles else profiles[DEFAULT_PROFILE],
             profile_text=profiles[profile_id].text("en"),
+            ssh_rows=_ssh_rows(form),
+            notes=notes or [],
         )
 
     def _new_preview(self, form: dict[str, list[str]]) -> UiResponse:
         profile_id = _first(form, "profile", DEFAULT_PROFILE)
+        action = _first(form, "action")
+        if action == "add_ssh_row":
+            more = dict(form)
+            more["ssh_rows"] = [str(min(len(_ssh_rows(form)) + 1, MAX_SSH_ROWS))]
+            return self._new_form(profile_id, more, [])
+        if action == "edit":
+            return self._new_form(profile_id, form, [])
+        if action in ("fetch_keys", "fetch_confirm"):
+            return self._fetch_keys(profile_id, form, confirmed=action == "fetch_confirm")
+        if action == "use_keys":
+            return self._use_keys(profile_id, form)
         profiles, _ = self._profiles()
         draft = self._draft_from(form)
         notes = [
@@ -595,6 +686,91 @@ class UiApp:
             back=self._new_form,
             back_args=(profile_id, form),
         )
+
+    # -- host keys for the form's login rows (docs/ssh-ui-new-scan.md) ----------------
+
+    def _fetch_keys(
+        self, profile_id: str, form: dict[str, list[str]], *, confirmed: bool
+    ) -> UiResponse:
+        """Fetch host keys: first the confirmation page, then key exchange only.
+        The engagement is the form's without its ssh section: the rows have no
+        pins yet, and the scope and the time window decide what is contacted."""
+        draft = self._draft_from(form)
+        rows = [r for r in draft.ssh_targets if r.hosts]
+        if not rows:
+            return self._new_form(profile_id, form, [t("ssh_fetch_none")])
+        try:
+            loaded = build_in(
+                self.config.data_dir,
+                replace(draft, ssh_level="off", ssh_targets=[]),
+                datetime.now(UTC),
+            )
+        except DraftError as exc:
+            return self._new_form(profile_id, form, exc.problems)
+        eng = loaded.engagement
+        # The id is kept from here on: the fetch, the preview and the scan name the
+        # same engagement, in the same audit file.
+        carry = _carry(form, engagement_id=eng.info.id)
+        requests = [
+            KeyRequest(
+                tuple(normalize_entry(h)[0] for h in row.hosts),
+                row.port,
+                frozenset(_fingerprints(row.host_keys)),
+            )
+            for row in rows
+        ]
+        hosts = [f"{h}:{r.port}" for r in requests for h in r.hosts]
+        if not confirmed:
+            return self._render(
+                "ssh_keys.html.j2", eng=eng, carry=carry, hosts=hosts, results=None, errors=[]
+            )
+        operator = draft.operator_name.strip() or self.config.os_user
+        try:
+            offered = fetch_host_keys(
+                loaded,
+                requests,
+                identity={"os_user": self.config.os_user, "operator": operator},
+                audit_path=audit_path_for(self.config.audit_dir, eng.info.id),
+                confirmation=_first(form, "confirm"),
+                prompt=None,
+                via="web-ui",
+            )
+        except ScanRefused as exc:
+            return self._render(
+                "ssh_keys.html.j2", eng=eng, carry=carry, hosts=hosts, results=None,
+                errors=[exc.message],
+            )  # fmt: skip
+        return self._render(
+            "ssh_keys.html.j2",
+            eng=eng,
+            carry=carry,
+            hosts=hosts,
+            results=_key_rows(offered, requests),
+            errors=[],
+        )
+
+    def _use_keys(self, profile_id: str, form: dict[str, list[str]]) -> UiResponse:
+        """Add the ticked keys to their rows. Only a valid public-key line for an
+        existing row is taken: the values come back from the browser."""
+        rows = _ssh_rows(form)
+        changed = dict(form)
+        added = 0
+        for pick in form.get("pick", []):
+            index_text, _, line = pick.partition("|")
+            if not index_text.isdigit() or int(index_text) >= len(rows):
+                continue
+            try:
+                key = parse_host_key(line)
+            except ValueError:
+                continue
+            index = int(index_text)
+            keys = rows[index]["keys"].splitlines()
+            if key.line not in keys:
+                keys.append(key.line)
+                added += 1
+            rows[index]["keys"] = "\n".join(keys)
+            changed[f"ssh_keys.{index}"] = [rows[index]["keys"]]
+        return self._new_form(profile_id, changed, [], [t("ssh_keys_added", n=added)])
 
     def _preview(
         self,
@@ -677,6 +853,8 @@ class UiApp:
             audit_head=audit_head,
             yaml_text=loaded.raw.decode("utf-8", "replace"),
             ssh=self._ssh_view(plan, form, asked) if plan.enabled else None,
+            # The engagement logs in, but this profile does not: say so.
+            ssh_capped=loaded.engagement.ssh.level != "off" and not plan.enabled,
         )
 
     def _ssh_view(
@@ -693,7 +871,9 @@ class UiApp:
         return {
             "lines": [line.strip() for line in ssh_confirmation_lines(plan)],
             "known_hosts": plan.known_hosts,
-            "pins": [(target.label, len(target.host_keys)) for target in plan.targets],
+            "pins": [
+                (target.label, [k.fingerprint for k in target.host_keys]) for target in plan.targets
+            ],
             "path": path or self._settings().ssh_credentials_path,
             "asked": [
                 {"name": name, "kind": kind, "label": prompt_text(name, kind).rstrip(": ")}  # type: ignore[arg-type]
@@ -1290,3 +1470,34 @@ def _report_groups(engagement_id: str, files: list[str]) -> list[dict[str, Any]]
         entry = groups.setdefault(stem, {**_report_group(engagement_id, stem), "files": {}})
         entry["files"][suffix] = name
     return sorted(groups.values(), key=lambda g: g["stem"])
+
+
+def _fingerprints(lines: list[str]) -> list[str]:
+    """Fingerprints of the pasted keys that parse; the rest the model reports later."""
+    found: list[str] = []
+    for line in lines:
+        try:
+            found.append(parse_host_key(line).fingerprint)
+        except ValueError:
+            continue
+    return found
+
+
+def _key_rows(offered: list[OfferedKey], requests: list[KeyRequest]) -> list[dict[str, Any]]:
+    """The fetch result with each key's form row, for the checkboxes."""
+    row_of: dict[tuple[str, int], int] = {}
+    for index, request in enumerate(requests):
+        for host in request.hosts:
+            row_of.setdefault((host, request.port), index)
+    return [
+        {
+            "row": row_of.get((key.target, key.port), 0),
+            "where": f"{key.ip or key.target}:{key.port}",
+            "target": key.target,
+            "key_line": key.key_line,
+            "fingerprint": key.fingerprint,
+            "pinned": key.pinned,
+            "problem": key.problem,
+        }
+        for key in offered
+    ]

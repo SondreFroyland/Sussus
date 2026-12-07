@@ -254,8 +254,10 @@ sussus scan engagement.yaml --ssh-credentials ~/sussus/credentials.yaml
 The confirmation lists each SSH target, the level and, with `sudo`, the line
 `sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers`. Check that before typing the engagement id.
 
-From the web UI (`sussus ui`), import the engagement file or open it, choose a profile with
-SSH login (for example `basic`), and give the credentials file's path in the preview. A
+From the web UI (`sussus ui`), import the engagement file or open it, or fill in the *New
+scan* form's "SSH login" fieldset, where **Fetch host keys** does step 2 of section 5 (tick a
+key only after comparing it). Choose a profile with SSH login (for example `basic`), and
+give the credentials file's path in the preview. A
 passphrase or a `password: prompt` value is asked for on the page when you press Start
 (`docs/ui.md`, "Authenticated SSH").
 

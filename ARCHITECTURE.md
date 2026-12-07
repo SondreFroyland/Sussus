@@ -2436,6 +2436,32 @@ probes/s per host).
   127.0.0.1, `1-65535` at "Fast": `--max-rate 1000`, the host complete with its 3 open
   ports in 3 minutes, version detection included. Not verified: a real network.
 
+### SSH logins in the New-scan form (2026-12-07)
+
+Part 2 of SSH in the web UI (`docs/ssh-ui-new-scan.md`, approved by the owner): the New-scan
+form writes the `ssh:` section, and **Fetch host keys** gets the keys to pin without the
+terminal.
+
+- The section is written by the engagement builder and read back by `parse_engagement`, so
+  the form gets every rule of a hand-written file (scope, overlap, pins or known_hosts,
+  root, sudo with config) as the model's own text.
+- Fetching keys needs an engagement, and the model refuses a login row with no pin. The
+  fetch therefore runs against the form's engagement *without* its ssh section (scope and
+  window as typed), through `fetch_host_keys`, which `ssh_fingerprints` now calls too. The
+  scope guard, not the request list, decides what is contacted. The fetch has its own typed
+  confirmation and audit record, and the generated engagement id is kept from the fetch on,
+  so the fetch, the preview and the scan share one audit file.
+- No trust on first use: offered keys are unticked. A ticked key comes back from the
+  browser as `row|line` and is only taken when the row exists and the line parses.
+- The owner chose a root checkbox per row (the note recommended leaving root to
+  hand-written files). It writes `allow_root_login: true`; its text says the authoriser
+  must have agreed.
+- The preview lists pinned fingerprints, and warns when the engagement logs in but the
+  profile does not (Discovery, Quick, Web, TLS).
+- Verified: unit tests, including the whole path against asyncssh on 127.0.0.1; the lab
+  script against that server; and a walk through the pages in headless Chromium. The lab
+  test for .180 runs in the CI lab job. Not verified: other browsers, Windows.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

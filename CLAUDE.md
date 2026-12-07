@@ -149,6 +149,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   passphrases and `password: prompt` values on the page (`SecretsNeeded` in
   `ssh/credentials.py`). Tested in-process against asyncssh on 127.0.0.1; not run against the
   lab or in a browser. Part 2 (the New-scan form writes `ssh:`) needs its own note first.
+- SSH in the web UI, part 2 (2026-12-07, same branch; design `docs/ssh-ui-new-scan.md`,
+  approved, root gets a checkbox): the New-scan form writes `ssh:` (login rows, level, sudo,
+  known_hosts); **Fetch host keys** (`service.scan.fetch_host_keys`, also behind `ssh
+  fingerprints`) runs against the form's engagement without its ssh section, after a typed
+  confirmation, and offers keys unticked. Lab test `test_ssh_scan_set_up_in_the_web_ui_logs_in_once`
+  (`tests/integration/lab_ui_ssh.py`, .180); walked through in headless Chromium.
 - Port count on the scan page (2026-12-07, same PR): the port stage shows ports
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes

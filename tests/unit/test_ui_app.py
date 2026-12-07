@@ -29,6 +29,7 @@ from sussus.ui.jobs import _port_stage, progress
 from sussus.ui.security import COOKIE, Gate
 from tests.helpers import engagement_dict
 from tests.unit.test_cli_scan_ssh import PASSWORD, SshLab, ssh_lab
+from tests.unit.test_engagement_ssh import host_key_line
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 __all__ = ["ssh_lab"]  # the fixture
@@ -685,3 +686,135 @@ def test_an_incomplete_host_is_marked_and_noted(tmp_path: Path) -> None:
     assert first.startswith("10.0.0.5: the port scan did not finish (TCP scan: Nmap did not")
     assert "may be missing" in first
     assert not any("10.0.0.6" in n for n in data["notes"])
+
+
+# -- SSH logins in the New-scan form (docs/ssh-ui-new-scan.md) -----------------------
+
+
+def _ssh_form(lab: SshLab, **extra: str) -> dict[str, str]:
+    return (
+        own_system_form(
+            lab.port,
+            profile="full",
+            ssh_level="inventory",
+            ssh_rows="1",
+            **{
+                "ssh_hosts.0": "127.0.0.1",
+                "ssh_user.0": "sussus-scan",
+                "ssh_credential.0": "lab-pw",
+                "ssh_port.0": str(lab.port),
+            },
+        )
+        | extra
+    )
+
+
+def _audit_events(tmp_path: Path, engagement_id: str) -> list[str]:
+    path = tmp_path / "audit" / f"{engagement_id}.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line)["event"] for line in path.read_text("utf-8").splitlines()]
+
+
+def test_the_form_keeps_its_login_rows_and_adds_one(ui: UiApp) -> None:
+    page = body(get(ui, "/new?profile=full"))
+    assert 'name="ssh_hosts.0"' in page and 'name="ssh_hosts.1"' not in page
+    # Enter submits the first button, which must be Preview.
+    first = re.search(r'<button type="submit" name="action" value="([a-z_]+)"', page)
+    assert first and first.group(1) == "preview"
+    form = own_system_form(ssh_rows="1", **{"ssh_hosts.0": "10.0.0.5", "ssh_user.0": "scan"})
+    page = body(post(ui, "/new", form | {"action": "add_ssh_row"}))
+    assert 'name="ssh_hosts.1"' in page
+    assert 'value="10.0.0.5"' in page and 'value="scan"' in page
+    page = body(post(ui, "/new", own_system_form(ssh_rows="1", action="fetch_keys")))
+    assert "Give the hosts of a login first" in page
+
+
+def test_a_root_login_needs_its_checkbox(ui: UiApp) -> None:
+    key = host_key_line()
+    fields = own_system_form(
+        profile="full",
+        ssh_level="inventory",
+        **{"ssh_hosts.0": "127.0.0.1", "ssh_user.0": "root", "ssh_credential.0": "k",
+           "ssh_keys.0": key},
+    )  # fmt: skip
+    page = body(post(ui, "/new", fields))
+    assert "allow_root_login" in page and 'name="pending"' not in page
+    page = body(post(ui, "/new", fields | {"ssh_root.0": "on"}))
+    assert 'name="pending"' in page
+    assert "as &#39;root&#39;" in page
+    assert "SHA256:" in page  # the pin is listed with its fingerprint
+
+
+def test_a_profile_without_ssh_says_that_it_will_not_log_in(ui: UiApp) -> None:
+    key = host_key_line()
+    fields = own_system_form(
+        profile="web",
+        ssh_level="inventory",
+        **{"ssh_hosts.0": "127.0.0.1", "ssh_user.0": "scan", "ssh_credential.0": "k",
+           "ssh_keys.0": key},
+    )  # fmt: skip
+    page = body(post(ui, "/new", fields))
+    assert "does not log in" in page and 'name="pending"' in page
+
+
+@posix_only
+def test_new_scan_fetches_keys_pins_only_ticked_ones_and_logs_in_once(
+    ui: UiApp, tmp_path: Path, ssh_lab: SshLab
+) -> None:
+    form = _ssh_form(ssh_lab)
+    # Without a key the preview is refused by the model's own rule.
+    page = body(post(ui, "/new", form))
+    assert "host_keys or ssh.known_hosts" in page
+
+    page = body(post(ui, "/new", form | {"action": "fetch_keys"}))
+    expect = re.search(r'data-expect="([^"]+)"', page)
+    assert expect, page
+    engagement_id = expect.group(1)
+    assert f"127.0.0.1:{ssh_lab.port}" in page
+    assert '<textarea name="ssh_user.0" hidden>sussus-scan</textarea>' in page
+    assert f'<textarea name="engagement_id" hidden>{engagement_id}</textarea>' in page
+    assert _audit_events(tmp_path, engagement_id) == []  # the page itself sends nothing
+
+    form = form | {"engagement_id": engagement_id}
+    page = body(post(ui, "/new", form | {"action": "fetch_confirm", "confirm": "WRONG"}))
+    assert "ssh_host_key" not in _audit_events(tmp_path, engagement_id)
+    page = body(post(ui, "/new", form | {"action": "fetch_confirm", "confirm": engagement_id}))
+    line = " ".join(ssh_lab.host_line.split()[:2])
+    assert f'name="pick" value="0|{line}"' in page
+    assert "checked" not in page.split('name="pick"', 1)[1].split(">", 1)[0]
+    assert "Compare each fingerprint" in page
+    assert ssh_lab.auth == [] and ssh_lab.commands == []
+    assert _audit_events(tmp_path, engagement_id)[-2:] == ["ssh_fingerprints", "ssh_host_key"]
+
+    # Nothing ticked: nothing pinned. Forged picks are ignored.
+    page = body(post(ui, "/new", form | {"action": "use_keys"}))
+    assert "0 host key(s) added" in page and line not in page
+    picks = [("pick", f"0|{line}"), ("pick", f"7|{line}"), ("pick", "0|ssh-ed25519 junk")]
+    page = body(post(ui, "/new", [*form.items(), ("action", "use_keys"), *picks]))
+    assert "1 host key(s) added" in page and page.count(line) == 1
+
+    keyed = form | {"ssh_keys.0": line}
+    page = body(post(ui, "/new", keyed))
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    assert pending, page
+    fingerprint = re.search(r"SHA256:[A-Za-z0-9+/]+", page)
+    assert fingerprint and fingerprint.group(0) in page
+    _private(tmp_path / "pw", PASSWORD + "\n")
+    creds = _private(tmp_path / "creds.yaml", "lab-pw:\n  password_file: pw\n")
+    start = {"pending": pending.group(1), "confirm": engagement_id, "ssh_credentials": str(creds)}
+    response = post(ui, "/start", start)
+    assert response.status == 303, body(response)
+    assert f"/scans/{engagement_id}/" in (response.header("Location") or "")
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    assert ssh_lab.auth == ["sussus-scan"]
+
+    written = yaml.safe_load(
+        (tmp_path / "engagements" / engagement_id / "engagement.yaml").read_text("utf-8")
+    )
+    assert written["ssh"]["targets"] == [
+        {"hosts": ["127.0.0.1"], "user": "sussus-scan", "credential": "lab-pw",
+         "port": ssh_lab.port, "host_keys": [line]},
+    ]  # fmt: skip
+    assert verify_audit_log(tmp_path / "audit" / f"{engagement_id}.jsonl").ok

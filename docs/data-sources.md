@@ -787,6 +787,77 @@ Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball)
   sessions cannot run `db sync`): Alpine 2 s, 121,101 fixes; Debian 7 s, 238,809; Ubuntu
   113 s, 1,220,608 fixes and 2.39 million no-fix entries in 16,156 lists; database 191 MB.
 
+Checked for the RHEL family (2026-12-07; the three exports downloaded, record layout read
+with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
+
+- **Exports.** `Red Hat/all.zip` 30,853,988 B (26,403 records), `Rocky Linux/all.zip`
+  6,476,798 B (5,275), `AlmaLinux/all.zip` 7,862,276 B (6,978); each with a newest-first
+  `modified_id.csv` as for Debian. No export for `Fedora`, `CentOS`, `Oracle Linux` or
+  `Amazon Linux` (HTTP 404; not in `ecosystems.txt`, which does list `Red Hat Lightwell`,
+  `openEuler`, `SUSE`, `openSUSE`).
+- **Ids** contain a colon: `RHSA-2026:103486`, `RHBA-`, `RHEA-`; `RLSA-`, `RXSA-`;
+  `ALSA-`, `ALBA-`, `ALEA-`, and Alma's own `ALSA-2025:A001`. 22 Red Hat records and 1
+  Alma record are `withdrawn`.
+- **Ecosystems.** Rocky: `Rocky Linux:8`, `:9`, `:10` (major only). Alma: `AlmaLinux:8`,
+  `:9`, `:10`. Red Hat: one per product stream and repository, e.g.
+  `Red Hat:enterprise_linux:9::baseos`, `::appstream`, `::crb`, `::highavailability`,
+  `::nfv`, `::realtime`, `::resilientstorage`, `::sap`, `::sap_hana`, `::extensions`,
+  `::fastdatapath` (8 and 9); RHEL 10 by minor release, `Red Hat:enterprise_linux:10.0`
+  to `10.3`, plus `enterprise_linux:10::fastdatapath`; extended streams
+  `rhel_eus:<x.y>::*`, `rhel_aus`, `rhel_tus`, `rhel_e4s`, `rhel_eus_long_life`,
+  `rhel_els:7`; RHEL 7 as `enterprise_linux:7::server|workstation|client|computenode`;
+  layered products (`openshift`, `satellite`, `jboss_*`, `hummingbird`, ...).
+- **RHEL 10 minors.** 18,649 of 150,046 (binary, CVE) pairs under `enterprise_linux:10.*`
+  appear in more than one minor, with different fixed versions (`dotnet-host`,
+  CVE-2025-55247: `9.0.10-1.el10_0` in 10.0, `10.0.0~rc...el10_1` in 10.1).
+- **Package names** are binary RPMs in all three (`openssl-libs`, `kernel-core`,
+  `tigervnc-server`, debuginfo packages included); every affected entry has one
+  `ECOSYSTEM` range `introduced "0"`, `fixed "<epoch>:<version>-<release>"`; there are no
+  entries without `fixed` (no "no fix yet" data). `database_specific.source` points at the
+  upstream file; Rocky ranges carry `database_specific.yum_repository` (`BaseOS`,
+  `AppStream`, `CRB`, `PowerTools`, `RT`, `NFV`, ...; `cloud-kernel` and `cloud-common`
+  only in the 28 `RXSA` records, kernels of Rocky's cloud SIG under the name `kernel`).
+- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`). Alma mostly leaves it
+  out (72,202 of 90,116 rows), and 24 Alma (release, name) pairs have rows both with a
+  non-zero epoch and without one (`perl-File-Temp`: `1:` and none). An epoch-less Alma
+  fixed version therefore cannot be read as epoch 0.
+- **CVE link.** `upstream` holds plain CVE ids (Red Hat: 26,402 of 26,403 records). 26
+  Rocky `RLSA` records have an empty `upstream` and their CVEs in `related` only
+  (`RLSA-2024:10218`); Alma fills `related` as a copy. Alma's `ALBA`/`ALEA` (bug-fix and
+  enhancement) records have no CVE in 1,188 of 1,202 cases; Red Hat's `RHBA`/`RHEA` carry
+  one in 473 of 474.
+- **Modules.** 1,591 Red Hat, 748 Rocky and 850 Alma records have fixed versions of module
+  builds (`1:22.23.5-1.module+el8.10.0+25406+5ddf58bc`, Alma `.module_el9.9.0+...`), and
+  one record can list one binary several times for different module builds. No field
+  names the module stream; the summary does in free text in about 95 % of them
+  (`nodejs:22 security ...`; not in `go-toolset:Rocky Linux8`, `Advanced Virtualization`).
+  On the host, `rpm -q --qf '%{MODULARITYLABEL}'` gives `nodejs:20:8100020260415210249:9edba152`
+  for a module package (AlmaLinux 8.10, rpm 4.14.3) and `(none)` otherwise; the tag works
+  on rpm 4.14.3, 4.16.1.3 and 4.19.1.1.
+- **Advisory pages** (HTTP 200 on 2026-12-07): `https://access.redhat.com/errata/<RHSA id>`,
+  `https://errata.rockylinux.org/<RLSA id>`, `https://errata.almalinux.org/<major>/<id
+  with ':' replaced by '-'>.html` (`/8/ALSA-2026-103486.html`), the forms the records'
+  `ADVISORY` references use.
+- **Licences** (osv.dev data page, read again): Rocky Linux BSD, AlmaLinux MIT, Red Hat
+  Security Data CC-BY 4.0.
+- **Hosts** (stock images, 2026-12-07): `ID` `rocky`, `almalinux`, `rhel` (UBI);
+  `VERSION_ID` `9.9`, `8.10`, `10.3`; rpm 4.14.3 (EL8), 4.16.1.3 (EL9), 4.19.1.1 (EL10);
+  `dnf` on all. Alma rebuilds carry `.alma.1` in the release (`3.5.9-1.el10_3.alma.1`),
+  Rocky's sometimes `.rocky.0.1`; both match their own advisories' fixed versions. The
+  kernel is `kernel-core` (with `kernel-modules-core`), source RPM `kernel`, and
+  `/lib/modules/<version>-<release>.<arch>` is the `uname -r` of that kernel (Rocky 9.9:
+  `5.14.0-741.29.1.el9_9.x86_64`); `installonly_limit=3` keeps several installed at once.
+- **Prototype against dnf.** Matching each installed binary by name against its release's
+  rows (CVEs from `upstream` and `related`, module rows only against module packages, an
+  epoch-less fixed version given the installed epoch, lowest fixed per CVE) and grouping
+  by source RPM gave the same packages and advisories as `dnf updateinfo list --security`
+  on `rockylinux:9` (6 sources, 8 binaries, RLSA ids equal) and `almalinux:8` (9 sources,
+  14 binaries, ALSA ids equal, including `openssl-libs 1:1.1.1k-18.el8_6` < `1:...-19.el8_10`).
+  UBI repositories carry no updateinfo; on `ubi9/ubi:9.4` against
+  `enterprise_linux:9::{baseos,appstream,crb}` 46 sources were flagged, and each of the
+  25 checked had an update in `dnf check-update` at or above the fixed version. The
+  current `ubi9/ubi` gave none, as did dnf.
+
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which
 sorts below it. A `DEBIAN-CVE` fixed version without the release's `~debNNuN` suffix can

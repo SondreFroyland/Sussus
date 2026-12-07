@@ -2,7 +2,7 @@
   "title": "CISA Catalog of Known Exploited Vulnerabilities",
   "catalogVersion": "2026.12.04",
   "dateReleased": "2026-12-04T18:49:17.5459Z",
-  "count": 7,
+  "count": 10,
   "vulnerabilities": [
     {
       "cveID": "CVE-2017-0147",
@@ -114,6 +114,54 @@
       "notes": "https://nvd.nist.gov/vuln/detail/CVE-2018-8120",
       "cwes": [
         "CWE-404"
+      ]
+    },
+    {
+      "cveID": "CVE-2025-59287",
+      "vendorProject": "Microsoft",
+      "product": "Windows",
+      "vulnerabilityName": "Microsoft Windows Server Update Service (WSUS) Deserialization of Untrusted Data Vulnerability",
+      "dateAdded": "2025-10-24",
+      "shortDescription": "Microsoft Windows Server Update Service (WSUS) contains a deserialization of untrusted data vulnerability that allows for remote code execution.",
+      "requiredAction": "Apply mitigations per vendor instructions, follow applicable BOD 22-01 guidance for cloud services, or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2025-11-14",
+      "knownRansomwareCampaignUse": "Unknown",
+      "forensicTriage": "No",
+      "notes": "https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2025-59287 ; https://nvd.nist.gov/vuln/detail/CVE-2025-59287",
+      "cwes": [
+        "CWE-502"
+      ]
+    },
+    {
+      "cveID": "CVE-2025-33073",
+      "vendorProject": "Microsoft",
+      "product": "Windows",
+      "vulnerabilityName": "Microsoft Windows SMB Client Improper Access Control Vulnerability",
+      "dateAdded": "2025-10-20",
+      "shortDescription": "Microsoft Windows SMB Client contains an improper access control vulnerability that could allow for privilege escalation. An attacker could execute a specially crafted malicious script to coerce the victim machine to connect back to the attack system using SMB and authenticate.",
+      "requiredAction": "Apply mitigations per vendor instructions, follow applicable BOD 22-01 guidance for cloud services, or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2025-11-10",
+      "knownRansomwareCampaignUse": "Unknown",
+      "forensicTriage": "No",
+      "notes": "https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2025-33073 ; https://nvd.nist.gov/vuln/detail/CVE-2025-33073",
+      "cwes": [
+        "CWE-284"
+      ]
+    },
+    {
+      "cveID": "CVE-2015-2360",
+      "vendorProject": "Microsoft",
+      "product": "Win32k",
+      "vulnerabilityName": "Microsoft Win32k Privilege Escalation Vulnerability",
+      "dateAdded": "2022-05-25",
+      "shortDescription": "Win32k.sys in the kernel-mode drivers in Microsoft Windows allows local users to gain privileges or cause denial-of-service (DoS).",
+      "requiredAction": "Apply updates per vendor instructions.",
+      "dueDate": "2022-06-15",
+      "knownRansomwareCampaignUse": "Unknown",
+      "forensicTriage": "No",
+      "notes": "https://nvd.nist.gov/vuln/detail/CVE-2015-2360",
+      "cwes": [
+        "CWE-119"
       ]
     }
   ]

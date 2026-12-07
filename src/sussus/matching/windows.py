@@ -26,11 +26,15 @@ vulnerability here is "possible". Two kinds of finding:
   "Windows SMB"). A statement counts when its CPE product (and version) or its
   text names the release, it says "affected", and any build it states is the
   release's build. Only CVEs that can be attacked over the network without a
-  user's action (``remote``: a CVSS vector with AV:N and UI:N) get a finding
-  of their own; the others are one Info finding (``windows-kev-other``)
-  listing them. Measured against the full catalogue (2026-12-04, 392
-  Microsoft CVEs, CVE List records only): Server 2008 R2 is named by 127, of
-  which 17 are remote; Server 2022 by 107 and 8.
+  user's action (``remote``: a CVSS vector with AV:N and UI:N, and a
+  description that does not say "allows local users") get a finding of their
+  own; the others are one Info finding (``windows-kev-other``) listing them.
+  So are those that need a server role the host does not show
+  (``PREREQUISITES``: WSUS) and, after the checks, the SMB reflection flaw on a
+  host that requires SMB signing (``correlate``). Measured against the full
+  catalogue (2026-12-04, 392 Microsoft CVEs, CVE List records only, before
+  these rules): Server 2008 R2 is named by 127, of which 17 are remote;
+  Server 2022 by 107 and 8.
 
 The release table below was built from endoflife.date (cycles, builds), NVD's
 CPE dictionary (product names, checked 2026-12-07) and the CNA records of
@@ -42,6 +46,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
@@ -64,6 +69,11 @@ KEV_OTHER_PLUGIN_ID = "windows-kev-other"
 EOL_PLUGIN_ID = "windows-eol"
 VIA_PLUGIN_ID = "windows-version"  # the check that reads the version (plugins_builtin)
 KEV_VENDOR = "Microsoft"
+OTHER_SUMMARY = (
+    "{count} CVEs in CISA's KEV catalogue name it but need local access, an adjacent network, "
+    "a user's action (CVSS) or a service this host did not show."
+)
+NOT_SHOWN = "These need a service this host did not show:"
 EOL_SEVERITY_SOURCE = "end of life (endoflife.date)"
 
 
@@ -240,6 +250,7 @@ def windows_findings(
     if eol is not None:
         findings.append(eol)
     other: list[str] = []
+    absent: list[tuple[str, str]] = []  # (CVE, the service it needs that the host lacks)
     for cve_id in db.kev_ids(KEV_VENDOR):
         named = [
             (row.source, r)
@@ -252,12 +263,18 @@ def windows_findings(
         record = db.cve(cve_id)
         if record is None or record.state == "REJECTED":
             continue
-        if not remote(record.metrics):
+        if not remote(record.metrics) or local_only(record):
             other.append(cve_id)
             continue
+        missing = missing_service(record, host)
+        if missing is not None:
+            absent.append((cve_id, missing))
+            continue
         findings.append(_kev_finding(db, host, service, record, named, seen, labels, now))
-    if other:
-        findings.append(_other_finding(host, service, other, seen, labels, now))
+    if other or absent:
+        hostname = host.hostnames[0] if host.hostnames else None
+        place = (host.address, hostname, service.proto, service.port)
+        findings.append(_other_finding(place, other, absent, f"{seen} ({labels})", labels, now))
     return findings
 
 
@@ -341,34 +358,109 @@ def _kev_finding(
     )
 
 
+_LOCAL_USERS = re.compile(r"\ballows? local users\b", re.IGNORECASE)
+
+
+def local_only(record: CveRecord) -> bool:
+    """Whether the CVE's own description says only local users can exploit it.
+
+    CISA's ADP scores some old Win32k flaws AV:N (CVE-2015-2360: AV:N/PR:L in
+    CISA's vector, AV:L in NVD's CVSS 2.0 one, "allows local users to gain
+    privileges" in the description); ``remote`` takes any AV:N, so the
+    description decides here."""
+    return bool(_LOCAL_USERS.search(record.description))
+
+
+@dataclass(frozen=True, slots=True)
+class Prerequisite:
+    """A server role a CVE needs: the TCP ports it listens on by default, and the
+    server software it runs in (Nmap's product text), for a role moved to other ports."""
+
+    pattern: re.Pattern[str]  # over the CVE's title and description
+    ports: frozenset[int]
+    product: re.Pattern[str]
+    role: str
+
+
+# WSUS (Microsoft Learn, read 2026-12-07): 8530 (HTTP) and 8531 (HTTPS) by default
+# since Server 2012; WSUS 3.0 SP2 and "use the existing IIS Default Web site" use 80
+# and 443; the ports can be changed, but WSUS always runs in IIS.
+PREREQUISITES: tuple[Prerequisite, ...] = (
+    Prerequisite(
+        re.compile(r"\bwindows server update services?\b|\bWSUS\b", re.IGNORECASE),
+        frozenset({80, 443, 8530, 8531}),
+        re.compile(r"\bIIS\b"),
+        "the WSUS server role",
+    ),
+)
+
+
+def missing_service(record: CveRecord, host: Host) -> str | None:
+    """Why the host does not show what the CVE needs, or None when it might."""
+    text = f"{record.title} {record.description}"
+    services = [s for s in host.services if s.proto == "tcp" and s.state == "open"]
+    for need in PREREQUISITES:
+        if not need.pattern.search(text):
+            continue
+        if any(s.port in need.ports or need.product.search(s.product) for s in services):
+            continue
+        ports = ", ".join(str(p) for p in sorted(need.ports))
+        return f"needs {need.role}: none of its ports ({ports}) and no IIS service is open"
+    return None
+
+
+def _cve_count(text: str) -> int:
+    return len(set(re.findall(r"CVE-[0-9]{4}-[0-9]{4,}", text)))
+
+
+def _other_title(count: int) -> str:
+    return f"{count} more exploited vulnerabilities list this Windows release"
+
+
+def _absent_text(absent: list[tuple[str, str]]) -> str:
+    return "; ".join(f"{cve} ({why})" for cve, why in absent)
+
+
+type _Place = tuple[str, str | None, Literal["tcp", "udp", "icmp"], int | None]
+
+
 def _other_finding(
-    host: Host, service: Service, cve_ids: list[str], seen: str, labels: str, now: datetime
+    place: _Place,
+    cve_ids: list[str],
+    absent: list[tuple[str, str]],
+    prefix: str,
+    labels: str,
+    now: datetime,
 ) -> Finding:
-    """One Info finding for the KEV CVEs of the release that need more than the network."""
-    listed = ", ".join(cve_ids)
+    """One Info finding for the KEV CVEs of the release that need more than the network,
+    or a service the host does not show."""
+    count = len(cve_ids) + len(absent)
+    description = (
+        f"CISA lists these vulnerabilities as exploited in the wild, and Microsoft or NVD list "
+        f"{labels} as affected."
+    )
+    if cve_ids:
+        description += (
+            " These cannot be attacked from the network alone by their CVSS vectors or "
+            "description: they matter once an attacker has an account on the host, shares its "
+            f"network segment, or gets a user to open something. {', '.join(cve_ids)}."
+        )
+    if absent:
+        description += f" {NOT_SHOWN} {_absent_text(absent)}."
+    address, hostname, proto, port = place
     return Finding(
-        id=Finding.new_id(host.address, service.proto, service.port, KEV_OTHER_PLUGIN_ID),
-        host=host.address,
-        hostname=host.hostnames[0] if host.hostnames else None,
-        port=service.port,
-        proto=service.proto,
+        id=Finding.new_id(address, proto, port, KEV_OTHER_PLUGIN_ID),
+        host=address,
+        hostname=hostname,
+        port=port,
+        proto=proto,
         plugin_id=KEV_OTHER_PLUGIN_ID,
-        title=f"{len(cve_ids)} more exploited vulnerabilities list this Windows release",
+        title=_other_title(count),
         severity=Severity.INFO,
         severity_source="plugin",
         confidence=Confidence.POSSIBLE,
-        evidence=Evidence(
-            summary=(
-                f"{seen} ({labels}); {len(cve_ids)} CVEs in CISA's KEV catalogue name it but "
-                "need local access, an adjacent network or a user's action (CVSS)."
-            )[:1000]
-        ),
-        description=(
-            "CISA lists these vulnerabilities as exploited in the wild, and Microsoft or NVD "
-            f"list {labels} as affected. None of them can be attacked from the network alone "
-            "by its CVSS vectors: they matter once an attacker has an account on the host, "
-            f"shares its network segment, or gets a user to open something. {listed}."
-        ),
+        evidence=Evidence(summary=f"{prefix}; {OTHER_SUMMARY.format(count=count)}"[:1000]),
+        description=description[:2000],
         remediation=(
             "Install Microsoft's current cumulative update; if the release no longer receives "
             "updates, upgrade it."
@@ -467,6 +559,19 @@ DIRECT_TESTS: dict[str, frozenset[str]] = {
     "http-ms15-034": frozenset({"CVE-2015-1635"}),
 }
 BLUEKEEP = "CVE-2019-0708"
+# CVEs whose published exploit relays the host's own authentication back to it over
+# SMB, which a host that requires SMB signing refuses (2026-12-07: Synacktiv, "NTLM
+# reflection is dead, long live NTLM reflection": "enforcing SMB signing prevents the
+# exploitation of this vulnerability, even without applying the patch"; RedTeam
+# Pentesting rt-sa-2025-002: affects hosts "that do not require SMB signing of
+# incoming connections", domain controllers excluded by default). It needs a domain
+# account and coercion, no user's action.
+SIGNING_BLOCKS = frozenset({"CVE-2025-33073"})
+SIGNING_CHECK = "smb-signing-not-required"
+SIGNING_REQUIRED = (
+    "the published exploit relays the host's own login back to it over SMB, and the host "
+    f"requires SMB signing ({SIGNING_CHECK} ran and found it required)"
+)
 RDP_CHECK = "rdp-no-nla"
 RDP_PORT = 3389
 RDP_SERVICE = "ms-wbt-server"
@@ -505,11 +610,27 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
     services = {h.address: h.services for h in hosts}
     changed: list[Finding] = []
     dropped: list[str] = []
+    summaries: dict[str, Finding] = {}  # host -> its windows-kev-other, as changed here
     for f in findings:
         if f.plugin_id != KEV_PLUGIN_ID or not f.cve:
             continue
         cve = f.cve[0]
         updated: Finding | None = None
+        if cve in SIGNING_BLOCKS:
+            signing = _signing(f.host, found, by_host_check)
+            if signing is True:
+                summary = summaries.get(f.host) or found.get((f.host, KEV_OTHER_PLUGIN_ID))
+                summaries[f.host] = _set_aside(summary, f, SIGNING_REQUIRED)
+                dropped.append(f.id)
+                continue
+            updated = _with_note(
+                f,
+                f"The host does not require SMB signing ({SIGNING_CHECK}), which the published "
+                "exploit needs: a domain account and coercion are enough, no user's action."
+                if signing is False
+                else f"Whether the host requires SMB signing, which blocks the published "
+                f"exploit, is unknown ({SIGNING_CHECK} did not run cleanly).",
+            )
         for check, cves in DIRECT_TESTS.items():
             if cve not in cves:
                 continue
@@ -528,6 +649,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             updated = _spooler(f, found.get((f.host, SPOOLER_CHECK)), by_host_check)
         if updated is not None:
             changed.append(updated)
+    changed += summaries.values()
     for f in findings:
         if f.plugin_id == SPOOLER_CHECK and domain_controller(services.get(f.host, ())):
             raised = _with_note(
@@ -558,6 +680,44 @@ def _gap(runs: list[CheckRun]) -> str | None:
         if run is not None:
             return f"{_GAP_WORDS[status]}: {run.detail or 'no detail'}"
     return None
+
+
+def _signing(
+    host: str, found: dict[tuple[str, str], Finding], runs: dict[tuple[str, str], list[CheckRun]]
+) -> bool | None:
+    """True when the host requires SMB signing, False when not, None when unknown."""
+    if (host, SIGNING_CHECK) in found:
+        return False
+    if any(r.status == "ran" for r in runs.get((host, SIGNING_CHECK), [])):
+        return True
+    return None
+
+
+def _set_aside(summary: Finding | None, guess: Finding, why: str) -> Finding:
+    """The host's ``windows-kev-other`` finding with ``guess``'s CVE in it (made from the
+    guess when the host has none yet)."""
+    cve = guess.cve[0]
+    prefix = guess.evidence.summary.split("; ", 1)[0]
+    if summary is None:
+        found = re.search(r"\(([^()]+)\)$", prefix)
+        labels = found.group(1) if found else "this Windows release"
+        place = (guess.host, guess.hostname, guess.proto, guess.port)
+        return _other_finding(place, [], [(cve, why)], prefix, labels, guess.last_seen)
+    description = summary.description
+    if cve in description:
+        return summary
+    if NOT_SHOWN in description:
+        description = f"{description.rstrip('.')}; {cve} ({why})."
+    else:
+        description = f"{description} {NOT_SHOWN} {cve} ({why})."
+    count = _cve_count(description)
+    head = summary.evidence.summary.split("; ", 1)[0]
+    evidence = summary.evidence.model_copy(
+        update={"summary": f"{head}; {OTHER_SUMMARY.format(count=count)}"[:1000]}
+    )
+    return summary.model_copy(
+        update={"title": _other_title(count), "description": description, "evidence": evidence}
+    )
 
 
 def domain_controller(services: tuple[Service, ...]) -> bool:

@@ -2739,6 +2739,39 @@ silent. It now says which (`_gap`: no_result first, then error, then not_run; th
 guess the same). What happened on .152 is still unknown: the owner's `check_runs` for
 5985 are asked for.
 
+### Windows KEV guesses the host does not show (2026-12-07)
+
+The owner's DC scan had three `windows-kev` guesses for things the host gave no sign of.
+The owner agreed to move them into the `windows-kev-other` summary (Info) instead of
+deleting them. Each move is a stated rule, researched from primary sources the same day
+(a workflow of three agents; records in `tests/fixtures/vulndb/windows/`):
+
+- **Local only by the description.** CVE-2015-2360 (Win32k) "allows local users to gain
+  privileges"; NVD's own vector is CVSS 2.0 AV:L, but CISA's ADP (Vulnrichment, 2025-10-21)
+  scored it CVSS 3.1 AV:N/PR:L/UI:N, and `remote` takes any AV:N/UI:N. `local_only` now
+  sets aside a CVE whose description says "allows local users". Measured over the live
+  catalogue: 29 of Microsoft's 393 KEV CVEs say "local users", and CVE-2015-2360 is the
+  only one of them `remote` called remote.
+- **A server role that is not there.** CVE-2025-59287 needs the WSUS role. Microsoft
+  Learn: 8530/8531 by default since Server 2012, 80/443 with "use the existing IIS Default
+  Web site" (and WSUS 3.0 SP2); the ports can be changed, but WSUS runs in IIS. Set aside
+  only when none of 80, 443, 8530, 8531 is open and no open service's product names IIS
+  (`PREREQUISITES`). WinRM's HTTPAPI is not IIS.
+- **SMB signing (correlate).** CVE-2025-33073 is not a client-only flaw, which is what
+  the owner was first told: MSRC's FAQ, Synacktiv and RedTeam Pentesting describe an
+  authenticated remote attack (a domain account coerces the host, e.g. PetitPotam, and its
+  own login is relayed back to it over SMB) giving SYSTEM, with no user's action. Requiring
+  SMB signing blocks it even unpatched (Synacktiv), and domain controllers require it by
+  default (Microsoft's policy page; RTP: "excluding domain controllers"). So `correlate`
+  sets it aside only when `smb-signing-not-required` ran on the host and found signing
+  required; where signing is not required the guess stays with that said, and where the
+  check did not run cleanly the guess stays with "unknown". RTP suspects the flaw may not
+  be specific to SMB (Kerberos); no other route is published.
+
+`_set_aside` adds the CVE to the host's summary finding (or makes one from the guess when
+the host has none). `diff` shows a set-aside guess as closed against an older scan (its
+version check ran); the summary lists it. Not run against .152 yet.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

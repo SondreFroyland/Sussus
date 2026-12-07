@@ -179,7 +179,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   confirmed EternalBlue below 15 `possible` KEV guesses): `matcher.exploit_data` gives every
   finding with CVEs its KEV flag and EPSS in `finalize_findings`; the KEV range is split,
   `95 + 5·C` confirmed and `90 + 5·C` otherwise (`docs/priority.md`, decision log "KEV for
-  check findings, confirmed before guesses"). Not rerun against .152 yet.
+  check findings, confirmed before guesses"). Verified on .152 the same day: EternalBlue first
+  (99.9, KEV, EPSS 1.00), the Zerologon and SIGRed guesses next (95.0).
 - Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
   nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits
   `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`

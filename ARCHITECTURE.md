@@ -2722,8 +2722,14 @@ Effect: KEV guesses that scored 99.8 now score 94.9, so the lab ordering in
 `test_windows_match.py::test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses`
 (the module's real Microsoft, NVD and KEV records, constructed EPSS scores, through
 `finalize_findings`; it caught the first version calling the database after it was
-closed). Not run against the owner's scan yet: they rerun `sussus scan` (the report
-reads stored findings, so an old scan keeps its old flags).
+closed). The report reads stored findings, so an old scan keeps its old flags.
+
+Verified the same day: the owner reran the full scan of .152 from Kali (scan
+`8349a3a252b1`, 23 findings). `smb-ms17-010` was first, 99.9, marked KEV with EPSS 1.00;
+the `possible` guesses followed from 95.0 (Zerologon, SIGRed) down. Still open from that
+scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985 (probably
+`no_result`, a 404 without either marker; not yet seen), and KEV guesses for services the
+host does not show (WSUS, the SMB client, win32k).
 
 ## 18. Known limits of what I can verify
 

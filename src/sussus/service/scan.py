@@ -67,7 +67,7 @@ from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
 from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
 from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
-from sussus.scope.targets import HostnameTarget
+from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.credentials import Credentials
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
@@ -213,6 +213,16 @@ class OfferedKey:
     problem: str = ""  # why there is no key
 
 
+@dataclass(frozen=True, slots=True)
+class KeyRequest:
+    """Hosts whose offered host keys to fetch: one ``ssh.targets`` entry, or one
+    login row of the web UI's form before its keys are pinned."""
+
+    hosts: tuple[str, ...]  # scope entries as typed: addresses, networks, listed names
+    port: int = 22
+    pins: frozenset[str] = frozenset()  # fingerprints already pinned
+
+
 def ssh_fingerprints(
     loaded: LoadedEngagement,
     *,
@@ -221,12 +231,44 @@ def ssh_fingerprints(
     confirmation: str | None,
     prompt: Callable[[str], str] | None,
 ) -> list[OfferedKey]:
-    """The host keys the engagement's SSH hosts offer: key exchange only, no
-    credential, nothing written but the audit log (docs/ssh-auth-scanning.md 4.3).
-    Single addresses and listed names only; a network entry is reported, not swept."""
+    """The host keys the engagement's SSH hosts offer (``sussus ssh fingerprints``)."""
     eng = loaded.engagement
     if not eng.ssh.targets:
         raise ScanRefused("the engagement has no ssh.targets")
+    requests = [
+        KeyRequest(
+            tuple(h.raw for h in t.hosts), t.port, frozenset(k.fingerprint for k in t.host_keys)
+        )
+        for t in eng.ssh.targets
+    ]
+    return fetch_host_keys(
+        loaded,
+        requests,
+        identity=identity,
+        audit_path=audit_path,
+        confirmation=confirmation,
+        prompt=prompt,
+    )
+
+
+def fetch_host_keys(
+    loaded: LoadedEngagement,
+    requests: list[KeyRequest],
+    *,
+    identity: dict[str, str],
+    audit_path: Path,
+    confirmation: str | None,
+    prompt: Callable[[str], str] | None,
+    via: str | None = None,
+) -> list[OfferedKey]:
+    """The host keys the requested hosts offer: key exchange only, no
+    credential, nothing written but the audit log (docs/ssh-auth-scanning.md 4.3).
+    Single addresses and listed names only; a network entry is reported, not swept.
+    Every host goes through the scope guard: ``loaded`` decides what may be
+    contacted, whatever ``requests`` names."""
+    eng = loaded.engagement
+    if not requests:
+        raise ScanRefused("no SSH hosts to fetch host keys from")
     if eng.info.window.state(utc_now()) != "open":
         raise ScanRefused("the time window is not open: nothing was sent")
     try:
@@ -253,9 +295,14 @@ def ssh_fingerprints(
             connect_timeout=limits.connect_timeout_s,
         )
         rows: list[OfferedKey] = []
-        for target in eng.ssh.targets:
-            pins = {k.fingerprint for k in target.host_keys}
-            for entry in target.hosts:
+        for target in requests:
+            pins = target.pins
+            for raw in target.hosts:
+                try:
+                    entry = parse_target(raw)
+                except ValueError as exc:
+                    rows.append(OfferedKey(raw, "", target.port, problem=str(exc)))
+                    continue
                 addresses: list[tuple[str, str | None]] = []
                 if isinstance(entry, HostnameTarget):
                     try:
@@ -301,7 +348,9 @@ def ssh_fingerprints(
                     "confirmed_by": confirmed_by,
                     "engagement_id": eng.info.id,
                     "engagement_sha256": loaded.sha256,
+                    "hosts": [f"{h}:{r.port}" for r in requests for h in r.hosts],
                     "sussus_version": __version__,
+                    **({"via": via} if via else {}),
                 },
                 durable=True,
             )

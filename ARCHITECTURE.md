@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
+| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. One more exception (owner, 2026-12-07): the check `smb-ms17-010` opens an anonymous SMB session (empty account name, empty passwords; never `guest` or any named account) to reach `IPC$` and send one fixed transaction. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -367,12 +367,14 @@ Borderline checks that I want you to approve explicitly are listed in section 15
   - `C = highest stored CVSS base score / 10` (3.1 or 4.0), or the midpoint of the severity
     band for a finding without one; `E = EPSS probability`, or `E = C` when no EPSS exists
     (configuration findings are not penalised for lacking a CVE).
-  - KEV: `score = 90 + 10·C`. Otherwise: `score = 90 · (0.5·E + 0.5·C)`.
+  - KEV and `confirmed`: `score = 95 + 5·C`; KEV otherwise (a version match): `score = 90 + 5·C`.
+    Otherwise: `score = 90 · (0.5·E + 0.5·C)`. (Until 2026-12-07 KEV was `90 + 10·C` for
+    every confidence; decision log "KEV for check findings, confirmed before guesses".)
   - `unrated` findings are not scored. They sort just below a High with CVSS 7.0 and no EPSS
-    (62.999), or, when in KEV, just below a KEV finding with CVSS 7.0 (96.999): never below
-    Low, and a KEV finding always outranks a non-KEV one. Confidence is shown and used as a
-    tie-breaker, never as a multiplier — a `possible` KEV match still deserves to be looked
-    at first.
+    (62.999), or, when in KEV, just below a KEV finding with CVSS 7.0 in their band (98.499
+    confirmed, 93.499 otherwise): never below Low, and a KEV finding always outranks a
+    non-KEV one. Outside KEV, confidence is shown and used as a tie-breaker, never as a
+    multiplier — a `possible` KEV match still comes before every non-KEV finding.
 - **Reports**: one self-contained HTML file (inline CSS, no scripts, no external requests,
   print stylesheet for PDF) with executive summary, scope and method, findings by priority,
   per-host view, optional changes since a baseline scan, raw-data appendix; plus JSON and CSV
@@ -2388,6 +2390,190 @@ Not verified:
 - sudo older than 1.9.12, and sudoers from LDAP or SSSD (the report says "sudoers file
   only").
 
+### Windows/SMB: MS17-010, silent SMB checks, NoResult (2026-12-07)
+
+The owner scanned a Windows Server 2008 R2 - 2012 domain controller they know is
+vulnerable to EternalBlue (Nmap 7.991, connect scan, profile infrastructure). The scan
+gave no findings, and every check was recorded as `ran`.
+
+What was found:
+
+- **Nmap's own version probe saw SMBv1.** The -sV match "Microsoft Windows Server 2008 R2 -
+  2012 microsoft-ds" in `nmap-service-probes` matches only a reply to the SMBv1
+  `SMBProgNeg` probe (`\xffSMBr`, dialect index 7, NT LM 0.12). So `smbv1-enabled`
+  should have reported. It ran on port 139 (the first applicable port), and
+  `smb-protocols` printed nothing it could read there. The check returned "no
+  finding", the engine recorded `ran`, and the report called the coverage complete.
+  Why the script printed nothing on 139 is not known: the owner's output was not seen.
+- **Nmap 7.94 (Debian package) spells SMB2 dialects `2:0:2` ... `3:1:1`**, because its
+  `stdnse.tohex` ignores the separator. 7.93 printed `202`, and the current source prints
+  `2.0.2`, `2.1`, `3.0`. Neither SMB check read the colon form. `smb-signing-not-required`
+  therefore missed every unsigned server under 7.94 without a sign. The scratch Samba
+  below showed it.
+- **Windows vulnerabilities are not version-matched, and that is deliberate.** Nmap gives
+  only `cpe:/o:microsoft:windows` and "2008 R2 - 2012", which says nothing about the
+  patch level. `service_cpes` keeps only part `a`.
+
+Decisions:
+
+- **`NoResult` in the plugin API.** A plugin that reached the service but cannot tell
+  raises `NoResult(detail)`. The engine records `no_result` with the detail. That counts
+  as a coverage gap in the report and is never "closed" in `diff`. It does not count
+  towards `SILENT_PORT_LIMIT` (the port answered). A per-host check is then tried on the
+  host's next port, so 445 runs after 139 fails. `smbv1-enabled` and
+  `smb-signing-not-required` raise it when the script prints nothing they can read.
+  Before, they returned "no finding".
+- **`smbv1-enabled` falls back on 445** to one SMB1 NEGOTIATE offering only NT LM 0.12.
+  This is the same request `smb-ms17-010` opens with, and it is not a login. An NT LM
+  0.12 response (word count 17, dialect index 0) is a confirmed finding. A refusal
+  (0xFFFF), an SMB2 reply or a closed connection is no finding.
+- **All three dialect spellings are read** by both SMB checks.
+- **`smb-ms17-010` (Critical, PR:N 9.8).** The owner chose a native check with only a
+  null session (not Nmap's `smb-vuln-ms17-010`), and rule 3 now names that exception.
+  Nmap's smbauth adds `guest` with an empty password to the accounts it tries. The
+  scratch run's debug log showed it trying `guest`, which is a default-credential
+  attempt, and `--script-args smbnoguest` is not on the option allow-list. The exchange
+  is NEGOTIATE (NT LM 0.12, no extended security, no Unicode), anonymous
+  SESSION_SETUP_ANDX, TREE_CONNECT_ANDX `IPC$`, then the transaction Nmap and Metasploit
+  send (TRANS_PEEK_NMPIPE on FID 0, byte for byte, a test asserts it). It ends with
+  TREE_DISCONNECT and LOGOFF_ANDX. 0xC0000205 is a finding. 0xC0000008 and 0xC0000022
+  are patched. A refused session or `IPC$` connection, and any other status, are
+  `no_result`. NVD rates CVE-2017-0144 8.8 with PR:L; the finding exists only where an
+  anonymous session worked, so PR:N.
+- Plugin findings that name CVEs did not get KEV/EPSS from the local database (only
+  version matches did). Fixed on 2026-12-07: decision log "KEV for check findings,
+  confirmed before guesses".
+
+Verified (cloud session, Samba 4.19.5 in a network namespace, three servers on
+10.99.0.2-4: NT1 with anonymous access, NT1 with `restrict anonymous = 2`, SMB2_02
+minimum; Nmap 7.94SVN; a full `sussus scan --record-dir`, profile infrastructure, ports
+139,445):
+
+- `smb-ms17-010`: .2 `ran`, no finding (STATUS_INVALID_HANDLE; Nmap's script says the
+  same of it). .3 `no_result` ("anonymous connection to IPC$ refused (status
+  0xc0000022)"). .4 `ran`, no finding (dialect refused).
+- `smbv1-enabled` found .2 and .3, not .4. `smb-signing-not-required` found all three
+  (`server signing = auto`). Before the dialect fix it found none.
+- Recordings are in `tests/fixtures/plugins/smb-ms17-010/` and the two other SMB checks.
+  The positive MS17-010 recording is SYNTHETIC: the live .2 exchange with the
+  transaction status set to 0xC0000205.
+
+Not verified: a live unpatched Windows (the owner's .152 is the first), Windows that
+refuse null sessions (2016 and later; expect `no_result`), port 139 for MS17-010 (not
+offered: it needs a NetBIOS session request), and why `smb-protocols` printed nothing
+on the owner's port 139.
+
+### Windows version, end of life and KEV per release (2026-12-07)
+
+The owner asked that a host running old software be checked for the most common
+vulnerabilities of its version, and chose "KEV, one finding per CVE": one Possible
+finding per CVE in CISA's KEV catalogue that the local data lists for the detected
+release.
+
+- **The version.** `windows-version` (Info, port 445, per host) sends SMB2 NEGOTIATE and
+  one SESSION_SETUP carrying an SPNEGO NegTokenInit with an NTLM NEGOTIATE that names no
+  user, reads the NTLM CHALLENGE (Version field: major, minor, build; AV pairs: NetBIOS
+  and DNS names) and closes. No AUTHENTICATE message is ever sent, so this is no login
+  and needs no rule 3 exception (a test asserts no type 3 message leaves). Nmap's
+  `smb-os-discovery` was not used: it goes through `smbauth`, which tries `guest`.
+  Samba answers 6.1.0 (build 0): no finding. A challenge without a version (Windows
+  before Vista) is an Info finding without a component. No challenge is `no_result`.
+- **The release.** `matching/windows.py` maps the build to a release table
+  (Server 2003 to 2025, XP to 11 with every Windows 10/11 feature release in
+  endoflife.date). 6.1.7601 is both Windows 7 SP1 and Server 2008 R2 SP1; Kerberos,
+  "Windows Server" or "Active Directory" in the host's banners pick the server, a
+  client name picks the client, otherwise both are kept and the findings say "or".
+- **End of life** (`windows-eol`, High): only when every candidate endoflife.date cycle
+  (every edition) is past its end; Confirmed with one candidate, Probable with two. The
+  text says when paid ESU ends or ended. Not `os-eol`: the report labels that one
+  "authenticated".
+- **KEV** (`windows-kev`, Possible, `kev=True`, EPSS from the database, severity from
+  the CVE's CVSS): every KEV CVE under vendor "Microsoft" with a stored applicability
+  statement (CVE List CNA or NVD, status affected) naming the release. Microsoft's data
+  has three shapes, all in the fixtures (`tests/fixtures/vulndb/windows/`, fetched
+  2026-12-07): CNA CPEs (`windows_server_2008_R2`; NVD writes `windows_server_2008`
+  version `r2`), product names with build ranges (6.1.7601.0 to 6.1.7601.27277; a
+  stated build must be the release's), and free text in older records ("Windows Server
+  2008 SP2 and R2 SP1; ... Windows Server 2012 Gold and R2", product "Windows SMB").
+  The build revision (patch level) is not on the wire, hence Possible.
+- **Only what the network reaches.** Measured against the whole catalogue (2026-12-04:
+  392 Microsoft CVEs, their CVE List records fetched from cvelistV5): Server 2008 R2 is
+  named by 127 KEV CVEs, Server 2019 by 165, Windows 10 22H2 by 83. Most are local
+  privilege escalations or need a user to open something. A finding of its own goes only
+  to a CVE whose CVSS says AV:N and UI:N in any stored 3.x/4.0 vector (Microsoft scores
+  Zerologon AV:L, NVD AV:N: either is enough), or AV:N in a 2.0-only record, or that has
+  no vector; 17 for Server 2008 R2 (MS17-010, BlueKeep, SIGRed, PrintNightmare,
+  noPac, PetitPotam ...), 8 for Server 2022. The rest are one Info finding,
+  `windows-kev-other`, listing them. Some remote ones need a role the host may not run
+  (DNS server for SIGRed, WSUS, IKE): still Possible.
+- Release table: every Windows 10 and 11 release in endoflife.date (1903/1909 for
+  SMBGhost included).
+- **Diff.** Both kinds sit on the port the version was read from and have `via`
+  `windows-version`. They have no check run of their own: rule 6 needs the runs of
+  `windows-version` and `cve-match` (recorded only when a database was used) and a
+  version reported again on that port.
+
+Verified: unit tests over the real fixtures (DC 6.1.7601 with Kerberos: MS17-010
+CVE-2017-0143/0144, BlueKeep CVE-2019-0708, Zerologon CVE-2020-1472; 2012 R2: no
+BlueKeep; 10.0.17763: Zerologon only; CVE-2024-38063, not in KEV, never). The check
+against Samba 4.19.5 in a cloud namespace (6.1.0, no finding). Not verified: a live
+Windows challenge (the positive recording is SYNTHETIC: the Samba exchange with the
+Version field set to 6.1.7601), a run against a fully synced database (how many KEV
+findings a 2008 R2 host gets, and how long the lookup takes), LDAP rootDSE as a second
+source (not built).
+
+### Host assessment, MS15-034, direct tests over version guesses (2026-12-07)
+
+The owner asked that a scan can mark each host as most likely vulnerable, somewhat
+vulnerable or most likely not vulnerable, and chose "suggested, with override": Sussus
+suggests a level, the operator can set another in the web UI or the CLI, and the report
+shows both and who set it.
+
+- **Suggestion** (`findings/verdict.py`, first rule that applies): critical/high
+  confirmed or probable, or KEV confirmed or probable -> *likely_vulnerable*; medium,
+  unrated, critical/high only possible, an incomplete host, or a check with `no_result`
+  or `error` on the host -> *somewhat_vulnerable*; else *likely_not_vulnerable*. False
+  positives do not count; accepted risks do (a real weakness the owner lives with).
+  `not_run` is no gap here: it means "does not apply" (needs Nmap, no web stage), and the
+  report's coverage section lists it. A host that could not be fully checked is never
+  called most likely not vulnerable.
+- **Override**: store schema 6, table `host_verdicts` keyed by (scan, host): a host
+  patched since is a different matter, unlike triage, which follows the finding id. A
+  damaged level in the table is ignored. `sussus verdict list|set|clear` and the scan page
+  of the web UI (POST with the CSRF token, refused while the scan runs) write
+  `host_verdict` / `host_verdict_cleared` to the audit log.
+- **Report**: a table in the summary (level, basis, override with operator, date and
+  reason); JSON `hosts[].verdict` (`level`, `suggested`, `override`), added without
+  raising `format_version`. The shared code is `report/verdict.py`, so CLI, UI and
+  report show the same thing.
+- **`http-ms15-034`** (Critical, CVE-2015-1635): one `GET /` with
+  `Range: bytes=0-18446744073709551615`, as Nmap's `http-vuln-cve2015-1635` (categories
+  vuln, safe). A range starting at 0 reads nothing out of bounds; the denial-of-service
+  variant starts later and is never sent. 416 "Requested Range Not Satisfiable" from a
+  Microsoft `Server` is a finding, "invalid header name" is patched, another Microsoft
+  answer is `no_result`, a non-Microsoft server nothing. It asks only HTTP services with
+  no product or a Microsoft one. `Range` was already on the HTTP client's header
+  allow-list. Recordings are SYNTHETIC (no Windows in reach).
+- **Direct tests over version guesses** (`matching.windows.correlate`, run in
+  `finalize_findings`): where `smb-ms17-010` or `http-ms15-034` ran on the host, the
+  `windows-kev` findings for the same CVEs are removed (the direct test's own finding
+  stands when it found the flaw); where it gave `no_result`, the guess stays with the
+  reason. BlueKeep (CVE-2019-0708) becomes Probable when `rdp-no-nla` found RDP without
+  NLA; with NLA enforced, or no RDP port open, the evidence says so and it stays
+  Possible. On a rerun nothing changes twice.
+- **Not built**: a separate anonymous IPC$ check. Anonymous IPC$ tree connects succeed
+  by default on Windows that still restrict what a null session can read, so the bare
+  connect is a poor signal; the real exposure is what LSA/SAMR return to a null session,
+  which needs RPC queries beyond the one rule 3 exception. `smb-ms17-010` already
+  reports a refused null session as `no_result`. SMBGhost: no check of its own; the
+  release table now has Windows 10 1903/1909, so `windows-kev` reports CVE-2020-0796
+  there. Print Spooler over the endpoint mapper (135): built since (entry "Print Spooler over the endpoint mapper").
+
+Verified: unit tests; a scan of the three Samba servers in the cloud namespace, then
+`sussus verdict list` (.2 and .4 somewhat vulnerable on SMB signing and SMBv1, .3 also
+with the MS17-010 gap), `verdict set`, and the Norwegian HTML report (screenshot
+checked). Not verified: any of it against a Windows host.
+
 ### Port count on the scan page (2026-12-07)
 
 The owner asked for the port stage to show ports checked out of ports to check, not hosts.
@@ -2435,6 +2621,186 @@ probes/s per host).
 - Verified: unit tests, and a UI scan through Nmap 7.94 (root, so SYN and UDP) of
   127.0.0.1, `1-65535` at "Fast": `--max-rate 1000`, the host complete with its 3 open
   ports in 3 minutes, version detection included. Not verified: a real network.
+
+### Print Spooler over the endpoint mapper (2026-12-07)
+
+The owner asked for the Print Spooler check that the previous entry left unbuilt.
+`print-spooler-running` (Medium, CVSS 3.1 AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N: a domain
+user makes the host authenticate elsewhere, the "printer bug") asks the DCE/RPC endpoint
+mapper on TCP 135 whether the spooler's interfaces are registered: MS-RPRN
+(12345678-1234-ABCD-EF00-0123456789AB v1.0) and MS-PAR
+(76F03F96-CDFD-44FC-A22C-64950A001209 v1.0). The endpoint map drops a server's entries
+when it stops (RpcEpRegister remarks), so an entry means the service runs.
+
+- **Rule 3.** The bind carries no credentials and no authentication verifier (auth_type
+  none), so nothing logs in; `ept_lookup` reads the endpoint map, the directory every
+  RPC client reads before it connects (`rpcdump.py` does the same, over the whole map).
+  No new exception was needed. The lookup asks only about the two print interfaces
+  (`RPC_C_EP_MATCH_BY_IF`), and a lookup handle left open is released
+  (`ept_lookup_handle_free`).
+- **Native, not Nmap.** Nmap has no anonymous endpoint-mapper script (`msrpc-enum` goes
+  through SMB and its guest fallback). The PDUs are built from C706 chapters 12 and 14
+  and Appendices I, L, N, O and [MS-RPCE] 2.2.1.2.4/2.2.1.2.8; the bind is byte for byte
+  impacket 0.13.1's. A research pass read the specifications, impacket, Wireshark's
+  dissector and Samba's source; a second pass tried to refute that layout field by field
+  and decoded every captured PDU with its own parser. The facts and their sources are in
+  the plugin's docstring.
+- **Servers differ from the specification**, so the check reads with care:
+  - Samba returns `ept_s_not_registered` (0x16C9A0D6) together with its last entries
+    (MS-RPCE says 0), so impacket's rpcdump shows nothing against Samba. Entries decide,
+    not the status alone.
+  - Samba numbers `vers_option` from 0 and compares the requested major version with the
+    registered minor. The lookup sends version 0.0 with `RPC_C_VERS_ALL`, which MS-RPCE
+    says matches every version and which Samba answers.
+  - Samba applies `max_ents` before filtering, so an empty page with a live handle means
+    "more pages". The walk follows the handle, stops after 8 pages (`no_result`) and
+    releases it.
+  - The server's filter is not trusted: an entry counts only when its tower's first
+    floor names the interface (a Netlogon UUID differs from MS-RPRN in the last bytes).
+- **Outcomes.** An entry: a finding, confirmed when a remote binding (ncacn_ip_tcp,
+  ncacn_np, ncacn_http) is listed, probable when only ncalrpc is (Windows does not
+  register the well-known `\pipe\spoolss`, so remote calls may still get through).
+  Neither registered: no finding. A fault (access denied under `RestrictRemoteClients`,
+  the default on Windows client SKUs), a refused bind, another status, or an unreadable
+  answer: `no_result`. When the MS-RPRN lookup found the spooler and the MS-PAR lookup
+  then fails, the finding stands and says so. The check asks port 135 only: Nmap names
+  Windows' dynamic RPC ports `msrpc` too, and a per-host check that gets no result moves
+  on to the next matching port.
+- **Correlation** (`windows.correlate`): the `print-spooler-running` finding becomes
+  High on a host that offers Kerberos (88) and LDAP (389/636/3268/3269): a domain
+  controller, where Microsoft (Defender for Identity) wants the spooler off. The raised
+  finding drops the check's CVSS (5.4, the printer bug on any host), which would
+  otherwise rank it as a Medium one. The rating depends on 88 and LDAP being scanned:
+  when a later scan leaves those ports out, the diff shows the severity change with both
+  ratings' sources ("plugin print-spooler-running; High on a domain controller ->
+  plugin print-spooler-running (CVSS 3.1)"). A
+  `windows-kev` guess whose title names the Print Spooler (of the KEV entries naming it,
+  only CVE-2021-34527 passes the remote filter) is annotated: running, looks stopped, or
+  unknown with the reason. It is not dropped: the check does not tell the patch level,
+  and a stopped spooler can be started again.
+
+Verified: unit tests (requests against impacket's and Samba-accepted bytes, every refusal
+and broken answer, paging, fragments, full-pointer aliases); a scan with Nmap 7.94 of two
+Samba 4.19.5 samba-dcerpcd servers in a cloud namespace (.2 with `rpcd_spoolss`: Medium,
+confirmed, `ncacn_np:[\pipe\spoolss]` and `ncalrpc:[rpcd_spoolss]`; .3 without it: no
+finding); recordings of both. An adversarial review (four lenses, each finding put to a
+skeptic) found ten problems, all fixed: a header-only PDU (a shutdown) crashed the check
+on the live session's read-size rule, which the replay session now applies too; the
+replay now also checks that a check ending in `no_result` did everything it recorded;
+the dynamic-port retries, the lost MS-RPRN finding, the CVSS of the raised finding, the
+diff text, and tests that did not reach their branch. The Windows-shaped recording is
+SYNTHETIC. Not verified:
+any Windows host (which bindings a Windows spooler registers, the status Windows returns
+on the last page, the fault under `RestrictRemoteClients`), and the DC rating against a
+live domain controller.
+
+### KEV for check findings, confirmed before guesses (2026-12-07)
+
+The owner's first scan of their Windows domain controller from Kali (Nmap 7.991,
+unprivileged; 23 findings) put 15 `possible` `windows-kev` guesses at the top (99.8 and
+100.0) and the confirmed `smb-ms17-010` (EternalBlue) out of sight under "... and 8 more".
+Two causes:
+
+- A check's finding named its CVEs but never got KEV or EPSS: only the matcher looked
+  them up. `matching.matcher.exploit_data` now does it for every stored finding with
+  CVEs, in `finalize_findings` while the database is open (a finding is in KEV when any
+  of its CVEs is; EPSS is the highest; values already set are kept). Today that is
+  `smb-ms17-010` and `http-ms15-034`.
+- Even in KEV, EternalBlue (9.8, 99.8) would have tied with ten guesses scored 9.8 and
+  ranked below Zerologon and SIGRed (10.0, 100.0): the formula let confidence only break
+  ties. A Windows build in the KEV catalogue brings a dozen remote KEV guesses at once,
+  most 9.8 or 10, so a confirmed finding there can never lead. The KEV range is now two
+  bands: `95 + 5·C` for `confirmed` and `90 + 5·C` for everything else (`probable`
+  included: BlueKeep with NLA off is still a guess at the patch level). A confirmed KEV
+  finding outranks every KEV guess (at 95.0 the two meet; confidence breaks the tie), and
+  every KEV finding still outranks every non-KEV one (at most 90). Outside KEV nothing
+  changed: there the reason for "confidence only breaks ties" (a `possible` KEV match on a
+  back-ported package should not sink below hardening items) still holds.
+
+Effect: KEV guesses that scored 99.8 now score 94.9, so the lab ordering in
+`docs/priority.md` keeps its order with new numbers. Test:
+`test_windows_match.py::test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses`
+(the module's real Microsoft, NVD and KEV records, constructed EPSS scores, through
+`finalize_findings`; it caught the first version calling the database after it was
+closed). The report reads stored findings, so an old scan keeps its old flags.
+
+Verified the same day: the owner reran the full scan of .152 from Kali (scan
+`8349a3a252b1`, 23 findings). `smb-ms17-010` was first, 99.9, marked KEV with EPSS 1.00;
+the `possible` guesses followed from 95.0 (Zerologon, SIGRed) down. Still open from that
+scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985, and KEV guesses
+for services the host does not show (WSUS, the SMB client, win32k).
+
+The surviving MS15-034 guess looked as if it carried no note. The owner's `check_runs`
+for scan `8349a3a252b1` show `http-ms15-034` on 5985 ended in `no_result` ("Microsoft
+server answered 404 without either marker"), and a fake HTTPAPI server on 127.0.0.1:5985
+(404, `Server: Microsoft-HTTPAPI/2.0`, the body HTTP.sys sends) gave the same. With that
+run `correlate` adds "The direct test http-ms15-034 could not tell: ..." (checked through
+`finalize_findings` with a script). The evidence the owner pasted came from the older
+report (`9d1ad22449e5`): the `jq` ran before the newer report was written. A guess survives
+`no_result` by design; only `ran` drops it. Separately, `correlate` noted only
+`no_result`, so a test that failed (`error`) or did not run (`not_run`) left a guess
+silent; it now says which (`_gap`: no_result first, then error, then not_run; the spooler
+guess the same). `check_gaps` is not among the verdict's reasons on .152 because a firm
+serious finding decides the level first (`findings/verdict.py`).
+
+### Windows KEV guesses the host does not show (2026-12-07)
+
+The owner's DC scan had three `windows-kev` guesses for things the host gave no sign of.
+The owner agreed to move them into the `windows-kev-other` summary (Info) instead of
+deleting them. Each move is a stated rule, researched from primary sources the same day
+(a workflow of three agents; records in `tests/fixtures/vulndb/windows/`):
+
+- **Local only by the description.** CVE-2015-2360 (Win32k) "allows local users to gain
+  privileges"; NVD's own vector is CVSS 2.0 AV:L, but CISA's ADP (Vulnrichment, 2025-10-21)
+  scored it CVSS 3.1 AV:N/PR:L/UI:N, and `remote` takes any AV:N/UI:N. `local_only` now
+  sets aside a CVE whose description says "allows local users". Measured over the live
+  catalogue: 29 of Microsoft's 393 KEV CVEs say "local users", and CVE-2015-2360 is the
+  only one of them `remote` called remote.
+- **A server role that is not there.** CVE-2025-59287 needs the WSUS role. Microsoft
+  Learn: 8530/8531 by default since Server 2012, 80/443 with "use the existing IIS Default
+  Web site" (and WSUS 3.0 SP2); the ports can be changed, but WSUS runs in IIS. Set aside
+  only when none of 80, 443, 8530, 8531 is open and no open service's product names IIS
+  (`PREREQUISITES`). WinRM's HTTPAPI is not IIS.
+- **SMB signing (correlate).** CVE-2025-33073 is not a client-only flaw, which is what
+  the owner was first told: MSRC's FAQ, Synacktiv and RedTeam Pentesting describe an
+  authenticated remote attack (a domain account coerces the host, e.g. PetitPotam, and its
+  own login is relayed back to it over SMB) giving SYSTEM, with no user's action. Requiring
+  SMB signing blocks it even unpatched (Synacktiv), and domain controllers require it by
+  default (Microsoft's policy page; RTP: "excluding domain controllers"). So `correlate`
+  sets it aside only when `smb-signing-not-required` ran on the host and found signing
+  required; where signing is not required the guess stays with that said, and where the
+  check did not run cleanly the guess stays with "unknown". RTP suspects the flaw may not
+  be specific to SMB (Kerberos); no other route is published.
+
+`_set_aside` adds the CVE to the host's summary finding, under its own heading ("A setting
+of this host blocks the published exploit of these:"), or makes one from the guess when the
+host has none (with the guess's `via`, so `diff` can close it later).
+
+Reviewed adversarially the same day (two reviewers, each finding verified by a third
+agent; seven confirmed, all fixed):
+
+- The summary's description was cut at 2000 characters; it is the only list of its CVEs
+  (Server 2008 R2 sets aside about 110), so ids fell off and `_set_aside` then counted
+  fewer. It is no longer cut.
+- The WSUS rule took ports the scan never probed as closed: 8530 and 8531 are in neither
+  Nmap's top 1000 nor the connect engine's list. `windows_findings` now gets the TCP ports
+  of an explicit port list (`scanned`; None for a top-N list) and sets the guess aside only
+  when all four ports were scanned on a complete host; otherwise the guess stays and says
+  which ports were not scanned. On the owner's default (top-1000) scan the WSUS guess
+  therefore stays; `--ports` with 80,443,8530,8531 settles it.
+- A summary made by `_set_aside` had no `via`; `diff` called a set-aside guess "closed".
+  It is now not re-tested [`set_aside`] with the summary's title.
+- The signing case was filed under "These need a service this host did not show".
+- Two documentation errors: the MS15-034 paragraph above, and the priority text, which
+  said version matches use the lower KEV band. The band follows confidence: the SSH stage's
+  `ssh-package-update` and `kernel-reboot-pending` are `confirmed` (the distribution's own
+  fixed version against the installed package) and use the upper band.
+
+Verified on .152 the same day (owner, Kali, Nmap -sT, `--ports 135,445,5985,80,443,8530,8531`): open were 135, 445 and 5985 (WinRM, HTTPAPI);
+20 findings instead of 23, EternalBlue first, and the summary "154 more" (151 before):
+CVE-2015-2360, CVE-2025-59287 and CVE-2025-33073 moved into it. A first rerun still
+showed 23: it ran on a checkout from before the change (the summary's old wording gave
+it away).
 
 ### SSH logins in the New-scan form (2026-12-07)
 

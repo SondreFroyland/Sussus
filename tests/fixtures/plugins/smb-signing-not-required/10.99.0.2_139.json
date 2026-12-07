@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "plugin": "smb-signing-not-required",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 139,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb2-security-mode"
+   ],
+   "result": {
+    "smb2-security-mode": "3:1:1: Message signing enabled but not required"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "SMB 3.1.1",
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), server signing = auto. Nmap 7.94 prints the key 3:1:1; before 2026-12-07 the check did not read it and reported nothing."
+ }
+}

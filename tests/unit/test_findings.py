@@ -120,8 +120,13 @@ class TestPriority:
         assert priority(_scored("redis", Severity.CRITICAL, 9.8)) == 88.2
         # CVE: half EPSS, half CVSS.
         assert priority(_scored("cve", Severity.CRITICAL, 9.8, epss=0.005)) == 44.3
-        # KEV: 90 + 10 * C, whatever the EPSS.
-        assert priority(_scored("kev", Severity.HIGH, 7.5, kev=True, epss=0.0)) == 97.5
+        # KEV, confirmed by a check: 95 + 5 * C, whatever the EPSS.
+        assert priority(_scored("kev", Severity.HIGH, 7.5, kev=True, epss=0.0)) == 98.8
+        # KEV, a version match: 90 + 5 * C.
+        guess = _scored("guess", Severity.HIGH, 7.5, kev=True, confidence=Confidence.POSSIBLE)
+        assert priority(guess) == 93.8
+        probable = guess.model_copy(update={"confidence": Confidence.PROBABLE})
+        assert priority(probable) == 93.8
         # No CVSS: the midpoint of the severity band.
         assert priority(_scored("eol", Severity.HIGH)) == 72.0
         assert priority(_scored("default-page", Severity.INFO)) == 0.0
@@ -142,6 +147,21 @@ class TestPriority:
         kev_high = _scored("kev-high", Severity.HIGH, 7.0, kev=True)
         ordered = sorted([docker, unrated_kev, kev_high], key=sort_key)
         assert [f.id for f in ordered] == ["kev-high", "unrated-kev", "docker-api"]
+
+    def test_a_confirmed_kev_finding_outranks_every_kev_guess(self) -> None:
+        # A Windows host's version guesses score 9.8 and 10; the check that saw
+        # EternalBlue must still come first, and the unrated guess after it.
+        eternalblue = _scored("smb-ms17-010", Severity.MEDIUM, 4.0, kev=True)
+        zerologon = _scored("guess", Severity.CRITICAL, 10.0, kev=True, epss=0.99,
+                            confidence=Confidence.POSSIBLE)  # fmt: skip
+        unrated = _scored("unrated", Severity.UNRATED, kev=True, confidence=Confidence.POSSIBLE)
+        docker = _scored("docker-api", Severity.CRITICAL, 10.0)
+        ordered = sorted([docker, unrated, zerologon, eternalblue], key=sort_key)
+        assert [f.id for f in ordered] == ["smb-ms17-010", "guess", "unrated", "docker-api"]
+        # At the boundary (95) the confirmed one wins the tie.
+        floor = _scored("floor", Severity.INFO, 0.0, kev=True)
+        assert priority(floor) == priority(zerologon) == 95.0
+        assert sorted([zerologon, floor], key=sort_key)[0] is floor
 
     def test_confidence_only_breaks_ties(self) -> None:
         possible_kev = _scored("a", Severity.HIGH, 7.5, kev=True, confidence=Confidence.POSSIBLE)

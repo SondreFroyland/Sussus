@@ -1,0 +1,77 @@
+{
+ "format": 1,
+ "plugin": "smb-ms17-010",
+ "address": "10.99.0.3",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAYQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 97,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQARAAAHMgABAARBAAAAAAEAPwkAAPzzgAD37myrY4bdAQAACBwAE9bYt/cojFpMAEEAQgAAAFQASABBAFIARAAAAA=="
+    },
+    {
+     "op": "send",
+     "data": "AAAATf9TTUJzAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAIADf8AAAAEEQEAAAA/CQAAAAAAAAAAAABAAAAAEAAAAFN1c3N1cwBTdXNzdXMA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAATQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 77,
+     "data": "/1NNQnMAAAAAiANAAAAAAAAAAAAAAAAAAABTU6i5AgAD/wAAAAAAJABXaW5kb3dzIDYuMQBTYW1iYSA0LjE5LjUtVWJ1bnR1AExBQgA="
+    },
+    {
+     "op": "send",
+     "data": "AAAAQ/9TTUJ1AAAAABgBQAAAAAAAAAAAAAAAAAAAU1OouQMABP8AAAAAAAEAGAAAXFwxMC45OS4wLjNcSVBDJAA/Pz8/PwA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAIw=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 35,
+     "data": "/1NNQnUiAADAiANAAAAAAAAAAAAAAAAAAABTU6i5AwAAAAA="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "no_result": "anonymous connection to IPC$ refused (status 0xc0000022)",
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), server min protocol = NT1, restrict anonymous = 2. The anonymous session is accepted, the IPC$ tree connect refused with STATUS_ACCESS_DENIED: the check cannot tell (no_result)."
+ }
+}

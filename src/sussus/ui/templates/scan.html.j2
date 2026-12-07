@@ -65,6 +65,31 @@
 {% endif %}
 </div>
 
+{% if verdicts %}
+<section class="panel" id="verdicts">
+  <h2>{{ t("verdicts") }}</h2>
+  <p class="help">{{ t("verdict_help") }}</p>
+  {% for v in verdicts %}
+  <div class="host">
+    <p><strong class="mono">{{ v.address }}</strong> <span class="verdict verdict-{{ v.level }}">{{ v.level_text }}</span>
+    {% if v.override %}<span class="muted small">({{ t("verdict_suggested") }}: {{ v.suggested }})</span>{% endif %}</p>
+    <ul class="tight small">{% for b in v.basis %}<li>{{ b }}</li>{% endfor %}</ul>
+    {% if v.override %}<p class="small">{{ t("verdict_set_by", operator=v.override.operator, date=v.override.decided_at[:10], reason=v.override.reason) }}</p>{% endif %}
+    <form method="post" action="/scans/{{ engagement_id }}/{{ scan_id }}/verdict" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="host" value="{{ v.address }}">
+      <div><select name="level" aria-label="{{ t('verdicts') }} {{ v.address }}">
+        <option value="suggested" {% if not v.override %}selected{% endif %}>{{ t("verdict_keep") }} ({{ v.suggested }})</option>
+        {% for value, text in levels %}<option value="{{ value }}" {% if v.override and v.override.level == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select></div>
+      <div><input name="reason" maxlength="500" placeholder="{{ t('verdict_reason') }}" aria-label="{{ t('verdict_reason') }}" value="{{ v.override.reason if v.override else '' }}"></div>
+      <div class="end"><button type="submit">{{ t("verdict_save") }}</button></div>
+    </form>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
 {% if not data.running %}
 <section class="panel">
   <h2>{{ t("report") }}</h2>

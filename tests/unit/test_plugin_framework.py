@@ -20,6 +20,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Component,
     HttpResponse,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -514,6 +515,34 @@ async def test_a_per_host_check_runs_once_per_host() -> None:
     retried = await engine(FirstPortSilent()).check_host(Host(address="10.20.0.5", services=smb))
     assert [f.port for f in retried.findings] == [445]
     assert retried.runs == 2
+
+
+async def test_no_result_is_a_coverage_gap_and_a_per_host_check_moves_on() -> None:
+    smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
+
+    class CannotTellOn139(Finds):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port == 139:
+                raise NoResult("script printed nothing")
+            return await super().run(ctx)
+
+    result = await engine(CannotTellOn139()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [f.port for f in result.findings] == [445]
+    assert [(r.port, r.status, r.detail) for r in result.checks] == [
+        (139, "no_result", "script printed nothing"),
+        (445, "ran", ""),
+    ]
+    assert result.notes == ["per-host on 10.20.0.5:139: no result (script printed nothing)"]
+
+
+async def test_no_result_does_not_count_as_a_silent_port() -> None:
+    # The port answered; only OSError and timeouts count towards SILENT_PORT_LIMIT.
+    plugins = [Raising(NoResult("cannot tell"), f"cannot-tell-{i}") for i in range(5)]
+    result = await engine(*plugins, Finds()).check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert len(result.findings) == 1
+    assert {r.status for r in result.checks if r.plugin_id.startswith("cannot")} == {"no_result"}
 
 
 async def test_every_check_outcome_is_recorded_for_diff() -> None:

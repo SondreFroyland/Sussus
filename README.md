@@ -18,7 +18,7 @@ Sussus detects and reports; it never exploits.
 
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
-database, 51 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+database, 55 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
 and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`),
 a terminal wizard (`sussus new`) and web application testing in three levels
 (crawl, inert probes, form submission; see below). How each acceptance
@@ -128,6 +128,18 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    sussus triage false-positive engagement.yaml FINDING_ID --reason "..."
    sussus triage list engagement.yaml
    sussus triage clear engagement.yaml FINDING_ID
+   ```
+
+   Each host also gets an assessment: *most likely vulnerable*, *somewhat
+   vulnerable* or *most likely not vulnerable*. Sussus suggests one from the
+   findings, KEV and what it could not check (rules in `findings/verdict.py`);
+   the operator can set another per scan, on the scan page of the web UI or
+   here. Reports show both, with who set it and why; it is written to the audit log:
+
+   ```sh
+   sussus verdict list engagement.yaml [--scan ID] [--json]
+   sussus verdict set engagement.yaml HOST likely|somewhat|unlikely --reason "..." [--scan ID]
+   sussus verdict clear engagement.yaml HOST [--scan ID]
    ```
 5. **Verify the audit log.** Each scan appends to a hash-chained JSONL log
    (`audit/<engagement id>.jsonl`) and prints its *head* (record count and last

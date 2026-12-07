@@ -24,8 +24,11 @@ from tests.helpers import builtin_plugins
 ROOT = Path(__file__).parents[2]
 PLUGINS: dict[str, Any] = builtin_plugins("http_*.py", "https_*.py")
 FIXTURES = ROOT / "tests" / "fixtures" / "plugins"
-RECORDINGS = sorted(path for pid in PLUGINS for path in (FIXTURES / pid).glob("*.json"))
-DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in RECORDINGS}
+ALL_RECORDINGS = sorted(path for pid in PLUGINS for path in (FIXTURES / pid).glob("*.json"))
+ALL_DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in ALL_RECORDINGS}
+# A recording that ends in NoResult (a coverage gap) is replayed by test_plugin_recordings.py.
+DATA = {path: data for path, data in ALL_DATA.items() if "no_result" not in data["expect"]}
+RECORDINGS = sorted(DATA)
 
 EXPECTED_IDS = {
     "http-directory-listing",
@@ -38,6 +41,7 @@ EXPECTED_IDS = {
     "http-risky-methods",
     "http-cors-misconfig",
     "http-insecure-cookie",
+    "http-ms15-034",
     "https-hsts-missing",
 }
 
@@ -134,12 +138,19 @@ async def test_replay(path: Path) -> None:
 
 
 def test_only_read_methods_and_the_fixed_origin_are_sent() -> None:
-    for data in DATA.values():
+    allowed: tuple[dict[str, str], ...] = (
+        {},
+        {"Origin": "https://sussus-cors-check.invalid"},
+        {"Range": "bytes=0-18446744073709551615"},  # http-ms15-034 only
+    )
+    for data in ALL_DATA.values():
         for event in data["events"]:
             assert event["type"] == "http"
             assert event["method"] in ("GET", "OPTIONS")
             assert event["follow_redirects"] is False
-            assert event["headers"] in ({}, {"Origin": "https://sussus-cors-check.invalid"})
+            assert event["headers"] in allowed
+            if event["headers"].get("Range"):
+                assert data["plugin"] == "http-ms15-034"
 
 
 async def test_secrets_never_reach_the_evidence() -> None:

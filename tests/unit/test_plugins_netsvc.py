@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import Plugin
+from sussus.plugins.api import NoResult, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -38,9 +38,10 @@ AXFR = module("dns-zone-transfer")
 RESOLVER = module("dns-open-resolver")
 
 
-def test_family_has_its_five_plugins() -> None:
+def test_family_has_its_six_plugins() -> None:
     assert set(PLUGINS) == {
         "smbv1-enabled",
+        "smb-ms17-010",
         "smb-signing-not-required",
         "rdp-no-nla",
         "dns-zone-transfer",
@@ -52,7 +53,8 @@ def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     kinds: dict[str, set[bool]] = {pid: set() for pid in PLUGINS}
     for path in RECORDINGS:
         assert DATA[path]["plugin"] == path.parent.name
-        kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
+        if "no_result" not in DATA[path]["expect"]:
+            kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
     assert all(k == {True, False} for k in kinds.values()), kinds
 
 
@@ -62,9 +64,16 @@ async def test_replay(path: Path) -> None:
     plugin = PLUGINS[data["plugin"]]
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
+    expect = data["expect"]
+    if "no_result" in expect:
+        # The check reached the service but cannot tell: a coverage gap, not "not found".
+        with pytest.raises(NoResult) as raised:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert raised.value.detail == expect["no_result"], expect.get("note", "")
+        return
     observations = await plugin.run(ctx)
     ctx.finish()
-    expect = data["expect"]
     assert len(observations) == expect["observations"], expect.get("note", "")
     if "contains" in expect:
         assert any(expect["contains"] in o.summary for o in observations)
@@ -155,6 +164,19 @@ def test_smb_dialects_parse_both_spellings() -> None:
     )
     assert parse(documented) == ["NT LM 0.12", "2.0.2", "3.1.1"]
     assert parse("dialects: 210 300 302 311") == ["210", "300", "302", "311"]
+    nmap_794 = "dialects: NT LM 0.12 (SMBv1) [dangerous, but default] 2:0:2 2:1:0 3:0:0 3:1:1"
+    assert parse(nmap_794) == ["NT LM 0.12", "2:0:2", "2:1:0", "3:0:0", "3:1:1"]
+    current = "dialects: 2.0.2 2.1 3.0 3.0.2 3.1.1"
+    assert parse(current) == ["2.0.2", "2.1", "3.0", "3.0.2", "3.1.1"]
+    name = module("smbv1-enabled").dialect_name
+    for spellings, usual in (
+        (("202", "2.0.2", "2:0:2"), "2.0.2"),
+        (("210", "2.1", "2:1:0"), "2.1"),
+        (("300", "3.0", "3:0:0"), "3.0"),
+        (("311", "3.1.1", "3:1:1"), "3.1.1"),
+    ):
+        assert {name(s) for s in spellings} == {usual}
+    assert name("NT LM 0.12") == "NT LM 0.12" and name("9:9:9") == "9:9:9"
 
 
 @pytest.mark.parametrize(
@@ -174,13 +196,88 @@ def test_smb_dialects_refuse_other_text(text: str) -> None:
     assert parse(text) is None
 
 
-async def test_smbv1_needs_script_output() -> None:
-    ctx = nse_ctx("smbv1-enabled", 445, "microsoft-ds", "smb-protocols", None)
-    assert await PLUGINS["smbv1-enabled"].run(ctx) == []
+async def test_smbv1_without_a_dialect_list() -> None:
+    # Port 139: no fallback; a coverage gap, so the engine tries the host's 445.
+    for text in (None, "", "ERROR: Script execution failed (use -d to debug)"):
+        ctx = nse_ctx("smbv1-enabled", 139, "netbios-ssn", "smb-protocols", text)
+        with pytest.raises(NoResult, match="printed no dialect list"):
+            await PLUGINS["smbv1-enabled"].run(ctx)
+        ctx.finish()
     ctx = nse_ctx("smbv1-enabled", 139, "netbios-ssn", "smb-protocols", SMB1_LAB)
     [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
     assert "NT LM 0.12, 2.0.2, 2.1, 3.0, 3.0.2, 3.1.1)" in obs.summary
     assert obs.confidence is Confidence.CONFIRMED
+
+
+def smbv1_fallback_ctx(reply: bytes, script: str | None = None) -> ReplayContext:
+    smbv1 = module("smbv1-enabled")
+    steps: list[dict[str, Any]] = [
+        {"op": "send", "data": b64(smbv1.NEGOTIATE)},
+        {"op": "read_exactly", "max": 4, "data": b64(reply[:4])},
+    ]
+    if len(reply) >= 4 and reply[0] == 0 and 32 < int.from_bytes(reply[1:4], "big") <= 4096:
+        size = int.from_bytes(reply[1:4], "big")
+        steps.append({"op": "read_exactly", "max": size, "data": b64(reply[4:])})
+    result = {} if script is None else {"smb-protocols": script}
+    return ReplayContext(
+        {"format": 1, "plugin": "smbv1-enabled", "address": "192.0.2.5", "hostname": None,
+         "service": service(445, "microsoft-ds"),
+         "events": [{"type": "nse", "scripts": ["smb-protocols"], "result": result},
+                    {"type": "tcp", "steps": steps}]}
+    )  # fmt: skip
+
+
+def smb1_negotiate_reply(word_count: int = 17, dialect: int = 0, status: int = 0) -> bytes:
+    header = struct.pack("<4sBIBHH8sHHHHH", b"\xffSMB", 0x72, status, 0x88, 0x4001, 0,
+                         b"\x00" * 8, 0, 0, 0x5353, 0, 1)  # fmt: skip
+    words = struct.pack("<H", dialect) + b"\x00" * (2 * word_count - 2)
+    smb = header + bytes([word_count]) + words + b"\x00\x00"
+    return b"\x00" + len(smb).to_bytes(3, "big") + smb
+
+
+@pytest.mark.parametrize(
+    ("reply", "found"),
+    [
+        (smb1_negotiate_reply(), True),
+        (smb1_negotiate_reply(word_count=1, dialect=0xFFFF), False),  # dialect refused
+        (smb1_negotiate_reply(status=0xC0000022), False),
+        (smb1_negotiate_reply(dialect=1), False),  # a dialect never offered
+        (b"\x00\x00\x00\x48\xfeSMB" + b"\x00" * 0x44, False),  # SMB2 answer
+        (b"\x00\xff\xff\xff", False),  # length beyond the cap: body never read
+        (b"\x00\x00\x00\x10", False),  # too short to be a reply
+        (b"\x83\x00\x00\x01", False),  # NetBIOS negative session response
+        (b"", False),  # connection closed
+    ],
+)
+async def test_smbv1_negotiate_fallback_on_445(reply: bytes, found: bool) -> None:
+    ctx = smbv1_fallback_ctx(reply)
+    observations = await PLUGINS["smbv1-enabled"].run(ctx)
+    ctx.finish()
+    assert len(observations) == int(found)
+    if found:
+        assert observations[0].confidence is Confidence.CONFIRMED
+        assert "smb-protocols: no output" in observations[0].excerpt
+
+
+async def test_smbv1_fallback_only_when_the_dialect_list_is_missing() -> None:
+    # A readable list (with or without SMBv1) never opens a connection.
+    for text in (SMB1_LAB, "dialects: 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"):
+        ctx = nse_ctx("smbv1-enabled", 445, "microsoft-ds", "smb-protocols", text)
+        await PLUGINS["smbv1-enabled"].run(ctx)
+        ctx.finish()
+    ctx = smbv1_fallback_ctx(smb1_negotiate_reply(), "No dialects accepted. Something may be")
+    [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
+    ctx.finish()
+    assert "No dialects accepted" in obs.excerpt
+
+
+def test_smbv1_negotiate_is_the_documented_request() -> None:
+    # [MS-CIFS] 2.2.4.52.1: word count 0, byte count 12, one dialect "NT LM 0.12".
+    request = module("smbv1-enabled").NEGOTIATE
+    assert request[:4] == b"\x00\x00\x00\x2f" and len(request) == 4 + 0x2F
+    assert request[4:9] == b"\xffSMBr" and request[36:39] == b"\x00\x0c\x00"
+    assert request[39:] == b"\x02NT LM 0.12\x00"
+    assert request == module("smb-ms17-010").negotiate_request()
 
 
 @pytest.mark.parametrize(
@@ -188,19 +285,37 @@ async def test_smbv1_needs_script_output() -> None:
     [
         ("311: Message signing enabled but not required", True),
         ("3.1.1: Message signing enabled but not required", True),
+        ("3:1:1: Message signing enabled but not required", True),  # Nmap 7.94
         ("202: Message signing is disabled and not required!", True),
+        ("2:0:2: Message signing is disabled and not required!", True),
         ("311: Message signing enabled and required", False),
+        ("3:1:1: Message signing enabled and required", False),
         ("311: Message signing is disabled!", False),
-        ("311: Message signing enabled but not required trailing", False),
-        ("Couldn't establish a SMBv2 connection.", False),
-        ("ERROR: Script execution failed (use -d to debug)", False),
-        ("", False),
     ],
 )
 async def test_smb_signing_states(text: str, reported: bool) -> None:
     ctx = nse_ctx("smb-signing-not-required", 445, "microsoft-ds", "smb2-security-mode", text)
     observations = await PLUGINS["smb-signing-not-required"].run(ctx)
     assert len(observations) == int(reported)
+    if reported:
+        assert "SMB 3.1.1" in observations[0].summary or "SMB 2.0.2" in observations[0].summary
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "",
+        "311: Message signing enabled but not required trailing",
+        "Couldn't establish a SMBv2 connection.",
+        "ERROR: Script execution failed (use -d to debug)",
+        "4:0:0: Message signing enabled but not required",
+    ],
+)
+async def test_smb_signing_unreadable_output_is_no_result(text: str | None) -> None:
+    ctx = nse_ctx("smb-signing-not-required", 139, "netbios-ssn", "smb2-security-mode", text)
+    with pytest.raises(NoResult, match="printed no signing state"):
+        await PLUGINS["smb-signing-not-required"].run(ctx)
 
 
 # --- RDP ----------------------------------------------------------------------

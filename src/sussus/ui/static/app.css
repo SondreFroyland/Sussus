@@ -238,6 +238,11 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .badge-warn { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem;
   border-radius: 999px; background: #fff4e5; color: #8a4b00; border: 1px solid #f5c77e; }
 
+/* host assessment */
+.verdict { display: inline-block; padding: 0 .5rem; border-radius: 3px; font-size: .9em; margin-left: .4rem; }
+.verdict-likely_vulnerable { background: #fbe9e9; color: #8a1c1c; border: 1px solid #d64545; }
+.verdict-somewhat_vulnerable { background: #fdf6e7; color: #6b4105; border: 1px solid #d9a03f; }
+.verdict-likely_not_vulnerable { background: #eaf5ec; color: #1f5f2c; border: 1px solid #4c9a5b; }
 /* The first submit button of the New-scan form: reached by Enter, never seen. */
 .default-submit { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .ssh-row { border-top: 1px solid var(--line); margin-top: 0.8rem; padding-top: 0.4rem; }

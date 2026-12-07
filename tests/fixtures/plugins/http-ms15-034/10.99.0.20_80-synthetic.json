@@ -1,0 +1,66 @@
+{
+ "format": 1,
+ "plugin": "http-ms15-034",
+ "address": "10.99.0.20",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Microsoft IIS httpd",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Microsoft IIS httpd",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {
+    "Range": "bytes=0-18446744073709551615"
+   },
+   "follow_redirects": false,
+   "response": {
+    "url": "http://10.99.0.20:80/",
+    "status": 416,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=us-ascii"
+     ],
+     [
+      "server",
+      "Microsoft-IIS/7.5"
+     ],
+     [
+      "date",
+      "Mon, 07 Dec 2026 12:00:00 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "362"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiJodHRwOi8vd3d3LnczLm9yZy9UUi9odG1sNC9zdHJpY3QuZHRkIj4NCjxIVE1MPjxIRUFEPjxUSVRMRT5SZXF1ZXN0ZWQgUmFuZ2UgTm90IFNhdGlzZmlhYmxlPC9USVRMRT4NCjxNRVRBIEhUVFAtRVFVSVY9IkNvbnRlbnQtVHlwZSIgQ29udGVudD0idGV4dC9odG1sOyBjaGFyc2V0PXVzLWFzY2lpIj48L0hFQUQ+DQo8Qk9EWT48aDI+UmVxdWVzdGVkIFJhbmdlIE5vdCBTYXRpc2ZpYWJsZTwvaDI+DQo8aHI+PHA+SFRUUCBFcnJvciA0MTYuIFRoZSByZXF1ZXN0ZWQgcmFuZ2UgaXMgbm90IHNhdGlzZmlhYmxlLjwvcD4NCjwvQk9EWT48L0hUTUw+DQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "416",
+  "note": "SYNTHETIC: no Windows host was available to the session. The response is built around the strings Nmap's http-vuln-cve2015-1635 matches (body, status, Server header); the rest of the HTML is HTTP.sys's error-page layout as commonly seen, not captured. Replace with a live recording. Unpatched IIS 7.5 (2008 R2)."
+ }
+}

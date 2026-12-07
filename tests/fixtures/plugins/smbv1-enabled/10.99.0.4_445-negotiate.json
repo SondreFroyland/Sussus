@@ -1,0 +1,55 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "10.99.0.4",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "4.6.2",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Samba smbd 4.6.2",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:4.6.2:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {}
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAJQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 37,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQAB//8AAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Fallback path. TRANSPLANTED: smb-protocols printed nothing (as on port 139 of the owner's Windows DC, 2026-12-07); the negotiate request and reply are the live opening exchange of smb-ms17-010 against the same server (Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package)), which refused NT LM 0.12 (dialect index 0xFFFF)."
+ }
+}

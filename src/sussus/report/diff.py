@@ -69,6 +69,17 @@ brackets):
      scripts it fetches), so a library removed from the site closes its
      matches. A start page that no longer answers 200 (a login redirect, a
      503) also counts as a clean run and closes them: accepted;
+   - a Windows finding (``via`` is ``windows-version``: ``windows-kev`` and
+     the Windows ``os-eol``, ``matching/windows.py``) has no check run of its
+     own. It needs the run of ``f.via`` and of version matching
+     (``cve-match``, recorded only when a vulnerability database was used) on
+     the service, and ``windows-version`` must have reported a version there
+     again: a Windows update that changes no build, or a database sync, closes
+     a KEV finding only when it is gone from the newer match;
+   - a ``windows-kev`` guess whose CVE the newer scan lists in the host's
+     ``windows-kev-other`` summary was set aside, not fixed (a role the host does
+     not show, a setting that blocks the exploit, a local-only description) ->
+     not re-tested [``set_aside``], the summary's title as detail;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -123,6 +134,9 @@ from sussus.matching.distro import PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID, finding_
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
+from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -205,6 +219,9 @@ type _RunKey = tuple[str, str, int | None, str]
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+# Findings derived from the Windows version (matching/windows.py) carry this
+# via and have no check run of their own.
+_WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 # Via checks whose clean run normally shows the component is gone (rule 6):
 # the library inventory reports what it recognises on a start page answering
 # 200 (up to eight scripts); a start page that stops answering 200 also reads
@@ -272,7 +289,24 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
-    for plugin_id in (f.plugin_id, f.via) if f.via else (f.plugin_id,):
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
+        summary = next(
+            (
+                g
+                for g in new.findings
+                if g.host == f.host
+                and g.plugin_id == WINDOWS_KEV_OTHER_PLUGIN_ID
+                and f.cve[0] in g.description
+            ),
+            None,
+        )
+        if summary is not None:
+            return not_retested("set_aside", summary.title)
+    if f.via == _WINDOWS_VIA:
+        checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
+    else:
+        checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
+    for plugin_id in checked:
         run = runs.get((f.host, f.proto, f.port, plugin_id))
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
@@ -283,7 +317,7 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
-    if f.plugin_id in _VERSION_PLUGINS and f.via:
+    if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
         # finding from it means no version was matched this time (unless that
         # silence shows the component itself is gone).
@@ -432,6 +466,7 @@ _REASONS = {
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
+    "set_aside": "set aside into the summary finding, not fixed",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw
@@ -467,6 +502,12 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
     elif entry.previous is not None and entry.previous.severity != f.severity:
         line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"
+        if entry.previous.severity_source != f.severity_source:
+            # e.g. a rating that depends on other ports of the host, scanned only once
+            line += (
+                f" (rated by {_clean(entry.previous.severity_source)} -> "
+                f"{_clean(f.severity_source)})"
+            )
     decision = triage.get(f.id)
     if decision is not None:
         end = "no end date" if decision.until is None else f"through {decision.until}"

@@ -27,6 +27,16 @@ the findings are grouped by source RPM. A module build is judged only against
 module rows of its own stream (``rpm-modules``); every package built from
 ``kernel`` is matched, the installonly kernel packages at the running kernel's
 version (else, as in a container, at their newest installed version).
+
+SUSE and openSUSE (docs/ssh-suse.md): as the RHEL family, with each binary
+judged against its own version in ``ecosystem_specific.binaries``. A SLES 15
+host is matched against the modules it has (``sle-module-<module>-release``
+packages; every module when it shows none), and, with the ``sles-ltss-release``
+package (it installs ``/etc/products.d/SLES-LTSS.prod``), against its service
+pack's LTSS stream too.
+Each kernel flavour is its own source (``kernel-default``); its multiversion
+packages are judged at the running kernel (``uname -r`` is
+``<version>-<release without its last part>-<flavour>``).
 """
 
 from __future__ import annotations
@@ -75,7 +85,16 @@ ADVISORY_SOURCES = {
     "rhel": "redhat",
     "rocky": "rocky",
     "almalinux": "almalinux",
+    "sles": "suse",
+    "opensuse-leap": "suse",
+    "opensuse-tumbleweed": "suse",
 }
+# The SUSE adapter's release keys (vulndb/sources/distro.py, ``suse_release``).
+SUSE_RELEASES = ("sles:", "opensuse-leap:", "opensuse-tumbleweed:")
+TUMBLEWEED_RELEASE = "opensuse-tumbleweed:rolling"
+LTSS_STREAM = "ltss"  # sles:15.6/ltss
+_SLE_MODULE_RELEASE = re.compile(r"sle-module-([a-z0-9-]+)-release")
+LTSS_PACKAGE = "sles-ltss-release"  # SUSE's OBS, sles-ltss-release.spec (checked 2026-12-08)
 # os-release ID -> endoflife.date product (docs/ssh-auth-scanning.md 6.2).
 EOL_PRODUCTS = {
     "debian": "debian",
@@ -123,6 +142,11 @@ def release_key(os: OsRelease | None) -> str | None:
         m := re.fullmatch(r"([0-9]{1,2})(?:\.[0-9]{1,3})?", version)
     ):
         return f"{os.id}:{m[1]}"
+    # SLES 12 SP5 says 12.5, 15 SP7 15.7, 16.0 16.0 (stock images, 2026-12-08).
+    if os.id in ("sles", "opensuse-leap") and re.fullmatch(r"[0-9]{2}\.[0-9]{1,2}", version):
+        return f"{os.id}:{version}"
+    if os.id == "opensuse-tumbleweed":  # VERSION_ID is the snapshot date
+        return TUMBLEWEED_RELEASE
     return None
 
 
@@ -334,13 +358,89 @@ def _runs(package: Package, uname: str) -> bool:
     return uname == vra or uname.startswith(vra + "+")  # "+rt" style suffixes: not verified
 
 
-def _rpm_kernel_package(result: SshHostResult) -> Package | None:
+# SUSE: each kernel flavour is its own source (kernel-default, kernel-64kb, ...);
+# kernel-devel, kernel-macros and kernel-source come from kernel-source. Their
+# multiversion packages (zypp.conf ``multiversion = provides:multiversion(kernel)``).
+_SUSE_INSTALLONLY = re.compile(
+    r"kernel-(?:devel|macros|source|syms)|kernel-[a-z0-9]+(?:-base|-extra|-optional|-devel)?"
+)
+_SUSE_UNAME = re.compile(r"(.+)-([a-z0-9]+)")  # 6.12.0-160000.42-default
+
+
+def _suse_kernel_source(source: str) -> bool:
+    return source.startswith("kernel-") and not source.startswith(
+        ("kernel-firmware", "kernel-livepatch")
+    )
+
+
+def _suse_runs(package: Package, uname: str) -> bool:
+    """``kernel-default-base 6.12.0-160000.42.1.160000.2.36`` runs as
+    ``6.12.0-160000.42-default`` (Leap 16.0, checked 2026-12-08)."""
+    match = _SUSE_UNAME.fullmatch(uname)
+    if match is None:
+        return False
+    base, flavour = match[1], match[2]
+    vr = package.version.partition(":")[2] or package.version
+    if not (vr == base or vr.startswith(base + ".")):
+        return False
+    if package.source == "kernel-source":
+        return True  # kernel-devel and friends carry no flavour
+    return package.name == f"kernel-{flavour}" or package.name.startswith(f"kernel-{flavour}-")
+
+
+@dataclass(frozen=True, slots=True)
+class _KernelRules:
+    """How one rpm family names and installs its kernels."""
+
+    suse: bool
+
+    def installonly(self, package: Package) -> bool:
+        if self.suse:
+            return _suse_kernel_source(package.source) and bool(
+                _SUSE_INSTALLONLY.fullmatch(package.name)
+            )
+        return package.source in _RPM_KERNEL_SOURCES and bool(
+            _RPM_INSTALLONLY.fullmatch(package.name)
+        )
+
+    def runs(self, package: Package, uname: str) -> bool:
+        return _suse_runs(package, uname) if self.suse else _runs(package, uname)
+
+    def images(self, uname: str) -> tuple[str, ...]:
+        if not self.suse:
+            return _RPM_KERNEL_IMAGES
+        match = _SUSE_UNAME.fullmatch(uname)
+        return (f"kernel-{match[2]}", f"kernel-{match[2]}-base") if match else ()
+
+    def kernel_group(self, source: str, image: Package | None) -> bool:
+        """Whether the findings of source RPM ``source`` are about the running kernel."""
+        if self.suse:
+            return image is not None and source == image.source
+        return source in _RPM_KERNEL_SOURCES
+
+    def has_kernel(self, result: SshHostResult) -> bool:
+        if self.suse:
+            return any(self.installonly(p) for p in result.packages)
+        return any(p.source in _RPM_KERNEL_SOURCES for p in result.packages)
+
+
+_RHEL_KERNEL = _KernelRules(suse=False)
+_SUSE_KERNEL = _KernelRules(suse=True)
+
+
+def _kernel_rules(release: str) -> _KernelRules:
+    return _SUSE_KERNEL if release.startswith(SUSE_RELEASES) else _RHEL_KERNEL
+
+
+def _rpm_kernel_package(
+    result: SshHostResult, rules: _KernelRules = _RHEL_KERNEL
+) -> Package | None:
     """The installed kernel image package that ``uname -r`` names."""
     if result.kernel is None:
         return None
-    for name in _RPM_KERNEL_IMAGES:
+    for name in rules.images(result.kernel.release):
         for package in result.packages:
-            if package.name == name and _runs(package, result.kernel.release):
+            if package.name == name and rules.runs(package, result.kernel.release):
                 return package
     return None
 
@@ -353,7 +453,9 @@ class _RpmGroup:
     judged: list[Package] = field(default_factory=list)
 
 
-def _rpm_groups(result: SshHostResult) -> tuple[dict[str, _RpmGroup], bool]:
+def _rpm_groups(
+    result: SshHostResult, rules: _KernelRules = _RHEL_KERNEL
+) -> tuple[dict[str, _RpmGroup], bool]:
     """Binaries by source RPM, and whether the running kernel was found.
 
     A binary installed more than once (multilib, installonly kernels) is
@@ -361,16 +463,15 @@ def _rpm_groups(result: SshHostResult) -> tuple[dict[str, _RpmGroup], bool]:
     or at its newest when none runs; any other at its oldest.
     """
     uname = result.kernel.release if result.kernel else ""
-    running = _rpm_kernel_package(result) is not None
+    running = _rpm_kernel_package(result, rules) is not None
     by_name: dict[str, list[Package]] = {}
     for package in result.packages:
         by_name.setdefault(package.name, []).append(package)
     groups: dict[str, _RpmGroup] = {}
-    for name, copies in sorted(by_name.items()):
+    for _name, copies in sorted(by_name.items()):
         chosen = copies[0]
-        installonly = copies[0].source in _RPM_KERNEL_SOURCES and _RPM_INSTALLONLY.fullmatch(name)
-        if installonly:
-            live = [p for p in copies if _runs(p, uname)] if running else []
+        if rules.installonly(copies[0]):
+            live = [p for p in copies if rules.runs(p, uname)] if running else []
             if live:
                 chosen = live[0]
             elif running:
@@ -436,22 +537,27 @@ def _merge(verdicts: list[PackageVerdict]) -> PackageVerdict:
 def _rpm_host(
     db: VulnDb, result: SshHostResult, release: str, match: HostMatch, now: datetime
 ) -> None:
-    """Package, kernel and reboot findings for an rpm host (docs/ssh-rpm.md)."""
+    """Package, kernel and reboot findings for an rpm host (docs/ssh-rpm.md,
+    docs/ssh-suse.md)."""
     match.notes.append("the advisory data lists fixes only: CVEs without a fix are not counted")
     if release.startswith("rhel:"):
         match.notes.append(
             "matched against RHEL's main stream: an EUS, AUS or other extended-support host"
             " may be shown fixes from a newer minor release"
         )
-    groups, _ = _rpm_groups(result)
-    kernel_image = _rpm_kernel_package(result)
+    rules = _kernel_rules(release)
+    streams = _suse_streams(db, result, release, match) if release.startswith("sles:") else []
+    streams = [release, *streams]
+    livepatch = sorted(p.name for p in result.packages if p.name.startswith("kernel-livepatch-"))
+    groups, _ = _rpm_groups(result, rules)
+    kernel_image = _rpm_kernel_package(result, rules)
     unchecked: set[str] = set()
     kernel_finding = None
     for name, group in sorted(groups.items()):
         verdicts = []
         has_rows = False
         for package in group.judged:
-            fixes = db.distro_fixes(release, package.name)
+            fixes = [f for stream in streams for f in db.distro_fixes(stream, package.name)]
             module = is_module_build(package.version)
             match.module_packages += module
             rows = _rpm_rows(result, package, fixes)
@@ -470,10 +576,18 @@ def _rpm_host(
         for package in group.judged[1:]:
             if _sorts("rpm", package.version, oldest) < 0:
                 oldest = package.version
-        is_kernel = name in _RPM_KERNEL_SOURCES and kernel_image is not None
+        is_kernel = rules.kernel_group(name, kernel_image) and kernel_image is not None
         source = SourceGroup(name, oldest, list(group.judged))
         finding = _package_finding(db, result, release, source, verdict, now, kernel=is_kernel)
-        if name in _RPM_KERNEL_SOURCES:
+        if is_kernel and livepatch:
+            finding = finding.model_copy(
+                update={
+                    "description": finding.description
+                    + f" Live patches are installed ({_listed(livepatch)}): they may carry some"
+                    " of these fixes, which the package versions do not show."
+                }
+            )
+        if rules.kernel_group(name, kernel_image):
             kernel_finding = finding if kernel_finding is None else kernel_finding
         match.findings.append(finding)
     match.unchecked_sources = sorted(unchecked)
@@ -488,13 +602,41 @@ def _rpm_host(
         reboot = _rpm_reboot_finding(result, kernel_image, kernel_finding, now)
         if reboot is not None:
             match.findings.append(reboot)
-    elif any(p.source in _RPM_KERNEL_SOURCES for p in result.packages):
+    elif rules.has_kernel(result):
         match.notes.append(
             "the running kernel"
             + (f" {result.kernel.release}" if result.kernel else "")
             + " has no installed package (a container?): kernel packages were judged at their"
             " newest installed version"
         )
+
+
+def _suse_streams(db: VulnDb, result: SshHostResult, release: str, match: HostMatch) -> list[str]:
+    """The SLES streams besides ``release`` itself: the host's modules and LTSS."""
+    names = {p.name for p in result.packages}
+    known = set(db.distro_releases(release + "/"))
+    modules = sorted(m[1] for n in names if (m := _SLE_MODULE_RELEASE.fullmatch(n)))
+    streams = [f"{release}/{m}" for m in modules]
+    general = sorted(k for k in known if k != f"{release}/{LTSS_STREAM}")
+    if general and not modules:
+        streams = general
+        match.notes.append(
+            "no sle-module-*-release package: matched against every module of the service pack"
+        )
+    elif modules:
+        match.notes.append("matched against the modules installed: " + ", ".join(modules))
+    if LTSS_PACKAGE in names:
+        streams.append(f"{release}/{LTSS_STREAM}")
+        match.notes.append(
+            f"an LTSS product is installed ({LTSS_PACKAGE}): matched against the"
+            " service pack's LTSS updates too"
+        )
+    else:
+        match.notes.append(
+            "no LTSS product installed: matched against general-support updates only (after"
+            " the service pack's end, fixes appear only for LTSS subscribers)"
+        )
+    return streams
 
 
 def _rpm_reboot_finding(
@@ -561,10 +703,14 @@ def _listed(items: list[str]) -> str:
     return shown + (f" and {len(items) - MAX_LISTED} more" if len(items) > MAX_LISTED else "")
 
 
-def _upgrade_hint(fmt: PackageFormat, binaries: list[str]) -> str:
+def _upgrade_hint(fmt: PackageFormat, binaries: list[str], release: str = "") -> str:
     names = " ".join(binaries[:MAX_LISTED])
     if fmt == "apk":
         return f"apk upgrade {names}"
+    if release == TUMBLEWEED_RELEASE:
+        return "zypper dup"  # a rolling release is updated as a whole
+    if release.startswith(SUSE_RELEASES):
+        return "zypper patch --category security"
     if fmt == "rpm":
         return f"dnf upgrade {names}"
     return f"apt-get update && apt-get install --only-upgrade {names}"
@@ -639,7 +785,7 @@ def _package_finding(
     else:
         remediation = (
             f"Install the distribution's security update for {group.name} ({newest} or later),"
-            f" for example: {_upgrade_hint(fmt, binaries)}"
+            f" for example: {_upgrade_hint(fmt, binaries, release)}"
         )
     return Finding(
         **common,
@@ -814,7 +960,8 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     if not result.inventory_complete:
         match.notes.append("the package list is incomplete: packages were not matched")
         return match
-    if release not in db.distro_releases(advisory_source(release) + ":"):
+    known = db.distro_releases(advisory_source(release) + ":")
+    if release not in known and not any(k.startswith(release + "/") for k in known):
         match.notes.append(f"no advisory data for {release} in the local database")
         return match
     match.data = True

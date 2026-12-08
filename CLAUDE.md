@@ -69,7 +69,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `SUSSUS_CHROMIUM`), form POST only via `net/forms.py` with a `SubmissionPermit`,
   `--web-session-file`, `--confirm-production`. Lab webapp on .130/.131
   (`lab/compose.d/webapp.yml`). Milestone 8 review: decision log entry in ARCHITECTURE.
-  Not run on Windows/WSL; the web UI has no session-file field.
+  Not run on Windows/WSL. The web UI takes the session file's path since 2026-12-08
+  (imported engagements; `_web_session` in `ui/app.py`).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent

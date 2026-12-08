@@ -154,6 +154,12 @@ YAML as `--ssh-credentials`, read by the `sussus ui` process when you press Star
 relative path is read from the directory `sussus ui` was started in. The path is remembered
 in `~/.sussus/operator.json`.
 
+A web target with `session: cookie` (an imported engagement; the New-scan form writes none)
+adds a **Web session** field: the path of the session file, the same as
+`--web-session-file` (`name=value` cookies, chmod 600), read when you press Start and sent
+to those targets only. The page comes back with the path, never the file's content; the
+path is not remembered, and a resume asks for it again.
+
 A key with a passphrase or a `password: prompt` entry: Start sends nothing and the page
 comes back with one password field per such credential. The values go only in that POST,
 are passed to the log redactor, are never written or sent back in a page, and are dropped

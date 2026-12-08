@@ -181,6 +181,15 @@ _EN: dict[str, str] = {
     ),
     "ssh_credentials": "Credentials file (path on this machine)",
     "ssh_credentials_missing": "Give the path of the SSH credentials file.",
+    "web_session": "Web session",
+    "web_session_help": (
+        "These web targets are tested as a logged-in test account: {targets}. Give the "
+        "session file, the same as sussus scan --web-session-file (name=value cookies, "
+        "chmod 600). It is read on this machine when you press Start, sent to these "
+        "targets only, and never stored."
+    ),
+    "web_session_file": "Session file (path on this machine)",
+    "web_session_missing": "Give the path of the session file for the web targets.",
     "ssh_secrets_needed": ("Type the secret for SSH credential {names} below. Nothing was sent."),
     "ssh_secret_help": (
         "Used for this scan only and never stored. If the browser offers to save it, decline."

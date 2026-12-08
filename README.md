@@ -237,8 +237,8 @@ web:
 - Version-based findings cannot see back-ported fixes; they stay `possible`.
 - Web: the Windows command and SQL Server delay templates are not verified (the
   lab is Linux). A callback that a firewall drops is reported as not detected,
-  not as safe, and a diff never closes an SSRF finding. The web UI cannot give a
-  session file yet. In the browser, requests of a SharedWorker and WebSockets
+  not as safe, and a diff never closes an SSRF finding. In the web UI, the session file
+  is a path on the confirmation page (imported engagements only). In the browser, requests of a SharedWorker and WebSockets
   opened in a worker are not seen by the route handler; only the browser's own
   lack of network stops them (the milestone 8 review found nothing getting out).
 

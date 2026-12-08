@@ -1,0 +1,8 @@
+{% if web_session %}
+<fieldset class="web-session">
+  <legend>{{ t("web_session") }}</legend>
+  <p class="help">{{ t("web_session_help", targets=", ".join(web_session.targets)) }}</p>
+  <label for="web_session_file">{{ t("web_session_file") }}</label>
+  <input id="web_session_file" name="web_session_file" value="{{ web_session.path }}" autocomplete="off" spellcheck="false" class="mono" required>
+</fieldset>
+{% endif %}

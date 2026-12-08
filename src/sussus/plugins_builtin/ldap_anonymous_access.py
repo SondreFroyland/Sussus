@@ -317,6 +317,7 @@ class Reader:
     def __init__(self, session: Session) -> None:
         self.session = session
         self.total = 0
+        self.messages = 0  # messages read so far (the bind response is the first)
 
     async def exactly(self, count: int) -> bytes:
         self.total += count
@@ -348,6 +349,7 @@ class Reader:
         body = await self.exactly(length)
         if len(body) < length:
             raise Unreadable("closed inside a message")
+        self.messages += 1
         return parse_message(body)
 
 
@@ -548,6 +550,10 @@ async def probe(session: Session) -> Probe | None:
         # protocolError) say nothing about what anonymous clients may read.
         if bound.code in UNFINISHED or bound.code == SUCCESS or exc.notice is not None:
             raise NoResult(f"the server {exc.why} after the bind ({bound.text()})") from None
+        if reader.messages > 1:  # it had begun to answer the root DSE search after all
+            raise NoResult(
+                f"the server {exc.why} during the root DSE search ({bound.text()})"
+            ) from None
         return None  # it refused the anonymous bind and then closed: closed to anonymous
     found: Probe | None = None
     next_id = UNBIND_ID  # unbind gets 5 or the ID after the last search, if higher

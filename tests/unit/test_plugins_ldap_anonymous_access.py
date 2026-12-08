@@ -593,3 +593,14 @@ async def test_a_broken_message_after_listed_people_keeps_the_high_finding() -> 
     stream += entries(M.PEOPLE_ID, PEOPLE_NAMES[0]) + second[:6]
     [found] = await PLUGIN.run(FakeContext(stream))  # type: ignore[arg-type]
     assert found.cvss_v31 == M.ACTIVE_DIRECTORY and "listed at least 1 entry" in found.summary
+
+
+@pytest.mark.parametrize("bind_code", [1, 48, 49, 50, 53])
+async def test_a_close_inside_the_root_dse_answer_is_no_result(bind_code: int) -> None:
+    """After a refused bind, only a close before any answer means "closed"."""
+    started = entry(M.ROOT_DSE_ID, b"", namingContexts=[BASE])
+    with pytest.raises(NoResult, match="during the root DSE search"):
+        await run(bind_ok(bind_code) + started)
+    with pytest.raises(NoResult, match="during the root DSE search"):
+        await run(bind_ok(bind_code) + reference(M.ROOT_DSE_ID))
+    assert (await run(bind_ok(bind_code)))[0] == []

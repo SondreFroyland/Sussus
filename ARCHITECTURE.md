@@ -2978,8 +2978,10 @@ only), and a message broken by a close after names below the base threw them awa
 the finding, as after a close between messages). A fourth round found two: a root DSE
 hidden by its own access rules (success, no entry) or without naming contexts was "no
 finding" while the data was open (reproduced against slapd 2.6), and a Notice of
-Disconnection after a refused bind was "no finding"; both are `NoResult` now. Mutants of
-each fix make the unit tests fail.
+Disconnection after a refused bind was "no finding"; both are `NoResult` now. A fifth
+round found one: after a refused bind, a close once the root DSE answer had begun was "no
+finding" (now `NoResult`; only a close before any answer is "closed"). Mutants of each fix
+make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

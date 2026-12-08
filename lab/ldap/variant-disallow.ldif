@@ -1,0 +1,6 @@
+# Trap: anonymous Bind refused (48) but a client that never binds reads everything
+# (slapd-config(5): bind_anon "does not prohibit anonymous directory access").
+dn: cn=config
+changetype: modify
+add: olcDisallows
+olcDisallows: bind_anon

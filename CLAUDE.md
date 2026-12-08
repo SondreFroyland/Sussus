@@ -213,6 +213,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
   and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
   no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
+- LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
+  `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
+  on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3
+  names read, stored as a count and a hash; every naming context (at most 4), on AD only the
+  default. Lab .190-.194 and .198 (`lab/compose.d/ldap.yml`, OpenLDAP);
+  Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
+  against a scratch IPv4 lab, an adversarial review (7 rounds) and the lab job on `wsl-lab`
+  (09c8092: 29 passed, 4 skipped, pytest 25 minutes); not on a Windows DC.
+
 - Windows checks in the lab (2026-12-08, branch `claude/windows-lab`; design
   `docs/lab-windows.md`, approved): .105-.108 Samba 4.19 (anonymous IPC$, spooler on/off,
   AD DC), .109 SYNTHETIC replay of an unpatched Windows (`lab/netsvc/winreplay/`,

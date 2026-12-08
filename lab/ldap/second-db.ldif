@@ -1,0 +1,9 @@
+# Variant seconddb: a second database, readable by anyone, after the closed dc=lab one
+# (the layout of a delta-syncrepl provider, whose cn=accesslog database comes first).
+dn: olcDatabase={2}mdb,cn=config
+objectClass: olcDatabaseConfig
+objectClass: olcMdbConfig
+olcDatabase: {2}mdb
+olcSuffix: dc=open,dc=example
+olcDbDirectory: /var/lib/ldap-open
+olcAccess: {0}to * by * read

@@ -167,3 +167,49 @@ def test_agreement_with_public_targets_and_no_scan(tmp_path: Path) -> None:
     log = tmp_path / "audit" / "LAB-TEST.jsonl"
     events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
     assert events == ["dry_run"]
+
+
+def test_web_exclude_shared_and_per_target(tmp_path: Path) -> None:
+    answers = [
+        "1",  # own system
+        "127.0.0.1",
+        "",  # no exclusions
+        "Ola Tester",
+        "ola@example.org",
+        "",  # start now, 8 hours
+        "",  # normal speed
+        "",  # report language
+        "2",  # web: passive
+        "http://127.0.0.1:8080/app/ http://127.0.0.1:8081/",
+        "",  # environment: test
+        "app/logout",  # refused: not a path
+        "/app/logout",
+        "/app/private/ /app/logout",  # for the first target
+        "",  # nothing more for the second
+        "3",  # profile 3
+        "n",  # do not start now
+    ]
+    result = runner.invoke(app, _args(tmp_path), input="\n".join(answers))
+    assert result.exit_code == 0, result.output
+    assert "excluded path app/logout: write a path prefix that starts with /" in result.output
+    path = tmp_path / "engagements" / "LAB-TEST" / "engagement.yaml"
+    targets = load_engagement(path).engagement.web.targets
+    assert [t.exclude for t in targets] == [("/app/logout", "/app/private/"), ("/app/logout",)]
+
+
+def test_web_exclude_with_one_target_is_asked_once(tmp_path: Path) -> None:
+    answers = [
+        "1", "127.0.0.1", "", "Ola Tester", "ola@example.org", "", "", "",
+        "2",  # web: passive
+        "http://127.0.0.1:8080/",
+        "",  # environment: test
+        "",  # no excluded paths
+        "3",  # profile 3
+        "n",
+    ]  # fmt: skip
+    result = runner.invoke(app, _args(tmp_path), input="\n".join(answers))
+    assert result.exit_code == 0, result.output
+    assert "More paths never requested" not in result.output
+    path = tmp_path / "engagements" / "LAB-TEST" / "engagement.yaml"
+    (target,) = load_engagement(path).engagement.web.targets
+    assert target.exclude == ()

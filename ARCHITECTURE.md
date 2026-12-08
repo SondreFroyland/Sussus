@@ -2941,6 +2941,10 @@ new lab host .186.
   .130 saw no request under it, .131 requested `/app/private/notes` (the positive control
   in the same scan); the rest as before (cookie on .130 only, 14 forms stored there, none
   on .131, Stop/Resume, value in no file).
+- `sussus new` asks the same (owner's request): the shared paths after the web environment,
+  then one question per target when there are several. Each answer is checked as it is
+  typed (`builder.exclude_path_problems`) and asked again, as the wizard does for scope
+  entries; a single target gets no second question, the shared one already covers it.
 
 ### LDAP anonymous access (2026-12-08)
 

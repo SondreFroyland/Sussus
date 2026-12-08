@@ -311,18 +311,23 @@ def _session_problems(draft: EngagementDraft) -> list[str]:
 _EXCLUDE = re.compile(_PATH)  # the model's pattern for a path rule
 
 
+def exclude_path_problems(paths: list[str]) -> list[str]:
+    """One message per entry that is not a valid ``exclude`` path prefix."""
+    return [
+        f"excluded path {path}: write a path prefix that starts with / "
+        "(no host, no spaces, no ? or #)"
+        for path in dict.fromkeys(paths)
+        if not _EXCLUDE.fullmatch(path)
+    ]
+
+
 def _exclude_problems(draft: EngagementDraft) -> list[str]:
     """The model's own rule for ``exclude``, said in words a form can show."""
     if draft.web_level == "off":
         return []
     listed = {url.strip() for url in draft.web_targets}
     paths = [*draft.web_exclude, *(p for ps in draft.web_target_exclude.values() for p in ps)]
-    problems = [
-        f"excluded path {path}: write a path prefix that starts with / "
-        "(no host, no spaces, no ? or #)"
-        for path in dict.fromkeys(paths)
-        if not _EXCLUDE.fullmatch(path)
-    ]
+    problems = exclude_path_problems(paths)
     for url in draft.web_target_exclude:
         if url.strip() not in listed:
             problems.append(f"excluded paths for {url.strip()}: not one of the web targets")

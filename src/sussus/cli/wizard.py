@@ -18,6 +18,7 @@ from sussus.engagement.builder import (
     EngagementDraft,
     OperatorSettings,
     check_entries,
+    exclude_path_problems,
     normalize_entry,
     split_entries,
 )
@@ -68,6 +69,11 @@ TEXT: dict[str, str] = {
         "path traversal and file inclusion)?"
     ),
     "web_forms": "Form paths that may be submitted (e.g. /comments, * for all)",
+    "web_exclude": (
+        "Paths never requested on any web application (e.g. /app/logout /app/admin/, "
+        "Enter for none)"
+    ),
+    "web_target_exclude": "More paths never requested on {url} (Enter for none)",
     "problems": "Please fix:",
     "start_now": "Start the scan now?",
     "later": "Run it later with:",
@@ -119,6 +125,18 @@ def _text(key: str, default: str) -> str:
     return str(typer.prompt(TEXT[key], default=default or None, show_default=bool(default)))
 
 
+def _ask_paths(question: str, current: list[str]) -> list[str]:
+    """Path prefixes for ``exclude``, asked again until each is valid."""
+    while True:
+        text = typer.prompt(question, default=" ".join(current), show_default=bool(current))
+        paths = split_entries(str(text))
+        problems = exclude_path_problems(paths)
+        if not problems:
+            return paths
+        for problem in problems:
+            typer.echo(f"  {problem}")
+
+
 def _ask_web(draft: EngagementDraft) -> None:
     t = TEXT
     draft.web_level = choose(
@@ -156,6 +174,20 @@ def _ask_web(draft: EngagementDraft) -> None:
             ],
             draft.web_environment,
         )
+        draft.web_exclude = _ask_paths(t["web_exclude"], draft.web_exclude)
+        if len(draft.web_targets) > 1:
+            draft.web_target_exclude = {
+                url: paths
+                for url in draft.web_targets
+                if (
+                    paths := _ask_paths(
+                        t["web_target_exclude"].format(url=url),
+                        draft.web_target_exclude.get(url, []),
+                    )
+                )
+            }
+        else:
+            draft.web_target_exclude = {}
     draft.web_intrusive = required and typer.confirm(t["web_intrusive"], default=False)
     if draft.web_level == "full":
         text = str(typer.prompt(t["web_forms"], default=" ".join(draft.web_forms_allow) or "*"))

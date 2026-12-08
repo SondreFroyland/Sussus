@@ -183,6 +183,10 @@ web-target list first (written the same way, or the form is refused), then its p
 own, each once, at most 50 (the engagement file's limit). The engagement summary lists them
 per target ("never requests ...").
 
+`sussus new` asks the same after the web environment: the shared paths, then, when there
+is more than one web target, more paths for each target in turn (Enter for none). A path
+that is not a valid prefix is named and asked again.
+
 ### Web session cookie
 
 A web target with `session: cookie` comes from an imported engagement or from the *New

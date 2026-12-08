@@ -2917,7 +2917,15 @@ new lab host .186.
   said "when you press Start" on the resume form too; the summary did not show which target
   logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
   kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
-  per page in the console). Not run against the lab webapp (.130/.131).
+  per page in the console).
+- Lab webapp (.130/.131, cloud scratch lab, same day): level full from the New-scan form,
+  the session cookie on .130 only, with a marker cookie added to the session file. The
+  operator's cookie reached every web-stage request to .130 and no request to .131; .130's
+  forms were accepted (14), .131's refused (0 stored); the scan completed after Stop and
+  Resume. Four .131 requests carried the lab's `sid` from the contained browser's own jar
+  (the app sets it on `/app/` for anyone): accepted as browser behaviour, not the
+  operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
+  hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
 
 ## 18. Known limits of what I can verify
 

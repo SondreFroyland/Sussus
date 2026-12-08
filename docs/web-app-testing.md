@@ -709,7 +709,22 @@ web targets that log in, each one of the form's web targets written the same way
 URL refuses the form); the cookie itself is never part of the form or the file. Walked
 through in headless Chromium: the confirmation field, a 0644 file refused (path kept, value
 never in the page), a good file (cookie only at the marked target's origin, the other target
-crawled without it), and Stop then Resume with the file asked again (0644 refused there too).
+crawled without it), and Stop then Resume with the file asked again (0644 refused there too). Run the
+same way against the lab webapp (2026-12-08, a cloud scratch lab with .130/.131 and their
+databases, IPv4 only, connect engine, port 80): a New-scan engagement at level full, both
+targets, the session cookie on .130 only, the session file `sid=4b1d0c9e2f7a; opmark=op7x9`
+(the second cookie marks the operator's header). Start, Stop and Resume as above; the scan
+completed. On .130 every request of the web stage carried the operator's cookie (172 of
+245; the other 73 were the checks stage's own requests, `/.env`, backups and the like,
+which never carry it), 14 form submissions were accepted and stored, and the planted cases
+of levels 1 to 3 were found (stored and POST-reflected XSS, verified CSRF among them). On
+.131 not one request carried the operator's cookie; its 6 submissions were refused by the
+application and nothing was stored. Four requests to .131 did carry `sid`: the contained
+browser's own cookie jar, holding the cookie the lab app hands out on `/app/` to everyone
+(the browser passes the page's own cookies on, as a browser does). The value was in no file
+Sussus wrote; the audit named the cookies (`sid`, `opmark`) at start and at resume. The
+New-scan form has no `exclude` field, so the crawl requested `/app/private/notes`, which the
+lab engagements exclude by hand; a GET there changes nothing.
 
 ### 7.4 Rule wording
 

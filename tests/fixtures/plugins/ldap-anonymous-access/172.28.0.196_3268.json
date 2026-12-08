@@ -1,0 +1,128 @@
+{
+  "format": 1,
+  "plugin": "ldap-anonymous-access",
+  "address": "172.28.0.196",
+  "hostname": null,
+  "service": {
+    "port": 3268,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ldap",
+    "product": "",
+    "version": "",
+    "extra_info": "Anonymous bind OK",
+    "os_hint": "",
+    "banner": "(Anonymous bind OK)",
+    "tls": false,
+    "cpe23": [],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "send",
+          "data": "MAwCAQFgBwIBAwQAgAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgEBYQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MG4CAQJjaQQACgEACgEAAgEAAgEFAQEAhwtvYmplY3RDbGFzczBJBA5uYW1pbmdDb250ZXh0cwQUZGVmYXVsdE5hbWluZ0NvbnRleHQEFXN1cHBvcnRlZENhcGFiaWxpdGllcwQKdmVuZG9yTmFtZQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MII="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "Acs="
+        },
+        {
+          "op": "read_exactly",
+          "max": 459,
+          "data": "AgECZIIBxAQAMIIBvjArBBRkZWZhdWx0TmFtaW5nQ29udGV4dDETBBFEQz1sYWIsREM9ZXhhbXBsZTCBlQQVc3VwcG9ydGVkQ2FwYWJpbGl0aWVzMXwEFjEuMi44NDAuMTEzNTU2LjEuNC44MDAEFzEuMi44NDAuMTEzNTU2LjEuNC4xNjcwBBcxLjIuODQwLjExMzU1Ni4xLjQuMTc5MQQXMS4yLjg0MC4xMTM1NTYuMS40LjE5MzUEFzEuMi44NDAuMTEzNTU2LjEuNC4yMDgwMDIECnZlbmRvck5hbWUxJAQiU2FtYmEgVGVhbSAoaHR0cHM6Ly93d3cuc2FtYmEub3JnKTCBwgQObmFtaW5nQ29udGV4dHMxga8EEURDPWxhYixEQz1leGFtcGxlBCJDTj1Db25maWd1cmF0aW9uLERDPWxhYixEQz1leGFtcGxlBCxDTj1TY2hlbWEsQ049Q29uZmlndXJhdGlvbixEQz1sYWIsREM9ZXhhbXBsZQQjREM9RG9tYWluRG5zWm9uZXMsREM9bGFiLERDPWV4YW1wbGUEI0RDPUZvcmVzdERuc1pvbmVzLERDPWxhYixEQz1leGFtcGxl"
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgECZQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MEgCAQNjQwQRREM9bGFiLERDPWV4YW1wbGUKAQIKAQACAQMCAQUBAQCjGAQOb2JqZWN0Q2F0ZWdvcnkEBnBlcnNvbjAFBAMxLjE="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgEDZQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MDsCAQRjNgQRREM9bGFiLERDPWV4YW1wbGUKAQIKAQACAQMCAQUBAQCHC29iamVjdENsYXNzMAUEAzEuMQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MDU="
+        },
+        {
+          "op": "read_exactly",
+          "max": 53,
+          "data": "AgEEZDAELENOPVNjaGVtYSxDTj1Db25maWd1cmF0aW9uLERDPWxhYixEQz1leGFtcGxlMAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MFg="
+        },
+        {
+          "op": "read_exactly",
+          "max": 88,
+          "data": "AgEEZFMET0NOPUV2ZXJ5b25lLENOPVdlbGxLbm93biBTZWN1cml0eSBQcmluY2lwYWxzLENOPUNvbmZpZ3VyYXRpb24sREM9bGFiLERDPWV4YW1wbGUwAA=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MGM="
+        },
+        {
+          "op": "read_exactly",
+          "max": 99,
+          "data": "AgEEZF4EWkNOPUF1dGhlbnRpY2F0ZWQgVXNlcnMsQ049V2VsbEtub3duIFNlY3VyaXR5IFByaW5jaXBhbHMsQ049Q29uZmlndXJhdGlvbixEQz1sYWIsREM9ZXhhbXBsZTAA"
+        },
+        {
+          "op": "send",
+          "data": "MAUCAQVCAA=="
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 1,
+    "note": "Samba 4.17.12 AD DC (Debian bookworm) in a scratch container at this address, not a lab host (it needs a privileged container): dSHeuristics 0000002, global catalog: Configuration entries are listable, no accounts",
+    "contains": "A search for people (objectCategory=person) found none"
+  }
+}

@@ -166,5 +166,6 @@ Seen on the way, not part of this work: every Samba 4.19 host that Nmap labels "
 smbd 4.6.2" gets a Possible `cve-version-match` for CVE-2020-1472 (Zerologon also names
 Samba), from Nmap's generic version guess. The lab test does not assert on it.
 
-Not verified: the full lab job with these services (the next lab run on the PR will be the
-first), the connect engine against .105-.109, the start-up time they add.
+The lab job on `wsl-lab` passed with them at ae22cde (PR #26, 2026-12-08: 30 passed, 4
+skipped, pytest 29 minutes 42 s; `test_windows_checks_on_samba_and_the_replay` 130 s).
+Not verified: the connect engine against .105-.109.

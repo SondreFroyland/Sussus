@@ -3068,7 +3068,7 @@ recorded unpatched-Windows answers. `smb-ms17-010` puts the target address in it
 path, so the replay's requests are made by running the check against the recorded
 answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept in step
 by a unit test). Verified on a scratch network with the lab's images and addresses (doc
-section 7); the lab job is the first full run.
+section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
 ## 18. Known limits of what I can verify
 

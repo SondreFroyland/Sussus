@@ -143,7 +143,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   merged (cf8b8cf).
 - Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
   sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
-  sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
+  sudo 1.9.15p5) with Sussus's command texts; `restrict,from=` also on the Debian, Alpine, Rocky
+  and Alma lab images (2026-12-08, scratch lab).
 - SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
   engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
   form takes the credentials file's path (remembered in `operator.json`) and asks for

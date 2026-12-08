@@ -2927,11 +2927,16 @@ new lab host .186.
   operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
   hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
 - The owner then asked for an exclude field: "Paths never requested" writes `exclude` on
-  every web target (one list, like form paths; per-target lists stay for hand-written
-  files). The builder checks each prefix against the model's own pattern (`web._PATH`)
+  every web target (one list, like form paths). The builder checks each prefix against the model's own pattern (`web._PATH`)
   first, so the form shows "excluded path X: write a path prefix that starts with /"
   instead of the regular expression. The engagement summary lists excluded paths. In the
   same lab run with `/app/private/` excluded, neither target saw a request under it.
+- Then per target too: a second field takes one line per target, `<base URL> <path> ...`,
+  the URL checked as for session targets (one of the web targets, written the same way).
+  A target's list is the shared paths, then its own, each once; more than the model's 50
+  is named per target before the model would refuse it. A text field rather than a row
+  per target: the targets are already one text field, and a line keeps URL and paths
+  together without the form having to know the target list before it is submitted.
 
 ### LDAP anonymous access (2026-12-08)
 

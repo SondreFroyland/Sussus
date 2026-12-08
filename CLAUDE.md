@@ -74,7 +74,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`web_session_targets`, each one of the form's web targets). Walked through in headless
   Chromium (start, 0644 refused, Stop/Resume), also against the lab webapp .130/.131 in a
   cloud scratch lab (cookie only at .130; decision log entry of that name). The form also
-  writes `exclude` for every web target (`web_exclude`, "Paths never requested").
+  writes `exclude`: shared paths (`web_exclude`) plus per-target lines
+  (`web_target_exclude`, "<url> <path> ...").
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent

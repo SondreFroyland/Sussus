@@ -176,8 +176,12 @@ side would double the load on a target.
 The *New scan* form's "Paths never requested" field takes path prefixes (`/app/admin/`
 `/app/logout`, separated by spaces, commas or new lines) and writes them as `exclude` on
 every web target, like the form-paths field. Each must start with `/` and hold no host,
-space, `?` or `#`; another entry refuses the form and names it. The engagement summary
-lists them per target ("never requests ...").
+space, `?` or `#`; another entry refuses the form and names it. "Paths never requested on
+one application" adds paths for a single target: one line per target, its base URL from the
+web-target list first (written the same way, or the form is refused), then its paths, as in
+`https://app.example/ /app/admin/ /app/logout`. A target gets the shared paths and then its
+own, each once, at most 50 (the engagement file's limit). The engagement summary lists them
+per target ("never requests ...").
 
 ### Web session cookie
 

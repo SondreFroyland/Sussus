@@ -3082,8 +3082,8 @@ names the same answer "4" (`cpe:/a:samba:samba:4`), which falls inside ranges su
 "< 4.10.18" just the same. `discovery/nmap_xml.py` now keeps the product, drops these two
 versions from the service and from Nmap's CPE, and says why in `extra_info`. Checked on
 a scratch network (Nmap 7.94, Samba 4.19.5 with SMB1 off, the Windows fixture database):
-the Zerologon match before, none after. A diff after the change shows the old match as
-"not re-tested" (no versioned CPE), never "closed".
+the Zerologon match before, none after. By diff's coverage rules the old match should show as
+"not re-tested" after the change, not "closed" (not run).
 
 ## 18. Known limits of what I can verify
 

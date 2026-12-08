@@ -97,6 +97,7 @@ PLANTED = {
     ("172.28.0.190", "ldap-anonymous-access"),  # slapd's default 'to * by * read'
     ("172.28.0.193", "ldap-anonymous-access"),  # bind refused, searches answered
     ("172.28.0.194", "ldap-anonymous-access"),  # olcRequires bind, anonymous bind
+    ("172.28.0.198", "ldap-anonymous-access"),  # closed first database, open second
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -364,7 +365,7 @@ def lab_state() -> dict[str, object]:
         # on its own (lab/ldap/state.sh).
         *(
             (f"ldap-{name}", "/lab/state.sh")
-            for name in ("open", "acl", "authc", "disallow", "requirebind")
+            for name in ("open", "acl", "authc", "disallow", "requirebind", "seconddb")
         ),
         # The SSH login targets: system files, package databases and the scan account's
         # home (logs, under /var/log, are left out: a login writes them).
@@ -625,12 +626,14 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         f["host"] == "172.28.0.161" and f["plugin_id"] == "elmah-log-exposed" for f in findings
     )
     assert "CANARY-ELMAH" not in json.dumps(document)
-    # The LDAP check reads up to three entry names (uid=alice ...) and keeps a count
-    # and a hash. Positive control first: the open directory was reported.
+    # The LDAP check reads three entry names on .190 (dc=lab,dc=example, ou=people and
+    # uid=alice: lab/ldap/tree.ldif puts the people first) and keeps a count and a hash.
+    # Positive control first: the open directory was reported. The base is named in the
+    # summary on purpose; the names below it must not be (.198's either).
     assert any(
         f["host"] == "172.28.0.190" and f["plugin_id"] == "ldap-anonymous-access" for f in findings
     )
-    for name in ("uid=alice", "uid=bob", "uid=carol", "Canary"):
+    for name in ("uid=alice", "ou=people", "Canary", "ou=hosts", "cn=printer"):
         assert name not in json.dumps(document), name
 
 

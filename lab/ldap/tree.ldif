@@ -1,7 +1,9 @@
 # Planted tree: the suffix, two OUs, four people, one group (8 entries, more than the
 # check's sizeLimit of 3, so an open server answers sizeLimitExceeded). The people are
-# canaries: their names (uid=alice ..., "Canary") must never appear in a report. uid=scan is the lab-only account
-# the healthcheck binds as (positive control on the closed variants).
+# canaries: their names (uid=alice ..., "Canary") must never appear in a report. They come
+# right after the suffix and ou=people, so slapd (entry-ID order) returns uid=alice among the
+# three names the check reads. uid=scan is the lab-only account the healthcheck binds as
+# (positive control on the closed variants).
 dn: dc=lab,dc=example
 objectClass: dcObject
 objectClass: organization
@@ -11,10 +13,6 @@ o: Sussus lab
 dn: ou=people,dc=lab,dc=example
 objectClass: organizationalUnit
 ou: people
-
-dn: ou=groups,dc=lab,dc=example
-objectClass: organizationalUnit
-ou: groups
 
 dn: uid=alice,ou=people,dc=lab,dc=example
 objectClass: inetOrgPerson
@@ -41,6 +39,10 @@ uid: scan
 cn: Lab health account
 sn: Health
 userPassword: lab-health-only
+
+dn: ou=groups,dc=lab,dc=example
+objectClass: organizationalUnit
+ou: groups
 
 dn: cn=staff,ou=groups,dc=lab,dc=example
 objectClass: groupOfNames

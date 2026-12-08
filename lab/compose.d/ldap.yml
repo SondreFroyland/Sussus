@@ -10,8 +10,11 @@
 #                           (48), but searches on the same connection are answered (found)
 #   .194 ldap-requirebind   olcRequires bind: operations before a bind get "BIND
 #                           required"; an anonymous bind satisfies it (found)
-#   .195-.199 free (.195-.197 were used once, outside this file, for the Samba AD
-#   recordings; Samba's AD DC needs a privileged container, see the decision log)
+#   .198 ldap-seconddb      two databases: dc=lab,dc=example closed as on .191, then
+#                           dc=open,dc=example readable by anyone; the root DSE lists the
+#                           closed one first (found, under dc=open)
+#   .195-.197 not lab hosts: used once, outside this file, for the Samba AD recordings
+#   (Samba's AD DC needs a privileged container, see the decision log); .199 free
 #
 # Every host serves the same planted tree (lab/ldap/tree.ldif): eight entries under
 # dc=lab,dc=example; the people's names are canaries for the report. /lab/state.sh
@@ -51,14 +54,21 @@ services:
   ldap-disallow:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: disallow } }
-    # ldapsearch -x always binds and stops when the bind is refused: control only.
-    healthcheck: { test: ["CMD", "/lab/health.sh", "control-only"], interval: 2s, retries: 30 }
+    # ldapsearch -x always binds and stops when the bind is refused: only that half is checked.
+    healthcheck: { test: ["CMD", "/lab/health.sh", "disallow"], interval: 2s, retries: 30 }
     networks:
       labnet: { ipv4_address: 172.28.0.193 }
 
   ldap-requirebind:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: requirebind } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "open"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "requirebind"], interval: 2s, retries: 30 }
     networks:
       labnet: { ipv4_address: 172.28.0.194 }
+
+  ldap-seconddb:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: seconddb } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "seconddb"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.198 }

@@ -89,12 +89,12 @@
         {
           "op": "read_exactly",
           "max": 2,
-          "data": "MCQ="
+          "data": "MC4="
         },
         {
           "op": "read_exactly",
-          "max": 36,
-          "data": "AgEEZB8EG291PWdyb3VwcyxkYz1sYWIsZGM9ZXhhbXBsZTAA"
+          "max": 46,
+          "data": "AgEEZCkEJXVpZD1hbGljZSxvdT1wZW9wbGUsZGM9bGFiLGRjPWV4YW1wbGUwAA=="
         },
         {
           "op": "send",

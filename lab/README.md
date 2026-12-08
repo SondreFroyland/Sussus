@@ -80,6 +80,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .186 (22) | AlmaLinux 8.10 (rpm, `sshd_config` 0600) with the `nodejs:20` module stream, key login, nothing upgraded but openssh-server, sudo and the module; sudo with the documented scan rule | RHEL-family matching (`docs/ssh-rpm.md`): module packages by stream |
 | .184 / .185 (22) | Debian 12, in scope but not in the lab engagement's `ssh.targets` / listed with a pinned host key it does not serve | SSH canaries: no authentication attempt may reach either |
 | .190 / .193 / .194 (389) | OpenLDAP 2.5 (Debian 12) with the package's default access list / anonymous bind refused (`olcDisallows: bind_anon`) but searches answered / `olcRequires: bind` | LDAP family (`compose.d/ldap.yml`, `ldap/`): `ldap-anonymous-access`; the people in `ldap/tree.ldif` are report canaries |
+| .198 (389) | Two databases: `dc=lab,dc=example` closed as on .191, then `dc=open,dc=example` readable by anyone (the root DSE lists the closed one first) | LDAP family: every naming context is searched |
 | .191 / .192 (389) | Users read, anonymous clients nothing (noSuchObject) / `olcRequires: authc` (53 everywhere) | LDAP family negatives |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 

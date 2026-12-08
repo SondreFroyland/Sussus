@@ -88,7 +88,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
-from sussus.web.session import SessionFileError, read_session_file
+from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS
 
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
@@ -785,14 +785,6 @@ def new(
         typer.echo(line)
     _print_plan(planned.plan, profile)
     typer.echo("")
-    command = (
-        f"sussus scan {_shell_argument(path)} --profile {profile.id}"
-        + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
-        + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
-    )
-    if not typer.confirm(wizard.TEXT["start_now"], default=False):
-        typer.echo(f"{wizard.TEXT['later']} {command}")
-        return
     request = ScanRequest(
         loaded=loaded,
         planned=planned,
@@ -805,7 +797,39 @@ def new(
         plugins=plugins,
         profile=profile,
     )
+    # Web targets of this scan that log in: the session file is asked for at the
+    # start, as --web-session-file is given to `sussus scan`.
+    web = request.web
+    wanting = [t.url for t in web.targets if t.session == "cookie"] if web.enabled else []
+    command = (
+        f"sussus scan {_shell_argument(path)} --profile {profile.id}"
+        + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
+        + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
+        + (" --web-session-file <PATH>" if wanting else "")
+    )
+    if not typer.confirm(wizard.TEXT["start_now"], default=False):
+        typer.echo(f"{wizard.TEXT['later']} {command}")
+        return
+    if wanting:
+        request.web_session = _ask_session_file(wanting)
+        if request.web_session is None:
+            typer.echo(f"{wizard.TEXT['later']} {command}")
+            return
     _live_scan(request, None, interactive=True)
+
+
+def _ask_session_file(targets: list[str]) -> SessionCookie | None:
+    """The session file for ``sussus new``'s scan, read with the checks of
+    --web-session-file. None when the operator leaves it empty (start later)."""
+    question = wizard.TEXT["web_session_file"].format(targets=", ".join(targets))
+    while True:
+        raw = str(typer.prompt(question, default="", show_default=False)).strip()
+        if not raw:
+            return None
+        try:
+            return read_session_file(Path(raw).expanduser())
+        except SessionFileError as exc:
+            typer.echo(f"  {exc}")
 
 
 @app.command()

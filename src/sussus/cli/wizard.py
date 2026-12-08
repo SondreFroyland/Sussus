@@ -74,6 +74,13 @@ TEXT: dict[str, str] = {
         "Enter for none)"
     ),
     "web_target_exclude": "More paths never requested on {url} (Enter for none)",
+    "web_session": (
+        "Test {url} logged in, with a session cookie of a test account? "
+        "(the cookie is read from a file when the scan starts, never stored)"
+    ),
+    "web_session_file": (
+        "Session file for {targets} (name=value cookies, chmod 600; Enter to start later)"
+    ),
     "problems": "Please fix:",
     "start_now": "Start the scan now?",
     "later": "Run it later with:",
@@ -188,6 +195,13 @@ def _ask_web(draft: EngagementDraft) -> None:
             }
         else:
             draft.web_target_exclude = {}
+        draft.web_session_targets = [
+            url
+            for url in draft.web_targets
+            if typer.confirm(
+                t["web_session"].format(url=url), default=url in draft.web_session_targets
+            )
+        ]
     draft.web_intrusive = required and typer.confirm(t["web_intrusive"], default=False)
     if draft.web_level == "full":
         text = str(typer.prompt(t["web_forms"], default=" ".join(draft.web_forms_allow) or "*"))

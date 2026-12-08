@@ -2945,6 +2945,13 @@ new lab host .186.
   then one question per target when there are several. Each answer is checked as it is
   typed (`builder.exclude_path_problems`) and asked again, as the wizard does for scope
   entries; a single target gets no second question, the shared one already covers it.
+- And the session cookie (owner's request): `sussus new` asks per web target "test it
+  logged in?" (a yes/no each, default no), so the cookie's origins are exactly the ones
+  answered yes. Starting at once with such a target asks for the session file's path and
+  reads it with `read_session_file` (a refused file is named and asked again; Enter starts
+  nothing and prints the `sussus scan` command with `--web-session-file <PATH>`), the same
+  as the web UI's confirmation page. Tested in `tests/unit/test_wizard.py` against two local
+  servers: the cookie at the marked one, none at the other, the value in no file or output.
 
 ### LDAP anonymous access (2026-12-08)
 

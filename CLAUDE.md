@@ -75,7 +75,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Chromium (start, 0644 refused, Stop/Resume), also against the lab webapp .130/.131 in a
   cloud scratch lab (cookie only at .130; decision log entry of that name). The form also
   writes `exclude`: shared paths (`web_exclude`) plus per-target lines
-  (`web_target_exclude`, "<url> <path> ..."); `sussus new` asks both (`cli/wizard.py`).
+  (`web_target_exclude`, "<url> <path> ..."); `sussus new` asks both, and per
+  target for `session: cookie`, then for the session file when it starts the scan
+  (`cli/wizard.py`, `cli.main._ask_session_file`).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent

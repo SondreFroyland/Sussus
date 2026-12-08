@@ -187,6 +187,13 @@ per target ("never requests ...").
 is more than one web target, more paths for each target in turn (Enter for none). A path
 that is not a valid prefix is named and asked again.
 
+It then asks, per web target, whether to test it logged in with a session cookie of a test
+account (`session: cookie`). When such a target is in the scan and you start it at once,
+`sussus new` asks for the session file's path, the same file as `--web-session-file`, read
+with the same checks (a file others can read is named and asked again); Enter starts
+nothing and prints the `sussus scan` command with `--web-session-file <PATH>`. The value is
+never printed, stored or logged; the audit names the cookies.
+
 ### Web session cookie
 
 A web target with `session: cookie` comes from an imported engagement or from the *New

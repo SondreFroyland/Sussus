@@ -731,7 +731,9 @@ request under `/app/private/` (the run before, otherwise the same, had requested
 `/app/private/notes` on each), and the rest matched: the operator's cookie on .130 only (169
 web-stage requests), 14 submissions stored on .130 and none on .131, the same findings, Stop
 and Resume, the value in no file. Then with `/app/private/` excluded for .130 only (the form's
-per-target field): .130 saw no request under it and .131 requested `/app/private/notes`.
+per-target field): .130 saw no request under it and .131 requested `/app/private/notes`. `sussus new`
+asks per target too, and for the session file when the scan starts there (section
+`docs/ui.md`, "Excluded paths").
 
 ### 7.4 Rule wording
 

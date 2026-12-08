@@ -415,6 +415,12 @@ class Listing:
             return f"the search needs a protected connection: {self.result.text()}"
         if self.result is not None and self.result.code in UNFINISHED:
             return f"the search did not finish: {self.result.text()}"
+        if self.result is None:  # cut off at the name budget, nothing below the base yet
+            return (
+                f"the check stopped reading the search of {_clean(self.base, 200)} after "
+                f"{_count(len(self.names), 'entry', 'entries')} (at most {SIZE_LIMIT} names in "
+                "all), none below the base"
+            )
         return ""
 
 
@@ -462,11 +468,15 @@ async def search(
             elif message.op == SEARCH_REFERENCE:
                 listing.references += 1
                 if listing.references > MAX_REFERENCES:
+                    if listing.readable():
+                        return listing  # the answer is in: stop reading
                     raise Unreadable(f"more than {MAX_REFERENCES} references")
             else:
                 raise Unreadable(f"answer {message.op:#04x} to the search")
     except Ended as exc:
         listing.ended = exc.why  # names already read still count
+    except OSError as exc:  # a reset is a close too
+        listing.ended = f"reset the connection ({type(exc).__name__})"
     return listing  # stopped after ``limit`` entries, or the server stopped: rest unread
 
 
@@ -525,6 +535,8 @@ async def probe(session: Session) -> Probe | None:
     if attributes is None:
         if done.code in WANTS_PROTECTION:
             raise NoResult(f"the root DSE needs a protected connection: {done.text()}")
+        if done.code in UNFINISHED:
+            raise NoResult(f"the root DSE search did not finish: {done.text()}")
         # Refused before anything: the directory is closed to anonymous clients.
     elif bases := search_bases(attributes):  # else nothing to search
         budget = SIZE_LIMIT

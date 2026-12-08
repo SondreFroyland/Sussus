@@ -2965,7 +2965,11 @@ names already read; root DSE references had no count; the lab canary named entri
 check never read (the tree now puts the people first); two healthchecks did not tell
 their variant from the open one; the total-cap test never reached the cap; the High test
 did not check the severity band; and the docs said 389/3268 where the check runs on
-every port named `ldap`. Mutants of each fix make the unit tests fail.
+every port named `ldap`. A second round on those fixes found three more, fixed too: a
+search cut off at the shared name budget with only its base read was "no finding" (now a
+`NoResult`); a root DSE answered busy, unavailable and the like was "no finding" (now a
+`NoResult`); and a reset, or the reference cap, after names below the base threw them
+away (now the finding). Mutants of each fix make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

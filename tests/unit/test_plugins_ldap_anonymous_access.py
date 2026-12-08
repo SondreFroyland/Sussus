@@ -148,11 +148,14 @@ class FakeSession:
         self.stream = stream
         self.sent: list[bytes] = []
         self.taken = 0
+        self.reset = False  # raise ConnectionResetError at the end of the stream
 
     async def send(self, data: bytes) -> None:
         self.sent.append(data)
 
     def _take(self, count: int) -> bytes:
+        if not self.stream and self.reset:
+            raise ConnectionResetError("reset by peer")
         data, self.stream = self.stream[:count], self.stream[count:]
         self.taken += len(data)
         return data
@@ -504,7 +507,7 @@ async def test_the_name_budget_holds_across_contexts() -> None:
     stream = bind_ok() + root(contexts=contexts)
     stream += b"".join(entries(M.SEARCH_ID + i, c) + done(M.SEARCH_ID + i)
                        for i, c in enumerate(contexts[:3]))  # fmt: skip
-    with pytest.raises(NoResult, match="1 naming context not searched"):
+    with pytest.raises(NoResult, match="stopped reading the search of dc=c after 1 entry"):
         await run(stream)
     ctx = FakeContext(stream)
     with pytest.raises(NoResult):
@@ -519,3 +522,39 @@ async def test_a_default_naming_context_is_the_only_base() -> None:
     summaries, ctx = await run(stream)
     assert summaries == [] and sent_ids(ctx) == [1, 2, 4, 5]
     assert OPEN in ctx.session.sent[2]
+
+
+async def test_a_search_cut_off_by_the_name_budget_is_a_gap() -> None:
+    """Two contexts showing only their base leave one name for the third: its base."""
+    contexts = (b"dc=a", b"dc=b", b"dc=c")
+    stream = bind_ok() + root(contexts=contexts)
+    stream += entries(M.SEARCH_ID, b"dc=a") + done(M.SEARCH_ID)
+    stream += entries(M.SEARCH_ID + 1, b"dc=b") + done(M.SEARCH_ID + 1)
+    stream += entries(M.SEARCH_ID + 2, b"dc=c", b"ou=x,dc=c") + done(M.SEARCH_ID + 2, 4)
+    with pytest.raises(NoResult, match="stopped reading the search of dc=c after 1 entry"):
+        await run(stream)
+
+
+@pytest.mark.parametrize("code", sorted(M.UNFINISHED))
+async def test_a_root_dse_that_did_not_finish_is_no_result(code: int) -> None:
+    with pytest.raises(NoResult, match="the root DSE search did not finish"):
+        await run(bind_ok() + done(M.ROOT_DSE_ID, code))
+
+
+async def test_a_reset_after_readable_names_keeps_them() -> None:
+    ctx = FakeContext(bind_ok() + root() + entries(M.SEARCH_ID, BASE, b"ou=x," + BASE))
+    ctx.session.reset = True
+    [found] = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert "listed at least 2 entries" in found.summary
+    assert "the server reset the connection (ConnectionResetError)" in found.excerpt
+    ctx = FakeContext(bind_ok() + root() + entries(M.SEARCH_ID, BASE))
+    ctx.session.reset = True
+    with pytest.raises(NoResult, match="reset the connection"):
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+
+
+async def test_too_many_references_after_readable_names_keep_the_finding() -> None:
+    refs = b"".join(reference(M.SEARCH_ID) for _ in range(M.MAX_REFERENCES + 1))
+    stream = bind_ok() + root() + entries(M.SEARCH_ID, BASE, b"ou=x," + BASE) + refs
+    [summary], _ = await run(stream)
+    assert "listed at least 2 entries under dc=lab,dc=example, 1 of them below" in summary

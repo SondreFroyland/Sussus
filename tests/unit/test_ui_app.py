@@ -8,13 +8,14 @@ from __future__ import annotations
 import http.server
 import json
 import re
+import sqlite3
 import sys
 import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlencode
 
 import pytest
@@ -22,6 +23,7 @@ import yaml
 
 from sussus.audit.log import verify_audit_log
 from sussus.discovery.models import Host
+from sussus.service.scan import store_path_for
 from sussus.store.db import EngagementStore
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest, UiResponse
@@ -892,3 +894,138 @@ def test_new_scan_fetches_keys_pins_only_ticked_ones_and_logs_in_once(
          "port": ssh_lab.port, "host_keys": [line]},
     ]  # fmt: skip
     assert verify_audit_log(tmp_path / "audit" / f"{engagement_id}.jsonl").ok
+
+
+# -- the session file for 'session: cookie' web targets -----------------------------------
+
+SESSION_VALUE = "v4lue-never-logged"
+
+
+class _CookieHandler(http.server.BaseHTTPRequestHandler):
+    cookies: ClassVar[list[str | None]] = []
+
+    def _answer(self, with_body: bool) -> None:
+        _CookieHandler.cookies.append(self.headers.get("Cookie"))
+        page = b"<html><head><title>t</title></head><body>ok</body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        if with_body:
+            self.wfile.write(page)
+
+    def do_GET(self) -> None:
+        self._answer(True)
+
+    def do_HEAD(self) -> None:
+        self._answer(False)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def cookie_port() -> Iterator[int]:
+    _CookieHandler.cookies = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _CookieHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def _session_engagement(ui: UiApp, port: int) -> str:
+    target = {"url": f"http://127.0.0.1:{port}/", "environment": "test", "session": "cookie"}
+    data = engagement_dict(
+        ["127.0.0.1"], web={"level": "passive", "auto_targets": False, "targets": [target]}
+    )
+    now = datetime.now(UTC)
+    data["engagement"]["window"] = {
+        "start": (now - timedelta(hours=1)).isoformat(),
+        "end": (now + timedelta(hours=2)).isoformat(),
+    }
+    assert post(ui, "/engagements/import", {"yaml": yaml.safe_dump(data)}).status == 303
+    return str(data["engagement"]["id"])
+
+
+def _session_preview(ui: UiApp, engagement_id: str, port: int) -> tuple[str, str]:
+    form = {"profile": "web", "ports": str(port), "skip_discovery": "on"}
+    response = post(ui, f"/engagements/{engagement_id}/scan", form)
+    assert response.status == 200, body(response)
+    page = body(response)
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    assert pending, page
+    return pending.group(1), page
+
+
+def _assert_no_value(tmp_path: Path) -> None:
+    for path in tmp_path.rglob("*"):
+        if path.is_file() and path.name != "session.txt":
+            assert SESSION_VALUE.encode() not in path.read_bytes(), path
+
+
+def test_a_session_target_asks_for_the_session_file(
+    ui: UiApp, tmp_path: Path, cookie_port: int
+) -> None:
+    engagement_id = _session_engagement(ui, cookie_port)
+    pending, page = _session_preview(ui, engagement_id, cookie_port)
+    assert 'name="web_session_file"' in page
+    assert f"http://127.0.0.1:{cookie_port}/" in page
+    response = post(ui, "/start", {"pending": pending, "confirm": engagement_id})
+    assert response.status == 200
+    assert "Give the path of the session file" in body(response)
+    assert ui.job is None and _CookieHandler.cookies == []
+
+
+def test_no_session_field_without_a_session_target(ui: UiApp, http_port: int) -> None:
+    form = own_system_form(http_port, web_level="passive")
+    assert 'name="web_session_file"' not in body(post(ui, "/new", form))
+
+
+@posix_only
+def test_a_session_file_others_can_read_is_refused(
+    ui: UiApp, tmp_path: Path, cookie_port: int
+) -> None:
+    engagement_id = _session_engagement(ui, cookie_port)
+    pending, _ = _session_preview(ui, engagement_id, cookie_port)
+    session = tmp_path / "session.txt"
+    session.write_text(f"sid={SESSION_VALUE}\n", "utf-8")
+    session.chmod(0o644)
+    fields = {"pending": pending, "confirm": engagement_id, "web_session_file": str(session)}
+    response = post(ui, "/start", fields)
+    page = body(response)
+    assert response.status == 200 and "chmod 600" in page, page
+    assert str(session) in page  # the path is kept on the page; the value never is
+    assert SESSION_VALUE not in page
+    assert ui.job is None and _CookieHandler.cookies == []
+
+
+@posix_only
+def test_the_session_cookie_reaches_the_target_and_nothing_records_it(
+    ui: UiApp, tmp_path: Path, cookie_port: int
+) -> None:
+    engagement_id = _session_engagement(ui, cookie_port)
+    pending, _ = _session_preview(ui, engagement_id, cookie_port)
+    session = _private(tmp_path / "session.txt", f"sid={SESSION_VALUE}; theme=dark\n")
+    fields = {"pending": pending, "confirm": engagement_id, "web_session_file": str(session)}
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    assert f"sid={SESSION_VALUE}; theme=dark" in _CookieHandler.cookies  # positive control
+    log = tmp_path / "audit" / f"{engagement_id}.jsonl"
+    events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    authorized = next(e for e in events if e["event"] == "scan_authorized")
+    assert authorized["data"]["session"] == {"cookie_names": ["sid", "theme"]}
+    _assert_no_value(tmp_path)
+
+    # Resume asks for the file again: an interrupted scan's page has the field.
+    path = store_path_for(tmp_path / "engagements", engagement_id)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE scans SET status = 'interrupted' WHERE id = ?", (scan_id,))
+    page = body(get(ui, f"/scans/{engagement_id}/{scan_id}"))
+    assert 'name="web_session_file"' in page
+    response = post(ui, f"/scans/{engagement_id}/{scan_id}/resume", {"confirm": engagement_id})
+    assert response.status == 200
+    assert "Give the path of the session file" in body(response)

@@ -44,6 +44,9 @@ class OsRelease:
     codename: str
     id_like: tuple[str, ...]
     pretty_name: str
+    # NAME: the one field that tells CentOS Stream ("CentOS Stream") from CentOS Linux;
+    # both have ID=centos and the same VERSION_ID.
+    name: str = ""
 
     def record(self) -> dict[str, object]:
         return {
@@ -52,6 +55,7 @@ class OsRelease:
             "codename": self.codename,
             "id_like": list(self.id_like),
             "pretty_name": self.pretty_name,
+            "name": self.name,
         }
 
 
@@ -111,6 +115,7 @@ def parse_os_release(text: str) -> OsRelease | None:
         codename=fields.get("VERSION_CODENAME", "")[:64],
         id_like=tuple(w.lower() for w in fields.get("ID_LIKE", "").split()[:8]),
         pretty_name=fields.get("PRETTY_NAME", "")[:128],
+        name=fields.get("NAME", "")[:128],
     )
 
 

@@ -2879,6 +2879,23 @@ new lab host .186.
     `uname -r` (a `+rt` suffix is accepted, unchecked), `uname -r` on a booted Rocky or
     Alma machine, and a real `db sync` of the three sources.
 
+### Small gaps: CentOS Stream end of life, session file in the web UI, restrict (2026-12-08)
+
+- `os-eol` for the RHEL family had no test. Writing one turned up a bug: CentOS Stream
+  and CentOS Linux share `ID=centos` and `VERSION_ID` (checked on the stock images; only
+  `NAME` differs). Stream 8 was reported with CentOS Linux 8's end of life (2021-12-31
+  instead of 2024-05-31), and Stream 9 and 10 never got a finding, because the `centos`
+  product has no cycle 9 or 10. os-release's `NAME` is now kept (`OsRelease.name`, in the
+  report's `os` record); `eol_product_name` sends `CentOS Stream` to `centos-stream`
+  (`PRETTY_NAME` decides for older records). The IDs of Amazon Linux, openSUSE Leap,
+  Oracle Linux, Fedora and RHEL UBI were checked against the table on stock images.
+- Web UI: an imported engagement with a `session: cookie` target gets a session-file
+  path on the confirmation page and the resume form, read like `--web-session-file`.
+  The path is not remembered (unlike the SSH credentials file): a session is short-lived
+  and belongs to one engagement. The New-scan form still writes no such target.
+- `restrict,from=` on the scan key: verified on the Debian, Alpine, Rocky and Alma lab
+  images (`docs/ssh-scan-account.md` section 9); the committed images keep the plain key.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

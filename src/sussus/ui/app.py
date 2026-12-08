@@ -44,6 +44,7 @@ from sussus.engagement.models import (
     parse_engagement,
 )
 from sussus.engagement.ssh import SshPlan, parse_host_key
+from sussus.engagement.web import WebPlan
 from sussus.findings.verdict import LEVELS
 from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
@@ -83,6 +84,7 @@ from sussus.service.scan import (
     ssh_credential_names,
     ssh_plan,
     store_path_for,
+    web_plan,
     write_dry_run,
 )
 from sussus.ssh.credentials import (
@@ -97,6 +99,7 @@ from sussus.ui.http import UiRequest, UiResponse, html, json_response, redirect
 from sussus.ui.i18n import Lang, t
 from sussus.ui.jobs import ScanJob, progress
 from sussus.ui.security import REPORT_CSP, Gate, harden
+from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 
 log = structlog.get_logger(__name__)
 
@@ -191,6 +194,25 @@ def _production(form: dict[str, list[str]]) -> Callable[[str], str]:
     """The answer to the production warning: the page's checkbox."""
     ticked = _first(form, "confirm_production") == "on"
     return lambda _question: "yes" if ticked else ""
+
+
+def _session_targets(plan: WebPlan) -> list[str]:
+    """Web targets of a scan that get the operator's session cookie."""
+    return [t.url for t in plan.targets if t.session == "cookie"] if plan.enabled else []
+
+
+def _web_session(plan: WebPlan, form: dict[str, list[str]]) -> SessionCookie | None:
+    """The session file named on the page, read as the CLI reads --web-session-file.
+    None when no target wants one; the request's own check refuses a file then."""
+    if not _session_targets(plan):
+        return None
+    raw = _first(form, "web_session_file")
+    if not raw:
+        raise ScanRefused(t("web_session_missing"))
+    try:
+        return read_session_file(Path(raw).expanduser())
+    except SessionFileError as exc:
+        raise ScanRefused(f"Session file: {exc}") from None
 
 
 def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
@@ -859,9 +881,23 @@ class UiApp:
             audit_head=audit_head,
             yaml_text=loaded.raw.decode("utf-8", "replace"),
             ssh=self._ssh_view(plan, form, asked) if plan.enabled else None,
+            web_session=self._session_view(web_plan(loaded, pending.profile), form),
             # The engagement logs in, but this profile does not: say so.
             ssh_capped=loaded.engagement.ssh.level != "off" and not plan.enabled,
         )
+
+    def _session_view(
+        self, plan: WebPlan, form: dict[str, list[str]] | None
+    ) -> dict[str, Any] | None:
+        """The session-file field, when a web target has ``session: cookie``. The
+        path is sent back after a failed attempt; the file's content never is."""
+        targets = _session_targets(plan)
+        if not targets:
+            return None
+        return {
+            "targets": targets,
+            "path": _first(form, "web_session_file") if form is not None else "",
+        }
 
     def _ssh_view(
         self,
@@ -959,6 +995,7 @@ class UiApp:
                 pending, notes=[], errors=[exc.message], form=form, asked=exc.asked
             )
         try:
+            request.web_session = _web_session(request.web, form)
             # The operator typed the id on the page: the same check as the CLI prompt.
             confirmed_by = confirm(
                 request, None, lambda _question: typed, production_prompt=_production(form)
@@ -1077,6 +1114,7 @@ class UiApp:
         asked: list[tuple[str, str]] | None = None,
     ) -> UiResponse:
         data = self._progress(engagement_id, scan_id)
+        resume_web = self._resume_web(engagement_id, scan_id)
         scans = [s for s in self._scans(engagement_id) if s.id != scan_id]
         reports = [
             g
@@ -1094,7 +1132,10 @@ class UiApp:
             others=list(reversed(scans)),
             reports=reports,
             errors=errors,
-            production=self._production_labels(engagement_id, scan_id),
+            production=[
+                target.label for target in (resume_web.production_targets if resume_web else [])
+            ],
+            web_session=self._session_view(resume_web, form) if resume_web else None,
             ssh=self._resume_ssh(engagement_id, scan_id, form, asked),
         )
 
@@ -1212,13 +1253,13 @@ class UiApp:
             return None
         return self._ssh_view(loaded.engagement.ssh.plan(level), form, asked)
 
-    def _production_labels(self, engagement_id: str, scan_id: str) -> list[str]:
-        """Production web targets a resume of this scan would need a yes for."""
+    def _resume_web(self, engagement_id: str, scan_id: str) -> WebPlan | None:
+        """The web plan a resume of this scan would run (its recorded profile's cap)."""
         try:
             loaded = self._load_engagement(engagement_id)
             store = EngagementStore.read_only(self._store_path(engagement_id))
         except (ScanRefused, sqlite3.Error):
-            return []
+            return None
         try:
             profile = store.scan_info(scan_id).get("profile") or {}
         except sqlite3.Error:
@@ -1226,11 +1267,10 @@ class UiApp:
         finally:
             store.close()
         cap = profile.get("web", "full")
-        plan = loaded.engagement.web.plan(
+        return loaded.engagement.web.plan(
             cap if cap in ("off", "passive", "active", "full") else "full",
             allow_intrusive=bool(profile.get("web_intrusive", True)),
         )
-        return [t.label for t in plan.production_targets]
 
     def _stop(self, engagement_id: str, scan_id: str) -> UiResponse:
         job = self.job
@@ -1281,6 +1321,7 @@ class UiApp:
                 profile=profile,
             )
             request.ssh_credentials = self._ssh_credentials(loaded, profile, form)
+            request.web_session = _web_session(request.web, form)
             typed = _first(form, "confirm")
             confirmed_by = confirm(
                 request, None, lambda _question: typed, production_prompt=_production(form)

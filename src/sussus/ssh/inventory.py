@@ -186,6 +186,7 @@ class SshHostResult:
                 codename=os_data["codename"],
                 id_like=tuple(os_data["id_like"]),
                 pretty_name=os_data["pretty_name"],
+                name=os_data.get("name", ""),  # recorded since 2026-12-08
             ),
             kernel=None if kernel is None else Kernel(**kernel),
             package_format=data.get("package_format"),

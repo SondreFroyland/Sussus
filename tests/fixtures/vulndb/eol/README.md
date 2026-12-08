@@ -16,6 +16,11 @@ The MIT text requires the copyright notice and permission notice to accompany co
 | `product_debian.json` | <https://endoflife.date/api/v1/products/debian> | None. Byte-identical (7239 bytes). Has `codename`, `isEoas` / `eoasFrom`, `isEoes` / `eoesFrom` (including `null` values). |
 | `product_ubuntu.json` | <https://endoflife.date/api/v1/products/ubuntu> | None. Fetched 2026-12-06 (`generated_at` 2026-12-06T12:02:39Z, 17481 bytes, ends with LF); a fetch later that day was equal apart from `generated_at`. |
 | `product_alpine-linux.json` | <https://endoflife.date/api/v1/products/alpine-linux> | None. Fetched 2026-12-06 (same `generated_at`, 9556 bytes, ends with LF); checked the same way. |
+| `product_rhel.json` | <https://endoflife.date/api/v1/products/rhel> | None. Fetched 2026-12-08 (`generated_at` 2026-12-07T21:36:59Z, 3675 bytes). |
+| `product_rocky-linux.json` | <https://endoflife.date/api/v1/products/rocky-linux> | None. Fetched 2026-12-08 (`generated_at` 2026-12-07T21:36:59Z, 1632 bytes). |
+| `product_almalinux.json` | <https://endoflife.date/api/v1/products/almalinux> | None. Fetched 2026-12-08 (`generated_at` 2026-12-07T21:36:59Z, 1629 bytes). |
+| `product_centos.json` | <https://endoflife.date/api/v1/products/centos> | None. Fetched 2026-12-08 (`generated_at` 2026-12-07T21:36:59Z, 2003 bytes). |
+| `product_centos-stream.json` | <https://endoflife.date/api/v1/products/centos-stream> | None. Fetched 2026-12-08 (`generated_at` 2026-12-07T21:36:59Z, 1323 bytes). |
 | `product_iphone.trimmed.json` | <https://endoflife.date/api/v1/products/iphone> | `result.releases` cut to the first 2 and the last 1 of the original list. Re-serialised as compact JSON. Shows `isDiscontinued` / `discontinuedFrom`, `"latest": null`, a non-null `custom` object and an empty `identifiers` array. |
 | `identifiers_cpe.trimmed.json` | <https://endoflife.date/api/v1/identifiers/cpe> | `result` cut to the first 6 of 510 entries. `total` left at 510. Re-serialised as compact JSON. |
 

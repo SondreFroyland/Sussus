@@ -69,7 +69,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `SUSSUS_CHROMIUM`), form POST only via `net/forms.py` with a `SubmissionPermit`,
   `--web-session-file`, `--confirm-production`. Lab webapp on .130/.131
   (`lab/compose.d/webapp.yml`). Milestone 8 review: decision log entry in ARCHITECTURE.
-  Not run on Windows/WSL; the web UI has no session-file field.
+  Not run on Windows/WSL. The web UI takes the session file's path since 2026-12-08
+  (imported engagements; `_web_session` in `ui/app.py`).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent
@@ -142,7 +143,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   merged (cf8b8cf).
 - Scan-account guide (2026-12-07): `docs/ssh-scan-account.md` (account, `restrict,from=` key,
   sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
-  sudo 1.9.15p5) with Sussus's command texts; `restrict` not tried on the lab images.
+  sudo 1.9.15p5) with Sussus's command texts; `restrict,from=` also on the Debian, Alpine, Rocky
+  and Alma lab images (2026-12-08, scratch lab).
 - Windows/SMB (2026-12-07, branch `claude/nice-pasteur-n3z7rq`; decision log "Windows/SMB:
   MS17-010, silent SMB checks, NoResult"): `smb-ms17-010` (52 checks; native, anonymous null
   session only, rule 3 exception), `NoResult` in the plugin API (coverage gap; a per-host

@@ -182,6 +182,37 @@ def test_web_target_outside_the_targets_is_reported(tmp_path: Path) -> None:
     assert any("not listed in scope.include" in p for p in info.value.problems)
 
 
+def test_session_cookie_only_on_the_targets_marked(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="passive",
+        web_targets=["http://192.168.1.10:8080/app/", "http://192.168.1.10/"],
+        web_session_targets=[" http://192.168.1.10:8080/app/ "],
+    )
+    loaded = build(draft, NOW, tmp_path / "e.yaml")
+    sessions = [t.session for t in loaded.engagement.web.targets]
+    assert sessions == ["cookie", "none"]
+    assert loaded.raw.count(b"session: cookie") == 1
+
+
+def test_session_cookie_target_must_be_a_web_target(tmp_path: Path) -> None:
+    # A typo would otherwise send the cookie nowhere, or a near miss somewhere else.
+    draft = _own(
+        web_level="passive",
+        web_targets=["http://192.168.1.10/app/"],
+        web_session_targets=["http://192.168.1.10/"],
+    )
+    with pytest.raises(DraftError) as info:
+        build(draft, NOW, tmp_path / "e.yaml")
+    assert info.value.problems == [
+        "session cookie target http://192.168.1.10/ is not one of the web targets"
+    ]
+
+
+def test_session_cookie_targets_ignored_when_web_is_off(tmp_path: Path) -> None:
+    draft = _own(web_session_targets=["http://192.168.1.10/"])
+    assert b"web:" not in build(draft, NOW, tmp_path / "e.yaml").raw
+
+
 # -- the ssh section (docs/ssh-ui-new-scan.md) -----------------------------------------
 
 

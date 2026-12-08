@@ -212,8 +212,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3
-  names read, stored as a count and a hash; every naming context (at most 4) unless the root
-  DSE names a default. Lab .190-.194 and .198 (`lab/compose.d/ldap.yml`, OpenLDAP);
+  names read, stored as a count and a hash; every naming context (at most 4), on AD only the
+  default. Lab .190-.194 and .198 (`lab/compose.d/ldap.yml`, OpenLDAP);
   Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
   against a scratch IPv4 lab and an adversarial review; not on a Windows DC, not in the lab job.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.

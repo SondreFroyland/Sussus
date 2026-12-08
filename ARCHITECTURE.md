@@ -2910,8 +2910,9 @@ How it works (module docstring for the details):
   byte for byte (unit test). Caps: 64 KiB per message, 256 KiB per connection, ten
   references (never followed), three entries read whatever the server's limit is (Samba
   ignores sizeLimit and streamed every entry).
-- Base: `defaultNamingContext` alone when the root DSE names one, else each
-  `namingContexts` value in turn (at most four) until one is readable; never a guessed DN.
+- Base: on Active Directory `defaultNamingContext` alone; elsewhere each naming context in
+  turn (the default first when the root DSE names one, as 389 Directory Server does with
+  its first suffix), at most four, until one is readable; never a guessed DN.
   Each search asks for no more entries than the check may still read, so the three-name
   limit holds across them. Contexts left unsearched (the cap, or the names used up) are a
   `NoResult` when nothing was found.
@@ -2969,7 +2970,11 @@ every port named `ldap`. A second round on those fixes found three more, fixed t
 search cut off at the shared name budget with only its base read was "no finding" (now a
 `NoResult`); a root DSE answered busy, unavailable and the like was "no finding" (now a
 `NoResult`); and a reset, or the reference cap, after names below the base threw them
-away (now the finding). Mutants of each fix make the unit tests fail.
+away (now the finding). A third round found two: 389 DS names a default naming context
+too, so its other suffixes went unsearched (the default alone is now for Active Directory
+only), and a message broken by a close after names below the base threw them away (now
+the finding, as after a close between messages). Mutants of each fix make the unit tests
+fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

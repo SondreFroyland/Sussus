@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "plugin": "ldap-anonymous-access",
+  "address": "172.28.0.192",
+  "hostname": null,
+  "service": {
+    "port": 389,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ldap",
+    "product": "OpenLDAP",
+    "version": "2.2.X - 2.3.X",
+    "extra_info": "",
+    "os_hint": "",
+    "banner": "OpenLDAP 2.2.X - 2.3.X",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openldap:openldap:*:*:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "send",
+          "data": "MAwCAQFgBwIBAwQAgAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MCU="
+        },
+        {
+          "op": "read_exactly",
+          "max": 37,
+          "data": "AgEBYSAKATAEAAQZYW5vbnltb3VzIGJpbmQgZGlzYWxsb3dlZA=="
+        },
+        {
+          "op": "send",
+          "data": "MG4CAQJjaQQACgEACgEAAgEAAgEFAQEAhwtvYmplY3RDbGFzczBJBA5uYW1pbmdDb250ZXh0cwQUZGVmYXVsdE5hbWluZ0NvbnRleHQEFXN1cHBvcnRlZENhcGFiaWxpdGllcwQKdmVuZG9yTmFtZQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MCM="
+        },
+        {
+          "op": "read_exactly",
+          "max": 35,
+          "data": "AgECZR4KATUEAAQXYXV0aGVudGljYXRpb24gcmVxdWlyZWQ="
+        },
+        {
+          "op": "send",
+          "data": "MAUCAQVCAA=="
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 0,
+    "note": "lab ldap-authc: bind_anon disallowed and authc required; 53 everywhere"
+  }
+}

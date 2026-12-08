@@ -1,0 +1,7 @@
+# osixia/openldap 1.5.0 and Bitnami (LDAP_ALLOW_ANON_BINDING=yes) style: users read, anonymous
+# nothing. rootDSE stays readable (frontend ACL); a search of the suffix answers noSuchObject (32).
+dn: olcDatabase={1}mdb,cn=config
+changetype: modify
+replace: olcAccess
+olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none
+olcAccess: {1}to * by users read by * none

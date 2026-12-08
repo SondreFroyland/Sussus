@@ -230,6 +230,43 @@ def test_web_exclude_must_be_a_path(tmp_path: Path) -> None:
     ]
 
 
+def test_web_exclude_per_target_adds_to_the_shared_list(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="passive",
+        web_targets=["http://192.168.1.10/app/", "http://192.168.1.10:8080/"],
+        web_exclude=["/app/logout"],
+        web_target_exclude={"http://192.168.1.10/app/": ["/app/private/", "/app/logout"]},
+    )
+    targets = build(draft, NOW, tmp_path / "e.yaml").engagement.web.targets
+    assert [t.exclude for t in targets] == [("/app/logout", "/app/private/"), ("/app/logout",)]
+
+
+def test_web_exclude_per_target_must_name_a_web_target(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="passive",
+        web_targets=["http://192.168.1.10/app/"],
+        web_target_exclude={"http://192.168.1.10/": ["/admin/"]},
+    )
+    with pytest.raises(DraftError) as info:
+        build(draft, NOW, tmp_path / "e.yaml")
+    assert info.value.problems == [
+        "excluded paths for http://192.168.1.10/: not one of the web targets"
+    ]
+
+
+def test_web_exclude_per_target_limit(tmp_path: Path) -> None:
+    url = "http://192.168.1.10/"
+    draft = _own(
+        web_level="passive",
+        web_targets=[url],
+        web_exclude=[f"/a{i}" for i in range(30)],
+        web_target_exclude={url: [f"/b{i}" for i in range(21)]},
+    )
+    with pytest.raises(DraftError) as info:
+        build(draft, NOW, tmp_path / "e.yaml")
+    assert info.value.problems == [f"excluded paths for {url}: 51, at most 50 per target"]
+
+
 def test_session_cookie_targets_ignored_when_web_is_off(tmp_path: Path) -> None:
     draft = _own(web_session_targets=["http://192.168.1.10/"])
     assert b"web:" not in build(draft, NOW, tmp_path / "e.yaml").raw

@@ -293,6 +293,10 @@ _EN: dict[str, str] = {
     ),
     "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
     "web_exclude": "Paths never requested on any web application (path prefixes, e.g. /app/admin/)",
+    "web_target_exclude": (
+        "Paths never requested on one application: a base URL from the list above, then "
+        "its paths, one application per line"
+    ),
     "web_session_targets": (
         "Log in with a session cookie: web applications from the list above, one per line"
     ),

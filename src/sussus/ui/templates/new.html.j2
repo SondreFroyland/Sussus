@@ -99,6 +99,8 @@
   <input id="web_forms_allow" name="web_forms_allow" value="{{ values.web_forms_allow }}" class="mono" placeholder="/comments">
   <label for="web_exclude">{{ t("web_exclude") }}</label>
   <input id="web_exclude" name="web_exclude" value="{{ values.web_exclude }}" class="mono" placeholder="/app/admin/ /app/logout">
+  <label for="web_target_exclude">{{ t("web_target_exclude") }}</label>
+  <textarea id="web_target_exclude" name="web_target_exclude" rows="2" class="mono" placeholder="https://app.example/ /app/admin/ /app/logout">{{ values.web_target_exclude }}</textarea>
   <label for="web_session_targets">{{ t("web_session_targets") }}</label>
   <textarea id="web_session_targets" name="web_session_targets" rows="2" class="mono" placeholder="https://app.example/">{{ values.web_session_targets }}</textarea>
   <p class="help">{{ t("web_session_targets_help") }}</p>

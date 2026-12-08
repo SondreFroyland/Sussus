@@ -215,6 +215,17 @@ def _web_session(plan: WebPlan, form: dict[str, list[str]]) -> SessionCookie | N
         raise ScanRefused(f"Session file: {exc}") from None
 
 
+def _per_target(text: str) -> dict[str, list[str]]:
+    """``<url> <path> <path> ...`` per line: the paths one web target never requests.
+    A URL given on two lines gets the paths of both."""
+    result: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        words = split_entries(line)
+        if words:
+            result.setdefault(words[0], []).extend(words[1:])
+    return result
+
+
 def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
     values = form.get(name)
     return values[-1].strip() if values else default
@@ -592,6 +603,7 @@ class UiApp:
         draft.web_forms_allow = split_entries(_first(form, "web_forms_allow"))
         draft.web_session_targets = split_entries(_first(form, "web_session_targets"))
         draft.web_exclude = split_entries(_first(form, "web_exclude"))
+        draft.web_target_exclude = _per_target(_first(form, "web_target_exclude"))
         ssh_level = _first(form, "ssh_level", "off")
         draft.ssh_level = (
             "inventory"
@@ -657,6 +669,7 @@ class UiApp:
             "web_forms_allow": "",
             "web_session_targets": "",
             "web_exclude": "",
+            "web_target_exclude": "",
             "ssh_level": "off",
             "ssh_sudo": "",
             "ssh_known_hosts": "",

@@ -122,6 +122,8 @@ class EngagementDraft:
     web_forms_allow: list[str] = field(default_factory=list)  # level "full" only
     # Path prefixes never requested on any web target (``exclude``), e.g. /app/logout.
     web_exclude: list[str] = field(default_factory=list)
+    # More prefixes for one web target only: base URL (one of ``web_targets``) -> paths.
+    web_target_exclude: dict[str, list[str]] = field(default_factory=dict)
     # Web targets that get ``session: cookie`` (section 7.3): each one of ``web_targets``.
     # The cookie itself is never part of the draft; it comes from a file at scan time.
     web_session_targets: list[str] = field(default_factory=list)
@@ -270,8 +272,9 @@ def _web_data(draft: EngagementDraft) -> dict[str, Any]:
         target: dict[str, Any] = {"url": url.strip(), "environment": draft.web_environment}
         if url.strip() in sessions:
             target["session"] = "cookie"
-        if draft.web_exclude:
-            target["exclude"] = list(draft.web_exclude)
+        exclude = _target_exclude(draft, url)
+        if exclude:
+            target["exclude"] = exclude
         if draft.web_level == "full" and draft.web_forms_allow:
             target["forms"] = {"allow": list(draft.web_forms_allow)}
         targets.append(target)
@@ -281,6 +284,15 @@ def _web_data(draft: EngagementDraft) -> dict[str, Any]:
     if targets:
         data["targets"] = targets
     return data
+
+
+MAX_EXCLUDE = 50  # the model's limit per target
+
+
+def _target_exclude(draft: EngagementDraft, url: str) -> list[str]:
+    """The shared prefixes, then the target's own, each once, in the order typed."""
+    own = draft.web_target_exclude.get(url.strip(), [])
+    return list(dict.fromkeys([*draft.web_exclude, *own]))
 
 
 def _session_problems(draft: EngagementDraft) -> list[str]:
@@ -303,12 +315,24 @@ def _exclude_problems(draft: EngagementDraft) -> list[str]:
     """The model's own rule for ``exclude``, said in words a form can show."""
     if draft.web_level == "off":
         return []
-    return [
+    listed = {url.strip() for url in draft.web_targets}
+    paths = [*draft.web_exclude, *(p for ps in draft.web_target_exclude.values() for p in ps)]
+    problems = [
         f"excluded path {path}: write a path prefix that starts with / "
         "(no host, no spaces, no ? or #)"
-        for path in draft.web_exclude
+        for path in dict.fromkeys(paths)
         if not _EXCLUDE.fullmatch(path)
     ]
+    for url in draft.web_target_exclude:
+        if url.strip() not in listed:
+            problems.append(f"excluded paths for {url.strip()}: not one of the web targets")
+    for url in draft.web_targets:
+        count = len(_target_exclude(draft, url))
+        if count > MAX_EXCLUDE:
+            problems.append(
+                f"excluded paths for {url.strip()}: {count}, at most {MAX_EXCLUDE} per target"
+            )
+    return problems
 
 
 def render_yaml(data: dict[str, Any], now: datetime) -> bytes:

@@ -722,9 +722,10 @@ of levels 1 to 3 were found (stored and POST-reflected XSS, verified CSRF among 
 application and nothing was stored. Four requests to .131 did carry `sid`: the contained
 browser's own cookie jar, holding the cookie the lab app hands out on `/app/` to everyone
 (the browser passes the page's own cookies on, as a browser does). The value was in no file
-Sussus wrote; the audit named the cookies (`sid`, `opmark`) at start and at resume. The
-New-scan form has no `exclude` field, so the crawl requested `/app/private/notes`, which the
-lab engagements exclude by hand; a GET there changes nothing.
+Sussus wrote; the audit named the cookies (`sid`, `opmark`) at start and at resume. In that
+run the New-scan form had no `exclude` field yet, so the crawl requested `/app/private/notes`
+(the lab engagements exclude it by hand; a GET there changes nothing). The form has one since:
+see the next paragraph.
 
 ### 7.4 Rule wording
 

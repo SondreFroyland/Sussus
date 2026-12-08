@@ -171,6 +171,14 @@ progress without one); otherwise a host's ports count when its scan ends.
 One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
 side would double the load on a target.
 
+### Excluded paths
+
+The *New scan* form's "Paths never requested" field takes path prefixes (`/app/admin/`
+`/app/logout`, separated by spaces, commas or new lines) and writes them as `exclude` on
+every web target, like the form-paths field. Each must start with `/` and hold no host,
+space, `?` or `#`; another entry refuses the form and names it. The engagement summary
+lists them per target ("never requests ...").
+
 ### Web session cookie
 
 A web target with `session: cookie` comes from an imported engagement or from the *New

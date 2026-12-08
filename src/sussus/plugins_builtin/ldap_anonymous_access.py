@@ -309,7 +309,7 @@ class Reader:
         self.session = session
         self.total = 0
 
-    async def _exactly(self, count: int) -> bytes:
+    async def exactly(self, count: int) -> bytes:
         self.total += count
         if self.total > MAX_TOTAL:
             raise Unreadable(f"more than {MAX_TOTAL // 1024} KiB")
@@ -318,7 +318,7 @@ class Reader:
     async def message(self) -> Message | None:
         """The next message, or None when the server closed the connection between two
         (or went silent for ``WAIT`` seconds, which a session read cannot tell apart)."""
-        head = await self._exactly(2)
+        head = await self.exactly(2)
         if not head:
             return None
         if len(head) < 2 or head[0] != SEQUENCE:
@@ -326,7 +326,7 @@ class Reader:
         if head[1] < 0x80:
             length = head[1]
         elif 0x81 <= head[1] <= 0x84:
-            octets = await self._exactly(head[1] & 0x7F)
+            octets = await self.exactly(head[1] & 0x7F)
             if len(octets) < head[1] & 0x7F:
                 raise Unreadable("closed inside a message")
             length = int.from_bytes(octets, "big")
@@ -334,7 +334,7 @@ class Reader:
             raise Unreadable(f"length octet {head[1]:#04x}")
         if length > MAX_MESSAGE:
             raise Unreadable(f"a message of {length} bytes")
-        body = await self._exactly(length)
+        body = await self.exactly(length)
         if len(body) < length:
             raise Unreadable("closed inside a message")
         return parse_message(body)

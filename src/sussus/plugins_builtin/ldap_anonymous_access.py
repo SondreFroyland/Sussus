@@ -18,11 +18,11 @@ to 389 or the global catalog's 3268 whatever its name; nothing written:
    (dSHeuristics) but default permissions answers it with nothing;
 4. searches for ``(objectClass=*)``, made when the directory is not Active
    Directory, or when the people search succeeded with no entries (so never
-   after one that listed names or was refused). The base is
-   ``defaultNamingContext`` when the root DSE names one (Active Directory,
-   Samba AD), else each ``namingContexts`` value in turn, at most
-   ``MAX_CONTEXTS``, until one is readable: a delta-syncrepl provider lists its
-   closed ``cn=accesslog`` database before the data;
+   after one that listed names or was refused). On Active Directory the base
+   is ``defaultNamingContext``; elsewhere each naming context in turn (the
+   default first if the root DSE names one, as 389 Directory Server does), at
+   most ``MAX_CONTEXTS``, until one is readable: a delta-syncrepl provider lists
+   its closed ``cn=accesslog`` database before the data;
 5. an unbind (not after the server closed the connection).
 
 Every search is scope wholeSubtree with attribute list ``1.1`` (no attributes,
@@ -477,15 +477,31 @@ async def search(
         listing.ended = exc.why  # names already read still count
     except OSError as exc:  # a reset is a close too
         listing.ended = f"reset the connection ({type(exc).__name__})"
+    except Unreadable as exc:
+        # A close or a stall inside the next message, or a broken one: what was read
+        # still decides, as after a close between two messages.
+        if not (listing.readable() or (filter_ == PEOPLE and listing.names)):
+            raise
+        listing.ended = f"sent an unreadable answer ({exc})"
     return listing  # stopped after ``limit`` entries, or the server stopped: rest unread
 
 
 def search_bases(attributes: dict[str, list[bytes]]) -> list[bytes]:
-    """``defaultNamingContext`` alone when given, else the ``namingContexts`` values."""
-    default = [v for v in attributes.get("defaultnamingcontext", []) if v.strip()]
-    if default:
-        return default[:1]
-    return [v for v in attributes.get("namingcontexts", []) if v.strip()]
+    """The naming contexts to search, the default first.
+
+    Active Directory: ``defaultNamingContext`` alone (its other contexts are the
+    forest's configuration and schema). Elsewhere the default is only the first of the
+    ``namingContexts``: 389 Directory Server publishes one too, its first suffix."""
+    default = [v for v in attributes.get("defaultnamingcontext", []) if v.strip()][:1]
+    if default and AD_CAPABILITY in attributes.get("supportedcapabilities", []):
+        return default
+    seen = {_normal(d) for d in default}
+    contexts = []
+    for value in attributes.get("namingcontexts", []):
+        if value.strip() and _normal(value) not in seen:
+            seen.add(_normal(value))
+            contexts.append(value)
+    return default + contexts
 
 
 def _count(n: int, word: str, plural: str = "") -> str:

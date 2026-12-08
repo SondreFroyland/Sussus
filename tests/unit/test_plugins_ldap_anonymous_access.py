@@ -515,13 +515,23 @@ async def test_the_name_budget_holds_across_contexts() -> None:
     assert sent_ids(ctx) == [1, 2, 4, 5, 6, 7]  # three searches of 3, 2 and 1 names
 
 
-async def test_a_default_naming_context_is_the_only_base() -> None:
+async def test_a_default_naming_context_comes_first() -> None:
+    """389 Directory Server names its first suffix the default; the others still count."""
     attributes = {"defaultNamingContext": [OPEN], "namingContexts": [CLOSED, OPEN]}
     stream = bind_ok() + entry(M.ROOT_DSE_ID, b"", **attributes) + done(M.ROOT_DSE_ID)
+    stream += done(M.SEARCH_ID, 50) + entries(M.SEARCH_ID + 1, CLOSED, b"cn=1," + CLOSED)
+    stream += done(M.SEARCH_ID + 1)
+    [summary], ctx = await run(stream)
+    assert "under cn=accesslog, 1 of them below" in summary
+    assert OPEN in ctx.session.sent[2] and CLOSED in ctx.session.sent[3]
+    assert sent_ids(ctx) == [1, 2, 4, 5, 6]  # the default once, not twice
+
+
+async def test_on_active_directory_the_default_is_the_only_base() -> None:
+    stream = bind_ok() + root(active_directory=True, base=AD) + done(M.PEOPLE_ID)
     stream += done(M.SEARCH_ID, 32)
     summaries, ctx = await run(stream)
-    assert summaries == [] and sent_ids(ctx) == [1, 2, 4, 5]
-    assert OPEN in ctx.session.sent[2]
+    assert summaries == [] and sent_ids(ctx) == [1, 2, 3, 4, 5]
 
 
 async def test_a_search_cut_off_by_the_name_budget_is_a_gap() -> None:
@@ -558,3 +568,22 @@ async def test_too_many_references_after_readable_names_keep_the_finding() -> No
     stream = bind_ok() + root() + entries(M.SEARCH_ID, BASE, b"ou=x," + BASE) + refs
     [summary], _ = await run(stream)
     assert "listed at least 2 entries under dc=lab,dc=example, 1 of them below" in summary
+
+
+async def test_a_broken_message_after_readable_names_keeps_the_finding() -> None:
+    third = entry(M.SEARCH_ID, b"ou=y," + BASE)
+    stream = bind_ok() + root() + entries(M.SEARCH_ID, BASE, b"ou=x," + BASE) + third[:5]
+    [found] = await PLUGIN.run(FakeContext(stream))  # type: ignore[arg-type]
+    assert "listed at least 2 entries" in found.summary
+    assert "sent an unreadable answer (closed inside a message)" in found.excerpt
+    # Before any name below the base it still cannot tell.
+    with pytest.raises(NoResult, match="closed inside a message"):
+        await run(bind_ok() + root() + entries(M.SEARCH_ID, BASE) + third[:5])
+
+
+async def test_a_broken_message_after_listed_people_keeps_the_high_finding() -> None:
+    second = entry(M.PEOPLE_ID, PEOPLE_NAMES[1])
+    stream = bind_ok() + root(active_directory=True, base=AD)
+    stream += entries(M.PEOPLE_ID, PEOPLE_NAMES[0]) + second[:6]
+    [found] = await PLUGIN.run(FakeContext(stream))  # type: ignore[arg-type]
+    assert found.cvss_v31 == M.ACTIVE_DIRECTORY and "listed at least 1 entry" in found.summary

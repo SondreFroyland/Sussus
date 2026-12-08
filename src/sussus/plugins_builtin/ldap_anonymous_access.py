@@ -1,7 +1,7 @@
 """The LDAP directory answers a search from a client that has not authenticated.
 
-One TCP connection to an LDAP port (389, or the global catalog's 3268), at most
-five requests, nothing written:
+One TCP connection to a plain (non-TLS) port that discovery names ``ldap``, or
+to 389 or the global catalog's 3268 whatever its name; nothing written:
 
 1. an anonymous simple bind, version 3, zero-length name and zero-length
    password (RFC 4513 5.1.1). No credential is sent; the owner allowed this
@@ -16,25 +16,30 @@ five requests, nothing written:
 3. on Active Directory only, a search for ``(objectCategory=person)``: listed
    accounts are the High case. Samba AD with anonymous operations allowed
    (dSHeuristics) but default permissions answers it with nothing;
-4. a search for ``(objectClass=*)``, made when the directory is not Active
+4. searches for ``(objectClass=*)``, made when the directory is not Active
    Directory, or when the people search succeeded with no entries (so never
-   after one that listed names or was refused);
+   after one that listed names or was refused). The base is
+   ``defaultNamingContext`` when the root DSE names one (Active Directory,
+   Samba AD), else each ``namingContexts`` value in turn, at most
+   ``MAX_CONTEXTS``, until one is readable: a delta-syncrepl provider lists its
+   closed ``cn=accesslog`` database before the data;
 5. an unbind (not after the server closed the connection).
 
-Both searches use base ``defaultNamingContext`` (Active Directory, Samba AD)
-or else the first ``namingContexts`` value, scope wholeSubtree, sizeLimit 3,
-attribute list ``1.1`` (no attributes, only the names of the entries, RFC
-4511 4.5.1.8). The check reads at most three entry names in all, whatever the
-server's limit is (Samba ignores sizeLimit), and stores only their number and
-a hash of the names: a name such as ``uid=jdoe`` is personal data.
+Every search is scope wholeSubtree with attribute list ``1.1`` (no attributes,
+only the names of the entries, RFC 4511 4.5.1.8) and asks for no more entries
+than the check may still read. The check reads at most three entry names in
+all, whatever the server's limit is (Samba ignores sizeLimit), and stores
+only their number and a hash of the names: a name such as ``uid=jdoe`` is
+personal data.
 
 The finding needs an entry below the search base, or a sizeLimitExceeded
 answer with at least one entry (the server had more to give). The base
 entry alone is not enough: Active Directory and Samba with anonymous
 operations allowed but default permissions show only the head of the
-domain. References are counted, never followed (they name other servers).
-The result code and the diagnostic text never decide on their own (RFC 4511
-4.1.9: clients must not rely on the text).
+domain. Names read before the server closed the connection or went silent
+still count. References are counted, never followed (they name other
+servers). The result code and the diagnostic text never decide on their own
+(RFC 4511 4.1.9: clients must not rely on the text).
 
 Encodings: RFC 4511 Appendix B (IMPLICIT TAGS) and 5.1 (definite lengths
 only, primitive OCTET STRINGs, TRUE is FF), X.690 8.1.2 and 8.1.3 (one-octet
@@ -49,9 +54,12 @@ list the domain's users, the target list for password spraying. Every other
 directory gets the plugin's Medium.
 
 Plain LDAP only: LDAPS (636, 3269) and StartTLS need a TLS session the
-plugin API does not offer. A server that wants a protected connection
-before it answers (confidentialityRequired, strongerAuthRequired) is a
-``NoResult``.
+plugin API does not offer. When the check cannot tell, it raises
+``NoResult``: the server wants a protected connection (confidentialityRequired,
+strongerAuthRequired), is busy or unavailable, did not finish a search, closed
+the connection or went silent before answering (except right after refusing
+the anonymous bind for another reason, which is a closed directory), or sent
+an answer the protocol does not allow.
 """
 
 from __future__ import annotations
@@ -90,6 +98,7 @@ BIND_ID, ROOT_DSE_ID, PEOPLE_ID, SEARCH_ID, UNBIND_ID = 1, 2, 3, 4, 5
 SIZE_LIMIT = 3  # entries asked for, and the most the check reads (both searches together)
 TIME_LIMIT = 5  # seconds, asked of the server
 MAX_REFERENCES = 10
+MAX_CONTEXTS = 4  # naming contexts searched when the root DSE names no default
 MAX_MESSAGE = 64 * 1024  # one LDAPMessage
 MAX_TOTAL = 256 * 1024  # everything the server sends on the connection
 WAIT = 10.0
@@ -184,8 +193,8 @@ def directory_request(message_id: int, base: bytes, filter_: bytes, limit: int) 
     return search_request(message_id, base, 2, limit, TIME_LIMIT, filter_, (b"1.1",))
 
 
-def unbind_request() -> bytes:
-    return _message(UNBIND_ID, b"\x42\x00")  # UnbindRequest [APPLICATION 2] NULL
+def unbind_request(message_id: int = UNBIND_ID) -> bytes:
+    return _message(message_id, b"\x42\x00")  # UnbindRequest [APPLICATION 2] NULL
 
 
 # -- decoding --------------------------------------------------------------------------
@@ -332,6 +341,8 @@ class Reader:
             length = int.from_bytes(octets, "big")
         else:
             raise Unreadable(f"length octet {head[1]:#04x}")
+        if length == 0:
+            raise Unreadable("an empty LDAPMessage")  # and a session read needs >= 1 byte
         if length > MAX_MESSAGE:
             raise Unreadable(f"a message of {length} bytes")
         body = await self.exactly(length)
@@ -341,7 +352,7 @@ class Reader:
 
 
 class Ended(Exception):
-    """The server closed the connection or sent a Notice of Disconnection."""
+    """The server closed the connection, went silent or sent a Notice of Disconnection."""
 
     def __init__(self, why: str) -> None:
         super().__init__(why)
@@ -360,28 +371,51 @@ async def _answer(reader: Reader, message_id: int) -> Message:
     return message
 
 
+_SEPARATOR = re.compile(r"([,=+])")
+
+
+def _normal(dn: bytes) -> str:
+    """A DN folded for comparison: case and the spaces around separators do not count.
+
+    Linear in the length of the name (a server chooses it): split on the separators,
+    strip each piece. A backtracking pattern such as ``\\s*,\\s*`` is quadratic on a long
+    run of spaces and would hold the event loop."""
+    pieces = _SEPARATOR.split(dn.decode("utf-8", "replace"))
+    return "".join(piece.strip() for piece in pieces).casefold()
+
+
 @dataclass(slots=True)
 class Listing:
-    """What the directory search returned, as far as the check read it."""
+    """What one directory search returned, as far as the check read it."""
 
+    base: bytes
+    filter_text: str
     names: list[bytes] = field(default_factory=list)
     references: int = 0
     result: Result | None = None  # None when the check stopped reading first
+    ended: str = ""  # why the server stopped answering before SearchResultDone
+    limit: int = SIZE_LIMIT  # the sizeLimit asked for (what the check still may read)
 
-    def below(self, base: bytes) -> int:
-        return sum(1 for n in self.names if _normal(n) != _normal(base))
+    def below(self) -> int:
+        base = _normal(self.base)
+        return sum(1 for n in self.names if _normal(n) != base)
 
-    def readable(self, base: bytes) -> bool:
-        if self.below(base):
+    def readable(self) -> bool:
+        if self.below():
             return True
         # The server had more than it sent (its own limit was lower than the check's).
         code = None if self.result is None else self.result.code
         return bool(self.names) and code == SIZE_LIMIT_EXCEEDED
 
-
-def _normal(dn: bytes) -> str:
-    """A DN folded for comparison: case and the spaces around separators do not count."""
-    return re.sub(r"\s*([,=+])\s*", r"\1", dn.decode("utf-8", "replace")).strip().casefold()
+    def unsure(self) -> str:
+        """Why this search, not readable, says nothing either way; "" when it refused."""
+        if self.ended:
+            return f"the server {self.ended} during the search of {_clean(self.base, 200)}"
+        if self.result is not None and self.result.code in WANTS_PROTECTION:
+            return f"the search needs a protected connection: {self.result.text()}"
+        if self.result is not None and self.result.code in UNFINISHED:
+            return f"the search did not finish: {self.result.text()}"
+        return ""
 
 
 async def bind(reader: Reader) -> Result:
@@ -393,6 +427,7 @@ async def bind(reader: Reader) -> Result:
 
 async def root_dse(reader: Reader) -> tuple[dict[str, list[bytes]] | None, Result]:
     attributes: dict[str, list[bytes]] | None = None
+    references = 0
     while True:
         message = await _answer(reader, ROOT_DSE_ID)
         if message.op == SEARCH_DONE:
@@ -401,34 +436,46 @@ async def root_dse(reader: Reader) -> tuple[dict[str, list[bytes]] | None, Resul
             name, attributes = parse_entry(message.content)
             if name:
                 raise Unreadable("the root DSE answered with a named entry")
-        elif message.op != SEARCH_REFERENCE:
+        elif message.op == SEARCH_REFERENCE:
+            references += 1
+            if references > MAX_REFERENCES:
+                raise Unreadable(f"more than {MAX_REFERENCES} references to the root DSE")
+        else:
             raise Unreadable(f"answer {message.op:#04x} to the root DSE search")
 
 
-async def search(reader: Reader, message_id: int) -> Listing:
-    listing = Listing()
-    while len(listing.names) < SIZE_LIMIT:
-        message = await _answer(reader, message_id)
-        if message.op == SEARCH_DONE:
-            listing.result = parse_result(message.content)
-            return listing
-        if message.op == SEARCH_ENTRY:
-            listing.names.append(parse_entry(message.content)[0])
-        elif message.op == SEARCH_REFERENCE:
-            listing.references += 1
-            if listing.references > MAX_REFERENCES:
-                raise Unreadable(f"more than {MAX_REFERENCES} references")
-        else:
-            raise Unreadable(f"answer {message.op:#04x} to the search")
-    return listing  # stopped after SIZE_LIMIT entries: the rest is not read
+async def search(
+    session: Session, reader: Reader, message_id: int, listing: Listing, filter_: bytes,
+    limit: int,
+) -> Listing:  # fmt: skip
+    """Send one subtree search and read at most ``limit`` names of its answer."""
+    listing.limit = limit
+    await session.send(directory_request(message_id, listing.base, filter_, limit))
+    try:
+        while len(listing.names) < limit:
+            message = await _answer(reader, message_id)
+            if message.op == SEARCH_DONE:
+                listing.result = parse_result(message.content)
+                return listing
+            if message.op == SEARCH_ENTRY:
+                listing.names.append(parse_entry(message.content)[0])
+            elif message.op == SEARCH_REFERENCE:
+                listing.references += 1
+                if listing.references > MAX_REFERENCES:
+                    raise Unreadable(f"more than {MAX_REFERENCES} references")
+            else:
+                raise Unreadable(f"answer {message.op:#04x} to the search")
+    except Ended as exc:
+        listing.ended = exc.why  # names already read still count
+    return listing  # stopped after ``limit`` entries, or the server stopped: rest unread
 
 
-def search_base(attributes: dict[str, list[bytes]]) -> bytes | None:
-    for name in ("defaultnamingcontext", "namingcontexts"):
-        base = next((v for v in attributes.get(name, []) if v.strip()), None)
-        if base is not None:
-            return base
-    return None
+def search_bases(attributes: dict[str, list[bytes]]) -> list[bytes]:
+    """``defaultNamingContext`` alone when given, else the ``namingContexts`` values."""
+    default = [v for v in attributes.get("defaultnamingcontext", []) if v.strip()]
+    if default:
+        return default[:1]
+    return [v for v in attributes.get("namingcontexts", []) if v.strip()]
 
 
 def _count(n: int, word: str, plural: str = "") -> str:
@@ -439,21 +486,25 @@ def _count(n: int, word: str, plural: str = "") -> str:
 class Probe:
     bind: Result
     attributes: dict[str, list[bytes]]
-    base: bytes
     people: Listing | None  # Active Directory only: the (objectCategory=person) search
-    listing: Listing | None  # the (objectClass=*) search, when it was made
+    listings: tuple[Listing, ...]  # the (objectClass=*) searches, in the order made
+    unsearched: int  # naming contexts left unsearched (cap or name budget)
 
     @property
     def active_directory(self) -> bool:
         return AD_CAPABILITY in self.attributes.get("supportedcapabilities", [])
+
+    @property
+    def searches(self) -> tuple[Listing, ...]:
+        return ((self.people,) if self.people is not None else ()) + self.listings
 
 
 async def probe(session: Session) -> Probe | None:
     """Bind, read the root DSE, search. None when anonymous clients may not read at all.
 
     On Active Directory the first search asks for people: listed accounts are the High
-    case. Only when that search succeeds with none does the general search follow, so
-    the check never reads more than ``SIZE_LIMIT`` names in all."""
+    case. Only when that search succeeds with none do the general searches follow. All
+    searches together never read more than ``SIZE_LIMIT`` names."""
     reader = Reader(session)
     bound: Result | None = None
     try:
@@ -461,29 +512,49 @@ async def probe(session: Session) -> Probe | None:
         bound = await bind(reader)
         await session.send(root_dse_request())
         attributes, done = await root_dse(reader)
-        found: Probe | None = None
-        if attributes is None:
-            if done.code in WANTS_PROTECTION:
-                raise NoResult(f"the root DSE needs a protected connection: {done.text()}")
-            # Refused before anything: the directory is closed to anonymous clients.
-        elif (base := search_base(attributes)) is not None:  # else nothing to search
-            people: Listing | None = None
-            if AD_CAPABILITY in attributes.get("supportedcapabilities", []):
-                await session.send(directory_request(PEOPLE_ID, base, PEOPLE, SIZE_LIMIT))
-                people = await search(reader, PEOPLE_ID)
-            listing: Listing | None = None
-            if people is None or (
-                not people.names and people.result is not None and people.result.code == SUCCESS
-            ):
-                await session.send(directory_request(SEARCH_ID, base, EVERYTHING, SIZE_LIMIT))
-                listing = await search(reader, SEARCH_ID)
-            found = Probe(bound, attributes, base, people, listing)
     except Ended as exc:
-        if bound is not None and bound.code != SUCCESS:
-            return None  # it refused the anonymous bind and then closed: not readable
-        raise NoResult(f"the server {exc.why}") from None
+        if bound is None:
+            raise NoResult(f"the server {exc.why} before answering the bind") from None
+        if bound.code in WANTS_PROTECTION:
+            raise NoResult(f"the bind needs a protected connection: {bound.text()}") from None
+        if bound.code in UNFINISHED or bound.code == SUCCESS:
+            raise NoResult(f"the server {exc.why} after the bind ({bound.text()})") from None
+        return None  # it refused the anonymous bind and then closed: closed to anonymous
+    found: Probe | None = None
+    next_id = UNBIND_ID  # unbind gets 5 or the ID after the last search, if higher
+    if attributes is None:
+        if done.code in WANTS_PROTECTION:
+            raise NoResult(f"the root DSE needs a protected connection: {done.text()}")
+        # Refused before anything: the directory is closed to anonymous clients.
+    elif bases := search_bases(attributes):  # else nothing to search
+        budget = SIZE_LIMIT
+        people: Listing | None = None
+        if AD_CAPABILITY in attributes.get("supportedcapabilities", []):
+            people = Listing(bases[0], "(objectCategory=person)")
+            await search(session, reader, PEOPLE_ID, people, PEOPLE, budget)
+            budget -= len(people.names)
+        listings: list[Listing] = []
+        message_id = SEARCH_ID
+        if people is None or (
+            not people.names and people.result is not None and people.result.code == SUCCESS
+        ):
+            for base in bases[:MAX_CONTEXTS]:
+                if budget <= 0 or (listings and (listings[-1].readable() or listings[-1].ended)):
+                    break
+                listing = Listing(base, "(objectClass=*)")
+                await search(session, reader, message_id, listing, EVERYTHING, budget)
+                listings.append(listing)
+                message_id += 1
+                next_id = max(next_id, message_id)
+                budget -= len(listing.names)
+            unsearched = len(bases) - len(listings)
+        else:
+            unsearched = 0
+        found = Probe(bound, attributes, people, tuple(listings), unsearched)
+        if any(s.ended for s in found.searches):
+            return found  # the connection is gone: no unbind
     try:  # noqa: SIM105 (contextlib is not on the plugin import allow-list)
-        await session.send(unbind_request())
+        await session.send(unbind_request(next_id))
     except OSError:
         pass  # the answer is in; a server that already closed changes nothing
     return found
@@ -568,34 +639,39 @@ class LdapAnonymousAccess(Plugin):
             return []
         if found.people is not None and found.people.names:
             return [observation(found, found.people, people=True)]
-        decisive = found.listing or found.people
-        if decisive is not None and decisive.readable(found.base):
-            return [observation(found, decisive, people=False)]
-        result = None if decisive is None else decisive.result
-        if result is not None and result.code in WANTS_PROTECTION:
-            raise NoResult(f"the search needs a protected connection: {result.text()}")
-        if result is not None and result.code in UNFINISHED:
-            raise NoResult(f"the search did not finish: {result.text()}")
+        for listing in found.listings:
+            if listing.readable():
+                return [observation(found, listing, people=False)]
+        unsure = [why for searched in found.searches if (why := searched.unsure())]
+        if unsure:
+            raise NoResult("; ".join(unsure))
+        if found.unsearched:
+            raise NoResult(
+                f"{_count(found.unsearched, 'naming context')} not searched (the check "
+                f"searches at most {MAX_CONTEXTS} and reads at most {SIZE_LIMIT} names)"
+            )
         return []
 
 
-def _search_line(found: Probe, listing: Listing, label: str) -> str:
+def _search_line(listing: Listing) -> str:
     read = len(listing.names)
-    if listing.result is None:
+    if listing.ended:
+        ended = f"the server {listing.ended}"
+    elif listing.result is None:
         ended = f"the check stopped reading after {_count(read, 'entry', 'entries')}"
     else:
         ended = f"ended with {listing.result.text()}"
     return (
-        f"search {_clean(found.base, 200)} {label} (subtree, sizeLimit {SIZE_LIMIT}, "
-        f"attributes 1.1): {_count(read, 'entry', 'entries')}, "
-        f"{listing.below(found.base)} below the base, "
+        f"search {_clean(listing.base, 200)} {listing.filter_text} (subtree, sizeLimit "
+        f"{listing.limit}, attributes 1.1): {_count(read, 'entry', 'entries')}, "
+        f"{listing.below()} below the base, "
         f"{_count(listing.references, 'reference')} (not followed); {ended}"
     )
 
 
 def observation(found: Probe, listing: Listing, *, people: bool) -> Observation:
     """The finding: accounts listed on Active Directory (High), else entries (Medium)."""
-    base, attributes = _clean(found.base, 200), found.attributes
+    base, attributes = _clean(listing.base, 200), found.attributes
     read = len(listing.names)
     amount = ("at least " if listing.result is None else "") + _count(read, "entry", "entries")
     vendor = _clean(b" ".join(attributes.get("vendorname", [])), 60)
@@ -615,11 +691,8 @@ def observation(found: Probe, listing: Listing, *, people: bool) -> Observation:
                 ("vendorName", vendor),
             ) if value
         ),
+        *(_search_line(searched) for searched in found.searches),
     ]  # fmt: skip
-    for searched, label in ((found.people, "(objectCategory=person)"),
-                            (found.listing, "(objectClass=*)")):  # fmt: skip
-        if searched is not None:
-            lines.append(_search_line(found, searched, label))
     digest = fingerprint(b"\n".join(sorted(_normal(n).encode() for n in listing.names)))
     lines.append(f"entry names withheld, sha256 {digest}")
     searches = (
@@ -630,7 +703,7 @@ def observation(found: Probe, listing: Listing, *, people: bool) -> Observation:
     request = (
         'LDAP anonymous simple bind; SearchRequest rootDSE (base "", scope base, '
         f"{', '.join(ROOT_ATTRIBUTES)}); {searches} under the naming context (subtree, "
-        f"sizeLimit {SIZE_LIMIT}, attributes 1.1); unbind"
+        f"at most {SIZE_LIMIT} names in all, attributes 1.1); unbind"
     )
     who = "An anonymous client (simple bind with an empty name and no password)"
     if people:
@@ -642,14 +715,14 @@ def observation(found: Probe, listing: Listing, *, people: bool) -> Observation:
     elif found.active_directory:
         summary = (
             f"{who} listed {amount} under the Active Directory domain {base}, "
-            f"{listing.below(found.base)} of them below the base; the names were not stored. "
+            f"{listing.below()} of them below the base; the names were not stored. "
             "A search for people (objectCategory=person) found none, so the permissions hide "
             f"the accounts, but anonymous LDAP operations are allowed (dSHeuristics).{refused}"
         )
         title, cvss = "Active Directory answers anonymous searches", ""
     else:
         summary = (
-            f"{who} listed {amount} under {base}, {listing.below(found.base)} of them below "
+            f"{who} listed {amount} under {base}, {listing.below()} of them below "
             f"the base; the names were not stored.{refused}"
         )
         title, cvss = "", ""

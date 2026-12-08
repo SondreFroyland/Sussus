@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from types import ModuleType
@@ -17,7 +18,8 @@ from types import ModuleType
 import pytest
 
 from sussus.discovery.models import Service
-from sussus.plugins.api import NoResult, Plugin, Session
+from sussus.plugins.api import NoResult, Plugin, Session, Severity, band
+from sussus.plugins.cvss import base_score
 from tests.helpers import builtin_plugins
 
 PLUGIN: Plugin = builtin_plugins("ldap_anonymous_access.py")["ldap-anonymous-access"]
@@ -115,8 +117,12 @@ def reference(message_id: int) -> bytes:
     return msg(message_id, tlv(0x73, M._octets(b"ldap://elsewhere.example/dc=x")))
 
 
-def root(*, active_directory: bool = False, base: bytes = BASE) -> bytes:
-    if active_directory:
+def root(
+    *, active_directory: bool = False, base: bytes = BASE, contexts: tuple[bytes, ...] = ()
+) -> bytes:
+    if contexts:
+        attributes = {"namingContexts": list(contexts)}
+    elif active_directory:
         attributes = {
             "defaultNamingContext": [base],
             "namingContexts": [base, b"CN=Configuration," + base],
@@ -155,6 +161,8 @@ class FakeSession:
         return self._take(max_bytes)
 
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+        if count < 1:  # as net/session.py's read budget
+            raise ValueError("read size must be at least 1")
         return self._take(count)
 
     async def read_until(
@@ -270,8 +278,33 @@ async def test_a_closed_root_dse_ends_the_check_quietly() -> None:
 
 async def test_closing_after_a_refused_bind_is_not_readable() -> None:
     assert (await run(bind_ok(48)))[0] == []
-    with pytest.raises(NoResult, match="closed the connection"):
+    with pytest.raises(NoResult, match="closed the connection or stopped answering after"):
         await run(bind_ok())
+    with pytest.raises(NoResult, match="before answering the bind"):
+        await run(b"")
+
+
+@pytest.mark.parametrize(("code", "said"), [
+    (13, "the bind needs a protected connection"), (8, "the bind needs a protected connection"),
+    (51, "after the bind .resultCode 51 busy"), (52, "after the bind .resultCode 52 unavailable"),
+])  # fmt: skip
+async def test_a_bind_that_could_not_be_judged_then_a_close_is_no_result(
+    code: int, said: str
+) -> None:
+    with pytest.raises(NoResult, match=said):
+        await run(bind_ok(code))
+
+
+async def test_names_read_before_the_server_closed_still_count() -> None:
+    """slapd 'disallow bind_anon': bind refused, entries below the base, then a close."""
+    names = (BASE, b"ou=people," + BASE)
+    [summary], ctx = await run(bind_ok(48) + root() + entries(M.SEARCH_ID, *names))
+    assert "listed at least 2 entries under dc=lab,dc=example, 1 of them below" in summary
+    assert sent_ids(ctx) == [M.BIND_ID, M.ROOT_DSE_ID, M.SEARCH_ID]  # no unbind: gone
+    # Only the base before the close: it cannot tell, whatever the bind said.
+    for bind_code in (0, 48):
+        with pytest.raises(NoResult, match="closed the connection or stopped answering during"):
+            await run(bind_ok(bind_code) + root() + entries(M.SEARCH_ID, BASE))
 
 
 async def test_a_notice_of_disconnection_ends_the_check() -> None:
@@ -294,6 +327,8 @@ async def test_listed_accounts_on_active_directory_are_high() -> None:
     [found] = await PLUGIN.run(ctx)  # type: ignore[arg-type]
     assert found.title == "Active Directory accounts listable without authentication"
     assert found.cvss_v31 == M.ACTIVE_DIRECTORY
+    assert band(base_score(found.cvss_v31)) == Severity.HIGH
+    assert band(base_score(PLUGIN.meta.cvss_v31)) == Severity.MEDIUM
     assert "listed 2 entries of category person" in found.summary
     assert "alice" not in found.summary + found.excerpt
     # Accounts found: the general search is not made.
@@ -363,13 +398,45 @@ async def test_endless_references_are_cut_off() -> None:
 
 
 async def test_the_total_read_is_capped() -> None:
-    big = entry(M.ROOT_DSE_ID, b"", namingContexts=[BASE], vendorName=[b"v" * 60000])
+    """Five references of 60 KB each: fewer than the reference cap, more than 256 KiB."""
+    big = msg(M.ROOT_DSE_ID, tlv(0x73, M._octets(b"ldap://x/" + b"r" * 60000)))
     stream = bind_ok() + big * 5 + done(M.ROOT_DSE_ID)
-    with pytest.raises(NoResult):
+    with pytest.raises(NoResult, match="more than 256 KiB"):
         await run(stream)
-    junk = bind_ok() + root() + (reference(M.SEARCH_ID)[:2] + b"\x00" * 10)
-    with pytest.raises(NoResult):
-        await run(junk)
+
+
+async def test_root_dse_references_are_cut_off() -> None:
+    refs = b"".join(reference(M.ROOT_DSE_ID) for _ in range(M.MAX_REFERENCES + 1))
+    with pytest.raises(NoResult, match="more than 10 references to the root DSE"):
+        await run(bind_ok() + refs + done(M.ROOT_DSE_ID))
+
+
+@pytest.mark.parametrize("head", [b"\x30\x00", b"\x30\x81\x00", b"\x30\x84\x00\x00\x00\x00"])
+async def test_an_empty_message_is_unreadable(head: bytes) -> None:
+    with pytest.raises(NoResult, match="an empty LDAPMessage"):
+        await run(head)
+    with pytest.raises(NoResult, match="an empty LDAPMessage"):
+        await run(bind_ok() + root() + head)
+
+
+def test_name_folding_is_linear() -> None:
+    """A server chooses the names: a long run of spaces must not hold the event loop."""
+    hostile = b"a" + b" " * 60000 + b"b"
+    started = time.perf_counter()
+    for _ in range(10):
+        M._normal(hostile)
+    assert time.perf_counter() - started < 1.0
+    assert M._normal(hostile) == "a" + " " * 60000 + "b"
+
+
+async def test_a_hostile_base_name_is_handled_quickly() -> None:
+    base = b"a" + b" " * 60000 + b"b"
+    stream = bind_ok() + root(base=base) + entries(M.SEARCH_ID, b"cn=x", b"cn=y")
+    stream += done(M.SEARCH_ID)
+    started = time.perf_counter()
+    [summary], _ = await run(stream)
+    assert time.perf_counter() - started < 2.0
+    assert "listed 2 entries" in summary
 
 
 def test_names_are_compared_without_case_or_spaces() -> None:
@@ -380,3 +447,75 @@ def test_names_are_compared_without_case_or_spaces() -> None:
 def test_text_from_the_server_is_cleaned() -> None:
     assert M._clean(b"bad\x00\x1b[31mtext\n") == "bad  [31mtext"
     assert len(M._clean(b"x" * 500)) == 120
+
+
+# -- more than one naming context ---------------------------------------------------------
+
+CLOSED, OPEN = b"cn=accesslog", b"dc=open,dc=example"
+
+
+async def test_a_closed_first_context_does_not_hide_an_open_second() -> None:
+    """A delta-syncrepl provider lists its closed cn=accesslog database first."""
+    stream = bind_ok() + root(contexts=(CLOSED, OPEN)) + done(M.SEARCH_ID, 32)
+    stream += entries(M.SEARCH_ID + 1, OPEN, b"ou=hosts," + OPEN) + done(M.SEARCH_ID + 1)
+    [summary], ctx = await run(stream)
+    assert "listed 2 entries under dc=open,dc=example, 1 of them below" in summary
+    assert sent_ids(ctx) == [1, 2, 4, 5, 6]  # the unbind follows the last search
+    excerpt = (await PLUGIN.run(FakeContext(stream)))[0].excerpt  # type: ignore[arg-type]
+    assert "search cn=accesslog (objectClass=*) (subtree, sizeLimit 3" in excerpt
+    assert "search dc=open,dc=example (objectClass=*) (subtree, sizeLimit 3" in excerpt
+
+
+async def test_names_read_in_one_context_count_against_the_next() -> None:
+    stream = bind_ok() + root(contexts=(CLOSED, OPEN)) + entries(M.SEARCH_ID, CLOSED)
+    stream += done(M.SEARCH_ID) + entries(M.SEARCH_ID + 1, OPEN, b"ou=x," + OPEN)
+    stream += done(M.SEARCH_ID + 1, 4)
+    ctx = FakeContext(stream)
+    [found] = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    second = M.parse_message(ctx.session.sent[3][2:])
+    assert b"\x02\x01\x02" in second.content  # sizeLimit 2: one name already read
+    assert "sizeLimit 2" in found.excerpt and "2 entries" in found.summary
+
+
+async def test_every_context_closed_is_no_finding() -> None:
+    stream = bind_ok() + root(contexts=(CLOSED, OPEN)) + done(M.SEARCH_ID, 32)
+    stream += done(M.SEARCH_ID + 1, 50)
+    summaries, ctx = await run(stream)
+    assert summaries == [] and sent_ids(ctx) == [1, 2, 4, 5, 6]
+
+
+async def test_a_context_it_could_not_judge_is_no_result() -> None:
+    stream = bind_ok() + root(contexts=(CLOSED, OPEN)) + done(M.SEARCH_ID, 51)
+    stream += done(M.SEARCH_ID + 1, 32)
+    with pytest.raises(NoResult, match="did not finish: resultCode 51 busy"):
+        await run(stream)
+
+
+async def test_contexts_beyond_the_cap_are_a_coverage_gap() -> None:
+    contexts = tuple(b"dc=c%d" % i for i in range(6))
+    stream = bind_ok() + root(contexts=contexts)
+    stream += b"".join(done(M.SEARCH_ID + i, 32) for i in range(M.MAX_CONTEXTS))
+    with pytest.raises(NoResult, match="2 naming contexts not searched"):
+        await run(stream)
+
+
+async def test_the_name_budget_holds_across_contexts() -> None:
+    contexts = (b"dc=a", b"dc=b", b"dc=c", b"dc=d")
+    stream = bind_ok() + root(contexts=contexts)
+    stream += b"".join(entries(M.SEARCH_ID + i, c) + done(M.SEARCH_ID + i)
+                       for i, c in enumerate(contexts[:3]))  # fmt: skip
+    with pytest.raises(NoResult, match="1 naming context not searched"):
+        await run(stream)
+    ctx = FakeContext(stream)
+    with pytest.raises(NoResult):
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert sent_ids(ctx) == [1, 2, 4, 5, 6, 7]  # three searches of 3, 2 and 1 names
+
+
+async def test_a_default_naming_context_is_the_only_base() -> None:
+    attributes = {"defaultNamingContext": [OPEN], "namingContexts": [CLOSED, OPEN]}
+    stream = bind_ok() + entry(M.ROOT_DSE_ID, b"", **attributes) + done(M.ROOT_DSE_ID)
+    stream += done(M.SEARCH_ID, 32)
+    summaries, ctx = await run(stream)
+    assert summaries == [] and sent_ids(ctx) == [1, 2, 4, 5]
+    assert OPEN in ctx.session.sent[2]

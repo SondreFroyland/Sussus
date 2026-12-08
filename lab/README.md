@@ -56,6 +56,10 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .89 / .90 | VNC without / with authentication | `vnc-no-auth` |
 | .91 / .92 (23) | busybox telnetd / HTTP on port 23 | `telnet-cleartext` |
 | .100 / .101 | Samba with SMB1 and optional signing / SMB2+ with signing required | SMB checks |
+| .105 | Samba 4.19 with SMB1 and anonymous `IPC$`: MS17-010's transaction gets the patched answer (STATUS_INVALID_HANDLE) | `smb-ms17-010` (negative), `smbv1-enabled` |
+| .106 / .107 (135) | Samba 4.19 `samba-dcerpcd` endpoint mapper with / without `rpcd_spoolss` (the Print Spooler's MS-RPRN and MS-PAR) | `print-spooler-running` |
+| .108 | Samba 4.19 AD domain controller (realm `LAB.TEST`, provisioned at build, unprivileged with `xattr_tdb`): Kerberos, LDAP, no spooler | `print-spooler-running` DC rating (negative) |
+| .109 (445) | **SYNTHETIC, not Windows**: replays the recorded answers of an unpatched Windows (MS17-010 status 0xC0000205, NTLM version 6.1.7601) byte for byte and closes on anything else (`lab/netsvc/winreplay/`) | `smb-ms17-010`, `windows-version`, `windows-eol`, `windows-kev` |
 | .102 / .103 / .104 | xrdp standard RDP security / xrdp TLS without NLA / FreeRDP with NLA only | `rdp-no-nla` |
 | .110 / .111 | BIND allowing / refusing zone transfers of `netsvc.lab.test` | `dns-zone-transfer` |
 | .112 / .113 / .114 | Lab root and `example.com` / open resolver / refusing resolver | `dns-open-resolver` |

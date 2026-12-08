@@ -210,6 +210,13 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.forms": frozenset({"GuardedFormSubmitter"}),
     # The only thing that logs in (one LoginPermit per host per scan).
     "sussus.net.ssh": frozenset({"GuardedSsh"}),
+    # Scheduled scans (docs/scheduled-scans.md): a toast on the owner's Windows desktop
+    # (powershell.exe, fixed script) and the Task Scheduler entry (schtasks.exe /Create).
+    # Local processes only, never toward a target; service.schedule gets the notifier
+    # as a callable from the CLI.
+    "sussus.net.desktop": frozenset(
+        {"desktop_notice", "on_wsl", "register_task", "task_arguments"}
+    ),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
 # that path from ``NmapInfo``, so both must come out of ``sussus.net`` only.

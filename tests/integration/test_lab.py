@@ -316,6 +316,11 @@ def lab_state() -> dict[str, object]:
     for service, command in (
         ("netsvc-smb-weak", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
         ("netsvc-smb-hardened", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
+        # The Windows family (docs/lab-windows.md). The AD DC (.108) is left out: it
+        # rewrites its own databases while it runs; the replay (.109) keeps no state.
+        ("netsvc-smb-anon", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
+        ("netsvc-spooler", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
+        ("netsvc-spooler-off", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
         ("netsvc-dns-axfr-open", "dig +norecurse @127.0.0.1 netsvc.lab.test SOA +short"),
         ("netsvc-dns-axfr-closed", "dig +norecurse @127.0.0.1 netsvc.lab.test SOA +short"),
         ("ssh-weak", "cat /etc/ssh/sshd_config /etc/ssh/ssh_host_*_key.pub | sha256sum"),
@@ -2056,6 +2061,125 @@ def test_ssh_scan_set_up_in_the_web_ui_logs_in_once() -> None:
     assert record["inventory_complete"] is True
     assert record["package_format"] == "dpkg" and len(record["packages"]) > 10
     assert record["host_key"] == expected_key
+
+
+WIN_ID = "LAB-WIN-001"
+WIN_RANGE = "172.28.0.100-172.28.0.109"
+WIN_PORTS = "88,135,139,389,445"
+WIN_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-WIN-001/*.sqlite")[0])
+(scan,) = db.execute("SELECT id FROM scans ORDER BY rowid DESC LIMIT 1").fetchone()
+runs = [list(r) for r in db.execute(
+    "SELECT host, port, plugin_id, status, detail FROM check_runs WHERE scan_id=?", (scan,))]
+findings = [json.loads(d) for (d,) in db.execute(
+    "SELECT data FROM findings WHERE scan_id=?", (scan,))]
+print(json.dumps({"runs": runs, "findings": findings}))
+"""
+WINDOWS_CHECKS = ("smb-ms17-010", "windows-version", "print-spooler-running")
+
+
+def _windows_vulndb() -> str:
+    """The Windows records of tests/fixtures/vulndb/windows (CVE List, NVD, KEV and
+    endoflife.date, fetched 2026-12-07), as test_windows_match.py loads them: frozen
+    data for windows-eol, windows-kev and windows.correlate. Journal mode DELETE:
+    /work is mounted read-only."""
+    import sqlite3
+
+    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.sources.cvelist import parse_record
+    from sussus.vulndb.sources.eol import parse_dump
+    from sussus.vulndb.sources.kev import parse_catalog
+    from sussus.vulndb.sources.nvd import parse_cve
+
+    fixtures = REPO / "tests" / "fixtures" / "vulndb" / "windows"
+
+    def load(name: str) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads((fixtures / name).read_text("utf-8"))
+        return data
+
+    path = LAB / "work" / "win-vulndb.sqlite"
+    for stale in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        stale.unlink(missing_ok=True)
+    with VulnDb(path) as db, db.transaction():
+        cves = sorted(fixtures.glob("cvelist-*.json"))
+        db.upsert_cves("cvelist", [r for p in cves if (r := parse_record(load(p.name)))])
+        nvd = [parse_cve(load(p.name)["vulnerabilities"][0]) for p in fixtures.glob("nvd-*")]
+        db.upsert_cves("nvd", [r for r in nvd if r is not None])
+        db.replace_kev(parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0])
+        products = [load("eol-windows-server.json")["result"], load("eol-windows.json")["result"]]
+        dump = {"schema_version": "1.2.0", "total": 2, "result": products}
+        db.replace_eol(parse_dump(json.dumps(dump).encode())[0])
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA journal_mode=DELETE")
+    raw.close()
+    path.chmod(0o644)
+    return "/work/win-vulndb.sqlite"
+
+
+def test_windows_checks_on_samba_and_the_replay() -> None:
+    """docs/lab-windows.md. Positive controls first: .106 (samba-dcerpcd with
+    rpcd_spoolss) for print-spooler-running, and .109, the SYNTHETIC replay of an
+    unpatched Windows, for smb-ms17-010 and windows-version (with windows-eol and
+    windows-kev from the frozen Windows records). Then the real negatives: Samba's
+    patched answer on .105, the refused anonymous session on .100, SMB2 only on .101,
+    no spooler on .107 and on the AD DC .108."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", WIN_ID,
+         "--include", WIN_RANGE],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-win.yaml").write_text(engagement, encoding="utf-8")
+    db = _windows_vulndb()
+    before = canary_hits()
+    out = scanner(
+        "sussus", "scan", "/work/engagement-win.yaml", "--ports", WIN_PORTS,
+        "--confirm-authorization", WIN_ID, "--db", db,
+    ).stdout  # fmt: skip
+    print(out)
+    assert "Result     : completed" in out
+    assert canary_hits() == before
+
+    result = json.loads(scanner("python", "-c", WIN_SQL).stdout)
+    runs = {(h, p): (status, detail) for h, _, p, status, detail in result["runs"]
+            if p in WINDOWS_CHECKS}  # fmt: skip
+    found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for finding in result["findings"]:
+        found.setdefault((finding["host"], finding["plugin_id"]), []).append(finding)
+
+    # Positive controls.
+    (spooler,) = found[("172.28.0.106", "print-spooler-running")]
+    assert (spooler["severity"], spooler["confidence"]) == ("medium", "confirmed"), spooler
+    (ms17,) = found[("172.28.0.109", "smb-ms17-010")]
+    assert (ms17["severity"], ms17["confidence"], ms17["kev"]) == ("critical", "confirmed", True)
+    (version,) = found[("172.28.0.109", "windows-version")]
+    assert "6.1.7601" in version["evidence"]["summary"], version["evidence"]
+    assert found[("172.28.0.109", "windows-eol")], "6.1.7601 is past its end of life"
+    guesses = {c for f in found[("172.28.0.109", "windows-kev")] for c in f["cve"]}
+    assert "CVE-2019-0708" in guesses and "CVE-2020-1472" in guesses, guesses
+    # The direct test answered MS17-010, so windows.correlate dropped its two guesses,
+    # and the confirmed finding is listed first (docs/priority.md, KEV bands).
+    assert not guesses & {"CVE-2017-0143", "CVE-2017-0144"}, guesses
+    first = next(line for line in out.split("Findings   :", 1)[1].splitlines()
+                 if re.match(r"\s+\d+\.\d ", line))  # fmt: skip
+    assert "172.28.0.109:445 SMBv1 server is missing MS17-010" in first, first
+
+    # The checks ran on the Samba hosts, and found nothing there.
+    assert runs[("172.28.0.105", "smb-ms17-010")][0] == "ran"  # STATUS_INVALID_HANDLE
+    status, detail = runs[("172.28.0.100", "smb-ms17-010")]
+    assert status == "no_result" and "anonymous connection to IPC$ refused" in detail, detail
+    assert runs[("172.28.0.101", "smb-ms17-010")][0] == "ran"  # SMB2 only
+    for host in ("172.28.0.107", "172.28.0.108"):
+        assert runs[(host, "print-spooler-running")][0] == "ran", host
+    for host in ("172.28.0.105", "172.28.0.106", "172.28.0.107", "172.28.0.108"):
+        assert runs[(host, "windows-version")][0] == "ran", host
+    quiet = ("smb-ms17-010", "windows-version", "windows-eol", "windows-kev",
+             "windows-kev-other")  # fmt: skip
+    for host in ("172.28.0.100", "172.28.0.101", "172.28.0.105", "172.28.0.106",
+                 "172.28.0.107", "172.28.0.108"):  # fmt: skip
+        assert not [p for p in quiet if (host, p) in found], (host, sorted(found))
+    for host in ("172.28.0.105", "172.28.0.107", "172.28.0.108"):
+        assert (host, "print-spooler-running") not in found, host
 
 
 def test_zz_targets_are_unchanged_after_every_scan_and_check() -> None:

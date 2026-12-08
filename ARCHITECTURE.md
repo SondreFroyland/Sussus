@@ -3034,6 +3034,30 @@ search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Director
 `wsl-lab` passed with the new family (09c8092: 29 passed, 4 skipped, pytest 25 minutes; a
 first attempt died when the runner lost its connection).
 
+### Three design notes approved: SUSE, scheduled scans, Windows lab (2026-12-08)
+
+The owner chose three next steps and approved a note for each, every question as
+recommended:
+
+- `docs/ssh-suse.md`: one source `suse` from OSV's `SUSE` and `openSUSE` exports
+  (CC BY 4.0); each installed binary matched against `ecosystem_specific.binaries`
+  (never `ranges[].fixed`, which is a subpackage's version in 31 entries); release keys
+  `sles:N.N`, `opensuse-leap:N.N`, `opensuse-tumbleweed`; LTSS rows only when the host
+  shows an LTSS product; vulndb schema 3 with an advisory-to-CVE table; lab host .187
+  (Leap 15.6, two downgraded packages); SLE Micro later. The prototype matched zypper's
+  CVEs on Leap 15.6 (51 = 51) and Leap 16.0 (92 of 95, three missing from OSV's record),
+  and 0 = 0 on stock SLES, Leap and Tumbleweed images. Facts: `docs/data-sources.md`,
+  "Checked for SUSE and openSUSE".
+- `docs/scheduled-scans.md`: a schedule confirmed once by typing the engagement id and
+  `schedule`, bound to the engagement file's hash, at most 90 days and never past the
+  window; `agreement` needs `info.recurring: true`; started by Windows Task Scheduler
+  while the owner is logged on; SSH only with key files without a passphrase; notices
+  local only (file, web UI, Windows toast), so rule 6 is unchanged.
+- `docs/lab-windows.md`: Samba 4.19.5 services .105-.108 (anonymous `IPC$`, spoolss on and
+  off, an unprivileged AD DC via `xattr_tdb`), checked in a cloud session; .109 a strict
+  replay of the recorded Windows answers, marked SYNTHETIC, as the positive control for
+  `smb-ms17-010` and `windows-version`; no Windows-runner workflow for now.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

@@ -1,6 +1,8 @@
 # Authenticated SSH: SUSE and openSUSE (design note)
 
-Status: **draft, waiting for the owner** (questions in section 8).
+Status: **approved by the owner on 2026-12-08**: every question in section 8 as recommended
+(LTSS rows only for hosts that show an LTSS product; the advisory-to-CVE table; lab host
+.187; SLE Micro later).
 
 Builds on `docs/ssh-auth-scanning.md` and `docs/ssh-rpm.md`. The rpm inventory command,
 the rpm comparator (`matching/pkgversion.py`) and the per-binary matching for the RHEL
@@ -145,7 +147,7 @@ Not verified: a SLES host with missing updates; an LTSS-registered host (what
 `/etc/products.d` holds then); a booted kernel's `uname -r`; SLE Micro hosts; a real `db
 sync` through the adapter (the exports were downloaded and read with scripts only).
 
-Questions:
+Questions (answered 2026-12-08: each as recommended):
 
 1. **SLES on LTSS.** After an SP's general support, fixes appear only in the LTSS data.
    Options: (a) a `sles:15.N` host is matched against the modules and LTSS together,

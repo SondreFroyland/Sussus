@@ -1,6 +1,8 @@
 # Windows checks in the lab (design note)
 
-Status: **draft, waiting for the owner** (questions in section 6).
+Status: **approved by the owner on 2026-12-08**: every question in section 6 as recommended
+(`.109` replay, marked SYNTHETIC; `.108` Samba AD DC as a negative only; no Windows-runner
+workflow for now).
 
 `smb-ms17-010`, `windows-version` and `print-spooler-running` are verified against Samba
 in a cloud network namespace and against the owner's domain controller (.152), but the CI
@@ -112,7 +114,7 @@ registers (unknown today). Nothing of this was tried: whether the runner's SMB s
 endpoint mapper answer on its own address, and whether the spooler runs on that image.
 Windows minutes count double against the Actions quota, which ran out on 2026-12-07.
 
-## 6. Open questions for the owner
+## 6. Questions for the owner (answered 2026-12-08: each as recommended)
 
 1. **Synthetic positives.** Add `.109`, a strict replay of the recorded Windows answers,
    as the positive control for `smb-ms17-010` and `windows-version` in the lab job? Without

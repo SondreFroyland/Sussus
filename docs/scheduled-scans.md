@@ -1,6 +1,8 @@
 # Scheduled scans with a notice on change (design note)
 
-Status: **draft, waiting for the owner** (questions in section 9).
+Status: **approved by the owner on 2026-12-08**: every question in section 9 as recommended
+(`agreement` needs `recurring: true`; at most 90 days; runs only while the owner is logged
+on; SSH with key files without a passphrase; notices local only).
 
 The owner wants an engagement scanned again and again without sitting at the keyboard,
 each run compared with the one before (`report/diff.py`), and a notice when something new
@@ -169,7 +171,7 @@ overlap (section 3).
   Scheduler.
 - Wake timers on the owner's laptop.
 
-## 9. Open questions for the owner
+## 9. Questions for the owner (answered 2026-12-08: each as recommended)
 
 1. **Client engagements.** Schedules for `basis: own_system` only, or also for
    `agreement` when the engagement says `recurring: true`? Recommended: both, with

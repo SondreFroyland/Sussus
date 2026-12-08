@@ -923,6 +923,28 @@ scripts, package databases and zypper read in stock containers, `docs/ssh-suse.m
 - **Size** (one row per release, binary, record and CVE; SLES 12 SP5, 15 SP4-SP7, 16.x
   with LTSS, Leap 15.5-16.1, Tumbleweed): 2.65 million rows from 161,096 (release,
   binary, record) triples; both exports read in about 4 s.
+- **Products on the host** (build.opensuse.org, public source API, read 2026-12-08). The
+  LTSS product is the package `sles-ltss-release`, whose spec writes
+  `/etc/products.d/SLES-LTSS.prod` and provides `product() = SLES-LTSS`
+  (`SUSE:SLE-15-SP5:Update/sles-ltss-release`). SLE 15 SP7's modules are the packages
+  `sle-module-<name>-release` of `SUSE:SLE-15-SP7:GA/000release-packages`: basesystem,
+  certifications, confidential-computing, containers, desktop-applications,
+  development-tools, development-tools-obs, hpc, legacy, live-patching,
+  packagehub-subpackages, public-cloud, python3, rt, sap-applications, sap-business-one,
+  server-applications, systems-management, transactional-server, web-scripting; each
+  product's summary names the module ("Basesystem Module", "Python 3 Module", "Web and
+  Scripting Module"). The stock SLES images carry `sles-release` and the release packages
+  of their modules (15.6: basesystem, python3, server-applications); SLES 12 SP5
+  (`registry.suse.com/suse/sles12sp5`): `VERSION_ID="12.5"`, rpm 4.11.2.
+- **One binary, several modules.** `rpm-ndb` is in Basesystem (4.14.3-150400.59.13.1 on
+  the SLES 15 SP6 image) and has newer builds under `Module for Public Cloud 15 SP6`
+  (SUSE-SU-2024:1557-2, SUSE-SU-2026:3600-1): a host is matched only against its own
+  modules (`docs/ssh-suse.md` section 9).
+- **openSUSE Leap 15.6 for the lab** (`opensuse/leap:15.6` + openssh-server, sudo):
+  `/etc/ssh/sshd_config` 0640 with `Include /etc/ssh/sshd_config.d/*.conf` and
+  `Include /usr/etc/ssh/sshd_config.d/*.conf`; `/etc/sudoers.d` 0750 with
+  `@includedir /etc/sudoers.d`; `/usr/sbin/sshd`, `/usr/bin/cvtsudoers`, `find`,
+  `useradd`, `chpasswd` present; the rpm database in `/usr/lib/sysimage/rpm`.
 
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which

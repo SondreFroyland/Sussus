@@ -221,6 +221,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
   against a scratch IPv4 lab, an adversarial review (7 rounds) and the lab job on `wsl-lab`
   (09c8092: 29 passed, 4 skipped, pytest 25 minutes); not on a Windows DC.
+- SUSE/openSUSE (2026-12-08, branch `claude/ssh-suse`; design `docs/ssh-suse.md`,
+  approved): source `suse` (two OSV exports), vulndb schema 3 (`distro_advisory_cve`),
+  release keys per SLES module and LTSS (`sles:15.6/basesystem`, `sles:15.6/ltss`), modules
+  and LTSS read from the host's release packages, SUSE kernel flavours. Recorded hosts equal
+  zypper; lab host .187 (Leap 15.6) in the SSH lab tests, checked on a scratch network, not
+  yet in the lab job.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

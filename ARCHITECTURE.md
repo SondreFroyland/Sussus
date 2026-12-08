@@ -2901,15 +2901,20 @@ Samba in scratch containers before any code; the owner then decided:
 
 How it works (module docstring for the details):
 
-- One connection to 389 or 3268, plain TCP only (LDAPS 636/3269 and StartTLS need a TLS
-  session the plugin API does not offer). Bind, root DSE (four named attributes, never `*`
-  or `+`), then the searches, then an unbind. Requests and the reader are hand-written BER
+- One connection to a plain-TCP port that discovery names `ldap`, or to 389 or 3268
+  whatever its name (LDAPS 636/3269 and StartTLS need a TLS session the plugin API does
+  not offer). Bind, root DSE (four named attributes, never `*` or `+`), then the searches,
+  then an unbind. Requests and the reader are hand-written BER
   (RFC 4511 Appendix B, X.690 definite lengths, long form 0x81-0x84 because Active
   Directory sends 0x84); the requests equal what `ldapsearch -x` (OpenLDAP 2.6.10) sends,
   byte for byte (unit test). Caps: 64 KiB per message, 256 KiB per connection, ten
   references (never followed), three entries read whatever the server's limit is (Samba
   ignores sizeLimit and streamed every entry).
-- Base: `defaultNamingContext`, else the first `namingContexts` value; never a guessed DN.
+- Base: `defaultNamingContext` alone when the root DSE names one, else each
+  `namingContexts` value in turn (at most four) until one is readable; never a guessed DN.
+  Each search asks for no more entries than the check may still read, so the three-name
+  limit holds across them. Contexts left unsearched (the cap, or the names used up) are a
+  `NoResult` when nothing was found.
 - Active Directory first gets `(objectCategory=person)`: the server turns the class name
   into its defaultObjectCategory ([MS-ADTS] 3.1.1.3.1.3.5), so it lists user accounts and
   contacts. Names there are the High finding. Only when that search succeeds with none
@@ -2922,16 +2927,22 @@ How it works (module docstring for the details):
   4511 4.1.9); both go into the evidence. confidentialityRequired and strongerAuthRequired
   are `NoResult` (the check cannot open the protected connection), as are busy,
   unavailable, timeLimitExceeded and the like, an unreadable answer, and a server that
-  closes after accepting the bind. A refused bind followed by a closed connection, a
-  refused root DSE, and refused or empty searches are "no finding".
+  closes or goes silent before it has answered (after a bind it accepted, or refused with
+  one of those codes) or during a search. Names read before such a close still count. A
+  bind refused for any other reason followed by a closed connection, a refused root DSE,
+  and refused or empty searches are "no finding".
 
 Verified (scratch IPv4 network, as for S1; this session's kernel has no IPv6):
 
-- OpenLDAP 2.5.13 (Debian 12's slapd) in five lab hosts .190-.194 (`lab/compose.d/ldap.yml`,
-  `lab/ldap/`): the default access list (found), users-only ACL (32, silent), `olcRequires
-  authc` (53, silent), `olcDisallows bind_anon` (found, the summary says the bind was
-  refused), `olcRequires bind` (found). Directory state hash unchanged and no restarts
-  after a scan; no canary name (uid=alice ..., "Canary") in the HTML, JSON or CSV report.
+- OpenLDAP 2.5.13 (Debian 12's slapd) in six lab hosts .190-.194 and .198
+  (`lab/compose.d/ldap.yml`, `lab/ldap/`): the default access list (found), users-only ACL
+  (32, silent), `olcRequires authc` (53, silent), `olcDisallows bind_anon` (found, the
+  summary says the bind was refused), `olcRequires bind` (found), and a closed first
+  database with an open second one (found under the second). Each healthcheck tells its
+  variant from the others (`lab/ldap/health.sh`). The planted people come right after the
+  suffix, so the check reads `uid=alice` on .190; directory state hash unchanged and no
+  restarts after a scan; none of the names read below a base in the HTML, JSON or CSV
+  report.
 - Samba 4.17.12 AD DC (Debian 12) in three privileged scratch containers .195-.197, on 389
   and 3268: default (operationsError "00002020: Operation unavailable without
   authentication", silent), `dSHeuristics` 0000002 (Medium, no people), plus the ACE
@@ -2943,6 +2954,18 @@ Verified (scratch IPv4 network, as for S1; this session's kernel has no IPv6):
   Notice of Disconnection, endless references and entries, a named root DSE entry).
 - Nmap 7.94 names slapd 2.5 "OpenLDAP 2.2.X - 2.3.X"; `discovery/cpe.py` treats a version
   range as any version, so no CVE follows from it.
+
+Adversarial review (four reviewers, one verifier each), all fixed: the DN comparison
+was quadratic on a long run of spaces (60,000 spaces held the event loop for minutes;
+now a split, linear); only the first naming context was searched (a delta-syncrepl
+provider's closed `cn=accesslog` hid an open directory; host .198 now); a zero-length
+message reached the session as a read of 0 bytes (ValueError, now unreadable); any close
+after a refused bind was "no finding", even after busy/unavailable/protection codes or with
+names already read; root DSE references had no count; the lab canary named entries the
+check never read (the tree now puts the people first); two healthchecks did not tell
+their variant from the open one; the total-cap test never reached the cap; the High test
+did not check the severity band; and the docs said 389/3268 where the check runs on
+every port named `ldap`. Mutants of each fix make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

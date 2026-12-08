@@ -2922,9 +2922,9 @@ How it works (module docstring for the details):
   does `(objectClass=*)` follow (Medium, "Active Directory answers anonymous searches").
   Without that first search, Samba with `dSHeuristics` 0000002 and default permissions
   came out High with no account readable.
-- A finding needs an entry below the base, or sizeLimitExceeded with at least one entry.
-  The base alone (Samba's state with anonymous operations on but default permissions) is
-  not one. The result code never decides alone and the diagnostic text never does (RFC
+- A finding needs an entry below the base. The base alone (Samba's state with anonymous
+  operations on but default permissions) is not one; the base alone with sizeLimitExceeded
+  is a `NoResult` (see the sixth review round below). The result code never decides alone and the diagnostic text never does (RFC
   4511 4.1.9); both go into the evidence. confidentialityRequired and strongerAuthRequired
   are `NoResult` (the check cannot open the protected connection), as are busy,
   unavailable, timeLimitExceeded and the like, an unreadable answer, and a server that
@@ -2980,8 +2980,13 @@ hidden by its own access rules (success, no entry) or without naming contexts wa
 finding" while the data was open (reproduced against slapd 2.6), and a Notice of
 Disconnection after a refused bind was "no finding"; both are `NoResult` now. A fifth
 round found one: after a refused bind, a close once the root DSE answer had begun was "no
-finding" (now `NoResult`; only a close before any answer is "closed"). Mutants of each fix
-make the unit tests fail.
+finding" (now `NoResult`; only a close before any answer is "closed"). A sixth round found
+a false finding, reproduced against slapd 2.6.10: with `limits anonymous size=1` and the
+children only searchable (`by * search`), slapd sends the base and sizeLimitExceeded and
+never a child, and the old rule ("sizeLimitExceeded with at least one entry") called it
+readable. slapd counts an entry against the limit before it checks read access, so the
+same answer comes from a server whose children are readable; the two cannot be told apart,
+so it is a `NoResult` now. Mutants of each fix make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

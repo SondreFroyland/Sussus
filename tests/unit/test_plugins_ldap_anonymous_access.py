@@ -235,11 +235,12 @@ async def test_the_base_entry_alone_is_not_a_finding() -> None:
     assert (await run(stream))[0] == []
 
 
-async def test_the_base_with_size_limit_exceeded_is_a_finding() -> None:
-    """The server's own limit was 1: it had more than it gave."""
+async def test_the_base_with_size_limit_exceeded_is_no_result() -> None:
+    """A server limit of 1: slapd answers so when the children are readable and when
+    anonymous clients may only search them (the limit counts before the read check)."""
     stream = bind_ok() + root() + entries(M.SEARCH_ID, BASE) + done(M.SEARCH_ID, 4)
-    [summary], _ = await run(stream)
-    assert "listed 1 entry under dc=lab,dc=example, 0 of them below the base" in summary
+    with pytest.raises(NoResult, match="size limit stopped the search of dc=lab,dc=example"):
+        await run(stream)
 
 
 @pytest.mark.parametrize(

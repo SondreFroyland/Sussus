@@ -32,11 +32,12 @@ all, whatever the server's limit is (Samba ignores sizeLimit), and stores
 only their number and a hash of the names: a name such as ``uid=jdoe`` is
 personal data.
 
-The finding needs an entry below the search base, or a sizeLimitExceeded
-answer with at least one entry (the server had more to give). The base
-entry alone is not enough: Active Directory and Samba with anonymous
-operations allowed but default permissions show only the head of the
-domain. Names read before the server closed the connection or went silent
+The finding needs an entry below the search base. The base entry alone is
+not one, even with sizeLimitExceeded (a ``NoResult``: with a server limit of
+1, slapd answers that way both when the children are readable and when
+anonymous clients may only search them). Active Directory and Samba with
+anonymous operations allowed but default permissions show only the head of
+the domain. Names read before the server closed the connection or went silent
 still count. References are counted, never followed (they name other
 servers). The result code and the diagnostic text never decide on their own
 (RFC 4511 4.1.9: clients must not rely on the text).
@@ -404,11 +405,7 @@ class Listing:
         return sum(1 for n in self.names if _normal(n) != base)
 
     def readable(self) -> bool:
-        if self.below():
-            return True
-        # The server had more than it sent (its own limit was lower than the check's).
-        code = None if self.result is None else self.result.code
-        return bool(self.names) and code == SIZE_LIMIT_EXCEEDED
+        return self.below() > 0
 
     def unsure(self) -> str:
         """Why this search, not readable, says nothing either way; "" when it refused."""
@@ -418,6 +415,14 @@ class Listing:
             return f"the search needs a protected connection: {self.result.text()}"
         if self.result is not None and self.result.code in UNFINISHED:
             return f"the search did not finish: {self.result.text()}"
+        if self.result is not None and self.result.code == SIZE_LIMIT_EXCEEDED and self.names:
+            # The server's own limit stopped it after the base. It may have had readable
+            # entries, or only entries anonymous clients may search but not read: slapd
+            # counts an entry against the limit before it checks read access.
+            return (
+                f"the server's size limit stopped the search of {_clean(self.base, 200)} "
+                f"after the base entry ({self.result.text()})"
+            )
         if self.result is None:  # cut off at the name budget, nothing below the base yet
             return (
                 f"the check stopped reading the search of {_clean(self.base, 200)} after "

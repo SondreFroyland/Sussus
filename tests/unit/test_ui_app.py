@@ -905,7 +905,7 @@ class _CookieHandler(http.server.BaseHTTPRequestHandler):
     cookies: ClassVar[list[str | None]] = []
 
     def _answer(self, with_body: bool) -> None:
-        _CookieHandler.cookies.append(self.headers.get("Cookie"))
+        type(self).cookies.append(self.headers.get("Cookie"))
         page = b"<html><head><title>t</title></head><body>ok</body></html>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -1029,3 +1029,96 @@ def test_the_session_cookie_reaches_the_target_and_nothing_records_it(
     response = post(ui, f"/scans/{engagement_id}/{scan_id}/resume", {"confirm": engagement_id})
     assert response.status == 200
     assert "Give the path of the session file" in body(response)
+
+
+# -- session cookie targets from the New-scan form ------------------------------------
+
+
+class _OtherHandler(_CookieHandler):
+    cookies: ClassVar[list[str | None]] = []
+
+
+@pytest.fixture
+def other_port() -> Iterator[int]:
+    _OtherHandler.cookies = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _OtherHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def _session_form(port: int, other: int | None = None) -> dict[str, str]:
+    url = f"http://127.0.0.1:{port}/"
+    targets = [url] + ([f"http://127.0.0.1:{other}/"] if other else [])
+    ports = ",".join(str(p) for p in ([port] + ([other] if other else [])))
+    return own_system_form(
+        ports,
+        web_level="passive",
+        web_targets="\n".join(targets),
+        web_session_targets=url,
+    )
+
+
+def test_new_scan_form_has_the_session_targets_field(ui: UiApp) -> None:
+    page = body(get(ui, "/new?profile=web"))
+    assert 'name="web_session_targets"' in page
+
+
+def test_new_scan_marks_a_session_target_and_asks_for_the_file(
+    ui: UiApp, tmp_path: Path, cookie_port: int
+) -> None:
+    response = post(ui, "/new", _session_form(cookie_port))
+    page = body(response)
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    expect = re.search(r'data-expect="([^"]+)"', page)
+    assert pending and expect, page
+    assert 'name="web_session_file"' in page
+    assert f"http://127.0.0.1:{cookie_port}/" in page
+    assert "session: cookie" in page  # the engagement file shown on the page
+    assert page.count("logs in with a session cookie") == 1  # the summary marks one target
+    fields = {"pending": pending.group(1), "confirm": expect.group(1)}
+    response = post(ui, "/start", fields)
+    assert response.status == 200
+    assert "Give the path of the session file" in body(response)
+    assert ui.job is None and _CookieHandler.cookies == []
+    assert not (tmp_path / "engagements").exists()
+
+
+def test_new_scan_session_target_not_among_the_web_targets_is_refused(
+    ui: UiApp, cookie_port: int
+) -> None:
+    form = _session_form(cookie_port) | {"web_session_targets": "http://127.0.0.1:1/"}
+    response = post(ui, "/new", form)
+    page = body(response)
+    assert response.status == 200
+    assert "session cookie target http://127.0.0.1:1/ is not one of the web targets" in page
+    assert 'name="pending"' not in page
+    # The form keeps what was typed.
+    assert ">http://127.0.0.1:1/</textarea>" in page
+
+
+@posix_only
+def test_new_scan_sends_the_cookie_only_to_the_marked_target(
+    ui: UiApp, tmp_path: Path, cookie_port: int, other_port: int
+) -> None:
+    pending, engagement_id = preview(ui, _session_form(cookie_port, other_port))
+    session = _private(tmp_path / "session.txt", f"sid={SESSION_VALUE}\n")
+    fields = {"pending": pending, "confirm": engagement_id, "web_session_file": str(session)}
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    assert f"sid={SESSION_VALUE}" in _CookieHandler.cookies  # positive control
+    assert _OtherHandler.cookies, "the second target was not crawled"  # positive control
+    assert all(c is None for c in _OtherHandler.cookies), _OtherHandler.cookies
+    written = yaml.safe_load(
+        (tmp_path / "engagements" / engagement_id / "engagement.yaml").read_text("utf-8")
+    )
+    sessions = {t["url"]: t.get("session", "none") for t in written["web"]["targets"]}
+    assert sessions == {
+        f"http://127.0.0.1:{cookie_port}/": "cookie",
+        f"http://127.0.0.1:{other_port}/": "none",
+    }
+    _assert_no_value(tmp_path)

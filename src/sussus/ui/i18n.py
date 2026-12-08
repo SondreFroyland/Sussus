@@ -199,9 +199,10 @@ _EN: dict[str, str] = {
     "web_session_help": (
         "These web targets are tested as a logged-in test account: {targets}. Give the "
         "session file, the same as sussus scan --web-session-file (name=value cookies, "
-        "chmod 600). It is read on this machine when you press Start, sent to these "
-        "targets only, and never stored."
+        "chmod 600). It is read on this machine when the scan starts or resumes, sent "
+        "to these targets only, and never stored."
     ),
+    "web_session_cookie": "logs in with a session cookie",
     "web_session_file": "Session file (path on this machine)",
     "web_session_missing": "Give the path of the session file for the web targets.",
     "ssh_secrets_needed": ("Type the secret for SSH credential {names} below. Nothing was sent."),
@@ -290,6 +291,14 @@ _EN: dict[str, str] = {
         "traversal, file inclusion)"
     ),
     "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
+    "web_session_targets": (
+        "Log in with a session cookie: web applications from the list above, one per line"
+    ),
+    "web_session_targets_help": (
+        "Only for a test account. Leave empty to test without logging in. The cookie is "
+        "not part of the engagement: Start asks for the session file (name=value cookies, "
+        "chmod 600), and its cookie is sent only to the applications listed here."
+    ),
 }
 
 

@@ -157,12 +157,6 @@ YAML as `--ssh-credentials`, read by the `sussus ui` process when you press Star
 relative path is read from the directory `sussus ui` was started in. The path is remembered
 in `~/.sussus/operator.json`.
 
-A web target with `session: cookie` (an imported engagement; the New-scan form writes none)
-adds a **Web session** field: the path of the session file, the same as
-`--web-session-file` (`name=value` cookies, chmod 600), read when you press Start and sent
-to those targets only. The page comes back with the path, never the file's content; the
-path is not remembered, and a resume asks for it again.
-
 A key with a passphrase or a `password: prompt` entry: Start sends nothing and the page
 comes back with one password field per such credential. The values go only in that POST,
 are passed to the log redactor, are never written or sent back in a page, and are dropped
@@ -176,6 +170,19 @@ progress without one); otherwise a host's ports count when its scan ends.
 
 One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
 side would double the load on a target.
+
+### Web session cookie
+
+A web target with `session: cookie` comes from an imported engagement or from the *New
+scan* form's "Log in with a session cookie" field: web applications from the form's own
+list, one per line, written exactly as there (a URL that is not on the list is refused, so
+a typo never sends the cookie elsewhere); the other targets are tested without it. The
+engagement summary marks such a target "logs in with a session cookie". The confirmation
+form then adds a **Web session** field: the path of the session file, the same as
+`--web-session-file` (`name=value` cookies, chmod 600), read when the scan starts and sent
+to those targets only. The page comes back with the path, never the file's content; the
+path is not remembered, and a resume asks for it again (the resume form has the same
+field).
 
 ### Security model
 

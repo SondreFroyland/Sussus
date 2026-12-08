@@ -704,7 +704,12 @@ In the web UI (since 2026-12-08), an imported engagement with a `session: cookie
 gets a session-file field on the confirmation page and on the resume form: the path of the
 same file, read by the `sussus ui` process with the same checks when you press Start, and
 asked again on each resume. The path is not remembered; the value is never sent back in a
-page. The New-scan form still writes no `session: cookie` target.
+page. Since 2026-12-08 the New-scan form writes `session: cookie` too: a field lists the
+web targets that log in, each one of the form's web targets written the same way (another
+URL refuses the form); the cookie itself is never part of the form or the file. Walked
+through in headless Chromium: the confirmation field, a 0644 file refused (path kept, value
+never in the page), a good file (cookie only at the marked target's origin, the other target
+crawled without it), and Stop then Resume with the file asked again (0644 refused there too).
 
 ### 7.4 Rule wording
 

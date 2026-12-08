@@ -217,7 +217,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   names read, stored as a count and a hash; every naming context (at most 4), on AD only the
   default. Lab .190-.194 and .198 (`lab/compose.d/ldap.yml`, OpenLDAP);
   Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
-  against a scratch IPv4 lab and an adversarial review; not on a Windows DC, not in the lab job.
+  against a scratch IPv4 lab, an adversarial review (7 rounds) and the lab job on `wsl-lab`
+  (09c8092: 29 passed, 4 skipped, pytest 25 minutes); not on a Windows DC.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

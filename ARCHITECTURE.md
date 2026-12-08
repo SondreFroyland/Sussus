@@ -3007,8 +3007,9 @@ so it is a `NoResult` now. Mutants of each fix make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server
-(read from its source only), OpenDJ and other servers, LDAPS and StartTLS, and the lab job
-with the new family.
+(read from its source only), OpenDJ and other servers, LDAPS and StartTLS. The lab job on
+`wsl-lab` passed with the new family (09c8092: 29 passed, 4 skipped, pytest 25 minutes; a
+first attempt died when the runner lost its connection).
 
 ## 18. Known limits of what I can verify
 

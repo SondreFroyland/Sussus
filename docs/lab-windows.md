@@ -128,3 +128,43 @@ Windows minutes count double against the Actions quota, which ran out on 2026-12
 3. **Windows runner workflow** (section 5): build it, started by hand only, or not now?
    Recommended: not now, because of the Actions quota; revisit when minutes are
    available.
+
+## 7. Built (2026-12-08)
+
+As above, with one change found while building: `smb-ms17-010` names the target address
+in its TREE_CONNECT_ANDX path (`\\<address>\IPC$`), so a byte-for-byte replay of the
+10.99.0.2 recording fails at that request (the first scratch run gave `no_result`).
+`lab/netsvc/winreplay/make_conversations.py` therefore runs each check against its
+recording's answers with the lab address `172.28.0.109` as the target and keeps what the
+check sends; it refuses to write anything unless the check reaches its finding.
+`tests/unit/test_lab_winreplay.py` checks that the committed `conversations.json` equals
+that output, that the path names `172.28.0.109`, and that the responder answers only the
+recorded requests (one changed byte, an extra byte or Nmap's SMB probe closes the
+connection).
+
+Files: `lab/netsvc/samba-rpc/` (.105-.107: `start.sh` starts the samba-dcerpcd helpers
+named in `RPCDS`), `lab/netsvc/samba-dc/` (.108, provisioned at image build),
+`lab/netsvc/winreplay/` (.109), `lab/compose.d/netsvc.yml`, the lab README's hosts
+table, `test_windows_checks_on_samba_and_the_replay` and `lab_state` (the Samba state
+of .105-.107; the DC rewrites its own databases and is left out) in
+`tests/integration/test_lab.py`.
+
+Run in a cloud session with the lab's images and addresses on a scratch network (not
+the full lab; Docker 29, Nmap 7.94), ports 88,135,139,389,445, the frozen Windows
+database:
+
+- .109: `smb-ms17-010` Critical, confirmed, listed first (99.9); `windows-version`
+  6.1.7601; `windows-eol` (Server 2008 R2 SP1, probable); `windows-kev` CVE-2019-0708,
+  CVE-2020-1472, CVE-2025-33073, and no guess for CVE-2017-0143/0144 (`correlate`).
+- .106 `print-spooler-running` Medium, confirmed; .107 and .108 ran, no finding.
+- .105 `smb-ms17-010` ran, no finding; .100 `no_result` ("anonymous connection to IPC$
+  refused (status 0xc0000022)"); .101 ran, no finding. `windows-version` ran without a
+  finding on every Samba host.
+- `/var/lib/samba` on .100, .101 and .105-.107 was the same before and after the scan.
+
+Seen on the way, not part of this work: every Samba 4.19 host that Nmap labels "Samba
+smbd 4.6.2" gets a Possible `cve-version-match` for CVE-2020-1472 (Zerologon also names
+Samba), from Nmap's generic version guess. The lab test does not assert on it.
+
+Not verified: the full lab job with these services (the next lab run on the PR will be the
+first), the connect engine against .105-.109, the start-up time they add.

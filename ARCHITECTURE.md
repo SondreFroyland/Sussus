@@ -2943,6 +2943,18 @@ recommended:
   replay of the recorded Windows answers, marked SYNTHETIC, as the positive control for
   `smb-ms17-010` and `windows-version`; no Windows-runner workflow for now.
 
+### Windows checks in the lab (2026-12-08)
+
+Built from `docs/lab-windows.md` (approved): lab hosts .105-.109 and
+`test_windows_checks_on_samba_and_the_replay`. Real Samba 4.19.5 (Ubuntu 24.04) gives the
+spooler's positive and negative controls (.106/.107), the patched MS17-010 answer (.105)
+and an unprivileged AD DC (.108, `xattr_tdb`); .109 is SYNTHETIC, a strict replay of the
+recorded unpatched-Windows answers. `smb-ms17-010` puts the target address in its tree
+path, so the replay's requests are made by running the check against the recorded
+answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept in step
+by a unit test). Verified on a scratch network with the lab's images and addresses (doc
+section 7); the lab job is the first full run.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

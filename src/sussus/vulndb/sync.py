@@ -28,6 +28,7 @@ SOURCE_ORDER = (
     "redhat",
     "rocky",
     "almalinux",
+    "suse",
     "cvelist",
     "nvd",
 )
@@ -50,6 +51,7 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
         DebianSource,
         RedHatSource,
         RockySource,
+        SuseSource,
         UbuntuSource,
     )
     from sussus.vulndb.sources.eol import EolSource
@@ -69,6 +71,7 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
         RedHatSource(),
         RockySource(),
         AlmaSource(),
+        SuseSource(),
         CveListSource(),
         NvdSource(api_key=nvd_api_key),
     ]

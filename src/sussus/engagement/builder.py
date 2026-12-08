@@ -119,6 +119,9 @@ class EngagementDraft:
     web_targets: list[str] = field(default_factory=list)  # base URLs
     web_environment: Literal["production", "staging", "test"] = "test"
     web_forms_allow: list[str] = field(default_factory=list)  # level "full" only
+    # Web targets that get ``session: cookie`` (section 7.3): each one of ``web_targets``.
+    # The cookie itself is never part of the draft; it comes from a file at scan time.
+    web_session_targets: list[str] = field(default_factory=list)
     # Authenticated SSH (docs/ssh-ui-new-scan.md). "off" writes no ssh section.
     ssh_level: Literal["off", "inventory", "config"] = "off"
     ssh_sudo: bool = False
@@ -258,9 +261,12 @@ def _ssh_data(draft: EngagementDraft) -> dict[str, Any]:
 
 
 def _web_data(draft: EngagementDraft) -> dict[str, Any]:
+    sessions = {url.strip() for url in draft.web_session_targets}
     targets: list[dict[str, Any]] = []
     for url in draft.web_targets:
         target: dict[str, Any] = {"url": url.strip(), "environment": draft.web_environment}
+        if url.strip() in sessions:
+            target["session"] = "cookie"
         if draft.web_level == "full" and draft.web_forms_allow:
             target["forms"] = {"allow": list(draft.web_forms_allow)}
         targets.append(target)
@@ -270,6 +276,19 @@ def _web_data(draft: EngagementDraft) -> dict[str, Any]:
     if targets:
         data["targets"] = targets
     return data
+
+
+def _session_problems(draft: EngagementDraft) -> list[str]:
+    """A session-cookie target must be one of the web targets, written the same way:
+    the cookie goes to exactly the origins the operator listed, never to a guess."""
+    if draft.web_level == "off":
+        return []
+    listed = {url.strip() for url in draft.web_targets}
+    return [
+        f"session cookie target {url.strip()} is not one of the web targets"
+        for url in draft.web_session_targets
+        if url.strip() not in listed
+    ]
 
 
 def render_yaml(data: dict[str, Any], now: datetime) -> bytes:
@@ -290,6 +309,7 @@ def build(draft: EngagementDraft, now: datetime, path: Path) -> LoadedEngagement
         problems.append("give at least one target")
     if not draft.operator_name.strip():
         problems.append("operator name is required")
+    problems += _session_problems(draft)
     if problems:
         raise DraftError(problems)
     raw = render_yaml(draft_to_data(draft, now), now)

@@ -2892,9 +2892,32 @@ new lab host .186.
 - Web UI: an imported engagement with a `session: cookie` target gets a session-file
   path on the confirmation page and the resume form, read like `--web-session-file`.
   The path is not remembered (unlike the SSH credentials file): a session is short-lived
-  and belongs to one engagement. The New-scan form still writes no such target.
+  and belongs to one engagement. (The New-scan form writes such targets since: next entry.)
 - `restrict,from=` on the scan key: verified on the Debian, Alpine, Rocky and Alma lab
   images (`docs/ssh-scan-account.md` section 9); the committed images keep the plain key.
+
+### Session cookie targets in the New-scan form (2026-12-08)
+
+- The New-scan form's web settings apply to every listed web target (environment, forms
+  allow). A session cookie does not: it belongs to one application, and the same cookie
+  sent to a second origin would hand that application's session to another server. So the
+  form takes a list of the targets that log in (`web_session_targets`), not a checkbox.
+- Each entry must be one of the form's web targets, written the same way (only outer
+  spaces are ignored); anything else refuses the form with a message naming the entry.
+  No normalisation (trailing slash, default port): a near miss is more likely a typo than
+  intent, and the operator should see it. With web testing off the list is ignored, like
+  the other web fields.
+- The cookie stays out of the form and the file; the confirmation page asks for the
+  session file as for an imported engagement. The engagement summary marks the targets
+  that log in.
+- Walked through in headless Chromium against two local HTTP servers: refused target,
+  confirmation field, a 0644 file refused (path kept, value never in the page), a good
+  file (cookie only at the marked origin, the other target crawled without it), Stop, and
+  Resume with the file asked again (0644 refused there too). Found and fixed: the help text
+  said "when you press Start" on the resume form too; the summary did not show which target
+  logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
+  kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
+  per page in the console). Not run against the lab webapp (.130/.131).
 
 ### LDAP anonymous access (2026-12-08)
 

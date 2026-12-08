@@ -354,9 +354,10 @@ class Reader:
 class Ended(Exception):
     """The server closed the connection, went silent or sent a Notice of Disconnection."""
 
-    def __init__(self, why: str) -> None:
+    def __init__(self, why: str, notice: Result | None = None) -> None:
         super().__init__(why)
         self.why = why
+        self.notice = notice  # the Notice of Disconnection's result, when it sent one
 
 
 async def _answer(reader: Reader, message_id: int) -> Message:
@@ -365,7 +366,7 @@ async def _answer(reader: Reader, message_id: int) -> Message:
         raise Ended("closed the connection or stopped answering")
     notice = disconnection(message)
     if notice is not None:
-        raise Ended(f"sent a Notice of Disconnection ({notice.text()})")
+        raise Ended(f"sent a Notice of Disconnection ({notice.text()})", notice)
     if message.message_id != message_id:
         raise Unreadable(f"answer to message {message.message_id}, expected {message_id}")
     return message
@@ -543,7 +544,9 @@ async def probe(session: Session) -> Probe | None:
             raise NoResult(f"the server {exc.why} before answering the bind") from None
         if bound.code in WANTS_PROTECTION:
             raise NoResult(f"the bind needs a protected connection: {bound.text()}") from None
-        if bound.code in UNFINISHED or bound.code == SUCCESS:
+        # A notice's codes (RFC 4511 4.4.1: unavailable, strongerAuthRequired,
+        # protocolError) say nothing about what anonymous clients may read.
+        if bound.code in UNFINISHED or bound.code == SUCCESS or exc.notice is not None:
             raise NoResult(f"the server {exc.why} after the bind ({bound.text()})") from None
         return None  # it refused the anonymous bind and then closed: closed to anonymous
     found: Probe | None = None
@@ -553,8 +556,14 @@ async def probe(session: Session) -> Probe | None:
             raise NoResult(f"the root DSE needs a protected connection: {done.text()}")
         if done.code in UNFINISHED:
             raise NoResult(f"the root DSE search did not finish: {done.text()}")
-        # Refused before anything: the directory is closed to anonymous clients.
-    elif bases := search_bases(attributes):  # else nothing to search
+        if done.code == SUCCESS:
+            # Hidden rather than refused: OpenLDAP's root DSE has its own access rules,
+            # so the data may still be open, and the check never guesses a base.
+            raise NoResult("the root DSE search returned no entry: no naming context to search")
+        # Refused with an error before anything: closed to anonymous clients.
+    elif not (bases := search_bases(attributes)):
+        raise NoResult("the root DSE names no naming context to search")
+    else:
         budget = SIZE_LIMIT
         people: Listing | None = None
         if AD_CAPABILITY in attributes.get("supportedcapabilities", []):

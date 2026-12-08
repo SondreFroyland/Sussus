@@ -273,10 +273,13 @@ async def test_a_closed_root_dse_ends_the_check_quietly() -> None:
     assert (await run(bind_ok() + done(M.ROOT_DSE_ID, 53)))[0] == []
     with pytest.raises(NoResult, match="root DSE needs a protected connection"):
         await run(bind_ok() + done(M.ROOT_DSE_ID, 13))
-    # A root DSE without any naming context: nothing to search.
+    # A root DSE hidden (no entry) or without any naming context: the data may still be
+    # open (OpenLDAP's root DSE has its own access rules); the check cannot tell.
     empty = entry(M.ROOT_DSE_ID, b"", vendorName=[b"x"]) + done(M.ROOT_DSE_ID)
-    summaries, ctx = await run(bind_ok() + empty)
-    assert summaries == [] and sent_ids(ctx) == [M.BIND_ID, M.ROOT_DSE_ID, M.UNBIND_ID]
+    with pytest.raises(NoResult, match="names no naming context"):
+        await run(bind_ok() + empty)
+    with pytest.raises(NoResult, match="returned no entry"):
+        await run(bind_ok() + done(M.ROOT_DSE_ID))
 
 
 async def test_closing_after_a_refused_bind_is_not_readable() -> None:
@@ -317,7 +320,10 @@ async def test_a_notice_of_disconnection_ends_the_check() -> None:
         NoResult, match=re.escape("Notice of Disconnection (resultCode 52 unavailable")
     ):
         await run(bind_ok() + notice)
-    assert (await run(bind_ok(48) + notice))[0] == []
+    # After a refused bind too: the notice's code says nothing about access.
+    with pytest.raises(NoResult, match=re.escape("after the bind (resultCode 48")):
+        await run(bind_ok(48) + notice)
+    assert (await run(bind_ok(48)))[0] == []  # a bare close after the refusal stays clean
 
 
 # -- Active Directory -------------------------------------------------------------------

@@ -2929,9 +2929,11 @@ How it works (module docstring for the details):
   are `NoResult` (the check cannot open the protected connection), as are busy,
   unavailable, timeLimitExceeded and the like, an unreadable answer, and a server that
   closes or goes silent before it has answered (after a bind it accepted, or refused with
-  one of those codes) or during a search. Names read before such a close still count. A
-  bind refused for any other reason followed by a closed connection, a refused root DSE,
-  and refused or empty searches are "no finding".
+  one of those codes, or with a Notice of Disconnection) or during a search. So is a root
+  DSE that returns no entry or names no naming context (OpenLDAP's root DSE has its own
+  access rules, so the data may still be open). Names read before such a close still
+  count. A bind refused for any other reason followed by a plain close, a root DSE refused
+  with an error code, and refused or empty searches are "no finding".
 
 Verified (scratch IPv4 network, as for S1; this session's kernel has no IPv6):
 
@@ -2973,8 +2975,11 @@ search cut off at the shared name budget with only its base read was "no finding
 away (now the finding). A third round found two: 389 DS names a default naming context
 too, so its other suffixes went unsearched (the default alone is now for Active Directory
 only), and a message broken by a close after names below the base threw them away (now
-the finding, as after a close between messages). Mutants of each fix make the unit tests
-fail.
+the finding, as after a close between messages). A fourth round found two: a root DSE
+hidden by its own access rules (success, no entry) or without naming contexts was "no
+finding" while the data was open (reproduced against slapd 2.6), and a Notice of
+Disconnection after a refused bind was "no finding"; both are `NoResult` now. Mutants of
+each fix make the unit tests fail.
 
 Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server

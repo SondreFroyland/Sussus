@@ -221,6 +221,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
   against a scratch IPv4 lab, an adversarial review (7 rounds) and the lab job on `wsl-lab`
   (09c8092: 29 passed, 4 skipped, pytest 25 minutes); not on a Windows DC.
+
+- Windows checks in the lab (2026-12-08, branch `claude/windows-lab`; design
+  `docs/lab-windows.md`, approved): .105-.108 Samba 4.19 (anonymous IPC$, spooler on/off,
+  AD DC), .109 SYNTHETIC replay of an unpatched Windows (`lab/netsvc/winreplay/`,
+  conversations retargeted to the lab address by `make_conversations.py`), test
+  `test_windows_checks_on_samba_and_the_replay`. Lab job green on `wsl-lab` at ae22cde
+  (30 passed, 4 skipped, pytest 30 minutes; the Windows test 130 s).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

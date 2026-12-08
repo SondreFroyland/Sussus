@@ -7,6 +7,12 @@
 #   .102 netsvc-rdp-rdp           xrdp, standard RDP security only       (planted)
 #   .103 netsvc-rdp-tls           xrdp, TLS without NLA                  (planted)
 #   .104 netsvc-rdp-nla           FreeRDP shadow server, NLA only        (twin)
+#   .105 netsvc-smb-anon          SMBv1, anonymous IPC$: MS17-010's patched answer (negative)
+#   .106 netsvc-spooler           endpoint mapper with the Print Spooler  (planted)
+#   .107 netsvc-spooler-off       endpoint mapper without it              (twin)
+#   .108 netsvc-dc                Samba AD DC, no spooler                 (negative, docs/lab-windows.md)
+#   .109 netsvc-win-replay        SYNTHETIC Windows answers on 445: MS17-010 unpatched and
+#                                 NTLM version 6.1.7601 (lab/netsvc/winreplay/winreplay.py)
 #   .110 netsvc-dns-axfr-open     AXFR of netsvc.lab.test to anyone      (planted)
 #   .111 netsvc-dns-axfr-closed   same zone, AXFR refused                (twin)
 #   .112 netsvc-dns-root          fake root + example.com, authoritative (negative for both DNS checks)
@@ -54,6 +60,41 @@ services:
       WLOG_LEVEL: DEBUG
     networks:
       labnet: { ipv4_address: 172.28.0.104 }
+
+  # Samba 4.19 (Ubuntu 24.04) for the Windows checks, docs/lab-windows.md.
+  netsvc-smb-anon:
+    build: ./netsvc/samba-rpc
+    volumes:
+      - ./netsvc/samba-rpc/anon.conf:/etc/samba/smb.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.105 }
+
+  netsvc-spooler:
+    build: ./netsvc/samba-rpc
+    environment: { RPCDS: "rpcd_epmapper rpcd_classic rpcd_spoolss" }
+    volumes:
+      - ./netsvc/samba-rpc/spooler.conf:/etc/samba/smb.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.106 }
+
+  netsvc-spooler-off:
+    build: ./netsvc/samba-rpc
+    environment: { RPCDS: "rpcd_epmapper rpcd_classic" }
+    volumes:
+      - ./netsvc/samba-rpc/spooler.conf:/etc/samba/smb.conf:ro
+    networks:
+      labnet: { ipv4_address: 172.28.0.107 }
+
+  netsvc-dc:
+    build: ./netsvc/samba-dc
+    networks:
+      labnet: { ipv4_address: 172.28.0.108 }
+
+  # SYNTHETIC, NOT WINDOWS: replays the recorded answers of an unpatched Windows.
+  netsvc-win-replay:
+    build: ./netsvc/winreplay
+    networks:
+      labnet: { ipv4_address: 172.28.0.109 }
 
   netsvc-dns-axfr-open:
     <<: *bind

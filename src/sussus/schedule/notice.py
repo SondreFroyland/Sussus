@@ -1,0 +1,200 @@
+"""What a scheduled run tells the operator, and where (docs/scheduled-scans.md section 5).
+
+Notices stay on this machine (ARCHITECTURE rule 6): a line in
+``<data dir>/<engagement>/notices.jsonl`` (0600), shown by ``sussus notices``, and a
+desktop notification that names counts only. Nothing is sent anywhere else.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from sussus.discovery.models import Host
+from sussus.findings.models import Severity
+from sussus.report.diff import Change, DiffResult
+from sussus.schedule.model import WARN_BEFORE_EXPIRY
+from sussus.store.db import TriageRecord
+
+_RANK = {
+    Severity.CRITICAL: 5,
+    Severity.HIGH: 4,
+    Severity.MEDIUM: 3,
+    Severity.LOW: 2,
+    Severity.INFO: 1,
+    Severity.UNRATED: 0,
+}
+MAX_LISTED = 50
+
+
+def at_least(severity: Severity, floor: Severity) -> bool:
+    """Unrated findings count as Medium: a version that could not be compared is
+    worth a look."""
+    rank = _RANK[severity] if severity != Severity.UNRATED else _RANK[Severity.MEDIUM]
+    return rank >= _RANK[floor]
+
+
+@dataclass(slots=True)
+class Notice:
+    """One run's notice. ``kind``: ``changes``, ``problem`` (failed, refused,
+    incomplete or soon expiring) or ``quiet`` (nothing to say: not written)."""
+
+    at: datetime
+    engagement_id: str
+    schedule: str
+    kind: str = "quiet"
+    scan_id: str | None = None
+    previous_scan: str | None = None
+    status: str = ""
+    new_findings: list[dict[str, Any]] = field(default_factory=list)
+    new_services: list[str] = field(default_factory=list)
+    new_hosts: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    report: str | None = None
+    audit_head: tuple[int, str] | None = None
+
+    @property
+    def worth_telling(self) -> bool:
+        return bool(self.new_findings or self.new_services or self.new_hosts or self.problems)
+
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for finding in self.new_findings:
+            out[finding["severity"]] = out.get(finding["severity"], 0) + 1
+        return out
+
+    def headline(self) -> str:
+        """Counts only, no host, title or CVE: what a desktop notification shows."""
+        parts = []
+        if self.new_findings:
+            counts = self.counts()
+            by = ", ".join(f"{counts[s.value]} {s.value}" for s in Severity if counts.get(s.value))
+            parts.append(f"{len(self.new_findings)} new finding(s) ({by})")
+        if self.new_hosts:
+            parts.append(f"{len(self.new_hosts)} new host(s)")
+        if self.new_services:
+            parts.append(f"{len(self.new_services)} new open port(s)")
+        if self.problems:
+            parts.append(f"{len(self.problems)} problem(s)")
+        return "; ".join(parts) or "no changes"
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "at": self.at.isoformat(timespec="seconds"),
+            "engagement_id": self.engagement_id,
+            "schedule": self.schedule,
+            "kind": self.kind,
+            "scan_id": self.scan_id,
+            "previous_scan": self.previous_scan,
+            "status": self.status,
+            "headline": self.headline(),
+            "new_findings": self.new_findings[:MAX_LISTED],
+            "new_hosts": self.new_hosts[:MAX_LISTED],
+            "new_services": self.new_services[:MAX_LISTED],
+            "problems": self.problems,
+            "report": self.report,
+            "audit_head": None if self.audit_head is None else list(self.audit_head),
+        }
+
+
+def changes(
+    notice: Notice,
+    diff: DiffResult | None,
+    old_hosts: Iterable[Host],
+    new_hosts: Iterable[Host],
+    triage: Mapping[str, TriageRecord],
+    floor: Severity,
+) -> None:
+    """Fill the notice from the diff against the previous run of the same schedule.
+    The first run of a schedule has no previous run: nothing is "new" yet."""
+    if diff is None:
+        return
+    for entry in diff.entries:
+        finding = entry.finding
+        if entry.change != Change.NEW or finding.id in triage:
+            continue
+        if not at_least(finding.severity, floor):
+            continue
+        notice.new_findings.append(
+            {
+                "id": finding.id,
+                "severity": finding.severity.value,
+                "title": finding.title,
+                "where": finding.location or f"{finding.host}:{finding.port}",
+            }
+        )
+    before = {h.address: {(s.proto, s.port) for s in h.services} for h in old_hosts}
+    for host in new_hosts:
+        if host.address not in before:
+            if host.services:
+                notice.new_hosts.append(host.address)
+            continue
+        for service in host.services:
+            if (service.proto, service.port) not in before[host.address]:
+                notice.new_services.append(f"{host.address} {service.port}/{service.proto}")
+    if notice.worth_telling:
+        notice.kind = "changes"
+
+
+def housekeeping(
+    notice: Notice,
+    *,
+    now: datetime,
+    expires: datetime,
+    stale: list[str],
+    incomplete: list[str],
+    status: str,
+) -> None:
+    """Problems worth a notice even when nothing changed."""
+    if status and status != "completed":
+        notice.problems.append(f"the scan ended as '{status}'")
+    if incomplete:
+        notice.problems.append(
+            f"{len(incomplete)} host(s) not scanned to the end: " + ", ".join(incomplete[:10])
+        )
+    if expires - now <= WARN_BEFORE_EXPIRY:
+        days = max(0, (expires - now) // timedelta(days=1))
+        notice.problems.append(
+            f"the schedule expires in {days} day(s) ({expires.date().isoformat()}): confirm it "
+            "again with sussus schedule add"
+        )
+    if stale:
+        notice.problems.append(
+            "the vulnerability database is older than a week or incomplete: run sussus db sync"
+        )
+    if notice.problems and notice.kind == "quiet":
+        notice.kind = "problem"
+
+
+def notices_path(data_dir: Path, engagement_id: str) -> Path:
+    return data_dir / engagement_id / "notices.jsonl"
+
+
+def append(path: Path, notice: Notice) -> None:
+    """Append one line (0600; the file holds target data)."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as out:
+        out.write(json.dumps(notice.record(), ensure_ascii=False) + "\n")
+
+
+def read(path: Path) -> list[dict[str, Any]]:
+    """Every notice, oldest first; unreadable lines are skipped."""
+    out: list[dict[str, Any]] = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out

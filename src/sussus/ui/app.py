@@ -591,6 +591,7 @@ class UiApp:
         draft.web_intrusive = _first(form, "web_intrusive") == "on"
         draft.web_forms_allow = split_entries(_first(form, "web_forms_allow"))
         draft.web_session_targets = split_entries(_first(form, "web_session_targets"))
+        draft.web_exclude = split_entries(_first(form, "web_exclude"))
         ssh_level = _first(form, "ssh_level", "off")
         draft.ssh_level = (
             "inventory"
@@ -655,6 +656,7 @@ class UiApp:
             "web_intrusive": "",
             "web_forms_allow": "",
             "web_session_targets": "",
+            "web_exclude": "",
             "ssh_level": "off",
             "ssh_sudo": "",
             "ssh_known_hosts": "",

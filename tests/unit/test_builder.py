@@ -208,6 +208,28 @@ def test_session_cookie_target_must_be_a_web_target(tmp_path: Path) -> None:
     ]
 
 
+def test_web_exclude_applies_to_every_target(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="passive",
+        web_targets=["http://192.168.1.10/app/", "http://192.168.1.10:8080/"],
+        web_exclude=["/app/private/", "/app/logout"],
+    )
+    targets = build(draft, NOW, tmp_path / "e.yaml").engagement.web.targets
+    assert [t.exclude for t in targets] == [("/app/private/", "/app/logout")] * 2
+
+
+def test_web_exclude_must_be_a_path(tmp_path: Path) -> None:
+    draft = _own(
+        web_level="passive", web_targets=["http://192.168.1.10/"], web_exclude=["app/private"]
+    )
+    with pytest.raises(DraftError) as info:
+        build(draft, NOW, tmp_path / "e.yaml")
+    assert info.value.problems == [
+        "excluded path app/private: write a path prefix that starts with / "
+        "(no host, no spaces, no ? or #)"
+    ]
+
+
 def test_session_cookie_targets_ignored_when_web_is_off(tmp_path: Path) -> None:
     draft = _own(web_session_targets=["http://192.168.1.10/"])
     assert b"web:" not in build(draft, NOW, tmp_path / "e.yaml").raw

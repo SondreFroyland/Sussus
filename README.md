@@ -149,6 +149,21 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    sussus audit verify audit/ID.jsonl --expect-records N --expect-hash HEX
    ```
 
+6. **Scan again on a schedule** ([docs/scheduled-scans.md](docs/scheduled-scans.md)). The
+   operator confirms once, typing the engagement id and then `schedule`; the confirmation
+   is bound to the engagement file's hash and holds 90 days at most, never past the
+   window. A client engagement needs `recurring: true` (the agreement allows repeated
+   scans). Each run is diffed against the schedule's previous run; a new finding, host or
+   open port, or a problem, leaves a notice on this machine (`sussus notices`, the web UI,
+   a Windows toast with counts only):
+
+   ```sh
+   sussus schedule add engagement.yaml nightly --every "daily 02:30" --hours 01:00-06:00
+   sussus schedule install engagement.yaml nightly [--apply]   # Windows Task Scheduler
+   sussus schedule list engagement.yaml
+   sussus notices engagement.yaml
+   ```
+
 Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 4 a data source could not be synced, 5 the scan stopped and can be resumed.
 

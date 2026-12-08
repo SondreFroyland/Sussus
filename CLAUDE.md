@@ -221,6 +221,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Samba AD recorded in privileged scratch containers (.195-.197, not lab hosts). Passed
   against a scratch IPv4 lab, an adversarial review (7 rounds) and the lab job on `wsl-lab`
   (09c8092: 29 passed, 4 skipped, pytest 25 minutes); not on a Windows DC.
+- Scheduled scans (2026-12-08, branch `claude/scheduled-scans`; design
+  `docs/scheduled-scans.md`, approved): `sussus schedule add|list|show|remove|run|install`,
+  `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
+  `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
+  Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

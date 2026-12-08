@@ -228,6 +228,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   conversations retargeted to the lab address by `make_conversations.py`), test
   `test_windows_checks_on_samba_and_the_replay`. Lab job green on `wsl-lab` at ae22cde
   (30 passed, 4 skipped, pytest 30 minutes; the Windows test 130 s).
+- Samba without SMB1 (2026-12-08, branch `claude/samba-version`; decision log "Samba
+  without SMB1"): Nmap's "Samba smbd 4.6.2" (7.94) and "4" (current probe file) mean
+  "SMBv1 refused", not a release; `discovery/nmap_xml.py` drops that version and the CPE's,
+  so no false `cve-version-match` (Zerologon) on Samba 4.11+. Verified on a scratch network
+  with Samba 4.19.5.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

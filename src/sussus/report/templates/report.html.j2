@@ -130,6 +130,7 @@ ul.refs li { overflow-wrap: anywhere; }
 /* hosts and changes */
 .host { margin: 0 0 1.8rem; }
 .host h3 { margin-bottom: .2rem; }
+.nowrap { white-space: nowrap; }
 .flag { display: inline-block; padding: 0 .45rem; background: #fdf6e7; border: 1px solid var(--medium); color: #6b4105; font-size: .8em; margin-left: .5rem; }
 .triage { border-left: 4px solid var(--line); background: #f6f6f4; padding: .5rem .75rem; margin: .5rem 0; }
 .counts { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 1rem; }
@@ -220,6 +221,23 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% for sentence in risk %}
   <p>{{ sentence }}</p>
   {% endfor %}
+
+  {% if verdicts %}
+  <h3 id="verdicts">{{ t('verdict_heading') }}</h3>
+  <p class="small">{{ t('verdict_intro') }}</p>
+  <table>
+    <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_level') }}</th><th>{{ t('col_basis') }}</th></tr></thead>
+    <tbody>
+    {% for v in verdicts %}
+      <tr>
+        <td class="mono nowrap">{{ v.address }}</td>
+        <td class="nowrap"><span class="badge {{ v.css }}">{{ v.level }}</span></td>
+        <td class="small">{% for b in v.basis %}{{ b }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if v.override %}<br><strong>{{ v.override }}</strong>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 
   <h3>{{ t('top_heading') }}</h3>
   {% if findings %}

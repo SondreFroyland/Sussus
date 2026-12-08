@@ -1,0 +1,74 @@
+{
+ "format": 1,
+ "plugin": "print-spooler-running",
+ "address": "10.99.0.3",
+ "hostname": null,
+ "service": {
+  "port": 135,
+  "proto": "tcp",
+  "state": "open",
+  "name": "msrpc",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "BQALAxAAAABIAAAAAQAAALgQuBAAAAAAAQAAAAAAAQAIg6/hH13JEZGkCAArFKD6AwAAAARdiIrrHMkRn+gIACsQSGACAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQAMAxAAAAA8AAAAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 44,
+     "data": "uBC4EBDPAAAEADEzNQAAAAEAAAAAAAAABF2IiuscyRGf6AgAKxBIYAIAAAA="
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAgAAADwAAAAAAAIAAQAAAAAAAAABAAAAeFY0EjQSzavvAAEjRWeJqwAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAABAAAAAAgAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 48,
+     "data": "KAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAAAAAAAAAAAADWoMkW"
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAwAAADwAAAAAAAIAAQAAAAAAAAABAAAAlj/wdv3N/ESiLGSVCgASCQAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAABAAAAAAwAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 48,
+     "data": "KAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAAAAAAAAAAAADWoMkW"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Live: the same Samba without the rpcd_spoolss helper (samba-dcerpcd started with an explicit helper list; 'disable spoolss = yes' does not remove the registration). Both lookups answer num_ents 0 and status 0x16C9A0D6 (ept_s_not_registered): no finding."
+ }
+}

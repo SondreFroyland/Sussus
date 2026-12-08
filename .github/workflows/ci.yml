@@ -81,5 +81,5 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/venv/bin/sussus" --version
-          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '51 plugin(s) loaded and valid.'
+          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '55 plugin(s) loaded and valid.'
           "$RUNNER_TEMP/venv/bin/sussus" scan "$GITHUB_WORKSPACE/examples/engagement.example.yaml" --dry-run

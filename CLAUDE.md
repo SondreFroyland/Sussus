@@ -145,6 +145,28 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   sudoers rule, host keys, credentials file, removal). Checked on Ubuntu 24.04 (OpenSSH 9.6,
   sudo 1.9.15p5) with Sussus's command texts; `restrict,from=` also on the Debian, Alpine, Rocky
   and Alma lab images (2026-12-08, scratch lab).
+- Windows/SMB (2026-12-07, branch `claude/nice-pasteur-n3z7rq`; decision log "Windows/SMB:
+  MS17-010, silent SMB checks, NoResult"): `smb-ms17-010` (52 checks; native, anonymous null
+  session only, rule 3 exception), `NoResult` in the plugin API (coverage gap; a per-host
+  check moves to the next port), SMB checks read Nmap 7.94's `2:0:2` dialects (signing was
+  silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
+  Verified against Samba in a cloud namespace and on the owner's Windows Server 2012 R2 DC
+  .152 (2026-12-07: EternalBlue confirmed); not in the lab job.
+- Windows version (2026-12-07, same branch; decision log "Windows version, end of life and
+  KEV per release"): `windows-version` (53 checks) reads the NTLM challenge (SMB2, no
+  AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
+  `windows-kev` per KEV CVE naming the release. Fixtures `tests/fixtures/vulndb/windows/`.
+  Run on .152 with a fully synced database (2026-12-07: 6.3.9600, Server 2012 R2).
+- Host assessment and MS15-034 (2026-12-07, same branch; decision log "Host assessment,
+  MS15-034, direct tests over version guesses"): `findings/verdict.py` suggests a level per
+  host, the operator overrides per scan (store schema 6 `host_verdicts`, `sussus verdict`,
+  scan page in the UI), reports show both. `http-ms15-034` (54 checks). `windows.correlate`
+  drops `windows-kev` guesses a direct test answered; BlueKeep follows `rdp-no-nla`.
+- Print Spooler (2026-12-07, same branch; decision log "Print Spooler over the endpoint
+  mapper"): `print-spooler-running` (55 checks) asks the endpoint mapper on 135
+  anonymously (no login) for MS-RPRN/MS-PAR; High on a domain controller
+  (`windows.correlate`), and it annotates the PrintNightmare `windows-kev` guess. Verified
+  against Samba's samba-dcerpcd in a cloud namespace and on .152 (High, a DC).
 - SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
   engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
   form takes the credentials file's path (remembered in `operator.json`) and asks for
@@ -161,6 +183,19 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes
   progress only with a controlling terminal (decision log "Port count on the scan page").
+- KEV for check findings (2026-12-07, after the owner's Kali scan of the DC .152 ranked a
+  confirmed EternalBlue below 15 `possible` KEV guesses): `matcher.exploit_data` gives every
+  finding with CVEs its KEV flag and EPSS in `finalize_findings`; the KEV range is split,
+  `95 + 5·C` confirmed and `90 + 5·C` otherwise (`docs/priority.md`, decision log "KEV for
+  check findings, confirmed before guesses"). Verified on .152 the same day: EternalBlue first
+  (99.9, KEV, EPSS 1.00), the Zerologon and SIGRed guesses next (95.0).
+- Windows KEV guesses the host does not show (2026-12-07, owner's choice): set aside into
+  `windows-kev-other`: "allows local users" (CVE-2015-2360), WSUS (CVE-2025-59287) only
+  when an explicit port list scanned 80, 443, 8530 and 8531, none is open and no IIS is
+  seen (a top-N scan keeps the guess), and CVE-2025-33073 only when
+  `smb-signing-not-required` found signing required (an authenticated remote attack
+  otherwise). `diff` reason `set_aside`. Reviewed adversarially (7 fixes); verified on .152 (20 findings, summary 154). A no_result,
+  error or not_run direct test now notes the guess. Decision log entry of that name.
 - Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
   nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits
   `port_scan_pps` over `min(max_hosts_parallel, planned addresses)`; `ScanPlan.warnings`

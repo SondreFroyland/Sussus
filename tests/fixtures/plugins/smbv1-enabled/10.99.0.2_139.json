@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 139,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {
+    "smb-protocols": "dialects: NT LM 0.12 (SMBv1) [dangerous, but default] 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "2.0.2, 2.1, 3.0, 3.0.2, 3.1.1",
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), NT1. Nmap 7.94 spells SMB2 dialects 2:0:2 ... 3:1:1."
+ }
+}

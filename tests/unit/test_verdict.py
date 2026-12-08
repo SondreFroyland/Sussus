@@ -1,0 +1,249 @@
+"""The per-host assessment: the suggested level, the operator's level, and ``sussus verdict``."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from sussus.audit.log import verify_audit_log
+from sussus.cli.main import app
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
+from sussus.findings.verdict import assess
+from sussus.report.exports import report_to_dict
+from sussus.report.html import render_html
+from sussus.report.i18n import t
+from sussus.report.model import Lang, build_report
+from sussus.report.verdict import assess_hosts
+from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
+from tests.helpers import engagement_dict
+
+runner = CliRunner()
+WHEN = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+ADDRESS = "10.20.0.5"
+HOST = Host(address=ADDRESS, services=(Service(port=445, name="microsoft-ds"),))
+
+
+def finding(
+    plugin_id: str = "smb-ms17-010",
+    severity: Severity = Severity.CRITICAL,
+    confidence: Confidence = Confidence.CONFIRMED,
+    *,
+    kev: bool = False,
+    host: str = ADDRESS,
+    title: str = "",
+) -> Finding:
+    return Finding(
+        id=Finding.new_id(host, "tcp", 445, plugin_id),
+        host=host,
+        port=445,
+        plugin_id=plugin_id,
+        title=title or plugin_id,
+        severity=severity,
+        severity_source="test",
+        confidence=confidence,
+        kev=kev,
+        evidence=Evidence(summary="seen"),
+        first_seen=WHEN,
+        last_seen=WHEN,
+    )
+
+
+def run(status: CheckStatus, plugin_id: str = "smb-ms17-010", host: str = ADDRESS) -> CheckRun:
+    return CheckRun(host=host, port=445, plugin_id=plugin_id, status=status)
+
+
+class TestSuggestion:
+    def test_confirmed_critical_is_likely_vulnerable(self) -> None:
+        result = assess(HOST, [finding()], [])
+        assert result.level == "likely_vulnerable"
+        assert [r.key for r in result.reasons] == ["serious_firm"]
+        assert result.reasons[0].examples == ("smb-ms17-010",)
+
+    def test_probable_kev_of_any_severity_is_likely_vulnerable(self) -> None:
+        f = finding("cve-match", Severity.MEDIUM, Confidence.PROBABLE, kev=True)
+        assert assess(HOST, [f], []).level == "likely_vulnerable"
+        assert [r.key for r in assess(HOST, [f], []).reasons] == ["kev_firm"]
+
+    @pytest.mark.parametrize(
+        "f",
+        [
+            # A Windows KEV CVE by version only: the patch level is unknown.
+            finding("windows-kev", Severity.CRITICAL, Confidence.POSSIBLE, kev=True),
+            finding("smb-signing-not-required", Severity.MEDIUM),
+            finding("cve-match", Severity.UNRATED, Confidence.POSSIBLE),
+        ],
+    )
+    def test_possible_or_medium_is_somewhat_vulnerable(self, f: Finding) -> None:
+        assert assess(HOST, [f], []).level == "somewhat_vulnerable"
+
+    def test_low_and_info_on_a_fully_checked_host_is_likely_not_vulnerable(self) -> None:
+        found = [
+            finding("windows-version", Severity.INFO),
+            finding("http-headers", Severity.LOW),
+        ]
+        runs = [run("ran"), run("not_run", "rdp-no-nla")]
+        result = assess(HOST, found, runs)
+        assert result.level == "likely_not_vulnerable" and result.reasons == ()
+
+    @pytest.mark.parametrize("status", ["no_result", "error"])
+    def test_a_check_that_could_not_tell_is_a_gap(self, status: CheckStatus) -> None:
+        result = assess(HOST, [], [run(status)])
+        assert result.level == "somewhat_vulnerable"
+        assert [(r.key, r.examples) for r in result.reasons] == [
+            ("check_gaps", ("smb-ms17-010 (445)",))
+        ]
+
+    def test_an_incomplete_host_is_a_gap(self) -> None:
+        host = Host(address=ADDRESS, complete=False, note="host timeout")
+        result = assess(host, [], [])
+        assert result.level == "somewhat_vulnerable"
+        assert result.reasons[0].key == "host_incomplete"
+        assert result.reasons[0].examples == ("host timeout",)
+
+    def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
+        other = "10.20.0.6"
+        assert assess(HOST, [finding(host=other)], [run("error", host=other)]).level == (
+            "likely_not_vulnerable"
+        )
+
+    def test_false_positives_do_not_count_but_accepted_risks_do(self) -> None:
+        f = finding()
+
+        def level(state: str) -> str:
+            triage = {
+                f.id: TriageRecord(f.id, state, "why", None, "kari", WHEN.isoformat())  # type: ignore[arg-type]
+            }
+            [row] = assess_hosts([HOST], [f], [], triage, {})
+            return row.level
+
+        assert level("false_positive") == "likely_not_vulnerable"
+        assert level("accepted_risk") == "likely_vulnerable"
+
+    def test_the_operators_level_holds_and_the_suggestion_is_kept(self) -> None:
+        override = VerdictRecord(
+            "scan", ADDRESS, "likely_not_vulnerable", "patched by hand", "kari", WHEN.isoformat()
+        )
+        [row] = assess_hosts([HOST], [finding()], [], {}, {ADDRESS: override})
+        assert row.level == "likely_not_vulnerable"
+        assert row.suggested.level == "likely_vulnerable"
+        record = row.record()
+        assert record["override"] == {
+            "level": "likely_not_vulnerable",
+            "reason": "patched by hand",
+            "operator": "kari",
+            "decided_at": WHEN.isoformat(),
+        }
+        json.dumps(record)  # JSON-native
+
+
+class TestStore:
+    def test_round_trip_and_damaged_rows(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "s.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+        record = VerdictRecord(scan, ADDRESS, "somewhat_vulnerable", "why", "kari", "t")
+        store.set_verdict(record)
+        assert store.verdicts(scan) == {ADDRESS: record}
+        with pytest.raises(ValueError, match="unknown level"):
+            store.set_verdict(VerdictRecord(scan, ADDRESS, "fine", "why", "k", "t"))  # type: ignore[arg-type]
+        store._db.execute("UPDATE host_verdicts SET level = 'fine'")
+        assert store.verdicts(scan) == {}  # a damaged row is never a decision
+        assert store.clear_verdict(scan, ADDRESS)
+        assert not store.clear_verdict(scan, ADDRESS)
+        store.close()
+
+
+def _setup(tmp_path: Path) -> tuple[Path, Path, Path, str]:
+    engagement = tmp_path / "engagement.yaml"
+    engagement.write_text(yaml.safe_dump(engagement_dict(["10.20.0.0/29"])), encoding="utf-8")
+    data, audit = tmp_path / "data", tmp_path / "audit"
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    scan = store.create_scan(
+        engagement_id="LAB-2026-001", engagement_sha256="x", operator="o", engine="connect"
+    )
+    store.save_host(scan, HOST)
+    store.save_findings(scan, [finding(title="MS17-010")])
+    store.set_scan_status(scan, "completed")
+    store.close()
+    return engagement, data, audit, scan
+
+
+def test_cli_set_list_and_clear(tmp_path: Path) -> None:
+    engagement, data, audit, _scan = _setup(tmp_path)
+    tail = ["--data-dir", str(data)]
+    listed = runner.invoke(app, ["verdict", "list", str(engagement), "--json", *tail])
+    assert listed.exit_code == 0, listed.output
+    [row] = json.loads(listed.output)["hosts"]
+    assert row["host"] == ADDRESS and row["level"] == "likely_vulnerable"
+    assert row["override"] is None
+
+    set_ = runner.invoke(
+        app,
+        ["verdict", "set", str(engagement), ADDRESS, "somewhat", "--reason", "only reachable "
+         "from the management VLAN", "--operator", "kari", *tail, "--audit-dir", str(audit)],
+    )  # fmt: skip
+    assert set_.exit_code == 0, set_.output
+    assert "somewhat vulnerable" in set_.output
+
+    text = runner.invoke(app, ["verdict", "list", str(engagement), *tail])
+    assert "somewhat vulnerable" in text.output
+    assert "suggested: most likely vulnerable" in text.output
+    assert "management VLAN" in text.output and "kari" in text.output
+
+    cleared = runner.invoke(
+        app, ["verdict", "clear", str(engagement), ADDRESS, *tail, "--audit-dir", str(audit)]
+    )
+    assert cleared.exit_code == 0, cleared.output
+    again = runner.invoke(app, ["verdict", "list", str(engagement), "--json", *tail])
+    assert json.loads(again.output)["hosts"][0]["override"] is None
+
+    log = audit / "LAB-2026-001.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
+    assert events == ["host_verdict", "host_verdict_cleared"]
+    assert verify_audit_log(log).ok
+
+
+def test_cli_refusals(tmp_path: Path) -> None:
+    engagement, data, audit, _scan = _setup(tmp_path)
+    tail = ["--data-dir", str(data), "--audit-dir", str(audit)]
+    why = ["--reason", "good reason"]
+    for args, message in (
+        (["set", str(engagement), ADDRESS, "fine", *why], "LEVEL must be one of"),
+        (["set", str(engagement), ADDRESS, "likely", "--reason", "x"], "--reason"),
+        (["set", str(engagement), "10.20.0.7", "likely", *why], "has no host"),
+        (["set", str(engagement), ADDRESS, "likely", *why, "--scan", "nope"], "no scan"),
+        (["clear", str(engagement), ADDRESS], "no level was set"),
+    ):
+        result = runner.invoke(app, ["verdict", *args, *tail])
+        assert result.exit_code != 0, args
+        assert message in result.output, (args, result.output)
+    assert not (audit / "LAB-2026-001.jsonl").exists()
+
+
+@pytest.mark.parametrize("lang", ["nb", "en"])
+def test_report_shows_the_suggestion_and_the_override(tmp_path: Path, lang: Lang) -> None:
+    _engagement, data, _audit, scan = _setup(tmp_path)
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    try:
+        store.set_verdict(
+            VerdictRecord(
+                scan, ADDRESS, "somewhat_vulnerable", "<b>VLAN</b>", "kari", "2026-12-07T13"
+            )
+        )
+        report = build_report(store, scan, lang=lang, plugins={}, now=WHEN)
+    finally:
+        store.close()
+    [host] = report_to_dict(report)["hosts"]
+    assert host["verdict"]["level"] == "somewhat_vulnerable"
+    assert host["verdict"]["suggested"]["level"] == "likely_vulnerable"
+    assert host["verdict"]["override"]["operator"] == "kari"
+    html = render_html(report)
+    assert t(lang, "verdict_heading") in html
+    assert t(lang, "level_somewhat_vulnerable") in html
+    assert "kari" in html and "MS17-010" in html
+    assert "<b>VLAN</b>" not in html and "&lt;b&gt;VLAN&lt;/b&gt;" in html  # escaped

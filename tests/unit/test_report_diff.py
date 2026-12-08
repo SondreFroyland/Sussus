@@ -12,6 +12,9 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
+from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -457,11 +460,29 @@ class TestOutput:
         assert "New:           1" in text
         assert "Not re-tested: 1" in text
         assert "check did not run (not_run: needs [31mNmap)" in text
-        assert "severity changed: medium -> high" in text
+        assert "severity changed: medium -> high\n" in text  # same source: no rating line
         title_line = next(line for line in text.splitlines() if " evil " in line)
         assert title_line.endswith("...")
         assert "Banner [2J]0;pwned ok" in title_line
         assert "10.0.0.5:6379/tcp" in text
+
+    def test_a_rating_from_another_source_is_named(self) -> None:
+        # print-spooler-running is High on a domain controller only when 88 and LDAP were
+        # scanned; a later scan without those ports rates it as the check does.
+        rated = finding("print-spooler-running", port=135).model_copy(
+            update={"severity_source": "plugin print-spooler-running; High on a domain controller"}
+        )
+        plain = rated.model_copy(
+            update={"severity": Severity.MEDIUM,
+                    "severity_source": "plugin print-spooler-running (CVSS 3.1)"}
+        )  # fmt: skip
+        text = render_diff_text(
+            diff_scans(snapshot("old", findings=[rated]), snapshot("new", findings=[plain]))
+        )
+        assert (
+            "severity changed: high -> medium (rated by plugin print-spooler-running; High on "
+            "a domain controller -> plugin print-spooler-running (CVSS 3.1))"
+        ) in text
 
     def test_dict_is_json_native(self) -> None:
         data = diff_to_dict(self.result())
@@ -829,3 +850,64 @@ def test_sudo_findings_rule_sc() -> None:
     root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-effective")
     unreadable = {"sshd": {"checked": False, "reason": "not readable"}, "sudo": sudo_ok}
     assert ssh_gone(root, ssh_record(config=unreadable)).change is Change.CLOSED
+
+
+class TestWindowsFindings:
+    """windows-kev and windows-eol come from the version windows-version read (rule 6)."""
+
+    def entry(self, *, runs: list[CheckRun], reported: bool) -> DiffEntry:
+        old = [
+            finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA),
+            finding(WINDOWS_EOL, port=445, via=WINDOWS_VIA),
+        ]
+        seen = [finding(WINDOWS_VIA, port=445)] if reported else []
+        new = snapshot("new", findings=seen, hosts=[host(445)], runs=runs)
+        result = diff_scans(snapshot("old", findings=old, hosts=[host(445)]), new)
+        gone_ = [e for e in result.entries if e.change is not Change.NEW]
+        assert len(gone_) == 2
+        assert len({(e.change, e.reason, e.detail) for e in gone_}) == 1
+        return gone_[0]
+
+    def test_closed_when_the_version_was_read_and_matched_again(self) -> None:
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        entry = self.entry(runs=runs, reported=True)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+    def test_not_retested_without_a_database(self) -> None:
+        entry = self.entry(runs=[run(WINDOWS_VIA, port=445)], reported=True)
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED,
+            "check_not_run",
+            f"{MATCH_PLUGIN_ID}: no run recorded",
+        )
+
+    def test_not_retested_when_no_version_was_read(self) -> None:
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, "no_result", port=445)]
+        entry = self.entry(runs=runs, reported=False)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        entry = self.entry(runs=runs, reported=False)
+        assert entry.detail == f"{WINDOWS_VIA}: no version reported"
+
+    def test_a_guess_set_aside_is_not_closed(self) -> None:
+        """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the
+        summary finding; the host was not patched (decision log, 2026-12-07)."""
+        guess = finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+            update={"cve": ("CVE-2025-33073",)}
+        )
+        other = finding("windows-kev-other", port=445, via=WINDOWS_VIA, title="2 more").model_copy(
+            update={"description": "... blocks the published exploit of these: CVE-2025-33073 (x)."}
+        )
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        seen = [finding(WINDOWS_VIA, port=445), other]
+        new = snapshot("new", findings=seen, hosts=[host(445)], runs=runs)
+        result = diff_scans(snapshot("old", findings=[guess], hosts=[host(445)]), new)
+        [entry] = [e for e in result.entries if e.finding.id == guess.id]
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "set_aside", "2 more",
+        )  # fmt: skip
+        # Another CVE's guess that is gone is closed as before.
+        other_cve = guess.model_copy(update={"cve": ("CVE-2020-1472",)})
+        result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
+        [entry] = [e for e in result.entries if e.finding.id == guess.id]
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")

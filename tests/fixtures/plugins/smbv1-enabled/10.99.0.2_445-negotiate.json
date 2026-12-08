@@ -1,0 +1,56 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "3.X - 4.X",
+  "extra_info": "workgroup: LAB",
+  "os_hint": "",
+  "banner": "Samba smbd 3.X - 4.X (workgroup: LAB)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {}
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAYQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 97,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQARAAAHMgABAARBAAAAAAEAQwkAAPzzgADwg5+sY4bdAQAACBwA7kOG+uADvvNMAEEAQgAAAFQATwBQAEUATgAAAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "note": "Fallback path. TRANSPLANTED: smb-protocols printed nothing (as on port 139 of the owner's Windows DC, 2026-12-07); the negotiate request and reply are the live opening exchange of smb-ms17-010 against the same server (Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package)), which accepted NT LM 0.12 (word count 17, dialect index 0).",
+  "contains": "offering only that dialect"
+ }
+}

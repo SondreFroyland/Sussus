@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Service
-from sussus.net.session import TlsResult
-from sussus.plugins.api import HttpResponse, Session
+from sussus.net.session import MAX_READ, TlsResult
+from sussus.plugins.api import HttpResponse, NoResult, Session
 
 TRANSCRIPT_FORMAT = 1
 
@@ -64,15 +64,24 @@ class _ReplaySession:
     async def send(self, data: bytes) -> None:
         self._next("send", data=base64.b64encode(data).decode("ascii"))
 
+    @staticmethod
+    def _size(wanted: int) -> None:
+        """The live session's rule (``TcpSession._budget``), so a replay fails where it would."""
+        if not 1 <= wanted <= MAX_READ:
+            raise ValueError(f"read size must be between 1 and {MAX_READ}")
+
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+        self._size(max_bytes)
         return _unb64(self._next("read", max=max_bytes)["data"])
 
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+        self._size(count)
         return _unb64(self._next("read_exactly", max=count)["data"])
 
     async def read_until(
         self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
     ) -> bytes:
+        self._size(max_bytes)
         step = self._next("read_until", marker=base64.b64encode(marker).decode(), max=max_bytes)
         return _unb64(step["data"])
 
@@ -126,7 +135,11 @@ class ReplayContext:
         if "error" in event:
             raise ReplayedError(event["error"])
         session = _ReplaySession(event["steps"])
-        yield session
+        try:
+            yield session
+        except NoResult:
+            session.finish()  # a check that gives up must also have done all it did live
+            raise
         session.finish()
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:

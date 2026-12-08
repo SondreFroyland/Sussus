@@ -34,6 +34,7 @@ __all__ = [
     "Confidence",
     "HttpResponse",
     "LocalizedText",
+    "NoResult",
     "Observation",
     "Plugin",
     "PluginMeta",
@@ -153,7 +154,9 @@ class Component:
 
     # "npm": name is the package ("jquery"). "cpe": name is the CPE "vendor:product"
     # as NVD spells it ("wordpress:wordpress"), for server-side software.
-    ecosystem: Literal["npm", "cpe"]
+    # "windows": version is the Windows version "major.minor.build" ("6.1.7601");
+    # matched by release (matching/windows.py), not by CPE.
+    ecosystem: Literal["npm", "cpe", "windows"]
     name: str
     version: str
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
@@ -179,6 +182,19 @@ class Observation:
     # A CVSS 3.1 vector for this case when it differs from the plugin's
     # (an open Tomcat Manager is worse than a status page); severity follows it.
     cvss_v31: str = ""
+
+
+class NoResult(Exception):
+    """Raised by a plugin that reached the service but cannot say whether the weakness
+    is there: the tool it relies on printed nothing it can read, or the service
+    refused a step the check needs. The engine records the check as ``no_result``
+    with ``detail``, so the report lists it as a coverage gap instead of "not found",
+    and a per-host check is tried again on the host's next applicable port.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail[:200]
 
 
 @dataclass(frozen=True, slots=True)

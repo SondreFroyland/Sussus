@@ -1,0 +1,75 @@
+{
+ "format": 1,
+ "plugin": "print-spooler-running",
+ "address": "10.99.0.2",
+ "hostname": null,
+ "service": {
+  "port": 135,
+  "proto": "tcp",
+  "state": "open",
+  "name": "msrpc",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "BQALAxAAAABIAAAAAQAAALgQuBAAAAAAAQAAAAAAAQAIg6/hH13JEZGkCAArFKD6AwAAAARdiIrrHMkRn+gIACsQSGACAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQAMAxAAAAA8AAAAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 44,
+     "data": "uBC4EO1mAAAEADEzNQAAAAEAAAAAAAAABF2IiuscyRGf6AgAKxBIYAIAAAA="
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAgAAADwAAAAAAAIAAQAAAAAAAAABAAAAeFY0EjQSzavvAAEjRWeJqwAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAAA8AQAAAgAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 300,
+     "data": "JAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAD0AQAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAIAAAAc3Bvb2xzcwAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAIAAAAc3Bvb2xzcwBUAAAAVAAAAAUAEwANeFY0EjQSzavvAAEjRWeJqwEAAgAAABMADQRdiIrrHMkRn+gIACsQSGACAAIAAAABAAsCAAAAAQAPDgBccGlwZVxzcG9vbHNzAAEAEQEAAE0AAABNAAAABAATAA14VjQSNBLNq+8AASNFZ4mrAQACAAAAEwANBF2IiuscyRGf6AgAKxBIYAIAAgAAAAEADAIAAAABABANAHJwY2Rfc3Bvb2xzcwAAAADWoMkW"
+    },
+    {
+     "op": "send",
+     "data": "BQAAAxAAAABUAAAAAwAAADwAAAAAAAIAAQAAAAAAAAABAAAAlj/wdv3N/ESiLGSVCgASCQAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 16,
+     "data": "BQACAxAAAABAAAAAAwAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 48,
+     "data": "KAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0AQAAAAAAAAAAAADWoMkW"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "MS-RPRN",
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) samba-dcerpcd in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN. Standalone server with load printers = yes and every rpcd_* helper: the endpoint mapper lists MS-RPRN (spoolss) at ncacn_np:[\\pipe\\spoolss] and ncalrpc:[rpcd_spoolss], and returns status 0x16C9A0D6 together with those two entries (Samba's way; MS-RPCE says 0). MS-PAR is not registered (Samba has no MS-PAR server)."
+ }
+}

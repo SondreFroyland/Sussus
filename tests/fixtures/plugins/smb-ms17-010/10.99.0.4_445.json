@@ -1,0 +1,48 @@
+{
+ "format": 1,
+ "plugin": "smb-ms17-010",
+ "address": "10.99.0.4",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "4.6.2",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Samba smbd 4.6.2",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:4.6.2:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAJQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 37,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQAB//8AAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), server min protocol = SMB2_02. The NT LM 0.12 negotiate is refused (word count 1, dialect index 0xFFFF): no SMBv1, nothing more is sent."
+ }
+}

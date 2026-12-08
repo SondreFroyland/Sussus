@@ -317,7 +317,7 @@ class TestJson:
         assert hosts["10.20.0.5"]["hostnames"] == ["web.acme.example"]
         first = data["findings"][0]
         assert first["plugin_id"] == "kev-thing"
-        assert first["priority"] == pytest.approx(99.8)
+        assert first["priority"] == pytest.approx(99.9)  # KEV, confirmed: 95 + 5 * 0.98
         assert first["first_seen_any_scan"] == SEEN.isoformat()
         ftp = next(f for f in data["findings"] if f["plugin_id"] == "ftp-anonymous")
         assert ftp["report_text"]["name"] == "Anonym FTP-pålogging på åpen tjeneste"
@@ -365,7 +365,7 @@ class TestCsv:
         assert [r["finding_id"] for r in body] == [rf.finding.id for rf in report.findings]
         assert [r["plugin_id"] for r in body][:3] == ["kev-thing", "high-thing", "unrated-thing"]
         kev = body[0]
-        assert kev["priority"] == "99.8"
+        assert kev["priority"] == "99.9"
         assert kev["kev"] == "true"
         assert kev["epss"] == "0.97"
         assert kev["port"] == "443"

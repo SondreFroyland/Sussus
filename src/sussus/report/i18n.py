@@ -75,6 +75,32 @@ _EN: dict[str, str] = {
     "top_heading": "Highest-priority findings",
     "top_none": "There are no findings to list.",
     "risk_heading": "Assessment",
+    "verdict_heading": "Assessment per host",
+    "verdict_intro": (
+        "Each host gets one of three levels. Sussus suggests one from the findings and from "
+        "what it could not check; where the operator set another, both are shown."
+    ),
+    "level_likely_vulnerable": "Most likely vulnerable",
+    "level_somewhat_vulnerable": "Somewhat vulnerable",
+    "level_likely_not_vulnerable": "Most likely not vulnerable",
+    "col_host": "Host",
+    "col_basis": "Basis",
+    "verdict_reason_serious_firm": ("Critical or high findings, confirmed or probable: {count}"),
+    "verdict_reason_kev_firm": (
+        "Findings exploited in the wild (KEV), confirmed or probable: {count}"
+    ),
+    "verdict_reason_serious_possible": (
+        "Critical or high findings from version information only (possible): {count}"
+    ),
+    "verdict_reason_notable": ("Medium or unrated findings: {count}"),
+    "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
+    "verdict_reason_check_gaps": ("Checks that reached a service but could not tell: {count}"),
+    "verdict_reason_none": (
+        "Only low or informational findings, or none, on a host checked to the end"
+    ),
+    "verdict_override": (
+        "Set by {operator} on {date}. Sussus suggested: {suggested}. Reason: {reason}"
+    ),
     # risk statement (generated from the counts only)
     "risk_none": (
         "No findings were recorded within the tested scope. This does not prove that the "
@@ -199,7 +225,10 @@ _EN: dict[str, str] = {
     ),
     "priority_text_2": (
         "Vulnerabilities in CISA's catalogue of known exploited vulnerabilities (KEV) score "
-        "90 + 10 × C and therefore always come first. "  # noqa: RUF001
+        "95 + 5 × C when they are confirmed (a check saw the flaw, or the distribution's fixed "  # noqa: RUF001
+        "version is newer than the installed package) and 90 + 5 × C otherwise (a match on a "  # noqa: RUF001
+        "version seen over the network), and therefore always come first, the confirmed ones "
+        "before the guesses. "
         "Other findings score 90 × (0.5 × E + 0.5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -207,8 +236,8 @@ _EN: dict[str, str] = {
         "low: an unrated finding is placed just below a High finding with CVSS 7.0 and no EPSS "
         "value, among the findings in KEV when it is in KEV and among the others when it is "
         "not. Within its group it therefore comes before every Low and Info finding and before "
-        "every Medium finding without an EPSS value. Confidence is shown next to the score and "
-        "only decides the order between findings with the same score."
+        "every Medium finding without an EPSS value. Outside KEV, confidence is shown next to "
+        "the score and only decides the order between findings with the same score."
     ),
     # findings
     "findings_none": "No findings were recorded.",
@@ -256,6 +285,8 @@ _EN: dict[str, str] = {
     "label_ssh_package": "Missing security update (authenticated)",
     "label_os_eol": "Unsupported operating system (authenticated)",
     "label_kernel_reboot": "Kernel update not active (authenticated)",
+    "label_windows_kev": "Known exploited vulnerability (Windows release)",
+    "label_windows_eol": "Unsupported Windows release",
     # hosts
     "hosts_none": "No hosts were found.",
     "sec_ssh": "Authenticated scan (SSH)",
@@ -464,6 +495,10 @@ _EN: dict[str, str] = {
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
+    "reason_set_aside": (
+        "The new scan lists it in the summary of exploited vulnerabilities this host shows no "
+        "way in for; it was set aside, not fixed"
+    ),
     "reason_callback_not_proof": (
         "SSRF is seen only when the target calls back; no call is not proof it is fixed"
     ),
@@ -551,6 +586,34 @@ _NB: dict[str, str] = {
     "top_heading": "Funn med høyest prioritet",
     "top_none": "Det er ingen funn å vise.",
     "risk_heading": "Vurdering",
+    "verdict_heading": "Vurdering per vert",
+    "verdict_intro": (
+        "Hver vert får ett av tre nivåer. Sussus foreslår et ut fra funnene og ut fra det den "
+        "ikke fikk sjekket; der operatøren har satt et annet, vises begge."
+    ),
+    "level_likely_vulnerable": "Mest sannsynlig sårbar",
+    "level_somewhat_vulnerable": "Lite sårbar",
+    "level_likely_not_vulnerable": "Mest sannsynlig ikke sårbar",
+    "col_host": "Vert",
+    "col_basis": "Grunnlag",
+    "verdict_reason_serious_firm": (
+        "Kritiske eller høye funn, bekreftet eller sannsynlig: {count}"
+    ),
+    "verdict_reason_kev_firm": (
+        "Funn som utnyttes aktivt (KEV), bekreftet eller sannsynlig: {count}"
+    ),
+    "verdict_reason_serious_possible": (
+        "Kritiske eller høye funn bare ut fra versjonsinformasjon (mulig): {count}"
+    ),
+    "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
+    "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
+    "verdict_reason_check_gaps": ("Sjekker som nådde en tjeneste, men ikke kunne avgjøre: {count}"),
+    "verdict_reason_none": (
+        "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
+    ),
+    "verdict_override": (
+        "Satt av {operator} {date}. Sussus foreslo: {suggested}. Begrunnelse: {reason}"
+    ),
     "risk_none": (
         "Det ble ikke registrert funn innenfor det testede omfanget. Det betyr ikke at "
         "systemene er uten sårbarheter; se merknadene om dekning under Omfang og metode."
@@ -673,7 +736,10 @@ _NB: dict[str, str] = {
     ),
     "priority_text_2": (
         "Sårbarheter i CISAs katalog over kjent utnyttede sårbarheter (KEV) får "
-        "90 + 10 × C og kommer derfor alltid først. "  # noqa: RUF001
+        "95 + 5 × C når de er bekreftet (en sjekk så feilen, eller distribusjonens rettede "  # noqa: RUF001
+        "versjon er nyere enn den installerte pakken) og 90 + 5 × C ellers (treff på en "  # noqa: RUF001
+        "versjon sett over nettet), og kommer derfor alltid først, de bekreftede foran "
+        "gjetningene. "
         "Andre funn får 90 × (0,5 × E + 0,5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -681,8 +747,8 @@ _NB: dict[str, str] = {
         "slikt funn plasseres rett under et Høy-funn med CVSS 7,0 og uten EPSS-verdi, blant "
         "KEV-funnene når det står i KEV og blant de andre funnene når det ikke gjør det. "
         "Innenfor sin gruppe kommer det derfor foran alle Lav- og Info-funn og foran alle "
-        "Middels-funn uten EPSS-verdi. Konfidens vises ved siden av prioriteten og avgjør bare "
-        "rekkefølgen mellom funn med lik prioritet."
+        "Middels-funn uten EPSS-verdi. Utenfor KEV vises konfidens ved siden av prioriteten og "
+        "avgjør bare rekkefølgen mellom funn med lik prioritet."
     ),
     "findings_none": "Det ble ikke registrert funn.",
     # triage (undertrykte funn)
@@ -729,6 +795,8 @@ _NB: dict[str, str] = {
     "label_ssh_package": "Manglende sikkerhetsoppdatering (autentisert)",
     "label_os_eol": "Operativsystem uten støtte (autentisert)",
     "label_kernel_reboot": "Kjerneoppdatering ikke aktiv (autentisert)",
+    "label_windows_kev": "Aktivt utnyttet sårbarhet (Windows-utgave)",
+    "label_windows_eol": "Windows-utgave uten støtte",
     "hosts_none": "Det ble ikke funnet noen verter.",
     "sec_ssh": "Autentisert skann (SSH)",
     "ssh_intro": (
@@ -937,6 +1005,10 @@ _NB: dict[str, str] = {
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",
+    "reason_set_aside": (
+        "Den nye skanningen fører den opp i samlefunnet for utnyttede sårbarheter verten ikke "
+        "viser noen vei inn for; den ble lagt til side, ikke rettet"
+    ),
     "reason_callback_not_proof": (
         "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
         "at det er rettet"

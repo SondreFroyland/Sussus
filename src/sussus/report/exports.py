@@ -99,6 +99,7 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
     # Hosts and web targets list the ids of every finding of the scan, suppressed
     # ones included: a consumer that drops them would lose data the scan has.
     every = [rf.finding for rf in report.all_findings()]
+    verdicts = {v.host.address: v for v in report.verdicts}
     return {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -119,6 +120,7 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         "hosts": [
             host.model_dump(mode="json")
             | {"finding_ids": [f.id for f in every if f.host == host.address]}
+            | ({"verdict": verdicts[host.address].record()} if host.address in verdicts else {})
             for host in report.hosts
         ],
         "findings": [_finding(rf, report.lang) for rf in report.findings],

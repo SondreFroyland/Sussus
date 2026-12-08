@@ -33,6 +33,9 @@ the version. A report of a store with no decisions is unchanged. With
 decisions, `findings` holds the open findings only: a reader that wants
 everything the scan found reads `findings` and `suppressed` together.
 
+The host assessment (`sussus verdict`) added `verdict` on each host, also
+without raising the version.
+
 ### Top level
 
 | Key | Content |
@@ -51,6 +54,16 @@ everything the scan found reads `findings` and `suppressed` together.
 | `web_targets` | one object per web application the scan crawled, see below |
 | `ssh_hosts` | one object per host the authenticated SSH stage handled, see below |
 | `diff` | only with `--baseline`: changes since the baseline scan (written by `report/diff.py`) |
+
+### `hosts[].verdict`
+
+The assessment of the host (rules in `findings/verdict.py`).
+
+| Key | Content |
+|---|---|
+| `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`) |
+| `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `engagement`
 

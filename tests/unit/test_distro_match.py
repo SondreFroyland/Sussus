@@ -14,6 +14,7 @@ from sussus.matching.distro import (
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
     advisory_package,
+    eol_product_name,
     host_findings,
     judge,
     release_key,
@@ -350,6 +351,59 @@ def test_supported_releases_are_not_eol(tmp_path: Path) -> None:
         assert host_findings(db, inventory([], os=os), NOW).findings == []
 
 
+RPM_EOL = ("rhel", "rocky-linux", "almalinux", "centos", "centos-stream")
+# os-release fields as the stock images give them (2026-12-08): CentOS Stream and
+# CentOS Linux share ID=centos and VERSION_ID; only NAME differs.
+STREAM_8 = OsRelease("centos", "8", "", ("rhel", "fedora"), "CentOS Stream 8", "CentOS Stream")
+STREAM_9 = OsRelease("centos", "9", "", ("rhel", "fedora"), "CentOS Stream 9", "CentOS Stream")
+CENTOS_7 = OsRelease("centos", "7", "", ("rhel", "fedora"), "CentOS Linux 7 (Core)", "CentOS Linux")
+
+
+@pytest.mark.parametrize(
+    ("os", "title", "since"),
+    [
+        (
+            OsRelease("rhel", "7.9", "", ("fedora",), "Red Hat Enterprise Linux Server 7.9"),
+            "Red Hat Enterprise Linux 7 is end-of-life",
+            "2024-06-30",
+        ),
+        (CENTOS_7, "CentOS 7 is end-of-life", "2024-06-30"),
+        # Stream 8 ended on its own date, not CentOS Linux 8's (2021-12-31).
+        (STREAM_8, "CentOS Stream 8 is end-of-life", "2024-05-31"),
+        # A record from before NAME was kept: PRETTY_NAME decides.
+        (
+            OsRelease("centos", "8", "", ("rhel", "fedora"), "CentOS Stream 8"),
+            "CentOS Stream 8 is end-of-life",
+            "2024-05-31",
+        ),
+    ],
+)
+def test_os_eol_rhel_family(tmp_path: Path, os: OsRelease, title: str, since: str) -> None:
+    db = VulnDb(tmp_path / "v.sqlite")
+    eol(db, *RPM_EOL)
+    (finding,) = host_findings(db, inventory([], os=os), NOW).findings
+    assert (finding.plugin_id, finding.title) == (OS_EOL_PLUGIN_ID, title)
+    assert f"since {since}" in finding.description
+
+
+def test_supported_rhel_family_releases_are_not_eol(tmp_path: Path) -> None:
+    db = VulnDb(tmp_path / "v.sqlite")
+    eol(db, *RPM_EOL)
+    for os in (
+        OsRelease("rhel", "9.9", "", ("fedora",), "", "Red Hat Enterprise Linux"),
+        OsRelease("rocky", "9.0", "", ("rhel", "centos", "fedora"), "", "Rocky Linux"),
+        OsRelease("almalinux", "8.10", "", ("rhel", "centos", "fedora"), "", "AlmaLinux"),
+        STREAM_9,  # until 2027-05-31; as CentOS Linux it would have had no cycle at all
+    ):
+        assert host_findings(db, inventory([], os=os), NOW).findings == [], os
+
+
+def test_centos_stream_is_its_own_product() -> None:
+    assert eol_product_name(STREAM_9) == "centos-stream"
+    assert eol_product_name(CENTOS_7) == "centos"
+    assert eol_product_name(OsRelease("rocky", "9.9", "", (), "")) == "rocky-linux"
+
+
 # -- recorded data: a slice of each export for the S1 inventory fixtures ------------
 
 
@@ -422,3 +476,10 @@ def test_recorded_inventories(
         assert f"(installed {installed}, fixed in {fixed})" in found[source].title
         assert advisory in found[source].evidence.summary
     assert match.data and match.packages_matched > 5
+
+
+def test_os_release_keeps_name() -> None:
+    text = 'NAME="CentOS Stream"\nID="centos"\nVERSION_ID="9"\nPRETTY_NAME="CentOS Stream 9"\n'
+    os = parse_os_release(text)
+    assert os is not None and os.name == "CentOS Stream"
+    assert os.record()["name"] == "CentOS Stream"

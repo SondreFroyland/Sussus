@@ -91,6 +91,17 @@ EOL_PRODUCTS = {
     "opensuse-leap": "opensuse",
     "ol": "oracle-linux",
 }
+
+
+def eol_product_name(os: OsRelease) -> str | None:
+    """The endoflife.date product for an os-release. CentOS Stream says ID=centos like
+    CentOS Linux, with the same major VERSION_ID, but has its own product and dates;
+    only NAME (or PRETTY_NAME, in records without NAME) tells them apart."""
+    if os.id == "centos" and (os.name or os.pretty_name).startswith("CentOS Stream"):
+        return "centos-stream"
+    return EOL_PRODUCTS.get(os.id)
+
+
 MAX_LISTED = 20  # advisories and binaries named in a finding's evidence
 
 _KERNEL_BINARY = re.compile(r"linux-(?:image|headers|modules)-.+|linux-libc-dev")
@@ -665,7 +676,7 @@ def _os_eol_finding(db: VulnDb, result: SshHostResult, now: datetime) -> Finding
     os = result.os
     if os is None:
         return None
-    name = EOL_PRODUCTS.get(os.id)
+    name = eol_product_name(os)
     numbers = release_numbers(os.version_id) if os.version_id else None
     if name is None or numbers is None:
         return None

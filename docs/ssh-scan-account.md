@@ -93,8 +93,8 @@ sudo chmod 0644 /home/sussus-scan/.ssh/authorized_keys
 ```
 
 - `restrict` switches off port, agent and X11 forwarding and the terminal. Sussus uses none of
-  these, and its commands still run: all eight of a `config` + `sudo` run ran under `restrict`
-  (Ubuntu 24.04).
+  these, and its commands still run: every command of a `config` + `sudo` run ran under
+  `restrict` (Ubuntu 24.04, and the Debian 12, Alpine 3.17, Rocky 9 and AlmaLinux 8 lab images).
 - `from="192.0.2.50"` accepts the key only from the scanner's address. A login from another
   address is refused (checked). Use a pattern list for several scanners:
   `from="192.0.2.50,192.0.2.51"`.
@@ -298,8 +298,14 @@ texts and its client settings (no terminal, one key):
   test commands of section 4 gave the output shown;
 - the `Match User` block above gave `passwordauthentication no` for the account only.
 
-The lab images (Debian 12, Alpine 3.17, Rocky 9) use the same account layout and the same rule
-(`lab/sshauth/common/setup.sh`) and pass the lab tests, but without `restrict,from=`.
+The lab images (Debian 12, Alpine 3.17, Rocky 9, AlmaLinux 8) use the same account layout and
+the same rule (`lab/sshauth/common/setup.sh`). On 2026-12-08 their key was given
+`restrict,from="<scanner>"` in a scratch lab in a cloud session, and the sudo lab test
+(level `config` with `sudo: true`) passed: one login and every command on .180 (Debian, OpenSSH
+9.2), .182 (Alpine, OpenSSH 9.1), .183 (Rocky, OpenSSH 9.9) and .186 (AlmaLinux, OpenSSH 8.0),
+both sudo commands included. With another address in `from=`, each of the four refused the key
+(`auth_failed`) and ran nothing. The committed lab images keep the plain key line; .181 logs in
+with a password and was not tried.
 
-Not checked: `restrict` on the Alpine and Rocky images, other distributions' paths for
+Not checked: other distributions' paths for
 `sshd` and `cvtsudoers`, and SELinux policies that restrict `sshd -T` when run through sudo.

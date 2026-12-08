@@ -1,5 +1,5 @@
 # Authenticated SSH scanning (docs/ssh-auth-scanning.md section 9): login targets,
-# 172.28.0.180-.186. Build contexts are relative to lab/. No ports are published.
+# 172.28.0.180-.187. Build contexts are relative to lab/. No ports are published.
 # Every target runs its commands through a ForceCommand that logs them
 # (/var/log/sussus-lab/commands.log) and sshd at LogLevel VERBOSE (docker logs: every
 # authentication attempt). The lab keys and password in sshauth/keys/ are lab-only.
@@ -55,6 +55,16 @@ services:
       dockerfile: alma.Dockerfile
     networks:
       labnet: { ipv4_address: 172.28.0.186 }
+
+  # openSUSE Leap 15.6 with libopenssl3 and libxml2-2 at older update builds
+  # (docs/ssh-suse.md): rpm matching against SUSE's advisories; openssh-server and sudo
+  # current. sshd_config 0640, sudoers.d 0750; sudo with the scan rule. Key login.
+  sshauth-suse:
+    build:
+      context: ./sshauth
+      dockerfile: suse.Dockerfile
+    networks:
+      labnet: { ipv4_address: 172.28.0.187 }
 
   # Canary: in the lab engagement's scope with sshd open, but not in ssh.targets.
   # No authentication attempt may reach it.

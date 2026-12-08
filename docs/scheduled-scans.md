@@ -1,0 +1,189 @@
+# Scheduled scans with a notice on change (design note)
+
+Status: **draft, waiting for the owner** (questions in section 9).
+
+The owner wants an engagement scanned again and again without sitting at the keyboard,
+each run compared with the one before (`report/diff.py`), and a notice when something new
+shows up. Section 2 of ARCHITECTURE.md decides most of the shape: every run still goes
+through the scope guard, the time window, the operator's confirmation and the audit log,
+and no target data leaves the machine (rule 6).
+
+## 1. What exists and what is missing
+
+| Exists | Where |
+|---|---|
+| Non-interactive confirmation: `--confirm-authorization <engagement id>`, audited as `flag` | `engagement/confirm.py` |
+| The time window: checked at start and before every task; at the end the scan pauses ("paused: window") and keeps its state | `scan/runner.py` |
+| One writer per engagement: the audit log is opened with an exclusive lock, so a second scan of the same engagement cannot start | `audit/log.py` |
+| `sussus diff` with coverage rules (new, closed, unchanged, not re-tested), triage marks | `report/diff.py` |
+| HTML/JSON/CSV reports from the store | `sussus report` |
+
+Missing: a stored, confirmed schedule; something that starts runs when nobody is there;
+the rules for a run without a human; the notice.
+
+## 2. Shape
+
+A **schedule** is a small file next to the engagement's data,
+`engagements/<id>/schedules/<name>.yaml`:
+
+```yaml
+name: nightly
+engagement_file: /home/owner/sussus/engagements/home.yaml
+engagement_sha256: 2116...    # the file as confirmed
+profile: basic                # profile id and the profile's own hash
+profile_sha256: 9a0c...
+ports: null                   # or an explicit list (keeps diff's "port closed" rule exact)
+ssh_credentials: null         # question 4
+every: "daily 02:30"          # or "mon,thu 02:30", "weekly sun 03:00"
+hours: "01:00-06:00"          # a run may only be in progress inside these local hours
+expires: 2027-03-08           # never after the engagement window's end
+notify: { min_severity: medium, channels: [toast, file] }
+confirmed_by: { os_user: owner, operator: Owner, at: "2026-12-08T20:14:03+01:00" }
+```
+
+Commands:
+
+- `sussus schedule add <engagement.yaml> --name nightly --profile basic --every "daily
+  02:30" --hours 01:00-06:00 [--expires DATE]`: shows the plan as `--dry-run` does and
+  asks the operator to **type the engagement id** and then `schedule` (the second word
+  says "unattended, again and again", not just "this once"). Written to the audit log as
+  `schedule_confirmed` with the hashes, the cadence and the expiry.
+- `sussus schedule list | show | remove <name>` (remove is audited too).
+- `sussus schedule run <name>`: what the timer calls. It refuses, writes the refusal to
+  the audit log and leaves a notice (section 5) when any check fails: the schedule
+  expired; the engagement file's hash differs from the confirmed one (any edit, scope or
+  not, needs a new `schedule add`); the profile changed; the window is not open or the
+  hours have not started; the last run is still in progress (the audit lock). Otherwise it
+  runs the scan as `sussus scan` would, with the confirmation recorded as
+  `schedule:<name>` plus `confirmed_by` and the time of the confirmation.
+- `sussus schedule install <name>`: prints the Windows Task Scheduler command (section
+  4) for the owner to run; with `--apply` it runs it. Sussus does not edit the system's
+  scheduler on its own.
+
+## 3. Rules for a run without a human
+
+- **Authorisation.** The human act is `schedule add`, once, bound to the engagement
+  file's hash. Each run proves only that nothing changed since. A schedule never outlives
+  the engagement window, and never runs longer than a fixed cap (90 days; question 2)
+  without a new confirmation. For `basis: agreement` the engagement must also say
+  `recurring: true` (the written agreement allows repeated testing; question 1).
+- **Time.** `hours` is a second, daily window inside the engagement window. A run that
+  is still going when `hours` end stops as at the window's end: state saved, host marked
+  incomplete. The next run starts a new scan; it does not resume. An incomplete host is
+  "not re-tested" in the diff, never "closed".
+- **What a schedule cannot do** (refused at `schedule add`):
+  - web level `full` or `intrusive` on a target marked `production` (that needs
+    `--confirm-production`, a human decision per run);
+  - `password: prompt` and passphrase-protected keys (nobody is there to type them);
+  - plugins from `--plugin-dir` with `--trust-plugin-code`;
+  - `--accept-scope-change`.
+- **Overlap.** A run that finds the engagement's audit log locked does not start and
+  leaves a notice. Two schedules of one engagement therefore never run at once.
+- **Audit.** Every start, refusal and end is in the engagement's audit log as for a
+  manual scan, plus the schedule name. The audit head (count and last hash) is written to
+  the run's notice, so the owner can store it elsewhere as today.
+
+## 4. Where it runs (Windows 11 + WSL2)
+
+The owner's scans run in WSL (Debian) on the Windows laptop. WSL stops the distro when it
+is idle, and a timer inside the distro (systemd, cron) does not run while it is stopped.
+So the trigger is **Windows Task Scheduler**, which starts WSL for the run:
+
+```
+schtasks /Create /TN "Sussus\nightly" /SC DAILY /ST 02:30 ^
+  /TR "wsl.exe -d Debian -- bash -lc 'cd ~/sussus && uv run --locked sussus schedule run nightly'"
+```
+
+- The task runs as the owner's user, "only when the user is logged on" by default.
+  "Whether the user is logged on or not" needs the stored password or S4U, and whether
+  WSL starts in that session was **not verified** (question 3).
+- "Wake the computer to run this task" and "Run task as soon as possible after a
+  scheduled start is missed" are set by `--apply` (via an XML task definition, since
+  `schtasks` flags do not cover both). A laptop asleep on battery may still skip a run:
+  the notice for the next run says how long ago the last one was.
+- Nmap: the owner's WSL scans run as root with `-sT` (decision log "First real-network
+  scan"). The task runs as the user; `schedule run` uses Nmap unprivileged
+  (`--unprivileged`, connect scan) unless the schedule was added as root. The diff then
+  compares like with like, because every run of one schedule uses the same engine.
+- Database: a scan matches against the local database as it is. A separate scheduled
+  `sussus db sync` (the only command that talks to the internet) can run before it;
+  a notice says when the database is older than 7 days.
+
+Linux hosts other than WSL get a systemd timer unit from `schedule install --systemd`
+(printed, not installed).
+
+## 5. The notice
+
+After each run `schedule run` diffs the new scan against the **previous run of the same
+schedule** (same profile and ports, so coverage noise stays out), writes the HTML report,
+and decides whether to notify:
+
+- **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
+  a finding that came back after being closed; a new host or a new open port; a run that
+  failed, was refused, or left hosts incomplete; a schedule that expires within 7 days;
+  a database older than 7 days.
+- **no notice** when nothing changed: the run is in the scan list and the audit log only.
+
+Where the notice goes (rule 6: target data stays local):
+
+| Channel | Content | Leaves the machine? |
+|---|---|---|
+| `engagements/<id>/notices.jsonl` + a banner in `sussus ui` + `sussus notices` | full: counts, titles, hosts, link to the report file | no |
+| Windows toast (`powershell.exe` with the built-in `Windows.UI.Notifications` API, started from WSL by `sussus.net`) | "Sussus: nightly – 2 new (1 High). Open the report." No addresses | no (local); shows only when the owner is logged on |
+| E-mail through an SMTP server the owner names | counts and the schedule name only, never hosts, titles or CVEs | yes: question 5 |
+
+The toast and the file need no exception to rule 6. E-mail does: today only `db sync`
+talks to anything outside scope. Spawning `powershell.exe` is a new process from
+`sussus.net`, with a fixed command line and the text passed as an argument, not
+through a shell.
+
+## 6. Code
+
+| Where | Change |
+|---|---|
+| `schedule/` (new) | model, file, cadence parser, `next_run`, the checks of section 3 |
+| `service/scan.py` | run with a schedule's confirmation; the hours deadline next to the window |
+| `engagement/models.py` | `info.recurring: bool = False` (question 1) |
+| `report/diff.py` | `diff_since(schedule)`: previous scan of the same schedule; new hosts and ports (not in today's diff) |
+| `notify/` (new) | decide, write `notices.jsonl`; `net/notify.py` for the toast (and SMTP if approved) |
+| `cli/main.py` | `schedule add/list/show/remove/run/install`, `notices` |
+| `ui/` | schedule list on the engagement page (read only), notice banner |
+| `audit/` | record kinds `schedule_confirmed`, `schedule_removed`, `schedule_refused` |
+
+Tests: cadence and `next_run` across DST changes (Europe/Oslo); every refusal of section
+3; the hash check (an edit in a comment refuses too); a run that hits the end of `hours`;
+the notice decision table; the toast command line built without a shell. Lab: a schedule
+against the diff demo target .15 (`lab/report/diff-demo-state.sh`) run twice by hand, with
+the state flipped in between, expecting exactly one notice.
+
+## 7. What a run costs the targets
+
+Nothing new: the same profile, limits and rate as a manual scan. A schedule cannot run
+more often than once an hour (fixed floor), and two schedules of one engagement never
+overlap (section 3).
+
+## 8. Not verified
+
+- WSL started by Task Scheduler without a logged-on user (S4U / stored password).
+- A toast raised from WSL through `powershell.exe` while a run is started by Task
+  Scheduler.
+- Wake timers on the owner's laptop.
+
+## 9. Open questions for the owner
+
+1. **Client engagements.** Schedules for `basis: own_system` only, or also for
+   `agreement` when the engagement says `recurring: true`? Recommended: both, with
+   `recurring: true` required for `agreement`.
+2. **How long a confirmation holds.** Until the engagement window ends, or at most 90
+   days (whichever comes first) before `schedule add` must be confirmed again?
+   Recommended: 90 days.
+3. **When it runs.** Only while you are logged on to Windows (simplest; not yet tried
+   with WSL either), or also when logged off
+   (stored password or S4U, to be tested on your laptop)? Recommended: logged on only,
+   in the first version.
+4. **SSH in schedules.** Allow authenticated SSH in a schedule with key files without a
+   passphrase (chmod 600), or leave SSH out of schedules for now? Recommended: allow it,
+   since the credentials file is already a local file the operator controls.
+5. **Notice channel.** Local only (Windows toast, notices file, web UI), or also e-mail
+   with counts only through your own SMTP server (an amendment to rule 6)? Recommended:
+   local only.

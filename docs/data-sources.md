@@ -866,6 +866,64 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   three take about 171 MB of the database. The recorded Rocky 9.9 and Alma 8.10 hosts
   give the same source packages against the full exports as against the slices.
 
+Checked for SUSE and openSUSE (2026-12-08; both exports downloaded, records read with
+scripts, package databases and zypper read in stock containers, `docs/ssh-suse.md`):
+
+- **Exports.** `SUSE/all.zip` 50,847,190 B (24,948 records), `openSUSE/all.zip`
+  23,412,619 B (15,824), each with a newest-first `modified_id.csv`. 4,104 ids are in
+  both, and those records are identical. Both are in `ecosystems.txt`. 70 records are
+  `withdrawn`. Licence (osv.dev data page): SUSE / openSUSE CC BY 4.0. The records'
+  `database_specific.source` points at `https://ftp.suse.com/pub/projects/security/osv/`.
+- **Ecosystems.** 404 in the SUSE export, 188 in the openSUSE one (which repeats SUSE
+  ecosystems for the shared records). SLES 12: `SUSE:Linux Enterprise Server 12 SPN`
+  and `-LTSS`; SLES 15: no plain server ecosystem, but `SUSE:Linux Enterprise Module for
+  <module> 15 SPN` (Basesystem, Server Applications, Python 3, Desktop Applications,
+  Development Tools, Legacy, Public Cloud, Web and Scripting, Containers, Systems
+  Management, Package Hub, HPC, SAP Applications, Transactional Server, Certifications,
+  Confidential Computing) plus `SUSE:Linux Enterprise Server 15 SPN-LTSS` (and `-BCL`,
+  `-TERADATA`); SLES 16: `SUSE:Linux Enterprise Server 16.0`, `16.1`; openSUSE:
+  `openSUSE:Leap 15.0`-`15.6`, `16.0`, `16.1` (plus `... NonFree`), `openSUSE:Leap Micro
+  5.2`-`5.5`, `openSUSE:Tumbleweed` (7,750 records, one source package each, ids
+  `openSUSE-SU-YYYY:1NNNN-1`).
+- **Affected entries.** `package.name` is the source package; every entry (163,886) has
+  `ecosystem_specific.binaries`, a list of `{binary: "<version>-<release>"}` that is the
+  same on every entry of one record and ecosystem (101,822 of 102,368 (record,
+  ecosystem) pairs; no binary has two versions within one). Every range is `ECOSYSTEM`
+  with `introduced "0"` and a `fixed`; no epoch appears in `fixed` or `binaries`. In 31
+  entries `fixed` differs from `binaries[package name]`: it is a subpackage's own version
+  (Tumbleweed `bash`: `fixed "7.0-92.1"`, libreadline's version).
+- **Ids and links.** `SUSE-SU-`, `openSUSE-SU-`, `SUSE-RU-`, `SUSE-FU-`, `SUSE-OU-`,
+  `openSUSE-RU-`, `openSUSE-FU-`, `SUSE-EL-9-CLIENT-TOOLS-`. CVEs in `upstream`, repeated
+  in `related`. `ADVISORY` references point at
+  `https://www.suse.com/support/update/announcement/<year>/suse-su-<yyyynnnn>-<n>/` (HTTP
+  200) or, for older openSUSE-SU, the mailing-list archive; 7,121 Tumbleweed records have
+  an `ADVISORY` reference without a URL. `WEB` references use
+  `https://www.suse.com/security/cve/<CVE>`.
+- **Hosts** (stock images, 2026-12-08): `opensuse/leap:15.6` and `:16.0` (`ID`
+  `opensuse-leap`), `opensuse/tumbleweed` (`ID` `opensuse-tumbleweed`, `VERSION_ID` the
+  snapshot date `20261206`), `registry.suse.com/bci/bci-base:15.7` and `:16.0` and
+  `suse/sle15:15.6` (`ID` `sles`, `VERSION_ID` `15.7`, `16.0`, `15.6`); rpm 4.14.3 (15.x)
+  and 4.20.1 (16.x, Tumbleweed); every installed package has epoch 0; `zypper` on all.
+  `/etc/products.d` holds `baseproduct` plus `SLES.prod` and one `.prod` per module on
+  SLES 15 (`sle-module-basesystem.prod` ...), `Leap.prod` or `openSUSE.prod` otherwise.
+  A binary can carry another version than its source RPM (`libreadline7 7.0-...` from
+  `bash-4.4-....src.rpm`). Kernels: `multiversion = provides:multiversion(kernel)`;
+  `kernel-default-base 6.12.0-160000.42.1.160000.2.36` installs
+  `/usr/lib/modules/6.12.0-160000.42-default` (Leap 16.0).
+- **Prototype against zypper.** Each installed binary against `binaries` of its release,
+  lowest fixed per binary and CVE, grouped by `%{SOURCERPM}`, compared with the CVE ids of
+  `zypper --xmlout list-patches --category security`: Leap 15.6 with four packages
+  downgraded to older update builds, 51 = 51 CVEs; Leap 16.0 with four, 92 of zypper's 95
+  (the other three are missing from OSV's Leap 16.0 glibc record); the stock Leap 15.6,
+  16.0, Tumbleweed, BCI 15.7, BCI 16.0 and sle15:15.6 images, 0 = 0. Matching `fixed`
+  against the source version instead flagged bash on the current Tumbleweed. Against the
+  SP6 module data plus SP6-LTSS, `suse/sle15:15.6` had 27 source packages missing fixes;
+  against the modules alone, 0. A Leap 15.6 host matched against SLE 15 SP6 module data
+  instead of Leap's lost 29 of 51 CVEs and flagged an `rpm-ndb` build Leap does not ship.
+- **Size** (one row per release, binary, record and CVE; SLES 12 SP5, 15 SP4-SP7, 16.x
+  with LTSS, Leap 15.5-16.1, Tumbleweed): 2.65 million rows from 161,096 (release,
+  binary, record) triples; both exports read in about 4 s.
+
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which
 sorts below it. A `DEBIAN-CVE` fixed version without the release's `~debNNuN` suffix can

@@ -1,0 +1,74 @@
+# Check family "ldap" (anonymous LDAP access), range 172.28.0.190-199.
+#
+#   .190 ldap-open          Debian's slapd with the package's default access list
+#                           ('to * by * read'): anonymous clients list the tree (found)
+#   .191 ldap-acl           users read, anonymous nothing: the root DSE stays readable,
+#                           a search of the suffix answers noSuchObject (silent)
+#   .192 ldap-authc         olcDisallows bind_anon plus olcRequires authc (Bitnami's
+#                           default with anonymous binding off): 53 everywhere (silent)
+#   .193 ldap-disallow      olcDisallows bind_anon only: the anonymous bind is refused
+#                           (48), but searches on the same connection are answered (found)
+#   .194 ldap-requirebind   olcRequires bind: operations before a bind get "BIND
+#                           required"; an anonymous bind satisfies it (found)
+#   .198 ldap-seconddb      two databases: dc=lab,dc=example closed as on .191, then
+#                           dc=open,dc=example readable by anyone; the root DSE lists the
+#                           closed one first (found, under dc=open)
+#   .195-.197 not lab hosts: used once, outside this file, for the Samba AD recordings
+#   (Samba's AD DC needs a privileged container, see the decision log); .199 free
+#
+# Every host serves the same planted tree (lab/ldap/tree.ldif): eight entries under
+# dc=lab,dc=example; the people's names are canaries for the report. /lab/state.sh
+# prints a hash of the directory for the state snapshot.
+#
+# Use: docker compose -f docker-compose.yml -f compose.d/ldap.yml up -d --build --wait <ldap-...>
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+x-ldap: &ldap
+  mem_limit: 128m
+  # slapd sizes per-descriptor tables from the open-file limit (CLAUDE.md gotchas).
+  ulimits:
+    nofile: { soft: 1024, hard: 1024 }
+
+services:
+  ldap-open:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: open } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "open"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.190 }
+
+  ldap-acl:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: acl } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.191 }
+
+  ldap-authc:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: authc } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.192 }
+
+  ldap-disallow:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: disallow } }
+    # ldapsearch -x always binds and stops when the bind is refused: only that half is checked.
+    healthcheck: { test: ["CMD", "/lab/health.sh", "disallow"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.193 }
+
+  ldap-requirebind:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: requirebind } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "requirebind"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.194 }
+
+  ldap-seconddb:
+    <<: *ldap
+    build: { context: ./ldap, args: { VARIANT: seconddb } }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "seconddb"], interval: 2s, retries: 30 }
+    networks:
+      labnet: { ipv4_address: 172.28.0.198 }

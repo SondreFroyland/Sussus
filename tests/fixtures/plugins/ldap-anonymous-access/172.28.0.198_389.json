@@ -1,0 +1,125 @@
+{
+  "format": 1,
+  "plugin": "ldap-anonymous-access",
+  "address": "172.28.0.198",
+  "hostname": null,
+  "service": {
+    "port": 389,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ldap",
+    "product": "OpenLDAP",
+    "version": "2.2.X - 2.3.X",
+    "extra_info": "",
+    "os_hint": "",
+    "banner": "OpenLDAP 2.2.X - 2.3.X",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openldap:openldap:*:*:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "send",
+          "data": "MAwCAQFgBwIBAwQAgAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgEBYQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MG4CAQJjaQQACgEACgEAAgEAAgEFAQEAhwtvYmplY3RDbGFzczBJBA5uYW1pbmdDb250ZXh0cwQUZGVmYXVsdE5hbWluZ0NvbnRleHQEFXN1cHBvcnRlZENhcGFiaWxpdGllcwQKdmVuZG9yTmFtZQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MEQ="
+        },
+        {
+          "op": "read_exactly",
+          "max": 68,
+          "data": "AgECZD8EADA7MDkEDm5hbWluZ0NvbnRleHRzMScEEWRjPWxhYixkYz1leGFtcGxlBBJkYz1vcGVuLGRjPWV4YW1wbGU="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgECZQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MDsCAQRjNgQRZGM9bGFiLGRjPWV4YW1wbGUKAQIKAQACAQMCAQUBAQCHC29iamVjdENsYXNzMAUEAzEuMQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgEEZQcKASAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MDwCAQVjNwQSZGM9b3BlbixkYz1leGFtcGxlCgECCgEAAgEDAgEFAQEAhwtvYmplY3RDbGFzczAFBAMxLjE="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MBs="
+        },
+        {
+          "op": "read_exactly",
+          "max": 27,
+          "data": "AgEFZBYEEmRjPW9wZW4sZGM9ZXhhbXBsZTAA"
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MCQ="
+        },
+        {
+          "op": "read_exactly",
+          "max": 36,
+          "data": "AgEFZB8EG291PWhvc3RzLGRjPW9wZW4sZGM9ZXhhbXBsZTAA"
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MC8="
+        },
+        {
+          "op": "read_exactly",
+          "max": 47,
+          "data": "AgEFZCoEJmNuPXByaW50ZXIsb3U9aG9zdHMsZGM9b3BlbixkYz1leGFtcGxlMAA="
+        },
+        {
+          "op": "send",
+          "data": "MAUCAQZCAA=="
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 1,
+    "note": "Lab host .198: dc=lab,dc=example closed to anonymous clients (noSuchObject), then a second database dc=open,dc=example readable by anyone; the root DSE lists the closed one first.",
+    "contains": "under dc=open,dc=example"
+  }
+}

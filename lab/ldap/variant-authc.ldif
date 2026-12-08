@@ -1,0 +1,8 @@
+# Bitnami's default (LDAP_ALLOW_ANON_BINDING=no) adds both of these.
+dn: cn=config
+changetype: modify
+add: olcDisallows
+olcDisallows: bind_anon
+-
+add: olcRequires
+olcRequires: authc

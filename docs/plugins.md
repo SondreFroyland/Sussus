@@ -21,9 +21,10 @@ negotiable:
   could take it down.
 - **No guessing.** No credentials, no wordlists, no brute force. A path list is
   short, fixed and written in the plugin. The only logins a check may try are
-  anonymous FTP (a published, non-secret account) and the anonymous SMB null
-  session of `smb-ms17-010` (empty account and passwords, never `guest`), both
-  decided by the owner. An unauthenticated DCE/RPC bind (no credentials, no
+  anonymous FTP (a published, non-secret account), the anonymous SMB null
+  session of `smb-ms17-010` (empty account and passwords, never `guest`) and the
+  anonymous LDAP simple bind of `ldap-anonymous-access` (empty name and password),
+  all decided by the owner. An unauthenticated DCE/RPC bind (no credentials, no
   authentication verifier), as `print-spooler-running` makes to read the
   endpoint map on port 135, is not a login.
 - **Say when you cannot tell.** A check that reached the service but cannot

@@ -25,7 +25,7 @@ Each rule is enforced by one component, so there is exactly one place to audit.
 |---|---|---|
 | 1 | Scope is enforced in code | `scope.ScopeGuard` + `net` package (the only code allowed to open sockets) |
 | 2 | Private addresses by default | `engagement` model validation + start-up confirmation |
-| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. One more exception (owner, 2026-12-07): the check `smb-ms17-010` opens an anonymous SMB session (empty account name, empty passwords; never `guest` or any named account) to reach `IPC$` and send one fixed transaction. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
+| 3 | Detection only: no exploitation, no data extraction. Sussus never logs in, except where the engagement's `ssh` section names the host, the account and the credential: then it logs in once per scan with exactly that credential and runs read-only commands from a fixed, reviewed table. Every login and command is audited. One more exception (owner, 2026-12-07): the check `smb-ms17-010` opens an anonymous SMB session (empty account name, empty passwords; never `guest` or any named account) to reach `IPC$` and send one fixed transaction. Another (owner, 2026-12-08): the check `ldap-anonymous-access` sends an anonymous LDAP simple bind (empty name, empty password, RFC 4513 5.1.1; never a name) and reads at most three entry names, storing only their number and a hash. | Plugin API offers no write primitives; HTTP method allow-list; NSE allow-list; web testing only as the engagement's `web` section allows (section 5); `ScopeGuard.authorize_login` + `net/ssh.py` (command table, one identity, host-key check) |
 | 4 | Visible and traceable | Fixed User-Agent, no evasion flags, `audit` hash-chained JSONL |
 | 5 | Gentle on targets | `ratelimit` (global + per host), timeouts, circuit breaker, SIGINT handling, `--dry-run` |
 | 6 | Target data stays local | `vulndb` is a full local mirror; the sync client and the scan client are separate objects with disjoint destinations |
@@ -2918,6 +2918,121 @@ new lab host .186.
   logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
   kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
   per page in the console). Not run against the lab webapp (.130/.131).
+
+### LDAP anonymous access (2026-12-08)
+
+The owner asked for the next check and chose `ldap-anonymous-access` (56 checks). Three
+research lanes (wire format, Active Directory, OpenLDAP and 389-ds) ran against slapd and
+Samba in scratch containers before any code; the owner then decided:
+
+- **Bind.** One anonymous simple bind (version 3, empty name, empty password, RFC 4513
+  5.1.1), and the check carries on whatever it answers. Rule 3 names it as an exception
+  (owner, 2026-12-08). Never a name with an empty password (the "unauthenticated" form of
+  5.1.2), never a password. Why bind at all, and why carry on: slapd's `olcDisallows:
+  bind_anon` refuses the bind (48) and still answers searches on the same connection, and
+  `olcRequires: bind` answers "BIND required" (1) until a bind, which a refused anonymous
+  bind satisfies. A probe without a bind misses the second; one that stops at a refused bind
+  (as `ldapsearch -x` does) misses the first.
+- **Severity.** Medium (CVSS 3.1 C:L, 5.3) in general; High (C:H, 7.5) when the root DSE
+  announces Active Directory (`supportedCapabilities` 1.2.840.113556.1.4.800, [MS-ADTS]
+  3.1.1.3.4.3.1; Samba AD announces it too) and the people search lists names.
+- **Data.** At most three entry names in all (attribute list `1.1`, so no attributes),
+  stored only as a count and a sha256 of the folded names: DNs of people are personal data.
+
+How it works (module docstring for the details):
+
+- One connection to a plain-TCP port that discovery names `ldap`, or to 389 or 3268
+  whatever its name (LDAPS 636/3269 and StartTLS need a TLS session the plugin API does
+  not offer). Bind, root DSE (four named attributes, never `*` or `+`), then the searches,
+  then an unbind. Requests and the reader are hand-written BER
+  (RFC 4511 Appendix B, X.690 definite lengths, long form 0x81-0x84 because Active
+  Directory sends 0x84); the requests equal what `ldapsearch -x` (OpenLDAP 2.6.10) sends,
+  byte for byte (unit test). Caps: 64 KiB per message, 256 KiB per connection, ten
+  references (never followed), three entries read whatever the server's limit is (Samba
+  ignores sizeLimit and streamed every entry).
+- Base: on Active Directory `defaultNamingContext` alone; elsewhere each naming context in
+  turn (the default first when the root DSE names one, as 389 Directory Server does with
+  its first suffix), at most four, until one is readable; never a guessed DN.
+  Each search asks for no more entries than the check may still read, so the three-name
+  limit holds across them. Contexts left unsearched (the cap, or the names used up) are a
+  `NoResult` when nothing was found.
+- Active Directory first gets `(objectCategory=person)`: the server turns the class name
+  into its defaultObjectCategory ([MS-ADTS] 3.1.1.3.1.3.5), so it lists user accounts and
+  contacts. Names there are the High finding. Only when that search succeeds with none
+  does `(objectClass=*)` follow (Medium, "Active Directory answers anonymous searches").
+  Without that first search, Samba with `dSHeuristics` 0000002 and default permissions
+  came out High with no account readable.
+- A finding needs an entry below the base. The base alone (Samba's state with anonymous
+  operations on but default permissions) is not one; the base alone with sizeLimitExceeded
+  is a `NoResult` (see the sixth review round below). The result code never decides alone and the diagnostic text never does (RFC
+  4511 4.1.9); both go into the evidence. confidentialityRequired and strongerAuthRequired
+  are `NoResult` (the check cannot open the protected connection), as are busy,
+  unavailable, timeLimitExceeded and the like, an unreadable answer, and a server that
+  closes or goes silent before it has answered (after a bind it accepted, or refused with
+  one of those codes, or with a Notice of Disconnection) or during a search. So is a root
+  DSE that returns no entry or names no naming context (OpenLDAP's root DSE has its own
+  access rules, so the data may still be open). Names read before such a close still
+  count. A bind refused for any other reason followed by a plain close, a root DSE refused
+  with an error code, and refused or empty searches are "no finding".
+
+Verified (scratch IPv4 network, as for S1; this session's kernel has no IPv6):
+
+- OpenLDAP 2.5.13 (Debian 12's slapd) in six lab hosts .190-.194 and .198
+  (`lab/compose.d/ldap.yml`, `lab/ldap/`): the default access list (found), users-only ACL
+  (32, silent), `olcRequires authc` (53, silent), `olcDisallows bind_anon` (found, the
+  summary says the bind was refused), `olcRequires bind` (found), and a closed first
+  database with an open second one (found under the second). Each healthcheck tells its
+  variant from the others (`lab/ldap/health.sh`). The planted people come right after the
+  suffix, so the check reads `uid=alice` on .190; directory state hash unchanged and no
+  restarts after a scan; none of the names read below a base in the HTML, JSON or CSV
+  report.
+- Samba 4.17.12 AD DC (Debian 12) in three privileged scratch containers .195-.197, on 389
+  and 3268: default (operationsError "00002020: Operation unavailable without
+  authentication", silent), `dSHeuristics` 0000002 (Medium, no people), plus the ACE
+  `(A;CI;RPLCLORC;;;AN)` on the domain head (High). Their recordings carry a note; they are
+  not lab hosts, because Samba's AD DC needs a privileged container. On 3268 the global
+  catalog with the same base also spans the Configuration partition.
+- Eleven recordings in `tests/fixtures/plugins/ldap-anonymous-access/`; unit tests for the
+  request bytes and hostile answers (indefinite and oversized lengths, wrong message IDs,
+  Notice of Disconnection, endless references and entries, a named root DSE entry).
+- Nmap 7.94 names slapd 2.5 "OpenLDAP 2.2.X - 2.3.X"; `discovery/cpe.py` treats a version
+  range as any version, so no CVE follows from it.
+
+Adversarial review (four reviewers, one verifier each), all fixed: the DN comparison
+was quadratic on a long run of spaces (60,000 spaces held the event loop for minutes;
+now a split, linear); only the first naming context was searched (a delta-syncrepl
+provider's closed `cn=accesslog` hid an open directory; host .198 now); a zero-length
+message reached the session as a read of 0 bytes (ValueError, now unreadable); any close
+after a refused bind was "no finding", even after busy/unavailable/protection codes or with
+names already read; root DSE references had no count; the lab canary named entries the
+check never read (the tree now puts the people first); two healthchecks did not tell
+their variant from the open one; the total-cap test never reached the cap; the High test
+did not check the severity band; and the docs said 389/3268 where the check runs on
+every port named `ldap`. A second round on those fixes found three more, fixed too: a
+search cut off at the shared name budget with only its base read was "no finding" (now a
+`NoResult`); a root DSE answered busy, unavailable and the like was "no finding" (now a
+`NoResult`); and a reset, or the reference cap, after names below the base threw them
+away (now the finding). A third round found two: 389 DS names a default naming context
+too, so its other suffixes went unsearched (the default alone is now for Active Directory
+only), and a message broken by a close after names below the base threw them away (now
+the finding, as after a close between messages). A fourth round found two: a root DSE
+hidden by its own access rules (success, no entry) or without naming contexts was "no
+finding" while the data was open (reproduced against slapd 2.6), and a Notice of
+Disconnection after a refused bind was "no finding"; both are `NoResult` now. A fifth
+round found one: after a refused bind, a close once the root DSE answer had begun was "no
+finding" (now `NoResult`; only a close before any answer is "closed"). A sixth round found
+a false finding, reproduced against slapd 2.6.10: with `limits anonymous size=1` and the
+children only searchable (`by * search`), slapd sends the base and sizeLimitExceeded and
+never a child, and the old rule ("sizeLimitExceeded with at least one entry") called it
+readable. slapd counts an entry against the limit before it checks read access, so the
+same answer comes from a server whose children are readable; the two cannot be told apart,
+so it is a `NoResult` now. Mutants of each fix make the unit tests fail.
+
+Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
+search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server
+(read from its source only), OpenDJ and other servers, LDAPS and StartTLS. The lab job on
+`wsl-lab` passed with the new family (09c8092: 29 passed, 4 skipped, pytest 25 minutes; a
+first attempt died when the runner lost its connection).
 
 ## 18. Known limits of what I can verify
 

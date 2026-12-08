@@ -1,0 +1,49 @@
+# Planted tree: the suffix, two OUs, four people, one group (8 entries, more than the
+# check's sizeLimit of 3, so an open server answers sizeLimitExceeded). The people are
+# canaries: their names (uid=alice ..., "Canary") must never appear in a report. uid=scan is the lab-only account
+# the healthcheck binds as (positive control on the closed variants).
+dn: dc=lab,dc=example
+objectClass: dcObject
+objectClass: organization
+dc: lab
+o: Sussus lab
+
+dn: ou=people,dc=lab,dc=example
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=lab,dc=example
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=alice,ou=people,dc=lab,dc=example
+objectClass: inetOrgPerson
+uid: alice
+cn: Alice Canary
+sn: Canary
+mail: alice@lab.example
+
+dn: uid=bob,ou=people,dc=lab,dc=example
+objectClass: inetOrgPerson
+uid: bob
+cn: Bob Canary
+sn: Canary
+
+dn: uid=carol,ou=people,dc=lab,dc=example
+objectClass: inetOrgPerson
+uid: carol
+cn: Carol Canary
+sn: Canary
+
+dn: uid=scan,ou=people,dc=lab,dc=example
+objectClass: inetOrgPerson
+uid: scan
+cn: Lab health account
+sn: Health
+userPassword: lab-health-only
+
+dn: cn=staff,ou=groups,dc=lab,dc=example
+objectClass: groupOfNames
+cn: staff
+member: uid=alice,ou=people,dc=lab,dc=example
+member: uid=bob,ou=people,dc=lab,dc=example

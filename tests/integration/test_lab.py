@@ -35,7 +35,7 @@ LAB = REPO / "lab"
 ENGAGEMENT_ID = "LAB-LOCAL-001"
 SCANNER_IPS = ("172.28.0.250", "172.29.0.250", "fd00:28::250")
 PORTS = (
-    "21,22,23,53,80,139,443,445,873,2375,2379,3389,5000,5900,5984,6379,6443,8080,8443,8500,"
+    "21,22,23,53,80,139,389,443,445,873,2375,2379,3389,5000,5900,5984,6379,6443,8080,8443,8500,"
     "8983,9090,9200,10250,10255,11211,27017"
 )
 # (address, plugin) pairs the planted weaknesses must produce. The SMB and RDP
@@ -94,6 +94,9 @@ PLANTED = {
     ("172.28.0.161", "elmah-log-exposed"),  # classic ELMAH at elmah.axd
     ("172.28.0.163", "elmah-log-exposed"),  # Elmah.MVC at /elmah
     ("172.28.0.164", "elmah-log-exposed"),  # ElmahCore 2.x at /elmah
+    ("172.28.0.190", "ldap-anonymous-access"),  # slapd's default 'to * by * read'
+    ("172.28.0.193", "ldap-anonymous-access"),  # bind refused, searches answered
+    ("172.28.0.194", "ldap-anonymous-access"),  # olcRequires bind, anonymous bind
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -136,6 +139,8 @@ TWINS = [
     "172.28.0.160",
     "172.28.0.162",
     "172.28.0.165",
+    "172.28.0.191",
+    "172.28.0.192",
 ]
 TRUE_OF_TWINS = {
     "http-security-headers",
@@ -355,6 +360,12 @@ def lab_state() -> dict[str, object]:
         ("elmah-mvc-open", "sh /lab/state.sh"),
         ("elmah-core-open", "bash /lab/state.sh"),
         ("elmah-core-auth", "bash /lab/state.sh"),
+        # The LDAP family's directory, without the operational attributes slapd updates
+        # on its own (lab/ldap/state.sh).
+        *(
+            (f"ldap-{name}", "/lab/state.sh")
+            for name in ("open", "acl", "authc", "disallow", "requirebind")
+        ),
         # The SSH login targets: system files, package databases and the scan account's
         # home (logs, under /var/log, are left out: a login writes them).
         *((service, SSHAUTH_STATE) for service in SSHAUTH_SERVICES.values()),
@@ -614,6 +625,13 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         f["host"] == "172.28.0.161" and f["plugin_id"] == "elmah-log-exposed" for f in findings
     )
     assert "CANARY-ELMAH" not in json.dumps(document)
+    # The LDAP check reads up to three entry names (uid=alice ...) and keeps a count
+    # and a hash. Positive control first: the open directory was reported.
+    assert any(
+        f["host"] == "172.28.0.190" and f["plugin_id"] == "ldap-anonymous-access" for f in findings
+    )
+    for name in ("uid=alice", "uid=bob", "uid=carol", "Canary"):
+        assert name not in json.dumps(document), name
 
 
 ACCESS_LOG = re.compile(r'^(\S+) - \S+ \[([^\]]+)\] "([^"]*)" \d+ \d+ "[^"]*" "([^"]*)"')

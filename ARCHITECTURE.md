@@ -2937,6 +2937,10 @@ new lab host .186.
   is named per target before the model would refuse it. A text field rather than a row
   per target: the targets are already one text field, and a line keeps URL and paths
   together without the form having to know the target list before it is submitted.
+  Lab run (same scratch lab and walk-through, `/app/private/` excluded on .130 only):
+  .130 saw no request under it, .131 requested `/app/private/notes` (the positive control
+  in the same scan); the rest as before (cookie on .130 only, 14 forms stored there, none
+  on .131, Stop/Resume, value in no file).
 
 ### LDAP anonymous access (2026-12-08)
 

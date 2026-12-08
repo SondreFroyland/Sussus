@@ -2926,6 +2926,12 @@ new lab host .186.
   (the app sets it on `/app/` for anyone): accepted as browser behaviour, not the
   operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
   hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
+- The owner then asked for an exclude field: "Paths never requested" writes `exclude` on
+  every web target (one list, like form paths; per-target lists stay for hand-written
+  files). The builder checks each prefix against the model's own pattern (`web._PATH`)
+  first, so the form shows "excluded path X: write a path prefix that starts with /"
+  instead of the regular expression. The engagement summary lists excluded paths. In the
+  same lab run with `/app/private/` excluded, neither target saw a request under it.
 
 ## 18. Known limits of what I can verify
 

@@ -724,8 +724,13 @@ browser's own cookie jar, holding the cookie the lab app hands out on `/app/` to
 (the browser passes the page's own cookies on, as a browser does). The value was in no file
 Sussus wrote; the audit named the cookies (`sid`, `opmark`) at start and at resume. In that
 run the New-scan form had no `exclude` field yet, so the crawl requested `/app/private/notes`
-(the lab engagements exclude it by hand; a GET there changes nothing). The form has one since:
-see the next paragraph.
+(the lab engagements exclude it by hand; a GET there changes nothing). The form has one since
+(its "Paths never requested" field writes `exclude` on every web target). The same lab run
+with `/app/private/` there: the summary named it for both targets, neither target saw a
+request under `/app/private/` (the run before, otherwise the same, had requested
+`/app/private/notes` on each), and the rest matched: the operator's cookie on .130 only (169
+web-stage requests), 14 submissions stored on .130 and none on .131, the same findings, Stop
+and Resume, the value in no file.
 
 ### 7.4 Rule wording
 

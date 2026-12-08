@@ -1,0 +1,14 @@
+# Variant seconddb: the open second database (three entries, no people).
+dn: dc=open,dc=example
+objectClass: dcObject
+objectClass: organization
+dc: open
+o: Sussus lab, second database
+
+dn: ou=hosts,dc=open,dc=example
+objectClass: organizationalUnit
+ou: hosts
+
+dn: cn=printer,ou=hosts,dc=open,dc=example
+objectClass: device
+cn: printer

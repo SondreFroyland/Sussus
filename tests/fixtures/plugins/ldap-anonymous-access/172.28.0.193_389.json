@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "plugin": "ldap-anonymous-access",
+  "address": "172.28.0.193",
+  "hostname": null,
+  "service": {
+    "port": 389,
+    "proto": "tcp",
+    "state": "open",
+    "name": "ldap",
+    "product": "OpenLDAP",
+    "version": "2.2.X - 2.3.X",
+    "extra_info": "",
+    "os_hint": "",
+    "banner": "OpenLDAP 2.2.X - 2.3.X",
+    "tls": false,
+    "cpe23": [
+      "cpe:2.3:a:openldap:openldap:*:*:*:*:*:*:*:*"
+    ],
+    "detection": "probed",
+    "confidence": 10
+  },
+  "events": [
+    {
+      "type": "tcp",
+      "steps": [
+        {
+          "op": "send",
+          "data": "MAwCAQFgBwIBAwQAgAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MCU="
+        },
+        {
+          "op": "read_exactly",
+          "max": 37,
+          "data": "AgEBYSAKATAEAAQZYW5vbnltb3VzIGJpbmQgZGlzYWxsb3dlZA=="
+        },
+        {
+          "op": "send",
+          "data": "MG4CAQJjaQQACgEACgEAAgEAAgEFAQEAhwtvYmplY3RDbGFzczBJBA5uYW1pbmdDb250ZXh0cwQUZGVmYXVsdE5hbWluZ0NvbnRleHQEFXN1cHBvcnRlZENhcGFiaWxpdGllcwQKdmVuZG9yTmFtZQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MDA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 48,
+          "data": "AgECZCsEADAnMCUEDm5hbWluZ0NvbnRleHRzMRMEEWRjPWxhYixkYz1leGFtcGxl"
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MAw="
+        },
+        {
+          "op": "read_exactly",
+          "max": 12,
+          "data": "AgECZQcKAQAEAAQA"
+        },
+        {
+          "op": "send",
+          "data": "MDsCAQRjNgQRZGM9bGFiLGRjPWV4YW1wbGUKAQIKAQACAQMCAQUBAQCHC29iamVjdENsYXNzMAUEAzEuMQ=="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MBo="
+        },
+        {
+          "op": "read_exactly",
+          "max": 26,
+          "data": "AgEEZBUEEWRjPWxhYixkYz1leGFtcGxlMAA="
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MCQ="
+        },
+        {
+          "op": "read_exactly",
+          "max": 36,
+          "data": "AgEEZB8EG291PXBlb3BsZSxkYz1sYWIsZGM9ZXhhbXBsZTAA"
+        },
+        {
+          "op": "read_exactly",
+          "max": 2,
+          "data": "MC4="
+        },
+        {
+          "op": "read_exactly",
+          "max": 46,
+          "data": "AgEEZCkEJXVpZD1hbGljZSxvdT1wZW9wbGUsZGM9bGFiLGRjPWV4YW1wbGUwAA=="
+        },
+        {
+          "op": "send",
+          "data": "MAUCAQVCAA=="
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "observations": 1,
+    "note": "lab ldap-disallow: the bind is refused (48) but the searches are answered",
+    "contains": "The anonymous bind itself was refused"
+  }
+}

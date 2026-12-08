@@ -1,0 +1,6 @@
+# Trap: operations before any Bind get operationsError "BIND required"; an anonymous Bind
+# (empty name and password) satisfies it and the tree is readable.
+dn: cn=config
+changetype: modify
+add: olcRequires
+olcRequires: bind

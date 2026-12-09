@@ -282,11 +282,14 @@ def lab() -> Iterator[None]:
     services = compose("config", "--services").stdout.split()
     later = ("infra-", "elmah-", "sshauth-")
     last = ("ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay")
+    # Each wave names its own services only: a last `up --build` of every service built
+    # all 107 images again, and on GitHub's runner one of those rebuilds failed ("[ftp]
+    # exporting to image", 2026-12-09; the rest of the error was cut off).
     first = [s for s in services if not s.startswith(later + last)]
     second = [s for s in services if s.startswith(later)]
-    compose("up", "-d", "--build", "--wait", *first)
-    compose("up", "-d", "--build", "--wait", *first, *second)
-    compose("up", "-d", "--build", "--wait")
+    third = [s for s in services if s.startswith(last)]
+    for wave in (first, second, third):
+        compose("up", "-d", "--build", "--wait", *wave)
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()
     yield

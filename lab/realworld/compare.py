@@ -38,7 +38,9 @@ from sussus.matching.pkgversion import compare
 
 _APT = re.compile(r"^(\S+?)/(\S+) (\S+) (\S+) \[upgradable from: (\S+)\]")
 _DNF = re.compile(r"^([A-Z]+SA-\d{4}:\d+)\s+\S+\s+(\S+)$")
-_NEVRA = re.compile(r"^(?P<name>.+)-(?:(?P<epoch>\d+):)?(?P<version>[^-]+)-(?P<release>[^-]+)\.[^.]+$")
+_NEVRA = re.compile(
+    r"^(?P<name>.+)-(?:(?P<epoch>\d+):)?(?P<version>[^-]+)-(?P<release>[^-]+)\.[^.]+$"
+)
 
 
 def no_epoch(version: str) -> str:
@@ -68,11 +70,12 @@ def newer_rows(
     db: sqlite3.Connection, fmt: str, release: str, names: set[str], installed: str
 ) -> list[str]:
     """Advisories in the database with a non-module fix newer than ``installed``."""
-    rows = db.execute(
-        f"SELECT advisory, fixed, kind FROM distro_fix WHERE release = ?"
-        f" AND package IN ({','.join('?' * len(names))})",
-        (release, *sorted(names)),
-    ).fetchall()
+    rows = []
+    for name in sorted(names):
+        rows += db.execute(
+            "SELECT advisory, fixed, kind FROM distro_fix WHERE release = ? AND package = ?",
+            (release, name),
+        ).fetchall()
     newer = set()
     for advisory, fixed, kind in rows:
         if kind == "module":
@@ -153,8 +156,9 @@ def main() -> int:
             classes["data"].append(detail)
     only_sussus = sorted(reported - set(by_source))
 
+    pretty = (host.get("os") or {}).get("pretty_name", "?")
     lines = [
-        f"### {args.label or host.get('host', '?')}: {(host.get('os') or {}).get('pretty_name', '?')}",
+        f"### {args.label or host.get('host', '?')}: {pretty}",
         "",
         f"- release `{release}`, {len(host.get('packages') or [])} packages,"
         f" kernel `{(host.get('kernel') or {}).get('release', '?')}`",

@@ -213,6 +213,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
   and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
   no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
+- Real-world check (2026-12-09, PR #30; decision log "Real-world check on GitHub runners"):
+  real `db sync` (all distro sources 2.3 minutes, 377 MB), SSH scans of an Ubuntu 24.04
+  runner and booted Rocky/Alma 9.4 VMs compared with apt/dnf. Rocky's records name source
+  RPMs and carry one-digit epochs (`bind` 2 for 32): both handled in `matching/distro.py`
+  (Rocky 71 -> 84 of dnf's 87). Alma equal to dnf; Ubuntu gaps are Canonical tracker lag.
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3

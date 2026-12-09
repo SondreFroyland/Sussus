@@ -716,7 +716,7 @@ fetched again by hand, and the package-database formats were checked in stock co
 | Ecosystem names | `Debian`, `Ubuntu`, `Alpine`, `Red Hat`, `Rocky Linux`, `AlmaLinux`, `SUSE`, `openSUSE` (and others); no Fedora | `ecosystems.txt` |
 | Release | inside each record: `affected[].package.ecosystem` = `Debian:12`, `Ubuntu:22.04:LTS`, `Ubuntu:Pro:18.04:LTS`, `Alpine:v3.20`, `Rocky Linux:9`, `Red Hat:enterprise_linux:9::appstream`. Per-release zips exist but were last modified 2024-10 and are not listed | records; HEAD |
 | Size (2026-12-05) | Debian 90,885,277 B; Ubuntu 931,887,431 B; Alpine 10,218,049 B; Red Hat 31 MB; Rocky 6.5 MB; AlmaLinux 7.8 MB | HEAD |
-| Package name | Debian, Ubuntu: source package (`purl ...?arch=source&distro=bookworm`); Alpine: origin; Red Hat, Rocky, Alma: binary RPM | records; OSV schema |
+| Package name | Debian, Ubuntu: source package (`purl ...?arch=source&distro=bookworm`); Alpine: origin; Red Hat, Alma: binary RPM; Rocky: mostly the source RPM (2026-12-09: `kernel` in 132 Rocky 9 records, `kernel-core` in 34; `bzip2-libs`, `libicu`, `systemd-libs` in none) | records; OSV schema |
 | CVE link | `upstream` (`["CVE-2023-4863", "DEBIAN-CVE-2023-4863"]` in DSA-5496-1); `aliases` empty in distro records; Ubuntu also `related` | records |
 | Duplicates | one CVE as `DEBIAN-CVE-*` and `DSA`/`DLA`, as `UBUNTU-CVE-*` and `USN` | records |
 | Range | one `ECOSYSTEM` range `introduced "0"`, `fixed "<distro version>"`; no `fixed` = no fix yet; epochs possible (`1:...`; always in RPM) | records; schema |
@@ -817,7 +817,10 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   upstream file; Rocky ranges carry `database_specific.yum_repository` (`BaseOS`,
   `AppStream`, `CRB`, `PowerTools`, `RT`, `NFV`, ...; `cloud-kernel` and `cloud-common`
   only in the 28 `RXSA` records, kernels of Rocky's cloud SIG under the name `kernel`).
-- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`). Alma leaves it out
+- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`), but Rocky's has one
+  digit only: the last digit of a longer epoch (2026-12-09, against Alma's rows: `bind` 2
+  for 32, `dhcp` 2 for 12, `libpcap` 4 for 14, `qemu-kvm` 7 for 17; no Rocky row has a
+  two-digit epoch). The matcher reads it back from the installed epoch. Alma leaves it out
   in 72,202 of 90,116 rows, and only where it is 0: no (release, binary) outside modules
   has an epoch-less Alma row while Rocky's rows for it carry an epoch above 0. The 24
   Alma (release, binary) pairs with both forms are module packages from different streams

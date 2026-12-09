@@ -175,16 +175,22 @@ def compose(
 
 
 def _logs_of_stopped(base: list[str]) -> str:
-    """The own output of every container that is not running: why it exited."""
+    """The own output of every container that is not running or not healthy: why it
+    exited, or what its healthcheck answered (``.State.Health`` keeps the last five)."""
     listed = subprocess.run(
-        [*base, "ps", "-a", "--status", "exited", "--status", "dead", "--format", "{{.Service}}"],
+        [*base, "ps", "-a", "--format", "{{.Service}} {{.State}} {{.Health}}"],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
+    failed = [
+        words[0]
+        for words in (line.split() for line in listed.stdout.splitlines())
+        if len(words) >= 2 and (words[1] in ("exited", "dead") or "unhealthy" in words[2:])
+    ]
     logs = ""
-    for service in listed.stdout.split():
+    for service in dict.fromkeys(failed):
         tail = subprocess.run(
             [*base, "logs", "--no-color", "--tail", "40", service],
             capture_output=True,

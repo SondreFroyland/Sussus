@@ -3070,6 +3070,21 @@ answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept
 by a unit test). Verified on a scratch network with the lab's images and addresses (doc
 section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
+
+### LDAP lab healthchecks on GitHub-hosted runners (2026-12-09)
+
+- The first lab job on a GitHub-hosted runner since the LDAP family (PR #25, 5d34c7d) failed
+  before any test: `ldap-authc` stayed unhealthy past its 30 checks (2 s apart) while the
+  rest of the first wave, some 80 containers, came up; the runner had 144 MB of memory
+  free. Built and started alone in a cloud session, the same image is healthy within
+  seconds and `health.sh refused` answers in 0.1 s. The cause on the runner is not known:
+  the lab test printed logs only for containers that had exited, not for one running but
+  unhealthy.
+- Changed: every LDAP healthcheck gets `start_period: 120s` (failures in that time do not
+  count; a healthy answer still counts at once), and the lab test's failure output now
+  covers unhealthy containers too, with `.State.Health` (the last probe outputs). Checked
+  against a scratch compose project with one always-failing healthcheck.
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

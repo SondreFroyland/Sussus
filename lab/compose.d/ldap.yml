@@ -23,6 +23,10 @@
 # Use: docker compose -f docker-compose.yml -f compose.d/ldap.yml up -d --build --wait <ldap-...>
 # Paths are relative to lab/, the directory of the first compose file.
 # No ports are published; nothing here touches the Docker host.
+# start_period: on a GitHub-hosted runner the first wave starts some 80 containers at
+# once, and ldap-authc once stayed unhealthy past its 30 tries (2026-12-09, PR #25) while
+# it is healthy within seconds when started alone; failed checks in the first 120 s do not
+# count. A container that turns healthy earlier is reported healthy at once.
 x-ldap: &ldap
   mem_limit: 128m
   # slapd sizes per-descriptor tables from the open-file limit (CLAUDE.md gotchas).
@@ -33,21 +37,21 @@ services:
   ldap-open:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: open } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "open"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "open"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.190 }
 
   ldap-acl:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: acl } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.191 }
 
   ldap-authc:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: authc } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "refused"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.192 }
 
@@ -55,20 +59,20 @@ services:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: disallow } }
     # ldapsearch -x always binds and stops when the bind is refused: only that half is checked.
-    healthcheck: { test: ["CMD", "/lab/health.sh", "disallow"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "disallow"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.193 }
 
   ldap-requirebind:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: requirebind } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "requirebind"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "requirebind"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.194 }
 
   ldap-seconddb:
     <<: *ldap
     build: { context: ./ldap, args: { VARIANT: seconddb } }
-    healthcheck: { test: ["CMD", "/lab/health.sh", "seconddb"], interval: 2s, retries: 30 }
+    healthcheck: { test: ["CMD", "/lab/health.sh", "seconddb"], interval: 2s, retries: 30, start_period: 120s }
     networks:
       labnet: { ipv4_address: 172.28.0.198 }

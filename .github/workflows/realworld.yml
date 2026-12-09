@@ -126,7 +126,7 @@ jobs:
       - name: Positive control - a newer kernel installed without a reboot
         run: |
           if [ "${{ matrix.pm }}" = apt ]; then
-            work/ops.sh 'metas=$(dpkg-query -W -f "\${Package}\n" "linux-image-*" | grep -v "[0-9]"); sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --only-upgrade $metas >/dev/null'
+            work/ops.sh 'metas=$(dpkg-query -W -f "\${Package}\n" "linux-image-*" | grep -Ev "^linux-image-(unsigned-)?[0-9]"); sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --only-upgrade $metas >/dev/null'
           else
             work/ops.sh 'sudo dnf -q -y upgrade kernel-core >/dev/null'
           fi

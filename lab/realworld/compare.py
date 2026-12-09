@@ -145,6 +145,10 @@ def main() -> int:
         if source in set_aside:
             classes["kernel-set-aside"].append(source)
             continue
+        if source.startswith(("linux-signed", "linux-meta")) and any(
+            r == "linux" or r.startswith("linux-") for r in reported
+        ):
+            continue  # the kernel's signed or meta packages: reported under the kernel source
         hits: list[str] = []
         for binary in binaries:
             version = installed[binary][0]

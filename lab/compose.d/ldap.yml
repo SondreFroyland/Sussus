@@ -27,8 +27,11 @@
 # once, and ldap-authc once stayed unhealthy past its 30 tries (2026-12-09, PR #25) while
 # it is healthy within seconds when started alone; failed checks in the first 120 s do not
 # count. A container that turns healthy earlier is reported healthy at once.
+# mem_limit: 128m was enough everywhere else (slapd holds 20-30 MB once up), but on a
+# GitHub-hosted runner ldap-open was OOM-killed at 128m before it ever answered
+# (2026-12-09, claude/scheduled-scans); the cause there is not known, so 256m.
 x-ldap: &ldap
-  mem_limit: 128m
+  mem_limit: 256m
   # slapd sizes per-descriptor tables from the open-file limit (CLAUDE.md gotchas).
   ulimits:
     nofile: { soft: 1024, hard: 1024 }

@@ -3084,6 +3084,14 @@ section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
   count; a healthy answer still counts at once), and the lab test's failure output now
   covers unhealthy containers too, with `.State.Health` (the last probe outputs). Checked
   against a scratch compose project with one always-failing healthcheck.
+- The same evening, other branches' lab jobs on GitHub-hosted runners (claude/samba-version,
+  claude/scheduled-scans) failed the same way, and one of them printed the state:
+  `ldap-open` OOM-killed (exit 137) at its 128 MB limit after 64 s in which slapd never
+  answered ("Can't contact LDAP server"), with 185 MB free on the runner. In a cloud
+  session slapd holds 20-30 MB once up (ldap-open 19.5 MiB, ldap-authc 29.6 MiB) and was
+  never killed at 128 MB. What makes it grow there is not known; the LDAP services now get
+  256 MB. The PR #25 lab job, re-run once without any change, passed (30 passed, 4
+  skipped, 53.5 minutes of its 60), so the failure is not every time.
 
 ## 18. Known limits of what I can verify
 

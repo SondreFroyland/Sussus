@@ -274,10 +274,18 @@ def lab() -> Iterator[None]:
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
     # CouchDB, Consul, etcd, Prometheus), the ELMAH family (Mono, ASP.NET Core) and the
     # SSH login targets (MariaDB missed its 30 seconds again with them in the first wave,
-    # 2026-12-06) are built and started once the rest is healthy.
+    # 2026-12-06) are built and started once the rest is healthy. The LDAP family and the
+    # Windows hosts (Samba, the AD DC provisioned at build, the replay) came later and only
+    # ever started on the 24-CPU wsl-lab runner; on GitHub's 4-CPU runner (2026-12-09)
+    # MariaDB missed its 30 seconds on one run and ldap-disallow its 60 on another with
+    # them in the first wave. They start in a third wave, after the second.
     services = compose("config", "--services").stdout.split()
-    first = (s for s in services if not s.startswith(("infra-", "elmah-", "sshauth-")))
+    later = ("infra-", "elmah-", "sshauth-")
+    last = ("ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay")
+    first = [s for s in services if not s.startswith(later + last)]
+    second = [s for s in services if s.startswith(later)]
     compose("up", "-d", "--build", "--wait", *first)
+    compose("up", "-d", "--build", "--wait", *first, *second)
     compose("up", "-d", "--build", "--wait")
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()

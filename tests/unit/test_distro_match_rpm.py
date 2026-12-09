@@ -110,6 +110,46 @@ class TestBinaries:
         assert match.no_fix_cves == 0
         assert any("lists fixes only" in n for n in match.notes)
 
+    def test_a_row_naming_the_source_rpm_holds_for_its_binaries(self, tmp_path: Path) -> None:
+        # Rocky's RLSA-2025:0925 names only "bzip2"; the host has only bzip2-libs
+        # (a booted Rocky 9.4 cloud image, 2026-12-09: dnf listed it, Sussus did not).
+        db = db_with(tmp_path, fix("bzip2", "0:1.0.8-10.el9_5", "CVE-2019-12900", "RLSA-2025:0925"))
+        result = host(pkg("bzip2-libs", "0:1.0.8-8.el9", "bzip2"))
+        match = host_findings(db, result, NOW)
+        assert packages_found(match) == {
+            "bzip2": "Security updates missing: bzip2"
+            " (installed 0:1.0.8-8.el9, fixed in 0:1.0.8-10.el9_5)"
+        }
+        fixed = host(pkg("bzip2-libs", "0:1.0.8-10.el9_5", "bzip2"))
+        assert packages_found(host_findings(db, fixed, NOW)) == {}
+
+    def test_rockys_one_digit_epoch_is_read_as_the_installed_epoch(self, tmp_path: Path) -> None:
+        # Rocky's export gives dhcp's epoch 12 as 2 (RLSA-2026:97486, 2026-12-09).
+        db = db_with(
+            tmp_path,
+            fix("dhcp-client", "2:4.4.2-22.b1.el9.rocky.0.1", "CVE-2026-18103", "RLSA-2026:97486"),
+        )
+        old = host(pkg("dhcp-client", "12:4.4.2-19.b1.el9", "dhcp"))
+        assert packages_found(host_findings(db, old, NOW)) == {
+            "dhcp": "Security updates missing: dhcp"
+            " (installed 12:4.4.2-19.b1.el9, fixed in 12:4.4.2-22.b1.el9.rocky.0.1)"
+        }
+        new = host(pkg("dhcp-client", "12:4.4.2-22.b1.el9.rocky.0.1", "dhcp"))
+        assert packages_found(host_findings(db, new, NOW)) == {}
+        # Only a longer installed epoch ending in that digit: 3 against 2 stays 2.
+        other = host(pkg("dhcp-client", "3:4.4.2-19.b1.el9", "dhcp"))
+        assert packages_found(host_findings(db, other, NOW)) == {}
+
+    def test_a_source_row_and_a_binary_row_of_one_advisory_count_once(self, tmp_path: Path) -> None:
+        db = db_with(
+            tmp_path,
+            fix("openssl", "1:3.5.9-2.el9_9", "CVE-2026-1"),
+            fix("openssl-libs", "1:3.5.9-2.el9_9", "CVE-2026-1"),
+        )
+        match = host_findings(db, host(pkg("openssl-libs", "1:3.5.9-1.el9_9", "openssl")), NOW)
+        (finding,) = [f for f in match.findings if f.plugin_id == PACKAGE_PLUGIN_ID]
+        assert finding.cve == ("CVE-2026-1",)
+
     def test_multilib_copies_are_judged_at_the_oldest(self, tmp_path: Path) -> None:
         db = db_with(tmp_path, fix("glibc", "0:2.34-200.el9"))
         result = host(

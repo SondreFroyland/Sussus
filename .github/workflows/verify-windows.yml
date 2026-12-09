@@ -1,0 +1,39 @@
+name: Verify on Windows (throwaway)
+
+# A throwaway branch's own workflow (CLAUDE.md gotchas): never merged; the branch
+# is deleted afterwards.
+on:
+  push:
+    branches: ["claude/verify-windows-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, python: "3.13" }
+          - { os: windows-2025, python: "3.12" }
+          - { os: windows-2022, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Install (locked)
+        run: uv sync --locked --python ${{ matrix.python }}
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format
+        run: uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy
+      - name: Chromium for the browser tests
+        run: uv run playwright install chromium
+      - name: Tests
+        run: uv run pytest -o faulthandler_timeout=120
+      - name: sussus new in a console process (exclude, session cookie)
+        run: uv run python .github/verify/wizard_smoke.py

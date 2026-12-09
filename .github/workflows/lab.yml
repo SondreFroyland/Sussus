@@ -31,7 +31,9 @@ concurrency:
 jobs:
   lab:
     runs-on: ${{ vars.LAB_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    # 25-30 minutes on the owner's WSL runner; 53.5 on a GitHub-hosted runner
+    # (2026-12-09, PR #25) and over 60 on the next (PR #31), so 120.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.1
@@ -56,6 +58,9 @@ jobs:
         run: uv run pytest tests/integration --durations=15
         env:
           SUSSUS_LAB: "1"
+          # Without a terminal Python buffers pytest's progress: a job cancelled at its
+          # timeout (PR #31) logged nothing of the hour it ran.
+          PYTHONUNBUFFERED: "1"
       - name: Disk use after the lab
         if: always()
         run: df -h / && docker system df

@@ -3092,6 +3092,11 @@ section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
   never killed at 128 MB. What makes it grow there is not known; the LDAP services now get
   256 MB. The PR #25 lab job, re-run once without any change, passed (30 passed, 4
   skipped, 53.5 minutes of its 60), so the failure is not every time.
+- With 256 MB and the start period, PR #31's lab job got every container up (106 running
+  at the end) but hit the job's 60-minute timeout with nothing of pytest in the log
+  (Python buffers its output without a terminal). The lab job now has 120 minutes and
+  `PYTHONUNBUFFERED=1`. The runner's disk was 98 % full at the end (2.2 GB free; images
+  37.8 GB, build cache 12.2 GB).
 
 ## 18. Known limits of what I can verify
 

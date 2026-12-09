@@ -1,3 +1,4 @@
+# ruff: noqa: S603, T201
 """Throwaway smoke test (branch claude/verify-windows-*): `sussus new` in a real console
 process, with a shared and a per-target excluded path and a session cookie on one of two
 local web targets, started at once with the session file. Not merged."""
@@ -77,7 +78,8 @@ def main() -> int:
         str(session),
     ]  # fmt: skip
     command = [
-        str(Path(sys.executable).parent / ("sussus.exe" if os.name == "nt" else "sussus")), "new", "--engine", "connect", "--profile", "smoke",
+        str(Path(sys.executable).parent / ("sussus.exe" if os.name == "nt" else "sussus")),
+        "new", "--engine", "connect", "--profile", "smoke",
         "--data-dir", str(work / "eng"), "--audit-dir", str(work / "audit"),
         "--profiles-dir", str(work / "profiles"), "--settings", str(work / "operator.json"),
         "--db", str(work / "none.sqlite"),

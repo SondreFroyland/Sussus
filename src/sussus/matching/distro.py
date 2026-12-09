@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from sussus.findings.models import (
@@ -488,6 +488,41 @@ def _rpm_groups(
     return groups, running
 
 
+def _rpm_fixes(db: VulnDb, release: str, package: Package) -> list[DistroFix]:
+    """The rows naming ``package`` itself or the source RPM it was built from.
+
+    Red Hat's and AlmaLinux's records name binary RPMs (``bzip2-libs``); most of
+    Rocky's name only the source RPM (``bzip2``). A binary shares its source's
+    epoch, version and release, so a source row's fixed version holds for it.
+    """
+    fixes = db.distro_fixes(release, package.name)
+    if package.source and package.source != package.name:
+        seen = set(fixes)
+        fixes += [f for f in db.distro_fixes(release, package.source) if f not in seen]
+    if release.startswith("rocky:"):
+        fixes = [_rocky_epoch(f, package.version) for f in fixes]
+    return fixes
+
+
+_EPOCH = re.compile(r"([0-9]+):(.*)")
+
+
+def _rocky_epoch(fix: DistroFix, installed: str) -> DistroFix:
+    """Undo Rocky's one-digit epochs: its OSV export gives ``bind`` 2, not 32.
+
+    Rocky's export keeps only the last digit of an epoch (2026-12-09: ``bind``
+    2 for 32, ``dhcp`` 2 for 12, ``qemu-kvm`` 7 for 17; AlmaLinux and Red Hat
+    give 32, 12, 17), so every fix of such a package looked older than the
+    installed build. An epoch never goes down, so a one-digit fixed epoch that
+    is the last digit of a longer installed epoch is read as that epoch.
+    """
+    have, want = _EPOCH.fullmatch(installed), _EPOCH.fullmatch(fix.fixed)
+    if have is None or want is None or len(want[1]) != 1 or int(have[1]) < 10:
+        return fix
+    epoch = str(int(have[1]))
+    return replace(fix, fixed=f"{epoch}:{want[2]}") if epoch[-1] == want[1] else fix
+
+
 def _rpm_rows(
     result: SshHostResult, package: Package, fixes: list[DistroFix]
 ) -> list[DistroFix] | None:
@@ -557,7 +592,7 @@ def _rpm_host(
         verdicts = []
         has_rows = False
         for package in group.judged:
-            fixes = [f for stream in streams for f in db.distro_fixes(stream, package.name)]
+            fixes = [f for stream in streams for f in _rpm_fixes(db, stream, package)]
             module = is_module_build(package.version)
             match.module_packages += module
             rows = _rpm_rows(result, package, fixes)

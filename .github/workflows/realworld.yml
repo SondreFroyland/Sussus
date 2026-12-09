@@ -1,0 +1,149 @@
+name: Real-world check
+
+# Authenticated SSH scans of booted distribution cloud images, compared with the
+# host's own package manager (docs/realworld-check.md). Weekly and by hand
+# (Actions -> Real-world check -> Run workflow): the distributions' advisory
+# data changes under Sussus, and only a real host shows what that does.
+on:
+  schedule:
+    - cron: "17 3 * * 1"  # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: realworld-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Old point releases on purpose: they lack many updates. Checksums from
+          # each project's SHA256SUMS / SHA512SUMS / CHECKSUM file (2026-12-09).
+          - name: debian12
+            url: https://cloud.debian.org/images/cloud/bookworm/20240701-1795/debian-12-genericcloud-amd64-20240701-1795.qcow2
+            sum: sha512sum
+            hash: 0d05edc0c5251f913464bd080546bbd6c33f279ab2a166b6fbb0e0b4863623e7a07d0a19058fe38c36aab861a6891fbb47cca45217b8db12bd25310cbe963953
+            pm: apt
+            sources: kev epss eol debian
+          - name: debian13
+            url: https://cloud.debian.org/images/cloud/trixie/20250806-2196/debian-13-genericcloud-amd64-20250806-2196.qcow2
+            sum: sha512sum
+            hash: 45e654fc4c423f004b208b57286e3e29143979a1f72631040360817c87b4e75918fd6abc77eee5c0dcf49fb3486b92439530cd7f11994cdc2a6d277f35ba9a1d
+            pm: apt
+            sources: kev epss eol debian
+          - name: ubuntu2204
+            url: https://cloud-images.ubuntu.com/releases/jammy/release-20240319/ubuntu-22.04-server-cloudimg-amd64.img
+            sum: sha256sum
+            hash: 304983616fcba6ee1452e9f38993d7d3b8a90e1eb65fb0054d672ce23294d812
+            pm: apt
+            sources: kev epss eol ubuntu
+          - name: ubuntu2404
+            url: https://cloud-images.ubuntu.com/releases/noble/release-20240702/ubuntu-24.04-server-cloudimg-amd64.img
+            sum: sha256sum
+            hash: 182dc760bfca26c45fb4e4668049ecd4d0ecdd6171b3bae81d0135e8f1e9d93e
+            pm: apt
+            sources: kev epss eol ubuntu
+          - name: rocky8
+            url: https://dl.rockylinux.org/vault/rocky/8.9/images/x86_64/Rocky-8-GenericCloud-Base-8.9-20231119.0.x86_64.qcow2
+            sum: sha256sum
+            hash: d17f15a7649dd064795306c114b90fc5062e7d5fefa9e9f0bd6b7ce1aeac3ae5
+            pm: dnf
+            sources: kev epss eol rocky
+          - name: rocky9
+            url: https://dl.rockylinux.org/vault/rocky/9.4/images/x86_64/Rocky-9-GenericCloud-Base-9.4-20240609.1.x86_64.qcow2
+            sum: sha256sum
+            hash: 2179864f4fa9799f11c0824c439666c2451d6751450494e20034efd4f3fa0559
+            pm: dnf
+            sources: kev epss eol rocky
+          - name: alma8
+            url: https://vault.almalinux.org/8.9/cloud/x86_64/images/AlmaLinux-8-GenericCloud-8.9-20231128.x86_64.qcow2
+            sum: sha256sum
+            hash: a1686bc537bce699b512e3233666f5b8f69ed797ff1ce0af52c17fdc52942621
+            pm: dnf
+            sources: kev epss eol almalinux
+          - name: alma9
+            url: https://vault.almalinux.org/9.4/cloud/x86_64/images/AlmaLinux-9-GenericCloud-9.4-20240805.x86_64.qcow2
+            sum: sha256sum
+            hash: 4f2984589020c0d82b9a410cf9e29715a607c948dfdca652025cdc79ddb5e816
+            pm: dnf
+            sources: kev epss eol almalinux
+    env:
+      ID: RW-${{ matrix.name }}
+      SCAN: >-
+        --ports 2222 --engine connect --ssh-credentials work/credentials.yaml
+        --db work/vulndb.sqlite --data-dir work/data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Install (locked)
+        run: uv sync --locked --python 3.12
+      - name: KVM and QEMU
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils cloud-image-utils
+      - name: Image (checksum pinned)
+        run: |
+          mkdir -p work
+          curl -fsSL --retry 3 -o work/base.img "${{ matrix.url }}"
+          echo "${{ matrix.hash }}  work/base.img" | ${{ matrix.sum }} -c -
+      - name: Sync the vulnerability database
+        run: |
+          for src in ${{ matrix.sources }}; do
+            start=$(date +%s)
+            uv run sussus db sync --source "$src" --db work/vulndb.sqlite
+            echo "$src: $(( $(date +%s) - start )) s"
+          done
+      - name: Boot the VM
+        run: bash lab/realworld/vm.sh work base.img
+      - name: Scan
+        run: |
+          uv run python lab/realworld/engagement.py "$ID" 2222 work/host_ed25519.pub > work/engagement.yaml
+          uv run sussus scan work/engagement.yaml $SCAN --confirm-authorization "$ID"
+          uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-1
+          cp work/rep-1/*.json work/report.json
+      - name: The package manager's answer
+        run: |
+          if [ "${{ matrix.pm }}" = apt ]; then
+            work/ops.sh 'sudo apt-get -q update >/dev/null && apt list --upgradable 2>/dev/null' > work/pm.txt
+          else
+            work/ops.sh 'sudo dnf -q -y makecache >/dev/null 2>&1; sudo dnf -q updateinfo list --security' > work/pm.txt
+          fi
+          wc -l work/pm.txt
+      - name: Compare
+        run: |
+          uv run python lab/realworld/compare.py work/report.json work/vulndb.sqlite \
+            ${{ matrix.pm }} work/pm.txt --label "${{ matrix.name }}" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Positive control - a newer kernel installed without a reboot
+        run: |
+          if [ "${{ matrix.pm }}" = apt ]; then
+            work/ops.sh 'metas=$(dpkg-query -W -f "\${Package}\n" "linux-image-*" | grep -v "[0-9]"); sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --only-upgrade $metas >/dev/null'
+          else
+            work/ops.sh 'sudo dnf -q -y upgrade kernel-core >/dev/null'
+          fi
+          uv run sussus scan work/engagement.yaml $SCAN --confirm-authorization "$ID"
+          uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-2
+          cp work/rep-2/*.json work/report-2.json
+          uv run python lab/realworld/expect_finding.py work/report-2.json kernel-reboot-pending
+      - name: Console log
+        if: failure()
+        run: tail -n 60 work/console.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realworld-${{ matrix.name }}
+          path: |
+            work/report*.json
+            work/pm.txt
+            work/engagement.yaml
+            work/console.log
+          retention-days: 30

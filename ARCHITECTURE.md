@@ -3105,7 +3105,7 @@ section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
 ### Real-world check on GitHub runners: Rocky source names and epochs (2026-12-09)
 
-What ran: a throwaway workflow (branch `realworld-check`, deleted afterwards) on
+What ran: a throwaway workflow (branch `realworld-check`; this session cannot delete branches, the owner deletes it) on
 GitHub's `ubuntu-24.04` runners:
 
 - a real `db sync` of each distribution source;

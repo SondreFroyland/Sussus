@@ -66,6 +66,33 @@ The comparison was checked against the reports of the first real-world check:
 - The Alma 9.4 report gives 0 `matcher` entries and one Sussus-only warning (`zstd`).
 - The Ubuntu 24.04 runner gives 0 `matcher` entries, `linux` set aside and 5 `data` entries.
 
+## First run (2026-12-09)
+
+| Job | Security updates (package manager) | Sussus | Both | `data` | Only Sussus |
+|---|---|---|---|---|---|
+| rocky8 | 92 | 86 | 86 | 6 | 0 |
+| rocky9 | 87 | 84 | 84 | 3 | 0 |
+| alma8 | 91 | 91 | 91 | 0 | 0 |
+| alma9 | 83 | 84 | 83 | 0 | 1 (`zstd`) |
+| ubuntu2204 | 106 | 109 | 100 | 5 | 9 |
+| ubuntu2404 | 109 | 109 | 101 | 7 | 8 |
+| debian12 | 33 | 55 | 32 | 0 | 23 |
+| debian13 | 23 | 47 | 22 | 0 | 25 |
+
+All eight jobs had 0 `matcher` entries. The `kernel-reboot-pending` control passed on every job. On Debian it needed a fix to the check first: Debian's kernel metapackage is `linux-image-cloud-amd64`, which the first filter dropped.
+
+The `data` entries:
+
+- Ubuntu's `-security` pocket also carries rebuilds that no USN names, such as `tzdata`, `distro-info-data`, `pollinate`, `gcc-14` and `python3-defaults`.
+- Rocky 8 has 6 source packages with no newer fix in the export.
+
+The "only Sussus" entries are listed by the package manager too, under another suite. `apt list` shows only the newest candidate's suites:
+
+- On Debian, the fixes are from point releases, which `apt list` shows under the main suite, not `-security`.
+- On Ubuntu, a security fix that a newer build in `-updates` superseded is shown under `-updates` alone. Examples are `snapd` 2.78 in `-updates` over the 2.76 fix, and `systemd` and `cloud-init`.
+
+`compare.py` therefore counts a source package that only Sussus reports as confirmed when apt offers any of its binaries at or above the fixed version Sussus names. Checked against the first run's reports, every Sussus-only source package on Debian 12 and Ubuntu 24.04 is confirmed this way. Only Alma's `zstd` stays a warning: dnf lists advisories, not versions.
+
 ## Known data gaps (2026-12-09)
 
 - Rocky:

@@ -66,6 +66,13 @@ def security_updates(kind: str, text: str) -> dict[str, str]:
     return found
 
 
+def all_updates(kind: str, text: str) -> dict[str, str]:
+    """Binary name -> candidate version, from any suite (apt only)."""
+    if kind != "apt":
+        return {}
+    return {m[1]: m[3] for line in text.splitlines() if (m := _APT.match(line))}
+
+
 def newer_rows(
     db: sqlite3.Connection, fmt: str, release: str, names: set[str], installed: str
 ) -> list[str]:
@@ -123,11 +130,14 @@ def main() -> int:
             installed[name] = (version, source or name)
 
     reported = set()
+    fixed_versions: dict[str, str] = {}
     for finding in report.get("findings") or []:
         if finding.get("plugin_id") == "ssh-package-update":
-            m = re.match(r"Security updates missing: (\S+) ", finding.get("title", ""))
+            title = finding.get("title", "")
+            m = re.match(r"Security updates missing: (\S+) .*fixed in ([^)]+)\)$", title)
             if m:
                 reported.add(m[1])
+                fixed_versions[m[1]] = m[2]
 
     offered = security_updates(args.kind, args.pm_output.read_text("utf-8", "replace"))
     by_source: dict[str, list[str]] = {}
@@ -158,7 +168,26 @@ def main() -> int:
             classes["matcher"].append(f"{detail}: {', '.join(sorted(set(hits))[:5])}")
         else:
             classes["data"].append(detail)
-    only_sussus = sorted(reported - set(by_source))
+    # apt shows only the newest candidate's suites: a security fix superseded by
+    # a newer build in -updates is listed under -updates alone. A source Sussus
+    # reports counts as confirmed when apt offers any of its binaries at or above
+    # the fixed version Sussus names.
+    upgradable = all_updates(args.kind, args.pm_output.read_text("utf-8", "replace"))
+    only_sussus, newer_elsewhere = [], []
+    for source in sorted(reported - set(by_source)):
+        fixed = fixed_versions.get(source, "")
+        binaries = [
+            b
+            for b, (_v, src) in installed.items()
+            if src == source or (source == "linux" and src.startswith("linux-signed"))
+        ]
+        if fixed and any(
+            b in upgradable and compare(fmt, no_epoch(upgradable[b]), no_epoch(fixed)) >= 0  # type: ignore[arg-type]
+            for b in binaries
+        ):
+            newer_elsewhere.append(source)
+        else:
+            only_sussus.append(source)
 
     pretty = (host.get("os") or {}).get("pretty_name", "?")
     lines = [
@@ -173,6 +202,7 @@ def main() -> int:
         f"- kernel sources set aside: {', '.join(classes['kernel-set-aside']) or 'none'}",
         f"- data lags the archive (no newer fix in the data): {len(classes['data'])}",
         *[f"  - {x}" for x in classes["data"]],
+        f"- only Sussus, apt offers a newer build from another suite: {len(newer_elsewhere)}",
         f"- only Sussus (warning): {', '.join(only_sussus) or 'none'}",
         *[f"- **problem**: {p}" for p in problems],
         "",

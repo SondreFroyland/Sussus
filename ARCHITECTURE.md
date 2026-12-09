@@ -2952,6 +2952,15 @@ new lab host .186.
   nothing and prints the `sussus scan` command with `--web-session-file <PATH>`), the same
   as the web UI's confirmation page. Tested in `tests/unit/test_wizard.py` against two local
   servers: the cookie at the marked one, none at the other, the value in no file or output.
+- Windows (2026-12-09, a throwaway branch with its own workflow, deleted afterwards):
+  ruff, mypy and pytest on windows-2025 (Python 3.13 and 3.12) and windows-2022 (3.12),
+  5 914 passed and 67 skipped on each; then `sussus new` as a console process (answers on
+  stdin, the engagement id typed once the dry run named it) with a shared and a per-target
+  excluded path and the session cookie on one of two local servers: the cookie reached
+  only that one, neither saw a shared-excluded path, the per-target path was requested
+  only where it was not excluded, the value in no file or output. File modes are not
+  checked on Windows (`web/session.py` checks POSIX modes only), so the chmod refusal was
+  not part of it.
 
 ### LDAP anonymous access (2026-12-08)
 

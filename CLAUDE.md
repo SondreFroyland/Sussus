@@ -77,7 +77,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   writes `exclude`: shared paths (`web_exclude`) plus per-target lines
   (`web_target_exclude`, "<url> <path> ..."); `sussus new` asks both, and per
   target for `session: cookie`, then for the session file when it starts the scan
-  (`cli/wizard.py`, `cli.main._ask_session_file`).
+  (`cli/wizard.py`, `cli.main._ask_session_file`). Both run on GitHub's Windows runners
+  (2026-12-09: pytest on windows-2025/2022, a `sussus new` console smoke test).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent

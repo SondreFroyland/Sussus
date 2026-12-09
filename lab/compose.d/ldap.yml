@@ -24,7 +24,9 @@
 # Paths are relative to lab/, the directory of the first compose file.
 # No ports are published; nothing here touches the Docker host.
 x-ldap: &ldap
-  mem_limit: 128m
+  # 128m was enough on wsl-lab and here (33 MiB once healthy), but on GitHub's runner,
+  # with the host short of memory, ldap-open was OOM-killed at it (2026-12-09).
+  mem_limit: 256m
   # slapd sizes per-descriptor tables from the open-file limit (CLAUDE.md gotchas).
   ulimits:
     nofile: { soft: 1024, hard: 1024 }

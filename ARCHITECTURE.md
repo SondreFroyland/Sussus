@@ -3210,3 +3210,34 @@ The config level found real settings on the runner image:
 - 4265 world-writable paths under `/usr/share`. `find`'s output was cut at `max_output`.
 
 `visudo -c` fails on the image itself (`/etc/sudoers.d/runner` is 0644).
+
+### Weekly real-world check (2026-12-09)
+
+The one-off check above became workflow `realworld.yml` (`docs/realworld-check.md`). It runs every Monday and by hand.
+
+**What it runs.** Eight pinned cloud images (Debian 12 and 13, Ubuntu 22.04 and 24.04, Rocky 8 and 9, Alma 8 and 9) are booted under QEMU/KVM with a cloud-init scan account. Sussus scans each at level config with sudo, and `lab/realworld/compare.py` compares the result with apt or dnf.
+
+**When it fails.** The comparison does not use Sussus's matcher. A job fails only on one of these:
+
+- the database has a newer fix for the binary or its source package, and Sussus did not report it;
+- the login, the inventory or the release match fails;
+- the kernel control finds no `kernel-reboot-pending` after a newer kernel was installed without a reboot.
+
+Data that lags the archive is listed, but does not fail the job.
+
+**Choices:**
+
+- Old point releases are used on purpose, so that every image lacks 23 to 109 security updates.
+- A Sussus-only fix counts as confirmed when apt offers a newer build of one of its binaries from any suite. `apt list` shows only the newest candidate's suites.
+- Debian's signed kernel sources count as the kernel.
+
+**Checking the check:**
+
+- The Rocky 9.4 report from before the fix in the entry above gives 13 `matcher` entries. These are exactly the packages the fix added.
+- The first matrix run found two faults in the check itself, both fixed:
+  - Debian's kernel metapackage `linux-image-cloud-amd64` was filtered out as versioned;
+  - `linux-signed-amd64` was not counted as the kernel.
+- The second run was green on all eight images.
+- Every job has 0 `matcher` entries. The `data` entries are Rocky export gaps and Ubuntu rebuilds that no USN names.
+
+**Also in this change.** The `world-writable` count is marked "at least" when the output was cut or the 10,000-path cap was reached. On the GitHub runner, `max_output` had cut the list at 4265 paths.

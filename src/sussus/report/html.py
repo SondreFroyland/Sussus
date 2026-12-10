@@ -707,6 +707,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "ww_reason": _text(writable.get("reason")),
                 "ww_count": _count(writable.get("count")),
                 "ww_partial": bool(writable.get("partial")),
+                "ww_at_least": bool(writable.get("count_at_least")),
                 # ssh.sudo (S4): used, or why not (the first reason of the two).
                 "sudo": bool(sudo),
                 "sudo_checked": bool(sudo) and all(p.get("checked") for p in sudo_parts),

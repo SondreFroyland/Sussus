@@ -218,6 +218,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   runner and booted Rocky/Alma 9.4 VMs compared with apt/dnf. Rocky's records name source
   RPMs and carry one-digit epochs (`bind` 2 for 32): both handled in `matching/distro.py`
   (Rocky 71 -> 84 of dnf's 87). Alma equal to dnf; Ubuntu gaps are Canonical tracker lag.
+- Weekly real-world check (2026-12-09; `docs/realworld-check.md`): workflow `realworld.yml`
+  (Mondays and by hand) boots 8 pinned cloud images (Debian 12/13, Ubuntu 22.04/24.04,
+  Rocky 8/9, Alma 8/9) under QEMU on GitHub runners, scans them over SSH and compares with
+  apt/dnf (`lab/realworld/compare.py`: fails only on a fix the data has and Sussus missed,
+  or a missing `kernel-reboot-pending` after a kernel update). All 8 green (run 48420222079).
+  The world-writable count says "at least" when find's list was cut (`count_at_least`).
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3

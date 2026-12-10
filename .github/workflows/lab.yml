@@ -31,8 +31,8 @@ concurrency:
 jobs:
   lab:
     runs-on: ${{ vars.LAB_RUNNER || 'ubuntu-latest' }}
-    # 60 minutes ran out on GitHub's runner on 2026-12-09 (#28, #29) with the lab's
-    # three start-up waves; #27 took 46.
+    # 60 was enough on the WSL runner; on GitHub-hosted runners the lab grew past it
+    # (2026-12-09: pytest 54 minutes, 18 of them building and starting the lab).
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7

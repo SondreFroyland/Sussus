@@ -19,7 +19,7 @@ a negative control. CVE-2018-8120 (Win32k, AV:L in CISA's ADP score) is a KEV CV
 needs local access: it goes into the `windows-kev-other` summary. CVE-2017-0147 is in KEV
 but has no record here.
 
-Added on 2026-12-07 (the owner's domain controller scan; same sources): CVE-2015-2360
+Added on 2026-12-07 (the test domain controller scan; same sources): CVE-2015-2360
 (Win32k; AV:N only in CISA's ADP vector, "allows local users" in the description and AV:L
 in NVD's CVSS 2.0 vector: set aside as local), CVE-2025-59287 (WSUS: set aside when no
 WSUS port and no IIS service is open) and CVE-2025-33073 (SMB reflection: set aside by

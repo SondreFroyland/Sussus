@@ -8,7 +8,10 @@ name: Lab
 # Runner: GitHub's ubuntu-latest, unless the repository variable LAB_RUNNER
 # names another (for example "sussus-lab" for the runner in the owner's WSL,
 # docs/self-hosted-runner.md). The steps that change the machine run on
-# GitHub's runners only.
+# GitHub's runners only. A pull request from a fork always gets GitHub's runner;
+# a fork can still edit this file in its pull request, so the repository setting
+# "Require approval for all external contributors" (Settings -> Actions ->
+# General) must stay on while LAB_RUNNER names a self-hosted runner.
 on:
   pull_request:
     paths:
@@ -30,7 +33,7 @@ concurrency:
 
 jobs:
   lab:
-    runs-on: ${{ vars.LAB_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LAB_RUNNER || 'ubuntu-latest' }}
     # 60 was enough on the WSL runner; on GitHub-hosted runners the lab grew past it
     # (2026-12-09: pytest 54 minutes, 18 of them building and starting the lab).
     timeout-minutes: 90

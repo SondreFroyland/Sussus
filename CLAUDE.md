@@ -102,11 +102,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Lab in the owner's WSL2 (2026-12-04): `tests/integration` green, 23 passed, every family
   included; `test_vulndb_real.py` passed too, against the main checkout's database. Two
   lab services needed a pinned `nofile` first (gotcha below).
-- First real-network scan (2026-12-05, the owner's home LAN; decision log "First
+- First real-network scan (2026-12-05, a real LAN; decision log "First
   real-network scan"): real `db sync` works; a SYN scan as root under WSL2 mirrored
   networking hides open ports and runs into the host timeout (`-sT` in the same WSL finds
   them); under WSL a root scan now uses `-sT` and no UDP (`NmapInfo.wsl`), verified by a
-  full home-network scan (7 hosts, all complete, 565 s). Report fixes: `open|filtered` marked, incomplete hosts listed
+  full real-network scan (7 hosts, all complete, 565 s). Report fixes: `open|filtered` marked, incomplete hosts listed
   as coverage gaps.
 - Triage (2026-12-05, branch `claude/sussus-useful-features-c9d9e2`): `sussus triage
   accept|false-positive|clear|list`, store schema 4 (`triage`, keyed by finding id),
@@ -158,13 +158,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   session only, rule 3 exception), `NoResult` in the plugin API (coverage gap; a per-host
   check moves to the next port), SMB checks read Nmap 7.94's `2:0:2` dialects (signing was
   silently missed), `smbv1-enabled` negotiates itself on 445 when the script is silent.
-  Verified against Samba in a cloud namespace and on the owner's Windows Server 2012 R2 DC
-  .152 (2026-12-07: EternalBlue confirmed); not in the lab job.
+  Verified against Samba in a cloud namespace and on a Windows Server 2012 R2 test DC
+  (2026-12-07: EternalBlue confirmed); not in the lab job.
 - Windows version (2026-12-07, same branch; decision log "Windows version, end of life and
   KEV per release"): `windows-version` (53 checks) reads the NTLM challenge (SMB2, no
   AUTHENTICATE sent); `matching/windows.py` gives `windows-eol` and one Possible
   `windows-kev` per KEV CVE naming the release. Fixtures `tests/fixtures/vulndb/windows/`.
-  Run on .152 with a fully synced database (2026-12-07: 6.3.9600, Server 2012 R2).
+  Run on the test DC with a fully synced database (2026-12-07: 6.3.9600, Server 2012 R2).
 - Host assessment and MS15-034 (2026-12-07, same branch; decision log "Host assessment,
   MS15-034, direct tests over version guesses"): `findings/verdict.py` suggests a level per
   host, the operator overrides per scan (store schema 6 `host_verdicts`, `sussus verdict`,
@@ -174,7 +174,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   mapper"): `print-spooler-running` (55 checks) asks the endpoint mapper on 135
   anonymously (no login) for MS-RPRN/MS-PAR; High on a domain controller
   (`windows.correlate`), and it annotates the PrintNightmare `windows-kev` guess. Verified
-  against Samba's samba-dcerpcd in a cloud namespace and on .152 (High, a DC).
+  against Samba's samba-dcerpcd in a cloud namespace and on the test DC (High, a DC).
 - SSH in the web UI, part 1 (2026-12-07, PR #15; design `docs/ssh-ui.md`, approved): an
   engagement with `ssh:` (imported, rescan, resume) runs from `sussus ui`; the confirmation
   form takes the credentials file's path (remembered in `operator.json`) and asks for
@@ -191,18 +191,18 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checked/to check (`PortProgress` in `discovery/base.py`, `ui/jobs._port_stage`); Nmap
   port scans carry `--stats-every 2s`, read from stdout as it streams. Nmap 7.94 writes
   progress only with a controlling terminal (decision log "Port count on the scan page").
-- KEV for check findings (2026-12-07, after the owner's Kali scan of the DC .152 ranked a
+- KEV for check findings (2026-12-07, after a Kali scan of the test DC ranked a
   confirmed EternalBlue below 15 `possible` KEV guesses): `matcher.exploit_data` gives every
   finding with CVEs its KEV flag and EPSS in `finalize_findings`; the KEV range is split,
   `95 + 5·C` confirmed and `90 + 5·C` otherwise (`docs/priority.md`, decision log "KEV for
-  check findings, confirmed before guesses"). Verified on .152 the same day: EternalBlue first
+  check findings, confirmed before guesses"). Verified on the test DC the same day: EternalBlue first
   (99.9, KEV, EPSS 1.00), the Zerologon and SIGRed guesses next (95.0).
 - Windows KEV guesses the host does not show (2026-12-07, owner's choice): set aside into
   `windows-kev-other`: "allows local users" (CVE-2015-2360), WSUS (CVE-2025-59287) only
   when an explicit port list scanned 80, 443, 8530 and 8531, none is open and no IIS is
   seen (a top-N scan keeps the guess), and CVE-2025-33073 only when
   `smb-signing-not-required` found signing required (an authenticated remote attack
-  otherwise). `diff` reason `set_aside`. Reviewed adversarially (7 fixes); verified on .152 (20 findings, summary 154). A no_result,
+  otherwise). `diff` reason `set_aside`. Reviewed adversarially (7 fixes); verified on the test DC (20 findings, summary 154). A no_result,
   error or not_run direct test now notes the guess. Decision log entry of that name.
 - Port-scan budget (2026-12-07, same branch, after the owner's `full` scan of one host found
   nothing: 62.5 pps for 65535 ports hit the 900 s host timeout): `ScanPlan.port_rate` splits

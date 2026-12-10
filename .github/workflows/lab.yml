@@ -31,9 +31,9 @@ concurrency:
 jobs:
   lab:
     runs-on: ${{ vars.LAB_RUNNER || 'ubuntu-latest' }}
-    # 25-30 minutes on the owner's WSL runner; 53.5 on a GitHub-hosted runner
-    # (2026-12-09, PR #25) and over 60 on the next (PR #31), so 120.
-    timeout-minutes: 120
+    # 60 was enough on the WSL runner; on GitHub-hosted runners the lab grew past it
+    # (2026-12-09: pytest 54 minutes, 18 of them building and starting the lab).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.1

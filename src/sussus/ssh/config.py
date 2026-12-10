@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from sussus.ssh.inventory import CommandRun
-from sussus.ssh.parse import parse_find0
+from sussus.ssh.parse import MAX_PATHS, parse_find0
 from sussus.ssh.sshd_config import evaluate, parse_dropins
 
 MAX_KEPT_PATHS = 200
@@ -74,10 +74,14 @@ def world_writable_record(run: CommandRun, output: bytes) -> dict[str, Any]:
     elif run.exit_status != 0:
         return {"checked": False, "reason": f"find failed (exit status {run.exit_status})"}
     paths = parse_find0(output)
+    if not partial and len(paths) >= MAX_PATHS:
+        partial = f"only the first {MAX_PATHS} paths were read"
     return {
         "checked": True,
         "reason": "",
         "paths": paths[:MAX_KEPT_PATHS],
         "count": len(paths),
+        # The count is a lower bound: the output was cut, or the parser's cap was hit.
+        "count_at_least": run.truncated or len(paths) >= MAX_PATHS,
         "partial": partial,
     }

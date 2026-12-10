@@ -1,6 +1,6 @@
 # Authenticated SSH: SUSE and openSUSE (design note)
 
-Status: **approved by the owner on 2026-12-08**: every question in section 8 as recommended
+Status: **approved by the owner on 2026-12-08, built the same day** (section 9): every question in section 8 as recommended
 (LTSS rows only for hosts that show an LTSS product; the advisory-to-CVE table; lab host
 .187; SLE Micro later).
 
@@ -163,3 +163,53 @@ Questions (answered 2026-12-08: each as recommended):
    yes. A SLES host cannot be built with missing updates from public repositories.
 4. **SLE Micro / Leap Micro** (their os-release `ID` values were not looked up): now
    or later? Recommended: later; their ecosystems exist, but no host was looked at.
+
+## 9. Built (2026-12-08)
+
+As above, with three changes found while building:
+
+- **Modules per host.** A binary can have different builds in different modules of one
+  service pack: `rpm-ndb` 4.14.3-150400.59.13.1 in Basesystem, .59.19.1 in Public Cloud
+  (SLES 15 SP6). Matched against the union of every module, the stock `suse/sle15:15.6`
+  image showed an rpm-ndb update that zypper (no Public Cloud module) does not offer. So
+  each module is its own release key (`sles:15.6/basesystem`), and a host is matched against
+  the modules whose release package it has (`sle-module-<module>-release`, already in the
+  rpm list: the SP6 image has basesystem, python3 and server-applications). The names come
+  from SUSE's release packages (`SUSE:SLE-15-SP7:GA`, `000release-packages`, on
+  build.opensuse.org): their product summaries ("Basesystem Module", "Python 3 Module")
+  give the OSV module names. A host with no such package is matched against every module
+  of its service pack, and the report says so. Package Hub is not mapped (its release
+  package was not checked) and not stored.
+- **LTSS from the rpm list.** The LTSS product is the package `sles-ltss-release`, which
+  installs `/etc/products.d/SLES-LTSS.prod` (its spec in `SUSE:SLE-15-SP5:Update` on
+  build.opensuse.org). It is in the rpm list, so question 1's option (b) needs no new
+  command. LTSS rows are `sles:15.N/ltss` and `sles:12.5/ltss`.
+- **Storage.** Rows carry `cve_id` `*` and the advisory's CVE ids are stored once in
+  `distro_advisory_cve` (vulndb schema 3; a schema-2 file is upgraded when opened
+  read-write and read as before when opened read-only); `distro_fixes()` returns one row
+  per CVE, so the matcher is unchanged. The full exports give 154,104 rows (22.5 MB in the
+  database), read in about 5 s.
+
+Advisory links: SUSE-* ids give their announcement page
+(`https://www.suse.com/support/update/announcement/<year>/suse-su-<year><number>-<n>/`, the
+`ADVISORY` reference of 23,717 of 23,928 SUSE records; a five-digit number keeps its
+zeros: `suse-su-202501582-1`); openSUSE-* ids, which have no page since 2024, give SUSE's
+CVE page (`https://www.suse.com/security/cve/<CVE>.html`, HTTP 200).
+
+Kernel: each flavour (`kernel-default`, `kernel-64kb` ...) is its own source; the
+multiversion packages (`kernel-<flavour>[-base|-extra|-optional|-devel]`, and
+`kernel-devel`, `kernel-macros`, `kernel-source`, `kernel-syms` from `kernel-source`) are
+judged at the running kernel, else at their newest; a kernel finding names installed
+`kernel-livepatch-*` packages. Remediation: `zypper patch --category security`, on
+Tumbleweed `zypper dup`.
+
+Tests: `tests/unit/test_source_suse.py` (records, ecosystems, sync of both exports,
+schema upgrade) and `tests/unit/test_distro_match_suse.py` (the section 3 hosts against
+zypper: Leap 15.6 51 = 51 CVEs, Leap 16.0 92 = 95 minus the three OSV lacks, Tumbleweed and
+SLES 15 SP6 none; SLES 15 SP6 with `sles-ltss-release` 27 source packages; the modules
+rule; kernels). Lab host .187 (`lab/sshauth/suse.Dockerfile`) is in the SSH lab tests S1-S4.
+Run on a scratch network with the lab image and the lab's frozen data (levels config and
+sudo): release `opensuse-leap:15.6`, exactly openssl-3 and libxml2 missing updates,
+openssh none; `sshd_config` 0640 not readable, `find` partial (`/etc/sudoers.d` 0750),
+`sshd -T` through sudo read. Not run: the full lab job, a booted SUSE kernel, a SLES host
+with missing updates or LTSS, a real `db sync`.

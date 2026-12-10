@@ -280,11 +280,22 @@ def lab() -> Iterator[None]:
     # (2026-12-04, after the infra family joined). The infra family (Solr's JVMs,
     # CouchDB, Consul, etcd, Prometheus), the ELMAH family (Mono, ASP.NET Core) and the
     # SSH login targets (MariaDB missed its 30 seconds again with them in the first wave,
-    # 2026-12-06) are built and started once the rest is healthy.
+    # 2026-12-06) are built and started once the rest is healthy. The LDAP family and the
+    # Windows hosts (Samba, the AD DC provisioned at build, the replay) came later and only
+    # ever started on the 24-CPU wsl-lab runner; on GitHub's 4-CPU runner (2026-12-09)
+    # MariaDB missed its 30 seconds on one run and ldap-disallow its 60 on another with
+    # them in the first wave. They start in a third wave, after the second.
     services = compose("config", "--services").stdout.split()
-    first = (s for s in services if not s.startswith(("infra-", "elmah-", "sshauth-")))
-    compose("up", "-d", "--build", "--wait", *first)
-    compose("up", "-d", "--build", "--wait")
+    later = ("infra-", "elmah-", "sshauth-")
+    last = ("ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay")
+    # Each wave names its own services only: a last `up --build` of every service built
+    # all 107 images again, and on GitHub's runner one of those rebuilds failed ("[ftp]
+    # exporting to image", 2026-12-09; the rest of the error was cut off).
+    first = [s for s in services if not s.startswith(later + last)]
+    second = [s for s in services if s.startswith(later)]
+    third = [s for s in services if s.startswith(last)]
+    for wave in (first, second, third):
+        compose("up", "-d", "--build", "--wait", *wave)
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
     STATE["before"] = lab_state()
     yield
@@ -1471,6 +1482,7 @@ SSHAUTH_SERVICES = {
     "172.28.0.184": "sshauth-canary-unlisted",
     "172.28.0.185": "sshauth-canary-hostkey",
     "172.28.0.186": "sshauth-alma",
+    "172.28.0.187": "sshauth-suse",
 }
 SSHAUTH_STATE = (
     "find /etc /usr /var/lib/dpkg /var/lib/rpm /lib/apk /home/sussus-scan -xdev -type f "
@@ -1485,6 +1497,7 @@ SSH_EXPECTED = {
     "172.28.0.183": ("os-release", "uname", "rpm"),
     # Module builds installed (nodejs:20): their streams are read.
     "172.28.0.186": ("os-release", "uname", "rpm", "rpm-modules"),
+    "172.28.0.187": ("os-release", "uname", "rpm"),
 }
 SSH_CANARIES = ("172.28.0.184", "172.28.0.185")
 # sshd (LogLevel VERBOSE) logs one of these per authentication request that carries a
@@ -1539,7 +1552,7 @@ def _ssh_credentials(password: str) -> str:
 def _ssh_engagement(level: str = "inventory", sudo: bool = False) -> str:
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
-         "--include", "172.28.0.180-172.28.0.186", "--ssh", level,
+         "--include", "172.28.0.180-172.28.0.187", "--ssh", level,
          *(["--ssh-sudo"] if sudo else [])],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
@@ -1575,7 +1588,7 @@ def _public_fingerprint(name: str) -> str:
 
 
 def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
-    """Level inventory against .180-.186: one login per listed host, only the table's
+    """Level inventory against .180-.187: one login per listed host, only the table's
     commands, no TTY; nothing at all reaches the unlisted host (.184) or the host whose
     key is not the pinned one (.185), after a control shows that a login there is seen."""
     from sussus.net.ssh import COMMANDS
@@ -1640,6 +1653,7 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
         "alpine",
         "rocky",
         "almalinux",
+        "opensuse-leap",
     }
     mismatch = hosts["172.28.0.185"]
     assert mismatch["status"] == "host_key_mismatch"
@@ -1656,7 +1670,8 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
 
 def _s2_vulndb() -> str:
     """A vulnerability database for the S2 tests, built here from the recorded slices of
-    the Debian, Alpine, Rocky Linux and AlmaLinux exports (tests/fixtures/vulndb/distro)
+    the Debian, Alpine, Rocky Linux, AlmaLinux, SUSE and openSUSE exports
+    (tests/fixtures/vulndb/distro)
     and endoflife.date's
     Debian and Alpine products: frozen data, so the lab's findings do not drift with
     the day's advisories. Journal mode DELETE: /work is mounted read-only."""
@@ -1669,6 +1684,7 @@ def _s2_vulndb() -> str:
         AlpineSource,
         DebianSource,
         RockySource,
+        SuseSource,
     )
     from sussus.vulndb.sources.eol import parse_dump
     from tests.helpers import FakeSyncClient
@@ -1690,6 +1706,12 @@ def _s2_vulndb() -> str:
             ).read_bytes(),
             OSV_BASE + "AlmaLinux/modified_id.csv": index,
             OSV_BASE + "AlmaLinux/all.zip": (fixtures / "distro" / "alma8-slice.zip").read_bytes(),
+            OSV_BASE + "SUSE/modified_id.csv": index,
+            OSV_BASE + "SUSE/all.zip": (fixtures / "distro" / "suse-slice.zip").read_bytes(),
+            OSV_BASE + "openSUSE/modified_id.csv": index,
+            OSV_BASE + "openSUSE/all.zip": (
+                fixtures / "distro" / "opensuse-slice.zip"
+            ).read_bytes(),
         }
     )
     products = []
@@ -1699,7 +1721,7 @@ def _s2_vulndb() -> str:
         products += parse_dump(json.dumps(dump).encode())[0]
     cache = LAB / "work" / "s2-cache"
     with VulnDb(path) as db:
-        for source in (DebianSource(), AlpineSource(), RockySource(), AlmaSource()):
+        for source in (DebianSource(), AlpineSource(), RockySource(), AlmaSource(), SuseSource()):
             source.sync(client, db, cache / source.name, lambda line: None)
         with db.transaction():
             db.replace_eol(products)
@@ -1804,6 +1826,18 @@ def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
         f["title"].startswith("Security updates missing: nodejs (")
         for f in packages("172.28.0.186")
     )
+    # openSUSE Leap 15.6 (docs/ssh-suse.md): the two packages put back to older update
+    # builds miss SUSE's fixes; openssh-server and sudo, installed at build, do not.
+    from sussus.matching.distro import finding_package
+
+    suse = hosts["172.28.0.187"]["matching"]
+    assert (suse["release"], suse["data"]) == ("opensuse-leap:15.6", True)
+    leap = packages("172.28.0.187")
+    assert {finding_package(f["title"]) for f in leap} == {"openssl-3", "libxml2"}, [
+        f["title"] for f in leap
+    ]
+    assert all("zypper patch --category security" in f["remediation"] for f in leap)
+    assert all("SUSE-SU-" in f["evidence"]["summary"] for f in leap)
     assert "matching" not in hosts["172.28.0.185"]  # host key mismatch: no login, no matching
 
     for lang in ("en", "nb"):
@@ -1826,7 +1860,7 @@ def test_ssh_findings_from_distribution_advisories_and_their_diff() -> None:
     second = _scan_id(out)
     diff = _diff(engagement, first, second)
     entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
-    rpm_hosts = packages("172.28.0.183") + packages("172.28.0.186")
+    rpm_hosts = packages("172.28.0.183") + packages("172.28.0.186") + packages("172.28.0.187")
     for finding in old + [f for f in alpine if f["via"].startswith("ssh:")] + rpm_hosts:
         entry = entries[(finding["host"], finding["id"])]
         assert (entry["change"], entry["reason"]) == ("not_retested", "login_failed"), entry
@@ -1846,6 +1880,7 @@ SSH_EXPECTED_CONFIG = {
     "172.28.0.182": (*SSH_EXPECTED["172.28.0.182"], "sshd-config", "world-writable"),
     "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
     "172.28.0.186": (*SSH_EXPECTED["172.28.0.186"], "sshd-config", "world-writable"),
+    "172.28.0.187": (*SSH_EXPECTED["172.28.0.187"], "sshd-config", "world-writable"),
 }  # fmt: skip
 CONFIG_CHECKS = {
     "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
@@ -1854,7 +1889,7 @@ CONFIG_CHECKS = {
 
 
 def test_ssh_level_config_finds_every_planted_case() -> None:
-    """S3: level config against .180-.186. .180 has every planted case (three sshd
+    """S3: level config against .180-.187. .180 has every planted case (three sshd
     settings, a world-writable file and directory); .181 is silent (its Match block
     narrows password login); .182 is read and clean; .183 is reported "not checked"
     (sshd_config 0600, no find); .186 has sshd_config 0600 but find. Only table commands
@@ -1927,6 +1962,14 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
         "reason": "/etc/ssh/sshd_config is not readable as the scan account (exit status 1)",
     }
     assert alma["world_writable"]["checked"] and "172.28.0.186" not in found
+    leap = hosts["172.28.0.187"]["config"]  # Leap 15.6: sshd_config 0640, sudoers.d 0750
+    assert leap["sshd"] == {
+        "checked": False,
+        "reason": "/etc/ssh/sshd_config is not readable as the scan account (exit status 1)",
+    }
+    assert leap["world_writable"]["checked"]
+    assert leap["world_writable"]["partial"].startswith("find reported errors")
+    assert "172.28.0.187" not in found
     assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None
 
     for lang in ("en", "nb"):
@@ -1948,7 +1991,7 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
 
 
 def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
-    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.186. Each host
+    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.187. Each host
     sees the two sudo commands once, after the config commands. .180 (scan rule plus a
     planted deploy NOPASSWD: ALL): the sshd findings come from sshd -T and are
     confirmed, sudo-nopasswd-all names deploy. .181 (scan rule only): silent. .182 (sudo,
@@ -1996,10 +2039,13 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     assert (sudo["severity"], sudo["confidence"]) == ("medium", "confirmed")
     assert "deploy (as ALL; NOPASSWD tag)" in sudo["evidence"]["summary"]
     assert "sussus-scan" not in sudo["evidence"]["summary"]  # its rule is not ALL
-    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.183", "172.28.0.186"):
+    for address in ("172.28.0.180", "172.28.0.181", "172.28.0.183", "172.28.0.186",
+                    "172.28.0.187"):  # fmt: skip
         part = hosts[address]["config"]["sudo"]
         assert part["sshd"]["checked"] and part["sudoers"]["checked"], (address, part)
-    assert not {"172.28.0.181", "172.28.0.183", "172.28.0.186"} & set(found), sorted(found)
+    assert not {"172.28.0.181", "172.28.0.183", "172.28.0.186", "172.28.0.187"} & set(found), (
+        sorted(found)
+    )
     refused = "sudo refused the command (no sudoers rule for it)"
     alpine = hosts["172.28.0.182"]
     assert alpine["config"]["sudo"] == {
@@ -2008,7 +2054,8 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     }
     assert [c.get("sudo_refused") for c in alpine["commands"][-2:]] == [True, True]
     assert alpine["config"]["sshd"]["checked"]  # S3's reading is kept
-    for address in ("172.28.0.183", "172.28.0.186"):  # 0600 sshd_config, read by sshd -T
+    # 0600 (Rocky, Alma) or 0640 (Leap) sshd_config, read by sshd -T
+    for address in ("172.28.0.183", "172.28.0.186", "172.28.0.187"):
         rpm_host = hosts[address]["config"]
         assert not rpm_host["sshd"]["checked"], address
         assert rpm_host["sudo"]["sshd"]["values"] == {

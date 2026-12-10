@@ -125,8 +125,8 @@ Nothing is needed if sshd already accepts key logins. Check these:
 ## 4. Optional: the sudoers rule for `sudo: true` (target administrator)
 
 Only for hosts the engagement scans with `ssh.level: config` and `ssh.sudo: true`. Without it,
-level `config` still works; it just cannot read 0600 files (`sshd_config` on the RHEL family)
-or the sudoers rules.
+level `config` still works; it just cannot read 0600 files (`sshd_config` on the RHEL family;
+0640 on openSUSE Leap 15.6) or the sudoers rules.
 
 Install this **exact** text as `/etc/sudoers.d/sussus-scan`:
 
@@ -149,7 +149,7 @@ Before you start:
   `@includedir /etc/sudoers.d`; Rocky 9 spells it `#includedir`, which is *not* a comment.
   Check with `sudo grep -n includedir /etc/sudoers`.
 - **The paths must exist**: `ls -l /usr/sbin/sshd /usr/bin/cvtsudoers`. They are right on
-  Debian 12, Alpine 3.17, Rocky 9 and Ubuntu 24.04. Another distribution may put them
+  Debian 12, Alpine 3.17, Rocky 9, Ubuntu 24.04 and openSUSE Leap 15.6. Another distribution may put them
   elsewhere. Then change the paths in the rule, and know that Sussus runs exactly the paths
   above: a different path means no sudo results for that host.
 - **Do not add arguments or wildcards.** sudo refuses any argument the rule does not list. With

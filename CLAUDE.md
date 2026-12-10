@@ -213,6 +213,17 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
   and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
   no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
+- Real-world check (2026-12-09, PR #30; decision log "Real-world check on GitHub runners"):
+  real `db sync` (all distro sources 2.3 minutes, 377 MB), SSH scans of an Ubuntu 24.04
+  runner and booted Rocky/Alma 9.4 VMs compared with apt/dnf. Rocky's records name source
+  RPMs and carry one-digit epochs (`bind` 2 for 32): both handled in `matching/distro.py`
+  (Rocky 71 -> 84 of dnf's 87). Alma equal to dnf; Ubuntu gaps are Canonical tracker lag.
+- Weekly real-world check (2026-12-09; `docs/realworld-check.md`): workflow `realworld.yml`
+  (Mondays and by hand) boots 8 pinned cloud images (Debian 12/13, Ubuntu 22.04/24.04,
+  Rocky 8/9, Alma 8/9) under QEMU on GitHub runners, scans them over SSH and compares with
+  apt/dnf (`lab/realworld/compare.py`: fails only on a fix the data has and Sussus missed,
+  or a missing `kernel-reboot-pending` after a kernel update). All 8 green (run 48420222079).
+  The world-writable count says "at least" when find's list was cut (`count_at_least`).
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3
@@ -228,6 +239,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   conversations retargeted to the lab address by `make_conversations.py`), test
   `test_windows_checks_on_samba_and_the_replay`. Lab job green on `wsl-lab` at ae22cde
   (30 passed, 4 skipped, pytest 30 minutes; the Windows test 130 s).
+
+- SUSE/openSUSE (2026-12-08, branch `claude/ssh-suse`; design `docs/ssh-suse.md`,
+  approved): source `suse` (two OSV exports), vulndb schema 3 (`distro_advisory_cve`),
+  release keys per SLES module and LTSS (`sles:15.6/basesystem`, `sles:15.6/ltss`), modules
+  and LTSS read from the host's release packages, SUSE kernel flavours. Recorded hosts equal
+  zypper; lab host .187 (Leap 15.6) in the SSH lab tests: passed on a scratch network and in
+  the lab job on GitHub's runner (03a82bf: 30 passed, 4 skipped, pytest 46 minutes).
+  Merged with main's source-RPM lookup (`_rpm_fixes` per SLES stream).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
@@ -238,7 +257,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `quality` and `package` follow `CI_RUNNER`, else `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
   quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
-  timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave), job `package` (wheel installed outside the checkout).
+  timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

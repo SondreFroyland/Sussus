@@ -236,11 +236,12 @@ def _world_writable_finding(
     if not paths:
         return None
     count = int(record.get("count") or len(paths))
+    number = f"at least {count}" if record.get("count_at_least") else str(count)
     shown = ", ".join(paths[:SHOWN_PATHS]) + (
         f" and {count - SHOWN_PATHS} more" if count > SHOWN_PATHS else ""
     )
     summary = (
-        f"find as the scan account listed {count} world-writable file(s) or directories without"
+        f"find as the scan account listed {number} world-writable file(s) or directories without"
         f" the sticky bit under /etc, /usr, /bin and /sbin: {shown}."
     )
     if record.get("partial"):
@@ -249,7 +250,7 @@ def _world_writable_finding(
         result,
         WORLD_WRITABLE_PLUGIN_ID,
         "ssh:world-writable",
-        title=f"World-writable system paths ({count})",
+        title=f"World-writable system paths ({number})",
         severity=Severity.HIGH,
         severity_source=_policy("any local account can change system files"),
         confidence=Confidence.CONFIRMED,

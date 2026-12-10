@@ -716,7 +716,7 @@ fetched again by hand, and the package-database formats were checked in stock co
 | Ecosystem names | `Debian`, `Ubuntu`, `Alpine`, `Red Hat`, `Rocky Linux`, `AlmaLinux`, `SUSE`, `openSUSE` (and others); no Fedora | `ecosystems.txt` |
 | Release | inside each record: `affected[].package.ecosystem` = `Debian:12`, `Ubuntu:22.04:LTS`, `Ubuntu:Pro:18.04:LTS`, `Alpine:v3.20`, `Rocky Linux:9`, `Red Hat:enterprise_linux:9::appstream`. Per-release zips exist but were last modified 2024-10 and are not listed | records; HEAD |
 | Size (2026-12-05) | Debian 90,885,277 B; Ubuntu 931,887,431 B; Alpine 10,218,049 B; Red Hat 31 MB; Rocky 6.5 MB; AlmaLinux 7.8 MB | HEAD |
-| Package name | Debian, Ubuntu: source package (`purl ...?arch=source&distro=bookworm`); Alpine: origin; Red Hat, Rocky, Alma: binary RPM | records; OSV schema |
+| Package name | Debian, Ubuntu: source package (`purl ...?arch=source&distro=bookworm`); Alpine: origin; Red Hat, Alma: binary RPM; Rocky: mostly the source RPM (2026-12-09: `kernel` in 132 Rocky 9 records, `kernel-core` in 34; `bzip2-libs`, `libicu`, `systemd-libs` in none) | records; OSV schema |
 | CVE link | `upstream` (`["CVE-2023-4863", "DEBIAN-CVE-2023-4863"]` in DSA-5496-1); `aliases` empty in distro records; Ubuntu also `related` | records |
 | Duplicates | one CVE as `DEBIAN-CVE-*` and `DSA`/`DLA`, as `UBUNTU-CVE-*` and `USN` | records |
 | Range | one `ECOSYSTEM` range `introduced "0"`, `fixed "<distro version>"`; no `fixed` = no fix yet; epochs possible (`1:...`; always in RPM) | records; schema |
@@ -817,7 +817,10 @@ with scripts, package databases read in stock containers, `docs/ssh-rpm.md`):
   upstream file; Rocky ranges carry `database_specific.yum_repository` (`BaseOS`,
   `AppStream`, `CRB`, `PowerTools`, `RT`, `NFV`, ...; `cloud-kernel` and `cloud-common`
   only in the 28 `RXSA` records, kernels of Rocky's cloud SIG under the name `kernel`).
-- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`). Alma leaves it out
+- **Epochs.** Red Hat and Rocky always write the epoch (`0:`, `1:`), but Rocky's has one
+  digit only: the last digit of a longer epoch (2026-12-09, against Alma's rows: `bind` 2
+  for 32, `dhcp` 2 for 12, `libpcap` 4 for 14, `qemu-kvm` 7 for 17; no Rocky row has a
+  two-digit epoch). The matcher reads it back from the installed epoch. Alma leaves it out
   in 72,202 of 90,116 rows, and only where it is 0: no (release, binary) outside modules
   has an epoch-less Alma row while Rocky's rows for it carry an epoch above 0. The 24
   Alma (release, binary) pairs with both forms are module packages from different streams
@@ -923,6 +926,28 @@ scripts, package databases and zypper read in stock containers, `docs/ssh-suse.m
 - **Size** (one row per release, binary, record and CVE; SLES 12 SP5, 15 SP4-SP7, 16.x
   with LTSS, Leap 15.5-16.1, Tumbleweed): 2.65 million rows from 161,096 (release,
   binary, record) triples; both exports read in about 4 s.
+- **Products on the host** (build.opensuse.org, public source API, read 2026-12-08). The
+  LTSS product is the package `sles-ltss-release`, whose spec writes
+  `/etc/products.d/SLES-LTSS.prod` and provides `product() = SLES-LTSS`
+  (`SUSE:SLE-15-SP5:Update/sles-ltss-release`). SLE 15 SP7's modules are the packages
+  `sle-module-<name>-release` of `SUSE:SLE-15-SP7:GA/000release-packages`: basesystem,
+  certifications, confidential-computing, containers, desktop-applications,
+  development-tools, development-tools-obs, hpc, legacy, live-patching,
+  packagehub-subpackages, public-cloud, python3, rt, sap-applications, sap-business-one,
+  server-applications, systems-management, transactional-server, web-scripting; each
+  product's summary names the module ("Basesystem Module", "Python 3 Module", "Web and
+  Scripting Module"). The stock SLES images carry `sles-release` and the release packages
+  of their modules (15.6: basesystem, python3, server-applications); SLES 12 SP5
+  (`registry.suse.com/suse/sles12sp5`): `VERSION_ID="12.5"`, rpm 4.11.2.
+- **One binary, several modules.** `rpm-ndb` is in Basesystem (4.14.3-150400.59.13.1 on
+  the SLES 15 SP6 image) and has newer builds under `Module for Public Cloud 15 SP6`
+  (SUSE-SU-2024:1557-2, SUSE-SU-2026:3600-1): a host is matched only against its own
+  modules (`docs/ssh-suse.md` section 9).
+- **openSUSE Leap 15.6 for the lab** (`opensuse/leap:15.6` + openssh-server, sudo):
+  `/etc/ssh/sshd_config` 0640 with `Include /etc/ssh/sshd_config.d/*.conf` and
+  `Include /usr/etc/ssh/sshd_config.d/*.conf`; `/etc/sudoers.d` 0750 with
+  `@includedir /etc/sudoers.d`; `/usr/sbin/sshd`, `/usr/bin/cvtsudoers`, `find`,
+  `useradd`, `chpasswd` present; the rpm database in `/usr/lib/sysimage/rpm`.
 
 Watch: `DEBIAN-CVE-2023-4863` lists chromium on `Debian:12` as `fixed 117.0.5938.62-1`
 (urgency unimportant), while a bookworm security build would be `...-1~deb12u1`, which

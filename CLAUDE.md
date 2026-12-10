@@ -72,7 +72,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not run on Windows/WSL. The web UI takes the session file's path since 2026-12-08
   (`_web_session` in `ui/app.py`); the New-scan form marks `session: cookie` targets
   (`web_session_targets`, each one of the form's web targets). Walked through in headless
-  Chromium (start, 0644 refused, Stop/Resume); not run against the lab webapp.
+  Chromium (start, 0644 refused, Stop/Resume), also against the lab webapp .130/.131 in a
+  cloud scratch lab (cookie only at .130; decision log entry of that name). The form also
+  writes `exclude`: shared paths (`web_exclude`) plus per-target lines
+  (`web_target_exclude`, "<url> <path> ..."); `sussus new` asks both, and per
+  target for `session: cookie`, then for the session file when it starts the scan
+  (`cli/wizard.py`, `cli.main._ask_session_file`). Both run on GitHub's Windows runners
+  (2026-12-09: pytest on windows-2025/2022, a `sussus new` console smoke test).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent
@@ -224,6 +230,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   apt/dnf (`lab/realworld/compare.py`: fails only on a fix the data has and Sussus missed,
   or a missing `kernel-reboot-pending` after a kernel update). All 8 green (run 48420222079).
   The world-writable count says "at least" when find's list was cut (`count_at_least`).
+- Red Hat fallback for Rocky/Alma (2026-12-10; design `docs/ssh-rhel-fallback.md`, approved;
+  decision log entry of that name): `ssh-package-upstream-fix` (Possible) from RHSA rows the
+  rebuild's own data lacks; diff rule SU; replayed on the real-world inventories (7 findings,
+  dnf lists 2). Not yet in a real-world workflow run.
+- Package summary per host in the report (2026-12-10; design `docs/report-package-summary.md`,
+  approved): `report/packages.py`, one summary per SSH host (count, KEV, EPSS >= 0.1, one
+  command, reboot), plain package findings folded into `<details>` (printed via
+  `::details-content`), JSON `ssh_hosts[].package_summary`.
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3
@@ -247,6 +261,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   zypper; lab host .187 (Leap 15.6) in the SSH lab tests: passed on a scratch network and in
   the lab job on GitHub's runner (03a82bf: 30 passed, 4 skipped, pytest 46 minutes).
   Merged with main's source-RPM lookup (`_rpm_fixes` per SLES stream).
+
+- Scheduled scans (2026-12-08, branch `claude/scheduled-scans`; design
+  `docs/scheduled-scans.md`, approved): `sussus schedule add|list|show|remove|run|install`,
+  `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
+  `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
+  Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
@@ -256,8 +276,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-07 `ci.yml`'s
   `quality` and `package` follow `CI_RUNNER`, else `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
-  quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
-  timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
+  quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, timeout 90 minutes since 2026-12-09, before 60; 37 minutes
+  at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

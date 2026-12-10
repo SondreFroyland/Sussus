@@ -6,6 +6,7 @@ import getpass
 import io
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import typer
+import yaml
 
 from sussus import __version__
 from sussus.audit.log import AuditError, AuditLog, verify_audit_log
@@ -32,6 +34,7 @@ from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import Level
 from sussus.logging import add_secrets, configure_logging
+from sussus.net.desktop import desktop_notice, on_wsl, register_task, task_arguments
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
@@ -49,6 +52,9 @@ from sussus.scan.profiles import (
     select_plugins,
 )
 from sussus.scan.runner import ScanSummary
+from sussus.schedule import model as schedule_model
+from sussus.schedule import notice as schedule_notice
+from sussus.schedule.model import Schedule, ScheduleError
 from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
 from sussus.service.report import FORMATS, ReportError, write_reports
@@ -76,6 +82,12 @@ from sussus.service.scan import (
     store_path_for,
     write_dry_run,
 )
+from sussus.service.schedule import (
+    ScheduleSetup,
+    add_schedule,
+    remove_schedule,
+    run_schedule,
+)
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -88,7 +100,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
-from sussus.web.session import SessionFileError, read_session_file
+from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS
 
 DEFAULT_VULNDB = Path("vulndb") / "vulndb.sqlite"
@@ -785,14 +797,6 @@ def new(
         typer.echo(line)
     _print_plan(planned.plan, profile)
     typer.echo("")
-    command = (
-        f"sussus scan {_shell_argument(path)} --profile {profile.id}"
-        + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
-        + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
-    )
-    if not typer.confirm(wizard.TEXT["start_now"], default=False):
-        typer.echo(f"{wizard.TEXT['later']} {command}")
-        return
     request = ScanRequest(
         loaded=loaded,
         planned=planned,
@@ -805,7 +809,39 @@ def new(
         plugins=plugins,
         profile=profile,
     )
+    # Web targets of this scan that log in: the session file is asked for at the
+    # start, as --web-session-file is given to `sussus scan`.
+    web = request.web
+    wanting = [t.url for t in web.targets if t.session == "cookie"] if web.enabled else []
+    command = (
+        f"sussus scan {_shell_argument(path)} --profile {profile.id}"
+        + ("" if audit_dir == Path("audit") else f" --audit-dir {_shell_argument(audit_dir)}")
+        + ("" if data_dir == Path("engagements") else f" --data-dir {_shell_argument(data_dir)}")
+        + (" --web-session-file <PATH>" if wanting else "")
+    )
+    if not typer.confirm(wizard.TEXT["start_now"], default=False):
+        typer.echo(f"{wizard.TEXT['later']} {command}")
+        return
+    if wanting:
+        request.web_session = _ask_session_file(wanting)
+        if request.web_session is None:
+            typer.echo(f"{wizard.TEXT['later']} {command}")
+            return
     _live_scan(request, None, interactive=True)
+
+
+def _ask_session_file(targets: list[str]) -> SessionCookie | None:
+    """The session file for ``sussus new``'s scan, read with the checks of
+    --web-session-file. None when the operator leaves it empty (start later)."""
+    question = wizard.TEXT["web_session_file"].format(targets=", ".join(targets))
+    while True:
+        raw = str(typer.prompt(question, default="", show_default=False)).strip()
+        if not raw:
+            return None
+        try:
+            return read_session_file(Path(raw).expanduser())
+        except SessionFileError as exc:
+            typer.echo(f"  {exc}")
 
 
 @app.command()
@@ -1591,3 +1627,259 @@ def verdict_clear(
         },
     )
     typer.echo(f"{host} in scan {chosen}: the suggested level holds again.")
+
+
+# -- schedules (docs/scheduled-scans.md) -------------------------------------------
+
+schedule_app = typer.Typer(no_args_is_help=True, help="Scheduled scans of an engagement.")
+app.add_typer(schedule_app, name="schedule")
+ScheduleNameArg = Annotated[
+    str, typer.Argument(metavar="NAME", help="Schedule name (a-z, 0-9, '-', '_').")
+]
+
+
+def _schedule_path(file: Path, name: str, data_dir: Path) -> Path:
+    loaded = _load(file)
+    try:
+        return schedule_model.schedule_path(data_dir, loaded.engagement.info.id, name)
+    except ScheduleError as exc:
+        _fail(str(exc))
+
+
+@schedule_app.command("add")
+def schedule_add(
+    file: EngagementArg,
+    name: ScheduleNameArg,
+    every: Annotated[
+        str, typer.Option("--every", help="'daily HH:MM' or days: 'mon,thu HH:MM' (local time).")
+    ],
+    hours: Annotated[
+        str,
+        typer.Option("--hours", help="Local hours a run may be in progress: 'HH:MM-HH:MM'."),
+    ],
+    profile_id: Annotated[str, typer.Option("--profile", help="Scan profile.")] = DEFAULT_PROFILE,
+    ports: Annotated[str | None, typer.Option("--ports", help="Override the profile's ports.")] = (
+        None
+    ),
+    expires: Annotated[
+        str | None,
+        typer.Option("--expires", metavar="YYYY-MM-DD", help="End sooner than the 90-day limit."),
+    ] = None,
+    min_severity: Annotated[
+        str, typer.Option("--min-severity", help="Notify on new findings from this severity.")
+    ] = "medium",
+    no_toast: Annotated[
+        bool, typer.Option("--no-toast", help="Notices file and web UI only, no desktop toast.")
+    ] = False,
+    ssh_credentials: Annotated[
+        Path | None,
+        typer.Option(
+            "--ssh-credentials", help="Credentials file: key files without a passphrase only."
+        ),
+    ] = None,
+    engine: Annotated[str, typer.Option("--engine", help="auto, nmap or connect.")] = "auto",
+    operator: Annotated[
+        str | None, typer.Option("--operator", help="Operator name for the audit log.")
+    ] = None,
+    data_dir: DataDirOption = Path("engagements"),
+    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit logs.")] = Path("audit"),
+    db_path: Annotated[Path, typer.Option("--db", help="Local vulnerability database.")] = (
+        DEFAULT_VULNDB
+    ),
+    profiles_dir: ProfilesDirOption = DEFAULT_PROFILES_DIR,
+) -> None:
+    """Confirm a recurring, unattended scan (typed twice). Sends nothing."""
+    if not sys.stdin.isatty():
+        _fail("a schedule is confirmed by typing at a terminal; no terminal is attached")
+    if engine not in ("auto", "nmap", "connect"):
+        _fail("--engine must be auto, nmap or connect")
+    try:
+        severity = Severity(min_severity.lower())
+    except ValueError:
+        _fail(f"--min-severity {min_severity!r}: one of {', '.join(s.value for s in Severity)}")
+    wanted = None
+    if expires is not None:
+        try:
+            wanted = datetime.fromisoformat(expires).astimezone()
+        except ValueError:
+            _fail(f"--expires {expires!r}: give a date as YYYY-MM-DD")
+    setup = ScheduleSetup(
+        engagement_file=file,
+        profile_id=profile_id,
+        profiles_dir=profiles_dir,
+        ports=ports,
+        engine=engine,
+        ssh_credentials=ssh_credentials,
+        data_dir=data_dir,
+        audit_dir=audit_dir,
+        db=db_path,
+        every=every,
+        hours=hours,
+        expires=wanted,
+        min_severity=severity,
+        toast=not no_toast,
+    )
+    os_user = _os_user()
+    identity = {"os_user": os_user, "operator": (operator or "").strip() or os_user}
+    try:
+        path, schedule = add_schedule(
+            setup,
+            name,
+            identity=identity,
+            prompt=lambda text: str(typer.prompt(text, prompt_suffix="")),
+        )
+    except (ScheduleError, EngagementError, AuditError) as exc:
+        _fail(str(exc))
+    typer.echo(f"Schedule   : {path}")
+    typer.echo(f"Runs       : {schedule.every}, within {schedule.hours} (local time)")
+    typer.echo(f"Expires    : {schedule.expires.isoformat(timespec='minutes')}")
+    typer.echo(f"Next       : sussus schedule install {_shell_argument(file)} {name}")
+
+
+@schedule_app.command("list")
+def schedule_list(file: EngagementArg, data_dir: DataDirOption = Path("engagements")) -> None:
+    """The engagement's schedules and their last runs."""
+    loaded = _load(file)
+    found = schedule_model.all_schedules(data_dir, loaded.engagement.info.id)
+    if not found:
+        typer.echo("no schedules")
+    for path, item in found:
+        if isinstance(item, str):
+            typer.echo(f"{path.stem:<20} unreadable: {item}")
+            continue
+        last = schedule_model.last_run(path)
+        typer.echo(
+            f"{item.name:<20} {item.every:<18} {item.hours:<12} expires "
+            f"{item.expires.date().isoformat()}  last run "
+            f"{'never' if last is None else last.isoformat(timespec='minutes')}"
+        )
+
+
+@schedule_app.command("show")
+def schedule_show(
+    file: EngagementArg, name: ScheduleNameArg, data_dir: DataDirOption = Path("engagements")
+) -> None:
+    """Print a schedule file."""
+    path = _schedule_path(file, name, data_dir)
+    try:
+        typer.echo(yaml.safe_dump(schedule_model.load(path).record(), sort_keys=False))
+    except ScheduleError as exc:
+        _fail(str(exc))
+
+
+@schedule_app.command("remove")
+def schedule_remove(
+    file: EngagementArg, name: ScheduleNameArg, data_dir: DataDirOption = Path("engagements")
+) -> None:
+    """Delete a schedule (audited). Remove its Windows task as well (schtasks /Delete)."""
+    path = _schedule_path(file, name, data_dir)
+    try:
+        schedule = remove_schedule(path, {"os_user": _os_user()})
+    except (ScheduleError, AuditError, OSError) as exc:
+        _fail(str(exc))
+    typer.echo(f"removed {schedule.name}; delete its task too: schtasks.exe /Delete /TN "
+               f"\"{_task_name(schedule)}\"")  # fmt: skip
+
+
+def _task_name(schedule: Schedule) -> str:
+    return f"Sussus\\{schedule.engagement_id}-{schedule.name}"
+
+
+@schedule_app.command("run")
+def schedule_run(
+    schedule_file: Annotated[
+        Path, typer.Argument(help="The schedule file (what the scheduled task passes).")
+    ],
+) -> None:
+    """One unattended run: what Windows Task Scheduler (or a systemd timer) starts."""
+    os_user = _os_user()
+    try:
+        result = run_schedule(
+            schedule_file.resolve(),
+            identity={"os_user": os_user, "operator": os_user},
+            notify=desktop_notice,
+        )
+    except ScheduleError as exc:
+        _fail(str(exc))
+    item = result.notice
+    typer.echo(f"Schedule   : {item.schedule} ({item.engagement_id})")
+    if result.refused:
+        typer.echo(f"Refused    : {result.refused}")
+    if item.scan_id:
+        typer.echo(f"Scan id    : {item.scan_id} ({item.status})")
+    typer.echo(f"Notice     : {item.headline()}")
+    if item.report:
+        typer.echo(f"Report     : {item.report}")
+    if item.audit_head:
+        typer.echo(f"Audit head : {item.audit_head[0]} record(s), last hash {item.audit_head[1]}")
+    if result.refused or item.status not in ("completed", ""):
+        raise typer.Exit(EXIT_INCOMPLETE)
+
+
+@schedule_app.command("install")
+def schedule_install(
+    file: EngagementArg,
+    name: ScheduleNameArg,
+    apply: Annotated[
+        bool, typer.Option("--apply", help="Create the task with schtasks.exe now.")
+    ] = False,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """Print (or with --apply, create) the Windows Task Scheduler task that runs it."""
+    path = _schedule_path(file, name, data_dir)
+    try:
+        schedule = schedule_model.load(path)
+    except ScheduleError as exc:
+        _fail(str(exc))
+    distro = os.environ.get("WSL_DISTRO_NAME", "")
+    program = Path(sys.argv[0]).resolve()
+    if program.name != "sussus":
+        found = shutil.which("sussus")
+        program = Path(found).resolve() if found else program
+    run = [str(program), "schedule", "run", str(path.resolve())]
+    command = ["wsl.exe", *(["-d", distro] if distro else []), "--", *run] if on_wsl() else run
+    cadence = schedule.cadence
+    try:
+        arguments = task_arguments(
+            _task_name(schedule), cadence.days, f"{cadence.at:%H:%M}", command
+        )
+    except ValueError as exc:
+        _fail(f"cannot build the task: {exc}")
+    typer.echo("schtasks.exe " + " ".join(f'"{a}"' if " " in a else a for a in arguments))
+    typer.echo(
+        "Then, in Task Scheduler, tick 'Wake the computer to run this task' and 'Run task as "
+        "soon as possible after a scheduled start is missed' (not set by this command)."
+    )
+    if not on_wsl():
+        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {' '.join(run)}")
+    if apply:
+        ok, output = register_task(arguments)
+        typer.echo(output)
+        if not ok:
+            _fail("the task was not created")
+
+
+@app.command()
+def notices(
+    file: EngagementArg,
+    last: Annotated[int, typer.Option("--last", help="How many to show.")] = 10,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """The notices scheduled runs left (newest last). They stay on this machine."""
+    loaded = _load(file)
+    items = schedule_notice.read(schedule_notice.notices_path(data_dir, loaded.engagement.info.id))
+    if not items:
+        typer.echo("no notices")
+    for item in items[-last:]:
+        typer.echo(f"{item.get('at')}  {item.get('schedule')}  {item.get('headline')}")
+        for finding in item.get("new_findings") or []:
+            typer.echo(f"    new {finding.get('severity')}: {finding.get('where')} "
+                       f"{finding.get('title')}")  # fmt: skip
+        for service in item.get("new_services") or []:
+            typer.echo(f"    new open port: {service}")
+        for host in item.get("new_hosts") or []:
+            typer.echo(f"    new host: {host}")
+        for problem in item.get("problems") or []:
+            typer.echo(f"    {problem}")
+        if item.get("report"):
+            typer.echo(f"    report: {item['report']}")

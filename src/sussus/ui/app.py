@@ -63,6 +63,8 @@ from sussus.scan.profiles import (
     save_profile,
     select_plugins,
 )
+from sussus.schedule import model as schedule_model
+from sussus.schedule import notice as schedule_notice
 from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
 from sussus.service.report import FORMATS, ReportError, report_stem, write_reports
@@ -213,6 +215,17 @@ def _web_session(plan: WebPlan, form: dict[str, list[str]]) -> SessionCookie | N
         return read_session_file(Path(raw).expanduser())
     except SessionFileError as exc:
         raise ScanRefused(f"Session file: {exc}") from None
+
+
+def _per_target(text: str) -> dict[str, list[str]]:
+    """``<url> <path> <path> ...`` per line: the paths one web target never requests.
+    A URL given on two lines gets the paths of both."""
+    result: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        words = split_entries(line)
+        if words:
+            result.setdefault(words[0], []).extend(words[1:])
+    return result
 
 
 def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
@@ -591,6 +604,8 @@ class UiApp:
         draft.web_intrusive = _first(form, "web_intrusive") == "on"
         draft.web_forms_allow = split_entries(_first(form, "web_forms_allow"))
         draft.web_session_targets = split_entries(_first(form, "web_session_targets"))
+        draft.web_exclude = split_entries(_first(form, "web_exclude"))
+        draft.web_target_exclude = _per_target(_first(form, "web_target_exclude"))
         ssh_level = _first(form, "ssh_level", "off")
         draft.ssh_level = (
             "inventory"
@@ -655,6 +670,8 @@ class UiApp:
             "web_intrusive": "",
             "web_forms_allow": "",
             "web_session_targets": "",
+            "web_exclude": "",
+            "web_target_exclude": "",
             "ssh_level": "off",
             "ssh_sudo": "",
             "ssh_known_hosts": "",
@@ -1040,6 +1057,24 @@ class UiApp:
             return self._render("error.html.j2", 422, title=t("error"), message=exc.message)
         scans = self._scans(engagement_id)
         reports = _report_groups(engagement_id, self._report_files(engagement_id))
+        schedules = []
+        for path, item in schedule_model.all_schedules(self.config.data_dir, engagement_id):
+            last = schedule_model.last_run(path)
+            schedules.append(
+                {"name": path.stem, "problem": item}
+                if isinstance(item, str)
+                else {
+                    "problem": "",
+                    "name": item.name,
+                    "every": item.every,
+                    "hours": item.hours,
+                    "expires": item.expires.date().isoformat(),
+                    "last": None if last is None else last.isoformat(timespec="minutes"),
+                }
+            )
+        notices = schedule_notice.read(
+            schedule_notice.notices_path(self.config.data_dir, engagement_id)
+        )[-5:]
         return self._render(
             "engagement.html.j2",
             eng=loaded.engagement,
@@ -1048,6 +1083,8 @@ class UiApp:
             scans=list(reversed(scans)),
             reports=reports,
             yaml_text=loaded.raw.decode("utf-8", "replace"),
+            schedules=schedules,
+            notices=list(reversed(notices)),
         )
 
     def _rescan_form(self, engagement_id: str, errors: list[str]) -> UiResponse:

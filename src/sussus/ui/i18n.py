@@ -138,6 +138,17 @@ _EN: dict[str, str] = {
     "baseline": "Compare with",
     "none": "none",
     "reports_written": "Reports",
+    "schedules": "Schedules",
+    "schedules_help": (
+        "Added and removed with sussus schedule add/remove (two typed confirmations); "
+        "started by Windows Task Scheduler. Shown here, not changed here."
+    ),
+    "schedule_runs": "Runs",
+    "schedule_hours": "Hours",
+    "schedule_expires": "Expires",
+    "schedule_last_run": "Last run",
+    "never": "never",
+    "notices": "Notices from scheduled runs",
     "back_to_scan": "Back to the scan",
     "back_to_engagement": "Back to the engagement",
     "download": "Download",
@@ -203,6 +214,7 @@ _EN: dict[str, str] = {
         "to these targets only, and never stored."
     ),
     "web_session_cookie": "logs in with a session cookie",
+    "web_excluded": "never requests",
     "web_session_file": "Session file (path on this machine)",
     "web_session_missing": "Give the path of the session file for the web targets.",
     "ssh_secrets_needed": ("Type the secret for SSH credential {names} below. Nothing was sent."),
@@ -291,6 +303,11 @@ _EN: dict[str, str] = {
         "traversal, file inclusion)"
     ),
     "web_forms_allow": "Form paths that may be submitted at level full (* for all)",
+    "web_exclude": "Paths never requested on any web application (path prefixes, e.g. /app/admin/)",
+    "web_target_exclude": (
+        "Paths never requested on one application: a base URL from the list above, then "
+        "its paths, one application per line"
+    ),
     "web_session_targets": (
         "Log in with a session cookie: web applications from the list above, one per line"
     ),

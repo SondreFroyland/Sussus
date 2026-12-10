@@ -171,6 +171,29 @@ progress without one); otherwise a host's ports count when its scan ends.
 One scan runs at a time. The engagement's rate limits are per scan, so two scans side by
 side would double the load on a target.
 
+### Excluded paths
+
+The *New scan* form's "Paths never requested" field takes path prefixes (`/app/admin/`
+`/app/logout`, separated by spaces, commas or new lines) and writes them as `exclude` on
+every web target, like the form-paths field. Each must start with `/` and hold no host,
+space, `?` or `#`; another entry refuses the form and names it. "Paths never requested on
+one application" adds paths for a single target: one line per target, its base URL from the
+web-target list first (written the same way, or the form is refused), then its paths, as in
+`https://app.example/ /app/admin/ /app/logout`. A target gets the shared paths and then its
+own, each once, at most 50 (the engagement file's limit). The engagement summary lists them
+per target ("never requests ...").
+
+`sussus new` asks the same after the web environment: the shared paths, then, when there
+is more than one web target, more paths for each target in turn (Enter for none). A path
+that is not a valid prefix is named and asked again.
+
+It then asks, per web target, whether to test it logged in with a session cookie of a test
+account (`session: cookie`). When such a target is in the scan and you start it at once,
+`sussus new` asks for the session file's path, the same file as `--web-session-file`, read
+with the same checks (a file others can read is named and asked again); Enter starts
+nothing and prints the `sussus scan` command with `--web-session-file <PATH>`. The value is
+never printed, stored or logged; the audit names the cookies.
+
 ### Web session cookie
 
 A web target with `session: cookie` comes from an imported engagement or from the *New

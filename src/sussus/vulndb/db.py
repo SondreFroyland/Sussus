@@ -520,6 +520,15 @@ class VulnDb:
         )
         return [DistroFix(*r) for r in rows]
 
+    def distro_advisories(self, release: str) -> set[str]:
+        """Every advisory id with a row in ``release`` (``RLSA-2024:3214``, ...)."""
+        if not self.has_distro:
+            return set()
+        rows = self._db.execute(
+            "SELECT DISTINCT advisory FROM distro_fix WHERE release = ?", (release,)
+        )
+        return {r[0] for r in rows}
+
     def distro_open(self, release: str, package: str) -> list[str]:
         """CVE ids the release's tracker lists for the package with no fix."""
         if not self.has_distro:

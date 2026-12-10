@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import http.server
 import json
+import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from typer.testing import CliRunner
@@ -167,3 +169,188 @@ def test_agreement_with_public_targets_and_no_scan(tmp_path: Path) -> None:
     log = tmp_path / "audit" / "LAB-TEST.jsonl"
     events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
     assert events == ["dry_run"]
+
+
+def test_web_exclude_shared_and_per_target(tmp_path: Path) -> None:
+    answers = [
+        "1",  # own system
+        "127.0.0.1",
+        "",  # no exclusions
+        "Ola Tester",
+        "ola@example.org",
+        "",  # start now, 8 hours
+        "",  # normal speed
+        "",  # report language
+        "2",  # web: passive
+        "http://127.0.0.1:8080/app/ http://127.0.0.1:8081/",
+        "",  # environment: test
+        "app/logout",  # refused: not a path
+        "/app/logout",
+        "/app/private/ /app/logout",  # for the first target
+        "",  # nothing more for the second
+        "n",  # no session cookie for the first target
+        "n",  # nor the second
+        "3",  # profile 3
+        "n",  # do not start now
+    ]
+    result = runner.invoke(app, _args(tmp_path), input="\n".join(answers))
+    assert result.exit_code == 0, result.output
+    assert "excluded path app/logout: write a path prefix that starts with /" in result.output
+    path = tmp_path / "engagements" / "LAB-TEST" / "engagement.yaml"
+    targets = load_engagement(path).engagement.web.targets
+    assert [t.exclude for t in targets] == [("/app/logout", "/app/private/"), ("/app/logout",)]
+
+
+def test_web_exclude_with_one_target_is_asked_once(tmp_path: Path) -> None:
+    answers = [
+        "1", "127.0.0.1", "", "Ola Tester", "ola@example.org", "", "", "",
+        "2",  # web: passive
+        "http://127.0.0.1:8080/",
+        "",  # environment: test
+        "",  # no excluded paths
+        "n",  # no session cookie
+        "3",  # profile 3
+        "n",
+    ]  # fmt: skip
+    result = runner.invoke(app, _args(tmp_path), input="\n".join(answers))
+    assert result.exit_code == 0, result.output
+    assert "More paths never requested" not in result.output
+    path = tmp_path / "engagements" / "LAB-TEST" / "engagement.yaml"
+    (target,) = load_engagement(path).engagement.web.targets
+    assert target.exclude == ()
+
+
+# -- session cookie (docs/web-app-testing.md section 7.3) -------------------------------
+
+SESSION_VALUE = "w1zard-never-logged"
+
+
+class _CookieHandler(http.server.BaseHTTPRequestHandler):
+    cookies: ClassVar[list[str | None]] = []
+
+    def _answer(self, with_body: bool) -> None:
+        type(self).cookies.append(self.headers.get("Cookie"))
+        page = b"<html><head><title>t</title></head><body>ok</body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        if with_body:
+            self.wfile.write(page)
+
+    def do_GET(self) -> None:
+        self._answer(True)
+
+    def do_HEAD(self) -> None:
+        self._answer(False)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+class _OtherHandler(_CookieHandler):
+    cookies: ClassVar[list[str | None]] = []
+
+
+def _serve(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[int]:
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def cookie_port() -> Iterator[int]:
+    _CookieHandler.cookies = []
+    yield from _serve(_CookieHandler)
+
+
+@pytest.fixture
+def other_port() -> Iterator[int]:
+    _OtherHandler.cookies = []
+    yield from _serve(_OtherHandler)
+
+
+def _web_profile(tmp_path: Path, ports: str) -> None:
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "web-ports.yaml").write_text(
+        f"id: web-ports\nname: Web ports\nports: '{ports}'\nskip_discovery: true\n"
+        "checks:\n  categories: [web]\n",
+        encoding="utf-8",
+    )
+
+
+def _session_answers(first: str, second: str, *rest: str) -> list[str]:
+    return [
+        "1", "127.0.0.1", "", "Ola Tester", "ola@example.org", "", "", "",
+        "2",  # web: passive
+        f"{first} {second}",
+        "",  # environment: test
+        "",  # no shared excluded paths
+        "",  # nothing more for the first
+        "",  # nor the second
+        "y",  # session cookie for the first target
+        "n",  # not for the second
+        *rest,
+    ]  # fmt: skip
+
+
+def _private(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_session_cookie_from_the_wizard_reaches_only_its_target(
+    tmp_path: Path, cookie_port: int, other_port: int
+) -> None:
+    _web_profile(tmp_path, f"{cookie_port},{other_port}")
+    first, second = f"http://127.0.0.1:{cookie_port}/", f"http://127.0.0.1:{other_port}/"
+    loose = tmp_path / "loose.txt"
+    loose.write_text(f"sid={SESSION_VALUE}\n", encoding="utf-8")
+    loose.chmod(0o644)
+    session = _private(tmp_path / "session.txt", f"sid={SESSION_VALUE}\n")
+    answers = _session_answers(
+        first, second,
+        "y",  # start now
+        str(loose),  # refused: others can read it
+        str(session),
+        "LAB-TEST",  # confirmation
+    )  # fmt: skip
+    result = runner.invoke(app, _args(tmp_path, "--profile", "web-ports"), input="\n".join(answers))
+    assert result.exit_code == 0, result.output
+    assert "chmod 600" in result.output
+    assert SESSION_VALUE not in result.output
+    assert "Result     : completed" in result.output
+    path = tmp_path / "engagements" / "LAB-TEST" / "engagement.yaml"
+    targets = load_engagement(path).engagement.web.targets
+    assert [t.session for t in targets] == ["cookie", "none"]
+    assert f"sid={SESSION_VALUE}" in _CookieHandler.cookies  # positive control
+    assert _OtherHandler.cookies and not any(_OtherHandler.cookies)  # crawled, no cookie
+    log = tmp_path / "audit" / "LAB-TEST.jsonl"
+    authorized = next(
+        json.loads(line)
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if json.loads(line)["event"] == "scan_authorized"
+    )
+    assert authorized["data"]["session"] == {"cookie_names": ["sid"]}
+    for file in tmp_path.rglob("*"):
+        if file.is_file() and file not in (loose, session):
+            assert SESSION_VALUE.encode() not in file.read_bytes(), file
+
+
+def test_session_cookie_without_a_file_starts_later(
+    tmp_path: Path, cookie_port: int, other_port: int
+) -> None:
+    _web_profile(tmp_path, f"{cookie_port},{other_port}")
+    first, second = f"http://127.0.0.1:{cookie_port}/", f"http://127.0.0.1:{other_port}/"
+    answers = _session_answers(first, second, "y", "")  # start now, then no file
+    result = runner.invoke(
+        app, _args(tmp_path, "--profile", "web-ports"), input="\n".join(answers) + "\n"
+    )
+    assert result.exit_code == 0, result.output
+    assert "--web-session-file <PATH>" in result.output
+    assert _CookieHandler.cookies == [] and _OtherHandler.cookies == []

@@ -1,0 +1,471 @@
+"""Add, remove and run schedules (docs/scheduled-scans.md).
+
+``add_schedule`` is the one human act: the operator types the engagement id and then
+``schedule``. ``run_schedule`` is what the operating system's scheduler starts: it
+checks that nothing changed since, runs the scan through ``service.scan`` exactly as
+``sussus scan`` would (scope guard, window, audit log), diffs it against the previous
+run of the same schedule, writes the report and decides whether to leave a notice.
+A run never asks anything: every secret it needs is in a file the operator chose.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sussus.audit.log import AuditError, AuditLog
+from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
+from sussus.findings.models import Severity
+from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
+from sussus.schedule import model, notice
+from sussus.schedule.model import Schedule, ScheduleError
+from sussus.service.report import ReportError, write_reports
+from sussus.service.scan import (
+    ScanAborted,
+    ScanRefused,
+    ScanRequest,
+    audit_path_for,
+    checks_for,
+    confirm,
+    finalize_findings,
+    open_scan,
+    plan_scan,
+    ssh_credential_names,
+    ssh_plan,
+    store_path_for,
+    web_plan,
+)
+from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
+from sussus.store.db import EngagementStore
+from sussus.vulndb.db import VulnDb
+from sussus.vulndb.sync import stale_sources
+
+Prompt = Callable[[str], str]
+# Sends the counts-only headline to the desktop; True when it was shown. Given by the
+# composition root (sussus.net.notify), so this module starts no process itself.
+Notifier = Callable[[str, str], bool]
+SECOND_WORD = "schedule"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+# -- what a schedule may hold --------------------------------------------------------
+
+
+def check_schedulable(
+    loaded: LoadedEngagement, profile: ScanProfile, ssh_credentials: Path | None
+) -> None:
+    """Refuse what an unattended run cannot do (docs/scheduled-scans.md section 3)."""
+    info = loaded.engagement.info
+    if info.basis == "agreement" and not info.recurring:
+        raise ScheduleError(
+            "engagement.recurring is not true: a schedule of a client engagement needs a "
+            "written agreement that allows repeated scans, stated as 'recurring: true'"
+        )
+    web = web_plan(loaded, profile)
+    if web.production_targets:
+        raise ScheduleError(
+            "a production web target would get form submission or intrusive probes, which "
+            "need a person's yes on every run (--confirm-production): not schedulable"
+        )
+    if web.enabled and any(t.session == "cookie" for t in web.targets):
+        raise ScheduleError(
+            "a web target has 'session: cookie': a session cookie expires, so it is not schedulable"
+        )
+    ssh = ssh_plan(loaded, profile)
+    if ssh.enabled and ssh_credentials is None:
+        raise ScheduleError(
+            f"the engagement's ssh section (level {ssh.level}) needs --ssh-credentials"
+        )
+    if ssh_credentials is not None and not ssh.enabled:
+        raise ScheduleError("--ssh-credentials was given, but this scan logs in nowhere")
+    if ssh_credentials is not None:
+        names = ssh_credential_names(loaded, profile)
+        try:
+            entries = read_credentials_file(ssh_credentials, names)
+            other = sorted(e.name for e in entries if e.kind != "key_file")
+            if other:
+                raise ScheduleError(
+                    f"credential {', '.join(other)}: a schedule takes key files without a "
+                    "passphrase only (no agent, password or prompt)"
+                )
+            load_credentials(ssh_credentials, names, None)
+        except CredentialsFileError as exc:
+            raise ScheduleError(f"--ssh-credentials: {exc}") from None
+
+
+# -- add / remove --------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSetup:
+    engagement_file: Path
+    profile_id: str
+    profiles_dir: Path
+    ports: str | None
+    engine: str
+    ssh_credentials: Path | None
+    data_dir: Path
+    audit_dir: Path
+    db: Path
+    every: str
+    hours: str
+    expires: datetime | None
+    min_severity: Severity
+    toast: bool
+
+
+def _profile(profiles_dir: Path, profile_id: str) -> ScanProfile:
+    try:
+        return get_profile(load_profiles(profiles_dir), profile_id)
+    except ProfileError as exc:
+        raise ScheduleError(str(exc)) from None
+
+
+def _audit(audit_dir: Path, engagement_id: str, event: str, data: dict[str, Any]) -> None:
+    with AuditLog(audit_path_for(audit_dir, engagement_id)) as audit:
+        audit.write(event, data, durable=True)
+
+
+def confirmation_question(loaded: LoadedEngagement, setup: ScheduleSetup) -> str:
+    info = loaded.engagement.info
+    who = (
+        "your own systems or lab"
+        if info.basis == "own_system"
+        else f"{info.client}, authorised by {info.authorized_by.name} ({info.agreement_ref})"
+    )
+    return (
+        f"Engagement {info.id}: {who}.\n"
+        f"Sussus will scan it unattended, {setup.every}, within {setup.hours} local time, "
+        "until the schedule expires.\n"
+        "Type the engagement id to confirm the authorisation covers repeated scans: "
+    )
+
+
+def add_schedule(
+    setup: ScheduleSetup,
+    name: str,
+    *,
+    identity: dict[str, str],
+    prompt: Prompt,
+    now: datetime | None = None,
+) -> tuple[Path, Schedule]:
+    """Check, ask twice, write the schedule file and audit it. Sends nothing."""
+    moment = now or _now()
+    loaded = load_engagement(setup.engagement_file)
+    eng = loaded.engagement
+    profile = _profile(setup.profiles_dir, setup.profile_id)
+    every, hours = model.Every.parse(setup.every), model.Hours.parse(setup.hours)
+    if not hours.covers(every):
+        raise ScheduleError(f"--every {every} starts outside --hours {hours}")
+    check_schedulable(loaded, profile, setup.ssh_credentials)
+    try:
+        plugins = checks_for(profile)
+        planned = plan_scan(loaded, setup.ports or profile.ports, checks=plugins, profile=profile)
+    except ScanRefused as exc:
+        raise ScheduleError(exc.message) from None
+    if planned.plan.window_state == "ended":
+        raise ScheduleError("the engagement's time window has ended")
+    expires = model.expiry(moment, eng.info.window.end, setup.expires)
+    if expires <= moment:
+        raise ScheduleError("the schedule would expire before its first run")
+    path = model.schedule_path(setup.data_dir, eng.info.id, name)
+    if path.exists():
+        raise ScheduleError(f"schedule {name!r} exists: remove it first")
+    if prompt(confirmation_question(loaded, setup)).strip() != eng.info.id:
+        raise ScheduleError("engagement id did not match; nothing was written")
+    if prompt(f"Type '{SECOND_WORD}' to allow unattended runs: ").strip() != SECOND_WORD:
+        raise ScheduleError(f"'{SECOND_WORD}' was not typed; nothing was written")
+    schedule = Schedule(
+        name=name,
+        engagement_id=eng.info.id,
+        engagement_file=str(loaded.path.resolve()),
+        engagement_sha256=loaded.sha256,
+        profile=profile.id,
+        profile_sha256=model.profile_sha256(profile.record()),
+        ports=setup.ports,
+        engine=setup.engine,
+        ssh_credentials=None
+        if setup.ssh_credentials is None
+        else str(setup.ssh_credentials.resolve()),
+        data_dir=str(setup.data_dir.resolve()),
+        audit_dir=str(setup.audit_dir.resolve()),
+        db=str(setup.db.resolve()),
+        profiles_dir=str(setup.profiles_dir.resolve()),
+        every=str(every),
+        hours=str(hours),
+        expires=expires,
+        notify=model.Notify(min_severity=setup.min_severity, toast=setup.toast),
+        confirmed=model.Confirmation(
+            os_user=identity["os_user"], operator=identity["operator"], at=moment
+        ),
+    )
+    _audit(setup.audit_dir, eng.info.id, "schedule_confirmed", schedule.record())
+    model.save(path, schedule)
+    return path, schedule
+
+
+def remove_schedule(path: Path, identity: dict[str, str]) -> Schedule:
+    schedule = model.load(path)
+    _audit(
+        Path(schedule.audit_dir),
+        schedule.engagement_id,
+        "schedule_removed",
+        {"schedule": schedule.name, **identity},
+    )
+    path.unlink()
+    model.state_path(path).unlink(missing_ok=True)
+    return schedule
+
+
+# -- run -----------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class RunResult:
+    notice: notice.Notice
+    refused: str | None = None
+    shown: bool = False  # the desktop notification was shown
+    written: bool = False  # the notice was written to notices.jsonl
+    lines: list[str] = field(default_factory=list)
+
+
+def _refuse(schedule: Schedule, result: RunResult, reason: str, identity: dict[str, str]) -> None:
+    result.refused = reason
+    result.notice.kind = "problem"
+    result.notice.status = "refused"
+    result.notice.problems.append(f"run refused: {reason}")
+    try:
+        _audit(
+            Path(schedule.audit_dir),
+            schedule.engagement_id,
+            "schedule_refused",
+            {"schedule": schedule.name, "reason": reason, **identity},
+        )
+    except (AuditError, OSError) as exc:
+        result.notice.problems.append(f"the refusal could not be audited: {exc}")
+
+
+def _previous_scan(
+    store: EngagementStore, engagement_id: str, name: str, current: str
+) -> str | None:
+    found = None
+    for scan in store.scans(engagement_id):
+        if scan.id != current and store.scan_info(scan.id).get("schedule") == name:
+            found = scan.id
+    return found
+
+
+def run_schedule(
+    path: Path,
+    *,
+    identity: dict[str, str],
+    notify: Notifier | None = None,
+    now: Callable[[], datetime] = _now,
+) -> RunResult:
+    """One unattended run. Never raises for a refusal: the result says why, and a
+    notice is left (docs/scheduled-scans.md section 5)."""
+    schedule = model.load(path)
+    started = now()
+    result = RunResult(notice.Notice(started, schedule.engagement_id, schedule.name))
+    data_dir = Path(schedule.data_dir)
+    try:
+        _run(path, schedule, result, identity, started)
+    finally:
+        _deliver(schedule, result, data_dir, notify)
+    return result
+
+
+def _run(
+    path: Path, schedule: Schedule, result: RunResult, identity: dict[str, str], started: datetime
+) -> None:
+    try:
+        loaded = load_engagement(Path(schedule.engagement_file))
+    except (EngagementError, RecursionError) as exc:
+        _refuse(schedule, result, f"cannot read the engagement file: {exc}", identity)
+        return
+    try:
+        profile: ScanProfile | None = _profile(Path(schedule.profiles_dir), schedule.profile)
+    except ScheduleError:
+        profile = None
+    window = loaded.engagement.info.window.state(started)
+    reason = model.refusal(
+        schedule,
+        now=started,
+        engagement_sha256=loaded.sha256,
+        profile_hash=None if profile is None else model.profile_sha256(profile.record()),
+        window_state=window,
+        previous_run=model.last_run(path),
+    )
+    if reason is None and profile is not None:
+        creds = None if schedule.ssh_credentials is None else Path(schedule.ssh_credentials)
+        try:
+            check_schedulable(loaded, profile, creds)
+        except ScheduleError as exc:
+            reason = str(exc)
+    if reason is not None or profile is None:
+        _refuse(schedule, result, reason or "the profile cannot be read", identity)
+        return
+    model.mark_run(path, started, None)
+    _scan(path, schedule, loaded, profile, result, identity, started)
+
+
+def _scan(
+    path: Path,
+    schedule: Schedule,
+    loaded: LoadedEngagement,
+    profile: ScanProfile,
+    result: RunResult,
+    identity: dict[str, str],
+    started: datetime,
+) -> None:
+    eng = loaded.engagement
+    data_dir, audit_dir, db = Path(schedule.data_dir), Path(schedule.audit_dir), Path(schedule.db)
+    store_path = store_path_for(data_dir, eng.info.id)
+    credentials = None
+    try:
+        plugins = checks_for(profile)
+        ports = schedule.ports or profile.ports
+        planned = plan_scan(loaded, ports, checks=plugins, profile=profile)
+        if schedule.ssh_credentials is not None:
+            credentials = load_credentials(
+                Path(schedule.ssh_credentials), ssh_credential_names(loaded, profile), None
+            )
+        request = ScanRequest(
+            loaded=loaded,
+            planned=planned,
+            identity={
+                **identity,
+                "schedule": schedule.name,
+                "schedule_confirmed_by": schedule.confirmed.operator,
+                "schedule_confirmed_at": schedule.confirmed.at.isoformat(),
+            },
+            audit_path=audit_path_for(audit_dir, eng.info.id),
+            store_path=store_path,
+            vulndb_path=db,
+            engine=schedule.engine,
+            skip_discovery=profile.skip_discovery,
+            plugins=plugins,
+            profile=profile,
+            ssh_credentials=credentials,
+        )
+        # The window, the SSH plan and its files, as for `sussus scan`; the
+        # engagement id stands for the confirmation given at `schedule add`.
+        confirm(request, eng.info.id, None)
+        session = open_scan(request, f"schedule:{schedule.name}")
+    except (ScanRefused, CredentialsFileError) as exc:
+        _refuse(schedule, result, getattr(exc, "message", str(exc)), identity)
+        return
+    except AuditError as exc:
+        _refuse(schedule, result, f"the audit log is busy or damaged: {exc}", identity)
+        return
+    scan_id = session.scan_id
+    result.notice.scan_id = scan_id
+    model.mark_run(path, started, scan_id)
+    store = EngagementStore(store_path)
+    try:
+        store.update_scan_info(scan_id, schedule=schedule.name)
+    finally:
+        store.close()
+    # The schedule's hours end like the engagement window: the scan stops and keeps
+    # what it finished; its unfinished hosts are "not re-tested" in the diff.
+    left = schedule.window.remaining(started.astimezone())
+    timer = threading.Timer(max(1.0, left.total_seconds()) if left else 1.0, session.request_stop)
+    timer.daemon = True
+    timer.start()
+    try:
+        outcome = session.run()
+    except (ScanRefused, ScanAborted) as exc:
+        result.notice.status = "failed"
+        result.notice.kind = "problem"
+        result.notice.problems.append(f"the scan stopped: {getattr(exc, 'message', exc)}")
+        return
+    finally:
+        timer.cancel()
+    summary = outcome.summary
+    result.notice.status = summary.status
+    result.notice.audit_head = outcome.audit_head
+    findings = finalize_findings(summary, scan_id, store_path, db)
+    if findings.error is not None:
+        result.notice.problems.append(f"findings could not be computed: {findings.error}")
+    _compare(schedule, loaded, request, scan_id, summary.status, result, started)
+
+
+def _compare(
+    schedule: Schedule,
+    loaded: LoadedEngagement,
+    request: ScanRequest,
+    scan_id: str,
+    status: str,
+    result: RunResult,
+    started: datetime,
+) -> None:
+    eng = loaded.engagement
+    store = EngagementStore(request.store_path)
+    try:
+        previous = _previous_scan(store, eng.info.id, schedule.name, scan_id)
+        new = ScanSnapshot.from_store(store, scan_id)
+        old = None if previous is None else ScanSnapshot.from_store(store, previous)
+        comparison = None if old is None else diff_scans(old, new)
+        result.notice.previous_scan = previous
+        notice.changes(
+            result.notice,
+            comparison,
+            [] if old is None else old.hosts,
+            new.hosts,
+            store.active_triage(started.date()),
+            schedule.notify.min_severity,
+        )
+        incomplete = [h.address for h in new.hosts if not h.complete]
+        lang = eng.report.language
+        plugins = {p.meta.id: p.meta for p in request.plugins or ()}
+        try:
+            written = write_reports(
+                loaded,
+                store,
+                scan_id,
+                lang=lang,
+                plugins=plugins,
+                out_dir=Path(schedule.data_dir) / eng.info.id / "reports",
+                formats=("html",),
+                baseline=previous,
+            )
+            result.notice.report = str(written.paths[0])
+        except ReportError as exc:
+            result.notice.problems.append(f"the report could not be written: {exc}")
+    finally:
+        store.close()
+    stale: list[str] = []
+    db = Path(schedule.db)
+    if db.is_file():
+        with VulnDb(db, read_only=True) as vdb:
+            stale = stale_sources(vdb, started)
+    else:
+        stale = ["no database"]
+    notice.housekeeping(
+        result.notice,
+        now=started,
+        expires=schedule.expires,
+        stale=stale,
+        incomplete=incomplete,
+        status=status,
+    )
+
+
+def _deliver(
+    schedule: Schedule, result: RunResult, data_dir: Path, notify: Notifier | None
+) -> None:
+    item = result.notice
+    if not item.worth_telling:
+        return
+    notice.append(notice.notices_path(data_dir, schedule.engagement_id), item)
+    result.written = True
+    if notify is not None and schedule.notify.toast:
+        result.shown = notify(f"Sussus: {schedule.name}", item.headline())

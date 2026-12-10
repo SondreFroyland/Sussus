@@ -1,6 +1,6 @@
 # Scheduled scans with a notice on change (design note)
 
-Status: **approved by the owner on 2026-12-08**: every question in section 9 as recommended
+Status: **approved by the owner on 2026-12-08, built the same day** (section 10): every question in section 9 as recommended
 (`agreement` needs `recurring: true`; at most 90 days; runs only while the owner is logged
 on; SSH with key files without a passphrase; notices local only).
 
@@ -189,3 +189,45 @@ overlap (section 3).
 5. **Notice channel.** Local only (Windows toast, notices file, web UI), or also e-mail
    with counts only through your own SMTP server (an amendment to rule 6)? Recommended:
    local only.
+
+## 10. Built (2026-12-08)
+
+As above, with these differences:
+
+- **`schedule install`** prints the `schtasks.exe /Create` command (daily or weekly, the
+  start time, the action `wsl.exe -d <distro> -- <sussus> schedule run <file>`) and, with
+  `--apply`, runs it (`sussus.net.desktop.register_task`). It does not write an XML task
+  definition: "Wake the computer to run this task" and "Run task as soon as possible after
+  a scheduled start is missed" are ticked by hand in Task Scheduler; the command says so.
+  Outside WSL it prints the `schedule run` command for a systemd timer or cron.
+- **One more refusal**: a web target with `session: cookie` (a session cookie expires).
+- **Profiles directory** is stored in the schedule (absolute), as the other paths: Task
+  Scheduler starts runs in its own working directory.
+- **The hours** end a run through `ScanSession.request_stop()` (a timer), so a run that
+  overruns ends as `interrupted`: kept, resumable by hand, its unfinished hosts "not
+  re-tested" in the next diff. A run within an hour of the last one is refused.
+- **Notices** are kept only when there is something to say (new finding at or above
+  `--min-severity`, Unrated counting as Medium; a new host or open port; a refusal; a
+  failed or interrupted scan; incomplete hosts; expiry within 7 days; a stale database).
+  The first run of a schedule has no previous run and reports nothing as new. Triaged
+  findings never notify. The report of each run (HTML, with the diff) goes to
+  `<data dir>/<engagement>/reports/`.
+- **Where shown**: `sussus notices`, the engagement page of `sussus ui` (the last five,
+  and the schedules, read only), and a Windows toast (`powershell.exe -EncodedCommand`
+  with a fixed script; title and counts passed through `WSLENV`).
+
+Code: `schedule/model.py` (file, cadence, hours, expiry, the run checks),
+`schedule/notice.py`, `service/schedule.py` (add, remove, run), `net/desktop.py` (toast,
+`schtasks.exe`; composition roots only), `cli/main.py` (`schedule add|list|show|remove|
+run|install`, `notices`), `engagement.info.recurring`, the engagement page.
+
+Tests: `tests/unit/test_schedule.py`: the model; both typed answers and their refusals;
+`recurring`; credentials other than key files; two real runs against 127.0.0.1 with the
+connect engine (the second, after a port opened, notices exactly that port, the desktop
+text names counts only, both `scan_authorized` records say `schedule:nightly`); a changed
+engagement file and a run within the hour refused and audited; expiry; removal audited;
+the engagement page (escaped).
+
+Not verified: anything on Windows: the toast, `schtasks.exe` from WSL (quoting of `/TR`
+through WSL interop, its 261-character limit), WSL started by Task Scheduler, wake timers.
+The lab run of section 6 was not done.

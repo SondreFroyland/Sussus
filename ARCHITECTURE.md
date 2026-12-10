@@ -2917,7 +2917,50 @@ new lab host .186.
   said "when you press Start" on the resume form too; the summary did not show which target
   logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
   kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
-  per page in the console). Not run against the lab webapp (.130/.131).
+  per page in the console).
+- Lab webapp (.130/.131, cloud scratch lab, same day): level full from the New-scan form,
+  the session cookie on .130 only, with a marker cookie added to the session file. The
+  operator's cookie reached every web-stage request to .130 and no request to .131; .130's
+  forms were accepted (14), .131's refused (0 stored); the scan completed after Stop and
+  Resume. Four .131 requests carried the lab's `sid` from the contained browser's own jar
+  (the app sets it on `/app/` for anyone): accepted as browser behaviour, not the
+  operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
+  hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
+- The owner then asked for an exclude field: "Paths never requested" writes `exclude` on
+  every web target (one list, like form paths). The builder checks each prefix against the model's own pattern (`web._PATH`)
+  first, so the form shows "excluded path X: write a path prefix that starts with /"
+  instead of the regular expression. The engagement summary lists excluded paths. In the
+  same lab run with `/app/private/` excluded, neither target saw a request under it.
+- Then per target too: a second field takes one line per target, `<base URL> <path> ...`,
+  the URL checked as for session targets (one of the web targets, written the same way).
+  A target's list is the shared paths, then its own, each once; more than the model's 50
+  is named per target before the model would refuse it. A text field rather than a row
+  per target: the targets are already one text field, and a line keeps URL and paths
+  together without the form having to know the target list before it is submitted.
+  Lab run (same scratch lab and walk-through, `/app/private/` excluded on .130 only):
+  .130 saw no request under it, .131 requested `/app/private/notes` (the positive control
+  in the same scan); the rest as before (cookie on .130 only, 14 forms stored there, none
+  on .131, Stop/Resume, value in no file).
+- `sussus new` asks the same (owner's request): the shared paths after the web environment,
+  then one question per target when there are several. Each answer is checked as it is
+  typed (`builder.exclude_path_problems`) and asked again, as the wizard does for scope
+  entries; a single target gets no second question, the shared one already covers it.
+- And the session cookie (owner's request): `sussus new` asks per web target "test it
+  logged in?" (a yes/no each, default no), so the cookie's origins are exactly the ones
+  answered yes. Starting at once with such a target asks for the session file's path and
+  reads it with `read_session_file` (a refused file is named and asked again; Enter starts
+  nothing and prints the `sussus scan` command with `--web-session-file <PATH>`), the same
+  as the web UI's confirmation page. Tested in `tests/unit/test_wizard.py` against two local
+  servers: the cookie at the marked one, none at the other, the value in no file or output.
+- Windows (2026-12-09, a throwaway branch with its own workflow, deleted afterwards):
+  ruff, mypy and pytest on windows-2025 (Python 3.13 and 3.12) and windows-2022 (3.12),
+  5 914 passed and 67 skipped on each; then `sussus new` as a console process (answers on
+  stdin, the engagement id typed once the dry run named it) with a shared and a per-target
+  excluded path and the session cookie on one of two local servers: the cookie reached
+  only that one, neither saw a shared-excluded path, the per-target path was requested
+  only where it was not excluded, the value in no file or output. File modes are not
+  checked on Windows (`web/session.py` checks POSIX modes only), so the chmod refusal was
+  not part of it.
 
 ### LDAP anonymous access (2026-12-08)
 
@@ -3083,7 +3126,25 @@ LTSS is read from the `sles-ltss-release` package, so no new command. vulndb sch
 adds `distro_advisory_cve` (rows with `cve_id` `*`), 154,104 rows for the full exports.
 Recorded hosts equal zypper (Leap 15.6, 16.0 less three CVEs OSV lacks, Tumbleweed,
 SLES 15 SP6 with and without LTSS). Lab host .187 (Leap 15.6) joins the SSH lab tests;
-checked on a scratch network, not yet in the lab job (doc section 9).
+checked on a scratch network, then in the lab job (GitHub's runner at 03a82bf, `wsl-lab`
+at 82d6e18: 30 passed, 4 skipped). Merged as PR #27.
+
+### Scheduled scans (2026-12-08)
+
+Built from `docs/scheduled-scans.md` (approved): `sussus schedule add` asks for the
+engagement id and then the word `schedule`, writes `<data dir>/<id>/schedules/<name>.yaml`
+(0600) bound to the engagement file's and the profile's hashes, and audits
+`schedule_confirmed`. `sussus schedule run` (what Windows Task Scheduler starts) refuses,
+audits `schedule_refused` and leaves a notice when the schedule expired (90 days at most,
+never past the window), a file changed, the window or the schedule's hours are closed, or
+the last run was under an hour ago; otherwise it runs through `service.scan` as `sussus
+scan` does, with `confirmed_by` `schedule:<name>` and the confirming operator in
+`scan_authorized`. Client engagements need `engagement.recurring: true`; production web
+targets with form submission or intrusive probes, `session: cookie` targets and SSH
+credentials other than key files without a passphrase are refused. Each run is diffed
+against the schedule's previous run; notices stay on this machine (`notices.jsonl`, the
+web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` starts
+`powershell.exe` and `schtasks.exe` (composition roots only). Not verified on Windows.
 
 ### LDAP lab healthchecks on GitHub-hosted runners (2026-12-09)
 
@@ -3254,3 +3315,44 @@ Data that lags the archive is listed, but does not fail the job.
 - Every job has 0 `matcher` entries. The `data` entries are Rocky export gaps and Ubuntu rebuilds that no USN names.
 
 **Also in this change.** The `world-writable` count is marked "at least" when the output was cut or the 10,000-path cap was reached. On the GitHub runner, `max_output` had cut the list at 4265 paths.
+
+### Red Hat's advisories as a fallback for Rocky and AlmaLinux (2026-12-10)
+
+The design is in `docs/ssh-rhel-fallback.md`. The owner approved it with the recommended answers.
+
+**Why.** Rocky's OSV export misses some advisories, for example RLSA-2024:3214 for gmp and RLSA-2024:0131 for pixman, while dnf on the host lists them. Red Hat's export has the RHSA twin.
+
+**What was built.** On Rocky and AlmaLinux hosts, `ssh-package-upstream-fix` is reported with confidence Possible. A Red Hat row produces it only when all of these hold:
+
+- the advisory is an RHSA;
+- it has no RLSA or ALSA twin, by `YYYY:NNNN`, in the rebuild's own data;
+- the rebuild names no build at or above Red Hat's fix (compared without the epoch and without `.rocky.*`/`.alma.*`);
+- the fix is newer than the installed build;
+- the package is not the kernel and has no `ssh-package-update` finding.
+
+The finding never claims that the rebuild ships the fix. Diff rule SU closes it as `superseded_by_distribution` when the rebuild's own advisory appears, and does not re-test it without Red Hat data.
+
+**Changed on building.** The approved rule to skip rows built for an earlier minor release (`el9_2` on 9.4) was dropped. Its premise was wrong: the adapter stores only RHEL's main-stream ecosystems, so the suffix names the release the build was made on, not an EUS stream. RHEL 9.4 gets shim `15.8-4.el9_3`, and the rule hid that hit.
+
+**Checked.** The real-world inventories (run 48420222079), replayed against the exports of 2026-12-10, gave these fallback findings:
+
+- Rocky 8: 4, of which dnf lists gmp and pixman;
+- Rocky 9: 2;
+- Alma 8: 0;
+- Alma 9: 1.
+
+Not verified: whether Rocky's and Alma's repositories carry the five fixes that dnf does not list.
+
+### One summary per host for missing package updates (2026-12-10)
+
+The design is in `docs/report-package-summary.md`. The owner approved it with the recommended answers.
+
+**Why.** An old host gives 84 to 91 `ssh-package-update` findings. The report listed each one as a full article, and never stated the one action that fixes them all.
+
+**What was built** (`report/packages.py`):
+
+- **Summary per host.** Each host gets one summary: how many packages lack updates, the packages with KEV, how many have an EPSS of at least 0.1, the highest rating, one command, and "then reboot" when the kernel needs it. The summary appears in the SSH section and under the host.
+- **Findings section.** A package finding that is not in KEV, has an EPSS below 0.1, and is not in the top list goes into one `<details>` per host. Every article keeps its anchor.
+- **Unchanged:** findings, tiles, JSON and CSV rows, and the diff. JSON gets `ssh_hosts[].package_summary`.
+
+**Print.** Chromium does not print the content of a closed `<details>`. The print stylesheet opens it with `::details-content`. This was checked in Chromium 158: 12 of 12 articles printed with the rule, 7 without it.

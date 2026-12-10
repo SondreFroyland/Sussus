@@ -1,0 +1,429 @@
+"""Scheduled scans (docs/scheduled-scans.md): the schedule file and its checks, the two
+typed confirmations, unattended runs against servers on 127.0.0.1 only, and the
+notice they leave."""
+
+from __future__ import annotations
+
+import json
+import socket
+import stat
+import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from sussus.audit.log import verify_audit_log
+from sussus.findings.models import Severity
+from sussus.schedule import model, notice
+from sussus.schedule.model import Every, Hours, ScheduleError
+from sussus.service.schedule import ScheduleSetup, add_schedule, remove_schedule, run_schedule
+from sussus.store.db import EngagementStore
+from tests.helpers import engagement_dict
+
+ENGAGEMENT_ID = "LAB-2026-001"
+IDENTITY = {"os_user": "tester", "operator": "Ola Tester"}
+HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7symvUabInDtY55x4rM9PhTgYxBcBhyD5+9ejb9g1E"
+
+# -- the model ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "days", "at"),
+    [
+        ("daily 02:30", (), time(2, 30)),
+        ("thu,mon 23:05", ("mon", "thu"), time(23, 5)),
+        ("SUN 00:00", ("sun",), time(0, 0)),
+    ],
+)
+def test_every(text: str, days: tuple[str, ...], at: time) -> None:
+    every = Every.parse(text)
+    assert (every.days, every.at) == (days, at)
+    assert Every.parse(str(every)) == every
+
+
+@pytest.mark.parametrize("text", ["hourly", "daily 24:00", "daily 2:30", "mon,xyz 01:00", ""])
+def test_every_refuses(text: str) -> None:
+    with pytest.raises(ScheduleError):
+        Every.parse(text)
+
+
+def local(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, 8, hour, minute, tzinfo=UTC)
+
+
+def test_hours_inside_outside_and_across_midnight() -> None:
+    night = Hours.parse("22:00-06:00")
+    assert night.remaining(local(23)) == timedelta(hours=7)
+    assert night.remaining(local(5, 30)) == timedelta(minutes=30)
+    assert night.remaining(local(6)) is None
+    assert night.remaining(local(12)) is None
+    day = Hours.parse("01:00-06:00")
+    assert day.remaining(local(1)) == timedelta(hours=5)
+    assert day.remaining(local(0, 59)) is None
+    assert day.covers(Every.parse("daily 02:30"))
+    assert not day.covers(Every.parse("daily 07:00"))
+    with pytest.raises(ScheduleError):
+        Hours.parse("03:00-03:00")
+
+
+def test_expiry_is_the_earliest_limit() -> None:
+    confirmed = datetime(2026, 12, 8, tzinfo=UTC)
+    far = confirmed + timedelta(days=365)
+    assert model.expiry(confirmed, far, None) == confirmed + timedelta(days=90)
+    assert model.expiry(confirmed, confirmed + timedelta(days=10), None) == confirmed + timedelta(
+        days=10
+    )
+    assert model.expiry(confirmed, far, confirmed + timedelta(days=3)) == confirmed + timedelta(
+        days=3
+    )
+
+
+# -- an engagement on 127.0.0.1 ---------------------------------------------------------
+
+
+@pytest.fixture
+def ports() -> Iterator[tuple[socket.socket, int, int]]:
+    """A listening port and a second, closed one (its number reserved)."""
+    open_ = socket.socket()
+    open_.bind(("127.0.0.1", 0))
+    open_.listen(8)
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    yield closed, open_.getsockname()[1], closed.getsockname()[1]
+    open_.close()
+    closed.close()
+
+
+def write_engagement(tmp_path: Path, *, recurring: bool = True, **changes: Any) -> Path:
+    data = engagement_dict(["127.0.0.1"])
+    now = datetime.now(UTC)
+    data["engagement"]["window"] = {
+        "start": (now - timedelta(hours=1)).isoformat(),
+        "end": (now + timedelta(days=2)).isoformat(),
+    }
+    data["engagement"]["recurring"] = recurring
+    data["engagement"].update(changes)
+    path = tmp_path / "engagement.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def hours_around_now() -> str:
+    now = datetime.now().astimezone()
+    start, end = now - timedelta(hours=1), now + timedelta(hours=3)
+    return f"{start:%H:%M}-{end:%H:%M}"
+
+
+def setup_for(tmp_path: Path, file: Path, ports: str, **changes: Any) -> ScheduleSetup:
+    now = datetime.now().astimezone()
+    values: dict[str, Any] = {
+        "engagement_file": file,
+        "profile_id": "discovery",
+        "profiles_dir": tmp_path / "profiles",
+        "ports": ports,
+        "engine": "connect",
+        "ssh_credentials": None,
+        "data_dir": tmp_path / "data",
+        "audit_dir": tmp_path / "audit",
+        "db": tmp_path / "vulndb.sqlite",
+        "every": f"daily {now:%H:%M}",
+        "hours": hours_around_now(),
+        "expires": None,
+        "min_severity": Severity.MEDIUM,
+        "toast": True,
+    }
+    values.update(changes)
+    return ScheduleSetup(**values)
+
+
+def answers(*replies: str) -> Any:
+    queue = list(replies)
+    asked: list[str] = []
+
+    def prompt(text: str) -> str:
+        asked.append(text)
+        return queue.pop(0)
+
+    prompt.asked = asked  # type: ignore[attr-defined]
+    return prompt
+
+
+def audit_events(tmp_path: Path) -> list[dict[str, Any]]:
+    log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
+    assert verify_audit_log(log).ok
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+# -- add -----------------------------------------------------------------------------
+
+
+def test_add_asks_for_the_id_and_the_word_then_writes_and_audits(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path)
+    prompt = answers(ENGAGEMENT_ID, "schedule")
+    path, schedule = add_schedule(
+        setup_for(tmp_path, file, "80"), "nightly", identity=IDENTITY, prompt=prompt
+    )
+    assert "repeated scans" in prompt.asked[0]
+    assert path == tmp_path / "data" / ENGAGEMENT_ID / "schedules" / "nightly.yaml"
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert model.load(path) == schedule
+    assert schedule.confirmed.operator == "Ola Tester"
+    assert schedule.expires <= schedule.confirmed.at + timedelta(days=90)
+    (record,) = audit_events(tmp_path)
+    assert record["event"] == "schedule_confirmed"
+    assert record["data"]["engagement_sha256"] == schedule.engagement_sha256
+
+
+@pytest.mark.parametrize(
+    ("replies", "message"),
+    [
+        (("WRONG", "schedule"), "engagement id did not match"),
+        ((ENGAGEMENT_ID, "yes"), "was not typed"),
+    ],
+)
+def test_add_refuses_a_wrong_answer(tmp_path: Path, replies: tuple[str, str], message: str) -> None:
+    file = write_engagement(tmp_path)
+    with pytest.raises(ScheduleError, match=message):
+        add_schedule(
+            setup_for(tmp_path, file, "80"), "n", identity=IDENTITY, prompt=answers(*replies)
+        )
+    assert not (tmp_path / "data").exists() and not (tmp_path / "audit").exists()
+
+
+def test_client_engagement_needs_recurring(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path, recurring=False)
+    with pytest.raises(ScheduleError, match="recurring"):
+        add_schedule(setup_for(tmp_path, file, "80"), "n", identity=IDENTITY, prompt=answers())
+
+
+def test_own_system_needs_no_recurring(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path, recurring=False, basis="own_system")
+    prompt = answers(ENGAGEMENT_ID, "schedule")
+    add_schedule(setup_for(tmp_path, file, "80"), "n", identity=IDENTITY, prompt=prompt)
+
+
+def test_every_must_start_inside_the_hours(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path)
+    setup = setup_for(tmp_path, file, "80", every="daily 07:00", hours="01:00-06:00")
+    with pytest.raises(ScheduleError, match="outside"):
+        add_schedule(setup, "n", identity=IDENTITY, prompt=answers())
+
+
+def test_password_credentials_are_not_schedulable(tmp_path: Path) -> None:
+    data = engagement_dict(
+        ["127.0.0.1"],
+        ssh={
+            "level": "inventory",
+            "targets": [
+                {
+                    "hosts": ["127.0.0.1"],
+                    "user": "scan",
+                    "credential": "pw",
+                    "host_keys": [HOST_KEY],
+                }
+            ],
+        },
+    )  # fmt: skip
+    now = datetime.now(UTC)
+    data["engagement"]["window"] = {
+        "start": (now - timedelta(hours=1)).isoformat(),
+        "end": (now + timedelta(days=2)).isoformat(),
+    }
+    data["engagement"]["recurring"] = True
+    file = tmp_path / "engagement.yaml"
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    secret = tmp_path / "pw.txt"
+    secret.write_text("x" * 20 + "\n", encoding="utf-8")
+    creds = tmp_path / "creds.yaml"
+    creds.write_text("pw:\n  password_file: pw.txt\n", encoding="utf-8")
+    for item in (secret, creds):
+        item.chmod(0o600)
+    setup = setup_for(tmp_path, file, "22", ssh_credentials=creds, profile_id="basic")
+    with pytest.raises(ScheduleError, match="key files without a passphrase only"):
+        add_schedule(setup, "n", identity=IDENTITY, prompt=answers())
+    missing = setup_for(tmp_path, file, "22", profile_id="basic")
+    with pytest.raises(ScheduleError, match="needs --ssh-credentials"):
+        add_schedule(missing, "n", identity=IDENTITY, prompt=answers())
+
+
+# -- run -----------------------------------------------------------------------------
+
+
+class Desktop:
+    def __init__(self) -> None:
+        self.shown: list[tuple[str, str]] = []
+
+    def __call__(self, title: str, body: str) -> bool:
+        self.shown.append((title, body))
+        return True
+
+
+def test_runs_diff_against_the_previous_run_and_notice_a_new_port(
+    tmp_path: Path, ports: tuple[socket.socket, int, int]
+) -> None:
+    closed, first_port, second_port = ports
+    file = write_engagement(tmp_path)
+    path, _ = add_schedule(
+        setup_for(tmp_path, file, f"{first_port},{second_port}"),
+        "nightly",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+    desktop = Desktop()
+    first = run_schedule(path, identity=IDENTITY, notify=desktop)
+    assert first.refused is None, first.notice.problems
+    assert first.notice.status == "completed"
+    assert first.notice.previous_scan is None and first.notice.new_services == []
+
+    # A second run within the hour is refused (and says so).
+    early = run_schedule(path, identity=IDENTITY, notify=desktop)
+    assert early.refused == "the last run started less than an hour ago"
+
+    closed.listen(8)  # a port opens between the runs
+    later = run_schedule(
+        path,
+        identity=IDENTITY,
+        notify=desktop,
+        now=lambda: datetime.now(UTC) + timedelta(minutes=61),
+    )
+    assert later.refused is None, later.notice.problems
+    assert later.notice.previous_scan == first.notice.scan_id
+    assert later.notice.new_services == [f"127.0.0.1 {second_port}/tcp"]
+    assert later.notice.kind in ("changes", "problem") and later.written
+    assert later.notice.report is not None and Path(later.notice.report).is_file()
+    title, body = desktop.shown[-1]
+    assert title == "Sussus: nightly" and "1 new open port(s)" in body
+    assert "127.0.0.1" not in body  # counts only on the desktop
+
+    lines = notice.read(notice.notices_path(tmp_path / "data", ENGAGEMENT_ID))
+    assert lines[-1]["new_services"] == [f"127.0.0.1 {second_port}/tcp"]
+    assert lines[-1]["scan_id"] == later.notice.scan_id
+
+    events = audit_events(tmp_path)
+    authorized = [r["data"] for r in events if r["event"] == "scan_authorized"]
+    assert [a["confirmed_by"] for a in authorized] == ["schedule:nightly"] * 2
+    assert authorized[0]["schedule_confirmed_by"] == "Ola Tester"
+    assert [r["data"]["reason"] for r in events if r["event"] == "schedule_refused"] == [
+        "the last run started less than an hour ago"
+    ]
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    try:
+        assert {store.scan_info(s.id).get("schedule") for s in store.scans()} == {"nightly"}
+    finally:
+        store.close()
+
+
+def test_a_changed_engagement_file_refuses_the_run(
+    tmp_path: Path, ports: tuple[socket.socket, int, int]
+) -> None:
+    _, port, _ = ports
+    file = write_engagement(tmp_path)
+    path, _ = add_schedule(
+        setup_for(tmp_path, file, str(port)),
+        "n",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+    file.write_text(file.read_text(encoding="utf-8") + "# a comment\n", encoding="utf-8")
+    desktop = Desktop()
+    result = run_schedule(path, identity=IDENTITY, notify=desktop)
+    assert result.refused is not None and "engagement file changed" in result.refused
+    assert result.notice.scan_id is None and result.written
+    assert desktop.shown and "1 problem(s)" in desktop.shown[0][1]
+    events = [r["event"] for r in audit_events(tmp_path)]
+    assert events == ["schedule_confirmed", "schedule_refused"]  # no scan started
+
+
+def test_an_expired_or_outside_hours_run_is_refused(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path)
+    path, schedule = add_schedule(
+        setup_for(tmp_path, file, "80"),
+        "n",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+    late = run_schedule(
+        path, identity=IDENTITY, now=lambda: schedule.expires + timedelta(minutes=1)
+    )
+    assert late.refused is not None and "expired" in late.refused
+    reason = model.refusal(
+        schedule,
+        now=datetime.now(UTC) + timedelta(hours=12),
+        engagement_sha256=schedule.engagement_sha256,
+        profile_hash=schedule.profile_sha256,
+        window_state="open",
+        previous_run=None,
+    )
+    assert reason is not None and "outside the schedule's hours" in reason
+
+
+def test_remove_is_audited(tmp_path: Path) -> None:
+    file = write_engagement(tmp_path)
+    path, _ = add_schedule(
+        setup_for(tmp_path, file, "80"),
+        "n",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+    remove_schedule(path, {"os_user": "tester"})
+    assert not path.exists()
+    assert [r["event"] for r in audit_events(tmp_path)] == [
+        "schedule_confirmed",
+        "schedule_removed",
+    ]
+
+
+def test_notice_headline_and_severity_floor() -> None:
+    item = notice.Notice(datetime.now(UTC), ENGAGEMENT_ID, "n")
+    item.new_findings = [
+        {"severity": "high", "title": "t", "where": "10.0.0.1:443", "id": "1"},
+        {"severity": "medium", "title": "u", "where": "10.0.0.2:22", "id": "2"},
+    ]
+    assert item.headline() == "2 new finding(s) (1 high, 1 medium)"
+    assert notice.at_least(Severity.UNRATED, Severity.MEDIUM)
+    assert not notice.at_least(Severity.LOW, Severity.MEDIUM)
+
+
+def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> None:
+    from sussus.ui.app import UiApp, UiConfig
+    from sussus.ui.http import UiRequest
+    from sussus.ui.security import COOKIE, Gate
+
+    data_dir = tmp_path / "engagements"
+    file = write_engagement(tmp_path)
+    (data_dir / ENGAGEMENT_ID).mkdir(parents=True)
+    (data_dir / ENGAGEMENT_ID / "engagement.yaml").write_bytes(file.read_bytes())
+    add_schedule(
+        setup_for(tmp_path, data_dir / ENGAGEMENT_ID / "engagement.yaml", "80", data_dir=data_dir),
+        "nightly",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+    item = notice.Notice(datetime.now(UTC), ENGAGEMENT_ID, "nightly", kind="changes")
+    item.new_findings = [
+        {"severity": "high", "title": "<script>x</script>", "where": "10.0.0.1:443", "id": "1"}
+    ]
+    notice.append(notice.notices_path(data_dir, ENGAGEMENT_ID), item)
+    config = UiConfig(
+        data_dir=data_dir,
+        audit_dir=tmp_path / "audit",
+        profiles_dir=tmp_path / "profiles",
+        reports_dir=tmp_path / "reports",
+        vulndb_path=tmp_path / "vulndb.sqlite",
+        settings_path=tmp_path / "operator.json",
+        engine="connect",
+        os_user="tester",
+    )
+    ui = UiApp(config, Gate(port=8765))
+    headers = {"host": "127.0.0.1:8765", "cookie": f"{COOKIE}={ui.gate.session}"}
+    response = ui.handle(UiRequest("GET", f"/engagements/{ENGAGEMENT_ID}", headers))
+    page = response.body.decode("utf-8")
+    assert response.status == 200, page
+    assert "Schedules" in page and "nightly" in page and "Notices from scheduled runs" in page
+    assert "1 new finding(s) (1 high)" in page
+    assert "<script>x</script>" not in page and "&lt;script&gt;" in page

@@ -208,6 +208,7 @@ class TestHost:
             "module_packages": 0,
             "modules_not_checked": 0,
             "unchecked_sources": [],
+            "upstream_fixes": None,
             "notes": [],
         }
         # The id is stable per host and source package.

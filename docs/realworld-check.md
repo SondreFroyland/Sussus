@@ -98,6 +98,10 @@ The "only Sussus" entries are listed by the package manager too, under another s
 - Rocky:
   - RLSA-2023:2459 (kpartx) and RLSA-2023:6705 (procps-ng) are missing from the OSV export.
   - `libldb` is built from `samba` since 9.8, and Rocky's row names `samba`.
+- Rocky 8: gmp and pixman (RLSA-2024:3214, RLSA-2024:0131) are missing from the OSV export.
+  Since 2026-12-10, Sussus reports them from Red Hat's advisories as Possible
+  `ssh-package-upstream-fix` findings (`docs/ssh-rhel-fallback.md`), and the summary
+  marks them `[Red Hat fallback finding]`.
 - Ubuntu: Canonical's tracker lists some CVEs without a fix for 24.04 (tar, popt, cups and libheif on 2026-12-09) while `-security` already has the fixed build.
 
 ## Cost and limits

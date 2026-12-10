@@ -130,8 +130,13 @@ def main() -> int:
             installed[name] = (version, source or name)
 
     reported = set()
+    upstream = set()  # Red Hat fallback findings (docs/ssh-rhel-fallback.md)
     fixed_versions: dict[str, str] = {}
     for finding in report.get("findings") or []:
+        if finding.get("plugin_id") == "ssh-package-upstream-fix":
+            m = re.match(r"Fixed by Red Hat, not in .+?'s advisories: (\S+) ", finding["title"])
+            if m:
+                upstream.add(m[1])
         if finding.get("plugin_id") == "ssh-package-update":
             title = finding.get("title", "")
             m = re.match(r"Security updates missing: (\S+) .*fixed in ([^)]+)\)$", title)
@@ -164,6 +169,8 @@ def main() -> int:
             version = installed[binary][0]
             hits += newer_rows(db, fmt, release, {binary, source}, version)
         detail = f"{source} ({', '.join(f'{b} {installed[b][0]}' for b in sorted(binaries)[:3])})"
+        if source in upstream:
+            detail += " [Red Hat fallback finding]"
         if hits:
             classes["matcher"].append(f"{detail}: {', '.join(sorted(set(hits))[:5])}")
         else:
@@ -204,6 +211,15 @@ def main() -> int:
         *[f"  - {x}" for x in classes["data"]],
         f"- only Sussus, apt offers a newer build from another suite: {len(newer_elsewhere)}",
         f"- only Sussus (warning): {', '.join(only_sussus) or 'none'}",
+        *(
+            [
+                f"- Red Hat fallback (Possible): {len(upstream)}"
+                f" ({', '.join(sorted(upstream)) or 'none'}); the package manager lists"
+                f" {len(upstream & set(by_source))} of them",
+            ]
+            if matching.get("upstream_fixes") is not None
+            else []
+        ),
         *[f"- **problem**: {p}" for p in problems],
         "",
     ]

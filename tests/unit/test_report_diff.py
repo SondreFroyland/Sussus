@@ -793,6 +793,43 @@ def test_ssh_rules() -> None:
     assert ssh_gone(ssh_finding(package="linux"), ssh_record()).change is Change.CLOSED
 
 
+def test_red_hat_fallback_rule_su() -> None:
+    """docs/ssh-rhel-fallback.md: a fallback finding closes when Red Hat's data was
+    read again, and says so when the rebuild's own advisory took over."""
+    title = (
+        "Fixed by Red Hat, not in Rocky Linux's advisories: gmp"
+        " (installed 1:6.1.2-10.el8, Red Hat fixed in 1:6.1.2-11.el8)"
+    )
+    old_finding = finding("ssh-package-upstream-fix", port=None, via="ssh:rpm", title=title)
+    commands = [
+        {"id": "os-release", "exit_status": 0, "error": None, "truncated": False},
+        {"id": "rpm", "exit_status": 0, "error": None, "truncated": False},
+    ]
+    matching = {"release": "rocky:8", "data": True, "kernel": "kernel-core 1", "upstream_fixes": 0}
+
+    def entry(match: dict[str, Any], new_findings: list[Finding] | None = None) -> DiffEntry:
+        record = ssh_record(package_format="rpm", commands=commands, matching=match)
+        new = dataclasses.replace(snapshot("new", findings=new_findings), ssh_hosts={HOST: record})
+        return gone(snapshot("old", findings=[old_finding]), new)
+
+    assert (entry(matching).change, entry(matching).reason) == (Change.CLOSED, "check_ran")
+    skipped = entry(matching | {"upstream_fixes": None})
+    assert (skipped.change, skipped.reason) == (Change.NOT_RETESTED, "upstream_not_checked")
+    module = entry(matching | {"unchecked_sources": ["gmp"]})
+    assert module.reason == "module_not_checked"
+    own = finding(
+        "ssh-package-update",
+        port=None,
+        via="ssh:rpm",
+        title="Security updates missing: gmp (installed 1:6.1.2-10.el8, fixed in 1:6.1.2-12.el8)",
+    )
+    taken_over = entry(matching, [own])
+    assert (taken_over.change, taken_over.reason) == (
+        Change.CLOSED,
+        "superseded_by_distribution",
+    )
+
+
 def test_config_findings_rule_sc() -> None:
     """A config finding closes when its check ran, needs no database, and is
     not re-tested when the level, the file or find was not there."""

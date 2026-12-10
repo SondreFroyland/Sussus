@@ -1,6 +1,7 @@
 # Report: one summary per host for missing package updates (design note)
 
-Status: **draft for the owner's approval** (2026-12-10).
+Status: **approved by the owner on 2026-12-10** with the recommended answers, and built
+(`report/packages.py`; section 5).
 
 ## 1. The problem
 
@@ -66,3 +67,28 @@ host outweighs a domain controller with EternalBlue in the "High" tile.
 
 - How the folded HTML prints (`<details>` is closed on paper in Chromium). The print
   stylesheet would open it. This is to be checked in headless Chromium with a PDF.
+
+## 5. As built (2026-12-10)
+
+- `report/packages.py` builds the summaries from the report's open findings. A suppressed
+  finding counts nowhere. `upgrade_command` picks one of:
+  - `dnf upgrade --security`;
+  - `zypper patch --category security` (SLES and Leap);
+  - `zypper dup` (Tumbleweed);
+  - `apk upgrade`;
+  - `apt-get update && apt-get upgrade`.
+
+  Every command except dnf's and zypper's `patch` is marked as installing every pending
+  update.
+- The Red Hat fallback findings (`docs/ssh-rhel-fallback.md`) are named in the summary
+  but not counted with the package updates. They are never folded.
+- "Then reboot" appears with `kernel-reboot-pending` or a finding for the running kernel's
+  source.
+- **Print.** In Chromium 158, `details.folded::details-content { content-visibility:
+  visible; display: contents }` under `@media print` prints the folded findings. A test
+  report with 12 findings, 5 of them folded, printed 12 articles with the rule and 7
+  without it.
+- **JSON:** `ssh_hosts[].package_summary`, in `docs/report-format.md`. CSV and the
+  findings list are unchanged.
+- Not run against the lab or a real scan's report. The unit tests build reports from the
+  store.

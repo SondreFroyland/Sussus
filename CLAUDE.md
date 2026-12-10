@@ -224,6 +224,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   apt/dnf (`lab/realworld/compare.py`: fails only on a fix the data has and Sussus missed,
   or a missing `kernel-reboot-pending` after a kernel update). All 8 green (run 48420222079).
   The world-writable count says "at least" when find's list was cut (`count_at_least`).
+- Red Hat fallback for Rocky/Alma (2026-12-10; design `docs/ssh-rhel-fallback.md`, approved;
+  decision log entry of that name): `ssh-package-upstream-fix` (Possible) from RHSA rows the
+  rebuild's own data lacks; diff rule SU; replayed on the real-world inventories (7 findings,
+  dnf lists 2). Not yet in a real-world workflow run.
+- Package summary per host in the report (2026-12-10; design `docs/report-package-summary.md`,
+  approved): `report/packages.py`, one summary per SSH host (count, KEV, EPSS >= 0.1, one
+  command, reboot), plain package findings folded into `<details>` (printed via
+  `::details-content`), JSON `ssh_hosts[].package_summary`.
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3

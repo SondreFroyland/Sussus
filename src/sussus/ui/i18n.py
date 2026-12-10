@@ -138,6 +138,17 @@ _EN: dict[str, str] = {
     "baseline": "Compare with",
     "none": "none",
     "reports_written": "Reports",
+    "schedules": "Schedules",
+    "schedules_help": (
+        "Added and removed with sussus schedule add/remove (two typed confirmations); "
+        "started by Windows Task Scheduler. Shown here, not changed here."
+    ),
+    "schedule_runs": "Runs",
+    "schedule_hours": "Hours",
+    "schedule_expires": "Expires",
+    "schedule_last_run": "Last run",
+    "never": "never",
+    "notices": "Notices from scheduled runs",
     "back_to_scan": "Back to the scan",
     "back_to_engagement": "Back to the engagement",
     "download": "Download",

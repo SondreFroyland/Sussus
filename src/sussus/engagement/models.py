@@ -160,6 +160,9 @@ class EngagementInfo(_Model):
     # Sent in the User-Agent of every HTTP request, so it must be header-safe.
     operator_contact: str = Field(pattern=r"^[\x21-\x7e]{3,128}$")
     window: Window
+    # The written agreement allows repeated, unattended scans (docs/scheduled-scans.md):
+    # needed for a schedule when basis is "agreement".
+    recurring: bool = False
 
 
 class Scope(_Model):

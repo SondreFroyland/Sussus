@@ -261,6 +261,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   zypper; lab host .187 (Leap 15.6) in the SSH lab tests: passed on a scratch network and in
   the lab job on GitHub's runner (03a82bf: 30 passed, 4 skipped, pytest 46 minutes).
   Merged with main's source-RPM lookup (`_rpm_fixes` per SLES stream).
+
+- Scheduled scans (2026-12-08, branch `claude/scheduled-scans`; design
+  `docs/scheduled-scans.md`, approved): `sussus schedule add|list|show|remove|run|install`,
+  `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
+  `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
+  Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
@@ -270,8 +276,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-07 `ci.yml`'s
   `quality` and `package` follow `CI_RUNNER`, else `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
-  quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, 37 minutes of its 60-minute
-  timeout at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
+  quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, timeout 90 minutes since 2026-12-09, before 60; 37 minutes
+  at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
 - The owner has an NVD API key (`SUSSUS_NVD_API_KEY`), but the NVD adapter reads the bulk
   feeds and does not use it.
 

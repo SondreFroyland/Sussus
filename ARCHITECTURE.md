@@ -3125,7 +3125,25 @@ LTSS is read from the `sles-ltss-release` package, so no new command. vulndb sch
 adds `distro_advisory_cve` (rows with `cve_id` `*`), 154,104 rows for the full exports.
 Recorded hosts equal zypper (Leap 15.6, 16.0 less three CVEs OSV lacks, Tumbleweed,
 SLES 15 SP6 with and without LTSS). Lab host .187 (Leap 15.6) joins the SSH lab tests;
-checked on a scratch network, not yet in the lab job (doc section 9).
+checked on a scratch network, then in the lab job (GitHub's runner at 03a82bf, `wsl-lab`
+at 82d6e18: 30 passed, 4 skipped). Merged as PR #27.
+
+### Scheduled scans (2026-12-08)
+
+Built from `docs/scheduled-scans.md` (approved): `sussus schedule add` asks for the
+engagement id and then the word `schedule`, writes `<data dir>/<id>/schedules/<name>.yaml`
+(0600) bound to the engagement file's and the profile's hashes, and audits
+`schedule_confirmed`. `sussus schedule run` (what Windows Task Scheduler starts) refuses,
+audits `schedule_refused` and leaves a notice when the schedule expired (90 days at most,
+never past the window), a file changed, the window or the schedule's hours are closed, or
+the last run was under an hour ago; otherwise it runs through `service.scan` as `sussus
+scan` does, with `confirmed_by` `schedule:<name>` and the confirming operator in
+`scan_authorized`. Client engagements need `engagement.recurring: true`; production web
+targets with form submission or intrusive probes, `session: cookie` targets and SSH
+credentials other than key files without a passphrase are refused. Each run is diffed
+against the schedule's previous run; notices stay on this machine (`notices.jsonl`, the
+web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` starts
+`powershell.exe` and `schtasks.exe` (composition roots only). Not verified on Windows.
 
 ## 18. Known limits of what I can verify
 

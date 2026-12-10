@@ -18,10 +18,14 @@ concurrency:
   cancel-in-progress: true
 
 # Runner: the repository variable CI_RUNNER, else LAB_RUNNER (the owner's WSL
-# runner, docs/self-hosted-runner.md), else GitHub's.
+# runner, docs/self-hosted-runner.md), else GitHub's. A pull request from a fork
+# always gets GitHub's runner: its code must never run on the owner's machine.
+# This only covers this file as written; a fork can edit the workflow in its pull
+# request, so the repository setting "Require approval for all external
+# contributors" (Settings -> Actions -> General) is what actually holds them back.
 jobs:
   quality:
-    runs-on: ${{ vars.CI_RUNNER || vars.LAB_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || vars.LAB_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -61,7 +65,7 @@ jobs:
 
   # The built wheel, installed on its own, outside the checkout.
   package:
-    runs-on: ${{ vars.CI_RUNNER || vars.LAB_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || vars.LAB_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

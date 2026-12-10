@@ -1983,9 +1983,9 @@ Npcap and Nmap installed (here Nmap ran without Npcap), WSL2 with Docker and the
   decision that holds. A suppressed finding that comes back after being closed is
   therefore still reported as new, with its mark.
 
-### First real-network scan (2026-12-05): the owner's home network
+### First real-network scan (2026-12-05)
 
-Engagement `own_system`, `192.168.0.0/24` without the router, speed `gentle`
+Engagement `own_system`, a private /24 without the router, speed `gentle`
 (`per_host_concurrency: 1`). Two scans: the connect engine on Windows 11 (no Nmap
 installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
 
@@ -2000,9 +2000,9 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   (`--host-timeout` discards the host), among them one where the connect scan had found
   three open ports and a finding. Two reruns on six ports
   (22,80,443,8008,8009,8443), minutes apart:
-  - As root (`-sS`): every host finished, but the Chromecast at .89 showed no open port,
-    and the scans were slow (.105 6.1 s, .89 7.7 s, .224 18.4 s for six ports).
-  - Without root (`-sT`, the same WSL, the same limits): .89 showed 8008, 8009 and 8443
+  - As root (`-sS`): every host finished, but host A (a media streamer) showed no open port,
+    and the scans were slow (host B 6.1 s, host A 7.7 s, host C 18.4 s for six ports).
+  - Without root (`-sT`, the same WSL, the same limits): host A showed 8008, 8009 and 8443
     open with two findings, and every host without an open port took 0.4 s.
   So replies to Nmap's raw SYN probes are lost or late on that path, and that, not
   `--max-parallelism 1`, made the full scan run past the timeout (first suspected; with
@@ -2019,9 +2019,9 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   (the lab's scanner container, whose root test needs SYN and UDP), so `/.dockerenv`
   excludes it; both files were checked in the owner's WSL2. The engine
   description in the report says so; a host is not marked incomplete for the missing UDP
-  scan. The full root scan of the home network with the fix (scan `7743d50bd325`, WSL
-  3.0.5, mirrored): 7 hosts up, every one complete, 565 s in all (the Chromecast, with
-  five open ports under `-sV`, 357 s of it); the Chromecast showed 8008, 8009, 8443, 9080
+  scan. The full root scan of the network with the fix (scan `7743d50bd325`, WSL
+  3.0.5, mirrored): 7 hosts up, every one complete, 565 s in all (host A, with
+  five open ports under `-sV`, 357 s of it); host A showed 8008, 8009, 8443, 9080
   and 10001 and three findings. Before the fix the same scan lost three of five hosts
   to the 900 s timeout and took 19 minutes.
 - Fixed in the report: an `open|filtered` port (a UDP port Nmap had no answer from) was
@@ -2029,7 +2029,7 @@ installed), then Nmap 7.95 as root under WSL2 with `networkingMode=mirrored`.
   coverage section said every check ran and answered while three hosts had no port data;
   hosts whose scan stopped early are now listed there with their note.
 - "Performed by" read `uid:0` under `sudo`. As root, `os_user` now adds sudo's
-  `SUDO_USER` and `SUDO_UID` beside the kernel's id, e.g. `uid:0 (sudo from serdnos,
+  `SUDO_USER` and `SUDO_UID` beside the kernel's id, e.g. `uid:0 (sudo from alice,
   uid:1000)`: only root's environment is read (root could claim anything anyway), the
   kernel's id stays first, and a name that is not plain ASCII (letters, digits, `._-`,
   at most 32) or a non-numeric uid is ignored. A non-root run still ignores the
@@ -2458,7 +2458,7 @@ minimum; Nmap 7.94SVN; a full `sussus scan --record-dir`, profile infrastructure
   The positive MS17-010 recording is SYNTHETIC: the live .2 exchange with the
   transaction status set to 0xC0000205.
 
-Not verified: a live unpatched Windows (the owner's .152 is the first), Windows that
+Not verified: a live unpatched Windows (a test domain controller is the first), Windows that
 refuse null sessions (2016 and later; expect `no_result`), port 139 for MS17-010 (not
 offered: it needs a NetBIOS session request), and why `smb-protocols` printed nothing
 on the owner's port 139.
@@ -2696,7 +2696,7 @@ live domain controller.
 
 ### KEV for check findings, confirmed before guesses (2026-12-07)
 
-The owner's first scan of their Windows domain controller from Kali (Nmap 7.991,
+The first scan of a test Windows domain controller from Kali (Nmap 7.991,
 unprivileged; 23 findings) put 15 `possible` `windows-kev` guesses at the top (99.8 and
 100.0) and the confirmed `smb-ms17-010` (EternalBlue) out of sight under "... and 8 more".
 Two causes:
@@ -2724,7 +2724,7 @@ Effect: KEV guesses that scored 99.8 now score 94.9, so the lab ordering in
 `finalize_findings`; it caught the first version calling the database after it was
 closed). The report reads stored findings, so an old scan keeps its old flags.
 
-Verified the same day: the owner reran the full scan of .152 from Kali (scan
+Verified the same day: the full scan of the test DC was rerun from Kali (scan
 `8349a3a252b1`, 23 findings). `smb-ms17-010` was first, 99.9, marked KEV with EPSS 1.00;
 the `possible` guesses followed from 95.0 (Zerologon, SIGRed) down. Still open from that
 scan: the CVE-2015-1635 guess survives `http-ms15-034` on WinRM 5985, and KEV guesses
@@ -2740,12 +2740,12 @@ report (`9d1ad22449e5`): the `jq` ran before the newer report was written. A gue
 `no_result` by design; only `ran` drops it. Separately, `correlate` noted only
 `no_result`, so a test that failed (`error`) or did not run (`not_run`) left a guess
 silent; it now says which (`_gap`: no_result first, then error, then not_run; the spooler
-guess the same). `check_gaps` is not among the verdict's reasons on .152 because a firm
+guess the same). `check_gaps` is not among the verdict's reasons on the test DC because a firm
 serious finding decides the level first (`findings/verdict.py`).
 
 ### Windows KEV guesses the host does not show (2026-12-07)
 
-The owner's DC scan had three `windows-kev` guesses for things the host gave no sign of.
+The test DC scan had three `windows-kev` guesses for things the host gave no sign of.
 The owner agreed to move them into the `windows-kev-other` summary (Info) instead of
 deleting them. Each move is a stated rule, researched from primary sources the same day
 (a workflow of three agents; records in `tests/fixtures/vulndb/windows/`):
@@ -2796,7 +2796,7 @@ agent; seven confirmed, all fixed):
   `ssh-package-update` and `kernel-reboot-pending` are `confirmed` (the distribution's own
   fixed version against the installed package) and use the upper band.
 
-Verified on .152 the same day (owner, Kali, Nmap -sT, `--ports 135,445,5985,80,443,8530,8531`): open were 135, 445 and 5985 (WinRM, HTTPAPI);
+Verified on the test DC the same day (Kali, Nmap -sT, `--ports 135,445,5985,80,443,8530,8531`): open were 135, 445 and 5985 (WinRM, HTTPAPI);
 20 findings instead of 23, EternalBlue first, and the summary "154 more" (151 before):
 CVE-2015-2360, CVE-2025-59287 and CVE-2025-33073 moved into it. A first rerun still
 showed 23: it ran on a checkout from before the change (the summary's old wording gave
@@ -3028,7 +3028,7 @@ readable. slapd counts an entry against the limit before it checks read access, 
 same answer comes from a server whose children are readable; the two cannot be told apart,
 so it is a `NoResult` now. Mutants of each fix make the unit tests fail.
 
-Not verified: a real Windows domain controller (the owner's .152: its answer to an anonymous
+Not verified: a real Windows domain controller (the test DC: its answer to an anonymous
 search, the diagnostic text, whether it honours sizeLimit), AD LDS, 389 Directory Server
 (read from its source only), OpenDJ and other servers, LDAPS and StartTLS. The lab job on
 `wsl-lab` passed with the new family (09c8092: 29 passed, 4 skipped, pytest 25 minutes; a

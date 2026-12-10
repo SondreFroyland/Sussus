@@ -675,11 +675,11 @@ class TestDryRunAuditRecord:
         ("uid", "sudo_user", "sudo_uid", "expected"),
         [
             # The home-network scan read "Performed by: uid:0" (2026-12-05).
-            (0, "serdnos", "1000", "uid:0 (sudo from serdnos, uid:1000)"),
+            (0, "alice", "1000", "uid:0 (sudo from alice, uid:1000)"),
             (0, None, None, "uid:0"),  # root itself, not through sudo
             (0, "ser dnos<b>", "1000", "uid:0"),  # not a plain account name
-            (0, "serdnos", "\uff11\uff10\uff10\uff10", "uid:0"),  # fullwidth, not ASCII
-            (1234, "serdnos", "1000", "uid:1234"),  # only root's environment is sudo's
+            (0, "alice", "\uff11\uff10\uff10\uff10", "uid:0"),  # fullwidth, not ASCII
+            (1234, "alice", "1000", "uid:1234"),  # only root's environment is sudo's
         ],
     )
     def test_os_user_under_sudo_names_the_caller_beside_root(

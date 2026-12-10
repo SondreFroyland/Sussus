@@ -74,7 +74,7 @@ def host(*services: Service) -> Host:
     return Host(address="192.0.2.10", services=(SMB, *services))
 
 
-NMAP_445 = "Microsoft Windows Server 2008 R2 - 2012 microsoft-ds"  # the owner's DC, 2026-12-07
+NMAP_445 = "Microsoft Windows Server 2008 R2 - 2012 microsoft-ds"  # a test DC, 2026-12-07
 DC = host(
     Service(port=88, name="kerberos-sec", product="Microsoft Windows Kerberos"),
     Service(port=445, name="microsoft-ds", product=NMAP_445),
@@ -204,7 +204,7 @@ WSUS_SCANNED = frozenset({88, 445, 80, 443, 8530, 8531, 5985})
 
 
 def test_wsus_flaw_needs_its_ports_scanned_or_iis(db: VulnDb) -> None:
-    """The owner's DC (2026-12-07): CVE-2025-59287 (WSUS) on a host with no WSUS port."""
+    """The test DC (2026-12-07): CVE-2025-59287 (WSUS) on a host with no WSUS port."""
     found = windows_findings(db, DC, SMB, windows("6.3.9600"), NOW, WSUS_SCANNED)
     [other] = [f for f in found if f.plugin_id == KEV_OTHER_PLUGIN_ID]
     assert other.title.startswith("2 more exploited")  # 59287 and the Win32k 2015-2360
@@ -365,7 +365,7 @@ def test_ms17_guess_stays_when_the_check_could_not_run() -> None:
 def test_a_guess_says_why_its_direct_test_gave_no_answer(
     runs: list[tuple[CheckStatus, str]], note: str
 ) -> None:
-    """The owner's DC (2026-12-07): the MS15-034 guess stood with no word on its test."""
+    """The test DC (2026-12-07): the MS15-034 guess stood with no word on its test."""
     gaps = [check_run("http-ms15-034", status, 5985 + i, d) for i, (status, d) in enumerate(runs)]
     [kept] = correlate([kev("CVE-2015-1635")], gaps, [host()]).changed
     assert kept.evidence.summary.endswith(note)
@@ -477,7 +477,7 @@ def test_spooler_is_high_on_a_domain_controller() -> None:
 def test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses(
     db: VulnDb, tmp_path: Path
 ) -> None:
-    """The owner's DC (2026-12-07): EternalBlue was confirmed, yet a dozen KEV guesses
+    """The test DC (2026-12-07): EternalBlue was confirmed, yet a dozen KEV guesses
     ranked above it, because a check's finding carried no KEV flag or EPSS."""
     from sussus.findings.priority import sort_key
     from sussus.matching.matcher import exploit_data
@@ -535,7 +535,7 @@ def test_a_confirmed_check_finding_gets_kev_and_ranks_above_the_guesses(
 
 def test_smb_reflection_flaw_follows_smb_signing(db: VulnDb) -> None:
     """CVE-2025-33073: a domain account and coercion are enough, unless the host requires
-    SMB signing (domain controllers do by default). The owner's DC, 2026-12-07."""
+    SMB signing (domain controllers do by default). The test DC, 2026-12-07."""
     found = windows_findings(db, DC, SMB, windows("6.3.9600"), NOW)
     [guess] = [f for f in found if f.cve == ("CVE-2025-33073",)]
     [summary] = [f for f in found if f.plugin_id == KEV_OTHER_PLUGIN_ID]
@@ -617,7 +617,7 @@ def test_a_long_summary_keeps_every_cve() -> None:
 
 
 def test_the_owners_rerun_sets_aside_all_three(db: VulnDb) -> None:
-    """The owner's DC rerun (2026-12-07): --ports 135,445,5985,80,443,8530,8531 found 135,
+    """The test DC rerun (2026-12-07): --ports 135,445,5985,80,443,8530,8531 found 135,
     445 and WinRM on 5985; smb-signing-not-required ran and found signing required."""
     target = Host(
         address="192.0.2.10",

@@ -13,6 +13,11 @@ are written into the steps below. The Debian variant has not been run.
 
 - Repository: **private**. GitHub recommends self-hosted runners for private repositories only,
   because on a public repository a fork's pull request could run code on your machine.
+  If the repository is public: `ci.yml` and `lab.yml` send a fork's pull request to GitHub's
+  runners, but a fork can edit those files in its pull request, so also set Settings ->
+  Actions -> General -> "Require approval for all external contributors", and approve a
+  fork's run only after reading its changes to `.github/`. Safer still: unset `LAB_RUNNER` and
+  `CI_RUNNER` (everything then runs on GitHub's runners) or remove the runner.
 - The runner runs whatever a workflow in this repository says, as its own Linux user, with
   Docker access. Docker access amounts to root inside WSL. Only you push to the repository, so
   that is your own code. Do not add collaborators while the runner is registered without

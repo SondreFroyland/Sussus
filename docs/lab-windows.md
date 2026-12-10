@@ -5,7 +5,7 @@ Status: **approved by the owner on 2026-12-08**: every question in section 6 as 
 workflow for now).
 
 `smb-ms17-010`, `windows-version` and `print-spooler-running` are verified against Samba
-in a cloud network namespace and against the owner's domain controller (.152), but the CI
+in a cloud network namespace and against a test domain controller, but the CI
 lab job runs none of them with an assertion. Lab rule (CLAUDE.md): a test asserts silence
 only after a positive control. This note proposes lab services and tests so the lab job
 exercises the three checks, with what can be real and what cannot.
@@ -81,8 +81,8 @@ What it proves: the wire path, applicability, the finding, the database part
 (`windows-eol`, `windows-kev` from the frozen lab database, built with the
 `tests/fixtures/vulndb/windows/` records), `windows.correlate` (the KEV guesses for
 CVE-2017-0143/0144 are dropped because the direct test answered), the report and the
-diff. What it cannot prove: that a real unpatched Windows answers as recorded (the owner's
-.152 did, on 2026-12-07).
+diff. What it cannot prove: that a real unpatched Windows answers as recorded (the test
+domain controller did, on 2026-12-07).
 
 ## 4. Tests
 

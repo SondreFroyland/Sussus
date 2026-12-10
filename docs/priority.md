@@ -77,7 +77,7 @@ Values from the lab scans described under "Data used" below.
 
 | Finding | KEV | CVSS | EPSS | Calculation | Priority |
 |---|---|---|---|---|---|
-| SMBv1 server is missing MS17-010 (EternalBlue), `confirmed` (the owner's DC, 2026-12-07) | yes | 9.8 | not used in KEV | 95 + 5 * 0.98 | 99.9 |
+| SMBv1 server is missing MS17-010 (EternalBlue), `confirmed` (a test DC, 2026-12-07) | yes | 9.8 | not used in KEV | 95 + 5 * 0.98 | 99.9 |
 | Apache 2.4.49 path traversal (CVE-2021-41773), `possible` | yes | 9.8 | 0.99992 | 90 + 5 * 0.98 | 94.9 |
 | nginx 1.18, HTTP/2 Rapid Reset (CVE-2023-44487), `possible` | yes | 7.5 | 0.99999 | 90 + 5 * 0.75 | 93.8 |
 | Docker Engine API without authentication, `confirmed` | no | 10.0 | none | 90 * 1.00 | 90.0 |
@@ -200,7 +200,7 @@ sorted at 96.999, just below a KEV finding with CVSS 7.0 (since the second
 change below: 98.499 when confirmed, 93.499 otherwise). Its priority is still
 `None`. Test: `tests/unit/test_findings.py::TestPriority`.
 
-Second change (2026-12-07, after the owner's first scan of a Windows domain
+Second change (2026-12-07, after the first scan of a test Windows domain
 controller): the KEV range was split by confidence, `95 + 5 * C` for confirmed
 findings and `90 + 5 * C` for the rest (it was `90 + 10 * C`). That scan's 15
 top rows were all `possible` Windows KEV guesses (99.8 and 100.0) while the

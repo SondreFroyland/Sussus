@@ -26,9 +26,20 @@ criterion is shown: [docs/acceptance.md](docs/acceptance.md).
 
 ## Install
 
-Python 3.12 or newer. From a checkout, with [uv](https://docs.astral.sh/uv/):
+Python 3.12 or newer. Straight from GitHub, with pip (a virtual environment or
+[pipx](https://pipx.pypa.io/) keeps it apart from your system Python):
 
 ```sh
+pip install "git+https://github.com/SondreFroyland/Sussus"
+# or: pipx install "git+https://github.com/SondreFroyland/Sussus"
+sussus --version
+```
+
+From a checkout, with [uv](https://docs.astral.sh/uv/):
+
+```sh
+git clone https://github.com/SondreFroyland/Sussus
+cd Sussus
 uv sync                  # development: creates .venv from uv.lock
 uv build                 # or build a wheel and install it anywhere:
 pip install dist/sussus-0.1.0-py3-none-any.whl
@@ -283,3 +294,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

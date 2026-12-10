@@ -3155,18 +3155,20 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
   seconds and `health.sh refused` answers in 0.1 s. The cause on the runner is not known:
   the lab test printed logs only for containers that had exited, not for one running but
   unhealthy.
-- Changed: every LDAP healthcheck gets `start_period: 120s` (failures in that time do not
-  count; a healthy answer still counts at once), and the lab test's failure output now
-  covers unhealthy containers too, with `.State.Health` (the last probe outputs). Checked
-  against a scratch compose project with one always-failing healthcheck.
+- Changed, in `main` through PR #28 and in PR #31 at the same time (#31 then took main's
+  version): every LDAP healthcheck gets `start_period: 60s` (failures in that time do not
+  count; a healthy answer still counts at once), and the lab test's failure output covers
+  unhealthy containers too, with `.State.Health` (the last probe outputs; checked against a
+  scratch compose project with one always-failing healthcheck).
 - The same evening, other branches' lab jobs on GitHub-hosted runners (claude/samba-version,
   claude/scheduled-scans) failed the same way, and one of them printed the state:
   `ldap-open` OOM-killed (exit 137) at its 128 MB limit after 64 s in which slapd never
   answered ("Can't contact LDAP server"), with 185 MB free on the runner. In a cloud
   session slapd holds 20-30 MB once up (ldap-open 19.5 MiB, ldap-authc 29.6 MiB) and was
   never killed at 128 MB. What makes it grow there is not known; the LDAP services now get
-  256 MB. The PR #25 lab job, re-run once without any change, passed (30 passed, 4
-  skipped, 53.5 minutes of its 60), so the failure is not every time.
+  256 MB (also in `main` through PR #28). The PR #25 lab job, re-run once without any
+  change, passed (30 passed, 4 skipped, 53.5 minutes of its 60), so the failure is not
+  every time.
 - With 256 MB and the start period, PR #31's lab job got every container up (106 running
   at the end) but hit the job's 60-minute timeout with nothing of pytest in the log
   (Python buffers its output without a terminal). The lab job now has
@@ -3174,7 +3176,8 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
   memory to 256 MB) on its own. The runner's disk was 98 % full at the end (2.2 GB free;
   images 37.8 GB, build cache 12.2 GB).
 - Then on `wsl-lab` (4766ce4, before the merge with `main`): 30 passed, 4 skipped, pytest
-  29 minutes, with the LDAP services at 256 MB and the start period.
+  29 minutes, with the LDAP services at 256 MB and a 120 s start period. What PR #31 adds
+  over `main` in the end is `PYTHONUNBUFFERED=1` and this entry.
 
 ## 18. Known limits of what I can verify
 

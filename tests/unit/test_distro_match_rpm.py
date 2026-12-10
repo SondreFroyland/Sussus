@@ -12,6 +12,7 @@ import pytest
 from sussus.matching.distro import (
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
+    UPSTREAM_PLUGIN_ID,
     finding_package,
     host_findings,
 )
@@ -109,6 +110,46 @@ class TestBinaries:
         assert match.packages_matched == 2 and match.packages_missing_updates == 1
         assert match.no_fix_cves == 0
         assert any("lists fixes only" in n for n in match.notes)
+
+    def test_a_row_naming_the_source_rpm_holds_for_its_binaries(self, tmp_path: Path) -> None:
+        # Rocky's RLSA-2025:0925 names only "bzip2"; the host has only bzip2-libs
+        # (a booted Rocky 9.4 cloud image, 2026-12-09: dnf listed it, Sussus did not).
+        db = db_with(tmp_path, fix("bzip2", "0:1.0.8-10.el9_5", "CVE-2019-12900", "RLSA-2025:0925"))
+        result = host(pkg("bzip2-libs", "0:1.0.8-8.el9", "bzip2"))
+        match = host_findings(db, result, NOW)
+        assert packages_found(match) == {
+            "bzip2": "Security updates missing: bzip2"
+            " (installed 0:1.0.8-8.el9, fixed in 0:1.0.8-10.el9_5)"
+        }
+        fixed = host(pkg("bzip2-libs", "0:1.0.8-10.el9_5", "bzip2"))
+        assert packages_found(host_findings(db, fixed, NOW)) == {}
+
+    def test_rockys_one_digit_epoch_is_read_as_the_installed_epoch(self, tmp_path: Path) -> None:
+        # Rocky's export gives dhcp's epoch 12 as 2 (RLSA-2026:97486, 2026-12-09).
+        db = db_with(
+            tmp_path,
+            fix("dhcp-client", "2:4.4.2-22.b1.el9.rocky.0.1", "CVE-2026-18103", "RLSA-2026:97486"),
+        )
+        old = host(pkg("dhcp-client", "12:4.4.2-19.b1.el9", "dhcp"))
+        assert packages_found(host_findings(db, old, NOW)) == {
+            "dhcp": "Security updates missing: dhcp"
+            " (installed 12:4.4.2-19.b1.el9, fixed in 12:4.4.2-22.b1.el9.rocky.0.1)"
+        }
+        new = host(pkg("dhcp-client", "12:4.4.2-22.b1.el9.rocky.0.1", "dhcp"))
+        assert packages_found(host_findings(db, new, NOW)) == {}
+        # Only a longer installed epoch ending in that digit: 3 against 2 stays 2.
+        other = host(pkg("dhcp-client", "3:4.4.2-19.b1.el9", "dhcp"))
+        assert packages_found(host_findings(db, other, NOW)) == {}
+
+    def test_a_source_row_and_a_binary_row_of_one_advisory_count_once(self, tmp_path: Path) -> None:
+        db = db_with(
+            tmp_path,
+            fix("openssl", "1:3.5.9-2.el9_9", "CVE-2026-1"),
+            fix("openssl-libs", "1:3.5.9-2.el9_9", "CVE-2026-1"),
+        )
+        match = host_findings(db, host(pkg("openssl-libs", "1:3.5.9-1.el9_9", "openssl")), NOW)
+        (finding,) = [f for f in match.findings if f.plugin_id == PACKAGE_PLUGIN_ID]
+        assert finding.cve == ("CVE-2026-1",)
 
     def test_multilib_copies_are_judged_at_the_oldest(self, tmp_path: Path) -> None:
         db = db_with(tmp_path, fix("glibc", "0:2.34-200.el9"))
@@ -315,3 +356,152 @@ def test_alma_nodejs_20_is_judged_in_its_stream(rpm_db: VulnDb) -> None:
     match = host_findings(rpm_db, recorded("alma8-nodejs20"), NOW)
     assert match.module_packages == 4 and match.modules_not_checked == 0
     assert "nodejs" not in packages_found(match)  # nodejs:22/24 advisories do not apply
+
+
+ROCKY8 = OsRelease("rocky", "8.9", "", ("rhel", "centos", "fedora"), "Rocky Linux 8.9")
+
+
+def rh(
+    package: str, fixed: str, advisory: str = "RHSA-2024:3214", cve: str = "CVE-2024-9"
+) -> DistroFix:
+    return DistroFix("rhel:8", package, cve, advisory, "advisory", fixed, "")
+
+
+def rk8(
+    package: str, fixed: str, advisory: str = "RLSA-2024:1", cve: str = "CVE-2024-1"
+) -> DistroFix:
+    return DistroFix("rocky:8", package, cve, advisory, "advisory", fixed, "")
+
+
+def db_rh(tmp_path: Path, rocky: list[DistroFix], rhel: list[DistroFix]) -> VulnDb:
+    db = VulnDb(tmp_path / "v.sqlite")
+    with db.transaction():
+        db.replace_distro("rocky:", rocky, {})
+        if rhel:
+            db.replace_distro("rhel:", rhel, {})
+    return db
+
+
+def upstream(match: object) -> dict[str, object]:
+    return {
+        finding_package(f.title) or "": f
+        for f in match.findings  # type: ignore[attr-defined]
+        if f.plugin_id == UPSTREAM_PLUGIN_ID
+    }
+
+
+GMP = pkg("gmp", "1:6.1.2-10.el8", "gmp")
+ROCKY8_HOST = {"kernel": "4.18.0-513.5.1.el8_9.x86_64", "os": ROCKY8}
+
+
+class TestRedHatFallback:
+    """docs/ssh-rhel-fallback.md: Red Hat's RHSA rows where Rocky's own data is silent."""
+
+    def test_an_rhsa_the_rebuild_lacks_is_a_possible_finding(self, tmp_path: Path) -> None:
+        db = db_rh(tmp_path, [rk8("bash", "0:4.4-1.el8")], [rh("gmp", "1:6.1.2-11.el8")])
+        match = host_findings(db, host(GMP, **ROCKY8_HOST), NOW)  # type: ignore[arg-type]
+        found = upstream(match)
+        assert list(found) == ["gmp"]
+        f = found["gmp"]
+        assert f.confidence.value == "possible"  # type: ignore[attr-defined]
+        assert f.title == (  # type: ignore[attr-defined]
+            "Fixed by Red Hat, not in Rocky Linux's advisories: gmp"
+            " (installed 1:6.1.2-10.el8, Red Hat fixed in 1:6.1.2-11.el8)"
+        )
+        assert f.cve == ("CVE-2024-9",)  # type: ignore[attr-defined]
+        assert f.references[0].url == "https://access.redhat.com/errata/RHSA-2024:3214"  # type: ignore[attr-defined]
+        assert match.upstream_fixes == 1
+        assert match.record()["upstream_fixes"] == 1
+        assert not packages_found(match)
+
+    def test_a_twin_advisory_in_the_rebuild_data_wins(self, tmp_path: Path) -> None:
+        # Rocky's RLSA-2024:3214 exists, for another package: its own data has spoken.
+        db = db_rh(
+            tmp_path,
+            [rk8("bash", "0:4.4-1.el8", advisory="RLSA-2024:3214")],
+            [rh("gmp", "1:6.1.2-11.el8")],
+        )
+        assert not upstream(host_findings(db, host(GMP, **ROCKY8_HOST), NOW))  # type: ignore[arg-type]
+
+    def test_a_rebuild_build_at_the_fix_wins_even_with_a_one_digit_epoch(
+        self, tmp_path: Path
+    ) -> None:
+        dhcp = pkg("dhcp-client", "12:4.3.6-49.el8", "dhcp")
+        db = db_rh(
+            tmp_path,
+            [rk8("dhcp", "2:4.3.6-50.el8_10.rocky.0.1", advisory="RLSA-2025:7")],
+            [rh("dhcp-client", "12:4.3.6-50.el8_10", advisory="RHSA-2025:99")],
+        )
+        match = host_findings(db, host(dhcp, **ROCKY8_HOST), NOW)  # type: ignore[arg-type]
+        assert not upstream(match)
+        assert "dhcp" in packages_found(match)
+
+    def test_only_security_advisories_count(self, tmp_path: Path) -> None:
+        db = db_rh(
+            tmp_path,
+            [rk8("bash", "0:4.4-1.el8")],
+            [
+                rh("libproxy", "0:0.4.15-5.5.el8_10", advisory="RHEA-2024:8852"),
+                rh("nss", "0:3.90.0-9.el8_9", advisory="RHBA-2024:6679"),
+                rh("pixman", "0:0.38.4-3.el8_9", advisory="RHSA-2024:0131"),
+            ],
+        )
+        packages = [
+            pkg("libproxy", "0:0.4.15-5.2.el8", "libproxy"),
+            pkg("nss", "0:3.90.0-3.el8", "nss"),
+            pkg("pixman", "0:0.38.4-2.el8", "pixman"),
+        ]
+        match = host_findings(db, host(*packages, **ROCKY8_HOST), NOW)  # type: ignore[arg-type]
+        assert list(upstream(match)) == ["pixman"]
+
+    def test_a_build_named_for_an_earlier_minor_release_counts(self, tmp_path: Path) -> None:
+        # RHEL 9's main stream ships shim 15.8-4.el9_3 to 9.4 hosts too (RHSA-2024:1903).
+        rocky94 = OsRelease("rocky", "9.4", "", ("rhel",), "Rocky Linux 9.4")
+        shim = DistroFix(
+            "rhel:9",
+            "shim-x64",
+            "CVE-2023-40547",
+            "RHSA-2024:1903",
+            "advisory",
+            "0:15.8-4.el9_3",
+            "",
+        )
+        db = VulnDb(tmp_path / "v.sqlite")
+        with db.transaction():
+            db.replace_distro("rocky:", [fix("bash", "0:5.1-1.el9")], {})
+            db.replace_distro("rhel:", [shim], {})
+        installed = pkg("shim-x64", "0:15.6-1.el9.rocky.0.2", "shim")
+        match = host_findings(
+            db, host(installed, kernel="5.14.0-427.13.1.el9_4.x86_64", os=rocky94), NOW
+        )
+        assert list(upstream(match)) == ["shim"]
+
+    def test_a_package_with_its_own_finding_or_the_kernel_is_left_alone(
+        self, tmp_path: Path
+    ) -> None:
+        kernel = pkg("kernel-core", "4.18.0-513.5.1.el8_9", "kernel")
+        db = db_rh(
+            tmp_path,
+            [rk8("gmp", "1:6.1.2-12.el8", advisory="RLSA-2024:5")],
+            [
+                rh("gmp", "1:6.1.2-11.el8"),
+                rh("kernel-core", "0:4.18.0-553.el8_10", advisory="RHSA-2024:77"),
+            ],
+        )
+        match = host_findings(db, host(GMP, kernel, **ROCKY8_HOST), NOW)  # type: ignore[arg-type]
+        assert not upstream(match)
+        assert "gmp" in packages_found(match)
+
+    def test_without_red_hat_data_a_note_and_no_count(self, tmp_path: Path) -> None:
+        db = db_rh(tmp_path, [rk8("bash", "0:4.4-1.el8")], [])
+        match = host_findings(db, host(GMP, **ROCKY8_HOST), NOW)  # type: ignore[arg-type]
+        assert match.upstream_fixes is None
+        assert any("Red Hat fallback not used" in n for n in match.notes)
+
+    def test_rhel_itself_reads_only_its_own_data(self, tmp_path: Path) -> None:
+        rhel8 = OsRelease("rhel", "8.9", "", ("fedora",), "RHEL 8.9")
+        db = db_rh(tmp_path, [], [rh("gmp", "1:6.1.2-11.el8")])
+        match = host_findings(db, host(GMP, kernel="4.18.0-513.5.1.el8_9.x86_64", os=rhel8), NOW)
+        assert match.upstream_fixes is None
+        assert not upstream(match)
+        assert "gmp" in packages_found(match)

@@ -25,7 +25,13 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
-from sussus.matching.distro import OS_EOL_PLUGIN_ID, PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID
+from sussus.matching.distro import (
+    OS_EOL_PLUGIN_ID,
+    PACKAGE_PLUGIN_ID,
+    REBOOT_PLUGIN_ID,
+    UPSTREAM_PLUGIN_ID,
+    finding_package,
+)
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
@@ -46,6 +52,7 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.report.packages import keeps_article, package_summaries
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -72,6 +79,7 @@ _KIND_LABEL = {
     MATCH_PLUGIN_ID: "label_cve_match",
     EOL_PLUGIN_ID: "label_eol",
     PACKAGE_PLUGIN_ID: "label_ssh_package",
+    UPSTREAM_PLUGIN_ID: "label_ssh_upstream",
     OS_EOL_PLUGIN_ID: "label_os_eol",
     REBOOT_PLUGIN_ID: "label_kernel_reboot",
     ROOT_LOGIN_PLUGIN_ID: "label_sshd_config",
@@ -160,6 +168,7 @@ def render_html(report: ReportData) -> str:
             (confidence_label(lang, c), t(lang, f"conf_{c.value}_desc")) for c in Confidence
         ],
         "findings": [_finding(lang, f) for f in report.findings],
+        **_package_views(report),
         "suppressed": [_finding(lang, f) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
@@ -588,6 +597,65 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     return rows
 
 
+def _package_views(report: ReportData) -> dict[str, Any]:
+    """The per-host package summaries and the findings section's open and folded
+    articles (docs/report-package-summary.md)."""
+    lang = report.lang
+    summaries = package_summaries(report)
+    top_ids = {item.finding.id for item in report.findings[:_TOP]}
+    folding = {s.host for s in summaries}
+    open_items: list[dict[str, Any]] = []
+    folded: dict[str, list[dict[str, Any]]] = {}
+    for item in report.findings:
+        if item.finding.host in folding and not keeps_article(item, top_ids):
+            folded.setdefault(item.finding.host, []).append(_finding(lang, item))
+        else:
+            open_items.append(_finding(lang, item))
+    views = []
+    for s in summaries:
+        facts = [t(lang, "pkg_sentence", host=s.host, os=s.os or s.release, n=s.packages)]
+        if s.kev:
+            facts.append(t(lang, "pkg_kev", n=len(s.kev), names=", ".join(s.kev)))
+        if s.epss_high:
+            facts.append(t(lang, "pkg_epss", n=s.epss_high))
+        facts.append(
+            t(lang, "pkg_highest", severity=severity_label(lang, s.highest))
+            if s.highest
+            else t(lang, "pkg_unrated")
+        )
+        views.append(
+            {
+                "host": s.host,
+                "text": " ".join(facts),
+                "upstream": t(lang, "pkg_upstream", n=s.upstream) if s.upstream else "",
+                "command": s.command,
+                "command_all": "" if s.security_only else t(lang, "pkg_command_all"),
+                "reboot": t(lang, "pkg_reboot") if s.reboot else "",
+                "top": [
+                    {
+                        "anchor": f"f-{i.finding.id}",
+                        "name": finding_package(i.finding.title) or i.name,
+                        "priority": _priority_text(lang, i.priority),
+                    }
+                    for i in s.top
+                ],
+            }
+        )
+    packages = sum(s.packages for s in summaries)
+    return {
+        "package_summaries": views,
+        "package_by_host": {v["host"]: v for v in views},
+        "package_count_note": (
+            t(lang, "pkg_count_note", n=packages, m=len(summaries)) if summaries else ""
+        ),
+        "findings_open": open_items,
+        "findings_folded": [
+            {"label": t(lang, "pkg_folded", n=len(items), host=host), "findings": items}
+            for host, items in folded.items()
+        ],
+    }
+
+
 def _hosts(report: ReportData) -> list[dict[str, Any]]:
     lang = report.lang
     by_host: dict[str, list[ReportFinding]] = {}
@@ -698,6 +766,13 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "release": _text(matching.get("release")),
                 "missing": _count(matching.get("packages_missing_updates")),
                 "no_fix": _count(matching.get("no_fix_cves")),
+                # Rocky and AlmaLinux: Red Hat's fixes the rebuild does not name;
+                # None when Red Hat's advisories were not read.
+                "upstream": (
+                    _count(matching.get("upstream_fixes"))
+                    if matching.get("upstream_fixes") is not None
+                    else None
+                ),
                 "kernel_package": _text(matching.get("kernel")),
                 # Level config (S3): whether each part ran, and why not.
                 "config": bool(config),
@@ -707,6 +782,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "ww_reason": _text(writable.get("reason")),
                 "ww_count": _count(writable.get("count")),
                 "ww_partial": bool(writable.get("partial")),
+                "ww_at_least": bool(writable.get("count_at_least")),
                 # ssh.sudo (S4): used, or why not (the first reason of the two).
                 "sudo": bool(sudo),
                 "sudo_checked": bool(sudo) and all(p.get("checked") for p in sudo_parts),

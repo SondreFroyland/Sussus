@@ -109,6 +109,12 @@ S4. A kernel finding (a kernel source package, or ``kernel-reboot-pending``)
 SM. A package finding whose source RPM had a module package that the newer
     scan could not judge (its stream unknown: ``matching.unchecked_sources``)
     -> not re-tested [``module_not_checked``] (docs/ssh-rpm.md section 3).
+SU. A Red Hat fallback finding (``ssh-package-upstream-fix``,
+    docs/ssh-rhel-fallback.md): the newer scan did not look at Red Hat's
+    advisories for the host (``matching.upstream_fixes`` is null: no
+    ``redhat`` data) -> not re-tested [``upstream_not_checked``]; the newer
+    scan has an ``ssh-package-update`` finding for the same package -> closed
+    [``superseded_by_distribution``]: the rebuild's own advisory appeared.
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
@@ -130,7 +136,12 @@ from urllib.parse import urlsplit
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
-from sussus.matching.distro import PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID, finding_package
+from sussus.matching.distro import (
+    PACKAGE_PLUGIN_ID,
+    REBOOT_PLUGIN_ID,
+    UPSTREAM_PLUGIN_ID,
+    finding_package,
+)
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -379,7 +390,7 @@ _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 def _ssh_gone(
     f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
 ) -> DiffEntry:
-    """Rules S1-S5 and SC of the module docstring."""
+    """Rules S1-S5, SC, SM and SU of the module docstring."""
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return not_retested("ssh_not_run", "")
@@ -405,12 +416,36 @@ def _ssh_gone(
     if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
     kernel_sources = matching.get("kernel_sources") or []
+    if f.plugin_id == UPSTREAM_PLUGIN_ID:
+        return _upstream_gone(f, new, matching, not_retested)
     package = finding_package(f.title) if f.plugin_id == PACKAGE_PLUGIN_ID else None
     kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
     if kernel and not matching.get("kernel"):
         return not_retested("kernel_not_matched", "")
     if package is not None and package in (matching.get("unchecked_sources") or []):
         return not_retested("module_not_checked", package)
+    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _upstream_gone(
+    f: Finding,
+    new: ScanSnapshot,
+    matching: dict[str, Any],
+    not_retested: Callable[[str, str], DiffEntry],
+) -> DiffEntry:
+    """Rule SU of the module docstring."""
+    if not matching.get("data") or matching.get("upstream_fixes") is None:
+        return not_retested("upstream_not_checked", str(matching.get("release") or ""))
+    package = finding_package(f.title)
+    if package is not None and package in (matching.get("unchecked_sources") or []):
+        return not_retested("module_not_checked", package)
+    if package is not None and any(
+        g.host == f.host
+        and g.plugin_id == PACKAGE_PLUGIN_ID
+        and finding_package(g.title) == package
+        for g in new.findings
+    ):
+        return DiffEntry(Change.CLOSED, f, reason="superseded_by_distribution")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 

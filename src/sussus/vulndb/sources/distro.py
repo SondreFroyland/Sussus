@@ -14,6 +14,11 @@ advisories)" (checked 2026-12-06), not from memory:
 * Red Hat, Rocky Linux, AlmaLinux: OSV's exports, as for Debian; binary RPM
   names, checked 2026-12-07 (docs/data-sources.md, "Checked for the RHEL
   family"; rules in docs/ssh-rpm.md).
+* SUSE and openSUSE: OSV's ``SUSE`` and ``openSUSE`` exports in one source
+  (records in both are read once); binary RPMs from
+  ``ecosystem_specific.binaries``, each at its own version, checked 2026-12-08
+  (docs/data-sources.md, "Checked for SUSE and openSUSE"; rules in
+  docs/ssh-suse.md).
 
 Every row keeps its advisory id. What the rows mean is decided at match time
 (``matching/distro.py``): a published advisory (DSA, DLA, DTSA, USN, Alpine)
@@ -40,7 +45,7 @@ from typing import Any
 
 from sussus.matching.pkgversion import BadVersion, PackageFormat, compare
 from sussus.net.sync_client import SyncClient
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import ADVISORY_CVES, VulnDb
 from sussus.vulndb.models import DistroFix
 from sussus.vulndb.source import SourceError, SyncResult
 
@@ -76,6 +81,10 @@ class Parsed:
     open_cves: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     records: int = 0
     skipped_modules: int = 0  # module rows whose record names no stream
+    # SUSE: an advisory's CVE ids, stored once (rows carry cve_id ADVISORY_CVES),
+    # and the ids already read (a record can be in both exports).
+    advisory_cves: dict[str, list[str]] = field(default_factory=dict)
+    ids: set[str] = field(default_factory=set)
     # RHEL 10: per (release, package, CVE) only the newest minor release's rows.
     _minor: dict[tuple[str, str, str], int] = field(default_factory=dict)
     _keys: dict[tuple[str, str, str], set[tuple[str, str, str, str]]] = field(default_factory=dict)
@@ -374,6 +383,134 @@ def parse_alma(doc: Any, out: Parsed) -> None:
     _parse_rpm_family(doc, out, _major_release(_ALMA_ECOSYSTEM, "almalinux"))
 
 
+# -- SUSE and openSUSE --------------------------------------------------------------
+#
+# ``affected.package.name`` is the source package; ``ecosystem_specific.binaries``
+# lists the binary RPMs of the update with their own versions (a subpackage can
+# have another version than its source: bash's libreadline7 is 7.0-...), so rows
+# are per binary at that version, and ``ranges[].fixed`` is not used. Which
+# ecosystems make a release (docs/ssh-suse.md section 1):
+#
+# * ``sles:15.N/<module>``: ``SUSE:Linux Enterprise Module for <Module> 15 SPN``
+#   (SLES 15 has no plain server ecosystem, and one binary can have other builds in
+#   another module: rpm-ndb in Public Cloud). A host is matched only against the
+#   modules whose ``sle-module-<module>-release`` package it has (``MODULES``);
+#   ``sles:15.N/ltss``: ``SUSE:Linux Enterprise Server 15 SPN-LTSS``, only for hosts
+#   with an LTSS product;
+# * ``sles:12.5`` / ``sles:12.5/ltss``: ``SUSE:Linux Enterprise Server 12 SP5``
+#   and its ``-LTSS``; ``sles:16.N``: ``SUSE:Linux Enterprise Server 16.N``;
+# * ``opensuse-leap:N.N``: ``openSUSE:Leap N.N``; ``opensuse-tumbleweed:rolling``.
+#
+# Older service packs and Leap releases are not stored (their hosts get os-eol).
+
+SUSE_PREFIXES = ("sles:", "opensuse-leap:", "opensuse-tumbleweed:")
+TUMBLEWEED_RELEASE = "opensuse-tumbleweed:rolling"
+SLES15_FIRST_SP = 4
+LEAP_FIRST = (15, 5)
+_SUSE_ID = re.compile(r"(?:SUSE|openSUSE)-(SU|RU|FU|OU)-[0-9]{4}:[0-9]{1,6}-[0-9]{1,3}")
+_SUSE_MODULE = re.compile(r"SUSE:Linux Enterprise Module for ([A-Za-z0-9 .+\-]{1,60}) 15 SP([0-9])")
+# OSV's module name -> the ``<module>`` of the module's release package
+# ``sle-module-<module>-release``: the release packages of SUSE:SLE-15-SP7:GA
+# (000release-packages on build.opensuse.org, read 2026-12-08), whose product
+# summaries name the modules ("Basesystem Module", "Python 3 Module" ...). Package
+# Hub is not here: which release package marks it was not checked.
+MODULES = {
+    "Basesystem": "basesystem",
+    "Certifications": "certifications",
+    "Confidential Computing Technical Preview": "confidential-computing",
+    "Containers": "containers",
+    "Desktop Applications": "desktop-applications",
+    "Development Tools": "development-tools",
+    "HPC": "hpc",
+    "Legacy": "legacy",
+    "Public Cloud": "public-cloud",
+    "Python 3": "python3",
+    "SAP Applications": "sap-applications",
+    "Server Applications": "server-applications",
+    "Systems Management": "systems-management",
+    "Transactional Server": "transactional-server",
+    "Web and Scripting": "web-scripting",
+}
+_SUSE_SERVER = re.compile(r"SUSE:Linux Enterprise Server (12|15) SP([0-9])(-LTSS)?")
+_SUSE_SERVER_16 = re.compile(r"SUSE:Linux Enterprise Server (16\.[0-9])")
+_LEAP = re.compile(r"openSUSE:Leap (1[5-9])\.([0-9])")
+
+
+def suse_release(ecosystem: str) -> str | None:
+    """The release key an ecosystem's rows belong to, or None when not stored."""
+    if ecosystem == "openSUSE:Tumbleweed":
+        return TUMBLEWEED_RELEASE
+    if match := _SUSE_MODULE.fullmatch(ecosystem):
+        module = MODULES.get(match[1])
+        if module is None or int(match[2]) < SLES15_FIRST_SP:
+            return None
+        return f"sles:15.{match[2]}/{module}"
+    if match := _SUSE_SERVER.fullmatch(ecosystem):
+        major, sp, ltss = match[1], int(match[2]), "/ltss" if match[3] else ""
+        if major == "15":  # only the LTSS stream: general support is per module
+            return f"sles:15.{sp}{ltss}" if ltss and sp >= SLES15_FIRST_SP else None
+        return f"sles:12.5{ltss}" if sp == 5 else None
+    if match := _SUSE_SERVER_16.fullmatch(ecosystem):
+        return f"sles:{match[1]}"
+    if match := _LEAP.fullmatch(ecosystem):
+        version = (int(match[1]), int(match[2]))
+        return f"opensuse-leap:{version[0]}.{version[1]}" if version >= LEAP_FIRST else None
+    return None
+
+
+def _binaries(entry: dict[str, Any]) -> list[tuple[str, str]]:
+    """(binary RPM, its version) of an affected entry's ``ecosystem_specific``."""
+    specific = entry.get("ecosystem_specific")
+    listed = specific.get("binaries") if isinstance(specific, dict) else None
+    out = []
+    for item in listed if isinstance(listed, list) else ():
+        if not isinstance(item, dict):
+            continue
+        for name, version in item.items():
+            if (
+                isinstance(name, str)
+                and isinstance(version, str)
+                and _RPM_PACKAGE.fullmatch(name)
+                and _VERSION.fullmatch(version)
+            ):
+                out.append((name, version))
+    return out
+
+
+def parse_suse(doc: Any, out: Parsed) -> None:
+    if not isinstance(doc, dict) or doc.get("withdrawn"):
+        return
+    if not str(doc.get("schema_version") or "1.0.0").startswith("1."):
+        return
+    record_id = doc.get("id")
+    if not isinstance(record_id, str) or record_id in out.ids:
+        return
+    match = _SUSE_ID.fullmatch(record_id)
+    if match is None:
+        return
+    cves = sorted(
+        {c for c in _strings(doc, "upstream") + _strings(doc, "related") if _CVE.fullmatch(c)}
+    )
+    if not cves and match[1] != "SU":
+        return  # a recommended, feature or optional update without a CVE
+    out.ids.add(record_id)
+    out.records += 1
+    cve_id = ADVISORY_CVES if cves else ""
+    stored = False
+    for entry in doc.get("affected") or ():
+        package = _package(entry, _RPM_PACKAGE)
+        if package is None:
+            continue
+        release = suse_release(package[0])
+        if release is None:
+            continue
+        for binary, version in _binaries(entry):
+            out.add_fix(DistroFix(release, binary, cve_id, record_id, "advisory", version))
+            stored = True
+    if stored and cves:
+        out.advisory_cves[record_id] = cves
+
+
 # -- archives ----------------------------------------------------------------------
 
 
@@ -571,6 +708,66 @@ class RockySource(_OsvZipSource):
 
     def parse(self, doc: Any, out: Parsed) -> None:
         parse_rocky(doc, out)
+
+
+class SuseSource:
+    """SUSE and openSUSE from OSV's two exports, which overlap (4,104 records,
+    identical, on 2026-12-08): read together, each record once."""
+
+    name = "suse"
+    ecosystems = ("SUSE", "openSUSE")
+    prefixes = SUSE_PREFIXES
+    size_hint = "about 51 MB and 23 MB"
+    attribution = (
+        "SUSE and openSUSE security data (https://www.suse.com/support/security/), via "
+        "OSV.dev (https://osv.dev), licensed CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/)."
+    )
+
+    def sync(
+        self, client: SyncClient, db: VulnDb, cache_dir: Path, progress: Callable[[str], None]
+    ) -> SyncResult:
+        cursor: dict[str, str] = {}
+        for ecosystem in self.ecosystems:
+            index = client.get(f"{OSV_BASE}{ecosystem}/modified_id.csv", max_bytes=MAX_INDEX)
+            if index.status != 200:
+                raise SourceError(f"{ecosystem} index: HTTP {index.status}")
+            head = _INDEX_HEAD.match(index.body)
+            if head is None:
+                raise SourceError(
+                    f"the {ecosystem} change index has no timestamp on its first line"
+                )
+            cursor[ecosystem] = head[1].decode("ascii")
+        stored = db.sync_state(self.name).cursor
+        if all(stored.get(e) == cursor[e] for e in self.ecosystems) and any(
+            db.distro_releases(p) for p in self.prefixes
+        ):
+            return SyncResult(self.name, False, 0, "indexes as of " + ", ".join(cursor.values()))
+        progress(f"downloading the SUSE and openSUSE exports ({self.size_hint})")
+        parsed = Parsed("rpm")
+        for ecosystem in self.ecosystems:
+            download = client.download(
+                f"{OSV_BASE}{ecosystem}/all.zip", cache_dir / f"{ecosystem}.zip", max_bytes=MAX_ZIP
+            )
+            try:
+                for doc in zip_docs(download.path):
+                    parse_suse(doc, parsed)
+            except zipfile.BadZipFile as exc:
+                raise SourceError(f"the {ecosystem} export is not a valid zip: {exc}") from None
+            finally:
+                download.path.unlink(missing_ok=True)
+        releases = sorted({key[0] for key in parsed.fixes})
+        if not releases:
+            raise SourceError("the exports hold no release this adapter reads")
+        with db.transaction():
+            written = db.replace_distro(
+                self.prefixes, parsed.fixes.values(), {}, parsed.advisory_cves, source=self.name
+            )
+            db.set_sync_state(
+                self.name, cursor=cursor, records=written, detail="releases: " + " ".join(releases)
+            )
+        detail = f"{parsed.records} records, indexes as of " + ", ".join(cursor.values())
+        return SyncResult(self.name, True, written, detail)
 
 
 class AlmaSource(_OsvZipSource):

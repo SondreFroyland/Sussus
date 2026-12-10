@@ -2917,7 +2917,50 @@ new lab host .186.
   said "when you press Start" on the resume form too; the summary did not show which target
   logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
   kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
-  per page in the console). Not run against the lab webapp (.130/.131).
+  per page in the console).
+- Lab webapp (.130/.131, cloud scratch lab, same day): level full from the New-scan form,
+  the session cookie on .130 only, with a marker cookie added to the session file. The
+  operator's cookie reached every web-stage request to .130 and no request to .131; .130's
+  forms were accepted (14), .131's refused (0 stored); the scan completed after Stop and
+  Resume. Four .131 requests carried the lab's `sid` from the contained browser's own jar
+  (the app sets it on `/app/` for anyone): accepted as browser behaviour, not the
+  operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
+  hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
+- The owner then asked for an exclude field: "Paths never requested" writes `exclude` on
+  every web target (one list, like form paths). The builder checks each prefix against the model's own pattern (`web._PATH`)
+  first, so the form shows "excluded path X: write a path prefix that starts with /"
+  instead of the regular expression. The engagement summary lists excluded paths. In the
+  same lab run with `/app/private/` excluded, neither target saw a request under it.
+- Then per target too: a second field takes one line per target, `<base URL> <path> ...`,
+  the URL checked as for session targets (one of the web targets, written the same way).
+  A target's list is the shared paths, then its own, each once; more than the model's 50
+  is named per target before the model would refuse it. A text field rather than a row
+  per target: the targets are already one text field, and a line keeps URL and paths
+  together without the form having to know the target list before it is submitted.
+  Lab run (same scratch lab and walk-through, `/app/private/` excluded on .130 only):
+  .130 saw no request under it, .131 requested `/app/private/notes` (the positive control
+  in the same scan); the rest as before (cookie on .130 only, 14 forms stored there, none
+  on .131, Stop/Resume, value in no file).
+- `sussus new` asks the same (owner's request): the shared paths after the web environment,
+  then one question per target when there are several. Each answer is checked as it is
+  typed (`builder.exclude_path_problems`) and asked again, as the wizard does for scope
+  entries; a single target gets no second question, the shared one already covers it.
+- And the session cookie (owner's request): `sussus new` asks per web target "test it
+  logged in?" (a yes/no each, default no), so the cookie's origins are exactly the ones
+  answered yes. Starting at once with such a target asks for the session file's path and
+  reads it with `read_session_file` (a refused file is named and asked again; Enter starts
+  nothing and prints the `sussus scan` command with `--web-session-file <PATH>`), the same
+  as the web UI's confirmation page. Tested in `tests/unit/test_wizard.py` against two local
+  servers: the cookie at the marked one, none at the other, the value in no file or output.
+- Windows (2026-12-09, a throwaway branch with its own workflow, deleted afterwards):
+  ruff, mypy and pytest on windows-2025 (Python 3.13 and 3.12) and windows-2022 (3.12),
+  5 914 passed and 67 skipped on each; then `sussus new` as a console process (answers on
+  stdin, the engagement id typed once the dry run named it) with a shared and a per-target
+  excluded path and the session cookie on one of two local servers: the cookie reached
+  only that one, neither saw a shared-excluded path, the per-target path was requested
+  only where it was not excluded, the value in no file or output. File modes are not
+  checked on Windows (`web/session.py` checks POSIX modes only), so the chmod refusal was
+  not part of it.
 
 ### LDAP anonymous access (2026-12-08)
 
@@ -3085,6 +3128,20 @@ a scratch network (Nmap 7.94, Samba 4.19.5 with SMB1 off, the Windows fixture da
 the Zerologon match before, none after. By diff's coverage rules the old match should show as
 "not re-tested" after the change, not "closed" (not run).
 
+### Authenticated SSH for SUSE and openSUSE (2026-12-08)
+
+Built from `docs/ssh-suse.md` (approved): source `suse` (OSV's `SUSE` and `openSUSE`
+exports in one sync, CC BY 4.0), release keys `sles:<sp>/<module>`, `sles:<sp>/ltss`,
+`sles:12.5`, `sles:16.N`, `opensuse-leap:N.N`, `opensuse-tumbleweed:rolling`; each binary
+judged at its own version from `ecosystem_specific.binaries`. Two changes from the note,
+both from the data: a SLES 15 host is matched only against the modules it has
+(`sle-module-*-release` in the rpm list; rpm-ndb has other builds in Public Cloud), and
+LTSS is read from the `sles-ltss-release` package, so no new command. vulndb schema 3
+adds `distro_advisory_cve` (rows with `cve_id` `*`), 154,104 rows for the full exports.
+Recorded hosts equal zypper (Leap 15.6, 16.0 less three CVEs OSV lacks, Tumbleweed,
+SLES 15 SP6 with and without LTSS). Lab host .187 (Leap 15.6) joins the SSH lab tests;
+checked on a scratch network, not yet in the lab job (doc section 9).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
@@ -3117,3 +3174,151 @@ the Zerologon match before, none after. By diff's coverage rules the old match s
   control.
 - Source documentation marked "still to verify" above is not yet confirmed and nothing will be
   implemented from memory.
+
+### Real-world check on GitHub runners: Rocky source names and epochs (2026-12-09)
+
+What ran: a throwaway workflow (branch `realworld-check`; this session cannot delete branches, the owner deletes it) on
+GitHub's `ubuntu-24.04` runners:
+
+- a real `db sync` of each distribution source;
+- an SSH self-scan of the runner, level config with `sudo: true`, compared with `apt list --upgradable`;
+- booted Rocky 9.4 and AlmaLinux 9.4 cloud images (vault, SHA-256 checked) under QEMU/KVM, set up by cloud-init. The setup was a scan account with a `restrict,from="10.0.2.2"` key, the sudo rule, a pinned host key, and an admin account `ops` for the comparison. These hosts were compared with `dnf updateinfo list --security`.
+
+**Sync** (runner, one source at a time):
+
+| Source | Time | Database after |
+|---|---|---|
+| kev | 2 s | 2 MB |
+| epss | 3 s | 18 MB |
+| eol | 1 s | 19 MB |
+| debian | 9 s | 44 MB |
+| ubuntu | 93 s | 201 MB |
+| alpine | 3 s | 212 MB |
+| redhat | 17 s | 314 MB |
+| rocky | 3 s | 327 MB |
+| almalinux | 7 s | 377 MB |
+
+The resulting `distro_fix` table has 3,081,726 rows.
+
+**Each scan took 3 to 6 s.**
+
+**Rocky 9.4: two data facts the design note missed** (`docs/ssh-rpm.md` section 2, now corrected). At first Sussus found 71 source packages against dnf's 87.
+
+- Most of Rocky's records name only the source RPM (`bzip2`, `icu`, `attr`, `kernel` 132 times against `kernel-core` 34). Red Hat's and Alma's records name binaries.
+  - The host had `bzip2-libs`, `libicu` and `libattr`, so their fixes were never looked up.
+  - Every binary is now matched by its own name and by its source RPM's name. They share epoch, version and release, so a source row's fixed version holds for the binary.
+- Rocky's export keeps only the last digit of an epoch, as compared with Alma's export:
+
+  | Package | Rocky gives | Real epoch |
+  |---|---|---|
+  | `bind` | 2 | 32 |
+  | `dhcp`, `aspell` | 2 | 12 |
+  | `libpcap`, `tcpdump` | 4 | 14 |
+  | `qemu-kvm` | 5, 7, 8 | 15, 17, 18 |
+
+  No Rocky host could have had a `bind` finding.
+  - On a `rocky:` host, a one-digit fixed epoch that is the last digit of a longer installed epoch is now read as that epoch. An epoch never goes down, so this is safe.
+
+After both fixes, 84 of 87, both on the VM and in an offline replay of the same inventory against the full export. The three left are not matching faults:
+
+- RLSA-2023:2459 (kpartx) and RLSA-2023:6705 (procps-ng) are not in the OSV export;
+- `libldb` is built from `samba` since 9.8, and Rocky's row names `samba`.
+
+**AlmaLinux 9.4:**
+
+- Every one of dnf's 83 source packages was found.
+- Sussus also had `zstd` (ALSA-2026:109348, published 2026-12-07). `zstd 1.5.5-1.el9_9.1` is in the mirror's baseos, but that mirror's updateinfo (generated 09:45 the same day) does not list the advisory yet. Sussus is right here; dnf lags.
+
+On both VMs:
+
+- `kernel-reboot-pending` fired after `dnf upgrade kernel-core` without a reboot (positive control).
+- `sshd_config` is 0600, so the files were not read; `sshd -T` through sudo gave the values.
+- `sudo-nopasswd-all` named the planted `ops` and the image's own default user.
+- The advisory-id comparison is approximate (a finding names at most 20).
+
+**Ubuntu 24.04 runner** (1212 packages, kernel `7.0.0-1020-azure`):
+
+- 27 `ssh-package-update` findings and none that apt did not list.
+- apt listed 6 more source packages:
+  - `linux` (`linux-libc-dev`, `linux-tools-common`) is set aside by the S2 kernel rule, because the azure kernel runs.
+  - For `tar`, `popt`, `cups` and `libheif`, Canonical's OSV data (fetched the same evening) still lists the CVEs without a fix for 24.04; for `libxi` it lists only the older fix. The archive's `-security` pocket is ahead of the tracker. These CVEs are counted in `no_fix_cves` (3503), not findings.
+
+The config level found real settings on the runner image:
+
+- `sudo-nopasswd-all` for `runner` and `packer`;
+- `PasswordAuthentication yes` from `/etc/ssh/sshd_config.d/50-cloud-init.conf`, which the scan account cannot read and `sshd -T` showed;
+- 4265 world-writable paths under `/usr/share`. `find`'s output was cut at `max_output`.
+
+`visudo -c` fails on the image itself (`/etc/sudoers.d/runner` is 0644).
+
+### Weekly real-world check (2026-12-09)
+
+The one-off check above became workflow `realworld.yml` (`docs/realworld-check.md`). It runs every Monday and by hand.
+
+**What it runs.** Eight pinned cloud images (Debian 12 and 13, Ubuntu 22.04 and 24.04, Rocky 8 and 9, Alma 8 and 9) are booted under QEMU/KVM with a cloud-init scan account. Sussus scans each at level config with sudo, and `lab/realworld/compare.py` compares the result with apt or dnf.
+
+**When it fails.** The comparison does not use Sussus's matcher. A job fails only on one of these:
+
+- the database has a newer fix for the binary or its source package, and Sussus did not report it;
+- the login, the inventory or the release match fails;
+- the kernel control finds no `kernel-reboot-pending` after a newer kernel was installed without a reboot.
+
+Data that lags the archive is listed, but does not fail the job.
+
+**Choices:**
+
+- Old point releases are used on purpose, so that every image lacks 23 to 109 security updates.
+- A Sussus-only fix counts as confirmed when apt offers a newer build of one of its binaries from any suite. `apt list` shows only the newest candidate's suites.
+- Debian's signed kernel sources count as the kernel.
+
+**Checking the check:**
+
+- The Rocky 9.4 report from before the fix in the entry above gives 13 `matcher` entries. These are exactly the packages the fix added.
+- The first matrix run found two faults in the check itself, both fixed:
+  - Debian's kernel metapackage `linux-image-cloud-amd64` was filtered out as versioned;
+  - `linux-signed-amd64` was not counted as the kernel.
+- The second run was green on all eight images.
+- Every job has 0 `matcher` entries. The `data` entries are Rocky export gaps and Ubuntu rebuilds that no USN names.
+
+**Also in this change.** The `world-writable` count is marked "at least" when the output was cut or the 10,000-path cap was reached. On the GitHub runner, `max_output` had cut the list at 4265 paths.
+
+### Red Hat's advisories as a fallback for Rocky and AlmaLinux (2026-12-10)
+
+The design is in `docs/ssh-rhel-fallback.md`. The owner approved it with the recommended answers.
+
+**Why.** Rocky's OSV export misses some advisories, for example RLSA-2024:3214 for gmp and RLSA-2024:0131 for pixman, while dnf on the host lists them. Red Hat's export has the RHSA twin.
+
+**What was built.** On Rocky and AlmaLinux hosts, `ssh-package-upstream-fix` is reported with confidence Possible. A Red Hat row produces it only when all of these hold:
+
+- the advisory is an RHSA;
+- it has no RLSA or ALSA twin, by `YYYY:NNNN`, in the rebuild's own data;
+- the rebuild names no build at or above Red Hat's fix (compared without the epoch and without `.rocky.*`/`.alma.*`);
+- the fix is newer than the installed build;
+- the package is not the kernel and has no `ssh-package-update` finding.
+
+The finding never claims that the rebuild ships the fix. Diff rule SU closes it as `superseded_by_distribution` when the rebuild's own advisory appears, and does not re-test it without Red Hat data.
+
+**Changed on building.** The approved rule to skip rows built for an earlier minor release (`el9_2` on 9.4) was dropped. Its premise was wrong: the adapter stores only RHEL's main-stream ecosystems, so the suffix names the release the build was made on, not an EUS stream. RHEL 9.4 gets shim `15.8-4.el9_3`, and the rule hid that hit.
+
+**Checked.** The real-world inventories (run 48420222079), replayed against the exports of 2026-12-10, gave these fallback findings:
+
+- Rocky 8: 4, of which dnf lists gmp and pixman;
+- Rocky 9: 2;
+- Alma 8: 0;
+- Alma 9: 1.
+
+Not verified: whether Rocky's and Alma's repositories carry the five fixes that dnf does not list.
+
+### One summary per host for missing package updates (2026-12-10)
+
+The design is in `docs/report-package-summary.md`. The owner approved it with the recommended answers.
+
+**Why.** An old host gives 84 to 91 `ssh-package-update` findings. The report listed each one as a full article, and never stated the one action that fixes them all.
+
+**What was built** (`report/packages.py`):
+
+- **Summary per host.** Each host gets one summary: how many packages lack updates, the packages with KEV, how many have an EPSS of at least 0.1, the highest rating, one command, and "then reboot" when the kernel needs it. The summary appears in the SSH section and under the host.
+- **Findings section.** A package finding that is not in KEV, has an EPSS below 0.1, and is not in the top list goes into one `<details>` per host. Every article keeps its anchor.
+- **Unchanged:** findings, tiles, JSON and CSV rows, and the diff. JSON gets `ssh_hosts[].package_summary`.
+
+**Print.** Chromium does not print the content of a closed `<details>`. The print stylesheet opens it with `::details-content`. This was checked in Chromium 158: 12 of 12 articles printed with the rule, 7 without it.

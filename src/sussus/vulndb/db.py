@@ -25,9 +25,14 @@ from sussus.vulndb.models import (
     SyncState,
 )
 
-SCHEMA_VERSION = 2
-# Schema 1 lacks only the distro tables, which opening read-write adds.
-_UPGRADABLE = frozenset({1})
+SCHEMA_VERSION = 3
+# Schema 1 lacks the distro tables, schema 2 the advisory CVE table; opening
+# read-write adds them.
+_UPGRADABLE = frozenset({1, 2})
+# ``distro_fix.cve_id`` of a row whose CVE ids are in ``distro_advisory_cve``
+# (schema 3; SUSE, docs/ssh-suse.md section 6): one row per binary and advisory
+# instead of one per CVE.
+ADVISORY_CVES = "*"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -157,6 +162,15 @@ CREATE TABLE IF NOT EXISTS distro_open (
     cve_ids TEXT NOT NULL,
     PRIMARY KEY (release, package)
 ) WITHOUT ROWID;
+
+-- The CVE ids of an advisory whose distro_fix rows say cve_id '*' (schema 3).
+-- ``source`` is the adapter that wrote them, so it replaces only its own.
+CREATE TABLE IF NOT EXISTS distro_advisory_cve (
+    advisory TEXT NOT NULL,
+    cve_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    PRIMARY KEY (advisory, cve_id)
+) WITHOUT ROWID;
 """
 
 # Which rows of a CVE a source family owns, and therefore replaces on update.
@@ -205,8 +219,10 @@ class VulnDb:
         number = int(version[0])
         if number != SCHEMA_VERSION and not (read_only and number in _UPGRADABLE):
             raise ValueError(f"{path}: unsupported vulnerability database schema")
-        # A schema-1 file opened read-only has no distribution data yet.
+        # A schema-1 file opened read-only has no distribution data yet, a schema-2
+        # file no advisory CVE table (and so no '*' rows).
         self.has_distro = number >= 2
+        self.has_advisory_cves = number >= 3
 
     def close(self) -> None:
         self._db.close()
@@ -421,23 +437,30 @@ class VulnDb:
 
     def replace_distro(
         self,
-        prefix: str,
+        prefix: str | tuple[str, ...],
         fixes: Iterable[DistroFix],
         open_cves: Mapping[tuple[str, str], Iterable[str]],
+        advisory_cves: Mapping[str, Iterable[str]] | None = None,
+        source: str = "",
     ) -> int:
-        """Replace every distro row whose release starts with ``prefix`` (``debian:``).
+        """Replace every distro row whose release starts with ``prefix`` (``debian:``,
+        or several: ``("sles:", "opensuse-leap:")``).
 
-        ``open_cves`` maps (release, package) to CVE ids without a fix. Call
-        inside a transaction together with the sync state.
+        ``open_cves`` maps (release, package) to CVE ids without a fix.
+        ``advisory_cves`` maps an advisory to its CVE ids for rows whose
+        ``cve_id`` is :data:`ADVISORY_CVES`; they replace ``source``'s earlier
+        ones. Call inside a transaction together with the sync state.
         """
+        prefixes = (prefix,) if isinstance(prefix, str) else prefix
         for table in ("distro_fix", "distro_open"):
-            self._db.execute(f"DELETE FROM {table} WHERE release LIKE ? || '%'", (prefix,))  # noqa: S608
+            for one in prefixes:
+                self._db.execute(f"DELETE FROM {table} WHERE release LIKE ? || '%'", (one,))  # noqa: S608
         cursor = self._db.executemany(
             "INSERT OR REPLACE INTO distro_fix VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 (f.release, f.package, f.cve_id, f.advisory, f.kind, f.fixed, f.urgency)
                 for f in fixes
-                if f.release.startswith(prefix)
+                if f.release.startswith(prefixes)
             ),
         )
         count = cursor.rowcount
@@ -446,9 +469,21 @@ class VulnDb:
             (
                 (release, package, " ".join(sorted(set(cves))))
                 for (release, package), cves in open_cves.items()
-                if release.startswith(prefix)
+                if release.startswith(prefixes)
             ),
         )
+        if advisory_cves is not None:
+            if not source:
+                raise ValueError("advisory CVE ids need the source that owns them")
+            self._db.execute("DELETE FROM distro_advisory_cve WHERE source = ?", (source,))
+            self._db.executemany(
+                "INSERT OR REPLACE INTO distro_advisory_cve VALUES (?, ?, ?)",
+                (
+                    (advisory, cve, source)
+                    for advisory, cves in advisory_cves.items()
+                    for cve in sorted(set(cves))
+                ),
+            )
         return count
 
     # -- reads (used by the matcher) ----------------------------------------
@@ -467,12 +502,32 @@ class VulnDb:
     def distro_fixes(self, release: str, package: str) -> list[DistroFix]:
         if not self.has_distro:
             return []
+        if not self.has_advisory_cves:
+            rows = self._db.execute(
+                "SELECT release, package, cve_id, advisory, kind, fixed, urgency FROM distro_fix "
+                "WHERE release = ? AND package = ? ORDER BY cve_id, advisory",
+                (release, package),
+            )
+            return [DistroFix(*r) for r in rows]
+        # A '*' row stands for one row per CVE of its advisory (none left: "").
         rows = self._db.execute(
-            "SELECT release, package, cve_id, advisory, kind, fixed, urgency FROM distro_fix "
-            "WHERE release = ? AND package = ? ORDER BY cve_id, advisory",
-            (release, package),
+            "SELECT f.release, f.package, "
+            "CASE WHEN f.cve_id = ? THEN COALESCE(c.cve_id, '') ELSE f.cve_id END AS cve, "
+            "f.advisory, f.kind, f.fixed, f.urgency FROM distro_fix f "
+            "LEFT JOIN distro_advisory_cve c ON f.cve_id = ? AND c.advisory = f.advisory "
+            "WHERE f.release = ? AND f.package = ? ORDER BY cve, f.advisory",
+            (ADVISORY_CVES, ADVISORY_CVES, release, package),
         )
         return [DistroFix(*r) for r in rows]
+
+    def distro_advisories(self, release: str) -> set[str]:
+        """Every advisory id with a row in ``release`` (``RLSA-2024:3214``, ...)."""
+        if not self.has_distro:
+            return set()
+        rows = self._db.execute(
+            "SELECT DISTINCT advisory FROM distro_fix WHERE release = ?", (release,)
+        )
+        return {r[0] for r in rows}
 
     def distro_open(self, release: str, package: str) -> list[str]:
         """CVE ids the release's tracker lists for the package with no fix."""
@@ -670,6 +725,8 @@ class VulnDb:
         )
         if self.has_distro:
             tables += ("distro_fix", "distro_open")
+        if self.has_advisory_cves:
+            tables += ("distro_advisory_cve",)
         return {
             table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in tables

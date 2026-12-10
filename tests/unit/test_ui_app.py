@@ -1122,3 +1122,123 @@ def test_new_scan_sends_the_cookie_only_to_the_marked_target(
         f"http://127.0.0.1:{other_port}/": "none",
     }
     _assert_no_value(tmp_path)
+
+
+# -- excluded paths from the New-scan form ---------------------------------------------
+
+
+class _LinkHandler(http.server.BaseHTTPRequestHandler):
+    paths: ClassVar[list[str]] = []
+
+    def _answer(self, with_body: bool) -> None:
+        type(self).paths.append(self.path)
+        links = '<a href="/private/notes">p</a> <a href="/ok">ok</a>'
+        page = f"<html><head><title>t</title></head><body>{links}</body></html>".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        if with_body:
+            self.wfile.write(page)
+
+    def do_GET(self) -> None:
+        self._answer(True)
+
+    def do_HEAD(self) -> None:
+        self._answer(False)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def link_port() -> Iterator[int]:
+    _LinkHandler.paths = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _LinkHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def test_new_scan_exclude_is_written_shown_and_never_requested(
+    ui: UiApp, tmp_path: Path, link_port: int
+) -> None:
+    form = own_system_form(
+        link_port,
+        web_level="passive",
+        web_targets=f"http://127.0.0.1:{link_port}/",
+        web_exclude="/private/ /logout",
+    )
+    response = post(ui, "/new", form)
+    page = body(response)
+    assert "never requests /private/ /logout" in page  # the summary
+    pending = re.search(r'name="pending" value="([^"]+)"', page)
+    expect = re.search(r'data-expect="([^"]+)"', page)
+    assert pending and expect, page
+    fields = {"pending": pending.group(1), "confirm": expect.group(1)}
+    response = post(ui, "/start", fields)
+    assert response.status == 303, body(response)
+    engagement_id = expect.group(1)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    written = yaml.safe_load(
+        (tmp_path / "engagements" / engagement_id / "engagement.yaml").read_text("utf-8")
+    )
+    assert written["web"]["targets"][0]["exclude"] == ["/private/", "/logout"]
+    assert "/ok" in _LinkHandler.paths  # positive control: the crawl followed links
+    assert not [p for p in _LinkHandler.paths if p.startswith("/private/")], _LinkHandler.paths
+
+
+def test_new_scan_bad_exclude_is_refused_and_kept(ui: UiApp, http_port: int) -> None:
+    form = own_system_form(
+        http_port,
+        web_level="passive",
+        web_targets=f"http://127.0.0.1:{http_port}/",
+        web_exclude="private",
+    )
+    page = body(post(ui, "/new", form))
+    assert 'name="pending"' not in page
+    assert "excluded path private: write a path prefix that starts with /" in page
+    assert 'value="private"' in page
+
+
+def test_new_scan_exclude_per_target_only_on_that_target(
+    ui: UiApp, tmp_path: Path, link_port: int, cookie_port: int
+) -> None:
+    link, other = f"http://127.0.0.1:{link_port}/", f"http://127.0.0.1:{cookie_port}/"
+    form = own_system_form(
+        f"{link_port},{cookie_port}",
+        web_level="passive",
+        web_targets=f"{link}\n{other}",
+        web_exclude="/logout",
+        web_target_exclude=f"{link} /private/",
+    )
+    pending, engagement_id = preview(ui, form)
+    response = post(ui, "/start", {"pending": pending, "confirm": engagement_id})
+    assert response.status == 303, body(response)
+    scan_id = (response.header("Location") or "").rsplit("/", 1)[1]
+    assert _wait_for(ui, f"/api/scans/{engagement_id}/{scan_id}")["status"] == "completed"
+    written = yaml.safe_load(
+        (tmp_path / "engagements" / engagement_id / "engagement.yaml").read_text("utf-8")
+    )
+    excludes = {t["url"]: t.get("exclude") for t in written["web"]["targets"]}
+    assert excludes == {link: ["/logout", "/private/"], other: ["/logout"]}
+    assert "/ok" in _LinkHandler.paths  # positive control
+    assert not [p for p in _LinkHandler.paths if p.startswith("/private/")]
+
+
+def test_new_scan_exclude_for_an_unknown_target_is_refused_and_kept(
+    ui: UiApp, http_port: int
+) -> None:
+    form = own_system_form(
+        http_port,
+        web_level="passive",
+        web_targets=f"http://127.0.0.1:{http_port}/",
+        web_target_exclude="http://127.0.0.1:1/ /private/",
+    )
+    page = body(post(ui, "/new", form))
+    assert 'name="pending"' not in page
+    assert "excluded paths for http://127.0.0.1:1/: not one of the web targets" in page
+    assert ">http://127.0.0.1:1/ /private/</textarea>" in page

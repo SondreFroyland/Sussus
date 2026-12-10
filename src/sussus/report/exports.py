@@ -16,6 +16,7 @@ from typing import Any
 
 from sussus.findings.models import Severity
 from sussus.report.model import ReportData, ReportFinding
+from sussus.report.packages import package_summaries
 
 FORMAT = "sussus-report"
 # Bumped on a breaking change (a key removed, renamed or given another type).
@@ -100,6 +101,7 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
     # ones included: a consumer that drops them would lose data the scan has.
     every = [rf.finding for rf in report.all_findings()]
     verdicts = {v.host.address: v for v in report.verdicts}
+    summaries = {s.host: s for s in package_summaries(report)}
     return {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -133,7 +135,17 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
             for target in report.web_targets
         ],
         "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
-        "ssh_hosts": report.ssh_hosts,
+        # Each SSH host with open package findings gets its summary
+        # (docs/report-package-summary.md); the findings themselves are above.
+        "ssh_hosts": [
+            record
+            | (
+                {"package_summary": summaries[str(record.get("host"))].record()}
+                if str(record.get("host")) in summaries
+                else {}
+            )
+            for record in report.ssh_hosts
+        ],
     }
 
 

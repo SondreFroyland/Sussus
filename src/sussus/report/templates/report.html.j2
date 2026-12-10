@@ -115,6 +115,10 @@ article.finding {
   margin: 0 0 1.4rem;
 }
 .finding-head { break-inside: avoid; break-after: avoid; }
+.pkgsum { border-left: 3px solid var(--muted); padding: .1rem 0 .1rem .8rem; margin: .8rem 0; }
+.pkgsum p { margin: .25rem 0; }
+details.folded { margin: 1rem 0; }
+details.folded > summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
 .finding .kind { margin: 0 0 .2rem; font-size: .82em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .finding h3 { margin: 0 0 .2rem; }
 .finding .stored-title { margin: 0 0 .6rem; color: var(--muted); font-size: .92em; }
@@ -148,6 +152,8 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   h2, h3, h4 { break-after: avoid; }
   pre { break-inside: auto; }
   article.finding { break-inside: auto; }
+  details.folded::details-content { content-visibility: visible; display: contents; }
+  details.folded > summary { list-style: none; }
   .tiles, .meta, dl.facts { break-inside: avoid; }
   nav.toc a { text-decoration: none; color: var(--ink); }
   a[href^="http"]::after { content: " (" attr(href) ")"; color: var(--muted); font-size: .85em; overflow-wrap: anywhere; }
@@ -216,6 +222,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <div class="tile"><div class="n">{{ suppressed_count }}</div><div class="l">{{ t('suppressed_count') }}</div></div>
   {% endif %}
   </div>
+  {% if package_count_note %}<p class="small muted">{{ package_count_note }} <a href="#packages">{{ t('pkg_heading') }}</a></p>{% endif %}
 
   <h3>{{ t('risk_heading') }}</h3>
   {% for sentence in risk %}
@@ -369,6 +376,13 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   <p>{{ t('priority_text_3') }}</p>
 </section>
 
+{% macro package_summary(p) %}
+  <div class="pkgsum">
+    <p>{{ p.text }}{% if p.upstream %} {{ p.upstream }}{% endif %}</p>
+    <p class="small">{{ t('pkg_command') }} <code>{{ p.command }}</code>{% if p.command_all %} <span class="muted">{{ p.command_all }}</span>{% endif %}{% if p.reboot %}<br>{{ p.reboot }}{% endif %}</p>
+    <p class="small"><span class="muted">{{ t('pkg_top') }}:</span> {% for x in p.top %}<a href="#{{ x.anchor }}">{{ x.name }}</a> <span class="muted">({{ x.priority }})</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </div>
+{% endmacro %}
 {% macro finding_article(f) %}
   <article class="finding {{ f.css }}" id="{{ f.anchor }}">
     <div class="finding-head">
@@ -442,8 +456,16 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% if not findings %}
   <p class="muted">{{ t('findings_none') }}</p>
   {% endif %}
-  {% for f in findings %}
+  {% for f in findings_open %}
 {{ finding_article(f) }}
+  {% endfor %}
+  {% for g in findings_folded %}
+  <details class="folded">
+    <summary>{{ g.label }}</summary>
+    {% for f in g.findings %}
+{{ finding_article(f) }}
+    {% endfor %}
+  </details>
   {% endfor %}
 </section>
 
@@ -469,6 +491,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     {% if h.names %}<p class="small"><span class="muted">{{ t('h_names') }}:</span> <span class="mono">{{ h.names }}</span></p>{% endif %}
     {% if h.up %}<p class="small"><span class="muted">{{ t('h_up') }}:</span> {{ h.up }}</p>{% endif %}
     {% if h.note %}<p class="note small">{{ t('h_note') }}: {{ h.note }}</p>{% endif %}
+    {% if h.address in package_by_host %}{{ package_summary(package_by_host[h.address]) }}{% endif %}
     {% if h.services %}
     <table>
       <thead><tr><th>{{ t('col_port') }}</th><th>{{ t('col_service') }}</th><th>{{ t('col_product') }}</th><th>{{ t('col_version') }}</th><th>{{ t('col_cpe') }}</th></tr></thead>
@@ -502,6 +525,10 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
 <section id="ssh" class="major">
   <h2>{{ t('sec_ssh') }}</h2>
   <p>{{ t('ssh_intro') }}</p>
+  {% if package_summaries %}
+  <h3 id="packages">{{ t('pkg_heading') }}</h3>
+  {% for p in package_summaries %}{{ package_summary(p) }}{% endfor %}
+  {% endif %}
   <table>
     <thead><tr><th>{{ t('ssh_col_host') }}</th><th>{{ t('ssh_col_login') }}</th><th>{{ t('ssh_col_os') }}</th><th>{{ t('ssh_col_kernel') }}</th><th class="num">{{ t('ssh_col_packages') }}</th><th>{{ t('ssh_col_updates') }}</th>{% if ssh_config %}<th>{{ t('ssh_col_config') }}</th>{% endif %}<th>{{ t('ssh_col_commands') }}</th></tr></thead>
     <tbody>
@@ -512,8 +539,8 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td>{{ s.os }}</td>
         <td class="mono small">{{ s.kernel }}{% if s.kernel_package %}<br><span class="muted">{{ s.kernel_package }}</span>{% endif %}</td>
         <td class="num">{% if s.logged_in %}{{ s.packages }}{% if not s.complete %} <span class="flag">{{ t('ssh_incomplete') }}</span>{% endif %}{% endif %}</td>
-        <td class="small">{% if s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% elif s.logged_in and s.matched %}<span class="flag">{{ t('ssh_no_data') }}</span>{% endif %}</td>
-        {% if ssh_config %}<td class="small">{% if s.config %}{% if s.sshd_checked %}{{ t('ssh_sshd_checked') }}{% else %}<span class="flag">sshd_config: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sshd_reason }})</span>{% endif %}<br>{% if s.ww_checked %}{{ s.ww_count }} {{ t('ssh_ww_paths') }}{% if s.ww_partial %} <span class="flag">{{ t('ssh_partial') }}</span>{% endif %}{% else %}<span class="flag">find: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.ww_reason }})</span>{% endif %}{% if s.sudo %}<br>{% if s.sudo_checked %}{{ t('ssh_sudo_used') }}{% else %}<span class="flag">sudo: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sudo_reason }})</span>{% endif %}{% endif %}{% endif %}</td>{% endif %}
+        <td class="small">{% if s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% if s.upstream is not none %}<br><span class="muted">{{ s.upstream }} {{ t('ssh_upstream') }}</span>{% endif %}{% elif s.logged_in and s.matched %}<span class="flag">{{ t('ssh_no_data') }}</span>{% endif %}</td>
+        {% if ssh_config %}<td class="small">{% if s.config %}{% if s.sshd_checked %}{{ t('ssh_sshd_checked') }}{% else %}<span class="flag">sshd_config: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sshd_reason }})</span>{% endif %}<br>{% if s.ww_checked %}{% if s.ww_at_least %}&ge; {% endif %}{{ s.ww_count }} {{ t('ssh_ww_paths') }}{% if s.ww_partial %} <span class="flag">{{ t('ssh_partial') }}</span>{% endif %}{% else %}<span class="flag">find: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.ww_reason }})</span>{% endif %}{% if s.sudo %}<br>{% if s.sudo_checked %}{{ t('ssh_sudo_used') }}{% else %}<span class="flag">sudo: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sudo_reason }})</span>{% endif %}{% endif %}{% endif %}</td>{% endif %}
         <td class="mono small">{{ s.commands }}</td>
       </tr>
       {% if s.notes %}<tr><td></td><td colspan="{{ 7 if ssh_config else 6 }}" class="muted small">{{ s.notes|join('; ') }}</td></tr>{% endif %}

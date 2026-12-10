@@ -38,7 +38,8 @@ Red Hat's. They still get `os-eol`.
 
 | Fact | Rule |
 |---|---|
-| The records name **binary** RPMs (`openssl-libs`, `kernel-core`) | Each installed binary is matched by its own name. Findings stay one per **source RPM** (`openssl`), as for Debian, so the S2 finding id, title and diff rules hold. |
+| Red Hat's and AlmaLinux's records name **binary** RPMs (`openssl-libs`, `kernel-core`); most of Rocky's name only the **source** RPM (`bzip2`, `icu`, `kernel`; found 2026-12-09 on a booted Rocky 9.4, see section 10) | Each installed binary is matched by its own name and by its source RPM's name (a binary shares its source's epoch, version and release). Findings stay one per **source RPM** (`openssl`), as for Debian, so the S2 finding id, title and diff rules hold. |
+| Rocky's export keeps only the last digit of an epoch (`bind` 2 for 32, `dhcp` 2 for 12, `qemu-kvm` 7 for 17, `libpcap` 4 for 14; Alma and Red Hat give the full epoch) | On a `rocky:` host a one-digit fixed epoch that is the last digit of a longer installed epoch is read as that epoch (an epoch never goes down). |
 | Ids have a colon (`RHSA-2026:103486`) | The adapter's id pattern allows it; the advisory link is built from the id (`access.redhat.com/errata/`, `errata.rockylinux.org/`, `errata.almalinux.org/<major>/<id with '-'>.html`). |
 | CVEs are in `upstream`; 26 Rocky records have them in `related` only | CVE ids are read from `upstream` and `related`. |
 | Alma `ALBA`/`ALEA` are bug-fix and enhancement errata, almost never with a CVE | Records with no CVE are kept only for security advisories (`RHSA`, `RLSA`, `ALSA`), as a DSA without a CVE is today. `RHBA`/`RHEA`/`ALBA`/`ALEA` with a CVE are kept. |

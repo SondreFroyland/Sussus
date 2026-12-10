@@ -72,7 +72,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Not run on Windows/WSL. The web UI takes the session file's path since 2026-12-08
   (`_web_session` in `ui/app.py`); the New-scan form marks `session: cookie` targets
   (`web_session_targets`, each one of the form's web targets). Walked through in headless
-  Chromium (start, 0644 refused, Stop/Resume); not run against the lab webapp.
+  Chromium (start, 0644 refused, Stop/Resume), also against the lab webapp .130/.131 in a
+  cloud scratch lab (cookie only at .130; decision log entry of that name). The form also
+  writes `exclude`: shared paths (`web_exclude`) plus per-target lines
+  (`web_target_exclude`, "<url> <path> ..."); `sussus new` asks both, and per
+  target for `session: cookie`, then for the session file when it starts the scan
+  (`cli/wizard.py`, `cli.main._ask_session_file`). Both run on GitHub's Windows runners
+  (2026-12-09: pytest on windows-2025/2022, a `sussus new` console smoke test).
 - Connect-engine TLS (2026-12-04, branch `claude/stoic-mendel-va9u4c`): a plain-HTTP port
   whose HEAD answer is a known "wants TLS" 400 (or a bare 400 plus a completed handshake)
   gets `tls=True` (`banners.plain_http_refusal`, `ConnectScanner._detect_tls`); a silent
@@ -213,6 +219,25 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `nodejs:20`; `lab/sshauth/alma.Dockerfile`), SSH lab tests passed in a cloud scratch lab
   and in the lab job on `wsl-lab` (c7fbaaf: 29 passed, 4 skipped, pytest 26 minutes);
   no real `db sync` of the three (decision log "Authenticated SSH for the RHEL family").
+- Real-world check (2026-12-09, PR #30; decision log "Real-world check on GitHub runners"):
+  real `db sync` (all distro sources 2.3 minutes, 377 MB), SSH scans of an Ubuntu 24.04
+  runner and booted Rocky/Alma 9.4 VMs compared with apt/dnf. Rocky's records name source
+  RPMs and carry one-digit epochs (`bind` 2 for 32): both handled in `matching/distro.py`
+  (Rocky 71 -> 84 of dnf's 87). Alma equal to dnf; Ubuntu gaps are Canonical tracker lag.
+- Weekly real-world check (2026-12-09; `docs/realworld-check.md`): workflow `realworld.yml`
+  (Mondays and by hand) boots 8 pinned cloud images (Debian 12/13, Ubuntu 22.04/24.04,
+  Rocky 8/9, Alma 8/9) under QEMU on GitHub runners, scans them over SSH and compares with
+  apt/dnf (`lab/realworld/compare.py`: fails only on a fix the data has and Sussus missed,
+  or a missing `kernel-reboot-pending` after a kernel update). All 8 green (run 48420222079).
+  The world-writable count says "at least" when find's list was cut (`count_at_least`).
+- Red Hat fallback for Rocky/Alma (2026-12-10; design `docs/ssh-rhel-fallback.md`, approved;
+  decision log entry of that name): `ssh-package-upstream-fix` (Possible) from RHSA rows the
+  rebuild's own data lacks; diff rule SU; replayed on the real-world inventories (7 findings,
+  dnf lists 2). Not yet in a real-world workflow run.
+- Package summary per host in the report (2026-12-10; design `docs/report-package-summary.md`,
+  approved): `report/packages.py`, one summary per SSH host (count, KEV, EPSS >= 0.1, one
+  command, reboot), plain package findings folded into `<details>` (printed via
+  `::details-content`), JSON `ssh_hosts[].package_summary`.
 - LDAP (2026-12-08, branch `claude/nice-pasteur-n3z7rq`; decision log "LDAP anonymous access"):
   `ldap-anonymous-access` (56 checks): an anonymous simple bind (rule 3 exception), root DSE,
   on AD `(objectCategory=person)` first (High), else `(objectClass=*)` (Medium); at most 3
@@ -233,6 +258,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   "SMBv1 refused", not a release; `discovery/nmap_xml.py` drops that version and the CPE's,
   so no false `cve-version-match` (Zerologon) on Samba 4.11+. Verified on a scratch network
   with Samba 4.19.5.
+
+- SUSE/openSUSE (2026-12-08, branch `claude/ssh-suse`; design `docs/ssh-suse.md`,
+  approved): source `suse` (two OSV exports), vulndb schema 3 (`distro_advisory_cve`),
+  release keys per SLES module and LTSS (`sles:15.6/basesystem`, `sles:15.6/ltss`), modules
+  and LTSS read from the host's release packages, SUSE kernel flavours. Recorded hosts equal
+  zypper; lab host .187 (Leap 15.6) in the SSH lab tests: passed on a scratch network and in
+  the lab job on GitHub's runner (03a82bf: 30 passed, 4 skipped, pytest 46 minutes).
+  Merged with main's source-RPM lookup (`_rpm_fixes` per SLES stream).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

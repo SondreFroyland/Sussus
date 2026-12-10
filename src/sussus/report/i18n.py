@@ -283,6 +283,7 @@ _EN: dict[str, str] = {
     "label_cve_match": "Known vulnerability (version match)",
     "label_eol": "Unsupported software",
     "label_ssh_package": "Missing security update (authenticated)",
+    "label_ssh_upstream": "Fixed by Red Hat, not yet by the rebuild (authenticated)",
     "label_os_eol": "Unsupported operating system (authenticated)",
     "label_kernel_reboot": "Kernel update not active (authenticated)",
     "label_windows_kev": "Known exploited vulnerability (Windows release)",
@@ -334,6 +335,7 @@ _EN: dict[str, str] = {
     ),
     "ssh_missing": "packages missing updates",
     "ssh_no_fix": "CVEs without a fix yet",
+    "ssh_upstream": "fixed upstream (Red Hat)",
     "ssh_no_data": "no advisory data for this release",
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
@@ -347,7 +349,10 @@ _EN: dict[str, str] = {
         "Red Hat, Rocky Linux, AlmaLinux, SUSE and openSUSE hosts are matched per binary "
         "package (kernel packages at the running kernel) against advisories that list fixes "
         "only; a SLES host against the modules it has, and against LTSS only when an LTSS "
-        "product is installed."
+        "product is installed. Where Rocky Linux's or AlmaLinux's own advisories say nothing, "
+        "Red Hat's security advisories are read too: such a finding is Possible, because the "
+        "version compared is Red Hat's and whether the rebuild has released the fix is not "
+        "known ('fixed upstream')."
     ),
     "ssh_traces": (
         "A login leaves records on the host: the account, source address and key "
@@ -512,6 +517,8 @@ _EN: dict[str, str] = {
     "reason_command_failed": "The command the finding rests on did not complete",
     "reason_no_database": "The new scan had no advisory data for the host's release",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
+    "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
+    "reason_superseded_by_distribution": "The distribution's own advisory now covers the package",
     "reason_module_not_checked": "The new scan could not tell the package's module stream",
     "reason_config_not_checked": "The configuration check did not run in the new scan",
     # appendix
@@ -797,6 +804,7 @@ _NB: dict[str, str] = {
     "label_cve_match": "Kjent sårbarhet (versjonstreff)",
     "label_eol": "Programvare uten støtte",
     "label_ssh_package": "Manglende sikkerhetsoppdatering (autentisert)",
+    "label_ssh_upstream": "Rettet av Red Hat, ennå ikke av ombyggingen (autentisert)",
     "label_os_eol": "Operativsystem uten støtte (autentisert)",
     "label_kernel_reboot": "Kjerneoppdatering ikke aktiv (autentisert)",
     "label_windows_kev": "Aktivt utnyttet sårbarhet (Windows-utgave)",
@@ -847,6 +855,7 @@ _NB: dict[str, str] = {
     ),
     "ssh_missing": "pakker mangler oppdateringer",
     "ssh_no_fix": "CVE-er uten rettelse ennå",
+    "ssh_upstream": "rettet oppstrøms (Red Hat)",
     "ssh_no_data": "ingen advisory-data for denne versjonen",
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "
@@ -859,7 +868,10 @@ _NB: dict[str, str] = {
         "være upåvirket. Debian 11 og eldre dekkes bare av DSA- og DLA-varsler. Verter med "
         "Red Hat, Rocky Linux, AlmaLinux, SUSE og openSUSE sammenlignes per binærpakke "
         "(kjernepakker ved kjernen som kjører) med varsler som bare lister rettelser; en "
-        "SLES-vert med modulene den har, og med LTSS bare når et LTSS-produkt er installert."
+        "SLES-vert med modulene den har, og med LTSS bare når et LTSS-produkt er installert. "
+        "Der Rocky Linux' eller AlmaLinux' egne varsler ikke sier noe, leses også Red Hats "
+        "sikkerhetsvarsler: et slikt funn er Mulig, fordi versjonen som sammenlignes er Red "
+        "Hats, og det er ukjent om ombyggingen har sluppet rettelsen ('rettet oppstrøms')."
     ),
     "ssh_traces": (
         "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "
@@ -1026,6 +1038,8 @@ _NB: dict[str, str] = {
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
     "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
+    "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",
+    "reason_superseded_by_distribution": "Distribusjonens egen advisory dekker nå pakken",
     "reason_module_not_checked": "Den nye skanningen kunne ikke se pakkens modul-stream",
     "reason_config_not_checked": "Konfigurasjonssjekken ble ikke kjørt i den nye skanningen",
     "app_notes": "Merknader fra skanningen",

@@ -25,7 +25,12 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
-from sussus.matching.distro import OS_EOL_PLUGIN_ID, PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID
+from sussus.matching.distro import (
+    OS_EOL_PLUGIN_ID,
+    PACKAGE_PLUGIN_ID,
+    REBOOT_PLUGIN_ID,
+    UPSTREAM_PLUGIN_ID,
+)
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
@@ -72,6 +77,7 @@ _KIND_LABEL = {
     MATCH_PLUGIN_ID: "label_cve_match",
     EOL_PLUGIN_ID: "label_eol",
     PACKAGE_PLUGIN_ID: "label_ssh_package",
+    UPSTREAM_PLUGIN_ID: "label_ssh_upstream",
     OS_EOL_PLUGIN_ID: "label_os_eol",
     REBOOT_PLUGIN_ID: "label_kernel_reboot",
     ROOT_LOGIN_PLUGIN_ID: "label_sshd_config",
@@ -698,6 +704,13 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "release": _text(matching.get("release")),
                 "missing": _count(matching.get("packages_missing_updates")),
                 "no_fix": _count(matching.get("no_fix_cves")),
+                # Rocky and AlmaLinux: Red Hat's fixes the rebuild does not name;
+                # None when Red Hat's advisories were not read.
+                "upstream": (
+                    _count(matching.get("upstream_fixes"))
+                    if matching.get("upstream_fixes") is not None
+                    else None
+                ),
                 "kernel_package": _text(matching.get("kernel")),
                 # Level config (S3): whether each part ran, and why not.
                 "config": bool(config),

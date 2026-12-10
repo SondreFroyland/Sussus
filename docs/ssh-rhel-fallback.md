@@ -1,6 +1,8 @@
 # Authenticated SSH: Red Hat's advisories as a fallback for Rocky and AlmaLinux (design note)
 
-Status: **draft for the owner's approval** (2026-12-10).
+Status: **approved by the owner on 2026-12-10** with the recommended answers, and built
+(`matching/distro.py` `_upstream`). One change on building, explained in section 5: the
+older-stream rule (point 2.3) was dropped, because the data showed its premise was wrong.
 
 Builds on `docs/ssh-rpm.md`. There, section 1 decided that "each distribution is matched only
 against its own data", because Rocky and Alma rebuild packages and their version strings are
@@ -27,7 +29,7 @@ inventories of run 48420222079 (Rocky 8.9, Rocky 9.4, Alma 8.9, Alma 9.4, never 
 
 | Host | New findings | Of these RHSA | dnf lists it too |
 |---|---|---|---|
-| Rocky 8 | 5 | 4: gmp, pixman, shim, sos | gmp (RLSA-2024:3214) |
+| Rocky 8 | 5 | 4: gmp, pixman, shim, sos | gmp, pixman |
 | Rocky 9 | 3 | 2: cloud-init, shim | none |
 | Alma 8 | 1 | 0 | none |
 | Alma 9 | 1 | 1: ncurses (RHSA-2025:12876) | none |
@@ -39,8 +41,8 @@ inventories of run 48420222079 (Rocky 8.9, Rocky 9.4, Alma 8.9, Alma 9.4, never 
 - **None of them has a rebuilt fix in the distribution's export.** For every hit, the
   highest version Rocky/Alma's export names for that package is below Red Hat's fix
   (gmp: none, pixman `0.38.4-2.el8` against `-3.el8_9`, shim `15.6-1` against `15.8-4`).
-- **dnf agrees with one of seven RHSA hits.** dnf lists gmp (RLSA-2024:3214 exists in
-  Rocky's updateinfo but not in its OSV export). For the six others, the host's own
+- **dnf agrees with two of seven RHSA hits.** dnf lists gmp and pixman (RLSA-2024:3214
+  exists in Rocky's updateinfo but not in its OSV export). For the five others, the host's own
   repositories offer no advisory. Either the rebuild has not shipped (shim needs its own
   signing; sos and cloud-init are rebuilt with distribution patches), or it shipped
   without an advisory. Sussus cannot tell these apart: it reads the host and does not ask
@@ -66,9 +68,7 @@ inventories of run 48420222079 (Rocky 8.9, Rocky 9.4, Alma 8.9, Alma 9.4, never 
    - references: the RHSA and the CVEs.
 2. **Only RHSA rows** (Red Hat *security* advisories). RHBA and RHEA rows are left out,
    which removes libproxy and nss above.
-3. **Only rows for the host's own stream.** A fixed version whose `elN_M` suffix names a
-   minor release below the host's `VERSION_ID` is left out, because it is an EUS/older
-   stream build (nss above). A row without such a suffix counts.
+3. ~~**Only rows for the host's own stream.**~~ Dropped when built (section 5).
 4. **Only where the distribution's own data says nothing**:
    - not when its export has an advisory twin of the RHSA;
    - not when its export names any fixed version for the package at or above Red Hat's
@@ -108,3 +108,30 @@ inventories of run 48420222079 (Rocky 8.9, Rocky 9.4, Alma 8.9, Alma 9.4, never 
   Rocky's/Alma's repositories today. The finding text avoids claiming it either way.
 - How many hits a host that is kept up to date gets. The four images are 1-2 years old.
   An upgraded host should get close to none, since its packages are past most rows.
+
+## 5. As built (2026-12-10)
+
+- **The older-stream rule was dropped.** It assumed that a fixed version ending `el9_2`
+  on a 9.4 host comes from an EUS stream. The `redhat` adapter stores only RHEL's main
+  stream: `Red Hat:enterprise_linux:9::baseos`, with no minor release, while EUS
+  ecosystems name one and are skipped (`_redhat_release`). An `elN_M` suffix names the
+  minor release the build was made on, not a stream. RHEL 9's current shim is
+  `15.8-4.el9_3` (RHSA-2024:1903), and a 9.4 host gets that build too. The rule dropped
+  that real hit. The nss row it was meant for is an RHBA, and the RHSA-only rule already
+  leaves it out.
+- **Replayed on the real-world inventories** (run 48420222079, exports of 2026-12-10),
+  with `lab/realworld/compare.py`:
+
+| Host | Fallback findings | dnf lists them too |
+|---|---|---|
+| Rocky 8.9 | 4: gmp, pixman, shim, sos | gmp, pixman |
+| Rocky 9.4 | 2: cloud-init, shim | none |
+| Alma 8.9 | 0 | - |
+| Alma 9.4 | 1: ncurses | none |
+
+- **Report:** the SSH table's update cell gives "N fixed upstream (Red Hat)" when Red Hat's
+  data was read. The matching record has `upstream_fixes`, which is null when it was not
+  read.
+- **Diff:** rule SU in `report/diff.py`.
+- **Real-world check:** the Rocky and Alma jobs sync `redhat`. The summary gets a "Red Hat
+  fallback" line, and a data gap the fallback covers is marked.

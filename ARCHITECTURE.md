@@ -3223,3 +3223,30 @@ Data that lags the archive is listed, but does not fail the job.
 - Every job has 0 `matcher` entries. The `data` entries are Rocky export gaps and Ubuntu rebuilds that no USN names.
 
 **Also in this change.** The `world-writable` count is marked "at least" when the output was cut or the 10,000-path cap was reached. On the GitHub runner, `max_output` had cut the list at 4265 paths.
+
+### Red Hat's advisories as a fallback for Rocky and AlmaLinux (2026-12-10)
+
+The design is in `docs/ssh-rhel-fallback.md`. The owner approved it with the recommended answers.
+
+**Why.** Rocky's OSV export misses some advisories, for example RLSA-2024:3214 for gmp and RLSA-2024:0131 for pixman, while dnf on the host lists them. Red Hat's export has the RHSA twin.
+
+**What was built.** On Rocky and AlmaLinux hosts, `ssh-package-upstream-fix` is reported with confidence Possible. A Red Hat row produces it only when all of these hold:
+
+- the advisory is an RHSA;
+- it has no RLSA or ALSA twin, by `YYYY:NNNN`, in the rebuild's own data;
+- the rebuild names no build at or above Red Hat's fix (compared without the epoch and without `.rocky.*`/`.alma.*`);
+- the fix is newer than the installed build;
+- the package is not the kernel and has no `ssh-package-update` finding.
+
+The finding never claims that the rebuild ships the fix. Diff rule SU closes it as `superseded_by_distribution` when the rebuild's own advisory appears, and does not re-test it without Red Hat data.
+
+**Changed on building.** The approved rule to skip rows built for an earlier minor release (`el9_2` on 9.4) was dropped. Its premise was wrong: the adapter stores only RHEL's main-stream ecosystems, so the suffix names the release the build was made on, not an EUS stream. RHEL 9.4 gets shim `15.8-4.el9_3`, and the rule hid that hit.
+
+**Checked.** The real-world inventories (run 48420222079), replayed against the exports of 2026-12-10, gave these fallback findings:
+
+- Rocky 8: 4, of which dnf lists gmp and pixman;
+- Rocky 9: 2;
+- Alma 8: 0;
+- Alma 9: 1.
+
+Not verified: whether Rocky's and Alma's repositories carry the five fixes that dnf does not list.

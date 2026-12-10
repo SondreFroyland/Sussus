@@ -52,3 +52,16 @@ allow in a file name, so it is `_` in the file name only; each file is still byt
 |---|---|---|
 | `rocky9-slice.zip` | every record of the Rocky export above with an entry for `Rocky Linux:9` and a binary installed in `ssh/rocky99/packages` or in lab .183 | 167 |
 | `alma8-slice.zip` | every record of the AlmaLinux export above with an entry for `AlmaLinux:8` and a binary installed in `ssh/alma8-nodejs20/packages` or in lab .186 | 375 |
+| `suse-slice.zip`, `opensuse-slice.zip` | every record of OSV's `SUSE` and `openSUSE` exports (downloaded 2026-12-08, members byte-exact) with an entry, in the host's release, that lists a binary installed in `ssh/leap156-old`, `ssh/lab187` (`openSUSE:Leap 15.6`), `ssh/leap160-old` (`openSUSE:Leap 16.0`), `ssh/tumbleweed` (`openSUSE:Tumbleweed`) or `ssh/sle156` (a `Module for ... 15 SP6` or `Server 15 SP6-LTSS`) | 134, 393 |
+
+SUSE and openSUSE records (2026-12-08, `docs/ssh-suse.md`), members of the same exports:
+
+| File | Why it is here |
+|---|---|
+| `openSUSE-SU-2024_10106-1.json` (`ffdac38c09b1a340b2dc33590416676b`) | Tumbleweed bash: the range's `fixed` is libreadline7's `7.0-92.1`, bash's binary version `4.4-92.1` |
+| `SUSE-SU-2026_0230-1.json` (`807474dba8b178f026b1eacb692c1b0d`) | util-linux, several source packages in two SLES 15 SP7 modules |
+| `SUSE-SU-2026_0011-1.json` (`e92e9ec777ca2c7e512b04f4e7a83117`) | SLES 15 SP6-LTSS, SLES for SAP (not stored) and Leap 15.6 |
+| `SUSE-SU-2025_01582-1.json` (`e8c316a5777f6ee1e4d278145e84ccd5`) | a security update without a CVE; a five-digit, zero-padded number |
+| `SUSE-SU-2026_20232-1.json` (`2f9b23d093501d9664e1871fae6e56e0`) | withdrawn |
+| `SUSE-SU-2026_5633-1.json` (`60047afdc159a193fb09d33490ddc80d`) | Live Patching only: no stored release |
+| `SUSE-RU-2023_4416-1.json` (`bef5186e26d2ae02eb06cf7d7c2c1275`) | the one `SUSE-RU` without a CVE, skipped |

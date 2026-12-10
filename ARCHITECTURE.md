@@ -3070,6 +3070,20 @@ answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept
 by a unit test). Verified on a scratch network with the lab's images and addresses (doc
 section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
+### Authenticated SSH for SUSE and openSUSE (2026-12-08)
+
+Built from `docs/ssh-suse.md` (approved): source `suse` (OSV's `SUSE` and `openSUSE`
+exports in one sync, CC BY 4.0), release keys `sles:<sp>/<module>`, `sles:<sp>/ltss`,
+`sles:12.5`, `sles:16.N`, `opensuse-leap:N.N`, `opensuse-tumbleweed:rolling`; each binary
+judged at its own version from `ecosystem_specific.binaries`. Two changes from the note,
+both from the data: a SLES 15 host is matched only against the modules it has
+(`sle-module-*-release` in the rpm list; rpm-ndb has other builds in Public Cloud), and
+LTSS is read from the `sles-ltss-release` package, so no new command. vulndb schema 3
+adds `distro_advisory_cve` (rows with `cve_id` `*`), 154,104 rows for the full exports.
+Recorded hosts equal zypper (Leap 15.6, 16.0 less three CVEs OSV lacks, Tumbleweed,
+SLES 15 SP6 with and without LTSS). Lab host .187 (Leap 15.6) joins the SSH lab tests;
+checked on a scratch network, not yet in the lab job (doc section 9).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that

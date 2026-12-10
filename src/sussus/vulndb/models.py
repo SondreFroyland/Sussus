@@ -11,6 +11,7 @@ record's CNA container), ``adp:<shortName>`` (an ADP container such as
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -121,6 +122,12 @@ class DistroFix:
     binary RPM; ``kind`` is ``advisory``, or ``module`` for a module build, whose
     ``urgency`` then holds the module streams the advisory names
     (``nodejs:22``, space-separated; docs/ssh-rpm.md section 3).
+
+    SUSE (``sles:15.7/basesystem``, ``sles:15.6/ltss``, ``sles:12.5``, ``opensuse-leap:15.6``,
+    ``opensuse-tumbleweed:rolling``; docs/ssh-suse.md): ``package`` is the binary
+    RPM and ``fixed`` that binary's own version. Stored with ``cve_id`` ``*``
+    and the advisory's CVE ids once in ``distro_advisory_cve``; read back one
+    row per CVE.
     """
 
     release: str
@@ -152,8 +159,19 @@ class DistroFix:
         if head in ("ALSA", "ALBA", "ALEA"):
             major = self.release.removeprefix("almalinux:")
             return f"https://errata.almalinux.org/{major}/{self.advisory.replace(':', '-')}.html"
+        if head == "SUSE" and (m := _SUSE_ANNOUNCEMENT.fullmatch(self.advisory)):
+            # The ADVISORY reference of 23,717 of 23,928 SUSE records (2026-12-08).
+            kind, year, number, revision = m[1].lower(), m[2], m[3], m[4]
+            return (
+                "https://www.suse.com/support/update/announcement/"
+                f"{year}/suse-{kind}-{year}{number}-{revision}/"
+            )
         if not self.cve_id:
             return ""
+        if head == "openSUSE":
+            # openSUSE-SU records since 2024 link no announcement (Tumbleweed's have
+            # an ADVISORY reference without a URL): SUSE's page for the CVE.
+            return f"https://www.suse.com/security/cve/{self.cve_id}.html"
         if head in ("DEBIAN", "CVE"):
             return f"https://security-tracker.debian.org/tracker/{self.cve_id}"
         if head == "UBUNTU":
@@ -161,6 +179,9 @@ class DistroFix:
         if head == "ALPINE":
             return f"https://security.alpinelinux.org/vuln/{self.cve_id}"
         return ""
+
+
+_SUSE_ANNOUNCEMENT = re.compile(r"SUSE-(SU|RU|FU|OU)-([0-9]{4}):([0-9]{1,6})-([0-9]{1,3})")
 
 
 @dataclass(frozen=True, slots=True)

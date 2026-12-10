@@ -3070,6 +3070,21 @@ answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept
 by a unit test). Verified on a scratch network with the lab's images and addresses (doc
 section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
+### Authenticated SSH for SUSE and openSUSE (2026-12-08)
+
+Built from `docs/ssh-suse.md` (approved): source `suse` (OSV's `SUSE` and `openSUSE`
+exports in one sync, CC BY 4.0), release keys `sles:<sp>/<module>`, `sles:<sp>/ltss`,
+`sles:12.5`, `sles:16.N`, `opensuse-leap:N.N`, `opensuse-tumbleweed:rolling`; each binary
+judged at its own version from `ecosystem_specific.binaries`. Two changes from the note,
+both from the data: a SLES 15 host is matched only against the modules it has
+(`sle-module-*-release` in the rpm list; rpm-ndb has other builds in Public Cloud), and
+LTSS is read from the `sles-ltss-release` package, so no new command. vulndb schema 3
+adds `distro_advisory_cve` (rows with `cve_id` `*`), 154,104 rows for the full exports.
+Recorded hosts equal zypper (Leap 15.6, 16.0 less three CVEs OSV lacks, Tumbleweed,
+SLES 15 SP6 with and without LTSS). Lab host .187 (Leap 15.6) joins the SSH lab tests;
+checked on a scratch network, then in the lab job (GitHub's runner at 03a82bf, `wsl-lab`
+at 82d6e18: 30 passed, 4 skipped). Merged as PR #27.
+
 ### Scheduled scans (2026-12-08)
 
 Built from `docs/scheduled-scans.md` (approved): `sussus schedule add` asks for the
@@ -3119,3 +3134,79 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
   control.
 - Source documentation marked "still to verify" above is not yet confirmed and nothing will be
   implemented from memory.
+
+### Real-world check on GitHub runners: Rocky source names and epochs (2026-12-09)
+
+What ran: a throwaway workflow (branch `realworld-check`; this session cannot delete branches, the owner deletes it) on
+GitHub's `ubuntu-24.04` runners:
+
+- a real `db sync` of each distribution source;
+- an SSH self-scan of the runner, level config with `sudo: true`, compared with `apt list --upgradable`;
+- booted Rocky 9.4 and AlmaLinux 9.4 cloud images (vault, SHA-256 checked) under QEMU/KVM, set up by cloud-init. The setup was a scan account with a `restrict,from="10.0.2.2"` key, the sudo rule, a pinned host key, and an admin account `ops` for the comparison. These hosts were compared with `dnf updateinfo list --security`.
+
+**Sync** (runner, one source at a time):
+
+| Source | Time | Database after |
+|---|---|---|
+| kev | 2 s | 2 MB |
+| epss | 3 s | 18 MB |
+| eol | 1 s | 19 MB |
+| debian | 9 s | 44 MB |
+| ubuntu | 93 s | 201 MB |
+| alpine | 3 s | 212 MB |
+| redhat | 17 s | 314 MB |
+| rocky | 3 s | 327 MB |
+| almalinux | 7 s | 377 MB |
+
+The resulting `distro_fix` table has 3,081,726 rows.
+
+**Each scan took 3 to 6 s.**
+
+**Rocky 9.4: two data facts the design note missed** (`docs/ssh-rpm.md` section 2, now corrected). At first Sussus found 71 source packages against dnf's 87.
+
+- Most of Rocky's records name only the source RPM (`bzip2`, `icu`, `attr`, `kernel` 132 times against `kernel-core` 34). Red Hat's and Alma's records name binaries.
+  - The host had `bzip2-libs`, `libicu` and `libattr`, so their fixes were never looked up.
+  - Every binary is now matched by its own name and by its source RPM's name. They share epoch, version and release, so a source row's fixed version holds for the binary.
+- Rocky's export keeps only the last digit of an epoch, as compared with Alma's export:
+
+  | Package | Rocky gives | Real epoch |
+  |---|---|---|
+  | `bind` | 2 | 32 |
+  | `dhcp`, `aspell` | 2 | 12 |
+  | `libpcap`, `tcpdump` | 4 | 14 |
+  | `qemu-kvm` | 5, 7, 8 | 15, 17, 18 |
+
+  No Rocky host could have had a `bind` finding.
+  - On a `rocky:` host, a one-digit fixed epoch that is the last digit of a longer installed epoch is now read as that epoch. An epoch never goes down, so this is safe.
+
+After both fixes, 84 of 87, both on the VM and in an offline replay of the same inventory against the full export. The three left are not matching faults:
+
+- RLSA-2023:2459 (kpartx) and RLSA-2023:6705 (procps-ng) are not in the OSV export;
+- `libldb` is built from `samba` since 9.8, and Rocky's row names `samba`.
+
+**AlmaLinux 9.4:**
+
+- Every one of dnf's 83 source packages was found.
+- Sussus also had `zstd` (ALSA-2026:109348, published 2026-12-07). `zstd 1.5.5-1.el9_9.1` is in the mirror's baseos, but that mirror's updateinfo (generated 09:45 the same day) does not list the advisory yet. Sussus is right here; dnf lags.
+
+On both VMs:
+
+- `kernel-reboot-pending` fired after `dnf upgrade kernel-core` without a reboot (positive control).
+- `sshd_config` is 0600, so the files were not read; `sshd -T` through sudo gave the values.
+- `sudo-nopasswd-all` named the planted `ops` and the image's own default user.
+- The advisory-id comparison is approximate (a finding names at most 20).
+
+**Ubuntu 24.04 runner** (1212 packages, kernel `7.0.0-1020-azure`):
+
+- 27 `ssh-package-update` findings and none that apt did not list.
+- apt listed 6 more source packages:
+  - `linux` (`linux-libc-dev`, `linux-tools-common`) is set aside by the S2 kernel rule, because the azure kernel runs.
+  - For `tar`, `popt`, `cups` and `libheif`, Canonical's OSV data (fetched the same evening) still lists the CVEs without a fix for 24.04; for `libxi` it lists only the older fix. The archive's `-security` pocket is ahead of the tracker. These CVEs are counted in `no_fix_cves` (3503), not findings.
+
+The config level found real settings on the runner image:
+
+- `sudo-nopasswd-all` for `runner` and `packer`;
+- `PasswordAuthentication yes` from `/etc/ssh/sshd_config.d/50-cloud-init.conf`, which the scan account cannot read and `sshd -T` showed;
+- 4265 world-writable paths under `/usr/share`. `find`'s output was cut at `max_output`.
+
+`visudo -c` fails on the image itself (`/etc/sudoers.d/runner` is 0644).

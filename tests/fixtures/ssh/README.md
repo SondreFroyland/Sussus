@@ -47,3 +47,17 @@ recorded the same way (`os-release`, `packages`, `rpm-modules`), plus `dnf-secur
 sorted output of `dnf -q updateinfo list --security` run as root in the same container
 right after, against the live repositories. The matcher test expects the same source
 packages and advisories from the recorded slices (`tests/fixtures/vulndb/distro`).
+
+SUSE and openSUSE (2026-12-08, `docs/ssh-suse.md`): `packages` is the output of the `rpm`
+command's query string and `os-release` the image's file, read as root in the container.
+`zypper-security-cves` is the sorted set of CVE ids in the issue lists of the needed patches
+of `zypper --xmlout list-patches --category security`, run in the same container right
+after against the live repositories.
+
+| Folder | Image | State |
+|---|---|---|
+| `leap156-old` | `opensuse/leap:15.6@sha256:79be7751205ea84559990fb76b1bec71e38d6fad41c70a4f6c921b803b58f421` | libopenssl3 3.1.4-150600.5.33.1, libxml2-2 2.10.3-150500.5.23.1, libcurl4 8.6.0-150600.4.21.1, libsqlite3-0 3.44.0-150000.3.23.1 installed with `zypper install --oldpackage` |
+| `leap160-old` | `opensuse/leap:16.0@sha256:d6beaafc1474b65014958cc519a5cecaa4807e7c392cd147a7884375e6d29fff` | libopenssl3 3.5.0-160000.6.1, libxml2-2 2.13.8-160000.2.2, libsqlite3-0 3.50.4-160000.1.2, glibc 2.40-160000.2.2 the same way |
+| `tumbleweed` | `opensuse/tumbleweed@sha256:5f17437a9fade81a4a216cacf1996430daf83d62ea1bd55ed290bac0f5dff7ac` (snapshot 20261206) | stock; no `zypper-security-cves` (Tumbleweed is updated with `zypper dup`, not patches) |
+| `sle156` | `registry.suse.com/suse/sle15@sha256:c4bd6f1a43a3d80e9345e75a0e115e9a34daee55120ad4ba2f14d71bd29ba1eb` (SLES 15 SP6) | stock; zypper found no patch (empty file) |
+| `lab187` | lab image `sshauth-suse` (.187, `lab/sshauth/suse.Dockerfile`) | `packages` and `os-release` only, for the slices |

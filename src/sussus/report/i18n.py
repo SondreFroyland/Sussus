@@ -343,7 +343,11 @@ _EN: dict[str, str] = {
         "yet are only counted. Only the running kernel is matched. Ubuntu hosts are matched "
         "against the plain release: a fix published only in Ubuntu Pro counts as not fixed. "
         "Alpine publishes fixes only, so a package without an entry is not shown to be "
-        "unaffected. Debian 11 and older are covered by DSA and DLA advisories only."
+        "unaffected. Debian 11 and older are covered by DSA and DLA advisories only. "
+        "Red Hat, Rocky Linux, AlmaLinux, SUSE and openSUSE hosts are matched per binary "
+        "package (kernel packages at the running kernel) against advisories that list fixes "
+        "only; a SLES host against the modules it has, and against LTSS only when an LTSS "
+        "product is installed."
     ),
     "ssh_traces": (
         "A login leaves records on the host: the account, source address and key "
@@ -852,7 +856,10 @@ _NB: dict[str, str] = {
         "bare telt. Bare kjernen som kjører, blir sammenlignet. Ubuntu-verter sammenlignes med "
         "den vanlige utgaven: en rettelse som bare finnes i Ubuntu Pro, regnes som ikke "
         "rettet. Alpine publiserer bare rettelser, så en pakke uten oppføring er ikke vist å "
-        "være upåvirket. Debian 11 og eldre dekkes bare av DSA- og DLA-varsler."
+        "være upåvirket. Debian 11 og eldre dekkes bare av DSA- og DLA-varsler. Verter med "
+        "Red Hat, Rocky Linux, AlmaLinux, SUSE og openSUSE sammenlignes per binærpakke "
+        "(kjernepakker ved kjernen som kjører) med varsler som bare lister rettelser; en "
+        "SLES-vert med modulene den har, og med LTSS bare når et LTSS-produkt er installert."
     ),
     "ssh_traces": (
         "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "

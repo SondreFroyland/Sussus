@@ -2917,7 +2917,50 @@ new lab host .186.
   said "when you press Start" on the resume form too; the summary did not show which target
   logs in. Seen, not changed: the typed engagement id and the preview's audit head are not
   kept on a refused page (as for every refusal there), and the UI has no favicon (one 404
-  per page in the console). Not run against the lab webapp (.130/.131).
+  per page in the console).
+- Lab webapp (.130/.131, cloud scratch lab, same day): level full from the New-scan form,
+  the session cookie on .130 only, with a marker cookie added to the session file. The
+  operator's cookie reached every web-stage request to .130 and no request to .131; .130's
+  forms were accepted (14), .131's refused (0 stored); the scan completed after Stop and
+  Resume. Four .131 requests carried the lab's `sid` from the contained browser's own jar
+  (the app sets it on `/app/` for anyone): accepted as browser behaviour, not the
+  operator's session. The form writes no `exclude`, so `/app/private/` (excluded only in the
+  hand-written lab engagements) was crawled. Details in docs/web-app-testing.md 7.3.
+- The owner then asked for an exclude field: "Paths never requested" writes `exclude` on
+  every web target (one list, like form paths). The builder checks each prefix against the model's own pattern (`web._PATH`)
+  first, so the form shows "excluded path X: write a path prefix that starts with /"
+  instead of the regular expression. The engagement summary lists excluded paths. In the
+  same lab run with `/app/private/` excluded, neither target saw a request under it.
+- Then per target too: a second field takes one line per target, `<base URL> <path> ...`,
+  the URL checked as for session targets (one of the web targets, written the same way).
+  A target's list is the shared paths, then its own, each once; more than the model's 50
+  is named per target before the model would refuse it. A text field rather than a row
+  per target: the targets are already one text field, and a line keeps URL and paths
+  together without the form having to know the target list before it is submitted.
+  Lab run (same scratch lab and walk-through, `/app/private/` excluded on .130 only):
+  .130 saw no request under it, .131 requested `/app/private/notes` (the positive control
+  in the same scan); the rest as before (cookie on .130 only, 14 forms stored there, none
+  on .131, Stop/Resume, value in no file).
+- `sussus new` asks the same (owner's request): the shared paths after the web environment,
+  then one question per target when there are several. Each answer is checked as it is
+  typed (`builder.exclude_path_problems`) and asked again, as the wizard does for scope
+  entries; a single target gets no second question, the shared one already covers it.
+- And the session cookie (owner's request): `sussus new` asks per web target "test it
+  logged in?" (a yes/no each, default no), so the cookie's origins are exactly the ones
+  answered yes. Starting at once with such a target asks for the session file's path and
+  reads it with `read_session_file` (a refused file is named and asked again; Enter starts
+  nothing and prints the `sussus scan` command with `--web-session-file <PATH>`), the same
+  as the web UI's confirmation page. Tested in `tests/unit/test_wizard.py` against two local
+  servers: the cookie at the marked one, none at the other, the value in no file or output.
+- Windows (2026-12-09, a throwaway branch with its own workflow, deleted afterwards):
+  ruff, mypy and pytest on windows-2025 (Python 3.13 and 3.12) and windows-2022 (3.12),
+  5 914 passed and 67 skipped on each; then `sussus new` as a console process (answers on
+  stdin, the engagement id typed once the dry run named it) with a shared and a per-target
+  excluded path and the session cookie on one of two local servers: the cookie reached
+  only that one, neither saw a shared-excluded path, the per-target path was requested
+  only where it was not excluded, the value in no file or output. File modes are not
+  checked on Windows (`web/session.py` checks POSIX modes only), so the chmod refusal was
+  not part of it.
 
 ### LDAP anonymous access (2026-12-08)
 

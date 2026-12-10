@@ -67,12 +67,20 @@ from sussus.vulndb.models import DistroFix
 PACKAGE_PLUGIN_ID = "ssh-package-update"
 OS_EOL_PLUGIN_ID = "os-eol"
 REBOOT_PLUGIN_ID = "kernel-reboot-pending"
-PLUGIN_IDS = (PACKAGE_PLUGIN_ID, OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID)
-_PACKAGE_TITLE = re.compile(r"Security update(?:s missing| status unknown): (\S+) \(")
+UPSTREAM_PLUGIN_ID = "ssh-package-upstream-fix"
+PLUGIN_IDS = (PACKAGE_PLUGIN_ID, OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID, UPSTREAM_PLUGIN_ID)
+_PACKAGE_TITLE = re.compile(
+    r"(?:Security update(?:s missing| status unknown)|Fixed by Red Hat, not in .+?'s advisories)"
+    r": (\S+) \("
+)
+# Rebuilds that may read Red Hat's advisories where their own say nothing
+# (docs/ssh-rhel-fallback.md): os-release ID -> (advisory prefix, name).
+REBUILDS = {"rocky": ("RLSA", "Rocky Linux"), "almalinux": ("ALSA", "AlmaLinux")}
 
 
 def finding_package(title: str) -> str | None:
-    """The source package a ``ssh-package-update`` finding is about, from its title."""
+    """The source package a ``ssh-package-update`` or ``ssh-package-upstream-fix``
+    finding is about, from its title."""
     match = _PACKAGE_TITLE.match(title)
     return match[1] if match else None
 
@@ -214,6 +222,9 @@ class HostMatch:
     module_packages: int = 0
     modules_not_checked: int = 0
     unchecked_sources: list[str] = field(default_factory=list)
+    # Rocky and AlmaLinux: sources Red Hat has fixed and the rebuild's own
+    # advisories do not name (docs/ssh-rhel-fallback.md); None when not looked at.
+    upstream_fixes: int | None = None
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -230,6 +241,7 @@ class HostMatch:
             "module_packages": self.module_packages,
             "modules_not_checked": self.modules_not_checked,
             "unchecked_sources": list(self.unchecked_sources),
+            "upstream_fixes": self.upstream_fixes,
             "notes": list(self.notes),
         }
 
@@ -587,6 +599,7 @@ def _rpm_host(
     groups, _ = _rpm_groups(result, rules)
     kernel_image = _rpm_kernel_package(result, rules)
     unchecked: set[str] = set()
+    reported: set[str] = set()
     kernel_finding = None
     for name, group in sorted(groups.items()):
         verdicts = []
@@ -607,10 +620,8 @@ def _rpm_host(
         if not (verdict.missing or (verdict.unparsed and has_rows)):
             continue
         match.packages_missing_updates += 1
-        oldest = group.judged[0].version
-        for package in group.judged[1:]:
-            if _sorts("rpm", package.version, oldest) < 0:
-                oldest = package.version
+        reported.add(name)
+        oldest = _oldest(group)
         is_kernel = rules.kernel_group(name, kernel_image) and kernel_image is not None
         source = SourceGroup(name, oldest, list(group.judged))
         finding = _package_finding(db, result, release, source, verdict, now, kernel=is_kernel)
@@ -626,6 +637,8 @@ def _rpm_host(
             kernel_finding = finding if kernel_finding is None else kernel_finding
         match.findings.append(finding)
     match.unchecked_sources = sorted(unchecked)
+    if release.split(":", 1)[0] in REBUILDS:
+        _upstream(db, result, release, groups, reported, rules, kernel_image, match, now)
     if match.modules_not_checked:
         match.notes.append(
             f"{match.modules_not_checked} module package(s) not checked: their stream is not"
@@ -644,6 +657,79 @@ def _rpm_host(
             + " has no installed package (a container?): kernel packages were judged at their"
             " newest installed version"
         )
+
+
+def _oldest(group: _RpmGroup) -> str:
+    oldest = group.judged[0].version
+    for package in group.judged[1:]:
+        if _sorts("rpm", package.version, oldest) < 0:
+            oldest = package.version
+    return oldest
+
+
+_REBUILD_SUFFIX = re.compile(r"\.(?:rocky|alma)(?:\.[0-9][0-9.]*)?$")
+
+
+def _bare(version: str) -> str:
+    """A version without its epoch and a rebuild's own suffix (``.rocky.0.1``,
+    ``.alma.1``), to compare a rebuild's build with Red Hat's: Rocky's epochs may
+    be cut to one digit (``_rocky_epoch``)."""
+    epoch = _EPOCH.fullmatch(version)
+    return _REBUILD_SUFFIX.sub("", epoch[2] if epoch else version)
+
+
+def _upstream(
+    db: VulnDb,
+    result: SshHostResult,
+    release: str,
+    groups: dict[str, _RpmGroup],
+    reported: set[str],
+    rules: _KernelRules,
+    kernel_image: Package | None,
+    match: HostMatch,
+    now: datetime,
+) -> None:
+    """Red Hat's security advisories for what a rebuild's own do not cover
+    (docs/ssh-rhel-fallback.md section 2): RHSA rows only, without a twin
+    advisory in the rebuild's data, and only where the rebuild names no build
+    at or above Red Hat's fix. The ``redhat`` rows are RHEL's main stream only
+    (EUS and other minor-release ecosystems are not stored), so a fixed version
+    ending ``el9_3`` is the build a 9.4 host gets too (``shim``)."""
+    distro, major = release.split(":", 1)
+    prefix, name_of = REBUILDS[distro]
+    rhel = f"rhel:{major}"
+    if rhel not in db.distro_releases("rhel:"):
+        match.notes.append(
+            f"Red Hat fallback not used: no advisory data for {rhel} in the local database"
+            " (sync the redhat source)"
+        )
+        return
+    twins = {a.split("-", 1)[1] for a in db.distro_advisories(release) if a.startswith(prefix)}
+    match.upstream_fixes = 0
+    for name, group in sorted(groups.items()):
+        if name in reported or rules.kernel_group(name, kernel_image):
+            continue
+        verdicts = []
+        for package in group.judged:
+            rows = _rpm_rows(result, package, _rpm_fixes(db, rhel, package))
+            if not rows:
+                continue
+            builds = [_bare(f.fixed) for f in _rpm_fixes(db, release, package)]
+            rows = [
+                f
+                for f in rows
+                if f.advisory.startswith("RHSA-")
+                and f.advisory.split("-", 1)[1] not in twins
+                and not any(_sorts("rpm", b, _bare(f.fixed)) >= 0 for b in builds)
+            ]
+            if rows:
+                verdicts.append(judge("rpm", package.version, rows, ()))
+        verdict = _merge(verdicts)
+        if not verdict.missing:
+            continue
+        match.upstream_fixes += 1
+        source = SourceGroup(name, _oldest(group), list(group.judged))
+        match.findings.append(_upstream_finding(db, result, major, name_of, source, verdict, now))
 
 
 def _suse_streams(db: VulnDb, result: SshHostResult, release: str, match: HostMatch) -> list[str]:
@@ -837,6 +923,68 @@ def _package_finding(
         evidence=Evidence(summary=summary[:4000], excerpt=installed_text[:2000]),
         description=description,
         remediation=remediation,
+        references=tuple(Reference(url=u, title=_advisory_title(u)) for u in urls[:MAX_LISTED]),
+    )
+
+
+def _upstream_finding(
+    db: VulnDb,
+    result: SshHostResult,
+    major: str,
+    distro: str,
+    group: SourceGroup,
+    verdict: PackageVerdict,
+    now: datetime,
+) -> Finding:
+    binaries = sorted({p.name for p in group.binaries})
+    installed_text = _listed([f"{p.name} {p.version}" for p in group.binaries])
+    missing = sorted(verdict.missing, key=lambda m: (m.cve_id == "", m.cve_id, m.advisories))
+    cves = [m.cve_id for m in missing if m.cve_id]
+    newest = _newest("rpm", [m.fixed for m in missing])
+    advisories = sorted({a for m in missing for a in m.advisories})
+    rating = _rate(db, cves)
+    urls = list(dict.fromkeys(u for m in missing for u in m.urls))
+    summary = (
+        f"Installed {group.name} {group.version} ({distro} {major}); Red Hat's"
+        f" {'advisory' if len(advisories) == 1 else 'advisories'} {_listed(advisories)} for"
+        f" RHEL {major} name a newer fixed version, {newest};"
+        f" {distro}'s advisories in the local database name no such fix."
+    )
+    if cves:
+        summary += f" CVEs: {_listed(cves)}."
+    return Finding(
+        id=Finding.new_id(result.host, "tcp", None, UPSTREAM_PLUGIN_ID, f"upstream:{group.name}"),
+        host=result.host,
+        port=None,
+        plugin_id=UPSTREAM_PLUGIN_ID,
+        via="ssh:rpm",
+        first_seen=now,
+        last_seen=now,
+        title=(
+            f"Fixed by Red Hat, not in {distro}'s advisories: {group.name}"
+            f" (installed {group.version}, Red Hat fixed in {newest})"
+        ),
+        severity=rating.severity,
+        severity_source=rating.source,
+        cvss=rating.cvss,
+        cve=tuple(cves),
+        kev=rating.kev,
+        epss=rating.epss,
+        confidence=Confidence.POSSIBLE,
+        evidence=Evidence(summary=summary[:4000], excerpt=installed_text[:2000]),
+        description=(
+            f"Red Hat's security advisories for RHEL {major} state that {group.name}"
+            f" ({group.version} here) is affected and that {newest} or later fixes it"
+            f" ({len(cves)} CVE{'s' if len(cves) != 1 else ''}). {distro} rebuilds RHEL, but"
+            f" its own advisories name no fix for this yet. Whether {distro} has released the"
+            " update is not known (the version compared is Red Hat's), nor whether the"
+            " vulnerable code is used on this host."
+        ),
+        remediation=(
+            f"Check whether {distro} has released the update (on the host: dnf updateinfo"
+            f" info {advisories[0]}, or {distro}'s errata site). If it has, install it, for"
+            f" example: {_upgrade_hint('rpm', binaries)}. If not, the risk stays until it does."
+        ),
         references=tuple(Reference(url=u, title=_advisory_title(u)) for u in urls[:MAX_LISTED]),
     )
 

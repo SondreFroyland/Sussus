@@ -58,6 +58,9 @@ jobs:
         run: uv run pytest tests/integration --durations=15
         env:
           SUSSUS_LAB: "1"
+          # Without a terminal Python buffers pytest's progress: a job cancelled at its
+          # timeout (PR #31) logged nothing of the hour it ran.
+          PYTHONUNBUFFERED: "1"
       - name: Disk use after the lab
         if: always()
         run: df -h / && docker system df

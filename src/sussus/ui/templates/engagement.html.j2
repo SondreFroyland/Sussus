@@ -27,6 +27,34 @@
   {% endfor %}
   </tbody></table>
   {% else %}<p class="muted">–</p>{% endif %}
+  {% if notices %}
+  <h2>{{ t("notices") }}</h2>
+  <ul class="small">
+  {% for n in notices %}
+  <li><span class="mono">{{ n.at[:16].replace("T", " ") }}</span> {{ n.schedule }}: {{ n.headline }}
+    {% if n.new_findings or n.new_services or n.new_hosts or n.problems %}<ul>
+    {% for f in n.new_findings %}<li>{{ f.severity }}: {{ f.where }} {{ f.title }}</li>{% endfor %}
+    {% for s in n.new_services %}<li>open port: {{ s }}</li>{% endfor %}
+    {% for h in n.new_hosts %}<li>host: {{ h }}</li>{% endfor %}
+    {% for p in n.problems %}<li>{{ p }}</li>{% endfor %}
+    </ul>{% endif %}
+    {% if n.scan_id %}<a class="mono" href="/scans/{{ eng.info.id }}/{{ n.scan_id }}">{{ n.scan_id }}</a>{% endif %}
+  </li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+  {% if schedules %}
+  <h2>{{ t("schedules") }}</h2>
+  <p class="muted small">{{ t("schedules_help") }}</p>
+  <table class="list">
+  <thead><tr><th>{{ t("schedules") }}</th><th>{{ t("schedule_runs") }}</th><th>{{ t("schedule_hours") }}</th><th>{{ t("schedule_expires") }}</th><th>{{ t("schedule_last_run") }}</th></tr></thead>
+  <tbody>
+  {% for s in schedules %}
+  {% if s.problem %}<tr><td>{{ s.name }}</td><td colspan="4" class="small">{{ s.problem }}</td></tr>
+  {% else %}<tr><td>{{ s.name }}</td><td>{{ s.every }}</td><td>{{ s.hours }}</td><td>{{ s.expires }}</td><td class="small">{{ s.last or t("never") }}</td></tr>{% endif %}
+  {% endfor %}
+  </tbody></table>
+  {% endif %}
   {% if reports %}
   <h2>{{ t("reports_written") }}</h2>
   {% with engagement_id=eng.info.id %}{% include "_reports.html.j2" %}{% endwith %}

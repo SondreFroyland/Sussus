@@ -11,6 +11,7 @@ engagement:
   window:
     start: "2026-12-05T18:00:00+01:00"
     end: "2026-12-06T06:00:00+01:00"
+  # recurring: true                 # the agreement allows repeated, scheduled scans
 
 scope:
   include:

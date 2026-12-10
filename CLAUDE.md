@@ -266,6 +266,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   zypper; lab host .187 (Leap 15.6) in the SSH lab tests: passed on a scratch network and in
   the lab job on GitHub's runner (03a82bf: 30 passed, 4 skipped, pytest 46 minutes).
   Merged with main's source-RPM lookup (`_rpm_fixes` per SLES stream).
+
+- Scheduled scans (2026-12-08, branch `claude/scheduled-scans`; design
+  `docs/scheduled-scans.md`, approved): `sussus schedule add|list|show|remove|run|install`,
+  `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
+  `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
+  Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

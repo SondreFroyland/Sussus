@@ -63,6 +63,8 @@ from sussus.scan.profiles import (
     save_profile,
     select_plugins,
 )
+from sussus.schedule import model as schedule_model
+from sussus.schedule import notice as schedule_notice
 from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
 from sussus.service.report import FORMATS, ReportError, report_stem, write_reports
@@ -1055,6 +1057,24 @@ class UiApp:
             return self._render("error.html.j2", 422, title=t("error"), message=exc.message)
         scans = self._scans(engagement_id)
         reports = _report_groups(engagement_id, self._report_files(engagement_id))
+        schedules = []
+        for path, item in schedule_model.all_schedules(self.config.data_dir, engagement_id):
+            last = schedule_model.last_run(path)
+            schedules.append(
+                {"name": path.stem, "problem": item}
+                if isinstance(item, str)
+                else {
+                    "problem": "",
+                    "name": item.name,
+                    "every": item.every,
+                    "hours": item.hours,
+                    "expires": item.expires.date().isoformat(),
+                    "last": None if last is None else last.isoformat(timespec="minutes"),
+                }
+            )
+        notices = schedule_notice.read(
+            schedule_notice.notices_path(self.config.data_dir, engagement_id)
+        )[-5:]
         return self._render(
             "engagement.html.j2",
             eng=loaded.engagement,
@@ -1063,6 +1083,8 @@ class UiApp:
             scans=list(reversed(scans)),
             reports=reports,
             yaml_text=loaded.raw.decode("utf-8", "replace"),
+            schedules=schedules,
+            notices=list(reversed(notices)),
         )
 
     def _rescan_form(self, engagement_id: str, errors: list[str]) -> UiResponse:

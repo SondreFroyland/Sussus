@@ -3250,3 +3250,17 @@ The finding never claims that the rebuild ships the fix. Diff rule SU closes it 
 - Alma 9: 1.
 
 Not verified: whether Rocky's and Alma's repositories carry the five fixes that dnf does not list.
+
+### One summary per host for missing package updates (2026-12-10)
+
+The design is in `docs/report-package-summary.md`. The owner approved it with the recommended answers.
+
+**Why.** An old host gives 84 to 91 `ssh-package-update` findings. The report listed each one as a full article, and never stated the one action that fixes them all.
+
+**What was built** (`report/packages.py`):
+
+- **Summary per host.** Each host gets one summary: how many packages lack updates, the packages with KEV, how many have an EPSS of at least 0.1, the highest rating, one command, and "then reboot" when the kernel needs it. The summary appears in the SSH section and under the host.
+- **Findings section.** A package finding that is not in KEV, has an EPSS below 0.1, and is not in the top list goes into one `<details>` per host. Every article keeps its anchor.
+- **Unchanged:** findings, tiles, JSON and CSV rows, and the diff. JSON gets `ssh_hosts[].package_summary`.
+
+**Print.** Chromium does not print the content of a closed `<details>`. The print stylesheet opens it with `::details-content`. This was checked in Chromium 158: 12 of 12 articles printed with the rule, 7 without it.

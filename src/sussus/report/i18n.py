@@ -336,6 +336,22 @@ _EN: dict[str, str] = {
     "ssh_missing": "packages missing updates",
     "ssh_no_fix": "CVEs without a fix yet",
     "ssh_upstream": "fixed upstream (Red Hat)",
+    "pkg_heading": "Missing package updates per host",
+    "pkg_sentence": "{host}, {os}: {n} packages lack security updates.",
+    "pkg_kev": "{n} of them have a CVE in CISA's KEV catalog: {names}.",
+    "pkg_epss": "{n} have an EPSS of at least 0.1.",
+    "pkg_highest": "The highest rating among them: {severity}.",
+    "pkg_unrated": "None of them has a severity rating.",
+    "pkg_upstream": (
+        "{n} more are fixed by Red Hat but not yet in the rebuild's own advisories"
+        " (Possible, listed apart)."
+    ),
+    "pkg_command": "One command installs the updates:",
+    "pkg_command_all": "It installs every pending update, not only the security updates.",
+    "pkg_reboot": "Then reboot: the running kernel lacks updates or a newer one is installed.",
+    "pkg_top": "Ranked highest",
+    "pkg_folded": "{n} more package updates on {host}",
+    "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
     "ssh_no_data": "no advisory data for this release",
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
@@ -856,6 +872,27 @@ _NB: dict[str, str] = {
     "ssh_missing": "pakker mangler oppdateringer",
     "ssh_no_fix": "CVE-er uten rettelse ennå",
     "ssh_upstream": "rettet oppstrøms (Red Hat)",
+    "pkg_heading": "Manglende pakkeoppdateringer per vert",
+    "pkg_sentence": "{host}, {os}: {n} pakker mangler sikkerhetsoppdateringer.",
+    "pkg_kev": "{n} av dem har en CVE i CISAs KEV-katalog: {names}.",
+    "pkg_epss": "{n} har EPSS på minst 0,1.",
+    "pkg_highest": "Høyeste alvorlighetsgrad blant dem: {severity}.",
+    "pkg_unrated": "Ingen av dem har en alvorlighetsgrad.",
+    "pkg_upstream": (
+        "{n} til er rettet av Red Hat, men ennå ikke i ombyggingens egne varsler"
+        " (Mulig, listet for seg)."
+    ),
+    "pkg_command": "Én kommando installerer oppdateringene:",
+    "pkg_command_all": (
+        "Den installerer alle ventende oppdateringer, ikke bare sikkerhetsoppdateringene."
+    ),
+    "pkg_reboot": (
+        "Start deretter på nytt: kjernen som kjører mangler oppdateringer, eller en nyere"
+        " er installert."
+    ),
+    "pkg_top": "Rangert høyest",
+    "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
+    "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
     "ssh_no_data": "ingen advisory-data for denne versjonen",
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "

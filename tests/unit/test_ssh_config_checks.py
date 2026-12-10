@@ -24,7 +24,7 @@ from sussus.ssh.checks import (
 )
 from sussus.ssh.config import sshd_record, world_writable_record
 from sussus.ssh.inventory import CommandRun, SshHostResult
-from sussus.ssh.parse import parse_find0
+from sussus.ssh.parse import MAX_PATHS, parse_find0
 from sussus.ssh.sshd_config import includes_stock_dropins
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
@@ -170,3 +170,24 @@ def test_not_logged_in_has_no_findings() -> None:
     result = recorded("lab180")
     result.status = "auth_failed"
     assert config_findings(result, NOW) == []
+
+
+def test_a_cut_list_gives_a_lower_bound() -> None:
+    # An Ubuntu 24.04 GitHub runner (2026-12-09): 4265 paths before max_output cut find's list.
+    run = CommandRun("world-writable", None, 300, truncated=True)
+    record = world_writable_record(run, b"/usr/share\0/usr/share/x\0/usr/sha")
+    assert record["count"] == 2 and record["count_at_least"] is True
+    result = SshHostResult("10.0.0.9", "ok")
+    result.config = {"world_writable": record}
+    (finding,) = config_findings(result, NOW)
+    assert finding.title == "World-writable system paths (at least 2)"
+    assert "listed at least 2 world-writable" in finding.evidence.summary
+    whole = world_writable_record(CommandRun("world-writable", 0, 20), b"/usr/share\0")
+    assert whole["count_at_least"] is False
+
+
+def test_the_path_cap_gives_a_lower_bound() -> None:
+    output = b"".join(b"/usr/p%d\0" % i for i in range(MAX_PATHS + 5))
+    record = world_writable_record(CommandRun("world-writable", 0, len(output)), output)
+    assert record["count"] == MAX_PATHS and record["count_at_least"] is True
+    assert record["partial"] == f"only the first {MAX_PATHS} paths were read"

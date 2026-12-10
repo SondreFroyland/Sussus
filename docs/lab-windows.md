@@ -164,7 +164,9 @@ database:
 
 Seen on the way, not part of this work: every Samba 4.19 host that Nmap labels "Samba
 smbd 4.6.2" gets a Possible `cve-version-match` for CVE-2020-1472 (Zerologon also names
-Samba), from Nmap's generic version guess. The lab test does not assert on it.
+Samba), from Nmap's generic version guess. The lab test does not assert on it. Fixed
+afterwards: Nmap's "4.6.2" (and "4") for Samba is no version (decision log "Samba without
+SMB1").
 
 The lab job on `wsl-lab` passed with them at ae22cde (PR #26, 2026-12-08: 30 passed, 4
 skipped, pytest 29 minutes 42 s; `test_windows_checks_on_samba_and_the_replay` 130 s).

@@ -3113,6 +3113,21 @@ answers with the lab address (`lab/netsvc/winreplay/make_conversations.py`, kept
 by a unit test). Verified on a scratch network with the lab's images and addresses (doc
 section 7), then in the lab job on `wsl-lab` (ae22cde: 30 passed, 4 skipped).
 
+### Samba without SMB1: Nmap's "4.6.2" is no version (2026-12-08)
+
+The Windows lab showed every Samba 4.19 host that refuses SMBv1 with a Possible
+`cve-version-match` for CVE-2020-1472 (Zerologon also names Samba). Nmap's -sV gave
+"Samba smbd 4.6.2" and `cpe:/a:samba:samba:4.6.2`: in nmap-service-probes (7.94, line
+13842) that match is Samba's answer to the SMBv1 NEGOTIATE probe with dialect index
+0xFFFF, i.e. "every SMBv1 dialect refused", which every Samba since 4.11 gives by default
+(4.11.0 release notes: `server min protocol` now SMB2_02). Nmap's current probe file
+names the same answer "4" (`cpe:/a:samba:samba:4`), which falls inside ranges such as
+"< 4.10.18" just the same. `discovery/nmap_xml.py` now keeps the product, drops these two
+versions from the service and from Nmap's CPE, and says why in `extra_info`. Checked on
+a scratch network (Nmap 7.94, Samba 4.19.5 with SMB1 off, the Windows fixture database):
+the Zerologon match before, none after. By diff's coverage rules the old match should show as
+"not re-tested" after the change, not "closed" (not run).
+
 ### Authenticated SSH for SUSE and openSUSE (2026-12-08)
 
 Built from `docs/ssh-suse.md` (approved): source `suse` (OSV's `SUSE` and `openSUSE`

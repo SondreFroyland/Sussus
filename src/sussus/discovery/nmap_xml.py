@@ -67,6 +67,16 @@ _OTHER_STATES: Final[frozenset[str]] = frozenset(
 _INVALID_CHAR_REF: Final = re.compile(rb"&#x0{0,6}(?:[0-8bBcCeEfF]|1[0-9a-fA-F]);")
 _CPE_URI: Final = re.compile(r"cpe:/[aho][\x21-\x7e]{0,250}")
 
+# Version strings Nmap prints that name no release. nmap-service-probes matches
+# Samba's answer to the SMBv1 NEGOTIATE probe with dialect index 0xFFFF (it refuses
+# every SMBv1 dialect: SMB1 off, the default since Samba 4.11) as "Samba smbd 4.6.2"
+# (Nmap 7.94, line 13842, cpe:/a:samba:samba:4.6.2) or "4" (the current master's
+# file, cpe:/a:samba:samba:4). Every SMB1-less Samba gets it, 4.19 included (the
+# Windows lab, 2026-12-08), and it matched Samba CVE ranges such as Zerologon's. The
+# product is kept; the version, and the version in Nmap's CPE, are not.
+_NOT_A_VERSION: Final = {("Samba smbd", "4.6.2"), ("Samba smbd", "4")}
+_NOT_A_VERSION_NOTE: Final = "SMBv1 refused; Nmap's version {version} names no Samba release"
+
 # An HTTP/1.x status line at the start of a probe response in a service
 # fingerprint. Nmap writes each response as %r(<probe>,<length in hex>,"<bytes>")
 # and escapes the bytes (service_scan.cc, addToServiceFingerprint): letters
@@ -211,6 +221,12 @@ def _parse_service(
         else:
             warnings.add(f"{where}: malformed CPE entry ignored")
 
+    if (product, version) in _NOT_A_VERSION:
+        note = _NOT_A_VERSION_NOTE.format(version=version)
+        extra = f"{extra}; {note}" if extra else note
+        cpes = [_without_version(cpe) for cpe in cpes]
+        version = ""
+
     name = sanitize_text(service.get("name"), _MAX_NAME)
     # Only a version probe produces text that came from the service itself.
     # For a port-table guess only the fingerprint can say anything.
@@ -247,6 +263,12 @@ def _parse_service(
         detection=detection,
         confidence=confidence,
     )
+
+
+def _without_version(uri: str) -> str:
+    """``cpe:/a:samba:samba:4.6.2`` -> ``cpe:/a:samba:samba``."""
+    parts = uri.split(":")
+    return ":".join(parts[:4]) if len(parts) > 4 else uri
 
 
 @dataclass(slots=True)

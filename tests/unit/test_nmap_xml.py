@@ -888,3 +888,29 @@ class TestHttpFingerprint:
         start = time.perf_counter()
         assert nmap_xml.http_status_in_fingerprint(near_miss) == ""
         assert time.perf_counter() - start < MAX_PARSE_SECONDS
+
+
+class TestSambaWithoutSmb1:
+    """Nmap names Samba's refusal of every SMBv1 dialect "4.6.2" (7.94) or "4" (the
+    current probe file): no release, so no version and no versioned CPE."""
+
+    @pytest.mark.parametrize("version", ["4.6.2", "4"])
+    def test_version_is_dropped(self, version: str) -> None:
+        service = (
+            f'<service name="netbios-ssn" product="Samba smbd" version="{version}" '
+            f'method="probed" conf="10"><cpe>cpe:/a:samba:samba:{version}</cpe></service>'
+        )
+        svc = parse_one(service, portid="445")
+        assert svc.product == "Samba smbd" and svc.version == ""
+        assert svc.cpe23 == ("cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*",)
+        assert svc.extra_info == f"SMBv1 refused; Nmap's version {version} names no Samba release"
+        assert svc.banner == f"Samba smbd ({svc.extra_info})"
+
+    def test_a_real_version_is_kept(self) -> None:
+        service = (
+            '<service name="netbios-ssn" product="Samba smbd" version="4.17.12" '
+            'method="probed" conf="10"><cpe>cpe:/a:samba:samba:4.17.12</cpe></service>'
+        )
+        svc = parse_one(service, portid="445")
+        assert svc.version == "4.17.12"
+        assert svc.cpe23 == ("cpe:2.3:a:samba:samba:4.17.12:*:*:*:*:*:*:*",)

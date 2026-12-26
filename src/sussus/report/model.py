@@ -18,6 +18,7 @@ from sussus import __version__
 from sussus.discovery.models import Host
 from sussus.engagement.models import Engagement, EngagementError, parse_engagement
 from sussus.engagement.ssh import SshLevel
+from sussus.engagement.web import LEVELS, WebLevel, level_rank
 from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
@@ -73,6 +74,37 @@ class SshNotRun:
 
 
 @dataclass(frozen=True, slots=True)
+class WebReduced:
+    """The scan's profile turned off or lowered the web testing the engagement asks for.
+
+    Like ``SshNotRun`` a coverage gap of the whole scan, stated in the report only:
+    the host assessment does not count it."""
+
+    level: WebLevel  # what the engagement asks for
+    scan_level: WebLevel  # what the scan ran at; "off": no web testing
+    intrusive_off: bool  # the engagement allows intrusive probes, the scan had none
+    targets: tuple[str, ...]  # labels of the engagement's ``web.targets``
+
+    @property
+    def reason(self) -> str:
+        if self.scan_level == "off":
+            return "level_off_in_profile"
+        if level_rank(self.scan_level) < level_rank(self.level):
+            return "level_lowered_in_profile"
+        return "intrusive_off_in_profile"
+
+    def record(self) -> dict[str, object]:
+        """JSON-native form, for the JSON report."""
+        return {
+            "reason": self.reason,
+            "level": self.level,
+            "scan_level": self.scan_level,
+            "intrusive_off": self.intrusive_off,
+            "targets": list(self.targets),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ReportData:
     lang: Lang
     generated_at: datetime
@@ -108,6 +140,9 @@ class ReportData:
     # Set when the profile turned off the SSH login the engagement asks for: there
     # are no ``ssh_hosts`` then, and nothing else in the data says why.
     ssh_not_run: SshNotRun | None = None
+    # Set when the profile turned off or lowered the web testing the engagement asks
+    # for: ``web_targets`` shows what was crawled, not what the engagement wanted.
+    web_reduced: WebReduced | None = None
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -180,6 +215,33 @@ def _ssh_not_run(
         if plan.entries_for(normalize_ip(host.address), listed & names):
             named.append(host.address)
     return SshNotRun(plan.level, tuple(named))
+
+
+def _web_reduced(engagement: Engagement | None, info: Mapping[str, Any]) -> WebReduced | None:
+    """Whether the scan's profile turned off or lowered the engagement's web testing.
+
+    Read from what the scan stored: its copy of the engagement against the web plan it
+    ran with. Only the profile makes the two differ (``service.scan.web_plan``). All
+    three are at least as old as the ``web`` section itself. When one is missing or
+    not readable, None: not known. An engagement file given now does not stand in for
+    a missing copy, as it may ask for something else than the scan did."""
+    ran = info.get("web")
+    if not isinstance(info.get("engagement_yaml"), str):
+        return None
+    if engagement is None or not isinstance(info.get("profile"), dict) or not isinstance(ran, dict):
+        return None
+    asked = engagement.web.plan()
+    scan_level = next((level for level in LEVELS if level == ran.get("level")), None)
+    if scan_level is None:
+        return None
+    reduced = WebReduced(
+        level=asked.level,
+        scan_level=scan_level,
+        intrusive_off=asked.intrusive and ran.get("intrusive") is False,
+        targets=tuple(target.label for target in asked.targets),
+    )
+    lowered = level_rank(scan_level) < level_rank(asked.level)
+    return reduced if lowered or reduced.intrusive_off else None
 
 
 def build_report(
@@ -275,5 +337,6 @@ def build_report(
         ssh_gaps=gaps,
         stage_gaps=stages,
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
+        web_reduced=_web_reduced(engagement, info),
         verdicts=verdicts,
     )

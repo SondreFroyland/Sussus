@@ -76,6 +76,7 @@ def _scan(report: ReportData) -> dict[str, Any]:
         "scan_sussus_version": info.get("sussus_version"),
         **{key: info.get(key) for key in _SCAN_INFO_KEYS},
         "ssh_not_run": None if report.ssh_not_run is None else report.ssh_not_run.record(),
+        "web_reduced": None if report.web_reduced is None else report.web_reduced.record(),
     }
 
 

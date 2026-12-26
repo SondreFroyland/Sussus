@@ -421,8 +421,8 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     hosts whose scan stopped early, hosts and web applications whose tests did not run
     to the end, and hosts listed for SSH that were not read to the end: no check run is
     recorded for what such a scan missed, so the check runs alone would call the
-    coverage complete. The same holds for a scan whose profile turned the engagement's
-    SSH login off."""
+    coverage complete. The same holds for a scan whose profile turned off the
+    engagement's SSH login, or turned off or lowered its web testing."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     ssh = [
@@ -445,7 +445,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         "hosts": hosts,
         "checks": checks,
         "web": web,
-        "ssh_off": _ssh_not_run(report),
+        "by_profile": [*_web_reduced(report), *_ssh_not_run(report)],
         "ssh": ssh,
     }
     if not report.check_runs:
@@ -471,6 +471,27 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
+
+
+def _web_reduced(report: ReportData) -> list[str]:
+    """That the scan's profile turned off or lowered the engagement's web testing, what
+    the scan did not do because of it, and the web applications the engagement lists."""
+    web, lang = report.web_reduced, report.lang
+    if web is None:
+        return []
+    profile = _profile_name(report)
+    if web.reason == "level_off_in_profile":
+        lines = [t(lang, "gaps_web_off", level=web.level, profile=profile)]
+    else:
+        lines = []
+        if web.reason == "level_lowered_in_profile":
+            key = f"gaps_web_lowered_{web.scan_level}"  # to passive or to active
+            lines.append(t(lang, key, level=web.level, profile=profile))
+        if web.intrusive_off:
+            lines.append(t(lang, "gaps_web_no_intrusive", profile=profile))
+    if web.targets:
+        lines.append(t(lang, "gaps_web_targets", targets=", ".join(web.targets)))
+    return lines
 
 
 def _ssh_not_run(report: ReportData) -> list[str]:

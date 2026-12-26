@@ -428,7 +428,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     ]
     off = report.info.get("checks_enabled") is False
     checks = [
-        {"address": g.host, "reason": stage_status_text(lang, g.reason)}
+        {"address": g.hosts[0], "reason": stage_status_text(lang, g.reason)}
         for g in report.stage_gaps
         if g.key == "checks_incomplete"
     ]

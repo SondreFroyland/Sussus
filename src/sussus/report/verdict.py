@@ -91,15 +91,22 @@ def scan_stage_gaps(
         task = checks.get(host.address)
         if task is not None:
             if task.status != "done":
-                gaps.append(StageGap(host.address, "checks_incomplete", _task_reason(task)))
+                gaps.append(StageGap((host.address,), "checks_incomplete", _task_reason(task)))
         elif enabled is False:
             if host.address not in logged_in:
-                gaps.append(StageGap(host.address, "checks_off"))
+                gaps.append(StageGap((host.address,), "checks_off"))
         elif enabled and not completed:
-            gaps.append(StageGap(host.address, "checks_incomplete", "pending"))
+            gaps.append(StageGap((host.address,), "checks_incomplete", "pending"))
+
+    resolved = info.get("resolved_names") or {}  # every name's addresses; a host has one name
+
+    def web_gap(name: str, reason: str, label: str) -> StageGap:
+        at = {name, *resolved.get(name, ())}
+        found = tuple(h.address for h in hosts if h.address in at or name in h.hostnames)
+        return StageGap(found, "web_incomplete", reason, label)
 
     web = {
-        task.key: StageGap(task.target, "web_incomplete", _task_reason(task), task.key)
+        task.key: web_gap(task.target, _task_reason(task), task.key)
         for task in tasks
         if task.stage == "web" and task.status != "done"
     }
@@ -107,9 +114,7 @@ def scan_stage_gaps(
         queued = {task.key for task in tasks if task.stage == "web"}
         for target in crawl_targets(WebPlan.load(info["web"]), WebLimits(), hosts):
             if target.label not in queued:
-                web[target.label] = StageGap(
-                    target.origin.host, "web_incomplete", "pending", target.label
-                )
+                web[target.label] = web_gap(target.origin.host, "pending", target.label)
     return gaps + [web[label] for label in sorted(web)]
 
 

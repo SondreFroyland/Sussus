@@ -79,7 +79,7 @@ class StageGap:
     queued), ``"failed: <error type>"`` or ``"skipped: <why>"``; empty for
     ``checks_off``."""
 
-    host: str  # the address, or for a web application the host name in its URL
+    hosts: tuple[str, ...]  # addresses; a web application's name may have led to several
     key: Literal["checks_incomplete", "checks_off", "web_incomplete"]
     reason: str = ""
     web_target: str = ""  # the web application's label
@@ -154,8 +154,7 @@ def assess(
     if gaps:
         named = tuple(dict.fromkeys(f"{r.plugin_id} ({r.port})" for r in gaps))
         reasons.append(Reason("check_gaps", len(gaps), named[:MAX_EXAMPLES]))
-    names = {host.address, *host.hostnames}
-    reasons += _stage_reasons([gap for gap in stages if gap.host in names])
+    reasons += _stage_reasons([gap for gap in stages if host.address in gap.hosts])
     reasons += [ssh_reason(gap) for gap in ssh if gap.host == host.address]
     if reasons:
         return Assessment("somewhat_vulnerable", tuple(reasons))

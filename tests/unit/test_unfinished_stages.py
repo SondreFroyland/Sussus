@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -367,14 +367,20 @@ LISTED, FOUND = web_stage.LISTED, f"http://{A}/"
 
 
 class WebScan(web_stage.Harness):
-    def __init__(self, tmp_path: Path, web: dict[str, Any] = web_stage.PASSIVE) -> None:
-        super().__init__(tmp_path, web, up=[A])
+    def __init__(
+        self,
+        tmp_path: Path,
+        web: dict[str, Any] = web_stage.PASSIVE,
+        up: str = A,
+        names: Sequence[str] = ("www.lab.test",),
+    ) -> None:
+        super().__init__(tmp_path, web, [up], names)
         self.store.update_scan_info(
             self.scan_id, checks_enabled=True, web=self.loaded.engagement.web.plan().record()
         )
         # The host's own checks are done: only the web stage matters here.
-        self.store.add_tasks(self.scan_id, [(A, "checks", "")])
-        self.store.mark_task(self.scan_id, A, "checks", "", "done")
+        self.store.add_tasks(self.scan_id, [(up, "checks", "")])
+        self.store.mark_task(self.scan_id, up, "checks", "", "done")
         self.stage = web_stage.BlockingStage(self.web, "none")
         self.web = self.stage
 
@@ -433,6 +439,17 @@ async def test_web_applications_that_failed(
     assert basis in page
 
 
+async def test_a_web_application_under_the_hosts_other_name(tmp_path: Path) -> None:
+    """Two names lead to one host, which carries the last; the first one is listed."""
+    web, names = web_stage.PASSIVE | {"auto_targets": False}, ["www.lab.test", "z.lab.test"]
+    h = WebScan(tmp_path, web, up="10.20.0.5", names=names)
+    h.stage.fail = {LISTED}
+    assert (await h.run()).status == "completed"
+    [host] = h.store.hosts(h.scan_id)
+    assert host.address == "10.20.0.5" and host.hostnames == ("z.lab.test",)
+    assert h.assessment() == {"10.20.0.5": web_gap(LISTED)}
+
+
 async def test_a_scan_that_dies_before_the_web_stage(tmp_path: Path) -> None:
     h = WebScan(tmp_path)
 
@@ -468,7 +485,7 @@ async def test_a_listed_web_application_counts_for_the_host_its_name_led_to() ->
     ]
     # Port 80 belongs to the listed target, so there is no other gap for it.
     [gap] = scan_stage_gaps(done, [www], info, [], completed=False)
-    assert (gap.host, gap.key, gap.web_target) == ("www.lab.test", "web_incomplete", LISTED)
+    assert (gap.hosts, gap.key, gap.web_target) == (("10.20.0.5",), "web_incomplete", LISTED)
     # A completed scan queued everything it was to do: the queue is the answer, also
     # for a scan by a version that recognised fewer services as web servers.
     assert scan_stage_gaps(done, [www], info, [], completed=True) == []
@@ -480,7 +497,7 @@ def test_a_scan_made_before_scan_info_counts_its_queue_only() -> None:
     [gap] = scan_stage_gaps(
         [TaskRecord(A, "checks", "", "failed", "OSError: x")], [host], {}, [], completed=True
     )
-    assert (gap.host, gap.key, gap.reason) == (A, "checks_incomplete", "failed: OSError")
+    assert (gap.hosts, gap.key, gap.reason) == ((A,), "checks_incomplete", "failed: OSError")
 
 
 def test_a_web_plan_survives_the_store() -> None:

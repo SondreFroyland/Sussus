@@ -52,12 +52,18 @@ def site(request: httpx.Request) -> httpx.Response:
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, web: dict[str, Any], up: Sequence[str]) -> None:
-        data = engagement_dict(["10.20.0.0/29", "www.lab.test"], ())
+    def __init__(
+        self,
+        tmp_path: Path,
+        web: dict[str, Any],
+        up: Sequence[str],
+        names: Sequence[str] = ("www.lab.test",),
+    ) -> None:
+        data = engagement_dict(["10.20.0.0/29", *names], ())
         data["web"] = web
         self.loaded = parse_engagement(yaml.safe_dump(data).encode(), Path("e.yaml"))
         self.guard = ScopeGuard(self.loaded.engagement, self.loaded.sha256, clock=lambda: NOW)
-        self.backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=site)
+        self.backend = FakeBackend(dns={n: ["10.20.0.5"] for n in names}, handler=site)
         self.net = make_net(self.guard, self.backend)
         self.scanner = WebScanner(up)
         self.store = EngagementStore(tmp_path / "engagement.sqlite")

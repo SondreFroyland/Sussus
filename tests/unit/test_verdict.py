@@ -22,6 +22,7 @@ from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import Lang, build_report
 from sussus.report.verdict import assess_hosts
+from sussus.ssh.inventory import NOT_LOGGED_IN, CommandRun, SshGap, SshHostResult, ssh_gaps
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
 from tests.helpers import engagement_dict
 
@@ -62,15 +63,15 @@ def run(status: CheckStatus, plugin_id: str = "smb-ms17-010", host: str = ADDRES
 
 class TestSuggestion:
     def test_confirmed_critical_is_likely_vulnerable(self) -> None:
-        result = assess(HOST, [finding()], [])
+        result = assess(HOST, [finding()], [], [], [])
         assert result.level == "likely_vulnerable"
         assert [r.key for r in result.reasons] == ["serious_firm"]
         assert result.reasons[0].examples == ("smb-ms17-010",)
 
     def test_probable_kev_of_any_severity_is_likely_vulnerable(self) -> None:
         f = finding("cve-match", Severity.MEDIUM, Confidence.PROBABLE, kev=True)
-        assert assess(HOST, [f], []).level == "likely_vulnerable"
-        assert [r.key for r in assess(HOST, [f], []).reasons] == ["kev_firm"]
+        assert assess(HOST, [f], [], [], []).level == "likely_vulnerable"
+        assert [r.key for r in assess(HOST, [f], [], [], []).reasons] == ["kev_firm"]
 
     @pytest.mark.parametrize(
         "f",
@@ -82,7 +83,7 @@ class TestSuggestion:
         ],
     )
     def test_possible_or_medium_is_somewhat_vulnerable(self, f: Finding) -> None:
-        assert assess(HOST, [f], []).level == "somewhat_vulnerable"
+        assert assess(HOST, [f], [], [], []).level == "somewhat_vulnerable"
 
     def test_low_and_info_on_a_fully_checked_host_is_likely_not_vulnerable(self) -> None:
         found = [
@@ -90,12 +91,12 @@ class TestSuggestion:
             finding("http-headers", Severity.LOW),
         ]
         runs = [run("ran"), run("not_run", "rdp-no-nla")]
-        result = assess(HOST, found, runs)
+        result = assess(HOST, found, runs, [], [])
         assert result.level == "likely_not_vulnerable" and result.reasons == ()
 
     @pytest.mark.parametrize("status", ["no_result", "error"])
     def test_a_check_that_could_not_tell_is_a_gap(self, status: CheckStatus) -> None:
-        result = assess(HOST, [], [run(status)])
+        result = assess(HOST, [], [run(status)], [], [])
         assert result.level == "somewhat_vulnerable"
         assert [(r.key, r.examples) for r in result.reasons] == [
             ("check_gaps", ("smb-ms17-010 (445)",))
@@ -103,7 +104,7 @@ class TestSuggestion:
 
     def test_an_incomplete_host_is_a_gap(self) -> None:
         host = Host(address=ADDRESS, complete=False, note="host timeout")
-        result = assess(host, [], [])
+        result = assess(host, [], [], [], [])
         assert result.level == "somewhat_vulnerable"
         assert result.reasons[0].key == "host_incomplete"
         assert result.reasons[0].examples == ("host timeout",)
@@ -132,7 +133,7 @@ class TestSuggestion:
             "matching": {"updates": judged | updates, "dotnet": judged | dotnet},
         }  # fmt: skip
         assert windows_gaps(HOST, record) == gaps
-        (verdict,) = assess_hosts([HOST], [], [], {}, {}, [record])
+        (verdict,) = assess_hosts([HOST], [], [], [], [], {}, {}, [record])
         level = "somewhat_vulnerable" if gaps else "likely_not_vulnerable"
         assert verdict.level == level
         assert [(r.key, r.examples) for r in verdict.suggested.reasons] == (
@@ -173,9 +174,36 @@ class TestSuggestion:
 
     def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
         other = "10.20.0.6"
-        assert assess(HOST, [finding(host=other)], [run("error", host=other)]).level == (
+        assert assess(HOST, [finding(host=other)], [run("error", host=other)], [], []).level == (
             "likely_not_vulnerable"
         )
+
+    @pytest.mark.parametrize(
+        "gap",
+        [
+            SshGap(ADDRESS, "ssh_no_login", "auth_failed"),
+            SshGap(ADDRESS, "ssh_incomplete", "dpkg: timeout"),
+        ],
+    )
+    def test_an_ssh_gap_is_never_likely_not_vulnerable(self, gap: SshGap) -> None:
+        result = assess(HOST, [finding("http-headers", Severity.LOW)], [run("ran")], [], [gap])
+        assert result.level == "somewhat_vulnerable"
+        assert [r.record() for r in result.reasons] == [
+            {"key": gap.key, "count": 1, "examples": [gap.reason]}
+        ]
+        # It never lowers a level, and another host's gap says nothing about this one.
+        assert assess(HOST, [finding()], [], [], [gap]).level == "likely_vulnerable"
+        other = SshGap("10.20.0.6", gap.key, gap.reason)
+        assert assess(HOST, [], [], [], [other]).level == "likely_not_vulnerable"
+
+    def test_the_operators_level_holds_over_an_ssh_gap(self) -> None:
+        override = VerdictRecord(
+            "scan", ADDRESS, "likely_not_vulnerable", "checked by hand", "kari", WHEN.isoformat()
+        )
+        gap = SshGap(ADDRESS, "ssh_no_login", "auth_failed")
+        [row] = assess_hosts([HOST], [], [], [], [gap], {}, {ADDRESS: override})
+        assert row.level == "likely_not_vulnerable"
+        assert row.suggested.level == "somewhat_vulnerable"
 
     def test_false_positives_do_not_count_but_accepted_risks_do(self) -> None:
         f = finding()
@@ -184,7 +212,7 @@ class TestSuggestion:
             triage = {
                 f.id: TriageRecord(f.id, state, "why", None, "kari", WHEN.isoformat())  # type: ignore[arg-type]
             }
-            [row] = assess_hosts([HOST], [f], [], triage, {})
+            [row] = assess_hosts([HOST], [f], [], [], [], triage, {})
             return row.level
 
         assert level("false_positive") == "likely_not_vulnerable"
@@ -194,7 +222,7 @@ class TestSuggestion:
         override = VerdictRecord(
             "scan", ADDRESS, "likely_not_vulnerable", "patched by hand", "kari", WHEN.isoformat()
         )
-        [row] = assess_hosts([HOST], [finding()], [], {}, {ADDRESS: override})
+        [row] = assess_hosts([HOST], [finding()], [], [], [], {}, {ADDRESS: override})
         assert row.level == "likely_not_vulnerable"
         assert row.suggested.level == "likely_vulnerable"
         record = row.record()
@@ -205,6 +233,59 @@ class TestSuggestion:
             "decided_at": WHEN.isoformat(),
         }
         json.dumps(record)  # JSON-native
+
+
+def ssh_record(status: str = "ok", *commands: CommandRun, **extra: object) -> dict[str, Any]:
+    result = SshHostResult(ADDRESS, status, package_format="dpkg", commands=list(commands))
+    return result.record() | extra
+
+
+OS_RELEASE, DPKG = CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)
+
+
+class TestSshGaps:
+    # A status a later version adds counts too: anything but "ok" is no login.
+    @pytest.mark.parametrize("status", [*sorted(NOT_LOGGED_IN), "not_known_yet"])
+    def test_every_result_but_ok_is_a_missing_login(self, status: str) -> None:
+        assert ssh_gaps([ssh_record(status)], [ADDRESS]) == [
+            SshGap(ADDRESS, "ssh_no_login", status)
+        ]
+
+    @pytest.mark.parametrize(
+        ("record", "reason"),
+        [
+            (ssh_record("ok", OS_RELEASE, CommandRun("dpkg", error="timeout")), "dpkg: timeout"),
+            (
+                ssh_record("ok", OS_RELEASE, DPKG, CommandRun("sshd-config", error="timeout")),
+                "sshd-config: timeout",
+            ),
+            (ssh_record("ok", OS_RELEASE), "package_list"),  # unknown OS: no package command
+            (
+                ssh_record("ok", OS_RELEASE, CommandRun("dpkg", 0, 9, truncated=True)),
+                "package_list",
+            ),
+            (ssh_record("ok", OS_RELEASE, CommandRun("dpkg", 2)), "package_list"),
+        ],
+    )
+    def test_a_run_that_ended_early(self, record: dict[str, Any], reason: str) -> None:
+        assert ssh_gaps([record], [ADDRESS]) == [SshGap(ADDRESS, "ssh_incomplete", reason)]
+
+    def test_a_finished_run_is_no_gap(self) -> None:
+        assert ssh_gaps([ssh_record("ok", OS_RELEASE, DPKG)], [ADDRESS]) == []
+        # The run was done; the SSH section says that sshd_config was not checked.
+        unreadable = ssh_record(
+            "ok",
+            OS_RELEASE,
+            DPKG,
+            CommandRun("sshd-config", 1),
+            config={"sshd": {"checked": False, "reason": "not readable as the scan account"}},
+        )
+        assert ssh_gaps([unreadable], [ADDRESS]) == []
+
+    def test_a_queued_host_without_a_record(self) -> None:
+        assert ssh_gaps([ssh_record("ok", OS_RELEASE, DPKG)], ["10.20.0.6", ADDRESS]) == [
+            SshGap("10.20.0.6", "ssh_incomplete", "no_result")
+        ]
 
 
 class TestStore:
@@ -271,6 +352,23 @@ def test_cli_set_list_and_clear(tmp_path: Path) -> None:
     events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
     assert events == ["host_verdict", "host_verdict_cleared"]
     assert verify_audit_log(log).ok
+
+
+def test_cli_lists_a_failed_ssh_login(tmp_path: Path) -> None:
+    engagement, data, _audit, scan = _setup(tmp_path)
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    store.save_host(scan, Host(address="10.20.0.4", services=(Service(port=22, name="ssh"),)))
+    store.save_ssh_host(scan, "10.20.0.4", SshHostResult("10.20.0.4", "auth_failed").record())
+    store.close()
+    tail = [str(engagement), "--data-dir", str(data)]
+    listed = runner.invoke(app, ["verdict", "list", "--json", *tail])
+    rows = {row["host"]: row for row in json.loads(listed.output)["hosts"]}
+    assert rows["10.20.0.4"]["suggested"] == {
+        "level": "somewhat_vulnerable",
+        "reasons": [{"key": "ssh_no_login", "count": 1, "examples": ["auth_failed"]}],
+    }
+    text = runner.invoke(app, ["verdict", "list", *tail])
+    assert "ssh_no_login x1: auth_failed" in text.output
 
 
 def test_cli_refusals(tmp_path: Path) -> None:

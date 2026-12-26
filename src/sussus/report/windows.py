@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from sussus.findings.models import Finding
-from sussus.matching.windows_gaps import openssh_untold
+from sussus.matching.windows_gaps import openssh_untold, windows_gaps
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, MAX_NAMED, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.i18n import format_count, label, month_label, t
@@ -144,6 +144,19 @@ def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
     return ", ".join(shown) + (
         f" {t(lang, 'and_more', n=format_count(lang, more))}" if more else ""
     )
+
+
+def open_windows_hosts(report: ReportData) -> list[str]:
+    """Hosts with a whole Windows login that still left the updates open, wholly or in part."""
+    named = {gap.host for gap in report.ssh_gaps}
+    records = {str(r.get("host")): r for r in report.ssh_hosts}
+    return [
+        host.address
+        for host in report.hosts
+        if host.address not in named
+        and {UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID}
+        & set(windows_gaps(host, records.get(host.address)))
+    ]
 
 
 def openssh_gaps(report: ReportData) -> dict[str, str]:

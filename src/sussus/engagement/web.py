@@ -20,8 +20,9 @@ echo, fetch Sussus's callback URL, read a known file) at ``active`` and ``full``
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
@@ -250,6 +251,21 @@ class WebPlan:
                 {"url": t.url, "environment": t.environment, "label": t.label} for t in self.targets
             ],
         }
+
+    @classmethod
+    def load(cls, data: Mapping[str, Any]) -> WebPlan:
+        """The plan of a stored :meth:`record`, with its targets' default limits: enough
+        to tell what a scan was to crawl, not to run it again."""
+        return cls(
+            level=data["level"],
+            intrusive=bool(data.get("intrusive")),
+            browser=bool(data.get("browser")),
+            auto_targets=bool(data.get("auto_targets")),
+            targets=tuple(
+                WebTarget(url=t["url"], environment=t["environment"])
+                for t in data.get("targets") or ()
+            ),
+        )
 
 
 class WebConfig(_Model):

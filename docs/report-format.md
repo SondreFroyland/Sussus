@@ -34,7 +34,10 @@ decisions, `findings` holds the open findings only: a reader that wants
 everything the scan found reads `findings` and `suppressed` together.
 
 The host assessment (`sussus verdict`) added `verdict` on each host, also
-without raising the version.
+without raising the version. The reason keys `ssh_no_login`,
+`ssh_incomplete`, `checks_incomplete`, `checks_off` and `web_incomplete` came
+later (2026-12-26), the same way: readers must accept a reason key they do not
+know. `scan.ssh_not_run` was added the same day, also without raising the version.
 
 ### Top level
 
@@ -62,7 +65,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`, and what was not judged on a Windows host: its updates, .NET Framework or OpenSSH server; examples are `"<check> (<port>)"`, without the port for a check of the whole host, such as `windows-update-missing`) |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`, and what was not judged on a Windows host: its updates, .NET Framework or OpenSSH server; examples are `"<check> (<port>)"`, without the port for a check of the whole host, such as `windows-update-missing`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, or `no_result` when the host has no object in `ssh_hosts`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `engagement`
@@ -96,6 +99,7 @@ are present, and `note` says why the rest is missing.
 | `vulndb_stale` | names of the sources that were out of date |
 | `notes` | notes the scan recorded |
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
+| `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.
@@ -117,7 +121,8 @@ null. The full engagement file is deliberately not included.
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
 `up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
-stopped early.
+stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
+one used for SNI and Host, and the `hostname` of findings. Scans an earlier version made kept one.
 
 ### `findings`
 

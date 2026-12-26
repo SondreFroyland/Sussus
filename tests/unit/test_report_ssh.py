@@ -7,10 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
+from sussus.report.i18n import label
 from sussus.report.model import Lang, build_report
-from sussus.ssh.inventory import CommandRun, SshHostResult
+from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.store.db import EngagementStore
 
@@ -207,3 +209,9 @@ def test_no_sudo_text_without_the_switch(tmp_path: Path) -> None:
     page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
     assert "Configuration</th>" in page
     assert "Sussus never sends a sudo password" not in page and "sudo: " not in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_every_login_result_has_a_text(lang: Lang) -> None:
+    for status in NOT_LOGGED_IN | REASONS | {LOGGED_IN}:
+        assert label(lang, "ssh_status", status) not in ("", status), status

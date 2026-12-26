@@ -65,7 +65,8 @@ class Lab:
 
 
 @pytest.fixture
-async def lab() -> AsyncIterator[Lab]:
+async def lab(request: pytest.FixtureRequest) -> AsyncIterator[Lab]:
+    """An SSH server on 127.0.0.1; parametrize it (indirect) with the name it gives itself."""
     seen = Seen()
     host_key = asyncssh.generate_private_key("ssh-ed25519")
     user_key = asyncssh.generate_private_key("ssh-ed25519")
@@ -113,6 +114,7 @@ async def lab() -> AsyncIterator[Lab]:
         server_host_keys=[host_key],
         process_factory=handle,
         encoding=None,
+        server_version=getattr(request, "param", ()),
     )
     state.port = server.sockets[0].getsockname()[1]
     try:
@@ -219,6 +221,50 @@ async def test_untrusted_host_key_sends_no_credential(lab: Lab, audit_path: Path
     assert caught.value.detail == lab.host_key.get_fingerprint()
     assert lab.seen.auth == []
     assert records(audit_path, "ssh_login")[0]["offered"] == lab.host_key.get_fingerprint()
+
+
+# Names seen on GitHub's Windows machines and in Microsoft's Server images.
+WINDOWS_NAMES = ["OpenSSH_for_Windows_9.5", "OpenSSH_for_Windows_8.1 addendum"]
+
+
+@pytest.mark.parametrize("lab", WINDOWS_NAMES, indirect=True)
+@pytest.mark.parametrize("kind", ["key", "password"])
+async def test_a_windows_server_is_left_before_the_login(
+    lab: Lab, audit_path: Path, kind: str
+) -> None:
+    guard = guard_for(lab)
+    auth = key_auth(lab) if kind == "key" else password_credential("ops", PASSWORD)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, auth)
+        with pytest.raises(SshFailure) as caught:
+            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                pass
+    assert caught.value.code == "windows_not_supported"
+    # The server's begin_auth never ran: it was not even told the user name.
+    assert lab.seen.connections == 1 and lab.seen.client_versions == []
+    assert lab.seen.auth == [] and lab.seen.commands == []
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["windows_not_supported"]
+
+
+@pytest.mark.parametrize("lab", WINDOWS_NAMES[:1], indirect=True)
+async def test_an_untrusted_key_comes_before_the_windows_answer(lab: Lab) -> None:
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
+    guard = guard_for(lab, target={"host_keys": [other.strip()]})
+    with pytest.raises(SshFailure, match="host_key_mismatch"):
+        async with ssh_for(guard, None, key_auth(lab)).login(
+            "127.0.0.1", guard.engagement.ssh.targets[0]
+        ):
+            pass
+
+
+@pytest.mark.parametrize("lab", ["OpenSSH_9.6p1 Ubuntu-3ubuntu13.14"], indirect=True)
+async def test_a_linux_server_name_logs_in(lab: Lab) -> None:
+    guard = guard_for(lab)
+    async with ssh_for(guard, None, key_auth(lab)).login(
+        "127.0.0.1", guard.engagement.ssh.targets[0]
+    ) as session:
+        await session.run("os-release")
+    assert lab.seen.commands == [COMMANDS["os-release"].text]
 
 
 async def test_no_trusted_key_means_no_connection(lab: Lab, tmp_path: Path) -> None:

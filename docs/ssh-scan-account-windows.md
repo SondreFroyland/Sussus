@@ -341,18 +341,17 @@ block. The comparison does not show them, and from now on they belong to the `Ma
 a default installation the administrators' block. If you added `AllowUsers sussus-scan`, take that line
 out and restart the service.
 
-Then remove the profile and the account. Windows can hold the profile for a while after the last login,
-so the block tries for two minutes:
+Then remove the profile and the account. Windows' SSH server loads the profile at a login and never
+unloads it, so the block does that first:
 
 ```powershell
 $work = 'C:\Program Files\sussus-setup'
 $sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
-for ($try = 1; $try -le 24; $try++) {
-    $folder = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
-    if (-not $folder) { break }
-    if ($try -gt 1) { Start-Sleep -Seconds 5 }
-    $folder | Remove-CimInstance -ErrorAction SilentlyContinue
+foreach ($hive in "${sid}_Classes", $sid) {
+    if (Test-Path "Registry::HKEY_USERS\$hive") { reg.exe unload "HKU\$hive" }
 }
+$folder = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
+$folder | Remove-CimInstance -ErrorAction SilentlyContinue
 if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") {
     Write-Warning 'The profile is still in use: restart the machine and run this block again.'
 } else {

@@ -182,6 +182,7 @@ Set-NetFirewallRule -Name $n -RemoteAddress '127.0.0.1' -Profile $old
 
 
 HOLDERS = r"""
+Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' | Where-Object { $_.GetValue('ProfileImagePath') -match 'sussus' } | ForEach-Object { "$($_.PSChildName) State=$($_.GetValue('State')) RefCount=$($_.GetValue('RefCount'))" }
 Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -match 'sussus' } | Format-List LocalPath, Loaded, RefCount, Special, Status, LastUseTime
 Get-Process -IncludeUserName | Where-Object { $_.UserName -match 'sussus' } | Format-Table Id, ProcessName, UserName, StartTime
 Get-ChildItem Registry::HKEY_USERS | Select-Object -ExpandProperty Name
@@ -291,19 +292,6 @@ icacls C:\\ProgramData\\ssh
     w = host.get("windows") or {}
     seen = f"{w.get('build')}.{w.get('revision')} {w.get('installation_type')} {w.get('edition')}"
     say(f"RESULT build: scan says {seen!r}, the machine {want.splitlines()[0] if want else ''!r}: {'EQUAL' if want.startswith(seen) else 'DIFFERENT'}")
-    if "windows-11" not in os.environ.get("PROBE_OS", ""):
-        powershell("firewall", FIREWALL)
-    powershell("disable", "Disable-LocalUser sussus-scan")
-    scan("w1b", key)
-    powershell("enable", "Enable-LocalUser sussus-scan")
-    shell("w1c", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", key)
-    shell("w1d", r"C:\Program Files\Git\bin\bash.exe", key)
-    shell("w1e", None, key)
-    powershell("other-on", OTHER_ON)
-    asyncio.run(other_login("as the guide leaves it"))
-    powershell("allow", ALLOW)
-    asyncio.run(other_login("with AllowUsers sussus-scan"))
-    scan("w1f", key)
     # Settings of somebody else, below our block and indented: they must survive the removal.
     config = PROGRAM_DATA / "ssh" / "sshd_config"
     before = config.read_text(encoding="utf-8")

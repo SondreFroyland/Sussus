@@ -34,9 +34,9 @@ def same_service_path(url: str, reference: str) -> str | None:
     if (here.scheme, here.hostname, ports[0]) != (there.scheme, there.hostname, ports[1]):
         return None
     path = (there.path or "/") + (f"?{there.query}" if there.query else "")
-    if len(path) > MAX_PATH or path.startswith("//") or not path.isascii():
+    if len(path) > MAX_PATH or path.startswith("//") or not all("!" <= c <= "~" for c in path):
         return None
-    if any(c.isspace() for c in path) or request_refusal("http://page.invalid" + path):
+    if request_refusal("http://page.invalid" + path):
         return None
     return path
 

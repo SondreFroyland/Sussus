@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 
-from sussus.plugins.api import HttpResponse
+from sussus.plugins.api import HttpResponse, NoResult
+from sussus.plugins_builtin import web_product
 from sussus.plugins_builtin.web_product import PLUGIN
+from sussus.recognition import products
 from sussus.recognition.library import (
     DATA_FILE,
     HEADER_PARTS,
@@ -22,12 +24,13 @@ from sussus.recognition.library import (
     Condition,
     Page,
     Recogniser,
+    has_words,
     holds,
     icon_hash,
     load,
 )
 from sussus.recognition.pages import icon_path, redirect_path, same_service_path
-from sussus.recognition.products import PRODUCTS, recognise
+from sussus.recognition.products import PRODUCTS, Recognised, recognise
 
 HTML = {"content-type": "text/html"}
 URL = "http://10.20.0.5:8080/app/login"
@@ -132,10 +135,126 @@ async def test_a_name_inside_a_longer_one_gives_way_unless_its_row_saw_it() -> N
     assert await names("<title>InfluxDB</title>x", backup) == ["InfluxDB", "InfluxDB Backup"]
 
 
-async def test_a_page_with_many_programs_names_none() -> None:
-    rules = [rule(n, "has", "body", n) for n in ("alpha", "bravo", "charlie", "delta")]
-    assert await names("alpha bravo charlie", *rules) == ["alpha", "bravo", "charlie"]
-    assert await names("alpha bravo charlie delta", *rules) == []
+async def test_what_the_page_says_counts_for_more_than_the_icon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(products, "icon_hash", lambda icon: int(icon))
+    shared, page = rule("Acme Widget Pro", "icon", 7), rule("Acme Widget", "has", "body", "acme")
+    both = await recognise([answer("acme")], [b"7"], [shared, page])
+    assert [(r.name, r.by) for r in both] == [("Acme Widget", ("Acme Widget",))]
+    alone = await recognise([answer("other")], [b"7"], [shared, page])
+    assert [r.name for r in alone] == ["Acme Widget Pro"]
+
+
+async def test_a_page_with_a_name_of_everything_is_read_quickly() -> None:
+    rules = [rule(f"program{n:04}", "has", "body", "x") for n in range(2000)]
+    before = time.process_time()
+    assert len(await names("x", *rules)) == 2000
+    assert time.process_time() - before < 1  # merging them took 0.7 s for 1,800
+
+
+# Pages that say a product's name, or something that contains it, without being it: each
+# one was taken for a program in the review of 2026-12-26.
+NOT_THE_PROGRAM = [
+    '<title>Acme</title><meta name="description" content="Unleash the power of your data">',
+    '<title>Floors</title><meta name="description" content="Bamboo flooring and decking">',
+    '<title>Tours</title><meta name="description" content="Ghost tours of Edinburgh">',
+    '<title>P</title><meta name="description" content="Discourse analysis">',
+    '<title>Camp</title><meta name="description" content="campsite by the fjord">',
+    '<title>P</title><meta name="keywords" content="php code snippet, js">',
+    '<title>Welcome</title><a href="/">The Red Lion</a>',
+    "<title>IT</title><p>We deliver Cisco&nbsp;Meraki and HPE Aruba</p>",
+    '<title>Tools</title><a href="/checker/">Spell checker</a>',
+    '<title>Careers</title><a href="/jobs/job?id=12">Nurse</a>',
+    '<title>Staff</title><button aria-label="Lucy Hansen, contact">x</button>',
+    '<title>Device Information</title><a href="status.php">Status</a>',
+    '<title>PHOENIX CONTACT - Web-based Management</title><form id="login">',
+    "<title>Cambiar Clave</title><form>",
+    '<title>Savannah City Portal</title><div id="savanna-map">',
+    "<title>Automatische Rolltore GmbH</title>",
+    '<script>window.location.replace("/rss/")</script>',
+    '<title>Dev portal</title><a href="https://about.gitlab.com">GitLab</a>',
+    '<title>Links</title><a href="https://www.adminer.org">db</a>',
+    '<title>Intranet</title><a href="/dokuwiki/">Wiki</a>',
+    '<title>Links</title><a href="https://github.com/MISP/MISP">code</a>',
+    "<title>Help</title><a href='http://www.teamviewer.com'>teamviewer</a>",
+    '<title>x</title><a href="http://jboss.org">j</a>',
+    '<title>Partners</title><a href="https://www.smtp2go.com/">mail</a>',
+    '<title>x</title><script src="/js/mainconf.js"></script>',
+    '<title>Dealer</title><img src="/img/panasonic_logo.gif">',
+    '<script src="/telerik.web.ui.webresource.axd?x=1"></script>',
+    '<title>Start</title><img src="https://cdn.example/png/arcane.png">',
+    "<title>Photo Station</title>",
+    "<title>BeyondTrust Password Safe</title>",
+    "<title>Polycom - Configuration Utility</title>",
+    "<title>Cogent Communications</title>",
+    "<title>Echelon Fitness</title>",
+    "<title>Campbell Scientific datalogger</title>",
+    "<title>Web File Manager</title>Login",
+    "<title>Workflow UI</title>",
+    "<title>WASP</title>",
+    "<title>Ranchers Association</title>",
+    "<title>Sensus Metering</title>",
+    "<title>Memosa</title>",
+    "<title>Difyz</title>",
+    "<title>Xerxes</title>",
+    "<title>Privatemessages</title>",
+    "<title>Learn terraform</title><pre>access_key = var.x</pre>",
+]
+
+
+@pytest.mark.parametrize("page", NOT_THE_PROGRAM)
+async def test_a_page_that_only_says_the_name_is_not_the_program(page: str) -> None:
+    assert await recognise([answer(page)]) == []
+
+
+@pytest.mark.parametrize(
+    ("header", "value"),
+    [
+        ("server", "IntelliJ IDEA 2023.1"),
+        ("content-security-policy", "connect-src https://api.appcenter.intel.com"),
+        ("location", "/tomcat-docs/"),
+        ("x-served-by", "cache-confluence-1"),
+        ("www-authenticate", 'Basic realm="enigma2"'),
+        ("x", "switching protocols"),
+    ],
+)
+async def test_a_header_that_only_says_the_name_is_not_the_program(header: str, value: str) -> None:
+    assert await recognise([answer("", headers={header: value})]) == []
+
+
+async def test_icons_that_several_programs_have(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(products, "icon_hash", lambda icon: int(icon))
+
+    async def named(icon: int, page: str = "<title>Our app</title>") -> list[str]:
+        return [r.name for r in await recognise([answer(page)], [str(icon).encode()])]
+
+    assert await named(116323821) == []  # Spring Boot's
+    assert await named(450899026) == []  # Jupyter's and Laravel Horizon's
+    assert await named(2019488876) == []  # Dahua's, also on cameras sold as others
+    joomla = '<meta name="generator" content="Joomla! - Open Source Content Management" />'
+    assert await named(-1950415971, joomla) == ["Joomla!"]
+    fortigate = '<script>top.location="/remote/login";</script>'
+    assert await named(945408572, fortigate) == await named(945408572) == ["FortiGate"]
+    assert await named(1768726119) == ["Microsoft Exchange Server"]
+
+
+def test_whole_words_in_titles() -> None:
+    assert has_words("Erxes", "Erxes") and has_words("Erxes", "My Erxes 2")
+    assert has_words("Erxes", "Xerxes ErxesErxes Erxes")  # the last one
+    assert not has_words("Erxes", "XErxes") and not has_words("Ranch", "Ranchers")
+    assert has_words("v2", "v2.1") and not has_words("v2", "v21")
+    assert has_words("登录", "系统登录页") and has_words("Zabbix", "Zabbix监控")
+
+
+def test_the_tags_that_name_the_program_behind_a_page() -> None:
+    page = Page(
+        answer(
+            '<meta name="description" content="Drupal agency"><meta content="Joomla!" '
+            "name=generator><meta property='og:site_name' content='Discourse'>"
+        )
+    )
+    assert page.part("generator") == "Joomla!\nDiscourse"
 
 
 async def test_a_page_of_links_to_other_programs_is_not_those_programs() -> None:
@@ -208,6 +327,10 @@ def test_every_own_row_has_one_name_and_a_cpe_that_can_be_looked_up() -> None:
         ("/actuator/heapdump", None),
         ("/elm%61h.axd", None),
         ("/x?action=delete", None),
+        ("/logout/%2e%2e/x", None),  # a server that routes by prefix sees /logout/
+        ("/install/%2E%2e/index.php", None),
+        ("/i\x01.png", None),
+        ("/i\x7f.png", None),
         ("/a b", None),
         ("/é", None),
         ("/" + "a" * 600, None),
@@ -282,10 +405,34 @@ async def test_the_check_goes_by_the_start_page_when_the_rest_fails() -> None:
     (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
     assert found.title == "InfluxDB recognised" and found.discriminator == "influxdb"
     assert ctx.asked == ["/", "/i.png"]
+    # A server that sends an icon byte by byte runs into the client's deadline.
+    slow = Ctx({"/": page, "/i.png": TimeoutError()})
+    assert len(await PLUGIN.run(slow)) == 1  # type: ignore[arg-type]
     unknown = answer('<link rel="icon" href="/i.png">')
     for site in ({"/": ConnectionResetError()}, {"/": unknown, "/i.png": ConnectionResetError()}):
         with pytest.raises(ConnectionError):  # a coverage gap, not "nothing found"
             await PLUGIN.run(Ctx(site))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+async def test_a_service_that_cannot_answer_is_a_gap_not_nothing_found(status: int) -> None:
+    with pytest.raises(NoResult, match=str(status)):
+        await PLUGIN.run(Ctx({"/": answer("wait", status)}))  # type: ignore[arg-type]
+    named = Ctx({"/": answer("<title>InfluxDB</title>", status)})
+    assert len(await PLUGIN.run(named)) == 1  # type: ignore[arg-type]
+
+
+async def test_a_page_that_fits_many_programs_is_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fits(count: int) -> list[Recognised]:
+        return [Recognised(f"Program {n}", "", ("x",)) for n in range(count)]
+
+    for count in (3, 4):
+        monkeypatch.setattr(web_product, "recognise", lambda *_, count=count: fits(count))
+        if count == 3:
+            assert len(await PLUGIN.run(Ctx({"/": answer("x")}))) == 3  # type: ignore[arg-type]
+        else:
+            with pytest.raises(NoResult, match="4 programs fit"):
+                await PLUGIN.run(Ctx({"/": answer("x")}))  # type: ignore[arg-type]
 
 
 async def test_the_finding_holds_nothing_of_the_page() -> None:
@@ -293,5 +440,6 @@ async def test_the_finding_holds_nothing_of_the_page() -> None:
         "<title>InfluxDB</title> secret-in-page",
         headers={**HTML, "set-cookie": "session=secret-cookie"},
     )
-    (found,) = await PLUGIN.run(Ctx({"/": page}))  # type: ignore[arg-type]
+    moved = Ctx({"/": to("/app/?token=secret"), "/app/?token=secret": page})
+    (found,) = await PLUGIN.run(moved)  # type: ignore[arg-type]
     assert "secret" not in repr(found)

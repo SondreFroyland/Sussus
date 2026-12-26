@@ -3,13 +3,15 @@
 Fetches ``/``, follows at most three redirects on the same service, and fetches
 at most two icons (the one the page names, and ``/favicon.ico``; each may be
 moved once): eight GET requests at most, usually three. What comes
-back is compared, on this machine, with a library of about 4,300 recognisers
+back is compared, on this machine, with a library of about 3,500 recognisers
 (``sussus/recognition``; docs/web-products.md). The library holds no path, so it
 never causes a request. A path the web stage would refuse (logout, install, a
 debug endpoint) is not followed.
 
 A page can say anything, so the finding is "probable". The evidence is the ids
-of the recognisers; nothing of the page is stored.
+of the recognisers; nothing of the page is stored, nor where it redirected to (a
+path can hold a token). An overloaded or restarting service, and a page that fits
+more than three programs, give "no result": the program may still be there.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -30,6 +33,7 @@ from sussus.plugins.api import (
 
 MAX_REDIRECTS = 3
 MAX_BODY = 131072
+MAX_PRODUCTS = 3
 
 
 async def fetch_icon(ctx: ProbeContext, path: str) -> bytes | None:
@@ -108,7 +112,7 @@ class WebProduct(Plugin):
         pages = [await ctx.http("GET", "/", max_body=MAX_BODY)]
         asked = ["/"]
         icons: list[bytes] = []
-        lost: ConnectionError | None = None
+        lost: ConnectionError | TimeoutError | None = None
         try:
             while len(asked) <= MAX_REDIRECTS:
                 path = redirect_path(pages[-1].url, pages[-1])
@@ -120,16 +124,20 @@ class WebProduct(Plugin):
                 icon = await fetch_icon(ctx, name) if name is not None else None
                 if icon is not None:
                     icons.append(icon)
-        except ConnectionError as error:
+        except (ConnectionError, TimeoutError) as error:
             lost = error  # the start page answered: go by what there is
         products = await recognise(pages, icons)
         if lost is not None and not products:
             raise lost  # what is missing may be what names it: "no result", not "nothing"
+        if len(products) > MAX_PRODUCTS:
+            raise NoResult(f"{len(products)} programs fit the start page, so none is named")
+        if not products and (pages[-1].status >= 500 or pages[-1].status == 429):
+            raise NoResult(f"the start page answered {pages[-1].status}")
         return [
             Observation(
                 summary=f"The web service is {product.name}, going by its start page or icon.",
                 excerpt="recognised by: " + ", ".join(product.by[:5]),
-                request=f"GET {asked[-1]}",
+                request="GET /",
                 confidence=Confidence.PROBABLE,
                 discriminator=product.name.lower(),
                 title=f"{product.name} recognised",

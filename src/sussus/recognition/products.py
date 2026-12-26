@@ -5,15 +5,16 @@ names, misses some, and takes a few for others. A row here gives a program one
 name, says what the library calls it, and may say what its own page holds. A
 row that recognises its page wins over the library.
 
-Every row was read from the running program (docs/web-products.md, section 4),
-and every CPE looked up in a synced database: "" when NVD has none.
+Every row was read from the running program (docs/web-products.md, section 4);
+FortiGate, Exchange and Forgejo only from the library. Every CPE was looked up in a
+synced database: "" when NVD has none.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -27,12 +28,12 @@ from sussus.recognition.library import (
     search,
 )
 
-# More different programs than this on one page is a page that lists services,
-# a honeypot or a catch-all: none of the names can be trusted.
-MAX_PRODUCTS: Final = 3
-# A page written to be slow costs about half a second in all; other hosts' checks
-# get their turn after this many recognisers.
-_BATCH: Final = 250
+# Other hosts' checks get their turn after this many recognisers: a page written to be
+# slow costs about a second in all.
+_BATCH: Final = 100
+# A page with more names than this lists programs. They are not merged: that takes time
+# that grows with the square of their number.
+_MERGED: Final = 24
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,18 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     ),
     Product("Dozzle", "amirraminfar:dozzle", (), ["has", "body", "<title>Dozzle</title>"]),
     Product("File Browser", "filebrowser:filebrowser"),
+    Product(
+        "Forgejo",
+        "forgejo:forgejo",
+        (),
+        ["has", "body", "Powered by Forgejo"],
+        ("gitea",),  # its cookie is still Gitea's
+    ),
+    Product(
+        "FortiGate",
+        "fortinet:fortios",
+        ("fortinetfortigatesslvpn", "fortinetfortiosmanagementinterface"),
+    ),
     Product("Gitea", "gitea:gitea"),
     Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
     Product("Grafana", "grafana:grafana"),
@@ -103,6 +116,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product("Mailpit", "axllent:mailpit", (), ["has", "body", "<title>Mailpit</title>"]),
     Product("Metabase", "metabase:metabase"),
     Product("n8n", "n8n:n8n"),
+    Product(
+        "Microsoft Exchange Server",
+        "microsoft:exchange_server",
+        ("microsoftexchangewebservice", "microsoftexchangeadmincenter", "outlookwebapplication"),
+    ),
     Product(
         "Netdata",
         "netdata:netdata",
@@ -200,9 +218,11 @@ def _key(name: str) -> str:
 _ROWS: Final = {key: row for row in PRODUCTS for key in (_key(row.name), *row.also)}
 
 
-def _merge(names: Iterable[str]) -> dict[str, str]:
+def _merge(names: Collection[str]) -> dict[str, str]:
     """Which name each one goes under: "Synology" and "Synology DiskStation" are one."""
     under: dict[str, str] = {}
+    if len(names) > _MERGED:
+        return {name: name for name in names}
     for name in sorted(names, key=lambda n: (-len(_key(n)), n)):
         key = _key(name)
         longer = (other for other in under if len(key) >= 4 and key in _key(other))
@@ -217,7 +237,9 @@ async def recognise(
 ) -> list[Recognised]:
     """The programs these answers of one service come from, by name.
 
-    An empty list also when more than ``MAX_PRODUCTS`` fit."""
+    What a page says counts for more than its icon: programs of one vendor or one
+    framework share icons. More than a few names is a page that lists programs, a
+    honeypot or a catch-all: none of them can be trusted."""
     pages = [Page(answer) for answer in answers]
     hashes = frozenset(icon_hash(icon) for icon in icons)
     rows = [Recogniser(_key(p.name), p.name, p.cpe, p.when) for p in PRODUCTS if p.when]
@@ -225,20 +247,26 @@ async def recognise(
     wrong = {name for row in PRODUCTS if row.name in own for name in row.instead_of}
 
     found: dict[str, list[Recogniser]] = {}
+    on_page = set(own)
     library = load() if recognisers is None else tuple(recognisers)
     for start in range(0, len(library), _BATCH):
         for hit in search(pages, hashes, library[start : start + _BATCH]):
             key = _key(hit.name)
             if key not in wrong:
-                found.setdefault(_ROWS[key].name if key in _ROWS else key, []).append(hit)
+                name = _ROWS[key].name if key in _ROWS else key
+                found.setdefault(name, []).append(hit)
+                if name not in on_page and search(pages, frozenset(), [hit]):
+                    on_page.add(name)
         await asyncio.sleep(0)
+    if on_page:
+        found = {name: hits for name, hits in found.items() if name in on_page}
     for name in own:
         found.setdefault(name, [])
 
     # A name inside a longer one gives way to it (Prometheus Pushgateway is not
     # Prometheus), unless its row recognised the page itself.
     groups: dict[str, list[str]] = {}
-    for name, longest in _merge(name for name in found if name not in own).items():
+    for name, longest in _merge([name for name in found if name not in own]).items():
         groups.setdefault(longest, []).append(name)
     groups.update({name: [name] for name in own})
     known = {row.name: row for row in PRODUCTS}
@@ -252,4 +280,4 @@ async def recognise(
             # A template's own name reads better than an entry in a collection.
             best = min(found[longest], key=lambda hit: ("#" in hit.id, not hit.cpe, hit.id))
             out.append(Recognised(best.name, best.cpe, by))
-    return sorted(out, key=lambda r: r.name.lower()) if len(out) <= MAX_PRODUCTS else []
+    return sorted(out, key=lambda r: r.name.lower())

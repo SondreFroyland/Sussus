@@ -4,7 +4,8 @@
 # pages, and names too vague to act on. Read by tools/import_nuclei.py.
 # One id per line, "name" for a whole template, "collection#name" for one name in it,
 # "*" at the end for everything that starts so, "name | text" for one text that a
-# template goes by.
+# template goes by. "icon N" is an icon that proves nothing, "icon N = id" one that
+# several products have in the library and that is the icon of this one.
 
 # Web servers, language platforms and frameworks
 abyss-web-server
@@ -346,7 +347,51 @@ fingerprinthub-web-fingerprints#ubuntu
 fingerprinthub-web-fingerprints#web-control-panel
 fingerprinthub-web-fingerprints#website
 
-# Wrong: what they look for can be on any site, or on every site of one framework
+# Wrong: what they look for can be on any site, on every site of one framework, or on
+# another product of the same vendor (review of 2026-12-26)
+beyondtrust-remotesupport-version
+cisco-prime-infrastructure | Cisco&nbsp;
+cisco-webex-meetings-panel | webexClientId":
+cisco-webex-meetings-panel | webexTimezoneId":
+clave-login-panel
+cogent-datahub-panel | Cogent
+confluence-detect | -confluence-
+echelon-ilon-smartserver-panel | Echelon
+enigma-nms-detect
+fronius-datalogger-web-panel | datalogger
+hp-device-info-detect
+intel-amt-detect | intel
+lenovo-fp-panel | Avocent Corporation and its affiliates
+loytec-device
+lucy-admin-panel
+misp-panel | https://github.com/MISP/MISP
+nconf-panel | nconf.js
+netflix-conductor-ui | <title>Workflow UI</title>
+nimsoft-wasp | <title>WASP</title>
+qnap-photostation-panel
+red-lion-panel | red lion</a>
+s3-detect
+switch-protocol
+terraform-detect
+tomcat-detect | tomcat
+wago-webbased-panel
+web-file-manager
+web-ftp-detect
+avatier-password-management | Welcome to Password Management
+avatier-password-management | Password Management Client
+fingerprinthub-web-fingerprints#avaya-application-enablement-services
+fingerprinthub-web-fingerprints#fisheye
+fingerprinthub-web-fingerprints#formmail
+fingerprinthub-web-fingerprints#landmark-dus
+fingerprinthub-web-fingerprints#open-blog
+fingerprinthub-web-fingerprints#polycom-rss-record
+fingerprinthub-web-fingerprints#sony-liv
+fingerprinthub-web-fingerprints#spark-jobs
+fingerprinthub-web-fingerprints#springer
+fingerprinthub-web-fingerprints#telerik-sitefinity | telerik.web.ui.webresource.axd
+fingerprinthub-web-fingerprints#trs-wcm
+fingerprinthub-web-fingerprints#zoom-search-engine
+okta-panel
 dahua-web-panel
 digi-router-panel
 evse-web-panel | Charging station</title>
@@ -439,3 +484,24 @@ tech-detect#*
 +tech-detect#xwiki
 +tech-detect#youtrack
 +tech-detect#zabbix
+
+# Icons. Spring Boot's own first: every application built with it can have that icon.
+icon 116323821
+# Dahua makes cameras that others sell under their own name.
+icon 2019488876
+icon 1653394551
+# Jupyter or Laravel Horizon.
+icon 450899026
+icon -670975485 = emqx-detect
+icon -50306417 = favicon-detect#Kyocera Printer
+icon -1074357885 = favicon-detect#WD My Cloud
+icon -440644339 = favicon-detect#Zyxel Firewall
+icon 213144638 = favicon-detect#proxmox
+icon 362091310 = favicon-detect#Ivanti Endpoint Manager Mobile (EPMM)
+icon 419828698 = favicon-detect#Monstra CMS
+icon 463802404 = favicon-detect#Anyscale Ray
+icon 945408572 = favicon-detect#Fortinet FortiOS Management Interface
+icon 1099097618 = squidex-panel
+icon 1262005940 = favicon-detect#jamf-pro-login
+icon 1398055326 = favicon-detect#WSO2 Management Console
+icon 1768726119 = favicon-detect#Microsoft Exchange Web Service

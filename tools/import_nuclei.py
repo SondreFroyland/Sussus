@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 import warnings
-from collections.abc import Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -247,7 +247,7 @@ def bounded(pattern: str) -> str:
 
 # "<title>[^<]*Name[^<]*</title>" says no more than "the title holds Name".
 _IN_TITLE = re.compile(
-    r"(?P<flags>\(\?[a-z]+\))?\^?<title>(?:(?:\(?\.\*\)?|\[\^<\]\*|\\s\*))?"
+    r"(?P<flags>\(\?[a-z]+\))?\^?<title>(?:\(?\.\*\)?|\[\^<\]\*)"
     r"(?P<name>[\w :/!-]{3,60})(?:(?:\(?\.\*\)?|\[\^<\]\*|\\s\*)(?:<\\?/title>)?)?\$?"
 )
 
@@ -359,9 +359,11 @@ _FILE = re.compile(r"\w\.(?:js|css|php|aspx?|axd|jsp|cgi|png|svg|ico|gif|jpe?g|h
 
 
 def _text(leaf: Node) -> str:
-    """The literal text of a leaf; of a regular expression, what is left without its syntax."""
+    """The literal text of a leaf; of a regular expression, what is left without its
+    syntax, and the least of its alternatives."""
     if leaf[0] == "re":
-        return re.sub(r"\(\?[a-z:]+\)?|\\[a-zA-Z]|[\\^$*+?(){}|\[\]]", "", str(leaf[2]))
+        ways = re.sub(r"\(\?[a-z:]+\)?|\\[a-zA-Z]|[\\^$*+?(){}\[\]]", "", str(leaf[2])).split("|")
+        return min(ways, key=weight)
     return str(leaf[2])
 
 
@@ -370,9 +372,96 @@ def weight(text: str) -> int:
     return sum(3 if ord(c) > 0x2E80 else 1 for c in text if c.isalnum())
 
 
-def _named_in(leaf: Node, names: set[str]) -> bool:
-    text = plain(leaf[2])
-    return any(name in text for name in names)
+@dataclass(frozen=True)
+class Names:
+    """How a text can name a product, in plain letters and digits."""
+
+    own: frozenset[str]  # each of these is enough: the whole name, a word only it has
+    words: frozenset[str]  # every word of the name, the vendor's too
+
+
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_WHOLE_TITLE = re.compile(r"<title>[^<>]+</title>", re.I)
+
+
+def _holds_word(leaf: Node, words: Iterable[str]) -> bool:
+    """Whether one of ``words`` starts a word of the text: "nconf" is not in "mainconf"."""
+    text = _text(leaf)
+    pieces = [plain(piece) for piece in re.split(r"[^A-Za-z0-9]+", _CAMEL.sub(" ", text))]
+    starts = {0}
+    for piece in pieces:
+        starts.add(max(starts) + len(piece))
+    whole = plain(text)
+    return any(whole.startswith(word, start) for start in starts for word in words)
+
+
+def _named_in(leaf: Node, names: Names) -> bool:
+    """Whether a text names the product. The vendor's name, or a word that other
+    products have too, is enough in a whole title or a long text only."""
+    if _holds_word(leaf, names.own):
+        return True
+    text = _text(leaf)
+    long = weight(text) >= STRONG_TEXT or _WHOLE_TITLE.fullmatch(text) is not None
+    return long and _holds_word(leaf, names.words)
+
+
+def _named_together(node: Node, names: Names) -> bool:
+    """Whether the texts of an ``all`` hold every word of the name between them."""
+    texts = [leaf for leaf in node[1:] if leaf[0] in ("has", "hasi", "re")]
+    return len(names.words) > 1 and all(
+        any(_holds_word(leaf, [word]) for leaf in texts) for word in names.words
+    )
+
+
+# A link to another site: that a page links to a product says nothing about the page.
+_LINK = re.compile(
+    r"(?:https?:)?//[^\s\"'<>]*|\bwww\.[^\s\"'<>]*"
+    r"|\b(?:[\w-]+\.)+(?:com|org|net|cn|io|de|zone)/[^\s\"'<>]*",
+    re.I,
+)
+_LINK_SYNTAX = re.compile(
+    r"</?[a-z]\w*|\b(?:href|src|target|_?blank|_top|rel|noreferrer|noopener|class|style|title|alt"
+    r"|name|content|align|center|display|none|text|decoration|color)\b",
+    re.I,
+)
+_POWERED_BY = re.compile(r"\b(?:power(?:ed)?|made|generated|provided) (?:by|with)\b", re.I)
+# Only where a file or folder lies: a picture of the product, or one folder with a plain name.
+_PATH = re.compile(r"[\"'=(]?(?P<path>[\w.+~-]*/[\w./+~-]*|[\w+~-]+\.\w{2,4})[\"')]?")
+_PICTURE = re.compile(r"\.(?:png|svg|ico|gif|jpe?g|bmp|webp)$", re.I)
+_PLAIN_FOLDER = 10  # letters and digits one folder needs
+
+
+def _is_elsewhere(leaf: Node) -> bool:
+    """A link to the product's site, or a path that a page about the product, or a
+    page of links with its picture, can hold just as well."""
+    if leaf[1] not in ("body", "response"):
+        return False
+    text = str(leaf[2]) if leaf[0] != "re" else str(leaf[2]).replace("\\", "")
+    if _LINK.search(text):
+        if _POWERED_BY.search(text):
+            return False
+        rest = _LINK_SYNTAX.sub(" ", _LINK.sub(" ", text))
+        return weight(rest) < STRONG_TEXT
+    match = _PATH.fullmatch(text)
+    if match is None:
+        return False
+    parts = [part for part in match["path"].split("/") if part]
+    if _PICTURE.search(match["path"]):
+        return len(parts) < 3
+    return len(parts) == 1 and match["path"].endswith("/") and weight(parts[0]) < _PLAIN_FOLDER
+
+
+# The start of a description, say: "content=\"Bamboo flooring". Where a page names the
+# program that made it, the same words count.
+_OPEN_CONTENT = re.compile(r"\s?content=[\"']?(?P<text>[^\"'<>=]+)", re.I)
+
+
+def _made_by(leaf: Node) -> Node | None:
+    """``leaf`` held against the page's generator tags, when it is only ``content="Name``."""
+    if leaf[0] not in ("has", "hasi") or leaf[1] not in ("body", "response"):
+        return None
+    match = _OPEN_CONTENT.fullmatch(str(leaf[2]))
+    return [leaf[0], "generator", match["text"].strip()] if match else None
 
 
 # A name as another site shows it: the text of a picture, a tooltip, a link or a heading.
@@ -388,12 +477,26 @@ def _is_mention(leaf: Node) -> bool:
     return match is not None and weight(match["name"]) < _LONG_PLAIN_TEXT
 
 
-def _is_name(leaf: Node) -> bool:
+# "penpotBuildDate", "UNIFI_OS_MANIFEST": from the program's own code, not a mention.
+_CODE = re.compile(r"[\w.-]*(?:[a-z0-9][A-Z]|_)[\w.-]*")
+_MORE_THAN_NAME = 5  # letters and digits besides the name
+
+
+def _is_code(text: str, names: Names) -> bool:
+    if _CODE.fullmatch(text) is None:
+        return False
+    inside = [len(name) for name in names.own | names.words if name in plain(text)]
+    return bool(inside) and len(plain(text)) - max(inside) >= _MORE_THAN_NAME
+
+
+def _is_name(leaf: Node, names: Names) -> bool:
     """A few plain words in the page, no markup and no file: perhaps only a mention."""
     text = _text(leaf)
     return (
         leaf[1] in ("body", "response")
         and weight(text) < _LONG_PLAIN_TEXT
+        and not _is_code(text, names)
+        and _POWERED_BY.search(text) is None
         and _PLAIN_TEXT.fullmatch(text) is not None
         and _FILE.search(text) is None
     )
@@ -423,50 +526,73 @@ def without(node: Node, wrong: list[str]) -> Node | None:
     return None if node[0] in ("has", "hasi", "re") and node[2] in wrong else node
 
 
-def tighten(node: Node, names: set[str], *, must_name: bool = False) -> Node | None:
+def naming(node: Node, names: Names) -> Node | None:
+    """``node`` without the ways to match that do not name the product."""
+    op = node[0]
+    if op == "icon":
+        return node
+    if op == "any":
+        ways = [way for way in (naming(child, names) for child in node[1:]) if way is not None]
+        return ["any", *ways] if ways else None
+    if op == "all":
+        children = [(child, naming(child, names)) for child in node[1:]]
+        if any(named == child for child, named in children) or _named_together(node, names):
+            return node
+        if any(named is not None for _, named in children):
+            return ["all", *(child if named is None else named for child, named in children)]
+        return None
+    return node if op in ("has", "hasi", "re") and _named_in(node, names) else None
+
+
+def tighten(node: Node, names: Names) -> Node | None:
     """Leave out every way to match that says too little, and hold a name on its
     own against the page's title only. Never makes a condition wider.
 
     A page that lists other services ("Grafana", "Portainer") must not be taken
-    for them, and "brand.js" or "outlook" can be on any page. ``must_name``: a text
-    counts only when it names the product, or an icon does (the collections, where
-    Openfire was known by a class name of Bootstrap)."""
+    for them, and "brand.js" or "outlook" can be on any page."""
     op = node[0]
-    if (
-        must_name
-        and op == "all"
-        and not any(_named_in(x, names) for x in leaves(node) if x[0] in ("has", "hasi", "re"))
-    ):
-        return None
     if op == "icon":
         return node
     if op == "any":
-        ways = [
-            w
-            for w in (tighten(child, names, must_name=must_name) for child in node[1:])
-            if w is not None
-        ]
+        ways = [way for way in (tighten(child, names) for child in node[1:]) if way is not None]
         if not ways:
             return None
         return ways[0] if len(ways) == 1 else ["any", *ways]
     if op in ("has", "hasi", "re"):
-        if weight(_text(node)) < MIN_LITERAL - 1 or _is_mention(node):
+        if weight(_text(node)) < MIN_LITERAL - 1 or _is_mention(node) or _is_elsewhere(node):
             return None
+        made_by = _made_by(node)
+        if made_by is not None:
+            return made_by if _named_in(made_by, names) else None
         if not _named_in(node, names):
-            if must_name:
-                return None
-            return node if weight(_text(node)) >= STRONG_TEXT and not _is_name(node) else None
-        return [op, "title", node[2]] if _is_name(node) else node
+            strong = weight(_text(node)) >= STRONG_TEXT and not _is_name(node, names)
+            return node if strong else None
+        return [op, "title", node[2]] if _is_name(node, names) else node
     if op == "all":
-        children = [(child, tighten(child, names, must_name=must_name)) for child in node[1:]]
+        children = [(child, tighten(child, names)) for child in node[1:]]
         if any(tight == child for child, tight in children):
             return node  # one part is enough on its own, the others only narrow it
         least = _least(node)
-        if _total(least) >= STRONG_TEXT and not all(_is_name(leaf) for leaf in least):
+        says = [leaf for leaf in least if not _is_elsewhere(leaf) and _made_by(leaf) is None]
+        if _total(says) >= STRONG_TEXT and not all(_is_name(leaf, names) for leaf in says):
             return node
         if any(tight is not None for _, tight in children):
-            return ["all", *(tight if tight is not None else child for child, tight in children)]
+            return ["all", *(child if tight is None else tight for child, tight in children)]
     return None
+
+
+_OPEN_TITLE = re.compile(r"<title>\s*(?P<text>[^<>]*[A-Za-z0-9])\s*", re.I)
+
+
+def whole_words(node: Node) -> Node:
+    """``<title>Erxes`` is the start of a title: hold its last word to be a whole one."""
+    if node[0] in ("any", "all"):
+        return [node[0], *map(whole_words, node[1:])]
+    if node[0] in ("has", "hasi") and node[1] in ("body", "response"):
+        match = _OPEN_TITLE.fullmatch(node[2])
+        if match is not None and "&" not in match["text"]:
+            return ["all", node, [node[0], "title", match["text"]]]
+    return node
 
 
 # --- templates ---------------------------------------------------------------------------
@@ -586,33 +712,41 @@ def plain(text: object) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
 
 
-def names_of(name: str, cpe: str) -> set[str]:
-    """What a text may hold to count as naming the product, in plain letters."""
-    words = [w for w in re.findall(r"[A-Za-z0-9.]{3,}", name) if w.lower() not in _NOT_A_NAME]
-    names = {plain(word) for word in [*words, name, cpe.partition(":")[2]]}
-    return {n for n in names if len(n) >= 3 and n not in _NOT_A_NAME}
+def words_of(name: str) -> set[str]:
+    found = {word.lower() for word in re.findall(r"[A-Za-z0-9.]{3,}", name)}
+    return found - _NOT_A_NAME
 
 
-def names_the_product(node: Node, names: set[str]) -> bool:
-    """Whether every way to match holds a text with one of ``names`` in it."""
-    op = node[0]
-    if op == "any":
-        return all(names_the_product(child, names) for child in node[1:])
-    if op == "all":
-        return any(names_the_product(child, names) for child in node[1:])
-    if op == "icon":
-        return True
-    if op in ("has", "hasi", "re"):
-        text = plain(node[2])
-        return any(name in text for name in names)
-    return False
+def names_of(name: str, cpe: str, common: Collection[str] = ()) -> Names:
+    """A word of the name counts on its own unless it is the vendor's or in ``common``
+    (the names of several products have it: "Cisco", "firewall")."""
+    vendor, _, product = cpe.partition(":")
+    words = words_of(name)
+    apart = {*common, vendor.lower()} if len(words) > 1 else set()
+    joined = [word for word in re.findall(r"[A-Za-z0-9.-]{3,}", name) if "-" in word]
+    own = {plain(word) for word in [*(words - apart), *joined, name, product]}
+    return Names(
+        frozenset(n for n in own if len(n) >= 3 and n not in _NOT_A_NAME),
+        frozenset(n for n in map(plain, words) if len(n) >= 3),
+    )
+
+
+COMMON = 3  # this many products with a word in their names make it say nothing on its own
+
+
+def common_words(names: Iterable[str]) -> set[str]:
+    products: dict[str, set[str]] = {}
+    for name in names:
+        for word in words_of(name):
+            products.setdefault(word, set()).add(plain(name))
+    return {word for word, having in products.items() if len(having) >= COMMON}
 
 
 _SUFFIX = re.compile(
-    r"\s*(?:[-:|]\s*)?\b(?:(?:exposed|detect(?:ed|ion|or)?|finder|login|admin(?:istration)?|web"
+    r"\s*(?:[-:|]\s*)?\b(?:(?:exposed|detect(?:ed|ion|or)?|finder|log ?in|admin(?:istration)?|web"
     r"|user|control|management|panel|page|portal|interface|console|dashboard|default|version"
     r"|service|and|install(?:ation|er)?|technology|instance|discovery|public|sign-?in|exposure"
-    r"|template|extractor|information|disclosure|welcome|webadmin)\b[\s:|/-]*)+$",
+    r"|template|extractor|information|disclosure|welcome|webadmin|setup|configuration)\b[\s:|/-]*)+$",
     re.I,
 )
 # What a template says about the page after the name: "X - Unauthenticated Access".
@@ -652,6 +786,7 @@ class LeftOut:
     prefixes: tuple[str, ...]
     kept: set[str]
     texts: dict[str, list[str]]  # one text a template goes by
+    icons: dict[int, str]  # an icon of several products: the one recogniser it proves, or ""
 
     @classmethod
     def read(cls) -> LeftOut:
@@ -659,6 +794,11 @@ class LeftOut:
         lines = [x.strip() for x in path.read_text(encoding="utf-8").splitlines()]
         ids = [x for x in lines if x and not x.startswith("#")]
         texts: dict[str, list[str]] = {}
+        icons = {}
+        for line in [x for x in ids if x.startswith("icon ")]:
+            number, _, proves = line.removeprefix("icon ").partition(" = ")
+            icons[int(number)] = proves
+            ids.remove(line)
         for line in ids:
             template, bar, text = line.partition(" | ")
             if bar:
@@ -669,6 +809,7 @@ class LeftOut:
             tuple(x[:-1] for x in ids if x.endswith("*")),
             {x[1:] for x in ids if x[0] == "+"},
             texts,
+            icons,
         )
 
     def __contains__(self, recogniser_id: str) -> bool:
@@ -682,6 +823,7 @@ class Library:
     left_out: LeftOut = field(default_factory=LeftOut.read)
     rows: list[dict[str, Any]] = field(default_factory=list)
     dropped: collections.Counter[str] = field(default_factory=collections.Counter)
+    common: set[str] = field(default_factory=set)
 
 
 def _request_paths(request: dict[str, Any]) -> set[str]:
@@ -728,7 +870,7 @@ def convert(template: dict[str, Any], library: Library) -> None:
         library.dropped["not a program (nuclei_left_out.txt)"] += 1
         return
     cpe = cpe_name(info)
-    names = names_of(display_name(info, ""), cpe)
+    names = names_of(display_name(info, ""), cpe, library.common)
     try:
         requests = template.get("http") or template.get("requests") or []
         if not requests or template.get("flow") or template.get("variables"):
@@ -744,8 +886,11 @@ def convert(template: dict[str, Any], library: Library) -> None:
             every = request.get("matchers-condition") == "and"
             node = for_icons(flatten(["all" if every else "any", *nodes]))
             on_start_page = "/" in _request_paths(request)
-            if not on_start_page and not names_the_product(node, names):
-                raise Refused("other path, and no text that names the product")
+            if not on_start_page:
+                named = naming(node, names)
+                if named is None:
+                    raise Refused("other path, and no text that names the product")
+                node = named
             right = without(node, library.left_out.texts.get(template_id, []))
             tight = None if right is None else tighten(right, names)
             if tight is None:
@@ -754,7 +899,7 @@ def convert(template: dict[str, Any], library: Library) -> None:
     except Refused as why:
         library.dropped[str(why)] += 1
         return
-    node = flatten(["any", *ways])
+    node = flatten(whole_words(["any", *ways]))
     library.rows.append(
         {"id": template_id, "name": display_name(info, template_id), "cpe": cpe, "when": node}
     )
@@ -765,15 +910,18 @@ def _named(template_id: str, request: dict[str, Any], library: Library) -> None:
     ways: dict[str, list[Node]] = {}
     for matcher in request["matchers"]:
         name = str(matcher.get("name") or "").strip()
-        if f"{template_id}#{name}".replace(" ", "_") in library.left_out:
+        recogniser_id = f"{template_id}#{name}".replace(" ", "_")
+        if recogniser_id in library.left_out:
             library.dropped["in a collection: not a program (nuclei_left_out.txt)"] += 1
             continue
         try:
             if not name:
                 raise Refused("matcher without a name in a collection")
-            tight = tighten(
-                for_icons(flatten(_matcher(matcher))), names_of(name, ""), must_name=True
-            )
+            names = names_of(name, "", library.common)
+            named = naming(for_icons(flatten(_matcher(matcher))), names)
+            if named is not None:
+                named = without(named, library.left_out.texts.get(recogniser_id, []))
+            tight = None if named is None else tighten(named, names)
             if tight is None:
                 raise Refused("says too little about the page")
         except Refused as why:
@@ -786,7 +934,7 @@ def _named(template_id: str, request: dict[str, Any], library: Library) -> None:
                 "id": f"{template_id}#{name}",
                 "name": name if " " in name else name.replace("-", " ").replace("_", " ").strip(),
                 "cpe": "",
-                "when": flatten(["any", *nodes]),
+                "when": flatten(whole_words(["any", *nodes])),
             }
         )
 
@@ -799,10 +947,64 @@ def read_templates(root: Path) -> Iterator[dict[str, Any]]:
                 yield yaml.load(path.read_text(encoding="utf-8"), Loader=loader)  # noqa: S506
 
 
+def _names(template: dict[str, Any]) -> Iterator[str]:
+    yield display_name(template["info"], str(template["id"]))
+    for request in template.get("http") or template.get("requests") or []:
+        matchers = request.get("matchers") or []
+        if len(matchers) > 50:
+            yield from (re.sub("[-_]", " ", str(m.get("name") or "")) for m in matchers)
+
+
+def _without_icons(node: Node, wrong: set[int]) -> Node | None:
+    if node[0] in ("any", "all"):
+        kept = [child for child in (_without_icons(c, wrong) for c in node[1:]) if child]
+        if not kept or (node[0] == "all" and len(kept) < len(node) - 1):
+            return None
+        return kept[0] if len(kept) == 1 else [node[0], *kept]
+    if node[0] == "icon":
+        hashes = [number for number in node[1:] if number not in wrong]
+        return ["icon", *hashes] if hashes else None
+    return node
+
+
+def share_icons(library: Library) -> None:
+    """An icon that several products have proves only what they have in common:
+    "Joomla" for Joomla and Joomla JLeReview, nothing for Dahua and Lorex. The list
+    says so where the names do not show it."""
+    having: dict[int, list[dict[str, Any]]] = {}
+    for row in library.rows:
+        for number in {n for leaf in leaves(row["when"]) if leaf[0] == "icon" for n in leaf[1:]}:
+            having.setdefault(number, []).append(row)
+    wrong: dict[str, set[int]] = {}
+    for number, rows in having.items():
+        keys = {row["id"]: plain(row["name"]) for row in rows}
+        shortest = min(keys.values(), key=len)
+        if number in library.left_out.icons:
+            right = {library.left_out.icons[number]}
+        elif all(shortest in key for key in keys.values()):
+            right = {i for i, key in keys.items() if key == shortest}
+        else:
+            right = set()
+        if not right:
+            library.dropped["icon of several products"] += 1
+        for recogniser_id in keys.keys() - right:
+            wrong.setdefault(recogniser_id, set()).add(number)
+    rows = []
+    for row in library.rows:
+        node = _without_icons(row["when"], wrong.get(row["id"], set()))
+        if node is None:
+            library.dropped["only an icon that others have too"] += 1
+        else:
+            rows.append({**row, "when": flatten(node)})
+    library.rows = rows
+
+
 def build(root: Path) -> Library:
-    library = Library()
-    for template in read_templates(root):
+    templates = list(read_templates(root))
+    library = Library(common=common_words(name for t in templates for name in _names(t)))
+    for template in templates:
         convert(template, library)
+    share_icons(library)
     library.rows.sort(key=lambda row: str(row["id"]))
     return library
 

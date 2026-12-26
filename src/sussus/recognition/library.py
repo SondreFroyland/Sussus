@@ -14,8 +14,10 @@ A condition is a list whose first item says what it is:
 - ``["re", part, pattern]``: the pattern is found in the part
 - ``["icon", hash, ...]``: an icon of the site has one of these hashes
 
-``part`` is ``body``, ``title`` (of the page), ``header`` (every header, one per
-line), ``response`` (headers and body) or the name of one header.
+``part`` is ``body``, ``title`` (of the page), ``generator`` (the tags that name the
+program that made the page), ``header`` (every header, one per line), ``response``
+(headers and body) or the name of one header. In ``title`` and ``generator`` a text
+counts as whole words only: "Erxes" is not in "Xerxes".
 """
 
 from __future__ import annotations
@@ -32,12 +34,20 @@ from typing import Any, Final, Protocol
 
 DATA_FILE: Final = Path(__file__).with_name("library.jsonl")
 MAX_PAGE: Final = 128 * 1024  # characters of a page that are looked at
-WHOLE_PARTS: Final = frozenset({"body", "header", "response", "title"})
+MAX_REDIRECT_PAGE: Final = 8 * 1024  # and of the page that comes with a redirect
+WHOLE_PARTS: Final = frozenset({"body", "generator", "header", "response", "title"})
+WORD_PARTS: Final = frozenset({"generator", "title"})
 HEADER_PARTS: Final = frozenset(
     {"content-type", "location", "server", "set-cookie", "www-authenticate", "x-powered-by"}
 )
 
 _TITLE = re.compile(r"<title[^>]{0,200}>([^<]{0,500})", re.I)
+_META = re.compile(r"<meta\b([^<>]{1,500})>", re.I)
+_MADE_BY = re.compile(
+    r"""\b(?:name|property)\s{0,5}=\s{0,5}["']?(?:generator|application-name|apple-mobile-web-app-title|og:site_name)\b""",
+    re.I,
+)
+_CONTENT = re.compile(r"""\bcontent\s{0,5}=\s{0,5}(?:"([^"]{1,300})"|'([^']{1,300})')""", re.I)
 
 type Condition = Sequence[Any]
 
@@ -73,11 +83,13 @@ class Page:
 
     def __init__(self, answer: Answer) -> None:
         self.status = answer.status
-        body = answer.body[: 4 * MAX_PAGE].decode("utf-8", "replace")[:MAX_PAGE]
+        most = MAX_REDIRECT_PAGE if 300 <= answer.status < 400 else MAX_PAGE
+        body = answer.body[: 4 * most].decode("utf-8", "replace")[:most]
         header = "\n".join(f"{_header_name(k)}: {v}" for k, v in answer.headers)[:MAX_PAGE]
         title = _TITLE.search(body)
         self._parts = {
             "title": title.group(1) if title else "",
+            "generator": _generators(body),
             "body": body,
             "header": header,
             "response": f"{header}\n\n{body}",
@@ -95,12 +107,42 @@ class Page:
         return self._lowered[name]
 
 
+def _generators(body: str) -> str:
+    out = []
+    for tag in _META.findall(body)[:100]:
+        content = _CONTENT.search(tag) if _MADE_BY.search(tag) else None
+        if content is not None:
+            out.append(content[1] or content[2])
+    return "\n".join(out)
+
+
+def _apart(one: str, other: str) -> bool:
+    """Whether a word ends between two characters: not within letters, nor within digits."""
+    if not (one.isascii() and other.isascii()):
+        return True
+    return not ((one.isalpha() and other.isalpha()) or (one.isdigit() and other.isdigit()))
+
+
+def has_words(text: str, inside: str) -> bool:
+    """``text`` in ``inside`` as whole words: "Erxes" is not in "Xerxes"."""
+    at = inside.find(text)
+    while at >= 0:
+        end = at + len(text)
+        if (at == 0 or _apart(inside[at - 1], text[0])) and (
+            end == len(inside) or _apart(text[-1], inside[end])
+        ):
+            return True
+        at = inside.find(text, at + 1)
+    return False
+
+
 def holds(condition: Condition, page: Page, icons: frozenset[int]) -> bool:
     op = condition[0]
-    if op == "has":
-        return condition[2] in page.part(condition[1])
-    if op == "hasi":
-        return condition[2] in page.lowered(condition[1])
+    if op in ("has", "hasi"):
+        inside = page.part(condition[1]) if op == "has" else page.lowered(condition[1])
+        if condition[1] in WORD_PARTS:
+            return has_words(condition[2], inside)
+        return condition[2] in inside
     if op == "icon":
         return not icons.isdisjoint(condition[1:])
     if op == "status":

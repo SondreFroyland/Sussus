@@ -247,6 +247,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
   `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
   not finish are a coverage gap").
+- Packages compared with nothing (2026-12-26): a whole SSH login whose `matching` record is
+  missing or has `data` other than true is the gap `ssh_not_matched` (`ssh.inventory.not_matched`:
+  `no_database`, `matching_not_run`, `no_advisory_source`, `no_advisory_data`), so a distribution
+  without a source (Fedora) is always at least "somewhat vulnerable" (owner's choice). Fake
+  logins in tests need `matching`: `tests/helpers.py` has `MATCHED` and `match_packages`. Unit
+  tests only (decision log "Packages compared with nothing are a coverage gap").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

@@ -232,7 +232,8 @@ _EN: dict[str, str] = {
     "ssh_section_help": (
         "Log in to the listed hosts with an account set up for scanning, and read the OS, "
         "the packages and (level config) the SSH configuration. Read-only commands only. "
-        "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md. "
+        "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md "
+        "(on Windows: docs/ssh-scan-account-windows.md). "
         "With an agreement, the logins must be covered by it."
     ),
     "ssh_level_off": "off",

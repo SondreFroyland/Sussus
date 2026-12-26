@@ -3472,3 +3472,22 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` and `-26100`, `os-release` `ID=msys2`): the old code stored the false finding there too, the new code stops after `os-release` and `uname`.
 
 **Not verified.** Cygwin's and Bitvise's servers: the rule is tested on made-up answers only.
+
+### Windows hosts over SSH: login, eight commands, end of life (2026-12-26)
+
+**Why.** Phase W1 of `docs/ssh-windows.md`: Sussus logs in to Microsoft's OpenSSH server and reads which Windows it is. Which updates are missing comes with W2; until then the report says that this is not checked.
+
+**Decided.**
+
+- **The platform is part of the command table.** Each command names the kind of server it is for, and a session refuses the other kind. The kind is what the server called itself before the login. The eight `win-*` commands are `C:\Windows\System32\reg.exe query` on constant keys, with `/reg:64`.
+- **`account_refused` is a result of its own.** Windows drops the connection for an account that is disabled, or that may not log on over the network. It counts as done, so a resumed scan does not try the login again.
+- **The end of support is judged for the edition**, from the registry's `EditionID` and a table with its sources. An unknown edition gives a finding only when support has ended for every edition. When it has ended for some, a note says so and nothing counts as checked.
+- **The login's finding replaces the network's** when the two builds can be one machine. Versions that share system files count as one: Windows 10 22H2 (19045) can show 19041 over the network, which reads as version 2004, ended in 2021.
+- **The finding's id names the release**, not the edition's end date, so an accepted risk survives a scan that could not read the edition.
+- **Windows Server's channel releases** (1709 to 20H2, 23H2) get their end of life too. Azure Local uses the same builds with other dates and is not judged.
+- **The confirmation names the Windows commands**, because the engagement does not say which hosts are Windows.
+- `administrator` needs `allow_root_login: true`, as `root` does.
+
+**Reviewed adversarially**, four readers, each finding checked by a second one. What held was fixed: the confirmation listed the Linux commands only; an open question about the edition was called judged, and a diff then called the old finding fixed; a Windows 10 22H2 host kept a false finding with the note that the SSH port may lead to another machine; and a report on Windows hosts alone said that Sussus had run two commands as root.
+
+@@RUN@@

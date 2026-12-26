@@ -137,7 +137,7 @@ def host_release(info: WindowsInfo) -> Release | None:
     if edition == "ServerRdsh":
         family = "client"  # Windows 10/11 for many users, whatever the type says
     found = [r for r in _releases_of(info.build) if r.family == family]
-    if len(found) == 2:  # 17763: Server 2019, and the channel release version 1809
+    if len(found) == 2 and edition:  # 17763: Server 2019, or the channel release 1809
         channel = edition.endswith("ACor")
         found = [r for r in found if (r in CHANNEL_RELEASES) is channel]
     return found[0] if len(found) == 1 else None
@@ -190,11 +190,11 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         return match  # the record's notes say why
     release = host_release(info)
     if release is None:
-        unread = info.installation_type is None and _releases_of(info.build)
+        unread = "installation type" if info.installation_type is None else "edition"
         match.notes.append(
-            f"{host_name(info)}: the installation type was not read, so Sussus cannot tell which"
-            " release it is"
-            if unread
+            f"{host_name(info)}: the {unread} was not read, so Sussus cannot tell which release"
+            " it is"
+            if None in (info.installation_type, info.edition) and _releases_of(info.build)
             else f"{host_name(info)}: not a Windows release Sussus knows"
         )
         return match

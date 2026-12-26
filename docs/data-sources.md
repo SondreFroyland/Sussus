@@ -1113,6 +1113,27 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | Update agent, offline | With `wsusscn2.cab` (705,394,480 bytes, signed by Microsoft) in Server Core images, 104 to 351 s each. 26100.32995 and 26100.7462: KB5143580 and KB5137282 (.NET). 20348.5256: KB5143584 and KB5139776 (.NET, the collective number of KB5137284 and KB5137287). 20348.3207: **KB5122882 (September 2026)** and KB5139776 | `Microsoft.Update.ServiceManager` offline scan in process-isolated containers |
 | Older update first | "You must have the Windows update released on or after July 8, 2025 (such as KB5062572) installed before installing this update" | `https://support.microsoft.com/help/5143584` |
 
+## Windows editions and channel releases
+
+Checked 2026-12-26 for `matching/windows_host.py`. "Hive" is the `SOFTWARE` registry file in one of
+Microsoft's container images (`mcr.microsoft.com/windows...`), key
+`Microsoft\Windows NT\CurrentVersion`. Microsoft publishes no list of the values `EditionID` can have.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Read in a hive | `Enterprise`, `EnterpriseS` (LTSC), `ServerDatacenter`, `ServerDatacenterACor`, `NanoServer`, `ServerDatacenterNano` | images from 2016 to 2025 |
+| `ServerRdsh` | Enterprise multi-session, a **client** for many users | a script in Microsoft's `Azure/RDS-Templates` tests this registry value. Its `InstallationType` was not found; Microsoft says that its `ProductType` is 3, as on a server |
+| `Professional`, `ProfessionalEducation`, `ProfessionalWorkstation`, `Education` | Pro, Pro Education, Pro for Workstations, Education | an answer by Microsoft's support staff on learn.microsoft.com that names the registry value |
+| `IoTEnterprise`, `IoTEnterpriseS` | IoT Enterprise and its LTSC. Before version 1903 such a machine says `Enterprise` or `EnterpriseS` | Microsoft's IoT Enterprise FAQ (DISM's `CurrentEdition`) |
+| The other names in the table | from the edition lists in the images (`EditionMappings.xml`, `EditionMatrix.xml`, `pkeyconfig.xrm-ms`) and Intune's list of SKUs; **not seen in a registry** | the files; `https://learn.microsoft.com/en-us/intune/fundamentals/filters/ref-device-properties` |
+| Which end date | Windows 11: 24 months for Home, Pro, Pro Education, Pro for Workstations and SE; 36 for Enterprise, Education, IoT Enterprise and multi-session. LTSC has its own dates, and IoT Enterprise LTSC later ones for 21H2 and 24H2 (2032-01-13, 2034-10-10). endoflife.date's cycles follow this: `-w`, `-e`, `-e-lts`, `-iot-lts`, no suffix when all editions share a date | `https://learn.microsoft.com/en-us/lifecycle/faq/windows`; `products/windows.md` of endoflife.date |
+| Without a support kind in the table | Evaluation editions; Microsoft's lifecycle pages do not mention them. Not in the table at all: Enterprise G, IoT Enterprise subscription (`...K`), Windows 10 Team, Windows 365 Link: no source for their dates | same |
+| `InstallationType` | `Client`, `Server` (with desktop), `Server Core`, `Nano Server`. Updates never change it, nor `EditionID` or the build | hives and update layers of 12 server images |
+| Windows Server's channel releases | 1709 (16299), 1803 (17134), 1809 (17763), 1903 (18362), 1909 (18363), 2004 (19041), 20H2 (19042): `EditionID` `ServerDatacenterACor`, `Server Core`. **17763 is also Server 2019**; only the edition tells them apart | hives; end dates equal on Microsoft's lifecycle page and endoflife.date |
+| Version 23H2 (25398) | `Server Core`, `ProductName` "Windows Server 2022 Datacenter". Support ended 2026-05-12. Its `EditionID` was not found | release notes in Microsoft's `Azure/AgentBaker`; Microsoft's end-of-updates statement |
+| Azure Local, once Azure Stack HCI | Uses Windows Server's builds 20348, 25398 and 26100 with other end dates, and endoflife.date does not have it. The edition name `ServerAzureStackHCICor` is in the images' edition lists | Microsoft's `Azure/azure-powershell`; Azure Local's release pages |
+| Versions with the same system files | One update covers each group: 18362 and 18363; 19041 to 19045; 22621 and 22631; 26100, 26200 and 26300 (KB5143899). Over NTLM the versions 1903 and 1909 both say 18362, and 2004 to 21H2 all say 19041. @@NTLM@@ | the KB articles' titles; `https://www.runzero.com/blog/fingerprinting-windows-smb/` |
+
 ## EUVD (ENISA)
 
 EUVD (ENISA) has a working, unauthenticated, officially documented GET-only API at https://euvdservices.enisa.europa.eu, and - contrary to the 2026-12-01 assessment - two official whole-dataset downloads: a CVE-to-EUVD-id mapping CSV (12.7 MB) and a consolidated KEV JSON (278 KB, CISA KEV plus ENISA's EU KEV). There is still NO bulk export of the full vulnerability records (description, score, products, advisories); those are only reachable through /api/search (max 100 per page, 434,446 records = about 4,345 requests) or per-id lookups, and no rate limit is documented anywhere. Terms: no EUVD-specific data licence exists; the EUVD footer points to the general ENISA legal notice, which allows reproduction with source acknowledgement. Sync recommendation: fetch only the two dumps (2 requests per sync, whole datasets, nothing target-derived) and keep the full-record crawl deferred.

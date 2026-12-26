@@ -51,8 +51,8 @@ customer's own update server. Ordinary updates, hotpatches and baselines are exp
 
 **Releases.** The rule was tested on eight: Server 2016, 2019, 2022 and 2025, Windows 10 22H2, and
 Windows 11 24H2, 25H2 and 26H2. Windows 10 LTSC, Windows 11 23H2 and 26H1 use the same data and
-are tested in W2. Server 2012 R2 and older get end of life only. For any other build, such as
-Server 23H2, the report says that the release is not covered.
+are tested in W2. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
+releases (1709 to 20H2, and 23H2). For any other build the report says that the release is not known.
 
 **Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server of
 its own, only Microsoft's download from GitHub, and it leaves support on 2027-01-12 (ESU until
@@ -381,7 +381,7 @@ says so.
 
 ## 7. The account
 
-`docs/ssh-scan-account.md` gets a Windows part. Its main points:
+The guide is `docs/ssh-scan-account-windows.md`. Its main points:
 
 1. Add the OpenSSH server (on Server 2025 it is there but off), and **do not start it yet**.
    Adding it also creates a firewall rule that is switched on for every sender. **Change that
@@ -430,9 +430,10 @@ to find.
 ### W1 as built
 
 - **Edition names** come from a table in `matching/windows_host.py`, not from Windows'
-  `ProductName` (3.2). An edition that is not in the table is judged as if every edition of the
-  release were possible. When support has ended for some of them only, nothing is claimed: a note
-  says so, and a diff does not call the older finding fixed.
+  `ProductName` (3.2; sources in `docs/data-sources.md`, "Windows editions and channel releases").
+  An edition that is not in the table is judged as if every edition of the release were possible.
+  When support has ended for some of them only, nothing is claimed: a note says so, and a diff does
+  not call the older finding fixed.
 - **The network's `windows-eol` is replaced only when both can be the same machine.** Versions that
   share system files count as one: over the network a Windows 10 22H2 host (19045) can show 19041.
   Any other build means that the SSH port may lead to another machine: both findings stay, with a

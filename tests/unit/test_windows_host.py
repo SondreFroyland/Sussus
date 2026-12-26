@@ -153,6 +153,13 @@ def test_without_the_installation_type(db: VulnDb) -> None:
             f"Windows Standard, build {build}.1000: the installation type was not read, so"
             " Sussus cannot tell which release it is"
         ]
+    # 17763 on a server: the edition tells Server 2019 (until 2029) from version 1809 (2020).
+    match = judge(db, 17763, "Server Core", None)
+    assert match.eol_checked is False and match.release is None
+    assert match.notes == [
+        "Windows (Server Core), build 17763.1000: the edition was not read, so Sussus cannot"
+        " tell which release it is"
+    ]
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,7 @@ below lists what differs. The design is in `docs/ssh-windows.md`.
 What Sussus does on the host: it logs in once per scan and runs eight `reg.exe query` commands that
 read the Windows version, the edition and the names of the installed updates. It changes nothing.
 Two things still happen because somebody logged in: Windows creates a profile folder for the account
-the first time, and the login and the commands are written to the event logs.
+the first time, and the login and the commands can be written to the event logs.
 
 What you set up: Windows' own OpenSSH server, open to the scanner's address only, and an account
 without administrator rights that can log in with one key and nothing else.
@@ -32,13 +32,17 @@ $scanner    = '192.0.2.50'                       # the machine that runs Sussus
 $netProfile = 'Domain'                           # Domain, Private or Public: see below
 $publicKey  = 'ssh-ed25519 AAAA... sussus-scan'  # the operator's .pub file, one line
 $work       = 'C:\sussus-setup'                  # copies of what was there before
-New-Item -ItemType Directory -Path $work | Out-Null
+New-Item -ItemType Directory -Path $work -Force | Out-Null
 icacls.exe $work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' /grant '*S-1-5-18:(OI)(CI)F'
+(Get-CimInstance Win32_OperatingSystem).ProductType
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory
 ```
 
-The last command shows the network's type. `DomainAuthenticated` is `Domain`; `Private` and `Public`
-are written as they are. If it is not what `$netProfile` says, set `$netProfile` again.
+- `$scanner` is the address the Windows host sees. With address translation (NAT) between the two that
+  is another one than the scanner's own.
+- If the number is `2`, the machine is a domain controller: stop here.
+- The last command shows the network's type. `DomainAuthenticated` is `Domain`; `Private` and `Public`
+  are written as they are. If it is not what `$netProfile` says, set `$netProfile` again.
 
 ## 1. Add the OpenSSH server, and do not start it
 
@@ -46,11 +50,13 @@ are written as they are. If it is not what `$netProfile` says, set `$netProfile`
 if ((Get-WindowsCapability -Online -Name 'OpenSSH.Server*').State -ne 'Installed') {
     Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
 }
+(Get-WindowsCapability -Online -Name 'OpenSSH.Server*').State
 Get-Service sshd | Format-List Name, Status, StartType
 ```
 
 This takes from half a minute to five minutes. Windows Server 2025 already has the server, switched
-off. `Status` must say `Stopped`. If it says `Running`, SSH is in use: see the warning above.
+off. `State` must say `Installed`: the command can fail without an error message. `Status` must say
+`Stopped`. If it says `Running`, SSH is in use: see the warning above.
 
 If the machine gets its updates from WSUS, the command can fail because the feature is not there.
 Your update policy must then allow optional features from Windows Update.
@@ -72,11 +78,16 @@ if (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyConti
 Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Format-List Name, Enabled, Profile, Action
 Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Get-NetFirewallAddressFilter | Format-List RemoteAddress
 Get-NetFirewallProfile -PolicyStore ActiveStore | Format-Table Name, Enabled, DefaultInboundAction, AllowLocalFirewallRules
+Get-NetFirewallPortFilter -PolicyStore ActiveStore | Where-Object { $_.LocalPort -contains '22' } |
+    Get-NetFirewallRule | Format-Table Name, Enabled, Direction, Action
 ```
 
-`RemoteAddress` must show the scanner's address. In the last table the firewall must be `Enabled` for
-your network type, and `DefaultInboundAction` must not be `Allow`; otherwise the rule limits nothing.
-If `AllowLocalFirewallRules` is `False`, Group Policy decides, and the rule belongs there.
+- `RemoteAddress` must show the scanner's address.
+- In the first table the firewall must be `Enabled` for your network type, and `DefaultInboundAction`
+  must not be `Allow`; otherwise the rule limits nothing. If `AllowLocalFirewallRules` is `False`,
+  Group Policy decides, and the rule belongs there.
+- The second table lists every rule for port 22. Another inbound `Allow` rule there keeps the port open
+  for those it names.
 
 ## 3. Install updates again
 
@@ -94,8 +105,12 @@ was fully updated a minute ago. Open **Settings > Windows Update** (on Server Co
 | Server 2025, Windows 11 | 9.5.6.5 |
 
 A later month can give a higher number. **If it begins with 7.7 or 8.1, the update has not reached the
-server: do not go on.** On a machine with hotpatching the number can be lower than in the table; check
-there that the month's hotpatch is installed.
+server: do not go on.** Windows 10 22H2 gets these updates only with Extended Security Updates. On a
+machine with hotpatching the number can be lower than in the table; check there that the month's
+hotpatch is installed.
+
+If the machine restarts, open the window again, repeat step 0, and look at the rule from step 2 once
+more.
 
 ## 4. The account
 
@@ -146,11 +161,20 @@ Compare-Object $before (Get-Content "$work\rights-after.inf") | Format-Table Sid
 ```
 
 The comparison shows old lines (`<=`) and new ones (`=>`). Only the four `Deny` rights may be there,
-each with the members it had before plus the new account.
+each with the members it had before plus the new account. If it shows anything else, put it right in
+`secpol.msc` under **User Rights Assignment** before you go on. A template with the new account alone
+would take the four rights' other members out, so do not shorten the script.
 
-**A hardening baseline can block the login.** Some deny network logon to every local account. Look for
-`SeDenyNetworkLogonRight` in `rights-after.inf`: if `*S-1-5-113` (all local accounts) is on that line,
-the scan cannot log in, and the policy must make an exception.
+**A hardening baseline can block the login** in two ways. Look at two lines in `rights-after.inf`:
+
+- `SeDenyNetworkLogonRight` must not name the account or a group it is in, such as `*S-1-5-113` (all
+  local accounts).
+- `SeNetworkLogonRight` must name a group the account is in: `*S-1-1-0` (Everyone), `*S-1-5-11`
+  (Authenticated Users) or `*S-1-5-32-545` (Users). Microsoft's own baseline for managed PCs leaves only
+  administrators and Remote Desktop users.
+
+If one of them blocks the account, the policy must make an exception for it. Do not make the account an
+administrator to get round it.
 
 ## 6. Start the server once, and install the key
 
@@ -159,6 +183,7 @@ The server writes its configuration file and its host keys the first time it sta
 ```powershell
 Start-Service sshd
 $keys = 'C:\ProgramData\ssh\sussus-scan.keys'
+if (Test-Path -LiteralPath $keys) { Remove-Item -LiteralPath $keys }  # with its old permissions
 Set-Content -LiteralPath $keys -Encoding Ascii -Value ('restrict,from="{0}" {1}' -f $scanner, $publicKey)
 icacls.exe $keys /setowner '*S-1-5-32-544'
 icacls.exe $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F'
@@ -217,8 +242,9 @@ made. Make the image first.
 
 ## 10. Log in once now, and tell those who watch the logs
 
-Ask the operator for one scan at set-up. The first login creates the profile folder and takes 13 to
-20 seconds; after that a login takes a fraction of a second, and a scan creates nothing.
+Ask the operator for one scan at set-up. The first command the account runs takes 13 to 20 seconds,
+because Windows makes the profile folder then. After that each takes a fraction of a second, and a scan
+creates nothing.
 
 Tell whoever watches the security logs which account, address and time to expect. Reading update names
 and versions with `reg.exe` is also something attackers do, and a public detection rule matches four
@@ -261,7 +287,7 @@ Disable-LocalUser -Name 'sussus-scan'
 
 $config = 'C:\ProgramData\ssh\sshd_config'
 Copy-Item -LiteralPath $config -Destination "$work\sshd_config.before-removal" -Force
-$block = '(?im)^[ \t]*Match[ \t]+User[ \t]+sussus-scan[ \t]*\r?\n(?:[ \t]+[^\r\n]*(?:\r?\n|\z))*'
+$block = '(?im)^[ \t]*Match[ \t]+User[ \t]+sussus-scan[ \t]*\r?\n(?:(?![ \t]*Match\b)[ \t]+[^\r\n]*(?:\r?\n|\z))*'
 [IO.File]::WriteAllText($config, ([IO.File]::ReadAllText($config) -replace $block, ''))
 Compare-Object (Get-Content "$work\sshd_config.before-removal") (Get-Content $config) | Format-Table SideIndicator, InputObject
 Remove-Item -LiteralPath 'C:\ProgramData\ssh\sussus-scan.keys'
@@ -286,7 +312,8 @@ Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'" | Remove-CimIn
 Remove-LocalUser -SID $sid
 ```
 
-The comparison must show only the block's three lines. Check that nothing is left:
+The comparison must show only the block's three lines. If it shows more, somebody has written settings
+below the block: put those back from the copy. Check that nothing else is left:
 
 ```powershell
 Test-Path 'C:\Users\sussus-scan*'

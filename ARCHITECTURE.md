@@ -3644,3 +3644,38 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
+### A silent SMB server has not refused SMBv1 (2026-12-26)
+
+**Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.
+
+**The check.** "No finding" from its own request now means that the server said no. Two answers do:
+
+- a refusal: a negotiate response with dialect index 0xFFFF, or an SMB2 message;
+- a connection that the server ended without an answer, by an orderly close or a reset.
+
+Everything else raises `NoResult` with the reason: silence for 10 seconds, an answer that stops halfway, an SMB error status, a dialect that was not offered, and bytes that are not SMB. What the check sends is unchanged.
+
+**A reset counts as a closed connection.** [MS-SMB2] 3.3.5.3.2 says that a server without SMB1 "MUST disconnect the connection [...] without sending a response", and Microsoft's "SMB is Dead, Long Live SMB!" shows Windows doing it with a TCP reset (both read 2026-12-26). Before, a reset was `no_result`, so the answer of the servers the rule is about did not count. A reset after the answer has begun is still `no_result`.
+
+**Telling silence from a closed connection.** `read`, `read_exactly` and `read_until` return the same short answer for both. They still do, so the other checks are untouched, but the session now has `timed_out`: whether the last read stopped because its time ran out. A recording keeps it on the step (`"timed_out": true`) only when it is set, so older recordings stay valid; in those, silence replays as a closed connection. Replay raises a recorded `ConnectionResetError` as one, as the live session does. `rdp-no-nla` does not need the difference: it treats both as `no_result`.
+
+**Known limits.**
+
+- **A filter that drops only SMBv1 still hides the finding when SMB2 works.** Nmap then lists the SMB2 and SMB3 dialects and says nothing about SMBv1 going unanswered. The list is the same as from a server that refused SMBv1, so the check returns no finding without a request of its own. Closing this means sending the request on every port 445 whose list lacks SMBv1.
+- **`smb-ms17-010` has the same fault.** It opens with the same request and takes silence and unreadable answers for "no SMBv1 server". There `ran` also removes the `windows-kev` guesses for MS17-010 (`DIRECT_TESTS` in `matching/windows.py`).
+- A filter that resets the connection, or closes it, looks like a server without SMBv1.
+
+**Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each through the check engine and then replayed from its recording. The tests for silence and unreadable answers, and the one for a reset, fail on the old check. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
+
+| Port 445 of the target | Old | New |
+|---|---|---|
+| Samba 4.19.5, SMBv1 on | found | found |
+| Samba 4.19.5, SMBv1 off | `ran` | `ran` |
+| Never answers | `ran` | `no_result` |
+| Samba 4.19.5, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Resets after the request | `no_result` | `ran` |
+| Closes after the request | `ran` | `ran` |
+| Samba 4.19.5, SMBv1 on, behind a filter that drops only SMBv1 | `ran` | `ran` (the first limit above) |
+
+The fourth row is a server that refuses the scanner's address with a NetBIOS message and never looks at the request. Not verified: the lab's own test run, a Windows host.

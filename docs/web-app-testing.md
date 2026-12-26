@@ -112,7 +112,8 @@ The warning is not shown when no production target gets level `full` or intrusiv
 
 With `auto_targets: true`, every open HTTP(S) service from the port scan becomes a target
 `scheme://ip:port/` with the defaults above, `environment` unknown and level capped at
-`passive`. This gives the existing web checks a crawl instead of only `GET /`.
+`passive`. This gives the existing web checks a crawl instead of only `GET /`. A service that a
+listed target covers, by the host's address or any of its in-scope names, is not crawled again.
 
 ### 2.3 Profiles
 

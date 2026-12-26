@@ -65,9 +65,9 @@ class GuardedNet:
         """Re-check a permit immediately before it is used."""
         self.guard.verify(permit)
 
-    def in_scope(self, ip: str | IPAddress) -> bool:
+    def in_scope(self, ip: str | IPAddress, *, hostname: str | None = None) -> bool:
         """Whether an address is in scope, ignoring the time window. Mints nothing."""
-        return self.guard.check(ip, None, "tcp", ignore_window=True).allowed
+        return self.guard.check(ip, None, "tcp", hostname=hostname, ignore_window=True).allowed
 
     def authorize(
         self,
@@ -116,19 +116,22 @@ class GuardedNet:
         run_timeout: float,
         purpose: str = "",
         on_output: OutputListener | None = None,
+        hostnames: Mapping[str, str] | None = None,
     ) -> ProcessResult:
         """Run Nmap against in-scope addresses only.
 
         Every target is authorised first. Out-of-scope targets are dropped
         (and reported by the guard); if none remain, ``OutOfScopeError`` is
-        raised and Nmap is not started.
+        raised and Nmap is not started. ``hostnames`` gives, per address, the
+        in-scope name it was resolved from; Nmap itself only gets addresses.
         """
         self._require_audit()
         permits: list[Permit] = []
         denial: OutOfScopeError | None = None
         for target in targets:
             try:
-                permits.append(self.guard.authorize(target, None, "tcp"))
+                name = (hostnames or {}).get(str(target))
+                permits.append(self.guard.authorize(target, None, "tcp", hostname=name))
             except OutOfScopeError as exc:
                 # A closed time window outranks other reasons: the caller
                 # uses it to pause the whole scan.

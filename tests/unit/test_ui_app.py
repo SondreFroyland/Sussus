@@ -559,6 +559,23 @@ def test_a_failed_ssh_login_shows_in_the_assessment(ui: UiApp, tmp_path: Path) -
     assert "Most likely not vulnerable</span>" not in page
 
 
+def test_unfinished_checks_show_in_the_assessment(ui: UiApp, tmp_path: Path) -> None:
+    from sussus.discovery.models import Host, Service
+    from sussus.store.db import EngagementStore
+
+    eid, scan = _scanned_engagement(tmp_path)
+    store = EngagementStore(tmp_path / "engagements" / eid / "engagement.sqlite")
+    store.save_host(scan, Host(address="10.20.0.4", services=(Service(port=80, name="http"),)))
+    web = "http://10.20.0.4/"
+    store.add_tasks(scan, [("10.20.0.4", "checks", ""), ("10.20.0.4", "web", web)])
+    store.mark_task(scan, "10.20.0.4", "checks", "", "failed", "RuntimeError: <b>boom</b>")
+    store.close()
+    page = body(get(ui, f"/scans/{eid}/{scan}"))
+    assert "The checks of the host did not run to the end: failed (RuntimeError)" in page
+    assert f"Web applications on the host that were not tested to the end: 1 ({web})" in page
+    assert "Most likely not vulnerable</span>" not in page
+
+
 def test_assess_a_host_on_the_scan_page(ui: UiApp, tmp_path: Path) -> None:
     eid, scan = _scanned_engagement(tmp_path)
     page = body(get(ui, f"/scans/{eid}/{scan}"))

@@ -31,7 +31,8 @@ type PortProgress = Callable[[int, int], None]
 @dataclass(frozen=True, slots=True)
 class ScanTarget:
     address: IPAddress
-    # Set when the address came from resolving an in-scope hostname.
+    # Set when the address came from resolving an in-scope hostname: the name for SNI
+    # and Host. The runner adds the address's other in-scope names to the ``Host``.
     hostname: str | None = None
 
 

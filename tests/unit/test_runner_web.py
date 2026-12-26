@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 import yaml
 
 from sussus.audit.log import AuditLog, verify_audit_log
@@ -52,12 +53,18 @@ def site(request: httpx.Request) -> httpx.Response:
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, web: dict[str, Any], up: Sequence[str]) -> None:
-        data = engagement_dict(["10.20.0.0/29", "www.lab.test"], ())
+    def __init__(
+        self,
+        tmp_path: Path,
+        web: dict[str, Any],
+        up: Sequence[str],
+        names: Sequence[str] = ("www.lab.test",),
+    ) -> None:
+        data = engagement_dict(["10.20.0.0/29", *names], ())
         data["web"] = web
         self.loaded = parse_engagement(yaml.safe_dump(data).encode(), Path("e.yaml"))
         self.guard = ScopeGuard(self.loaded.engagement, self.loaded.sha256, clock=lambda: NOW)
-        self.backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=site)
+        self.backend = FakeBackend(dns={n: ["10.20.0.5"] for n in names}, handler=site)
         self.net = make_net(self.guard, self.backend)
         self.scanner = WebScanner(up)
         self.store = EngagementStore(tmp_path / "engagement.sqlite")
@@ -123,6 +130,18 @@ async def test_listed_and_found_targets_are_crawled(tmp_path: Path) -> None:
     assert all("skipped" not in d for d in done)  # the long list stays in the store
     # (Skip records go to the network layer's audit log: tests/scope/test_web_crawl_scope.py.)
     assert verify_audit_log(h.audit_path).ok
+
+
+@pytest.mark.parametrize(
+    "names", [["www.lab.test", "db.lab.test"], ["db.lab.test", "www.lab.test"]]
+)
+async def test_a_target_listed_by_any_name_of_the_host_covers_its_service(
+    tmp_path: Path, names: list[str]
+) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.5"], names=names)
+    assert (await h.run()).status == "completed"
+    assert [t["label"] for t in h.store.web_targets(h.scan_id)] == [LISTED]
+    assert {r.headers["host"] for r in h.backend.http_requests} == {"www.lab.test"}
 
 
 async def test_auto_targets_can_be_switched_off(tmp_path: Path) -> None:

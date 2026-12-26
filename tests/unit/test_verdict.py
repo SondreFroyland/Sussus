@@ -62,15 +62,15 @@ def run(status: CheckStatus, plugin_id: str = "smb-ms17-010", host: str = ADDRES
 
 class TestSuggestion:
     def test_confirmed_critical_is_likely_vulnerable(self) -> None:
-        result = assess(HOST, [finding()], [], [])
+        result = assess(HOST, [finding()], [], [], [])
         assert result.level == "likely_vulnerable"
         assert [r.key for r in result.reasons] == ["serious_firm"]
         assert result.reasons[0].examples == ("smb-ms17-010",)
 
     def test_probable_kev_of_any_severity_is_likely_vulnerable(self) -> None:
         f = finding("cve-match", Severity.MEDIUM, Confidence.PROBABLE, kev=True)
-        assert assess(HOST, [f], [], []).level == "likely_vulnerable"
-        assert [r.key for r in assess(HOST, [f], [], []).reasons] == ["kev_firm"]
+        assert assess(HOST, [f], [], [], []).level == "likely_vulnerable"
+        assert [r.key for r in assess(HOST, [f], [], [], []).reasons] == ["kev_firm"]
 
     @pytest.mark.parametrize(
         "f",
@@ -82,7 +82,7 @@ class TestSuggestion:
         ],
     )
     def test_possible_or_medium_is_somewhat_vulnerable(self, f: Finding) -> None:
-        assert assess(HOST, [f], [], []).level == "somewhat_vulnerable"
+        assert assess(HOST, [f], [], [], []).level == "somewhat_vulnerable"
 
     def test_low_and_info_on_a_fully_checked_host_is_likely_not_vulnerable(self) -> None:
         found = [
@@ -90,12 +90,12 @@ class TestSuggestion:
             finding("http-headers", Severity.LOW),
         ]
         runs = [run("ran"), run("not_run", "rdp-no-nla")]
-        result = assess(HOST, found, runs, [])
+        result = assess(HOST, found, runs, [], [])
         assert result.level == "likely_not_vulnerable" and result.reasons == ()
 
     @pytest.mark.parametrize("status", ["no_result", "error"])
     def test_a_check_that_could_not_tell_is_a_gap(self, status: CheckStatus) -> None:
-        result = assess(HOST, [], [run(status)], [])
+        result = assess(HOST, [], [run(status)], [], [])
         assert result.level == "somewhat_vulnerable"
         assert [(r.key, r.examples) for r in result.reasons] == [
             ("check_gaps", ("smb-ms17-010 (445)",))
@@ -103,14 +103,14 @@ class TestSuggestion:
 
     def test_an_incomplete_host_is_a_gap(self) -> None:
         host = Host(address=ADDRESS, complete=False, note="host timeout")
-        result = assess(host, [], [], [])
+        result = assess(host, [], [], [], [])
         assert result.level == "somewhat_vulnerable"
         assert result.reasons[0].key == "host_incomplete"
         assert result.reasons[0].examples == ("host timeout",)
 
     def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
         other = "10.20.0.6"
-        assert assess(HOST, [finding(host=other)], [run("error", host=other)], []).level == (
+        assert assess(HOST, [finding(host=other)], [run("error", host=other)], [], []).level == (
             "likely_not_vulnerable"
         )
 
@@ -122,22 +122,22 @@ class TestSuggestion:
         ],
     )
     def test_an_ssh_gap_is_never_likely_not_vulnerable(self, gap: SshGap) -> None:
-        result = assess(HOST, [finding("http-headers", Severity.LOW)], [run("ran")], [gap])
+        result = assess(HOST, [finding("http-headers", Severity.LOW)], [run("ran")], [], [gap])
         assert result.level == "somewhat_vulnerable"
         assert [r.record() for r in result.reasons] == [
             {"key": gap.key, "count": 1, "examples": [gap.reason]}
         ]
         # It never lowers a level, and another host's gap says nothing about this one.
-        assert assess(HOST, [finding()], [], [gap]).level == "likely_vulnerable"
+        assert assess(HOST, [finding()], [], [], [gap]).level == "likely_vulnerable"
         other = SshGap("10.20.0.6", gap.key, gap.reason)
-        assert assess(HOST, [], [], [other]).level == "likely_not_vulnerable"
+        assert assess(HOST, [], [], [], [other]).level == "likely_not_vulnerable"
 
     def test_the_operators_level_holds_over_an_ssh_gap(self) -> None:
         override = VerdictRecord(
             "scan", ADDRESS, "likely_not_vulnerable", "checked by hand", "kari", WHEN.isoformat()
         )
         gap = SshGap(ADDRESS, "ssh_no_login", "auth_failed")
-        [row] = assess_hosts([HOST], [], [], [gap], {}, {ADDRESS: override})
+        [row] = assess_hosts([HOST], [], [], [], [gap], {}, {ADDRESS: override})
         assert row.level == "likely_not_vulnerable"
         assert row.suggested.level == "somewhat_vulnerable"
 
@@ -148,7 +148,7 @@ class TestSuggestion:
             triage = {
                 f.id: TriageRecord(f.id, state, "why", None, "kari", WHEN.isoformat())  # type: ignore[arg-type]
             }
-            [row] = assess_hosts([HOST], [f], [], [], triage, {})
+            [row] = assess_hosts([HOST], [f], [], [], [], triage, {})
             return row.level
 
         assert level("false_positive") == "likely_not_vulnerable"
@@ -158,7 +158,7 @@ class TestSuggestion:
         override = VerdictRecord(
             "scan", ADDRESS, "likely_not_vulnerable", "patched by hand", "kari", WHEN.isoformat()
         )
-        [row] = assess_hosts([HOST], [finding()], [], [], {}, {ADDRESS: override})
+        [row] = assess_hosts([HOST], [finding()], [], [], [], {}, {ADDRESS: override})
         assert row.level == "likely_not_vulnerable"
         assert row.suggested.level == "likely_vulnerable"
         record = row.record()

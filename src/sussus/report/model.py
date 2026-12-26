@@ -21,9 +21,10 @@ from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import LEVELS, WebLevel, level_rank
 from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
+from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
-from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps
+from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
@@ -134,6 +135,8 @@ class ReportData:
     ssh_hosts: list[dict[str, Any]] = field(default_factory=list)
     # The hosts among them, and those without a record, that were not read to the end.
     ssh_gaps: list[SshGap] = field(default_factory=list)
+    # Checks and web applications that did not run to their end, or were turned off.
+    stage_gaps: list[StageGap] = field(default_factory=list)
     # Set when the profile turned off the SSH login the engagement asks for: there
     # are no ``ssh_hosts`` then, and nothing else in the data says why.
     ssh_not_run: SshNotRun | None = None
@@ -293,7 +296,9 @@ def build_report(
     tasks = store.tasks(scan_id)
     ssh_hosts = store.ssh_hosts(scan_id)
     gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
-    verdicts = assess_hosts(hosts, findings, runs, gaps, decisions, store.verdicts(scan_id))
+    stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
+    overrides = store.verdicts(scan_id)
+    verdicts = assess_hosts(hosts, findings, runs, stages, gaps, decisions, overrides)
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -314,6 +319,7 @@ def build_report(
         web_targets=store.web_targets(scan_id),
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,
+        stage_gaps=stages,
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
         web_reduced=_web_reduced(engagement, info),
         verdicts=verdicts,

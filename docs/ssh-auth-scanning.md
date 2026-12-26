@@ -113,7 +113,9 @@ hand-written files get the same rules:
   `hosts` must lie entirely inside the scope; the stage logs in only to addresses the port
   scan found with the SSH port open.
 - An address may appear under one target entry only. Two entries naming the same host
-  would mean two credentials for one host, which is guessing by configuration.
+  would mean two credentials for one host, which is guessing by configuration. What the
+  file cannot show is found at login time: every in-scope name that resolves to the address
+  counts, and a host that two entries name gets no login (`ambiguous_target`).
 - `level: inventory` or `config` needs at least one target; every target needs `user`,
   `credential`, and either `host_keys` or a top-level `known_hosts`.
 - `user` matches `^[a-z_][a-z0-9_.-]{0,31}$` (POSIX portable user names plus `.`), and is
@@ -141,7 +143,9 @@ SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,
 host-key source; never a secret). A resume with another effective plan is refused, as with
 profiles and the web plan. A resumed scan redoes a host's SSH stage as a whole if it did
-not finish (one login, so "partially done" is not worth tracking).
+not finish (one login, so "partially done" is not worth tracking). The names found for each
+address are stored with the scan, so a name that no longer resolves on the resume still
+counts.
 
 ### 2.4 Profiles
 

@@ -57,6 +57,7 @@ class CrawlTarget:
     auto: bool = False
     forms_allow: tuple[str, ...] = ()  # level "full": form action paths to submit
     session: str = "none"  # "cookie": the operator gives a session at run time
+    scope_name: str | None = None  # auto target: the in-scope name of its address
 
     @property
     def start(self) -> WebUrl:
@@ -77,7 +78,7 @@ class CrawlTarget:
         )
 
     @classmethod
-    def found(cls, origin: Origin, limits: WebLimits) -> CrawlTarget:
+    def found(cls, origin: Origin, limits: WebLimits, scope_name: str | None = None) -> CrawlTarget:
         return cls(
             label=f"{origin}/",
             origin=origin,
@@ -86,6 +87,7 @@ class CrawlTarget:
             max_pages=limits.auto_target_pages,
             max_depth=2,
             auto=True,
+            scope_name=scope_name,
         )
 
     def record(self) -> dict[str, object]:

@@ -346,6 +346,8 @@ where two sites show the program, the version of both.
   (`docs/realworld-check.md`, "Programs"): 30 right, 3 without a version, none wrong. The first run found
   three rows that had gone stale: Traefik 3.8 and TeamCity 2026.3 were not recognised, and Sonarr 4 has moved
   its version.
+- **A host listed by name only.** With nothing but `git.lab.test` in scope, a scan of the scratch lab found Gitea
+  1.20.0 behind the proxy, and its matches. Tried once by hand; the refusals are in the tests.
 
 **Limits:**
 

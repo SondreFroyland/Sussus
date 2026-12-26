@@ -328,7 +328,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   table per program (`report/programs.py`). Lab .200-.205 (`lab/compose.d/products.yml`):
   passed in a cloud scratch lab. Weekly job `programs` in `realworld.yml` compares the newest
   image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
-  none wrong). P3 (weakness checks) and P4 (new CVEs without a scan) need their own notes.
+  none wrong). Reviewed adversarially (section 12). P3 (weakness checks) and P4 (new CVEs without a scan) need their own notes.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

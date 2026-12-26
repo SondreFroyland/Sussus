@@ -31,6 +31,7 @@ from sussus.report.diff import (
     says_again,
     shown_gone,
 )
+from sussus.report.verdict import scan_ssh_gaps, scan_stage_gaps
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
 from sussus.schedule.model import Schedule, ScheduleError
@@ -272,25 +273,47 @@ def _previous_scan(
     return next(iter(_earlier_runs(store, engagement_id, name, current)), None)
 
 
-def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
-    """Hosts the scan was set up to log in to and did not read to the end, with the reason."""
-    problems = {}
-    for host, record in snapshot.ssh_hosts.items():
-        status = str(record.get("status"))
-        if status != LOGGED_IN:
-            problems[host] = status
-        elif record.get("platform") == "windows":
-            broken = [c for c in record.get("commands") or [] if c.get("error")]
-            info = record.get("windows") or {}
-            unread = [command for command, name in NEEDED.items() if info.get(name) is None]
-            dotnet = (record.get("matching") or {}).get("dotnet") or {}
-            if not unread and dotnet.get("reason") == "not_read":
-                unread = ["win-dotnet"]
-            if broken:
-                problems[host] = f"{broken[0].get('id')}: {broken[0].get('error')}"
-            elif unread:
-                problems[host] = f"no answer from {', '.join(unread)}"
+# How a notice words the reasons of ``SshGap`` that are no login result.
+_GAP_REASONS = {
+    "not_in_scan": "not among the scanned hosts",
+    "no_result": "no result",
+    "package_list": "package list not read to its end",
+    "module_streams": "module streams not read",
+}
+
+
+def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str]:
+    """Hosts the scan was to log in to and did not read to the end, with the reason: those the
+    report names under Coverage gaps, and on Windows also what gave no answer."""
+    records = list(scan.ssh_hosts.values())
+    gaps = scan_ssh_gaps(records, store.tasks(scan.scan.id), scan.hosts, scan.info)
+    problems = {gap.host: _GAP_REASONS.get(gap.reason, gap.reason) for gap in gaps}
+    for host, record in scan.ssh_hosts.items():
+        if record.get("status") != LOGGED_IN or record.get("platform") != "windows":
+            continue
+        if any(c.get("error") for c in record.get("commands") or []):
+            continue  # the gap names the command
+        info = record.get("windows") or {}
+        unread = [command for command, name in NEEDED.items() if info.get(name) is None]
+        dotnet = (record.get("matching") or {}).get("dotnet") or {}
+        if not unread and dotnet.get("reason") == "not_read":
+            unread = ["win-dotnet"]
+        if unread:
+            problems[host] = f"no answer from {', '.join(unread)}"
     return problems
+
+
+def _not_to_the_end(store: EngagementStore, scan: ScanSnapshot) -> list[str]:
+    """Hosts whose port scan, checks or web application tests did not finish, as the report
+    names them under Coverage gaps. A web application no host was found for is named itself."""
+    names = [h.address for h in scan.hosts if not h.complete]
+    records = list(scan.ssh_hosts.values())
+    completed = scan.scan.status == "completed"
+    tasks = store.tasks(scan.scan.id)
+    for gap in scan_stage_gaps(tasks, scan.hosts, scan.info, records, completed=completed):
+        if gap.key != "checks_off":  # the operator's choice, and the same every night
+            names += gap.hosts or (gap.web_target,)
+    return list(dict.fromkeys(names))
 
 
 # In a run's scan_info: the ids of the findings its notice left open; None until it was made.
@@ -547,8 +570,8 @@ def _compare(
                 schedule.notify.min_severity,
             )
         result.held_back = held
-        incomplete = [h.address for h in new.hosts if not h.complete]
-        no_login = _login_problems(new)
+        incomplete = _not_to_the_end(store, new)
+        no_login = _login_problems(store, new)
         lang = eng.report.language
         plugins = {p.meta.id: p.meta for p in request.plugins or ()}
         try:

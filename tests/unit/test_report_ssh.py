@@ -383,6 +383,8 @@ def test_openssh_servers_that_nothing_judged_are_a_gap(tmp_path: Path, lang: Lan
     server = Service(port=22, name="ssh", product="OpenSSH", version="for_Windows_9.8")
     for address in ("10.20.0.7", "10.20.0.8"):
         store.save_host(scan, Host(address=address, services=(server,)))
+    old = Service(port=22, name="ssh", product="OpenSSH", version="for_Windows_8.1")
+    store.save_host(scan, Host(address="10.20.0.9", services=(old,)))
     store.save_check_runs(scan, [CheckRun(host="10.20.0.7", port=22, plugin_id="x", status="ran")])
     windows = SshHostResult(
         "10.20.0.8", "ok", platform="windows",
@@ -391,12 +393,16 @@ def test_openssh_servers_that_nothing_judged_are_a_gap(tmp_path: Path, lang: Lan
     matching = HostMatch(updates=UP_TO_DATE, dotnet=DOTNET).record()
     store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
-    for why, address in (("no_login", "10.20.0.7:22"), ("not_windows_own", "10.20.0.8:22")):
+    for why, address in (
+        ("no_login", "10.20.0.7:22"),
+        ("not_windows_own", "10.20.0.8:22"),
+        ("not_matched", "10.20.0.9:22"),
+    ):
         text = str(escape(t(lang, f"gaps_openssh_{why}")))
         assert text in page and address in page.split(text)[1][:200]
     # Not together with a gap.
     assert str(escape(t(lang, "gaps_none"))) not in page
-    assert page.count(str(escape(t(lang, "level_somewhat_vulnerable")))) >= 2
+    assert page.count(str(escape(t(lang, "level_somewhat_vulnerable")))) >= 3
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])

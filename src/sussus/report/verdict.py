@@ -192,7 +192,7 @@ def assess_hosts(
     logins = {str(record.get("host")): record for record in ssh_hosts}
     verdicts = []
     for host in hosts:
-        untold = windows_gaps(host, logins.get(host.address))
+        untold = windows_gaps(host, logins.get(host.address), findings)
         suggested = assess(host, counted, runs, stages, ssh, untold)
         verdicts.append(HostVerdict(host, suggested, overrides.get(host.address)))
     return verdicts

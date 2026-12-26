@@ -192,6 +192,11 @@ _EN: dict[str, str] = {
         "they are the one that comes with Windows. Windows Update does not reach any other "
         "server, and Sussus did not judge the version:"
     ),
+    "gaps_openssh_not_matched": (
+        "These servers say a version of OpenSSH for Windows below 9.5, which no server with the "
+        "updates since October 2024 does. The scan has no finding on it, because it had no "
+        "vulnerability database or was made before Sussus had this check:"
+    ),
     "gaps_none": "Every check that applied to a service ran and gave an answer.",
     "gaps_no_data": (
         "Which checks ran was not recorded for this scan, so coverage cannot be shown."
@@ -887,6 +892,12 @@ _NB: dict[str, str] = {
         "Disse tjenerne oppgir OpenSSH for Windows 9.5 eller høyere, og innloggingen viste ikke "
         "at de er den som følger med Windows. Windows Update oppdaterer ikke andre tjenere, og "
         "Sussus vurderte ikke versjonen:"
+    ),
+    "gaps_openssh_not_matched": (
+        "Disse tjenerne oppgir en versjon av OpenSSH for Windows under 9.5, og det gjør ingen "
+        "tjener som har oppdateringene siden oktober 2024. Skanningen har ikke noe funn om det, "
+        "fordi den ikke hadde noen sårbarhetsdatabase eller ble gjort før Sussus fikk denne "
+        "kontrollen:"
     ),
     "gaps_none": "Alle kontroller som gjaldt en tjeneste, ble kjørt og ga svar.",
     "gaps_no_data": (

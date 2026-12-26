@@ -3716,4 +3716,9 @@ The reviewer's and the verifier's random sequences of nights (whole, broken-off 
 
 A last reader of these fixes found two smaller faults, both reproduced: a run that died was mentioned nowhere, and when the first run of a schedule died, the next one had nothing to compare with and did not say so. The notice now counts the runs that did not finish and says when the run it compares with started, and a run that fails with an error leaves a notice itself.
 
+**Merged with main's coverage gaps** (the entries above on a missing SSH login and unfinished checks), and that merge reviewed:
+
+- The notice of a scheduled scan had a rule of its own for logins, from the stored records only. A host without a record, a listed name that no host has and a Linux login that read half the package list were gaps in the report and not in the notice, while their findings were held back. It takes them from the report's own rule now (`scan_ssh_gaps`), and unfinished checks and web applications from `scan_stage_gaps`.
+- An OpenSSH server for Windows below 9.5 looked better than a newer one when the scan had no vulnerability database: its finding is only made with one, and no gap said so.
+
 **Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none wrong. Two of them differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

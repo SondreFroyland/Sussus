@@ -73,15 +73,16 @@ Commands:
   is still going when `hours` end stops as at the window's end: state saved, host marked
   incomplete. The next run starts a new scan; it does not resume. An incomplete host is
   "not re-tested" in the diff, never "closed".
-- **SSH logins that fail, or on a Windows host do not read everything,** are a problem in the notice
-  ("no complete SSH login on N host(s)"), with the host and the reason. What such a login brings back
+- **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
+  login on N host(s)"), with the host and the reason. These are the hosts that the report names under
+  Coverage gaps, also one that did not answer or was not found. What such a login brings back
   or hides is not news. A Windows finding that the login of the run before had answered (a guess, or
   an end of support) is held back: the notice does not name it, and its id is stored with the run
   (`held_back`). When the login works again, each of the host's SSH findings is compared with the
   last run whose login could judge that kind of finding, by the rules a diff uses to call one closed.
   A finding that a run held back does not count as known, so support that ends on a night without a
-  login is told by the next run that can log in, once. This holds for Linux hosts too, though a login
-  that broke off there is not a problem in the notice. The same holds for a host that was away, and
+  login is told by the next run that can log in, once. This holds for Linux hosts too. The same holds
+  for a host that was away, and
   for `windows-openssh-outdated`, whose flaws a login tells. Its other findings are new when it
   comes back, as for every check without a login.
 - **What a schedule cannot do** (refused at `schedule add`):
@@ -137,7 +138,8 @@ far, there is nothing to compare with: nothing is told as new, and the notice sa
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that
-  failed, was refused, or left hosts incomplete; a schedule that expires within 7 days;
+  failed, was refused, or left hosts incomplete (the port scan, the checks or the tests of a web
+  application did not finish); a schedule that expires within 7 days;
   a database older than 7 days.
 - **no notice** when nothing changed: the run is in the scan list and the audit log only.
 

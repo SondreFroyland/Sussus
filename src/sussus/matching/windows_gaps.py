@@ -138,34 +138,40 @@ def older_data(before: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
 
 
 def openssh_untold(
-    host: Host, record: Mapping[str, Any] | None
-) -> dict[int, Literal["no_login", "not_windows_own"]]:
-    """Ports of the host's OpenSSH servers for Windows that say 9.5 or higher, as every one
-    since October 2024 does, and whose later updates the scan does not know."""
-    servers = {
-        s.port: version
-        for s in host.services
-        if s.proto == "tcp"
-        and s.state == "open"
-        and (version := server_version(s)) is not None
-        and version >= FIRST_UPDATED
-    }
+    host: Host, record: Mapping[str, Any] | None, findings: Iterable[Finding]
+) -> dict[int, Literal["no_login", "not_windows_own", "not_matched"]]:
+    """Ports of the host's OpenSSH servers for Windows whose updates the scan does not know.
+
+    A server that says less than 9.5 lacks its updates, which is a finding of its own. Only a
+    scan without a vulnerability database, or from before phase W2, has not made it. Every
+    server since October 2024 says 9.5 or higher, whatever later updates it has."""
+    told = {f.port for f in findings if (f.host, f.plugin_id) == (host.address, OPENSSH_PLUGIN_ID)}
     record = record or {}
     judged = _dict(_dict(record.get("matching")).get("updates")).get("checked")
-    if record.get("status") != LOGGED_IN or not judged:
-        return dict.fromkeys(servers, "no_login")
+    logged_in = record.get("status") == LOGGED_IN and judged
     # Windows' own server gets its updates with Windows, and has said 9.5 since then.
     own = bool(_dict(record.get("windows")).get("openssh_packages"))
-    return {
-        port: "not_windows_own"
-        for port, version in servers.items()
-        if not own or version != FIRST_UPDATED
-    }
+    untold: dict[int, Literal["no_login", "not_windows_own", "not_matched"]] = {}
+    for s in host.services:
+        version = server_version(s) if s.proto == "tcp" and s.state == "open" else None
+        if version is None:
+            continue
+        if version < FIRST_UPDATED:
+            if s.port not in told:
+                untold[s.port] = "not_matched"
+        elif not logged_in:
+            untold[s.port] = "no_login"
+        elif not own or version != FIRST_UPDATED:
+            untold[s.port] = "not_windows_own"
+    return untold
 
 
-def windows_gaps(host: Host, record: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """The checks that could not tell, as ``findings/verdict.py`` names them."""
-    gaps = [f"{OPENSSH_PLUGIN_ID} ({port})" for port in openssh_untold(host, record)]
+def windows_gaps(
+    host: Host, record: Mapping[str, Any] | None, findings: Iterable[Finding]
+) -> tuple[str, ...]:
+    """The checks that could not tell, as ``findings/verdict.py`` names them. ``findings``:
+    all the scan made, also those the operator set aside."""
+    gaps = [f"{OPENSSH_PLUGIN_ID} ({port})" for port in openssh_untold(host, record, findings)]
     if record is None or record.get("platform") != "windows" or record.get("status") != LOGGED_IN:
         return tuple(gaps)
     matching = _dict(record.get("matching"))

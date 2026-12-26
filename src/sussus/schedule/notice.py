@@ -148,8 +148,9 @@ def housekeeping(
     no_login: Mapping[str, str] | None = None,
     unfinished: int = 0,
 ) -> None:
-    """Problems worth a notice even when nothing changed. ``no_login``: hosts the scan was
-    set up to log in to and could not, with the result, or where the login broke off.
+    """Problems worth a notice even when nothing changed. ``incomplete``: hosts whose port
+    scan, checks or web application tests did not finish. ``no_login``: hosts the scan was to
+    log in to and did not read to the end, with the reason.
     ``unfinished``: runs since the previous one that ended before their notice."""
     if unfinished:
         problem = f"{unfinished} earlier run(s) did not finish"

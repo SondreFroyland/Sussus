@@ -293,7 +293,7 @@ ssh:
 
 | Shown (English report) | Likely cause | Look at |
 |---|---|---|
-| "SSH port not open", or the host is not in the report | the firewall rule is off or names another address or network type, or the service is stopped | steps 2, 6 and 8 |
+| "SSH port not open", or "no host with this address or name among the scanned hosts" (a host that the engagement lists only through its network is then not in the report) | the firewall rule is off or names another address or network type, or the service is stopped | steps 2, 6 and 8 |
 | "authentication failed" | wrong key, `from=` is another address, the key file's permissions, or `OpenSSH Users` is missing | steps 4, 6 and 7 |
 | "Windows dropped the login" | the account is disabled or expired, or may not log on over the network | step 5; the event log `OpenSSH/Admin` says "unable to resolve user" |
 | "logged in", with the note "win-build gave no build number" | the server's default shell is not cmd or PowerShell (Git Bash does not work) | the registry value `HKLM\SOFTWARE\OpenSSH\DefaultShell` |

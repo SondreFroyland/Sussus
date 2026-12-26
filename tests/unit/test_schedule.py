@@ -25,6 +25,7 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.matching.windows_host import same_windows
 from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.report.verdict import scan_ssh_gaps
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service import schedule as schedule_service
@@ -33,6 +34,7 @@ from sussus.service.schedule import (
     ScheduleSetup,
     _login_problems,
     _news,
+    _not_to_the_end,
     add_schedule,
     remove_schedule,
     run_schedule,
@@ -682,8 +684,8 @@ def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
     first = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
     second = _ssh_run(store, "ok", [guess], "connection_lost")
     assert _told(store, second) == []
-    assert _login_problems(first) == {}
-    assert _login_problems(second) == {SSH_HOST: "win-ubr: connection_lost"}
+    assert _login_problems(store, first) == {}
+    assert _login_problems(store, second) == {SSH_HOST: "win-ubr: connection_lost"}
     # Two in a row: the last whole login counts.
     _ssh_run(store, "ok", [guess], "connection_lost")
     fourth = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
@@ -999,13 +1001,67 @@ def test_a_windows_command_without_an_answer_is_a_problem(tmp_path: Path) -> Non
     scan = _ssh_run(store, "ok", [])
     record = scan.ssh_hosts[SSH_HOST]
     record["windows"]["packages"] = None  # the command ended with exit status 1
-    assert _login_problems(scan) == {SSH_HOST: "no answer from win-packages"}
+    assert _login_problems(store, scan) == {SSH_HOST: "no answer from win-packages"}
     record["windows"] = None
-    assert _login_problems(scan)[SSH_HOST].startswith("no answer from win-build")
+    assert _login_problems(store, scan)[SSH_HOST].startswith("no answer from win-build")
     # Server 2016 always has a .NET Framework, and Windows' own updates fix it there.
     unread = {"checked": False, "reason": "not_read"}
     scan = _ssh_run(store, "ok", [], dotnet=unread, release="windows:server-2016")
-    assert _login_problems(scan) == {SSH_HOST: "no answer from win-dotnet"}
+    assert _login_problems(store, scan) == {SSH_HOST: "no answer from win-dotnet"}
+    store.close()
+
+
+def test_the_notice_names_the_hosts_of_the_reports_coverage_gaps(tmp_path: Path) -> None:
+    """No record, a listed name that no host has, and a Linux login that did not read all."""
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    whole, partly, cut, gone = "192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"
+    listed = [whole, partly, cut, gone, "db.lab.invalid"]
+    plan = {"targets": [{"hosts": listed}]}
+    store.update_scan_info(
+        scan, ssh={"plan": plan}, resolved_names={"db.lab.invalid": []}, checks_enabled=True
+    )
+    store.add_tasks(scan, [(a, "ssh", "") for a in (whole, partly, cut, gone)])
+    store.add_tasks(scan, [(a, "checks", "") for a in (whole, partly, cut)])
+    services = (Service(port=22, name="ssh"),)
+    for address in (whole, partly, cut):
+        store.save_host(scan, Host(address=address, services=services))
+        store.mark_task(scan, address, "checks", "", "done")
+    store.save_host(scan, Host(address=gone, services=(), complete=False))
+    dpkg = {"id": "dpkg", "exit_status": 0}
+    broken_off: list[tuple[str, dict[str, Any]]] = [
+        (whole, {}),
+        (partly, {"inventory_complete": False}),
+        (cut, {"commands": [dpkg | {"exit_status": None, "error": "timeout"}]}),
+    ]
+    for address, more in broken_off:
+        record = {"host": address, "status": "ok", "platform": "posix", "commands": [dpkg]}
+        store.save_ssh_host(scan, address, record | {"inventory_complete": True} | more)
+    new = ScanSnapshot.from_store(store, scan)
+    assert _login_problems(store, new) == {
+        partly: "package list not read to its end",
+        cut: "dpkg: timeout",
+        gone: "no result",
+        "db.lab.invalid": "not among the scanned hosts",
+    }
+    # The same hosts as the report's, so that a quiet night means that it names none.
+    gaps = scan_ssh_gaps(store.ssh_hosts(scan), store.tasks(scan), new.hosts, new.info)
+    assert {g.host for g in gaps} == set(_login_problems(store, new))
+    assert _not_to_the_end(store, new) == [gone]
+    # Checks that a host stopped answering in, though its port scan was whole.
+    store.mark_task(scan, cut, "checks", "", "skipped", "host stopped answering")
+    # A web application of a scanned host, and one whose name led nowhere.
+    lost = "http://app.lab.invalid:80"
+    for name, url in ((whole, f"http://{whole}:80"), ("app.lab.invalid", lost)):
+        store.add_tasks(scan, [(name, "web", url)])
+        store.mark_task(scan, name, "web", url, "failed", "TimeoutError: x")
+    assert _not_to_the_end(store, new) == [gone, cut, whole, lost]
+    # Turned off: the operator's choice.
+    store.update_scan_info(scan, checks_enabled=False)
+    alone = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.update_scan_info(alone, checks_enabled=False)
+    store.save_host(alone, Host(address=whole, services=services))
+    assert _not_to_the_end(store, ScanSnapshot.from_store(store, alone)) == []
     store.close()
 
 

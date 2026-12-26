@@ -501,7 +501,8 @@ to find.
 - **Without CISA's catalogue in the database** the findings say so. They do not say that none of the
   CVEs is exploited: the field "CISA KEV" says that it is not known, for every finding with CVEs.
 - **OpenSSH 9.5 or higher without a login** stands under the coverage gaps: every version since
-  October 2024 says it.
+  October 2024 says it. So does an older version when the scan had no vulnerability database, because
+  its finding is only made with one.
 - **What was not judged counts in the host's assessment** (`matching/windows_gaps.py`). A login
   removes the network's guesses, so a host whose updates, .NET Framework or OpenSSH server could
   not be judged is never "most likely not vulnerable"; the assessment names the check.

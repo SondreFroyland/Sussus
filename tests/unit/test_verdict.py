@@ -132,7 +132,7 @@ class TestSuggestion:
             "host": ADDRESS, "platform": "windows", "status": "ok",
             "matching": {"updates": judged | updates, "dotnet": judged | dotnet},
         }  # fmt: skip
-        assert windows_gaps(HOST, record) == gaps
+        assert windows_gaps(HOST, record, []) == gaps
         (verdict,) = assess_hosts([HOST], [], [], [], [], {}, {}, [record])
         level = "somewhat_vulnerable" if gaps else "likely_not_vulnerable"
         assert verdict.level == level
@@ -141,7 +141,7 @@ class TestSuggestion:
         )
         # Another host's login, and a login on Linux, say nothing here.
         for other in ({"host": "10.20.0.6"}, {"platform": "posix"}):
-            assert windows_gaps(HOST, None if "host" in other else record | other) == ()
+            assert windows_gaps(HOST, None if "host" in other else record | other, []) == ()
 
     @pytest.mark.parametrize(
         ("version", "packages", "checked", "gap"),
@@ -152,7 +152,7 @@ class TestSuggestion:
             ("for_Windows_9.5", None, True, "not_windows_own"),
             # Windows' own server has never said this: the OpenSSH project's.
             ("for_Windows_9.8", ["OpenSSH-Server"], True, "not_windows_own"),
-            ("for_Windows_8.1", [], True, None),  # has a finding
+            ("for_Windows_8.1", [], True, "not_matched"),
             ("9.6p1", [], True, None),
         ],
     )
@@ -167,10 +167,31 @@ class TestSuggestion:
             "windows": {"openssh_packages": packages},
             "matching": {"updates": judged, "dotnet": judged},
         }  # fmt: skip
-        assert openssh_untold(host, record) == ({22: gap} if gap else {})
-        alone = openssh_untold(host, None)
-        assert alone == ({22: "no_login"} if version.startswith("for_Windows_9") else {})
-        assert ("windows-openssh-outdated (22)" in windows_gaps(host, record)) == bool(gap)
+        assert openssh_untold(host, record, []) == ({22: gap} if gap else {})
+        alone = openssh_untold(host, None, [])
+        without = {"for_Windows_9": "no_login", "for_Windows_8": "not_matched"}.get(version[:13])
+        assert alone == ({22: without} if without else {})
+        assert ("windows-openssh-outdated (22)" in windows_gaps(host, record, [])) == bool(gap)
+
+    def test_an_old_openssh_server_is_a_gap_only_without_its_finding(self) -> None:
+        services = tuple(
+            Service(port=p, name="ssh", product="OpenSSH", version="for_Windows_8.1")
+            for p in (22, 445)
+        )
+        host = Host(address=ADDRESS, services=services)
+        found = finding("windows-openssh-outdated", Severity.HIGH)  # on port 445
+        assert openssh_untold(host, None, [found]) == {22: "not_matched"}
+        assert openssh_untold(host, None, [finding(), finding(host="10.20.0.6")]) == {
+            22: "not_matched",
+            445: "not_matched",
+        }
+        # Marked a false positive: the operator's answer, so no open question.
+        one = Host(address=ADDRESS, services=services[1:])
+        said = TriageRecord(found.id, "false_positive", "not that server", None, "o", "2026-12-04")
+        (verdict,) = assess_hosts([one], [found], [], [], [], {found.id: said}, {})
+        assert verdict.level == "likely_not_vulnerable"
+        (verdict,) = assess_hosts([one], [], [], [], [], {}, {})
+        assert verdict.level == "somewhat_vulnerable"
 
     def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
         other = "10.20.0.6"

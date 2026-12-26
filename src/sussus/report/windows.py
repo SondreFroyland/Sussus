@@ -150,21 +150,23 @@ def open_windows_hosts(report: ReportData) -> list[str]:
     """Hosts with a whole Windows login that still left the updates open, wholly or in part."""
     named = {gap.host for gap in report.ssh_gaps}
     records = {str(r.get("host")): r for r in report.ssh_hosts}
+    findings = [item.finding for item in report.all_findings()]
     return [
         host.address
         for host in report.hosts
         if host.address not in named
         and {UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID}
-        & set(windows_gaps(host, records.get(host.address)))
+        & set(windows_gaps(host, records.get(host.address), findings))
     ]
 
 
 def openssh_gaps(report: ReportData) -> dict[str, str]:
     """The OpenSSH servers for Windows whose updates are not known, by the reason."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
+    findings = [item.finding for item in report.all_findings()]
     found: dict[str, list[str]] = {}
     for host in report.hosts:
         address = f"[{host.address}]" if ":" in host.address else host.address
-        for port, why in openssh_untold(host, records.get(host.address)).items():
+        for port, why in openssh_untold(host, records.get(host.address), findings).items():
             found.setdefault(why, []).append(f"{address}:{port}")
     return {why: ", ".join(servers) for why, servers in found.items()}

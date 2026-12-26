@@ -49,6 +49,7 @@ from sussus.report.i18n import (
     label,
     reason_label,
     severity_label,
+    stage_status_text,
     status_label,
     t,
     verdict_reason_text,
@@ -415,17 +416,38 @@ def _checks(report: ReportData) -> dict[str, Any]:
 
 def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
-    hosts whose scan stopped early, and hosts listed for SSH that were not read to the
-    end: no check run is recorded for the ports or packages such a scan missed, so the
-    check runs alone would call the coverage complete."""
+    hosts whose scan stopped early, hosts and web applications whose tests did not run
+    to the end, and hosts listed for SSH that were not read to the end: no check run is
+    recorded for what such a scan missed, so the check runs alone would call the
+    coverage complete."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     ssh = [
         {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
         for g in report.ssh_gaps
     ]
+    off = report.info.get("checks_enabled") is False
+    checks = [
+        {"address": g.host, "reason": stage_status_text(lang, g.reason)}
+        for g in report.stage_gaps
+        if g.key == "checks_incomplete"
+    ]
+    web = [
+        {"label": g.web_target, "reason": stage_status_text(lang, g.reason)}
+        for g in report.stage_gaps
+        if g.key == "web_incomplete"
+    ]
+    rows: dict[str, Any] = {
+        "off": t(lang, "gaps_checks_off") if off else "",
+        "hosts": hosts,
+        "checks": checks,
+        "web": web,
+        "ssh": ssh,
+    }
     if not report.check_runs:
-        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts, "ssh": ssh}
+        # Nothing recorded, and the lines above do not say why.
+        text = "" if off or checks else t(lang, "gaps_no_data")
+        return {"text": text, "groups": [], **rows}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
     for run in report.check_runs:
@@ -433,8 +455,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        text = "" if hosts or ssh else t(lang, "gaps_none")
-        return {"text": text, "groups": [], "hosts": hosts, "ssh": ssh}
+        return {"text": "" if any(rows.values()) else t(lang, "gaps_none"), "groups": [], **rows}
     groups = [
         {
             "check": _check_label(names, plugin_id),
@@ -445,7 +466,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         }
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
-    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts, "ssh": ssh}
+    return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:

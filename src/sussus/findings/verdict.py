@@ -15,8 +15,10 @@ The suggestion, first rule that applies:
    at any confidence, which takes in a critical version match that is only
    possible (the patch level is unknown); or a coverage gap: the host's scan
    stopped early, a check reached a service but could not tell (``no_result``)
-   or failed (``error``), or the engagement's ``ssh`` section names the host and
-   the login did not happen or the run did not finish (``ssh.inventory.ssh_gaps``).
+   or failed (``error``), the checks or a web application's tests did not run to
+   their end or the checks were turned off (``report.verdict.scan_stage_gaps``), or
+   the engagement's ``ssh`` section names the host and the login did not happen or
+   the run did not finish (``ssh.inventory.ssh_gaps``).
    A host that could not be fully checked is never called "most likely not
    vulnerable".
 3. **likely_not_vulnerable**: nothing above; only low and informational
@@ -56,6 +58,9 @@ class Reason:
         "serious_possible",
         "host_incomplete",
         "check_gaps",
+        "checks_incomplete",
+        "checks_off",
+        "web_incomplete",
         "ssh_no_login",
         "ssh_incomplete",
     ]
@@ -64,6 +69,20 @@ class Reason:
 
     def record(self) -> dict[str, object]:
         return {"key": self.key, "count": self.count, "examples": list(self.examples)}
+
+
+@dataclass(frozen=True, slots=True)
+class StageGap:
+    """Work on a host that the scan did not do, or not to its end.
+
+    ``reason`` is ``pending`` (the scan ended first, also when the work was never
+    queued), ``"failed: <error type>"`` or ``"skipped: <why>"``; empty for
+    ``checks_off``."""
+
+    host: str  # the address, or for a web application the host name in its URL
+    key: Literal["checks_incomplete", "checks_off", "web_incomplete"]
+    reason: str = ""
+    web_target: str = ""  # the web application's label
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,17 +103,31 @@ def ssh_reason(gap: SshGap) -> Reason:
     return Reason(gap.key, 1, (gap.reason,))
 
 
+def _stage_reasons(gaps: list[StageGap]) -> list[Reason]:
+    reasons = [
+        Reason(gap.key, 1, (gap.reason,) if gap.reason else ())
+        for gap in gaps
+        if gap.key != "web_incomplete"
+    ]
+    web = tuple(gap.web_target for gap in gaps if gap.key == "web_incomplete")
+    if web:
+        reasons.append(Reason("web_incomplete", len(web), web[:MAX_EXAMPLES]))
+    return reasons
+
+
 def assess(
     host: Host,
     findings: Iterable[Finding],
     runs: Iterable[CheckRun],
+    stages: Iterable[StageGap],
     ssh: Iterable[SshGap],
 ) -> Assessment:
     """The suggested level for ``host``.
 
     ``findings`` are the scan's open findings (false positives already left
-    out); only those on ``host`` are read, and the same for ``runs`` and
-    ``ssh`` (the scan's SSH gaps)."""
+    out); only those on ``host`` are read, and the same for ``runs``,
+    ``stages`` (checks and web applications not run to the end) and ``ssh``
+    (the scan's SSH gaps)."""
     mine = [f for f in findings if f.host == host.address]
     serious_firm = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
     kev_firm = [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious_firm]
@@ -121,6 +154,8 @@ def assess(
     if gaps:
         named = tuple(dict.fromkeys(f"{r.plugin_id} ({r.port})" for r in gaps))
         reasons.append(Reason("check_gaps", len(gaps), named[:MAX_EXAMPLES]))
+    names = {host.address, *host.hostnames}
+    reasons += _stage_reasons([gap for gap in stages if gap.host in names])
     reasons += [ssh_reason(gap) for gap in ssh if gap.host == host.address]
     if reasons:
         return Assessment("somewhat_vulnerable", tuple(reasons))

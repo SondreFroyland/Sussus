@@ -34,9 +34,10 @@ decisions, `findings` holds the open findings only: a reader that wants
 everything the scan found reads `findings` and `suppressed` together.
 
 The host assessment (`sussus verdict`) added `verdict` on each host, also
-without raising the version. The reason keys `ssh_no_login` and
-`ssh_incomplete` came later (2026-12-26), the same way: readers must accept a
-reason key they do not know.
+without raising the version. The reason keys `ssh_no_login`,
+`ssh_incomplete`, `checks_incomplete`, `checks_off` and `web_incomplete` came
+later (2026-12-26), the same way: readers must accept a reason key they do not
+know.
 
 ### Top level
 
@@ -64,7 +65,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, or `no_result` when the host has no object in `ssh_hosts`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, or `no_result` when the host has no object in `ssh_hosts`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `engagement`

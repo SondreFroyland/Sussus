@@ -157,9 +157,9 @@ async def test_a_scan_that_dies_before_the_ssh_stage_leaves_a_gap(tmp_path: Path
         await h.run()
     # No login was queued yet; the plan stored with the scan says there should be one.
     assert h.ssh_tasks() == {} and h.store.ssh_hosts(h.scan_id) == []
-    assert h.assessment() == {
-        "10.20.0.2": ("somewhat_vulnerable", [("ssh_incomplete", ("no_result",))])
-    }
+    # The checks it died in did not finish either.
+    unfinished = [("checks_incomplete", ("pending",)), ("ssh_incomplete", ("no_result",))]
+    assert h.assessment() == {"10.20.0.2": ("somewhat_vulnerable", unfinished)}
 
 
 async def test_a_listed_host_that_is_down_is_a_gap(tmp_path: Path) -> None:

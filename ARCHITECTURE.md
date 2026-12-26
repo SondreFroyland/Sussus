@@ -3498,3 +3498,36 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **Known limit.** When two in-scope names resolve to one address, the runner keeps the last one. If the `ssh` section lists only the other, Sussus does not log in. Coverage gaps then names the listed name, but the host itself can still be "most likely not vulnerable", because nothing stored links the two. The fix is to log in, which changes what a scan does, so it is not made here.
 
 **Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the limit above. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
+
+### Checks that did not finish are a coverage gap (2026-12-26)
+
+**Why.** The assessment read only the recorded check runs and `host.complete`, which is true once the port scan is done. A host whose checks never ran was "most likely not vulnerable", with the text "on a host checked to the end". Reproduced with `sussus scan` against a local web server that stopped answering when the checks began: the scan was killed with SIGKILL, or stopped with Ctrl+C, and both gave that level. With a vulnerability database, Coverage gaps also said "Every check that applied to a service ran and gave an answer": `finalize_findings` stores a run per service for the version matching, after a stopped scan too. The entry above fixed the same for the SSH stage.
+
+**What was built.** `scan_stage_gaps` in `report/verdict.py`. The assessment and the Coverage gaps section both use it.
+
+- **`checks_incomplete`:** the host has open services and its `checks` task is `pending`, `failed` or `skipped`. A host that stopped answering halfway is `skipped` and counts, although some of its checks ran.
+- **`web_incomplete`:** the web stage had the same hole. A web application counts for the host whose address or name is in its URL. One on a host the scan did not find is named in Coverage gaps only.
+- **A scan that died before it queued the work.** The runner queues each stage after the port scan, so the queue alone would hide this. For a scan that never completed, a host with open services and no `checks` task is `pending` when `scan_info` says the scan had checks. The web applications it was to crawl come from the stored web plan and the function the runner itself uses (`web.stage.crawl_targets`).
+- **A completed scan** has queued everything, so there the queue is the whole answer. Working the targets out again would invent gaps in old reports whenever a later version recognises more services as web servers.
+
+**Checks turned off** (`--no-checks`, the profiles `discovery` and `inventory`): a gap of its own, `checks_off`, for a host with open services that no SSH login looked at.
+
+- Without checks and without a login, nothing tested the host. "Most likely not vulnerable" would rest on version numbers alone, or on nothing when there is no database. So after a `discovery` scan, every host with an open port is at least "somewhat vulnerable", with this reason. That says less about each host, but it does not call an untested host safe.
+- A completed SSH login is an exception. The profile `inventory` turns the checks off on purpose and reads the host's packages instead. Calling a fully patched host "somewhat vulnerable" there would make the level useless.
+- A profile that runs only some of the checks (`tls`, `web`) is not a gap: what the operator chose ran to its end, and the report lists it.
+- Coverage gaps says it in one sentence, not one line per host.
+
+**Effect.**
+
+- The reasons lead to "somewhat vulnerable". A firm serious finding still decides first, and the operator's level still holds.
+- `sussus verdict`, the scan page and the report agree, as they all go through `report/verdict.py`. Levels are computed when shown, so an old scan's report changes when it is made again.
+- JSON: three new reason keys; `format_version` stays 1. Of a failure, the reason has only the error's type, because the message can quote what a target sent. `incomplete_tasks` has all of it.
+
+**Known limits.**
+
+- A web application that was crawled, but whose probes stopped early (request budget, server errors, session ended, host stopped answering) or that never answered, has a finished task and is no gap. The report's web section and the scan's notes say so.
+- When two in-scope names resolve to one address, the runner keeps the last one (see the entry above). A web application listed under the other name is in Coverage gaps, but not in that host's assessment.
+- A host whose port scan failed or never ran is not among the scan's hosts, so it gets no assessment. The report names it only under "Tasks not completed".
+- A scan made before `scan_info` (store schema 1) does not say whether it had checks, so only its queue counts.
+
+**Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. Not run in the lab.

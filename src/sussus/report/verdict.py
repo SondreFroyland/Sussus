@@ -12,12 +12,14 @@ from typing import Any
 
 from sussus.discovery.models import Host
 from sussus.engagement.ssh import single_address
+from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
-from sussus.findings.verdict import Assessment, Level, assess
+from sussus.findings.verdict import Assessment, Level, StageGap, assess
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
-from sussus.ssh.inventory import SshGap, ssh_gaps
+from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
 from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord
+from sussus.web.stage import crawl_targets
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +61,65 @@ def open_findings(findings: list[Finding], triage: dict[str, TriageRecord]) -> l
     ]
 
 
+def scan_stage_gaps(
+    tasks: list[TaskRecord],
+    hosts: list[Host],
+    info: dict[str, Any],
+    ssh_records: list[dict[str, Any]],
+    *,
+    completed: bool,
+) -> list[StageGap]:
+    """Checks and web applications the scan did not finish, by host.
+
+    The queue (``tasks`` of ``scan.runner.STAGE_CHECKS`` and ``STAGE_WEB``) says how each
+    ended. The runner fills it stage by stage, after the port scan, so a scan that never
+    completed may have died before that: what it was to do then comes from ``info`` (the
+    store's ``scan_info``, written when the scan starts) and the hosts found. A
+    ``completed`` scan has queued everything.
+
+    With the checks turned off, a host with open services is a gap unless an SSH login
+    looked at it from the inside: otherwise nothing tested it, and "most likely not
+    vulnerable" would rest on version numbers alone. A scan made before ``scan_info``
+    does not say whether it had checks, so only its queue counts."""
+    checks = {task.target: task for task in tasks if task.stage == "checks"}
+    enabled = info.get("checks_enabled")
+    logged_in = {r.get("host") for r in ssh_records if r.get("status") == LOGGED_IN}
+    gaps: list[StageGap] = []
+    for host in hosts:
+        if not host.services:
+            continue  # nothing for a check to test
+        task = checks.get(host.address)
+        if task is not None:
+            if task.status != "done":
+                gaps.append(StageGap(host.address, "checks_incomplete", _task_reason(task)))
+        elif enabled is False:
+            if host.address not in logged_in:
+                gaps.append(StageGap(host.address, "checks_off"))
+        elif enabled and not completed:
+            gaps.append(StageGap(host.address, "checks_incomplete", "pending"))
+
+    web = {
+        task.key: StageGap(task.target, "web_incomplete", _task_reason(task), task.key)
+        for task in tasks
+        if task.stage == "web" and task.status != "done"
+    }
+    if not completed and info.get("web"):
+        queued = {task.key for task in tasks if task.stage == "web"}
+        for target in crawl_targets(WebPlan.load(info["web"]), WebLimits(), hosts):
+            if target.label not in queued:
+                web[target.label] = StageGap(
+                    target.origin.host, "web_incomplete", "pending", target.label
+                )
+    return gaps + [web[label] for label in sorted(web)]
+
+
+def _task_reason(task: TaskRecord) -> str:
+    # Of a failure only the error's type: its message can quote what a target sent.
+    # The report's list of unfinished tasks has all of it.
+    detail = task.detail.partition(":")[0] if task.status == "failed" else task.detail
+    return f"{task.status}: {detail}" if detail else task.status
+
+
 def scan_ssh_gaps(
     records: list[dict[str, Any]],
     tasks: list[TaskRecord],
@@ -94,27 +155,30 @@ def assess_hosts(
     hosts: list[Host],
     findings: list[Finding],
     runs: list[CheckRun],
+    stages: list[StageGap],
     ssh: list[SshGap],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
 ) -> list[HostVerdict]:
     counted = open_findings(findings, triage)
     return [
-        HostVerdict(host, assess(host, counted, runs, ssh), overrides.get(host.address))
+        HostVerdict(host, assess(host, counted, runs, stages, ssh), overrides.get(host.address))
         for host in hosts
     ]
 
 
 def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[HostVerdict]:
     """Every host of the scan, in address order, with its suggestion and override."""
-    hosts = store.hosts(scan_id)
+    scan = store.get_scan(scan_id)
+    hosts, tasks = store.hosts(scan_id), store.tasks(scan_id)
+    info, ssh_hosts = store.scan_info(scan_id), store.ssh_hosts(scan_id)
+    completed = scan is not None and scan.status == "completed"
     return assess_hosts(
         hosts,
         store.findings(scan_id),
         store.check_runs(scan_id),
-        scan_ssh_gaps(
-            store.ssh_hosts(scan_id), store.tasks(scan_id), hosts, store.scan_info(scan_id)
-        ),
+        scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=completed),
+        scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
         store.active_triage(today),
         store.verdicts(scan_id),
     )

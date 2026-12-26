@@ -67,6 +67,31 @@ def service_origin(address: str, service: Service) -> Origin:
     return Origin("https" if https else "http", address, service.port)
 
 
+def crawl_targets(plan: WebPlan, limits: WebLimits, hosts: Sequence[Host]) -> list[CrawlTarget]:
+    """What the stage crawls: listed targets first, then a passive crawl of each web
+    service found whose origin no listed target already covers. The report asks the
+    same question of a stored scan (``report.verdict``)."""
+    if not plan.enabled:
+        return []
+    found = [CrawlTarget.listed(t) for t in plan.targets]
+    if not plan.auto_targets:
+        return found
+    covered = {(t.origin.host, t.origin.port) for t in found}
+    labels = {t.label for t in found}
+    for host in hosts:
+        names = {host.address, *host.hostnames}
+        for service in host.services:
+            if not is_web_service(service):
+                continue
+            if any((name, service.port) in covered for name in names):
+                continue
+            target = CrawlTarget.found(service_origin(host.address, service), limits)
+            if target.label not in labels:
+                labels.add(target.label)
+                found.append(target)
+    return found
+
+
 @dataclass(slots=True)
 class WebOutcome:
     summary: dict[str, object]  # JSON-native, for the store and the audit log
@@ -173,27 +198,7 @@ class WebStage:
         self._live: dict[str, WebOutcome] = {}
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
-        """Listed targets first, then a passive crawl of each web service found
-        whose origin no listed target already covers."""
-        if not self.plan.enabled:
-            return []
-        found = [CrawlTarget.listed(t) for t in self.plan.targets]
-        if not self.plan.auto_targets:
-            return found
-        covered = {(t.origin.host, t.origin.port) for t in found}
-        labels = {t.label for t in found}
-        for host in hosts:
-            names = {host.address, *host.hostnames}
-            for service in host.services:
-                if not is_web_service(service):
-                    continue
-                if any((name, service.port) in covered for name in names):
-                    continue
-                target = CrawlTarget.found(service_origin(host.address, service), self._limits)
-                if target.label not in labels:
-                    labels.add(target.label)
-                    found.append(target)
-        return found
+        return crawl_targets(self.plan, self._limits, hosts)
 
     def _session(self, target: CrawlTarget) -> str | None:
         """The operator's Cookie header for a ``session: cookie`` target."""

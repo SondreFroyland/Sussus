@@ -135,6 +135,7 @@ engagement id:
 ```
 SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 10.20.0.16/29, db1.acme.example
            commands: os-release, uname, dpkg-query | rpm -qa | apk (read-only; listed in the report)
+           a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
 ```
 
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,

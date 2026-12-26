@@ -117,16 +117,16 @@ SU. A Red Hat fallback finding (``ssh-package-upstream-fix``,
     [``superseded_by_distribution``]: the rebuild's own advisory appeared.
 SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
     ``ssh:win-build``, ``matching/windows_host.py``) also rests on ``win-type``
-    and ``win-edition``: one of them did not answer -> not re-tested
-    [``command_failed``]; the newer scan could not judge the support of the
-    host's release (``matching.eol_checked``) -> not re-tested
-    [``no_database``].
+    and ``win-edition``: one of them gave no answer -> not re-tested
+    [``command_failed``]; the newer scan could not judge the end of support,
+    for example because it does not know the edition (``matching.eol_checked``)
+    -> not re-tested [``support_not_judged``].
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
 A host's Windows end-of-life finding comes from the network in one scan and from
-a login in another, with different ids. For the same build the two are one
-finding, unchanged.
+a login in another, with different ids. When the two builds can be one machine
+(``matching/windows.py::same_files``) they are one finding, unchanged.
 
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
@@ -159,7 +159,7 @@ from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
-from sussus.matching.windows_host import finding_build
+from sussus.matching.windows_host import same_windows
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -265,22 +265,21 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
 
     # Windows end of life: from the network in one scan, from a login in the other.
-    windows_eol = {
-        f.host: f
+    windows_eol = [
+        f
         for fid, f in old_by_id.items()
         if f.plugin_id == WINDOWS_EOL_PLUGIN_ID and fid not in new_by_id
-    }
+    ]
     paired: set[str] = set()
 
     entries: list[DiffEntry] = []
     for fid, finding in new_by_id.items():
         previous = old_by_id.get(fid)
         if previous is None and finding.plugin_id == WINDOWS_EOL_PLUGIN_ID:
-            previous = windows_eol.get(finding.host)
-            if previous is not None and (
-                previous.via == finding.via or finding_build(previous) != finding_build(finding)
-            ):
-                previous = None  # another release or edition, not another view of the same
+            previous = next(
+                (f for f in windows_eol if f.host == finding.host and same_windows(f, finding)),
+                None,  # another release, not another view of the same
+            )
             if previous is not None:
                 paired.add(previous.id)
         if previous is not None:
@@ -446,8 +445,14 @@ def _ssh_gone(
         return not_retested("no_database", "")
     if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
-    if windows and not matching.get("eol_checked"):
-        return not_retested("no_database", str(matching.get("release") or ""))
+    if windows:
+        info = record.get("windows")
+        info = info if isinstance(info, dict) else {}
+        for key, needed in (("installation_type", "win-type"), ("edition", "win-edition")):
+            if not info.get(key):
+                return not_retested("command_failed", needed)
+        if not matching.get("eol_checked"):
+            return not_retested("support_not_judged", str(matching.get("release") or ""))
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
         return _upstream_gone(f, new, matching, not_retested)

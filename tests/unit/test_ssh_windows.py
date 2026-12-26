@@ -37,6 +37,11 @@ def recorded(name: str) -> dict[str, Any]:
     return {k: (v["exit"], v["stdout"].encode("utf-8")) for k, v in data.items()}
 
 
+def recorded_packages(name: str) -> tuple[str, ...]:
+    text = recorded(name)["win-openssh"][1].decode()
+    return tuple(line.split("\\")[-1] for line in text.splitlines() if "OpenSSH-Server" in line)
+
+
 def windows_stage(
     outputs: dict[str, Any], level: str = "inventory"
 ) -> tuple[SshStage, FakeSshConnection]:
@@ -99,7 +104,10 @@ async def test_a_shell_that_does_not_run_the_commands_ends_the_run(answer: Any) 
     assert result.status == "ok" and result.windows is None and result.os is None
     assert not result.inventory_complete
     (note,) = result.notes
-    assert note.startswith(f"win-build gave no build number (exit status {answer[0]})")
+    assert note == (
+        f"win-build gave no build number (exit status {answer[0]}): Sussus reads Windows when the"
+        " SSH server's shell is cmd or PowerShell; remaining commands skipped"
+    )
     assert SshHostResult.load(result.record()).platform == "windows"
 
 
@@ -110,9 +118,44 @@ async def test_missing_answers_are_named() -> None:
     assert conn.ran == WINDOWS_COMMANDS and not result.inventory_complete
     assert result.notes == ["no answer from win-type, win-packages"]
     assert result.windows is not None and result.windows.packages is None
+    # The same key: "none found" there says nothing when the updates could not be read.
+    assert result.windows.openssh_packages == recorded_packages("server2025")
+    stage, _ = windows_stage(outputs | {"win-openssh": (1, b"")})
+    windows = (await stage.run(host())).windows
+    assert windows is not None and windows.openssh_packages is None
     # Without the type, 26100 can be Windows Server 2025 or Windows 11 24H2.
     assert result.os is not None
     assert result.os.pretty_name == "Windows Datacenter, build 26100.34034"
+
+
+async def test_a_long_text_before_the_answer() -> None:
+    long = b"Welcome.\r\n" * 6000  # 60 kB, printed by the shell before every answer
+    outputs = {k: (code, long + out) for k, (code, out) in recorded("server2025").items()}
+    stage, _ = windows_stage(outputs)
+    result = await stage.run(host())
+    assert result.windows is not None and result.windows.version == "26100.34034"
+    longer = {k: (code, long + out) for k, (code, out) in outputs.items()}
+    stage, _ = windows_stage(longer)
+    result = await stage.run(host())
+    assert result.windows is None
+    assert result.notes == [
+        "win-build gave no build number (the output was cut); remaining commands skipped"
+    ]
+
+
+@pytest.mark.parametrize("platform", ["windows", None])
+async def test_a_failed_login_keeps_what_the_server_said_it_is(platform: Any) -> None:
+    stage, backend, _ = stage_for(entry("10.20.0.5"))
+    failure = SshFailure("account_refused" if platform else "connect_failed")
+    failure.platform = platform
+
+    def refuse(*_: Any) -> FakeSshConnection:
+        raise failure
+
+    backend.ssh_handler = refuse
+    result = await stage.run(host())
+    assert (result.status, result.platform) == (failure.code, platform)
+    assert result.record()["platform"] == platform
 
 
 async def test_a_command_that_times_out_keeps_what_was_read() -> None:

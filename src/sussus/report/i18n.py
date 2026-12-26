@@ -357,9 +357,12 @@ _EN: dict[str, str] = {
     "ssh_windows_text": (
         "On a Windows host Sussus read the build, the update revision, the edition, the names of "
         "the update packages, the .NET Framework version and whether Windows' own SSH server is "
-        "installed, all from the registry. The end of support is judged for the edition. Which "
-        "security updates are missing is not judged yet: no finding here does not mean that the "
-        "host is up to date."
+        "installed, all from the registry. Which security updates are missing is not judged yet: "
+        "no finding here does not mean that the host is up to date."
+    ),
+    "ssh_windows_eol": (
+        "The end of support was judged for the edition; where that could not be done, the host's "
+        "notes say why."
     ),
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
@@ -397,7 +400,9 @@ _EN: dict[str, str] = {
         "Windows dropped the login: probably the account is disabled, expired or not allowed to "
         'log on over the network (the server\'s OpenSSH log then says "unable to resolve user")'
     ),
-    "ssh_status_windows_not_supported": "Windows host, not supported by that version (no login)",
+    "ssh_status_windows_not_supported": (
+        "Windows host: the Sussus version that ran this scan did not log in to Windows"
+    ),
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "sec_web": "Web applications",
@@ -547,6 +552,7 @@ _EN: dict[str, str] = {
     "reason_host_key_unverified": "The host key could not be verified in the new scan",
     "reason_command_failed": "The command the finding rests on did not complete",
     "reason_no_database": "The new scan had no advisory data for the host's release",
+    "reason_support_not_judged": "The new scan could not judge the host's end of support",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
     "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
     "reason_superseded_by_distribution": "The distribution's own advisory now covers the package",
@@ -913,9 +919,12 @@ _NB: dict[str, str] = {
     "ssh_windows_text": (
         "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, utgaven, navnene "
         "på oppdateringspakkene, .NET Framework-versjonen og om Windows' egen SSH-server er "
-        "installert, alt fra registeret. Slutt på støtte vurderes for utgaven. Hvilke "
-        "sikkerhetsoppdateringer som mangler, vurderes ikke ennå: at det ikke er funn her, betyr "
-        "ikke at maskinen er oppdatert."
+        "installert, alt fra registeret. Hvilke sikkerhetsoppdateringer som mangler, vurderes "
+        "ikke ennå: at det ikke er funn her, betyr ikke at maskinen er oppdatert."
+    ),
+    "ssh_windows_eol": (
+        "Slutt på støtte ble vurdert for utgaven; der det ikke lot seg gjøre, står årsaken i "
+        "vertens merknader."
     ),
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "
@@ -953,7 +962,7 @@ _NB: dict[str, str] = {
         "over nettverket (serverens OpenSSH-logg sier da «unable to resolve user»)"
     ),
     "ssh_status_windows_not_supported": (
-        "Windows-maskin, støttes ikke av den versjonen (ingen innlogging)"
+        "Windows-maskin: Sussus-versjonen som kjørte skanningen, logget ikke inn på Windows"
     ),
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
@@ -1106,6 +1115,7 @@ _NB: dict[str, str] = {
     "reason_host_key_unverified": "Vertsnøkkelen kunne ikke kontrolleres i den nye skanningen",
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
     "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
+    "reason_support_not_judged": "Den nye skanningen kunne ikke avgjøre om støtten er slutt",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
     "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",
     "reason_superseded_by_distribution": "Distribusjonens egen advisory dekker nå pakken",

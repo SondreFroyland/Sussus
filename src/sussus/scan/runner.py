@@ -433,7 +433,7 @@ class ScanRunner:
             if result.logged_in:
                 detail = (
                     f"{len(result.packages)} package(s)"
-                    if result.platform == "posix"
+                    if result.platform != "windows"
                     else f"Windows build {result.windows.version if result.windows else 'unknown'}"
                 ) + ("" if result.inventory_complete else ", inventory incomplete")
             else:

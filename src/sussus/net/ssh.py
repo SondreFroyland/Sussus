@@ -100,7 +100,7 @@ class Command:
     platform: SshPlatform = "posix"  # the only kind of server that gets it
 
 
-def _windows(command_id: str, key: str, search: str = "", max_output: int = 4 * 1024) -> Command:
+def _windows(command_id: str, key: str, search: str = "", max_output: int = 64 * 1024) -> Command:
     """``reg.exe query`` of one constant registry key (docs/ssh-windows.md 3.2): in the
     64-bit view, whatever shell the server starts."""
     text = rf"C:\Windows\System32\reg.exe query {key}{search} /reg:64"
@@ -198,7 +198,10 @@ def table_digest() -> str:
 
 class SshFailure(Exception):
     """A login or command failed. ``code`` is one of :data:`REASONS`; the
-    message is fixed text, never the library's."""
+    message is fixed text, never the library's. ``platform`` is what the server's
+    name said, when the login had begun."""
+
+    platform: SshPlatform | None = None
 
     def __init__(self, code: str, detail: str = "") -> None:
         assert code in REASONS
@@ -296,12 +299,12 @@ def _platform(conn: asyncssh.SSHClientConnection | None) -> SshPlatform:
 
 
 class _Client(asyncssh.SSHClient):
-    """Remembers the key a server offered when it was not trusted, and whether the
-    login began at a Windows server."""
+    """Remembers the key a server offered when it was not trusted, and what kind of
+    server the login began at (None: it did not begin)."""
 
     def __init__(self) -> None:
         self.offered = ""
-        self.windows_login = False
+        self.platform: SshPlatform | None = None
         self._conn: asyncssh.SSHClientConnection | None = None
 
     def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
@@ -309,7 +312,7 @@ class _Client(asyncssh.SSHClient):
 
     def begin_auth(self, username: str) -> None:
         # Called when the host key is verified, before the user name is sent.
-        self.windows_login = _platform(self._conn) == "windows"
+        self.platform = _platform(self._conn)
 
     def validate_host_public_key(self, host: str, addr: str, port: int, key: Any) -> bool:
         self.offered = _fingerprint(key)
@@ -482,26 +485,32 @@ async def open_ssh(
     started = loop.time()
     try:
         conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
-    except asyncssh.HostKeyNotVerifiable:
-        raise SshFailure("host_key_mismatch", client.offered) from None
-    except asyncssh.PermissionDenied:
-        raise SshFailure("auth_failed") from None
-    except TimeoutError:
-        raise SshFailure("timeout", "login") from None
     except (asyncssh.Error, OSError, ValueError) as exc:
-        if client.windows_login and isinstance(exc, asyncssh.ConnectionLost | ConnectionError):
-            # asyncssh reports its own login timeout as a lost connection too.
-            late = loop.time() - started >= login_timeout
-            code = "timeout" if late else "account_refused"
-            raise SshFailure(code, "login") from None
-        if isinstance(exc, asyncssh.Error):
-            raise SshFailure("protocol_error", type(exc).__name__) from None
-        raise SshFailure("connect_failed", type(exc).__name__) from None
+        failure = _login_failure(exc, client, late=loop.time() - started >= login_timeout)
+        failure.platform = client.platform
+        raise failure from None
     finally:
         if agent is not None:
             agent.close()
     host_key = conn.get_server_host_key()
     return _LiveConnection(conn, _fingerprint(host_key) if host_key is not None else "")
+
+
+def _login_failure(exc: Exception, client: _Client, *, late: bool) -> SshFailure:
+    """What ``asyncssh.connect`` raised, as one of our results. ``late``: the login
+    timeout had passed."""
+    if isinstance(exc, asyncssh.HostKeyNotVerifiable):
+        return SshFailure("host_key_mismatch", client.offered)
+    if isinstance(exc, asyncssh.PermissionDenied):
+        return SshFailure("auth_failed")
+    if isinstance(exc, TimeoutError):
+        return SshFailure("timeout", "login")
+    if client.platform == "windows" and isinstance(exc, asyncssh.ConnectionLost | ConnectionError):
+        # asyncssh reports its own login timeout as a lost connection too.
+        return SshFailure("timeout" if late else "account_refused", "login")
+    if isinstance(exc, asyncssh.Error):
+        return SshFailure("protocol_error", type(exc).__name__)
+    return SshFailure("connect_failed", type(exc).__name__)
 
 
 async def fetch_host_key(permit: Permit, *, connect_timeout: float) -> HostKey:
@@ -721,6 +730,8 @@ class GuardedSsh:
                 else:
                     self._net.limiter.record_success(host)
                 extra = {"offered": exc.detail} if exc.code == "host_key_mismatch" else {}
+                if exc.platform is not None:
+                    extra["platform"] = exc.platform
                 self._net.audit("ssh_login", {**record, "result": exc.code, **extra})
                 raise
             self._net.limiter.record_success(host)

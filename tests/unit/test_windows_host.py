@@ -16,11 +16,12 @@ from sussus.findings.models import Confidence, Finding, Severity
 from sussus.matching.distro import HostMatch
 from sussus.matching.windows import RELEASES, windows_findings
 from sussus.matching.windows_host import (
+    CHANNEL_RELEASES,
     EDITIONS,
-    finding_build,
     host_findings,
     host_name,
     host_release,
+    same_windows,
 )
 from sussus.plugins.api import Component
 from sussus.scan.runner import ScanSummary
@@ -82,10 +83,21 @@ def judge(db: VulnDb, build: int, kind: str | None, edition: str | None) -> Host
         (14393, "Client", "IoTEnterpriseS", "Windows 10 version 1607 IoT Enterprise LTSC",
          "2026-10-13"),
         (9600, "Server", "ServerStandard", "Windows Server 2012 R2 Standard", "2023-10-10"),
+        # A client for many users, whose EditionID begins with "Server".
+        (26100, "Server", "ServerRdsh", "", ""),
+        (22621, "Server", "ServerRdsh",
+         "Windows 11 version 22H2 Enterprise multi-session", "2025-10-14"),
+        # Channel releases of Windows Server, and Server 2019 on the same build as one.
+        (17763, "Server Core", "ServerDatacenterACor",
+         "Windows Server version 1809 Datacenter (Server Core)", "2020-11-10"),
+        (17763, "Server Core", "ServerDatacenter", "", ""),
+        (19042, "Server Core", "ServerStandardACor",
+         "Windows Server version 20H2 Standard (Server Core)", "2022-08-09"),
+        (25398, "Server Core", "ServerDatacenter",
+         "Windows Server version 23H2 Datacenter (Server Core)", "2026-05-12"),
         # An edition Sussus does not know: claimed only when every edition has ended.
         (22621, "Client", "NewEdition", "Windows 11 version 22H2 edition NewEdition",
          "2025-10-14"),
-        (26100, "Client", "NewEdition", "", ""),
         (22621, "Client", None, "Windows 11 version 22H2", "2025-10-14"),
     ],
 )  # fmt: skip
@@ -102,19 +114,53 @@ def test_the_edition_decides_the_end_date(
     assert found.confidence is Confidence.CONFIRMED and found.severity is Severity.HIGH
     assert (found.port, found.via, found.plugin_id) == (None, "ssh:win-build", "windows-eol")
     assert f"end-of-life since {since}" in found.evidence.summary
-    assert finding_build(found) == str(build)
+    network = found.model_copy(update={"via": "windows-version"})
+    assert same_windows(network, found) and not same_windows(found, found)
 
 
 def test_extended_updates_are_named(db: VulnDb) -> None:
     (found,) = judge(db, 19045, "Client", "Professional").findings
-    assert "Paid Extended Security Updates are listed until 2028-10-10" in found.description
+    assert found.description.endswith(
+        "Microsoft publishes security updates for it only to customers who pay for Extended "
+        "Security Updates, until 2028-10-10. Sussus did not check whether this host has them."
+    )
+    (found,) = judge(db, 9600, "Server", "ServerStandard").findings
+    assert "Microsoft no longer publishes security updates for it. Extended Security" in (
+        found.description
+    )
+
+
+@pytest.mark.parametrize("edition", ["NewEdition", "EnterpriseSEval", None])
+@pytest.mark.parametrize(
+    ("build", "name"), [(26100, "11 version 24H2"), (19044, "10 version 21H2")]
+)
+def test_support_that_differs_between_editions_is_not_judged_without_one(
+    db: VulnDb, build: int, name: str, edition: str | None
+) -> None:
+    match = judge(db, build, "Client", edition)
+    assert match.eol_checked is False and match.findings == []
+    (note,) = match.notes
+    assert note.startswith(f"Windows {name}") and "for some editions of this release" in note
+
+
+def test_without_the_installation_type(db: VulnDb) -> None:
+    # A build is not a release: 9600 is Windows 8.1 or Server 2012 R2, and Azure Local has
+    # Windows Server's builds.
+    for build in (9600, 20348):
+        match = judge(db, build, None, "ServerStandard")
+        assert match.eol_checked is False and match.release is None and match.findings == []
+        assert match.notes == [
+            f"Windows Standard, build {build}.1000: the installation type was not read, so"
+            " Sussus cannot tell which release it is"
+        ]
 
 
 @pytest.mark.parametrize(
     ("build", "kind", "note"),
     [
-        (25398, "Server Core", "Windows edition X (Server Core), build 25398.1000"),
-        (26100, None, "Windows edition X, build 26100.1000"),
+        (25399, "Server Core", "Windows edition X (Server Core), build 25399.1000"),
+        (20348, "Nano Server", "Windows edition X (Nano Server), build 20348.1000"),
+        (25399, None, "Windows edition X, build 25399.1000"),
         (26100, "Appliance", "Windows edition X (Appliance), build 26100.1000"),
     ],
 )
@@ -126,6 +172,18 @@ def test_an_unknown_release_is_not_judged(
     assert match.notes == [f"{note}: not a Windows release Sussus knows"]
 
 
+def test_azure_local_is_not_judged_as_windows_server(db: VulnDb) -> None:
+    match = judge(db, 25398, "Server Core", "ServerAzureStackHCICor")
+    assert match.eol_checked is False and match.findings == []
+
+
+def test_every_channel_release_has_a_cycle(db: VulnDb) -> None:
+    product = db.eol_product("windows-server")
+    assert product is not None
+    known = {c.name for c in product.releases}
+    assert {c for r in CHANNEL_RELEASES for c in r.eol_cycles} <= known
+
+
 def test_without_end_of_life_data_nothing_is_judged(tmp_path: Path) -> None:
     with VulnDb(tmp_path / "empty.sqlite") as empty:
         match = judge(empty, 9600, "Server", "ServerStandard")
@@ -134,10 +192,11 @@ def test_without_end_of_life_data_nothing_is_judged(tmp_path: Path) -> None:
 
 
 def test_every_build_names_one_release_per_installation_type() -> None:
-    for release in RELEASES:
+    for release in (*RELEASES, *CHANNEL_RELEASES):
         kind = "Client" if release.family == "client" else "Server"
+        edition = "ServerDatacenterACor" if release in CHANNEL_RELEASES else "X"
         for build in release.builds:
-            info = WindowsInfo(int(build.rsplit(".", 1)[-1]), 1, kind, "X")
+            info = WindowsInfo(int(build.rsplit(".", 1)[-1]), 1, kind, edition)
             assert host_release(info) is release, release.key
 
 
@@ -185,7 +244,7 @@ def finalized(
 
 def test_the_login_replaces_the_networks_finding(db: VulnDb, tmp_path: Path) -> None:
     network = network_eol(db, "6.3.9600")
-    assert network.port == 445 and finding_build(network) == "9600"
+    assert network.port == 445
     findings, record = finalized(
         db, tmp_path, [network], logged_in(9600, "Server", "ServerStandard")
     )
@@ -193,6 +252,41 @@ def test_the_login_replaces_the_networks_finding(db: VulnDb, tmp_path: Path) -> 
     assert (found.port, found.via) == (None, "ssh:win-build")
     assert record["matching"]["eol_checked"] is True
     assert record["matching"]["release"] == "windows:server-2012-r2"
+
+
+@pytest.mark.parametrize(
+    ("edition", "build", "left"),
+    [("Professional", 19045, ["Windows 10 version 22H2 Pro is end-of-life"]),
+     ("EnterpriseS", 19044, [])],
+)  # fmt: skip
+def test_versions_that_share_files_are_one_machine(
+    db: VulnDb, tmp_path: Path, edition: str, build: int, left: list[str]
+) -> None:
+    """Windows 10 22H2 and 21H2 LTSC can show build 19041 over the network, which reads as
+    version 2004, ended in 2021. LTSC 2021 is supported: the network's finding is wrong."""
+    network = network_eol(db, "10.0.19041")
+    findings, record = finalized(db, tmp_path, [network], logged_in(build, "Client", edition))
+    assert [f.title for f in findings] == left
+    assert record["matching"]["notes"] == [] and record["matching"]["eol_checked"] is True
+
+
+def test_the_id_does_not_depend_on_the_edition(db: VulnDb) -> None:
+    """Every edition of 22621 has ended: a scan that could not read the edition, and an
+    accepted risk, still meet the same finding."""
+    ids = {
+        judge(db, 22621, "Client", edition).findings[0].id
+        for edition in ("Professional", "Enterprise", "NewEdition", None)
+    }
+    assert len(ids) == 1
+    assert judge(db, 19045, "Client", "Professional").findings[0].id not in ids
+
+
+def test_an_unknown_edition_still_says_which_version_it_is(db: VulnDb, tmp_path: Path) -> None:
+    result = logged_in(19044, "Client", "NewEdition")
+    findings, record = finalized(db, tmp_path, [network_eol(db, "10.0.19041")], result)
+    assert findings == [] and record["matching"]["eol_checked"] is False
+    (note,) = record["matching"]["notes"]
+    assert "for some editions of this release" in note
 
 
 def test_another_machine_behind_the_ssh_port_keeps_both(db: VulnDb, tmp_path: Path) -> None:

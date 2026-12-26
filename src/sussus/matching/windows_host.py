@@ -29,6 +29,7 @@ from sussus.matching.windows import (
     Release,
     _eol_cycles,
     eol_text,
+    same_files,
 )
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.windows import WindowsInfo
@@ -46,15 +47,45 @@ class Edition:
     support: Support = ""  # which of a client release's end dates applies; servers have one
 
 
-# TODO(research)
+# EditionID as the registry gives it -> the edition's name and its support
+# (docs/data-sources.md, "Windows editions and channel releases"). An edition whose
+# end date Microsoft does not state, such as an evaluation, has no support here; it
+# and an edition that is missing are judged as if every edition were possible.
 EDITIONS: dict[str, Edition] = {
     "Core": Edition("Home", "pro"),
+    "CoreN": Edition("Home N", "pro"),
+    "CoreSingleLanguage": Edition("Home Single Language", "pro"),
+    "CoreCountrySpecific": Edition("Home China", "pro"),
     "Professional": Edition("Pro", "pro"),
+    "ProfessionalN": Edition("Pro N", "pro"),
+    "ProfessionalEducation": Edition("Pro Education", "pro"),
+    "ProfessionalEducationN": Edition("Pro Education N", "pro"),
+    "ProfessionalWorkstation": Edition("Pro for Workstations", "pro"),
+    "ProfessionalWorkstationN": Edition("Pro for Workstations N", "pro"),
+    "ProfessionalSingleLanguage": Edition("Pro Single Language", "pro"),
+    "ProfessionalCountrySpecific": Edition("Pro China", "pro"),
+    "CloudEdition": Edition("SE", "pro"),
+    "CloudEditionN": Edition("SE N", "pro"),
     "Enterprise": Edition("Enterprise", "enterprise"),
+    "EnterpriseN": Edition("Enterprise N", "enterprise"),
+    "Education": Edition("Education", "enterprise"),
+    "EducationN": Edition("Education N", "enterprise"),
+    "IoTEnterprise": Edition("IoT Enterprise", "enterprise"),
+    "ServerRdsh": Edition("Enterprise multi-session", "enterprise"),  # a client
     "EnterpriseS": Edition("Enterprise LTSC", "ltsc"),
+    "EnterpriseSN": Edition("Enterprise N LTSC", "ltsc"),
     "IoTEnterpriseS": Edition("IoT Enterprise LTSC", "iot-ltsc"),
+    "EnterpriseEval": Edition("Enterprise Evaluation"),
+    "EnterpriseSEval": Edition("Enterprise LTSC Evaluation"),
     "ServerStandard": Edition("Standard"),
     "ServerDatacenter": Edition("Datacenter"),
+    "ServerStandardACor": Edition("Standard"),
+    "ServerDatacenterACor": Edition("Datacenter"),
+    "ServerTurbine": Edition("Datacenter: Azure Edition"),
+    "ServerTurbineCor": Edition("Datacenter: Azure Edition"),
+    "ServerSolution": Edition("Essentials"),
+    "ServerStandardEval": Edition("Standard Evaluation"),
+    "ServerDatacenterEval": Edition("Datacenter Evaluation"),
 }
 # endoflife.date's cycle of a client release for one kind of support, best first
 # ("11-24h2" + "-w"); "" is a release with one date for every edition ("10-22h2").
@@ -66,17 +97,58 @@ _CYCLES: dict[Support, tuple[str, ...]] = {
 }
 
 
+def _channel(version: str, build: int, cycle: str) -> Release:
+    return Release(
+        key=f"server-{version.lower()}",
+        label=f"Windows Server version {version}",
+        family="server",
+        builds=(f"10.0.{build}",),
+        eol_product="windows-server",
+        eol_cycles=(cycle,),
+        cpes=(),
+        names=(),
+    )
+
+
+# Windows Server's short-lived channel releases. From the network their builds are
+# those of a Windows 10 version, or of Server 2019, so only a login knows them.
+CHANNEL_RELEASES: tuple[Release, ...] = (
+    _channel("1709", 16299, "1709-sac"),
+    _channel("1803", 17134, "1803-sac"),
+    _channel("1809", 17763, "1809-sac"),
+    _channel("1903", 18362, "1903-sac"),
+    _channel("1909", 18363, "1909-sac"),
+    _channel("2004", 19041, "2004-sac"),
+    _channel("20H2", 19042, "20h2-sac"),
+    _channel("23H2", 25398, "23h2-ac"),
+)
+# Azure Local (once Azure Stack HCI) has Windows Server's builds and its own end dates.
+_AZURE_LOCAL = "ServerAzureStackHCI"
+
+
 def host_release(info: WindowsInfo) -> Release | None:
     """The release of a host that told its build and installation type, or None."""
+    edition = info.edition or ""
+    if edition.startswith(_AZURE_LOCAL):
+        return None
     family = {"Client": "client", "Server": "server", "Server Core": "server"}.get(
         info.installation_type or ""
     )
-    found = [
-        r
-        for r in RELEASES
-        if r.family == family and str(info.build) in {b.rsplit(".", 1)[-1] for b in r.builds}
-    ]
+    if edition == "ServerRdsh":
+        family = "client"  # Windows 10/11 for many users, whatever the type says
+    found = [r for r in _releases_of(info.build) if r.family == family]
+    if len(found) == 2:  # 17763: Server 2019, and the channel release version 1809
+        channel = edition.endswith("ACor")
+        found = [r for r in found if (r in CHANNEL_RELEASES) is channel]
     return found[0] if len(found) == 1 else None
+
+
+def _releases_of(build: int) -> list[Release]:
+    return [
+        r
+        for r in (*RELEASES, *CHANNEL_RELEASES)
+        if str(build) in {b.rsplit(".", 1)[-1] for b in r.builds}
+    ]
 
 
 def edition_name(info: WindowsInfo) -> str:
@@ -118,7 +190,13 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         return match  # the record's notes say why
     release = host_release(info)
     if release is None:
-        match.notes.append(f"{host_name(info)}: not a Windows release Sussus knows")
+        unread = info.installation_type is None and _releases_of(info.build)
+        match.notes.append(
+            f"{host_name(info)}: the installation type was not read, so Sussus cannot tell which"
+            " release it is"
+            if unread
+            else f"{host_name(info)}: not a Windows release Sussus knows"
+        )
         return match
     match.release = f"windows:{release.key}"
     product = db.eol_product(release.eol_product)
@@ -126,17 +204,26 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     if product is None or not cycles:
         match.notes.append(f"no end-of-life data for {release.label} in the local database")
         return match
-    match.eol_checked = True
     today = now.astimezone(UTC).date()
-    if not all(_is_eol(c, today) for c in cycles):
+    ended = [_is_eol(c, today) for c in cycles]
+    if any(ended) and not all(ended):
+        match.notes.append(
+            f"{host_name(info)}: support has ended for some editions of this release and not for"
+            " others, and Sussus does not know which applies here"
+        )
+        return match
+    match.eol_checked = True
+    if not any(ended):
         return match
     cycle = max(cycles, key=lambda c: c.eol_from)
     name = edition_name(info)
     text = eol_text(product, cycle, name, today)
     match.findings.append(
         Finding(
+            # The release, not the edition's cycle: a scan that could not read the edition
+            # makes the same finding.
             id=Finding.new_id(
-                result.host, "tcp", None, EOL_PLUGIN_ID, f"{product.name}/{cycle.name}"
+                result.host, "tcp", None, EOL_PLUGIN_ID, f"{product.name}/{release.key}"
             ),
             host=result.host,
             port=None,
@@ -149,7 +236,8 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
             evidence=Evidence(
                 summary=(
                     f"The host's registry says build {info.version}, installation type"
-                    f" {info.installation_type}, edition {info.edition or 'unknown'}: {name}."
+                    f" {info.installation_type or 'unknown'}, edition {info.edition or 'unknown'}:"
+                    f" {name}."
                     f" endoflife.date lists it as end-of-life {text.since}."
                 )
             ),
@@ -168,31 +256,43 @@ _FINDING_BUILD = re.compile(
 )
 
 
-def finding_build(f: Finding) -> str:
-    """The Windows build an end-of-life finding was made from ("20348"), "" when it does
+def _finding_build(f: Finding) -> int | None:
+    """The Windows build an end-of-life finding was made from (20348), None when it does
     not say: from the evidence the network check or the login wrote."""
     found = _FINDING_BUILD.search(f.evidence.summary)
-    return (found[1] or found[2]) if found else ""
+    return int(found[1] or found[2]) if found else None
+
+
+def same_windows(f: Finding, other: Finding) -> bool:
+    """Whether two end-of-life findings of one address, one from the network and one from
+    a login, can be about the same Windows."""
+    build, other_build = _finding_build(f), _finding_build(other)
+    if f.via == other.via or build is None or other_build is None:
+        return False
+    return same_files(build, other_build)
 
 
 def replaced_by_login(
     network: Iterable[Finding], result: SshHostResult, match: HostMatch
 ) -> list[str]:
     """The ids of the host's end-of-life findings from the network that the login
-    answers. They stay when the two show different builds: the SSH port then leads to
-    another machine, and ``match`` gets a note."""
-    if not match.eol_checked or result.windows is None:
+    answers. They stay when the two show builds that cannot be one machine: the SSH
+    port then leads to another one, and ``match`` gets a note."""
+    if result.windows is None or not match.release:
         return []
     dropped = []
     for f in network:
         if (f.host, f.plugin_id, f.via) != (result.host, EOL_PLUGIN_ID, VIA_PLUGIN_ID):
             continue
-        seen = finding_build(f)
-        if seen and seen != str(result.windows.build):
+        seen = _finding_build(f)
+        if seen is not None and not same_files(seen, result.windows.build):
             match.notes.append(
                 f"port {f.port} shows Windows build {seen}, the login build"
                 f" {result.windows.build}: the SSH port may lead to another machine"
             )
             continue
-        dropped.append(f.id)
+        # The login knows which release it is. When it could not judge that release's
+        # support, it still answers a finding about another one.
+        if match.eol_checked or seen not in (None, result.windows.build):
+            dropped.append(f.id)
     return dropped

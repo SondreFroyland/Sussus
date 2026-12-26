@@ -194,12 +194,17 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         f"on {t.label}" + ("" if t.port == 22 else f", port {t.port}")
         for t in plan.targets
     ]
+    # The engagement does not say which hosts are Windows, so both lists are shown.
     commands = "os-release, uname, dpkg-query | rpm -qa | apk"
     if plan.level == "config":
         commands += ", sshd_config, world-writable system paths"
     if plan.sudo:
         commands += "; sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
+    lines.append(
+        "           a Windows host instead gets only: reg.exe query, eight times (build, "
+        "revision, type, edition, update packages, .NET version, OpenSSH, pending restart)"
+    )
     return lines
 
 

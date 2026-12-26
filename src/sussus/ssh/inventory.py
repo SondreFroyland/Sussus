@@ -122,9 +122,10 @@ class SshHostResult:
     # RPM module packages and their stream (``nodejs`` -> ``nodejs:20``), read by
     # ``rpm-modules`` when the list holds a module build (docs/ssh-rpm.md section 3).
     modules: dict[str, str] = field(default_factory=dict)
-    # What the server's name said it is, and what a Windows host's registry said
-    # (docs/ssh-windows.md); ``windows`` is None when the first command gave no answer.
-    platform: SshPlatform = "posix"
+    # What the server's name said it is (None: no login began, or an older record),
+    # and what a Windows host's registry said (docs/ssh-windows.md); ``windows`` is
+    # None when the first command gave no answer.
+    platform: SshPlatform | None = None
     windows: WindowsInfo | None = None
 
     @property
@@ -217,6 +218,6 @@ class SshHostResult:
             notes=list(data.get("notes", [])),
             config=data.get("config"),
             modules=dict(data.get("modules") or {}),
-            platform=data.get("platform", "posix"),
+            platform=data.get("platform"),
             windows=None if windows is None else WindowsInfo.load(windows),
         )

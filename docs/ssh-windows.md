@@ -125,8 +125,8 @@ Measured with an unprivileged local account and a key login:
 
 Windows checks the account itself, not only the key. When the account is disabled or expired, or a
 policy keeps it from logging in over the network, the server drops the connection instead of
-refusing the login (measured). Before the first step of W1 Sussus reported that as
-`connect_failed` or `protocol_error`; now it stops before the login.
+refusing the login (measured). Before W1 Sussus reported that as `connect_failed` or
+`protocol_error`.
 
 It gets its own result, `account_refused`, used only when the name says OpenSSH for Windows, the
 host key was accepted, the login had begun and the connection then ended. The text says
@@ -431,9 +431,14 @@ to find.
 
 - **Edition names** come from a table in `matching/windows_host.py`, not from Windows'
   `ProductName` (3.2). An edition that is not in the table is judged as if every edition of the
-  release were possible.
-- **The network's `windows-eol` is replaced only when both saw the same build.** Another build means
-  that the SSH port may lead to another machine: both findings stay, with a note.
+  release were possible. When support has ended for some of them only, nothing is claimed: a note
+  says so, and a diff does not call the older finding fixed.
+- **The network's `windows-eol` is replaced only when both can be the same machine.** Versions that
+  share system files count as one: over the network a Windows 10 22H2 host (19045) can show 19041.
+  Any other build means that the SSH port may lead to another machine: both findings stay, with a
+  note.
+- **The confirmation before a scan names both lists of commands**, because the engagement does not
+  say which hosts are Windows.
 - **An accepted risk on the network's finding does not carry over** to the login's: they are
   different findings to `sussus triage`, though a diff treats them as one.
 - **`restart_pending`** is stored but not judged; that comes with the update rule.

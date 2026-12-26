@@ -166,6 +166,7 @@ class SshStage:
             if result.status == "ok":
                 raise  # not raised by the login: _inventory records its own failures
             result.status = exc.code
+            result.platform = exc.platform
             if exc.code == "host_key_mismatch":
                 result.host_key = exc.detail
         return result
@@ -237,10 +238,16 @@ class SshStage:
 
         build = parse_build(await answer("win-build"))
         if build is None:
+            run = result.commands[-1]
             result.notes.append(
-                f"win-build gave no build number (exit status {result.commands[-1].exit_status}):"
-                " Sussus reads Windows when the SSH server's shell is cmd or PowerShell;"
-                " remaining commands skipped"
+                "win-build gave no build number"
+                + (
+                    " (the output was cut)"
+                    if run.truncated
+                    else f" (exit status {run.exit_status}): Sussus reads Windows when the SSH"
+                    " server's shell is cmd or PowerShell"
+                )
+                + "; remaining commands skipped"
             )
             raise _Stop
         info = result.windows = WindowsInfo(build)
@@ -253,8 +260,11 @@ class SshStage:
                 info.packages = parse_packages(packages)
             info.dotnet_release = parse_dotnet_release(await answer("win-dotnet"))
             openssh = await answer("win-openssh")
-            if result.commands[-1].succeeded or result.commands[-1].exit_status == 1:
-                info.openssh_packages = parse_packages(openssh)  # exit 1: none found
+            # Exit 1 is "none found" only where the same key could be read above.
+            if result.commands[-1].succeeded or (
+                result.commands[-1].exit_status == 1 and info.packages is not None
+            ):
+                info.openssh_packages = parse_packages(openssh)
             await answer("win-restart")
             info.restart_pending = True if result.commands[-1].succeeded else None
         finally:

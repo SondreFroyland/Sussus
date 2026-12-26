@@ -547,10 +547,10 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted small">{{ t('ssh_matching') }}</p>
-  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }}</p>{% endif %}
-  {% if ssh_config %}<p class="muted small">{{ t('ssh_config_text') }}</p>{% endif %}
-  {% if ssh_sudo %}<p class="muted small">{{ t('ssh_sudo_text') }}</p>{% endif %}
+  {% if ssh_linux %}<p class="muted small">{{ t('ssh_matching') }}</p>{% endif %}
+  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }}{% if ssh_windows_eol %} {{ t('ssh_windows_eol') }}{% endif %}</p>{% endif %}
+  {% if ssh_config_text %}<p class="muted small">{{ t('ssh_config_text') }}</p>{% endif %}
+  {% if ssh_sudo_text %}<p class="muted small">{{ t('ssh_sudo_text') }}</p>{% endif %}
   <p class="muted small">{{ t('ssh_traces') }}</p>
 </section>
 {% endif %}

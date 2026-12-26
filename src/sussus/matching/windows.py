@@ -166,6 +166,22 @@ _NO_UI = re.compile(r"(?:^|/)UI:N(?:/|$)")
 _BUILD = re.compile(r"^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,5})(?:\.[0-9]{1,6})?$")
 
 
+# Windows versions Microsoft makes by switching on parts of the same system files. The
+# registry has each version's own build; over the network a host can show the first
+# one's (docs/data-sources.md, "Windows editions and channel releases").
+_SHARED_FILES: tuple[frozenset[int], ...] = (
+    frozenset({18362, 18363}),
+    frozenset({19041, 19042, 19043, 19044, 19045}),
+    frozenset({22621, 22631}),
+    frozenset({26100, 26200, 26300}),
+)
+
+
+def same_files(build: int, other: int) -> bool:
+    """Whether two builds can be one host, seen over the network and in its registry."""
+    return build == other or any({build, other} <= group for group in _SHARED_FILES)
+
+
 def build_of(version: str) -> str | None:
     """ "major.minor.build" of a version string ("6.1.7601.27277" -> "6.1.7601"), or None."""
     match = _BUILD.match(version.strip())
@@ -525,15 +541,17 @@ class EolText:
 def eol_text(product: EolProduct, cycle: EolRelease, name: str, today: date) -> EolText:
     """What an end-of-life finding says of ``name``, whose support is that of ``cycle``."""
     since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
-    description = (
-        f"{name} is end-of-life {since} according to endoflife.date: Microsoft no longer "
-        "publishes security updates for it."
-    )
+    description = f"{name} is end-of-life {since} according to endoflife.date: "
     extended = _date(cycle.eoes_from)
-    if extended is not None:
-        if extended >= today:
-            description += f" Paid Extended Security Updates are listed until {cycle.eoes_from}."
-        else:
+    if extended is not None and extended >= today:
+        description += (
+            "Microsoft publishes security updates for it only to customers who pay for Extended "
+            f"Security Updates, until {cycle.eoes_from}. Sussus did not check whether this host "
+            "has them."
+        )
+    else:
+        description += "Microsoft no longer publishes security updates for it."
+        if extended is not None:
             description += f" Extended Security Updates ended {cycle.eoes_from} as well."
     newer = _newest_supported(product, cycle, today)
     remediation = "Upgrade to a supported Windows release"

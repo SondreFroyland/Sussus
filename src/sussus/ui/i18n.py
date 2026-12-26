@@ -236,7 +236,7 @@ _EN: dict[str, str] = {
         "With an agreement, the logins must be covered by it."
     ),
     "ssh_level_off": "off",
-    "ssh_level_inventory": "inventory (OS, kernel, packages)",
+    "ssh_level_inventory": "inventory (OS, kernel, packages; on Windows the version and updates)",
     "ssh_level_config": "config (on Linux also the SSH configuration and world-writable paths)",
     "ssh_sudo_label": (
         "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "

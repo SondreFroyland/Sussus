@@ -3476,8 +3476,8 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
-- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed name or single address that none of the scan's hosts has (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. A listed network does not count this way, since most of its addresses are unused.
-- **`ssh_incomplete`:** the login worked, or may have, but the run did not finish. Four cases:
+- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
@@ -3497,7 +3497,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Two names for one address.** The runner keeps the last name that resolves to an address. If the `ssh` section lists only the other, Sussus does not log in. The scan now stores every name's addresses (`scan_info`, `resolved_names`), so the host gets the gap `no_result`, and a host that was logged in to under one name is not called missing under the other. An older scan has no such list; a listed name that left no trace there is not mentioned. Not fixed: the login is still skipped. Making it changes what a scan does, so it is not done here.
 
-**Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the two names. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
+**Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the two names. A second review, of those fixes, added the name with two machines and the live host in a listed network whose port scan failed. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
 
 ### SSH turned off by the scan profile is stated in the report (2026-12-26)
 

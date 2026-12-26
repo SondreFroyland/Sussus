@@ -241,6 +241,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   the engagement asks for (`ReportData.ssh_not_run`, JSON `scan.ssh_not_run`); the assessment
   does not count it (owner's choice). Unit tests only (decision log "SSH turned off by the scan
   profile is stated in the report").
+- Web testing off or lowered by profile (2026-12-26): Coverage gaps says so too, also when only
+  the intrusive probes were turned off (`ReportData.web_reduced`, JSON `scan.web_reduced`; the
+  assessment does not count it). Unit tests only (decision log "Web testing turned off or lowered
+  by the scan profile is stated in the report").
 - Unfinished checks (2026-12-26): a host with open services whose checks, or web applications,
   did not run to the end is a coverage gap (`scan_stage_gaps` in `report/verdict.py`, reasons
   `checks_incomplete`, `web_incomplete`), also when the scan died before it queued them. With the

@@ -26,6 +26,7 @@ they never reach a log, the store or the audit.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import os
@@ -65,6 +66,7 @@ STDERR_CAP = 64 * 1024
 # docs/data-sources.md, "sudo, sshd -T and cvtsudoers".
 SUDO_PREFIX = b"sudo: "
 LOGIN_TIMEOUT = 30.0
+AGENT_TIMEOUT = 10.0  # to list the agent's keys; signing counts in the login's time
 MAX_KNOWN_HOSTS = 4 * 1024 * 1024
 MAX_KEY_FILE = 64 * 1024
 # How Microsoft's OpenSSH server starts its name; no setting removes it
@@ -218,6 +220,12 @@ class SshConnection(Protocol):
 
 def _fingerprint(key: Any) -> str:
     return str(key.get_fingerprint("sha256"))
+
+
+def _agent_fingerprint(pair: Any) -> str:
+    """The same for a key in an agent: asyncssh's object for one has only the public blob."""
+    digest = hashlib.sha256(pair.key_public_data).digest()
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
 
 
 def load_key_file(name: str, path: Path, passphrase: str | None) -> SshAuth:
@@ -399,11 +407,12 @@ async def open_ssh(
             if not agent_path:
                 raise SshFailure("credential_unavailable", "SSH_AUTH_SOCK is not set")
             try:
-                agent = await asyncssh.connect_agent(agent_path)
-                offered = await agent.get_keys() if agent is not None else []
-            except (asyncssh.Error, OSError, ValueError):
+                async with asyncio.timeout(AGENT_TIMEOUT):
+                    agent = await asyncssh.connect_agent(agent_path)
+                    offered = await agent.get_keys() if agent is not None else []
+            except (asyncssh.Error, OSError, ValueError):  # TimeoutError is an OSError
                 raise SshFailure("credential_unavailable", "the agent did not answer") from None
-            chosen = [k for k in offered if _fingerprint(k) == auth.agent_fingerprint]
+            chosen = [k for k in offered if _agent_fingerprint(k) == auth.agent_fingerprint]
             if len(chosen) != 1:
                 raise SshFailure("credential_unavailable", "the agent does not hold the key")
             client_keys = chosen
@@ -451,7 +460,10 @@ async def open_ssh(
         "keepalive_interval": 0,
     }
     try:
-        conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
+        # asyncssh's own login timer ends in a ConnectionLost, which reads like a
+        # server that hung up. This one starts first, so a silent host is a timeout.
+        async with asyncio.timeout(login_timeout):
+            conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
     except asyncssh.HostKeyNotVerifiable:
         raise SshFailure("host_key_mismatch", client.offered) from None
     except _WindowsServer:

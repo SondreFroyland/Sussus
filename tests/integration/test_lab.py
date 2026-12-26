@@ -11,6 +11,7 @@ deliberate connection.
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import hashlib
 import io
@@ -160,6 +161,11 @@ PRODUCT_NAMES = {
     "172.28.0.150": "Apache CouchDB recognised",
     "172.28.0.151": "Apache CouchDB recognised",
     "172.28.0.152": "Apache CouchDB recognised",
+    # The programs of compose.d/products.yml on port 80; Grafana and Gitea (3000) and the
+    # name behind .205 are in test_program_versions_their_vulnerabilities_and_a_hidden_version.
+    "172.28.0.202": "Vaultwarden 1.28.0 recognised",
+    "172.28.0.203": "Nextcloud 26.0.1 recognised",
+    "172.28.0.204": "Vaultwarden 1.28.0 recognised",
 }
 
 pytestmark = pytest.mark.skipif(
@@ -295,10 +301,14 @@ def lab() -> Iterator[None]:
     # Windows hosts (Samba, the AD DC provisioned at build, the replay) came later and only
     # ever started on the 24-CPU wsl-lab runner; on GitHub's 4-CPU runner (2026-12-09)
     # MariaDB missed its 30 seconds on one run and ldap-disallow its 60 on another with
-    # them in the first wave. They start in a third wave, after the second.
+    # them in the first wave. They start in a third wave, after the second, with the
+    # programs of the products family (Nextcloud installs itself at its first start).
     services = compose("config", "--services").stdout.split()
     later = ("infra-", "elmah-", "sshauth-")
-    last = ("ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay")
+    last = (
+        "ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay",
+        "product-",
+    )  # fmt: skip
     # Each wave names its own services only: a last `up --build` of every service built
     # all 107 images again, and on GitHub's runner one of those rebuilds failed ("[ftp]
     # exporting to image", 2026-12-09; the rest of the error was cut off).
@@ -405,6 +415,51 @@ def lab_state() -> dict[str, object]:
         *((service, SSHAUTH_STATE) for service in SSHAUTH_SERVICES.values()),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
+    return state | product_state()
+
+
+# The products family's databases, and the tables the programs write by themselves or for
+# any visitor's first page: when Grafana last applied its alert settings and held a lock,
+# and Nextcloud's file cache (it assembles its CSS and JavaScript at the first visit).
+PRODUCT_DATABASES = {
+    "product-grafana": (
+        "/var/lib/grafana/grafana.db",
+        {"alert_configuration_history", "server_lock", "kv_store"},
+    ),
+    "product-gitea": ("/data/gitea/gitea.db", set[str]()),
+    "product-vaultwarden": ("/data/db.sqlite3", set[str]()),
+    "product-nextcloud": (
+        "/var/www/html/data/nextcloud.db",
+        {"oc_filecache", "oc_mimetypes", "oc_jobs", "sqlite_sequence"},
+    ),
+}
+
+
+def product_state() -> dict[str, object]:
+    """Rows and hash of every other table: accounts, sessions, tokens, repositories,
+    settings, failed logins. The images have no sqlite3, so each database is copied out."""
+    import sqlite3
+
+    state: dict[str, object] = {}
+    copy = LAB / "work" / "product.db"
+    for service, (path, own) in PRODUCT_DATABASES.items():
+        for suffix in ("", "-wal"):
+            copy.with_name(copy.name + suffix).unlink(missing_ok=True)
+            # The write-ahead log is there only while the program uses one.
+            compose("cp", f"{service}:{path}{suffix}", f"{copy}{suffix}", check=not suffix)
+        with contextlib.closing(sqlite3.connect(copy)) as db:
+            db.text_factory = bytes
+            names = [
+                name.decode()
+                for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            ]
+            assert len(names) > 10, (service, names)
+            for name in sorted(set(names) - own):
+                rows = sorted(map(repr, db.execute(f'SELECT * FROM "{name}"')))
+                digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()
+                state[f"{service} {name}"] = (len(rows), digest)
+    for leftover in LAB.glob("work/product.db*"):
+        leftover.unlink()
     return state
 
 
@@ -834,6 +889,158 @@ def test_diff_between_two_lab_states_and_the_report_in_both_languages() -> None:
         assert "APP_KEY=lab-only-not-a-secret" not in html  # evidence values are redacted
         # Kept for a look after the run (lab/work is git-ignored).
         (LAB / "work" / f"report-demo-{lang}.html").write_text(html, encoding="utf-8")
+
+
+PRODUCTS_ID = "LAB-PRODUCTS-001"
+# host: (port, name, version, CVEs of the frozen database, lowest version none is listed for)
+PRODUCTS = {
+    "172.28.0.200": (
+        3000, "Grafana", "9.5.2", {"CVE-2023-2801", "CVE-2025-4123"}, "> 12.0.0",
+    ),
+    "172.28.0.201": (3000, "Gitea", "1.20.0", {"CVE-2025-68939", "CVE-2025-68946"}, "1.23.0"),
+    "172.28.0.202": (
+        80, "Vaultwarden", "1.28.0", {"CVE-2024-55225", "CVE-2025-24365"}, "1.33.0",
+    ),
+    "172.28.0.203": (
+        80, "Nextcloud", "26.0.1", {"CVE-2023-35171", "CVE-2023-35928"}, "26.0.2",
+    ),
+    "172.28.0.204": (
+        80, "Vaultwarden", "1.28.0", {"CVE-2024-55225", "CVE-2025-24365"}, "1.33.0",
+    ),
+    "172.28.0.205": (80, "Gitea", "1.20.0", {"CVE-2025-68939", "CVE-2025-68946"}, "1.23.0"),
+}  # fmt: skip
+TWIN = "172.28.0.204"
+
+
+def _products_vulndb() -> str:
+    """NVD's records of two CVEs per program and KEV's Grafana entries, frozen
+    (tests/fixtures/vulndb/products)."""
+    import sqlite3
+
+    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.sources.kev import parse_catalog
+    from sussus.vulndb.sources.nvd import parse_cve
+
+    fixtures = REPO / "tests" / "fixtures" / "vulndb" / "products"
+    path = LAB / "work" / "products-vulndb.sqlite"
+    for suffix in ("", "-wal", "-shm"):
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
+    records = [
+        parse_cve(json.loads(file.read_text("utf-8"))["vulnerabilities"][0])
+        for file in sorted(fixtures.glob("nvd-*.json"))
+    ]
+    with VulnDb(path) as db, db.transaction():
+        db.upsert_cves("nvd", [record for record in records if record])
+        db.replace_kev(parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0])
+    with contextlib.closing(sqlite3.connect(path)) as raw:
+        raw.execute("PRAGMA journal_mode=DELETE")  # /work is mounted read-only
+    path.chmod(0o644)
+    return "/work/products-vulndb.sqlite"
+
+
+def _twin_requests() -> list[str]:
+    """Method and path of every request the scanner sent to the twin."""
+    log = compose("exec", "-T", "product-twin", "cat", "/tmp/access.log").stdout
+    lines = [line for line in log.splitlines() if line.split(" ", 1)[0] in SCANNER_IPS]
+    return [" ".join(line.split('"')[1].split()[:2]) for line in lines]
+
+
+def test_program_versions_their_vulnerabilities_and_a_hidden_version() -> None:
+    """web-product reads the version of each program, by address and, behind a reverse
+    proxy, by the name listed in scope; the known vulnerabilities follow from it. When the
+    twin then hides its version, its matches are "not re-tested", never "closed"."""
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", PRODUCTS_ID,
+         "--include", "172.28.0.200-172.28.0.205", "--include", "git.lab.test"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-products.yaml").write_text(engagement, encoding="utf-8")
+    db = _products_vulndb()
+    before = canary_hits()
+
+    def scan_products() -> tuple[str, dict[str, Any]]:
+        out = scanner(
+            "sussus", "scan", "/work/engagement-products.yaml", "--ports", "80,3000",
+            "--confirm-authorization", PRODUCTS_ID, "--engine", "connect", "--db", db,
+        ).stdout  # fmt: skip
+        assert "Result     : completed" in out, out
+        scan_id = _scan_id(out)
+        scanner(
+            "sussus", "report", "/work/engagement-products.yaml", "--scan", scan_id,
+            "--lang", "nb", "--out", "/home/sussus/reports",
+        )  # fmt: skip
+        report = scanner("cat", f"/home/sussus/reports/{PRODUCTS_ID}-{scan_id}-nb.json").stdout
+        return scan_id, dict(json.loads(report))
+
+    def names(report: dict[str, Any]) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for finding in report["findings"]:
+            if finding["plugin_id"] == "web-product":
+                found.setdefault(finding["host"], []).append(finding["title"])
+        return found
+
+    compose("exec", "-T", "product-twin", "sh", "/state", "a")
+    asked = len(_twin_requests())
+    first, report = scan_products()
+    assert names(report) == {
+        host: [f"{name} {version} recognised"] for host, (_, name, version, *_) in PRODUCTS.items()
+    }
+    matches: dict[str, dict[str, dict[str, Any]]] = {}
+    for finding in report["findings"]:
+        if finding["plugin_id"] == "cve-version-match":
+            matches.setdefault(finding["host"], {})[finding["cve"][0]] = finding
+    assert {host: set(found) for host, found in matches.items()} == {
+        host: cves for host, (_, _, _, cves, _) in PRODUCTS.items()
+    }
+    assert all(f["confidence"] == "possible" for found in matches.values() for f in found.values())
+    assert [c for found in matches.values() for c, f in found.items() if f["kev"]] == [
+        "CVE-2025-4123"
+    ]
+    # Behind the proxy the program was asked for by its name.
+    assert "git.lab.test" in json.dumps(
+        [f["evidence"] for f in report["findings"] if f["host"] == "172.28.0.205"]
+    )
+    summaries = {p["host"]: p for p in report["programs"]}
+    assert {
+        host: (p["port"], p["name"], p["version"], p["matches"], p["clean_version"])
+        for host, p in summaries.items()
+    } == {
+        host: (port, name, version, len(cves), clean)
+        for host, (port, name, version, cves, clean) in PRODUCTS.items()
+    }
+    html = scanner("cat", f"/home/sussus/reports/{PRODUCTS_ID}-{first}-nb.html").stdout
+    assert 'id="programs"' in html and "Vaultwarden 1.28.0" in html
+    # The twin logs every request (positive control: the version path is there), and only
+    # GET, HEAD and OPTIONS. /api/config names the version of Bitwarden: never asked for.
+    sent = _twin_requests()[asked:]
+    assert sent.count("GET /api/version") == 1, sent
+    assert not [r for r in sent if r.split()[0] not in ("GET", "HEAD", "OPTIONS")], sent
+    assert not [r for r in sent if "/api/config" in r], sent
+
+    try:
+        compose("exec", "-T", "product-twin", "sh", "/state", "b")
+        second, report = scan_products()
+    finally:
+        compose("exec", "-T", "product-twin", "sh", "/state", "a")
+    assert names(report)[TWIN] == ["Vaultwarden recognised"]
+    assert TWIN not in {p["host"] for p in report["programs"]}
+    diff = _diff("/work/engagement-products.yaml", first, second)
+    changes = {
+        (e["host"], e["finding_id"]): (e["change"], e["reason"], e["detail"])
+        for e in diff["entries"]
+    }
+    for host, found in matches.items():
+        for finding in found.values():
+            change, reason, detail = changes[(host, finding["id"])]
+            if host == TWIN:
+                assert (change, reason, detail) == (
+                    "not_retested",
+                    "check_not_run",
+                    "web-product: no version of dani-garcia:vaultwarden read",
+                )
+            else:
+                assert change == "unchanged", (host, finding["cve"], change, reason)
+    assert canary_hits() == before
 
 
 RESUME_ID = "LAB-RESUME-001"

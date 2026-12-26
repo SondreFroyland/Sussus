@@ -87,6 +87,10 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .190 / .193 / .194 (389) | OpenLDAP 2.5 (Debian 12) with the package's default access list / anonymous bind refused (`olcDisallows: bind_anon`) but searches answered / `olcRequires: bind` | LDAP family (`compose.d/ldap.yml`, `ldap/`): `ldap-anonymous-access`; the people in `ldap/tree.ldif` are report canaries |
 | .198 (389) | Two databases: `dc=lab,dc=example` closed as on .191, then `dc=open,dc=example` readable by anyone (the root DSE lists the closed one first) | LDAP family: every naming context is searched |
 | .191 / .192 (389) | Users read, anonymous clients nothing (noSuchObject) / `olcRequires: authc` (53 everywhere) | LDAP family negatives |
+| .200 / .201 (3000) | Grafana 9.5.2 / Gitea 1.20.0, installed, the makers' own images (`compose.d/products.yml`) | `web-product`: the version on the start page |
+| .202 / .203 (80) | Vaultwarden 1.28.0 / Nextcloud 26.0.1, installed | `web-product`: the version at `/api/version` and `/status.php` |
+| .204 (80) | nginx in front of .202; the integration test makes it refuse `/api/version` between two scans (`products/twin-state.sh`) | `web-product`: a hidden version is "not re-tested" in the diff |
+| .205 (80) | nginx: a page that names no program, and .201 under the name `git.lab.test` | `web-product`: asked by a name listed in scope |
 | `mariadb`, `postgres` (no fixed address) | The lab web application's databases, on `dbnet`, an internal network the scanner is not on | Time-based SQL injection (`web-sqli`) |
 
 The open Tomcat Manager (.76) lets anyone on `labnet` deploy code into that

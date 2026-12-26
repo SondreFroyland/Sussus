@@ -8,6 +8,7 @@ registry of Microsoft's images (README there).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -60,9 +61,16 @@ def windows_stage(
         ("server2019-image", "17763.9625", "Server Core", "ServerDatacenter",
          "Windows Server 2019 Datacenter (Server Core), build 17763.9625",
          "Package_for_RollupFix~31bf3856ad364e35~amd64~~17763.9625.1.1", 0),
+        ("server2022", "20348.6019", "Server", "ServerDatacenter",
+         "Windows Server 2022 Datacenter, build 20348.6019",
+         "Package_for_RollupFix~31bf3856ad364e35~amd64~~20348.6019.1.1", 1),
         ("server2025", "26100.34034", "Server", "ServerDatacenter",
          "Windows Server 2025 Datacenter, build 26100.34034",
          "Package_for_RollupFix~31bf3856ad364e35~amd64~~26100.34034.1.1", 4),
+        # The package keeps the build of the system files it shares with 24H2.
+        ("win11-25h2", "26200.10251", "Client", "Enterprise",
+         "Windows 11 version 25H2 Enterprise, build 26200.10251",
+         "Package_for_RollupFix~31bf3856ad364e35~arm64~~26100.10251.1.1", 5),
     ],
 )  # fmt: skip
 async def test_a_recorded_host_is_read(
@@ -82,6 +90,15 @@ async def test_a_recorded_host_is_read(
     record = result.record()
     assert json.loads(json.dumps(record)) == record  # JSON-native, as the store needs
     assert SshHostResult.load(record).record() == record
+
+
+def test_every_recording_says_where_it_comes_from() -> None:
+    files = sorted(RECORDINGS.glob("*.json"))
+    assert len(files) == 5
+    for path in files:
+        data = json.loads(path.read_text("utf-8"))
+        assert re.search(r"20\d\d-\d\d-\d\d", data["source"]), path.name
+        assert list(data["commands"]) == WINDOWS_COMMANDS, path.name
 
 
 async def test_level_config_and_sudo_add_no_command_on_windows() -> None:

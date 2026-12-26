@@ -1,5 +1,5 @@
 {
- "source": "INTERIM",
+ "source": "recorded 2026-12-26 over SSH on GitHub's hosted machine windows-2025 (x64), as the account of docs/ssh-scan-account-windows.md",
  "commands": {
   "win-build": {
    "exit": 0,

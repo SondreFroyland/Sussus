@@ -3522,6 +3522,26 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 - The checks still use one name per address: `tls-cert-hostname-mismatch` and `dns-zone-transfer` look at the first name only.
 - `ssh.known_hosts` is searched by address and by one name, the first that the entry lists. If the file has the key under another name of the same entry, the login ends as `host_key_unknown`, which is recorded and is a coverage gap.
-- Seen while testing, older than this change: when a host is in scope only through a name, a check that sends HTTP to its address is refused (`not listed in scope.include`), and the rest of the host's checks are skipped with a note.
 
-**Checked.** Unit tests through the runner: both orders, with and without the address in scope, two entries (two names, name and address), one entry with both names, a stop after each lookup, a name that stops resolving, a name first resolved on the resume, a scan an older version began, and a narrowed scope. They fail on the old runner. `sussus scan` with the connect engine in a network namespace, old and new code side by side: the login happens in both orders and not with two entries, and the server saw the same SNI and Host values, as often, with the same seven findings (before the names were stored as `resolved_names`; the unit tests ran again after). Not verified: Nmap with two names, the lab, a real network.
+**Checked.** Unit tests through the runner: both orders, with and without the address in scope, two entries (two names, name and address), one entry with both names, a stop after each lookup, a name that stops resolving, a name first resolved on the resume, a scan an older version began, and a narrowed scope. They fail on the old runner. `sussus scan` with the connect engine in a network namespace, old and new code side by side: the login happens in both orders and not with two entries, and the server saw the same SNI and Host values, as often, with the same seven findings (before the names were stored as `resolved_names`; the unit tests ran again after). An Nmap scan of a host with two names there keeps both (after the next entry's fix), without an SSH login. Not verified: the lab, a real network.
+
+### A host in scope only through a name is scanned like any other (2026-12-26)
+
+**Why.** `ScopeGuard` allows a private address that is not in `scope.include` when it is given the listed name that resolved to it. Several callers did not pass the name, so the address was refused (`not listed in scope.include`). Seen with real scans in a network namespace, where only the host's name was in scope:
+
+- **Nmap engine:** nothing of the host was scanned. Beside another host in scope by address, it was recorded as **down** and the scan as completed. Alone, the scan ended as interrupted.
+- **Connect engine:** discovery and port scan worked, since they pass the name. The first check that sent HTTP was refused, so the host's checks ended as skipped with a note, and so did the web stage for its services.
+
+**What was built.** Every caller now passes the name with the address:
+
+- `GuardedNet.run_nmap(hostnames=...)` takes a name per address. The Nmap scanner and the NSE checks use it. Nmap itself still gets addresses only.
+- `GuardedHttpClient.request(scope_name=...)` for the checks, the port probe and the crawl of web services found by the port scan.
+- `ScopeGuard.listed_name` picks the first of a host's names that `scope.include` lists.
+
+**The scope is not wider.** The guard's rules are unchanged: the name must be listed, the address must be private, and exclusions and the time window come first. The name counts for one address: in the HTTP client for the literal address in the caller's URL. A redirect to another address or name is judged on its own, also after a hop through a listed host.
+
+**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
+
+**Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
+
+**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.

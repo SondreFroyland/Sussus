@@ -231,6 +231,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   through two names are `ambiguous_target`. One task per address, also on resume. Checked in a
   network namespace with the connect engine; not in the lab (decision log "Every in-scope name of
   an address is kept").
+- Hosts in scope only by name (2026-12-26): their address is refused unless the listed name goes
+  with it. Nmap called them down and the checks were skipped; now `run_nmap(hostnames=)` and
+  `GuardedHttpClient.request(scope_name=)` carry the name (for authorisation only, never sent).
+  New code that contacts `host.address` must pass `guard.listed_name(host.hostnames)`. Checked in a
+  network namespace with both engines; not in the lab (decision log "A host in scope only through a
+  name is scanned like any other").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

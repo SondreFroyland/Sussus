@@ -63,9 +63,8 @@ Non-goals (at every level):
   metadata, no file uploads, no SFTP, no port forwarding, no agent forwarding, no PTY.
 - Commands built from anything the target or the operator says. Every command is a
   constant string in a reviewed table (section 5.2).
-- Windows hosts (WinRM, SMB with credentials; their own OpenSSH server is designed in
-  `docs/ssh-windows.md`, and until that is built Sussus stops before the login with the
-  result `windows_not_supported`), network devices (Cisco IOS and similar have no POSIX
+- Windows hosts by any other way than their OpenSSH server (`docs/ssh-windows.md`): no WinRM, no
+  WMI, no SMB with credentials. Network devices (Cisco IOS and similar have no POSIX
   shell), databases. Linux first; the BSDs and macOS are possible later but
   not designed here.
 - Compliance benchmarks (CIS). The config checks are a few high-value items, not an audit.

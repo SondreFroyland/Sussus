@@ -237,7 +237,7 @@ _EN: dict[str, str] = {
     ),
     "ssh_level_off": "off",
     "ssh_level_inventory": "inventory (OS, kernel, packages)",
-    "ssh_level_config": "config (also the SSH configuration and world-writable paths)",
+    "ssh_level_config": "config (on Linux also the SSH configuration and world-writable paths)",
     "ssh_sudo_label": (
         "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "
         "the sudoers rule from docs/ssh-scan-account.md)"
@@ -251,7 +251,8 @@ _EN: dict[str, str] = {
     "ssh_port": "Port",
     "ssh_keys": "Host keys (one public-key line each)",
     "ssh_root_label": (
-        "Allow root login: only if the authoriser agreed to it. A separate scan account is safer."
+        "Allow login as root or administrator: only if the authoriser agreed to it. A separate "
+        "scan account is safer."
     ),
     "ssh_add_row": "Add a login",
     "ssh_fetch": "Fetch host keys",

@@ -202,6 +202,9 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
   defensively, and only the parsed facts are stored. The report lists the commands that
   ran and says that the login left records in the target's logs.
+  A server that identifies itself as OpenSSH for Windows gets only commands marked for Windows,
+  and no other server gets those. Its default shell runs the string: `/c "<string>"` for cmd,
+  `-c` for PowerShell (`docs/ssh-windows.md`).
   With `ssh.sudo: true`, the two `sudo`-level commands of the table run as `sudo -n`;
   Sussus never sends a sudo password, and the target's own sudoers rule
   (`docs/ssh-sudo.md`) limits the account to exactly those commands.

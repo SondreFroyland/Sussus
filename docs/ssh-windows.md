@@ -1,9 +1,9 @@
 # Authenticated SSH: Windows hosts (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question in section 10 as recommended, and
-with that the two rule texts in 3.5. Built so far: the first step of phase W1 (section 8). Sussus
-recognises a Windows host and stops: before the login when the server is Microsoft's, after `uname`
-otherwise. Nothing is read from Windows yet.
+with that the two rule texts in 3.5. Phase W1 (section 8) is built: Sussus logs in to Microsoft's
+SSH server, runs the eight commands, and judges the end of support for the edition. Which updates
+are missing comes with W2; until then the report says that it is not checked.
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -131,7 +131,8 @@ refusing the login (measured). Before the first step of W1 Sussus reported that 
 It gets its own result, `account_refused`, used only when the name says OpenSSH for Windows, the
 host key was accepted, the login had begun and the connection then ended. The text says
 "probably", lists the causes, and names the line to look for in the server's log ("unable to
-resolve user"). It is not retried.
+resolve user"). It is not retried. A login that did not finish within the login timeout is
+`timeout`, also when the connection ended then.
 
 ### 3.5 Rule text
 
@@ -425,6 +426,18 @@ sent.
 minutes each: set up the account as the guide says, scan, and compare with Microsoft's update
 agent. Older images are read in containers, without SSH, so that there is always something missing
 to find.
+
+### W1 as built
+
+- **Edition names** come from a table in `matching/windows_host.py`, not from Windows'
+  `ProductName` (3.2). An edition that is not in the table is judged as if every edition of the
+  release were possible.
+- **The network's `windows-eol` is replaced only when both saw the same build.** Another build means
+  that the SSH port may lead to another machine: both findings stay, with a note.
+- **An accepted risk on the network's finding does not carry over** to the login's: they are
+  different findings to `sussus triage`, though a diff treats them as one.
+- **`restart_pending`** is stored but not judged; that comes with the update rule.
+- **The package names are stored**, ready for W2's rule.
 
 ## 9. Not verified
 

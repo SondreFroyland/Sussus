@@ -19,8 +19,9 @@ Status values (also the report's coverage-gap reasons and the diff's):
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
 
@@ -198,3 +199,62 @@ class SshHostResult:
             config=data.get("config"),
             modules=dict(data.get("modules") or {}),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class SshGap:
+    """Why a host the ``ssh`` section names was not read to the end.
+
+    ``reason`` is, for ``ssh_no_login``, the login result (a status above) or
+    ``not_in_scan`` for a listed host the scan has no result for; for
+    ``ssh_incomplete``, what is missing: ``"<command>: <error>"`` for the command
+    the run stopped at, ``package_list`` or ``module_streams`` when that list was not
+    read or not to its end, or ``no_result`` when the host has no record at all."""
+
+    host: str  # the address; for ``not_in_scan`` also a name, with or without an address
+    key: Literal["ssh_no_login", "ssh_incomplete"]
+    reason: str
+
+
+def ssh_gaps(
+    records: Iterable[dict[str, Any]], listed: Iterable[str], missing: Iterable[str] = ()
+) -> list[SshGap]:
+    """The hosts whose authenticated checks were not done, one gap each, by address.
+
+    ``records`` are the store's SSH host records, ``listed`` the addresses the scan
+    was to log in to. A listed host has no record when the scan ended before its turn,
+    the time window closed or the host stopped answering during its run. ``missing``
+    are the addresses and names listed for SSH that none of the scan's hosts has.
+
+    A config command that ran but could not read its file (an ``sshd_config`` only
+    root can read, a sudo refusal) is not a gap here: the run was done, and the
+    report's SSH section says "not checked" with the reason."""
+    gaps = {entry: SshGap(entry, "ssh_no_login", "not_in_scan") for entry in missing}
+    recorded: set[str] = set()
+    for record in records:
+        host = str(record.get("host") or "")
+        recorded.add(host)
+        gap = _gap(host, record)
+        if gap is not None:
+            gaps[host] = gap
+    for host in listed:
+        if host not in recorded:
+            gaps[host] = SshGap(host, "ssh_incomplete", "no_result")
+    return [gaps[host] for host in sorted(gaps)]
+
+
+def _gap(host: str, record: dict[str, Any]) -> SshGap | None:
+    status = str(record.get("status") or "")
+    if status != LOGGED_IN:
+        return SshGap(host, "ssh_no_login", status)
+    for run in record.get("commands") or []:
+        if not isinstance(run, dict):
+            continue
+        if run.get("error"):
+            return SshGap(host, "ssh_incomplete", f"{run.get('id')}: {run['error']}")
+        if run.get("id") == "rpm-modules" and (run.get("exit_status") != 0 or run.get("truncated")):
+            # Without the streams no module package is matched (``modules_known`` above).
+            return SshGap(host, "ssh_incomplete", "module_streams")
+    if not record.get("inventory_complete"):
+        return SshGap(host, "ssh_incomplete", "package_list")
+    return None

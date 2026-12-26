@@ -181,8 +181,16 @@ class ScanRunner:
 
     async def _register_targets(self) -> None:
         targets = {t.address: ScanTarget(normalize_ip(t.address)) for t in self._plan.targets}
+        # Every name's addresses, for the report: of two names for one address only
+        # the last is kept below. A resume adds to what an earlier run resolved.
+        names = dict(self._store.scan_info(self._scan_id).get("resolved_names") or {})
         for target in await self._hostname_targets():
-            targets[str(target.address)] = target  # keep the hostname for SNI/Host later
+            address = str(target.address)
+            targets[address] = target  # keep the hostname for SNI/Host later
+            if target.hostname is not None:
+                known = names.get(target.hostname, [])
+                names[target.hostname] = sorted({*known, address})
+        self._store.update_scan_info(self._scan_id, resolved_names=names)
         self._store.add_tasks(
             self._scan_id,
             [(address, STAGE_DISCOVERY, t.hostname or "") for address, t in targets.items()],

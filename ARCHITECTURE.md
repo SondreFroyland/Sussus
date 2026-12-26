@@ -3423,3 +3423,17 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 | Refuses closed ports (three runs each) | 8.6-8.7 s | about 8.8 s |
 
 Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.
+
+### web-product names the program behind a web port (2026-12-26)
+
+**Why.** Behind most web ports Sussus saw "http" and nothing more, so its CVE database had no product to look up. Design, approved by the owner the same day: `docs/web-products.md`. This is phase P1, names only: no version, no CVE matching, no `Component`.
+
+- **Library.** `recognition/library.jsonl`, made by `tools/import_nuclei.py` from the Nuclei templates (MIT, commit in the file's first line) and committed. It holds conditions on an answer and **no path**, so it cannot cause a request. An update is a pull request.
+- **Narrower, never wider.** The importer drops ways to match that say too little, holds a bare name against the page's title only and as a whole word, does not count links, vague paths or a vendor's name, and puts an upper bound on every repeat in a regular expression. An icon that several products have proves only what their names have in common.
+- **Own rows** (`recognition/products.py`) name what the library misses, and win where it is wrong: Vaultwarden serves Bitwarden's pages, Alertmanager has Prometheus's icon.
+- **Requests.** `GET /`, three redirects and two icons at most, all on the same service and through `request_refusal`; eight requests at most.
+- **Evidence** is the ids of the recognisers, never the page or where it redirected to. "No result" when the service answers 429 or 5xx, and when more than three programs fit.
+- **`request_refusal` is stricter for everyone.** The path as written is held against the deny list and the excludes too: `/logout/%2e%2e/x` was approved and sent as it stood. This also covers `web-js-libraries` and the contained browser.
+- **The report** adds the program to the title in both languages; the translated title alone did not say which program it was.
+
+**Checked** against 58 programs in containers, recorded in `tests/fixtures/plugins/web-product`. Of the 34 in the design, 33 get their name and none a wrong one. Of 25 programs chosen before anything was known about them, the first answer was right for 12, missing for 11 and wrong for 2; one of the 12 also got a wrong name beside the right one. The causes are fixed, and those programs have rows now. An adversarial review found about 45 pages and headers that only say a name and were taken for the program, 12 shared icons, and the `%2e%2e` path; all are fixed and in the tests, and the blind sets were not run again afterwards. HTTPS was tried once (Portainer, 9443). Not verified: real appliances, Windows.

@@ -283,6 +283,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
+  `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
+  port from `/` and its icon. Library `recognition/library.jsonl`, made by
+  `tools/import_nuclei.py` (never edit it by hand; what is no program goes in
+  `tools/nuclei_left_out.txt`), own rows in `recognition/products.py`. No versions or CVE
+  matching yet (P2). Recorded against 58 programs; not on real appliances.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

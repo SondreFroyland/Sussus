@@ -1,7 +1,7 @@
 # Recognising web products and their versions (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question answered as recommended (section 10).
-P1 is being built; P2 to P4 are not started.
+**P1 is built** (section 11); P2 to P4 are not started. Sections 1, 2 and 4 to 10 are the design as approved.
 
 Sussus can look up more than 450,000 CVEs in its local database, but only for products it can name.
 Behind most web ports it sees "http" and nothing more. This note proposes that Sussus finds out
@@ -56,7 +56,7 @@ The two sources of knowledge are kept apart on purpose:
 | Written by | the Nuclei community | us, one row at a time |
 | Holds | what a page looks like | which path to ask, and how to read the answer |
 | Can cause a request | **no, never** | yes, the paths written in the row |
-| Size | about 2,300 recognisers | 26 programs to start with |
+| Size | about 3,550 recognisers | 26 programs to start with |
 
 So no path from the library is ever sent to a target. That is what makes it safe to use a large
 library written by others.
@@ -75,22 +75,36 @@ try passwords. This note uses only the three folders that recognise products (`t
 - has a regular expression that `safe_regex` refuses, that Python cannot compile, or that starts
   with an unbounded repeat such as `.*`;
 - was written for another path than `/` and has no text that names the product;
-- is one of the lists of WordPress plugins and themes.
+- is one of the lists of WordPress plugins and themes;
+- does not name a program: web servers, frameworks, script libraries, hosted services, default pages
+  (`tools/nuclei_left_out.txt`, chosen by reading all the names).
+
+What is kept is only ever made narrower:
+
+- **A way to match that says too little is dropped.** A text must name the product or hold at least 18 letters
+  and digits. In the big collections, and for a template that asks for another page, it must name the product or
+  be an icon. A vendor's name, or a word that three products share, does not name one.
+- **Saying a name is not being it.** A bare name counts in the page's title only, as a whole word. The name of a
+  picture, link or heading, a link to the product's site and a path like `/checker/` do not count. The start of a
+  description counts only in a tag that names the program behind the page (`generator`).
+- **An icon that several products have** proves only what their names have in common, or nothing.
+- **Every repeat in a regular expression gets an upper bound**, so no page can make one slow.
 
 | Measured | |
 |---|---|
-| Recognisers left | 2,339 |
-| Products they name | about 1,290, of which about 890 have CVEs in NVD |
-| Size of the data file | 1.0 MB, 180 KB compressed |
-| Wrong products on the 28 different start pages recorded in `tests/fixtures/plugins` | none |
+| Recognisers | 3,554 |
+| Different names | about 3,200 (a program can have more than one) |
+| Size of the data file | 588 KB, 126 KB compressed |
+| Wrong names on the start pages recorded for the other checks | none |
 
-Two of the rules come from mistakes in the prototype:
+The rules come from mistakes:
 
 - **CouchDB was taken for Nacos.** The Nacos template looks for `"version":"1.2.3"` on Nacos's own
   path. On another page that text says nothing. Hence the rule about text that names the product.
-- **Some regular expressions were slow.** Ten start with an unbounded repeat, and several of them ran
-  into the 0.3 s limit on a large page. Without those ten the slowest took 4 ms, so no new regex
-  library is needed.
+- **Some regular expressions were slow** on a page written for it. Hence the upper bound. No new regex library is
+  needed.
+- **Calibre-Web was taken for Openfire**, because of `class="row justify-content-center"`, which any site built
+  with Bootstrap can have. Hence the stricter rule for the collections.
 
 **Kept in the repository, not downloaded.** The data file and Nuclei's licence text are committed,
 and the file records the commit it came from. An update is a pull request that shows what changed.
@@ -246,3 +260,47 @@ Answered on 2026-12-26: 1 to 5 as recommended. Question 6 is still open.
    in the scope? Recommended: yes, in P2. The address contacted stays the one that was scanned.
 6. **Which programs and devices matter to you?** The table starts with what could be run in a container. Name the ones on
    your networks (router, storage, hypervisor, cameras), and they go first.
+
+## 11. P1 as built
+
+`web-product` sends `GET /`, follows at most three redirects on the same service, and fetches the icon the page
+names and `/favicon.ico`, each moved at most once. That is eight requests at most and three as a rule. A path that
+the web stage would refuse (`request_refusal`: logout, install, debug endpoints) is not followed. The result is
+"no result", not "nothing found", when the connection fails or the service answers 429 or 5xx and nothing was
+recognised, and when more than three programs fit. What the page says counts for more than its icon.
+
+**The 34 programs of section 1:** 33 named, no wrong name. Pi-hole stays unnamed, because it answers 403 on `/`.
+AdGuard Home is named once it is set up; before that it sends `/` to its installer, which Sussus does not follow.
+The recordings are in `tests/fixtures/plugins/web-product`.
+
+**Programs it had not been tuned to.** 33 recognised out of 34 says little, because the rows were written for those
+programs. So two more sets were chosen before anything was known about them, and the first answer was counted:
+
+| | Third set, 15 | Fourth set, 10 |
+|---|---|---|
+| Right name | 7 | 5 |
+| No name | 6 | 5 |
+| Wrong name | 2 (Calibre-Web, Alertmanager) | 0 |
+| Of the right ones, with a wrong one beside it | 0 | 1 (Pushgateway, also called Prometheus) |
+
+So expect about half of the common programs to be named, and the rest to stay "http" until they get a row. The three
+wrong names led to changes in the rules, and the fourth set ran after the first two of them. Programs from both sets
+have rows now, so these numbers cannot be measured again on them.
+
+**An adversarial review** then tried pages that only say a name: about 45 of them got one ("Xerxes" was Erxes, a
+link to GitLab was GitLab, "Cambiar Clave" was Clave). The rules in section 3 about whole words, links, paths,
+descriptions, vendors and shared icons come from it, and the pages are in the tests. The recorded programs keep
+their names. The two blind sets were not run again after that, so the share of named programs can be a little lower.
+Known and left: an article with the name in its title ("MLflow tutorial") is taken for the program.
+
+**Processor time** for one service: 0.01 s as a rule, 0.1 s on the largest pages, and 0.9 s at most on pages
+written to be slow, in steps of 0.04 s at most. Other hosts' checks get their turn in between.
+
+**HTTPS** was tried once: Portainer on 9443 with a self-signed certificate, found by Nmap.
+
+**Not verified:** real appliances (section 9 still holds), a scan from Windows, and what the recognisers for
+programs nobody ran here do.
+
+**Left for later:** a page that nobody recognises often says its name in the title ("Radarr", "Netdata"). Showing that
+title for the unrecognised ones would cover much of the missing half. It is text chosen by the target, so it needs
+its own decision.

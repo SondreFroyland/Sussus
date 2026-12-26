@@ -62,7 +62,9 @@ negotiable:
   otherwise write an ELMAH entry), and `prometheus-no-auth` refuses a route
   prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new
   check that requests paths taken from a response must do the same; these
-  functions are exported by `sussus.plugins.api`.
+  functions are exported by `sussus.plugins.api`. For a redirect or the icon a
+  page names, `redirect_path` and `icon_path` do it all: same scheme, host and
+  port, nothing refused (`web-product` uses them).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration. A check that reads a product version from the service (an API

@@ -312,4 +312,6 @@ uv run pytest
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The recognisers in `src/sussus/recognition/library.jsonl` come from
+[Nuclei templates](https://github.com/projectdiscovery/nuclei-templates), also MIT
+(`LICENSE.nuclei-templates` beside the file).

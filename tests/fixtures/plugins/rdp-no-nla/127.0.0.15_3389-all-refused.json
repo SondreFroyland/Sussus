@@ -1,0 +1,34 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "127.0.0.15",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ms-wbt-server",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {}
+  }
+ ],
+ "expect": {
+  "no_result": "rdp-enum-encryption printed nothing",
+  "note": "Live recording with Nmap 7.94SVN (Debian package) in a cloud session, 2026-12-26, of a stand-in on loopback, not an RDP product: it refuses every request with failure code 6 (SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER, MS-RDPBCGR 2.2.1.2.2). The script then has no protocol to list and prints nothing."
+ }
+}

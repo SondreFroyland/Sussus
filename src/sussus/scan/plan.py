@@ -96,9 +96,11 @@ class ScanPlan:
     profile: str | None = None
     # Ids of the checks that would run; None when no checks run.
     checks: tuple[str, ...] | None = None
-    # Port-scan probes per second each host gets (the budget shared by the
-    # hosts scanned at once), and a warning when that cannot cover the ports
-    # within the host timeout.
+    # Port-scan probes per second each host gets if every planned address is
+    # up (the budget shared by the hosts scanned at once), and a warning when
+    # that cannot cover the ports within the host timeout. The scan splits the
+    # budget again over the hosts discovery found (Scanner.share_port_budget),
+    # so a host gets this rate or more.
     port_rate: float = 0.0
     warnings: tuple[str, ...] = ()
 
@@ -226,7 +228,8 @@ def port_scan_warnings(
         return ()
     return (
         f"the port scan of one host takes at least {seconds / 60:.0f} min ({count} ports at "
-        f"{rate:g} probes/s), against a host timeout of {limits.host_timeout_s / 60:.0f} min: "
+        f"{rate:g} probes/s, the rate with {port_scan_hosts(limits, targets, deferred)} host(s) "
+        f"up), against a host timeout of {limits.host_timeout_s / 60:.0f} min: "
         "a host that does not finish in time is reported with no open ports and no checks. "
         "Choose fewer ports, a faster speed, or a longer host timeout",
     )

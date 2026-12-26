@@ -77,6 +77,10 @@ sussus scan engagement.yaml --profile tls [--ports 443,8443]   # --ports overrid
 
 The port-scan budget (`port_scan_pps`, set by the speed) is shared by the hosts scanned at
 once: one host gets all of it, many hosts get `port_scan_pps / max_hosts_parallel` each.
+Only hosts that discovery found up count, so a `/24` with one live host scans that host at
+the full budget. The dry run cannot know that and shows the rate with every address up.
+The port sweep keeps up to 8 probes outstanding per host at every speed; service detection
+and checks keep to `per_host_concurrency`.
 `full` on many hosts at a gentle speed can need longer per host than the host timeout
 (15 minutes); the dry run and the preview warn when that is likely, because a host that
 times out is reported without any open port.

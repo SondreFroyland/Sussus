@@ -10,6 +10,10 @@ among the addresses the scope guard let through is written to the audit log
 and dropped, and the run counts as failed: output that names a host nobody
 asked about is not trusted to be complete about the hosts that were.
 
+TCP ports take two runs: a sweep that finds the open ports, then service
+detection on those alone. If the second fails, the open ports are kept and
+the host is marked incomplete.
+
 A failed or interrupted Nmap run never raises for a single host: the host is
 returned as incomplete with a note saying what happened.
 """
@@ -19,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 import structlog
@@ -41,9 +45,10 @@ from sussus.net.nmap import (
     MAX_RETRIES,
     UDP_PORTS,
     NmapInfo,
+    NmapOptionError,
     build_command,
 )
-from sussus.scan.plan import PortSpec
+from sussus.scan.plan import PortSpec, port_rate_per_host
 from sussus.scope.addresses import IPAddress, IPNetwork, normalize_ip
 
 log = structlog.get_logger(__name__)
@@ -55,6 +60,13 @@ DISCOVERY_CHUNK: Final = 256
 # --host-timeout fired, and write its output.
 RUN_GRACE_S: Final = 60.0
 DISCOVERY_BASE_TIMEOUT_S: Final = 300.0
+# Probes the TCP sweep keeps outstanding to one host, as many as the connect
+# engine (MAX_PORT_WORKERS). A firewall that drops probes makes each one wait
+# for its timeout, so with per_host_concurrency (2) the sweep ran far below
+# the port-scan budget. Service detection keeps per_host_concurrency.
+SWEEP_PARALLELISM: Final = 8
+# Service detection gets what the sweep left of the host timeout, but at least this.
+MIN_DETECTION_S: Final = 60.0
 _MAX_NOTE: Final = 300
 _MAX_STDERR: Final = 200
 
@@ -146,7 +158,8 @@ class NmapScanner:
         port_rate: float = 0.0,
     ) -> None:
         self._net = net
-        # Probes per second for one host (ScanPlan.port_rate); 0: the budget
+        # Probes per second for one host. The plan's rate (ScanPlan.port_rate)
+        # until share_port_budget knows how many hosts are up; 0: the budget
         # split over max_hosts_parallel.
         self._port_rate = port_rate
         self._info = info
@@ -346,19 +359,20 @@ class NmapScanner:
         self,
         address: IPAddress,
         command: NmapCommand,
-        proto: Literal["tcp", "udp"],
+        label: str,
+        purpose: str,
         *,
         open_only: bool,
+        host_timeout: float,
         count: _PortCount | None = None,
     ) -> tuple[NmapHost | None, str]:
         """Run one port scan. Returns the host record and a note ("" = complete)."""
-        label = f"{proto.upper()} scan"
         try:
             outcome = await self._run(
                 command,
                 [address],
-                self._limits.host_timeout_s + RUN_GRACE_S,
-                f"{proto} port scan with version detection",
+                host_timeout + RUN_GRACE_S,
+                purpose,
                 on_output=None if count is None else count.listener(),
             )
         finally:
@@ -380,13 +394,17 @@ class NmapScanner:
         if host.timed_out:
             return host, (
                 f"{label}: gave up after the host timeout of "
-                f"{self._limits.host_timeout_s:.0f} s; no ports reported"
+                f"{host_timeout:.0f} s; no ports reported"
             )
         if not host.up:
             # With -Pn every target is "up" by definition, so any other
             # state means Nmap did not scan the host's ports.
             return host, f"{label}: Nmap reported the host as {host.state}"
         return host, ""
+
+    def share_port_budget(self, hosts: int) -> float:
+        self._port_rate = port_rate_per_host(self._limits, hosts, deferred=False)
+        return self._port_rate
 
     async def scan_host(
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
@@ -398,20 +416,29 @@ class NmapScanner:
             1.0, self._limits.port_scan_pps / self._limits.max_hosts_parallel
         )
 
-        def command(mode: Literal["ports", "udp"]) -> NmapCommand:
+        host_timeout = self._limits.host_timeout_s
+        concurrency = self._limits.per_host_concurrency
+
+        def command(
+            mode: Literal["sweep", "ports", "udp"],
+            wanted: PortSpec | None = None,
+            timeout: float = host_timeout,
+        ) -> NmapCommand:
             return build_command(
                 self._info,
                 mode=mode,
-                ports=ports if mode == "ports" else None,
+                ports=wanted,
                 ipv6=ipv6,
                 max_rate=rate,
-                host_timeout_s=self._limits.host_timeout_s,
+                host_timeout_s=timeout,
                 exclude_networks=self._exclude,
                 # One target per run, so Nmap's cap on outstanding probes is
                 # a per-host cap. It is what keeps version detection, which
                 # --max-rate does not govern, within the engagement's limit
                 # on simultaneous connections to one host.
-                max_parallelism=self._limits.per_host_concurrency,
+                max_parallelism=(
+                    max(SWEEP_PARALLELISM, concurrency) if mode == "sweep" else concurrency
+                ),
             )
 
         records: list[tuple[NmapHost | None, Literal["tcp", "udp"]]] = []
@@ -422,14 +449,53 @@ class NmapScanner:
             if self._info.raw_port_scan:
                 expected.append(len(UDP_PORTS))
             count = _PortCount(progress, expected)
+        clock = asyncio.get_running_loop().time
+        started = clock()
         tcp, note = await self._scan_protocol(
-            address, command("ports"), "tcp", open_only=True, count=count
+            address,
+            command("sweep", ports),
+            "TCP scan",
+            "tcp port scan",
+            open_only=True,
+            host_timeout=host_timeout,
+            count=count,
         )
-        records.append((tcp, "tcp"))
         notes.append(note)
+        found = () if tcp is None else tuple(s.port for s in tcp.services if s.proto == "tcp")
+        if tcp is not None and found:
+            left = max(host_timeout - (clock() - started), min(MIN_DETECTION_S, host_timeout))
+            try:
+                detect = command("ports", PortSpec("open ports", None, found), left)
+            except NmapOptionError:
+                # Thousands of scattered open ports (a host that answers on
+                # everything) do not fit a command line: use the same list again.
+                detect = command("ports", ports, left)
+            identified, note = await self._scan_protocol(
+                address,
+                detect,
+                "service detection",
+                "tcp version detection",
+                open_only=True,
+                host_timeout=left,
+            )
+            notes.append(note)
+            if identified is not None:
+                # First, so that its services win. Only ports the sweep found
+                # count; one it no longer sees keeps the sweep's record.
+                wanted = tuple(
+                    s for s in identified.services if s.proto == "tcp" and s.port in found
+                )
+                records.append((replace(identified, services=wanted), "tcp"))
+        records.append((tcp, "tcp"))
         if self._info.raw_port_scan:
             udp, note = await self._scan_protocol(
-                address, command("udp"), "udp", open_only=False, count=count
+                address,
+                command("udp"),
+                "UDP scan",
+                "udp port scan with version detection",
+                open_only=False,
+                host_timeout=host_timeout,
+                count=count,
             )
             records.append((udp, "udp"))
             notes.append(note)

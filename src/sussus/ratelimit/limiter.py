@@ -109,6 +109,14 @@ class TokenBucket:
                 await self._sleep(wait)
             self._full_at = max(self._full_at, now) + self._interval
 
+    def set_rate(self, rate: float) -> None:
+        """Hand out tokens at ``rate`` from now on. A token already due stays due."""
+        if not rate > 0:
+            raise ValueError("rate must be positive")
+        interval = 1.0 / rate
+        self._slack *= interval / self._interval if self._interval else 0.0
+        self._interval = interval
+
     def restart(self) -> None:
         """Empty the bucket: the next token is due one full interval from now."""
         self._full_at = self._clock() + self._interval + self._slack
@@ -150,9 +158,11 @@ class RateLimiter:
         backoff_base_s: float = 2.0,
         backoff_max_s: float = 60.0,
         max_trips: int = 3,
+        adjustable: bool = False,
         clock: Clock = time.monotonic,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
+        self._adjustable = adjustable
         self._clock = clock
         self._sleep = sleep
         self._global = TokenBucket(global_rps, clock=clock, sleep=sleep)
@@ -173,6 +183,19 @@ class RateLimiter:
             )
             self._hosts[host] = state
         return state
+
+    def set_per_host_rps(self, rate: float) -> None:
+        """Change the rate per host, for hosts already contacted too.
+
+        Only for a limiter built with ``adjustable=True`` (the port scan's,
+        whose share per host depends on how many hosts are up). The limiter
+        for checks and web requests keeps the engagement's ``per_host_rps``.
+        """
+        if not self._adjustable:
+            raise ValueError("this limiter's rate per host is fixed")
+        for state in self._hosts.values():
+            state.bucket.set_rate(rate)
+        self._per_host_rps = rate
 
     def is_degraded(self, host: str) -> bool:
         return self._state(host).degraded

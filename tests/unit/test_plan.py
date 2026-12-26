@@ -233,6 +233,7 @@ class TestPortRateIsSharedByTheHostsScannedAtOnce:
         full = parse_ports("1-65535")
         (warning,) = port_scan_warnings(self.limits(max_hosts_parallel=16), full, 16, False)
         assert "65535 ports at 62.5 probes/s" in warning
+        assert "the rate with 16 host(s) up" in warning
         assert "host timeout of 15 min" in warning
         assert port_scan_warnings(self.limits(), full, 1, False) == ()
         assert port_scan_warnings(self.limits(), parse_ports("top-1000"), 16, False) == ()

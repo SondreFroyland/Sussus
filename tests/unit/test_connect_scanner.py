@@ -955,6 +955,24 @@ class TestPortScanLimiter:
         # 25 probes per second to this host: ten gaps of 40 ms.
         assert fake.now == pytest.approx(0.4, rel=0.05)
 
+    async def test_the_budget_is_shared_by_the_hosts_that_are_up(self) -> None:
+        limits = Limits(port_scan_pps=100, max_hosts_parallel=4)
+        fake = FakeTime()
+        backend = FakeBackend()
+        scanner = ConnectScanner(self.port_scan_net(limits, backend, fake), limits, UA)
+        # Discovery creates the host's bucket at the planned rate (25 per second).
+        assert await scanner.discover([LAB_HOST]) == {"10.20.0.5": "conn-refused"}
+        assert scanner.share_port_budget(1) == 100
+        before = fake.now
+        await scanner.scan_host(LAB_HOST, ports(*range(7100, 7121)))
+        # The due time from discovery (40 ms), then 20 gaps of 10 ms.
+        assert fake.now - before == pytest.approx(0.24, rel=0.05)
+
+    async def test_the_limiter_for_checks_is_never_raised(self) -> None:
+        scanner = ConnectScanner(unpaced_net(FakeBackend()), LIMITS, UA)
+        with pytest.raises(ValueError, match="fixed"):
+            scanner.share_port_budget(1)
+
     async def test_real_refusal_arrives_within_the_port_connect_timeout(self) -> None:
         # Windows reports a refused loopback connection only after about two
         # seconds. The shorter port-scan timeout must not turn that "closed"

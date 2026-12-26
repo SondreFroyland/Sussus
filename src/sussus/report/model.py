@@ -96,13 +96,29 @@ class ReportData:
         return [*self.findings, *self.suppressed]
 
 
+PRODUCT_PLUGIN_ID = "web-product"
+_PRODUCT_TITLE = " recognised"
+
+
+def with_product(finding: Finding, name: str) -> str:
+    """``name``, the check's name in the report's language, with the program a
+    ``web-product`` finding is about: "Webprogram gjenkjent" says nothing alone."""
+    if (
+        finding.plugin_id != PRODUCT_PLUGIN_ID
+        or name == finding.title
+        or not finding.title.endswith(_PRODUCT_TITLE)
+    ):
+        return name
+    return f"{name}: {finding.title.removesuffix(_PRODUCT_TITLE)}"
+
+
 def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
     if meta is None:
         return finding.title, finding.description, finding.remediation, lang == "en"
     if lang != "en" and lang in meta.translations:
         text = meta.translations[lang]
-        return text.name, text.description, text.remediation, True
-    return meta.name, finding.description, finding.remediation, lang == "en"
+        return with_product(finding, text.name), text.description, text.remediation, True
+    return with_product(finding, meta.name), finding.description, finding.remediation, lang == "en"
 
 
 def _texts_name(meta: PluginMeta, lang: Lang) -> str:

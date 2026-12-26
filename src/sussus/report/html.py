@@ -51,7 +51,7 @@ from sussus.report.i18n import (
     status_label,
     t,
 )
-from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.report.model import Lang, ReportData, ReportFinding, with_product
 from sussus.report.packages import keeps_article, package_summaries
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
@@ -949,7 +949,8 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
             rows.append(
                 {
                     "target": _where(f),
-                    "title": names.get(f.id) or report.check_names.get(f.plugin_id, f.title),
+                    "title": names.get(f.id)
+                    or with_product(f, report.check_names.get(f.plugin_id, f.title)),
                     "severity": severity_label(lang, f.severity),
                     "css": _SEVERITY_CSS[f.severity],
                     "priority": _priority_text(lang, priority(f)),

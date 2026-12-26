@@ -3474,13 +3474,14 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.
 
-**What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts queued for the SSH stage. The assessment and the Coverage gaps section both use it.
+**What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
-- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too.
-- **`ssh_incomplete`:** the login worked, or may have, but the run did not finish. Three cases:
+- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed name or single address that none of the scan's hosts has (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. A listed network does not count this way, since most of its addresses are unused.
+- **`ssh_incomplete`:** the login worked, or may have, but the run did not finish. Four cases:
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
-  - the host was queued but has no record: the scan was stopped, the window closed, or the host stopped answering during its run. The records alone would hide this case.
+  - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
+  - the host has no record: the scan was stopped or died, the window closed, or the host stopped answering during its run. The records alone would hide this case, and the queue alone would hide a scan that died before the SSH stage: hosts are queued only after the checks.
 
 **Effect.**
 
@@ -3494,4 +3495,6 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
 - A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2, not built): it has no SSH records.
 
-**Checked.** Unit tests: every login result, an early stop and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
+**Known limit.** When two in-scope names resolve to one address, the runner keeps the last one. If the `ssh` section lists only the other, Sussus does not log in. Coverage gaps then names the listed name, but the host itself can still be "most likely not vulnerable", because nothing stored links the two. The fix is to log in, which changes what a scan does, so it is not made here.
+
+**Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the limit above. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.

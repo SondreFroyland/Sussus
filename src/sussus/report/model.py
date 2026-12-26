@@ -180,7 +180,7 @@ def build_report(
     runs = store.check_runs(scan_id)
     tasks = store.tasks(scan_id)
     ssh_hosts = store.ssh_hosts(scan_id)
-    gaps = scan_ssh_gaps(ssh_hosts, tasks)
+    gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
     verdicts = assess_hosts(hosts, findings, runs, gaps, decisions, store.verdicts(scan_id))
     return ReportData(
         lang=lang,

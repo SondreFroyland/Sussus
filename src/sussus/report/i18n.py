@@ -396,7 +396,9 @@ _EN: dict[str, str] = {
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "ssh_gap_package_list": "package list not read, or only in part",
+    "ssh_gap_module_streams": "module streams not read, so module packages were not checked",
     "ssh_gap_no_result": "no result recorded",
+    "ssh_status_not_in_scan": "no host with this address or name among the scanned hosts",
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
@@ -946,7 +948,9 @@ _NB: dict[str, str] = {
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
     "ssh_gap_package_list": "pakkelisten ble ikke lest, eller bare delvis",
+    "ssh_gap_module_streams": "modulstrømmene ble ikke lest, så modulpakker ble ikke sjekket",
     "ssh_gap_no_result": "ikke noe resultat registrert",
+    "ssh_status_not_in_scan": "ingen av de skannede vertene har denne adressen eller dette navnet",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
@@ -1166,13 +1170,13 @@ def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | N
     """One line of a host's basis: why the level was suggested, with the examples.
 
     ``names`` gives a finding title's text in the report's language."""
-    if reason.key == "ssh_no_login":
-        examples = [label(lang, "ssh_status", e) for e in reason.examples]
-    elif reason.key == "ssh_incomplete":
-        examples = [_ssh_gap_text(lang, e) for e in reason.examples]
-    else:
-        examples = [(names or {}).get(e, e) for e in reason.examples]
     text = t(lang, f"verdict_reason_{reason.key}", count=reason.count)
+    # After a colon: several of these texts end in a parenthesis of their own.
+    if reason.key == "ssh_no_login":
+        return f"{text}: {'; '.join(label(lang, 'ssh_status', e) for e in reason.examples)}"
+    if reason.key == "ssh_incomplete":
+        return f"{text}: {'; '.join(_ssh_gap_text(lang, e) for e in reason.examples)}"
+    examples = [(names or {}).get(e, e) for e in reason.examples]
     return f"{text} ({'; '.join(examples)})" if examples else text
 
 

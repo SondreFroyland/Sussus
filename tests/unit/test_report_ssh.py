@@ -264,16 +264,16 @@ def _part(page: str, start: str, end: str) -> str:
     [
         (
             "en",
-            "Listed for SSH login, but Sussus did not log in (authentication failed)",
-            "The authenticated SSH scan of the host did not finish (dpkg: timed out)",
-            "The authenticated SSH scan of the host did not finish (no result recorded)",
+            "Listed for SSH login, but Sussus did not log in: authentication failed",
+            "The authenticated SSH scan of the host did not finish: dpkg: timed out",
+            "The authenticated SSH scan of the host did not finish: no result recorded",
         ),
         (
             "nb",
-            "Oppført for SSH-innlogging, men Sussus logget ikke inn (autentisering feilet)",
-            "Den autentiserte SSH-skanningen av verten ble ikke fullført (dpkg: tidsavbrudd)",
-            "Den autentiserte SSH-skanningen av verten ble ikke fullført "
-            "(ikke noe resultat registrert)",
+            "Oppført for SSH-innlogging, men Sussus logget ikke inn: autentisering feilet",
+            "Den autentiserte SSH-skanningen av verten ble ikke fullført: dpkg: tidsavbrudd",
+            "Den autentiserte SSH-skanningen av verten ble ikke fullført: "
+            "ikke noe resultat registrert",
         ),
     ],
 )
@@ -302,6 +302,28 @@ def test_html_after_a_complete_login_has_no_gap(tmp_path: Path, lang: Lang) -> N
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     assert t(lang, "gaps_none") in page and t(lang, "gaps_ssh") not in page
     assert t(lang, "level_likely_not_vulnerable") in page
+
+
+@pytest.mark.parametrize(
+    ("lang", "reason"),
+    [
+        ("en", "did not log in: no host with this address or name among the scanned hosts"),
+        ("nb", "logget ikke inn: ingen av de skannede vertene har denne adressen eller dette"),
+    ],
+)
+def test_html_names_a_listed_host_the_scan_never_reached(
+    tmp_path: Path, lang: Lang, reason: str
+) -> None:
+    store, scan = _coverage_store(tmp_path, DONE)
+    hosts = [DONE, "10.20.0.9", "db.lab.test", "10.20.0.128/25"]
+    store.update_scan_info(scan, ssh={"plan": {"targets": [{"hosts": hosts}]}})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+    assert t(lang, "gaps_none") not in gaps
+    for host in ("10.20.0.9", "db.lab.test"):
+        assert reason in _part(gaps, f'<td class="mono">{host}</td>', "</tr>")
+    # The host that was read, and a network with no live host in it, are no gaps.
+    assert DONE not in gaps and "10.20.0.128" not in gaps
 
 
 def test_json_verdict_carries_the_ssh_reasons(tmp_path: Path) -> None:

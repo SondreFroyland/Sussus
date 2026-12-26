@@ -626,9 +626,10 @@ Findings use the existing `findings` table.
 - Hosts listed for SSH where login did not happen are listed as coverage gaps with the
   reason (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `ssh_port_closed`,
   `connect_failed`, `timeout`). So is a host where the run did not finish: a command
-  failed and the rest were skipped, the package list was not read whole, or the run left no
-  record. Such a host is never assessed as "most likely not vulnerable"
-  (`ssh.inventory.ssh_gaps`). Not built: `level_off_in_profile`. A scan whose profile turns
+  failed and the rest were skipped, the package list or the module streams were not read
+  whole, or there is no record (also when the scan died before its SSH stage). Such a host is
+  never assessed as "most likely not vulnerable" (`ssh.inventory.ssh_gaps`). A listed name or
+  single address that none of the scan's hosts has is a gap too. Not built: `level_off_in_profile`. A scan whose profile turns
   SSH off has no SSH records, and its report does not say so.
 - JSON and CSV carry the same fields; the format doc (`docs/report-format.md`) gets them.
 

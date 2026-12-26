@@ -10,11 +10,11 @@ A run never asks anything: every secret it needs is in a file the operator chose
 
 from __future__ import annotations
 
+import dataclasses
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,6 @@ from sussus.report.diff import (
     Change,
     DiffResult,
     ScanSnapshot,
-    by_kind,
     diff_scans,
     held_back,
     says_again,
@@ -248,6 +247,7 @@ class RunResult:
     shown: bool = False  # the desktop notification was shown
     written: bool = False  # the notice was written to notices.jsonl
     lines: list[str] = field(default_factory=list)
+    held_back: list[str] | None = None  # None: the run did not get as far as its notice
 
 
 def _refuse(schedule: Schedule, result: RunResult, reason: str, identity: dict[str, str]) -> None:
@@ -269,11 +269,7 @@ def _refuse(schedule: Schedule, result: RunResult, reason: str, identity: dict[s
 def _previous_scan(
     store: EngagementStore, engagement_id: str, name: str, current: str
 ) -> str | None:
-    found = None
-    for scan in store.scans(engagement_id):
-        if scan.id != current and store.scan_info(scan.id).get("schedule") == name:
-            found = scan.id
-    return found
+    return next(iter(_earlier_runs(store, engagement_id, name, current)), None)
 
 
 def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
@@ -297,16 +293,22 @@ def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
     return problems
 
 
-HELD_BACK = "held_back"  # in a run's scan_info: ids of findings its notice left open
+# In a run's scan_info: the ids of the findings its notice left open; None until it was made.
+HELD_BACK = "held_back"
 
 
-@dataclass(frozen=True)
-class _Run:
-    """An earlier run of the schedule."""
-
-    snapshot: ScanSnapshot
-    findings: dict[tuple[str, str], list[Finding]]  # by host and check
-    held: frozenset[str]
+def _earlier_runs(store: EngagementStore, engagement_id: str, name: str, current: str) -> list[str]:
+    """The schedule's runs before ``current`` whose notice was made, the newest first. One that
+    died before that told nobody what it found. (Runs from before this was recorded count.)"""
+    scans = [s.id for s in store.scans(engagement_id)]
+    if current in scans:
+        scans = scans[: scans.index(current)]
+    infos = [(scan_id, store.scan_info(scan_id)) for scan_id in reversed(scans)]
+    return [
+        scan_id
+        for scan_id, info in infos
+        if info.get("schedule") == name and info.get(HELD_BACK, []) is not None
+    ]
 
 
 def _news(
@@ -316,51 +318,45 @@ def _news(
     earlier one makes findings appear that may not be news. They are asked about again in the
     next run, against the last run that did not hold them back, so that a poor night delays
     news and does not lose it."""
-    scans = [s.id for s in store.scans(engagement_id)]
-    earlier = [
-        scan_id
-        for scan_id in reversed(scans[: scans.index(new.scan.id)])
-        if store.scan_info(scan_id).get("schedule") == name
+    again = set(store.scan_info(diff.old.id).get(HELD_BACK) or ())
+    asked = [
+        e.finding
+        for e in diff.entries
+        if e.change is Change.NEW
+        or (e.change is Change.UNCHANGED and e.previous is not None and e.previous.id in again)
     ]
-
-    @cache
-    def read(scan_id: str) -> _Run:
-        snapshot = ScanSnapshot.from_store(store, scan_id)
-        held = map(str, snapshot.info.get(HELD_BACK) or ())
-        return _Run(snapshot, by_kind(snapshot.findings), frozenset(held))
-
-    told, held = [], []
-    for entry in diff.entries:
-        previous = entry.previous
-        again = previous is not None and previous.id in read(diff.old.id).held
-        if entry.change is not Change.NEW and not (entry.change is Change.UNCHANGED and again):
-            continue
-        standing = _standing(entry.finding, new, map(read, earlier))
-        if standing == "news":
-            told.append(entry.finding)
-        elif standing == "held":
-            held.append(entry.finding.id)
-    return told, held
-
-
-def _standing(f: Finding, new: ScanSnapshot, runs: Iterable[_Run]) -> str:
-    """Whether ``f`` is "news", "known" from an earlier run, or to be "held" back. ``runs``: the
-    newest first. A login's finding is compared with the last run that could tell, others with
-    the last run."""
-    for run in runs:
-        kind = run.findings.get((f.host, f.plugin_id), [])
-        same = [g.id for g in kind if says_again(f, new, g, run.snapshot)]
-        if same:
-            if any(i not in run.held for i in same):
-                return "known"
-            continue  # that run did not know either
-        if held_back(f, run.snapshot, new):
-            return "held"
-        if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
+    standing: dict[str, str] = {}
+    # One earlier run in memory at a time: there can be hundreds.
+    for scan_id in _earlier_runs(store, engagement_id, name, new.scan.id):
+        left = [f for f in asked if f.id not in standing]
+        if not left:
             break
-        if shown_gone(f, new, run.snapshot):
-            break
-    return "news"
+        run = ScanSnapshot.from_store(store, scan_id)
+        held = set(run.info.get(HELD_BACK) or ())
+        on_host: dict[str, list[Finding]] = {f.host: [] for f in left}
+        for g in run.findings:
+            if g.host in on_host:
+                on_host[g.host].append(g)
+        views = {host: dataclasses.replace(run, findings=found) for host, found in on_host.items()}
+        for f in left:
+            if answer := _standing(f, new, views[f.host], held):
+                standing[f.id] = answer
+    told = [f for f in asked if standing.get(f.id, "news") == "news"]
+    return told, [f.id for f in asked if standing.get(f.id) == "held"]
+
+
+def _standing(f: Finding, new: ScanSnapshot, run: ScanSnapshot, held: set[str]) -> str:
+    """What an earlier ``run`` says of ``f``: that it is "news", "known" or to be "held" back, or
+    "" when an older run has to tell. A login's finding is compared with the last run that could
+    tell, others with the last run. ``held``: what that run held back itself."""
+    same = [g.id for g in run.findings if says_again(f, new, g, run)]
+    if same:
+        return "" if held.issuperset(same) else "known"
+    if held_back(f, run, new):
+        return "held"
+    if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
+        return "news"
+    return "news" if shown_gone(f, new, run) else ""
 
 
 def run_schedule(
@@ -380,6 +376,13 @@ def run_schedule(
         _run(path, schedule, result, identity, started)
     finally:
         _deliver(schedule, result, data_dir, notify)
+        if result.held_back is not None and result.notice.scan_id is not None:
+            # The last step: from here on the next run compares with this one.
+            store = EngagementStore(store_path_for(data_dir, schedule.engagement_id))
+            try:
+                store.update_scan_info(result.notice.scan_id, **{HELD_BACK: result.held_back})
+            finally:
+                store.close()
     return result
 
 
@@ -471,7 +474,7 @@ def _scan(
     model.mark_run(path, started, scan_id)
     store = EngagementStore(store_path)
     try:
-        store.update_scan_info(scan_id, schedule=schedule.name)
+        store.update_scan_info(scan_id, schedule=schedule.name, **{HELD_BACK: None})
     finally:
         store.close()
     # The schedule's hours end like the engagement window: the scan stops and keeps
@@ -515,9 +518,9 @@ def _compare(
         old = None if previous is None else ScanSnapshot.from_store(store, previous)
         comparison = None if old is None else diff_scans(old, new)
         result.notice.previous_scan = previous
+        held: list[str] = []
         if old is not None and comparison is not None:
             news, held = _news(store, eng.info.id, schedule.name, comparison, new)
-            store.update_scan_info(scan_id, **{HELD_BACK: held})
             notice.changes(
                 result.notice,
                 news,
@@ -526,6 +529,7 @@ def _compare(
                 store.active_triage(started.date()),
                 schedule.notify.min_severity,
             )
+        result.held_back = held
         incomplete = [h.address for h in new.hosts if not h.complete]
         no_login = _login_problems(new)
         lang = eng.report.language

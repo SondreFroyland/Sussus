@@ -317,7 +317,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
 
-    left = by_kind(f for fid, f in old_by_id.items() if fid not in new_by_id)
+    left = _by_kind(f for fid, f in old_by_id.items() if fid not in new_by_id)
     paired: set[str] = set()
 
     entries: list[DiffEntry] = []
@@ -340,7 +340,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
 
 
-def by_kind(findings: Iterable[Finding]) -> dict[tuple[str, str], list[Finding]]:
+def _by_kind(findings: Iterable[Finding]) -> dict[tuple[str, str], list[Finding]]:
     """Findings by host and check."""
     kinds: dict[tuple[str, str], list[Finding]] = {}
     for f in findings:
@@ -621,6 +621,11 @@ def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
     """Whether ``earlier``, which lacks ``f`` of ``scan``, showed that the host did not have it
     then: the coverage rules for a login's findings, asked backwards."""
     if f.plugin_id == OPENSSH_PLUGIN_ID:
+        host = next((h for h in earlier.hosts if h.address == f.host), None)
+        if host is None:
+            return False
+        if (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:  # rules 3 and 4
+            return host.complete and _certainly_probed(f, scan, earlier, host)
         where = (f.host, f.proto, f.port, f.plugin_id)
         ran = any(
             r.status == "ran" and (r.host, r.proto, r.port, r.plugin_id) == where

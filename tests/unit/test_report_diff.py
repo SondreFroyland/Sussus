@@ -24,6 +24,7 @@ from sussus.report.diff import (
     diff_scans,
     diff_to_dict,
     render_diff_text,
+    shown_gone,
 )
 from sussus.store.db import EngagementStore, ScanRecord
 
@@ -1397,6 +1398,24 @@ def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
     assert [(e.change, e.finding.id) for e in result.entries] == [
         (Change.NEW, "c"), (Change.CLOSED, "a"),
     ]  # fmt: skip
+
+
+def test_what_shows_that_an_openssh_server_was_not_there_before() -> None:
+    f = finding("windows-openssh-outdated", port=22)
+    ran = [run("windows-openssh-outdated", port=22)]
+    listed = {"checks_enabled": True, "ports": "22,443"}
+    without = {"checks_enabled": True, "ports": "443"}
+    for earlier, shown in (
+        (snapshot("old", hosts=[]), False),
+        (snapshot("old", hosts=[host(443)]), True),  # looked, and the port was closed
+        (snapshot("old", hosts=[host(443)], info=listed), True),
+        (snapshot("old", hosts=[host(443)], info=without), False),
+        (snapshot("old", hosts=[host(443, engine="connect")]), False),  # another top 1000
+        (snapshot("old", hosts=[host(443, complete=False)]), False),
+        (snapshot("old", hosts=[host(22)]), False),  # the check did not run
+        (snapshot("old", hosts=[host(22)], runs=ran), True),
+    ):
+        assert shown_gone(f, snapshot("new", findings=[f], hosts=[host(22)]), earlier) is shown
 
 
 def test_end_of_life_of_a_linux_host_needs_data_to_close() -> None:

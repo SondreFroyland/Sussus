@@ -4,11 +4,14 @@ notice they leave."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
+import socketserver
 import stat
 import sys
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -24,6 +27,7 @@ from sussus.matching.windows_host import same_windows
 from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
+from sussus.service import schedule as schedule_service
 from sussus.service.schedule import (
     HELD_BACK,
     ScheduleSetup,
@@ -34,6 +38,7 @@ from sussus.service.schedule import (
     run_schedule,
 )
 from sussus.store.db import EngagementStore
+from sussus.vulndb.db import VulnDb
 from tests.helpers import engagement_dict
 
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -328,6 +333,89 @@ def test_runs_diff_against_the_previous_run_and_notice_a_new_port(
         assert {store.scan_info(s.id).get("schedule") for s in store.scans()} == {"nightly"}
     finally:
         store.close()
+
+
+class OldServer(socketserver.ThreadingTCPServer):
+    """What Windows' first OpenSSH server says, on a port of its own that can close."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    class RequestHandlerClass(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.settimeout(2)
+            with contextlib.suppress(OSError):
+                self.request.sendall(b"SSH-2.0-OpenSSH_for_Windows_8.1\r\n")
+                self.request.recv(64)
+
+    @classmethod
+    @contextlib.contextmanager
+    def on(cls, port: int) -> Iterator[None]:
+        with cls(("127.0.0.1", port), cls.RequestHandlerClass) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            yield
+            server.shutdown()
+
+
+OLD_SERVER = "OpenSSH server for Windows without updates (version 8.1)"
+
+
+@pytest.fixture
+def nightly(
+    tmp_path: Path, ports: tuple[socket.socket, int, int], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Callable[[], tuple[list[str], Any]], int]]:
+    """A run of a schedule, which gives what it told and what it stored as held back, and a
+    port that is closed so far."""
+    monkeypatch.setattr(model, "MIN_INTERVAL", timedelta(0))
+    closed, _, port = ports
+    closed.close()
+    VulnDb(tmp_path / "vulndb.sqlite").close()
+    setup = setup_for(tmp_path, write_engagement(tmp_path), str(port))
+    prompt = answers(ENGAGEMENT_ID, "schedule")
+    path, _ = add_schedule(setup, "nightly", identity=IDENTITY, prompt=prompt)
+
+    def run() -> tuple[list[str], Any]:
+        done = run_schedule(path, identity=IDENTITY)
+        assert done.refused is None and done.notice.scan_id is not None, done.notice.problems
+        store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+        info = store.scan_info(done.notice.scan_id)
+        store.close()
+        return [f["title"] for f in done.notice.new_findings], info[HELD_BACK]
+
+    yield run, port
+
+
+def test_a_finding_is_told_once_and_again_after_its_port_was_closed(nightly: Any) -> None:
+    run, port = nightly
+    assert run() == ([], [])
+    with OldServer.on(port):
+        assert [run(), run()] == [([OLD_SERVER], []), ([], [])]
+    assert [run(), run()] == [([], []), ([], [])]
+    with OldServer.on(port):
+        assert run() == ([OLD_SERVER], [])
+
+
+def test_a_run_stores_what_it_held_back(nightly: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = nightly
+    run()
+    monkeypatch.setattr(schedule_service, "_news", lambda *_: ([], ["an id"]))
+    assert run() == ([], ["an id"])
+
+
+@pytest.mark.parametrize("step", ["finalize_findings", "_compare"])
+def test_a_run_that_died_before_its_notice_does_not_hide_its_news(nightly: Any, step: str) -> None:
+    run, port = nightly
+    run()
+
+    def dies(*_: Any) -> None:
+        raise MemoryError
+
+    with OldServer.on(port):
+        for _ in range(2):
+            with pytest.MonkeyPatch.context() as patch, pytest.raises(MemoryError):
+                patch.setattr(schedule_service, step, dies)
+                run()
+        assert [run(), run()] == [([OLD_SERVER], []), ([], [])]
 
 
 def test_a_changed_engagement_file_refuses_the_run(

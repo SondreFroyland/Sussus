@@ -129,7 +129,9 @@ Linux hosts other than WSL get a systemd timer unit from `schedule install --sys
 
 After each run `schedule run` diffs the new scan against the **previous run of the same
 schedule** (same profile and ports, so coverage noise stays out), writes the HTML report,
-and decides whether to notify:
+and decides whether to notify. The previous run is the last one that got as far as its notice:
+what a run found that died before that (the machine restarted, the disk was full) is still new
+to the next one.
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that

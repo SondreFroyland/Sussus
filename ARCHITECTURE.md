@@ -3582,4 +3582,11 @@ One is a gap in Microsoft's rows (the hotpatch of February 2024) and is document
 
 The reviewer's and the verifier's random sequences of nights (whole, broken-off and failed logins, hosts away, older or missing data; about 2,500 of them after the fixes) lose no finding any more. A new finding can still be told twice: when it appears on a night with poorer data, and again when more exploited flaws are known.
 
+**Reviewed a sixth time**, the fixes of the fifth review, one reviewer and a verifier: all four findings held, two of them made by those fixes. All are about the notice of a scheduled scan:
+
+- An old OpenSSH server for Windows that came back after its port had been closed was not told. A run that found the port closed now shows that the server was gone.
+- The notice kept every earlier run in memory (878 MB for ten hosts and 90 nights). It reads one at a time now (112 MB).
+- Older than this phase: what a run found that was killed before its notice (a restart at night, a full disk) was never told, because the next run compared with it. Only a run whose notice was made counts as the previous one now.
+- No test saw a scheduled run tell a finding, or store what it held back. Three live tests do.
+
 **Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none wrong. Two of them differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

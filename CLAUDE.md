@@ -288,7 +288,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `docs/data-sources.md`, "MSRC (Windows updates)" and "Windows over SSH". Until W1 is built, an
   `ssh` target that is Windows gets the Linux commands and can get wrong findings.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
-- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
+- Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
+  the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide

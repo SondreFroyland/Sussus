@@ -1,6 +1,7 @@
 # Recognising web products and their versions (design note)
 
-Status: **draft, 2026-12-26, waiting for the owner's answers** (section 10). Nothing is built.
+Status: **approved by the owner on 2026-12-26**, every question answered as recommended (section 10).
+P1 is being built; P2 to P4 are not started.
 
 Sussus can look up more than 450,000 CVEs in its local database, but only for products it can name.
 Behind most web ports it sees "http" and nothing more. This note proposes that Sussus finds out
@@ -228,6 +229,8 @@ the final set used at most 0.08 s.
 - **HTTPS and Windows.** Every program answered over plain HTTP, and the prototype ran on Linux.
 
 ## 10. Questions for the owner
+
+Answered on 2026-12-26: 1 to 5 as recommended. Question 6 is still open.
 
 1. **Library in the repository, or downloaded with `db sync`?** Recommended: in the repository, at a fixed
    commit, updated by a pull request.

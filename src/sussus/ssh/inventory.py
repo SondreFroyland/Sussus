@@ -10,7 +10,8 @@ Status values (also the report's coverage-gap reasons and the diff's):
 * ``ok``: logged in; see ``inventory_complete`` for the package list;
 * a login failure from ``sussus.net.ssh.REASONS`` (``auth_failed``,
   ``host_key_mismatch``, ``host_key_unknown``, ``connect_failed``, ``timeout``,
-  ``protocol_error``, ``credential_unavailable``, ``refused``);
+  ``protocol_error``, ``credential_unavailable``, ``refused``,
+  ``windows_not_supported``);
 * ``ssh_port_closed``: the port scan did not find the target's SSH port open;
 * ``ambiguous_target``: more than one ``ssh.targets`` entry names the host
   (through its address and its names), so no credential was chosen.
@@ -34,6 +35,7 @@ NOT_LOGGED_IN = frozenset(
         "protocol_error",
         "credential_unavailable",
         "refused",
+        "windows_not_supported",
         "ssh_port_closed",
         "ambiguous_target",
     }

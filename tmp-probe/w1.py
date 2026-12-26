@@ -132,6 +132,18 @@ def scan(name: str, key: Path, extra: str = "") -> dict:
     return report
 
 
+PROFILE = r"""
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class Prof { [DllImport("userenv.dll", CharSet = CharSet.Unicode)] public static extern int CreateProfile(string sid, string user, StringBuilder path, uint n); }
+'@
+$sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
+$path = New-Object Text.StringBuilder 260
+"CreateProfile: 0x{0:X8} {1}" -f [Prof]::CreateProfile($sid, 'sussus-scan', $path, 260), $path
+"""
+LEFT = r"""
+"RESULT left: user $([bool](Get-LocalUser sussus-scan -ErrorAction SilentlyContinue)), folder $(Test-Path C:\Users\sussus-scan*), in the profile list $([bool](Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' | Where-Object { $_.GetValue('ProfileImagePath') -match 'sussus' }))"
+"""
 RIGHTS = """
 secedit.exe /export /cfg "$env:TEMP\\seen.inf" /areas USER_RIGHTS /quiet | Out-Null
 Get-Content "$env:TEMP\\seen.inf" | Where-Object { $_ -match '^SeDeny' }
@@ -150,12 +162,14 @@ Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory | Out-St
 """ + RIGHTS
 FIREWALL = """
 $env:WSL_UTF8 = 1
+wsl --set-default-version 2 2>&1 | Out-String
 $has = (wsl --list --quiet) -join ' '
 "distributions: $has"
 if ($has -notmatch 'Debian') {
     wsl --update 2>&1 | Out-String
+    wsl --set-default-version 2 2>&1 | Out-String
+    wsl --version 2>&1 | Out-String
     wsl --install -d Debian --no-launch --web-download 2>&1 | Out-String
-    debian install --root 2>&1 | Out-String
 }
 wsl -d Debian -u root -- uname -a
 $gw = (wsl -d Debian -u root -- sh -c "ip route show default" | Out-String) -replace '(?s).*via ([0-9.]+).*', '$1'
@@ -285,6 +299,17 @@ $cv = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
 Get-Service sshd | Format-List Status, StartType
 icacls C:\\ProgramData\\ssh
 """)  # fmt: skip
+    if "windows-11" not in os.environ.get("PROBE_OS", ""):
+        powershell("firewall", FIREWALL)
+    # The profile as it is after a restart: there, and not loaded.
+    powershell("profile", PROFILE)
+    powershell("holders-not-loaded", HOLDERS)
+    done = powershell("guide-12-not-loaded", last)
+    say(f"RESULT removal, profile not loaded: errors={len(re.findall('FullyQualifiedErrorId', done))}, warnings={done.count('WARNING')}")
+    powershell("left-not-loaded", LEFT)
+    # And all of it once more, now with logins.
+    done = powershell("guide-0-9-again", first)
+    say(f"RESULT guide after the removal: errors={len(re.findall('FullyQualifiedErrorId', done))}")
     run("sync", "uv", "run", "sussus", "db", "sync", "--source", "eol", "--db", str(WORK / "v.sqlite"))
     asyncio.run(record(key))
     report = scan("w1a", key)

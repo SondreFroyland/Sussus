@@ -396,7 +396,8 @@ The guide is `docs/ssh-scan-account-windows.md`. Its main points:
    `restrict,from="<scanner>"`, chosen by a `Match User` block.
 5. **Log in once from the scanner at set-up.** The first login creates the account's profile: a
    folder under `C:\Users` and registry entries (13 to 20 s). Apart from log entries that is all a
-   login changes, and it should not happen during a scan (question 4).
+   login changes, and it should not happen during a scan (question 4). The profile stays loaded
+   until the machine restarts, because the server never unloads it; removing the account has to.
 6. Tell those who watch the logs. A public detection rule matches four of the commands.
 
 The user name `administrator` gets the same guard as `root` in the engagement file

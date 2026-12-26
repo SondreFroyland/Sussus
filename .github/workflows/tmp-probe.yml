@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tmp-probe-3
+  group: tmp-probe-4
   cancel-in-progress: true
 jobs:
   w1:

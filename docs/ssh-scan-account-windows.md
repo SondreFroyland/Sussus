@@ -264,7 +264,9 @@ made. Make the image first.
 
 Ask the operator for one scan at set-up. The first command the account runs takes 13 to 20 seconds,
 because Windows makes the profile folder then. After that each takes a fraction of a second, and a scan
-creates nothing.
+creates nothing. The server does not unload the account's profile after a login, so Windows keeps its
+registry file (`NTUSER.DAT`) open until the machine restarts. That does no harm, but the account can only
+be removed after a restart (step 12).
 
 Tell whoever watches the security logs which account, address and time to expect. Reading update names
 and versions with `reg.exe` is also something attackers do, and a public detection rule matches four
@@ -298,7 +300,7 @@ ssh:
 
 ## 12. Remove it afterwards
 
-Take the block out of `sshd_config` and remove the account's rights:
+Switch the account off, take the block out of `sshd_config` and remove the account's rights:
 
 ```powershell
 $work = 'C:\Program Files\sussus-setup'
@@ -341,19 +343,16 @@ block. The comparison does not show them, and from now on they belong to the `Ma
 a default installation the administrators' block. If you added `AllowUsers sussus-scan`, take that line
 out and restart the service.
 
-Then remove the profile and the account. Windows' SSH server loads the profile at a login and never
-unloads it, so the block does that first:
+**Then restart the machine**, now or the next time it suits. Windows' SSH server never unloads the
+account's profile after a login, and until the restart Windows refuses to delete it. The account is
+switched off and has no key in the meantime. After the restart, remove the profile and the account:
 
 ```powershell
 $work = 'C:\Program Files\sussus-setup'
 $sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
-foreach ($hive in "${sid}_Classes", $sid) {
-    if (Test-Path "Registry::HKEY_USERS\$hive") { reg.exe unload "HKU\$hive" }
-}
-$folder = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
-$folder | Remove-CimInstance -ErrorAction SilentlyContinue
+Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance -ErrorAction SilentlyContinue
 if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") {
-    Write-Warning 'The profile is still in use: restart the machine and run this block again.'
+    Write-Warning 'The profile is still in use: restart the machine, then run this block again.'
 } else {
     Remove-LocalUser -SID $sid
 }

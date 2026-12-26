@@ -710,9 +710,9 @@ class TestHostileInput:
         nasty = "&#x" * 200_000 + "&#x0000000" * 50_000 + " " * 500_000 + "\t\n" * 100_000
         service = f'<service name="x" method="probed" conf="10"><cpe>{"cpe:/a:" * 50_000}</cpe>'
         data = (HEADER + host_xml(port_xml(service=service + "</service>")) + nasty).encode()
-        started = time.perf_counter()
+        started = time.process_time()
         run = parse_nmap_xml(data)
-        elapsed = time.perf_counter() - started
+        elapsed = time.process_time() - started
         assert elapsed < MAX_PARSE_SECONDS, f"parsing took {elapsed:.1f} s"
         # The document breaks off inside the storm of character references;
         # the host before it is kept, its oversized CPE entry is not.
@@ -885,9 +885,9 @@ class TestHttpFingerprint:
     def test_hostile_fingerprint_is_linear(self) -> None:
         # Near-misses everywhere: the search must not backtrack across them.
         near_miss = '%r(GetRequest,FFFFFFFF,"HTTP/1\\.1\\x20' * 200_000
-        start = time.perf_counter()
+        start = time.process_time()
         assert nmap_xml.http_status_in_fingerprint(near_miss) == ""
-        assert time.perf_counter() - start < MAX_PARSE_SECONDS
+        assert time.process_time() - start < MAX_PARSE_SECONDS
 
 
 class TestSambaWithoutSmb1:

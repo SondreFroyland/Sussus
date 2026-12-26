@@ -347,17 +347,17 @@ async def test_redaction_input_is_bounded(plugin_id: str) -> None:
     value took 12-25 s of the event loop. The plugins pass it short lines only."""
     first = b"ref: refs/heads/main\n" if plugin_id == "http-exposed-git" else b"A=1\n"
     body = first + b"B=x" + b" " * 60000 + b"y\n"
-    started = time.perf_counter()
+    started = time.process_time()
     observations = await run(plugin_id, response(body=body))
     assert observations
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 def test_env_quote_scan_is_linear() -> None:
     body = b'A=1\nB="' + b'\\"' * 30000 + b"\n" + b'\\"' * 30000 + b'"\n'
-    started = time.perf_counter()
+    started = time.process_time()
     assert ENV.dotenv_keys(response(body=body)) == 2
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 # --- .git ---------------------------------------------------------------------------

@@ -32,7 +32,8 @@ def write(path: Path, text: str | bytes, mode: int = 0o600) -> Path:
 
 def key_file(tmp_path: Path, passphrase: str | None = None) -> tuple[Path, str]:
     key = asyncssh.generate_private_key("ssh-ed25519")
-    data = key.export_private_key("openssh", passphrase)
+    # The key derivation's cost is not what is tested: asyncssh's 128 rounds take a second.
+    data = key.export_private_key("openssh", passphrase, rounds=16, ignore_few_rounds=True)
     return write(tmp_path / "id_scan", data), key.get_fingerprint("sha256")
 
 

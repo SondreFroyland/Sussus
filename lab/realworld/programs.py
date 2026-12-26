@@ -171,14 +171,14 @@ PROGRAMS = {
 _ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
 
 
-def docker(*args: str, check: bool = True, timeout: float = 900) -> str:
-    """What docker printed: errors too, unless ``check`` has made sure there are none."""
+def docker(*args: str, check: bool = True, errors: bool = False, timeout: float = 900) -> str:
+    """What docker printed, with ``errors`` on standard error as well."""
     result = subprocess.run(
         ["docker", *args], capture_output=True, text=True, timeout=timeout, check=False
     )
     if check and result.returncode != 0:
         raise RuntimeError(f"docker {args[0]}: {result.stderr.strip()[-300:]}")
-    return result.stdout + (result.stderr if not check else "")
+    return result.stdout + (result.stderr if errors else "")
 
 
 def same_version(read: str, own: str) -> bool:
@@ -237,7 +237,7 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     deadline = time.monotonic() + (WAIT_LIMIT if program.limit else WAIT)
     while time.monotonic() < deadline:
         if docker("inspect", "-f", "{{.State.Running}}", container).strip() != "true":
-            log = docker("logs", "--tail", "5", container, check=False)
+            log = docker("logs", "--tail", "5", container, check=False, errors=True)
             return False, "", "", f"the container stopped: {log.strip()[-300:]}"
         titles, failed = scan(work, key, address, program.port)
         # A program that is starting has its name on the page before it answers in full.
@@ -246,7 +246,9 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
         time.sleep(PAUSE)
     said = "; ".join(titles)
     try:
-        own = " ".join(docker("exec", container, *program.own, timeout=120).split())[:200]
+        # Portainer prints its version on standard error.
+        printed = docker("exec", container, *program.own, errors=True, timeout=120)
+        own = " ".join(printed.split())[:200]
     except RuntimeError as exc:
         return False, "", said, f"it did not give its own version: {exc}"
     if not titles:

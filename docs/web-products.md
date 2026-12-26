@@ -327,7 +327,10 @@ the lowest later version that none of the matches is listed for. Sources often n
 version; then it says "> 13.0.1". On eight programs in versions from 2022 and 2023, the open list went from
 672 findings to 53, with the rest folded under their program.
 
-**In the diff** a match closes only when the newer scan read a version of the same product on that port.
+Two sites that show one program in two versions on the same port are two lines.
+
+**In the diff** a match closes only when the newer scan read a version of the same product on that port, and,
+where two sites show the program, the version of both.
 
 **Checked:**
 
@@ -361,4 +364,15 @@ version; then it says "> 13.0.1". On eight programs in versions from 2022 and 20
 - **Not done:** Dolibarr, GLPI and Zabbix are recognised by name only, or not at all.
 - **The excludes** of the engagement's web targets apply to the web stage only, not to `web-product`. A path it asks
   for is held against the general deny list.
-- **HTTPS by name** and a scan from Windows have not been tried.
+- **Two sites of one program on a port.** A CVE that both versions match is one finding, and counts for one of
+  them. A site that no longer shows the program at all is not noticed while the other one still does.
+- **A host that is listed by name only,** and not by its address, is not looked at: the first request, by address,
+  is refused, and that ends the host's checks. This is so for every web check and older than this work.
+- **A scan by name over HTTPS** was only tried against a small test server, and none was run from Windows.
+
+**Reviewed** by two agents that tried to break it. Nothing went to an address or a name out of scope. They
+found, and the tests now cover: an expression that a page could make nine seconds slow; a version path that hangs
+or resets costing the program, or the host's other checks; an error page's text taken for SonarQube's version;
+a lowest clean version that a later branch, an incomparable range or another vendor name still covered; two
+versions of a program on one port in one line; a hidden version counted as fixed when another site showed its
+own; and a weekly check that passed when Pi-hole or n8n was not recognised at all.

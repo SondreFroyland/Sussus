@@ -3492,9 +3492,10 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **Fixed paths, after recognition only.** At most two per program and three programs, GET, each through `request_refusal`. A path is never tried to see whether a program is there.
 - **By name at the same address.** `ctx.http(..., hostname=)` takes only names of the host that are listed in scope, and the client connects to the address that was scanned (`request(..., address=)`), whatever DNS says at that moment.
 - **Store schema 7**, table `components`: what was named, in which version, by which check. A component without a version is stored too; that is how a diff knows that a program is still there and its version hidden.
-- **Diff.** A match on a component closes only when the newer scan read a version of the same product on that port (rule for every `via` check that hands over a component).
+- **Diff.** A match on a component closes only when the newer scan read a version of the same product on that port (rule for every `via` check that hands over a component). With two sites of a program on the port, both versions must have been read.
+- **`NoResult` can carry observations.** A check that must stop (the service no longer answers, 60 requests, 30 seconds) reports what it found and stays a coverage gap for the rest.
 - **KEV without a version** is a sentence in the Info finding, not a finding per guess: the Windows work had to undo those.
-- **The report** sums up version matches per program, with the lowest later version none of them is listed for. "Lowest clean version" is computed from the versions the sources name, never guessed; "> X" when they only name the last affected one.
+- **The report** sums up version matches per program, with the lowest later version none of them is listed for. "Lowest clean version" is computed from the versions the sources name, never guessed; "> X" when they only name the last affected one, and nothing when a range cannot be compared.
 - **A weekly check** starts the newest image of 33 programs and compares (`lab/realworld/programs.py`). Its first run found three stale rows.
 
-**Checked and not verified:** section 12 of the note. In short: the lab test and the comparison were run in a cloud session, not yet by CI; no real appliance, no scan from Windows.
+**Checked and not verified:** section 12 of the note. In short: the lab test and the comparison were run in a cloud session, not yet by CI; no real appliance, no scan from Windows. Reviewed adversarially by two agents; what they found is fixed and listed there.

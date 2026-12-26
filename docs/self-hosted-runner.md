@@ -25,9 +25,9 @@ are written into the steps below. The Debian variant has not been run.
 - `lab.yml` skips two steps on a self-hosted runner (`runner.environment != 'github-hosted'`):
   the AppArmor `sysctl` and the disk cleanup that deletes toolchains. Nothing in the workflow
   changes your machine outside the runner's work folder and Docker.
-- Since 2026-12-07 the `CI` jobs (`quality`, `package`) run there too: `ci.yml` reads
-  `CI_RUNNER`, else `LAB_RUNNER`. They need Chromium's system libraries once (section 5,
-  "CI jobs"). With one runner, the jobs run one after another.
+- The `CI` jobs (`quality`, `package`) run on GitHub's runners (since 2026-12-26). They run here
+  only if the variable `CI_RUNNER` names this runner's label, and then need Chromium's system
+  libraries once (section 5, "CI jobs"). With one runner, the jobs run one after another.
 
 ## 1. WSL: systemd and no idle shutdown
 
@@ -171,9 +171,15 @@ lab containers.
 
 ### CI jobs
 
-`quality` (ruff, mypy, pytest on Python 3.12 and 3.13) and `package` follow `LAB_RUNNER`
-unless the variable `CI_RUNNER` names another runner label. Delete both to send them back
-to GitHub. On a self-hosted runner `quality` skips the AppArmor `sysctl` and installs
+`quality` (ruff, mypy, pytest on Python 3.12 and 3.13) and `package` run on GitHub's runners.
+From 2026-12-07 to 2026-12-26 they followed `LAB_RUNNER`, because the repository was private and
+the Actions minutes had run out. With one runner they then queued behind the lab: on 2026-12-26
+`package` waited 38 minutes for 12 seconds of work, and one `quality` job 45 minutes. GitHub's
+standard runners are free and unlimited for a public repository (4 CPUs, 20 jobs at a time on the
+Free plan; GitHub's billing, runner and limits pages, read 2026-12-26).
+
+To run them on your own runner, set the variable `CI_RUNNER` to its label, and delete it to go
+back. On a self-hosted runner `quality` skips the AppArmor `sysctl` and installs
 Chromium without `--with-deps` (that needs sudo). Its system libraries are installed once,
 from your own user, with the Playwright of the checkout the lab job has already synced
 (Playwright 1.65 lists Ubuntu 26.04):
@@ -188,12 +194,6 @@ Tests step runs pytest with `faulthandler_timeout=120`, so a test that hangs pri
 to the log. With the libraries installed, both `quality` jobs and `package` passed there
 (5528 tests in about 2 minutes 15 seconds; since 2026-12-26 they run in eight processes).
 uv downloads Python 3.12 and 3.13 itself.
-
-**With one runner, these jobs queue behind the lab.** On 2026-12-26 `package` waited 38 minutes
-for 12 seconds of work, and one `quality` job 45 minutes. GitHub's standard runners are free and
-unlimited for a public repository (4 CPUs, 20 jobs at a time on the Free plan; GitHub's billing,
-runner and limits pages, read 2026-12-26). Set the variable `CI_RUNNER` to `ubuntu-latest` to
-send `quality` and `package` there; the lab stays on `LAB_RUNNER`.
 
 Notes:
 

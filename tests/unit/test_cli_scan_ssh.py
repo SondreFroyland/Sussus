@@ -8,6 +8,7 @@ import json
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from typer.testing import CliRunner
 from sussus.audit.log import verify_audit_log
 from sussus.cli.main import app
 from sussus.net.ssh import COMMANDS
+from sussus.report.html import render_html
+from sussus.report.model import SshNotRun, build_report
 from sussus.store.db import EngagementStore
 from tests.unit.test_cli_scan import ENGAGEMENT_ID, engagement, scan_args
 
@@ -176,6 +179,25 @@ def test_credentials_without_a_login_are_refused(tmp_path: Path, ssh_lab: SshLab
     result = runner.invoke(app, args(tmp_path, file, ssh_lab, *extra))
     assert result.exit_code == 2, result.output
     assert "logs in nowhere" in result.output
+
+
+def test_a_profile_without_ssh_logs_in_nowhere_and_the_report_says_so(
+    tmp_path: Path, ssh_lab: SshLab
+) -> None:
+    file = ssh_engagement(tmp_path, ssh_lab)
+    result = runner.invoke(app, args(tmp_path, file, ssh_lab, "--profile", "discovery"))
+    assert result.exit_code == 0, result.output
+    assert ssh_lab.auth == [] and ssh_lab.commands == []
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    (scan,) = store.scans(ENGAGEMENT_ID)
+    assert store.ssh_hosts(scan.id) == []
+    report = build_report(store, scan.id, lang="en", plugins={}, now=datetime.now(UTC))
+    store.close()
+    assert report.ssh_not_run == SshNotRun("inventory", ("127.0.0.1",))
+    page = render_html(report)
+    assert "the scan profile Host discovery (discovery) turns SSH login off" in page
+    assert "listed for SSH login: 127.0.0.1." in page
 
 
 def test_stale_credentials_file_is_refused(tmp_path: Path, ssh_lab: SshLab) -> None:

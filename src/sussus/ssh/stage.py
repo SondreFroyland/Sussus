@@ -101,13 +101,8 @@ class SshStage:
 
     def entries_for(self, host: Host) -> list[SshTarget]:
         """Every ``ssh.targets`` entry naming the host by address or listed name."""
-        ip = normalize_ip(host.address)
-        names = [n for n in host.hostnames if n in self._listed]
-        return [
-            t
-            for t in self.plan.targets
-            if t.lists(ip, None) or any(n in t.hostnames for n in names)
-        ]
+        names = self._listed.intersection(host.hostnames)
+        return self.plan.entries_for(normalize_ip(host.address), names)
 
     def wants(self, host: Host) -> bool:
         return self.plan.enabled and bool(self.entries_for(host))

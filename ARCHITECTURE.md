@@ -3514,8 +3514,133 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **The finding's id names the release**, not the edition's end date, so an accepted risk survives a scan that could not read the edition.
 - **Windows Server's channel releases** (1709 to 20H2, 23H2) get their end of life too. Azure Local uses the same builds with other dates and is not judged.
 - **The confirmation names the Windows commands**, because the engagement does not say which hosts are Windows.
+- **A Windows host is a coverage gap also after a whole login** (`ssh_incomplete` with `windows_updates`), because nothing judges yet which updates are missing. So it is never "most likely not vulnerable" on the login's word alone.
 - `administrator` needs `allow_root_login: true`, as `root` does.
 
 **Reviewed adversarially**, four readers, each finding checked by a second one. What held was fixed: the confirmation listed the Linux commands only; an open question about the edition was called judged, and a diff then called the old finding fixed; a Windows 10 22H2 host kept a false finding with the note that the SSH port may lead to another machine; and a report on Windows hosts alone said that Sussus had run two commands as root.
 
 **Run on real machines.** GitHub's Windows Server 2022, Windows Server 2025 and Windows 11 25H2 (ARM64), with the account guide's own blocks cut out of the document and run in order, then `sussus scan` over SSH: the build, revision and edition equalled the machine's own on all three, with cmd and with PowerShell as the server's shell. Windows 11 25H2 says build 26100 over the network and 26200 in the registry, so the rule about shared system files is needed. The recordings are in `tests/fixtures/ssh/windows`. What the runs changed: the guide deleted the account's profile right after the last login, which Windows refuses, because its SSH server never unloads a profile; the account is now switched off at once and removed after a restart. `New-LocalUser` also leaves "Password required: No"; the guide sets it. Not run: Windows 10, Windows Server 2016 and 2019 (their registry was read from Microsoft's images), domain members, the lab (no Windows host there before W3).
+
+### A missing SSH login is a coverage gap (2026-12-26)
+
+**Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.
+
+**What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
+
+- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
+  - a command failed, and the ones after it were skipped;
+  - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
+  - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
+  - the host has no record: the scan was stopped or died, the window closed, or the host stopped answering during its run. The records alone would hide this case, and the queue alone would hide a scan that died before the SSH stage: hosts are queued only after the checks.
+
+**Effect.**
+
+- Both are reasons for "somewhat vulnerable", next to `host_incomplete` and `check_gaps`. A firm serious finding still decides the level first, and the operator's level still holds.
+- `sussus verdict`, the scan page and the report go through `report/verdict.py`, so they agree. The report and the scan page now share the text too (`i18n.verdict_reason_text`).
+- Levels are computed when shown, so an old scan's report changes when it is made again.
+- JSON: two new reason keys in `hosts[].verdict`; `format_version` stays 1.
+
+**Not counted as a gap:**
+
+- A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
+- A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2): it has no SSH records. The entry "SSH turned off by the scan profile is stated in the report" covers it.
+
+**Two names for one address, since fixed** (next entry). When two in-scope names resolved to one address, the runner kept the last one. If the `ssh` section listed only the other, Sussus did not log in. The scan stores every name's addresses (`resolved_names` in `scan_info`), so such a host got the gap `no_result`, and a host that was logged in to under one name is not called missing under the other. A scan from before `resolved_names` has no such list: a listed name that left no trace there is not mentioned.
+
+**Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the two names. A second review, of those fixes, added the name with two machines and the live host in a listed network whose port scan failed. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
+
+### Every in-scope name of an address is kept (2026-12-26)
+
+**Why.** `ScanRunner._register_targets` kept one name per address: the last one in `scope.include` that resolved to it. The SSH stage matches `ssh.targets` on a host's names, so a dropped name gave three faults, each reproduced through the real runner:
+
+- **A login silently skipped.** `ssh.targets` listed the dropped name: no login, no task, no record, no note. Swapping the names in `scope.include` made the login happen.
+- **A guess between credentials.** Two entries named the host, each by its own name. Sussus logged in with the entry of the last name. Section 2.2 of `docs/ssh-auth-scanning.md` forbids that, and rule 3 allows one credential per host.
+- **A resume that differed.** After a stop while names were being resolved, the resume registered the address a second time, under its name. The host was port-scanned twice, and the scan that finished last decided whether the name was kept.
+
+**What was built.** An address has one discovery task and one port scan, and `Host.hostnames` holds every in-scope name that resolves to it.
+
+- **SSH:** the login happens when any of the names is listed, with that entry's account. A host that two entries name, through two names or a name and an address, is `ambiguous_target` and gets no login.
+- **SNI and Host are unchanged.** The name listed last is still the first in `Host.hostnames`. The engines, the checks and the `hostname` of findings use the first one.
+- **Resume:** the names are stored with the scan, in the `resolved_names` of the entry above (name to addresses), which the report reads too. A resume adds what it resolves to them and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
+- **Report:** the host lists all its names, and the gap `no_result` for a login skipped this way no longer occurs. A listed name that does not resolve, or whose host is down, is still a gap.
+
+**Not chosen: preferring the name `ssh.targets` lists.** It is a smaller change, but it cannot see that two entries name the host. It would also change SNI and Host in the checks because of an unrelated section, so findings would differ from an earlier scan of the same host.
+
+**Web stage.** A web target listed by any name of the host now covers its service on that port (`WebStage.targets`), as its rule says. Before, a target listed by the dropped name did not count, and the service was also crawled passively at its address. That extra crawl is gone. Where the address answers with another site than the listed name does, that site is now crawled only if it is listed as a target.
+
+**Left over.**
+
+- The checks still use one name per address: `tls-cert-hostname-mismatch` and `dns-zone-transfer` look at the first name only.
+- `ssh.known_hosts` is searched by address and by one name, the first that the entry lists. If the file has the key under another name of the same entry, the login ends as `host_key_unknown`, which is recorded and is a coverage gap.
+
+**Checked.** Unit tests through the runner: both orders, with and without the address in scope, two entries (two names, name and address), one entry with both names, a stop after each lookup, a name that stops resolving, a name first resolved on the resume, a scan an older version began, and a narrowed scope. They fail on the old runner. `sussus scan` with the connect engine in a network namespace, old and new code side by side: the login happens in both orders and not with two entries, and the server saw the same SNI and Host values, as often, with the same seven findings (before the names were stored as `resolved_names`; the unit tests ran again after). An Nmap scan of a host with two names there keeps both (after the next entry's fix), without an SSH login. Not verified: the lab, a real network.
+
+### A host in scope only through a name is scanned like any other (2026-12-26)
+
+**Why.** `ScopeGuard` allows a private address that is not in `scope.include` when it is given the listed name that resolved to it. Several callers did not pass the name, so the address was refused (`not listed in scope.include`). Seen with real scans in a network namespace, where only the host's name was in scope:
+
+- **Nmap engine:** nothing of the host was scanned. Beside another host in scope by address, it was recorded as **down** and the scan as completed. Alone, the scan ended as interrupted.
+- **Connect engine:** discovery and port scan worked, since they pass the name. The first check that sent HTTP was refused, so the host's checks ended as skipped with a note, and so did the web stage for its services.
+
+**What was built.** Every caller now passes the name with the address:
+
+- `GuardedNet.run_nmap(hostnames=...)` takes a name per address. The Nmap scanner and the NSE checks use it. Nmap itself still gets addresses only.
+- `GuardedHttpClient.request(scope_name=...)` for the checks, the port probe and the crawl of web services found by the port scan.
+- `ScopeGuard.listed_name` picks the first of a host's names that `scope.include` lists.
+
+**The scope is not wider.** The guard's rules are unchanged: the name must be listed, the address must be private, and exclusions and the time window come first. The name counts for one address: in the HTTP client for the literal address in the caller's URL. A redirect to another address or name is judged on its own, also after a hop through a listed host.
+
+**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
+
+**Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
+
+**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.
+
+### SSH turned off by the scan profile is stated in the report (2026-12-26)
+
+**Why.** Section 8.2 of `docs/ssh-auth-scanning.md` listed the reason `level_off_in_profile`, but it was never built. The profiles `quick`, `discovery`, `tls` and `web` turn SSH login off. The stage then does not run and leaves no records, so the report of such a scan did not say that the login the engagement asks for never happened. Coverage gaps could even say "Every check that applied to a service ran and gave an answer".
+
+**What was built.** Coverage gaps now says that the engagement asks for authenticated SSH scanning at its level and that the named profile turned it off. It then lists the hosts of the scan that an `ssh.targets` entry names, when there are any.
+
+- **The assessment does not change** (owner's decision). The operator chose the narrower profile, which is not a login that was tried and failed. That is why it is `ReportData.ssh_not_run` and not one of `ssh_gaps`. A host can therefore be "most likely not vulnerable" after a `quick` scan that never read its packages; the coverage section is where the report says so.
+- **Source of the answer:** the engagement copy and the profile record in `scan_info`. Scans have stored both since the `ssh` section exists, so a report made again for an older scan says it too. When either is missing, nothing is claimed.
+- **One rule for which hosts are listed:** `SshPlan.entries_for`, used by the SSH stage and by the report. The report also gives it the other names of an address (`resolved_names`), as `ssh_gaps` does.
+- **JSON:** `scan.ssh_not_run`, null or `{reason, level, hosts}`; `format_version` stays 1. CSV holds findings only and is unchanged.
+
+**Not covered.** A custom profile that lowers level `config` to `inventory` is not stated: the login happened, and the SSH section shows what was read.
+
+**Checked.** Unit tests: the HTML report in both languages with SSH off by profile, with SSH on and without an `ssh` section; the JSON value for every built-in profile; a `discovery` scan through the CLI against an SSH server on 127.0.0.1 that got no login. Not run in the lab.
+
+### Checks that did not finish are a coverage gap (2026-12-26)
+
+**Why.** The assessment read only the recorded check runs and `host.complete`, which is true once the port scan is done. A host whose checks never ran was "most likely not vulnerable", with the text "on a host checked to the end". Reproduced with `sussus scan` against a local web server that stopped answering when the checks began: the scan was killed with SIGKILL, or stopped with Ctrl+C, and both gave that level. With a vulnerability database, Coverage gaps also said "Every check that applied to a service ran and gave an answer": `finalize_findings` stores a run per service for the version matching, after a stopped scan too. The entry "A missing SSH login is a coverage gap" fixed the same for the SSH stage.
+
+**What was built.** `scan_stage_gaps` in `report/verdict.py`. The assessment and the Coverage gaps section both use it.
+
+- **`checks_incomplete`:** the host has open services and its `checks` task is `pending`, `failed` or `skipped`. A host that stopped answering halfway is `skipped` and counts, although some of its checks ran.
+- **`web_incomplete`:** the web stage had the same hole. A web application counts for every host that the address or name in its URL led to (`resolved_names`, see the entry "A missing SSH login is a coverage gap"). One on a host the scan did not find is named in Coverage gaps only.
+- **A scan that died before it queued the work.** The runner queues each stage after the port scan, so the queue alone would hide this. For a scan that never completed, a host with open services and no `checks` task is `pending` when `scan_info` says the scan had checks. The web applications it was to crawl come from the stored web plan and the function the runner itself uses (`web.stage.crawl_targets`).
+- **A completed scan** has queued everything, so there the queue is the whole answer. Working the targets out again would invent gaps in old reports whenever a later version recognises more services as web servers.
+
+**Checks turned off** (`--no-checks`, the profiles `discovery` and `inventory`): a gap of its own, `checks_off`, for a host with open services that no SSH login looked at.
+
+- Without checks and without a login, nothing tested the host. "Most likely not vulnerable" would rest on version numbers alone, or on nothing when there is no database. So after a `discovery` scan, every host with an open port is at least "somewhat vulnerable", with this reason. That says less about each host, but it does not call an untested host safe.
+- A completed SSH login is an exception. The profile `inventory` turns the checks off on purpose and reads the host's packages instead. Calling a fully patched host "somewhat vulnerable" there would make the level useless.
+- A profile that runs only some of the checks (`tls`, `web`) is not a gap: what the operator chose ran to its end, and the report lists it.
+- Coverage gaps says it in one sentence, not one line per host.
+
+**Effect.**
+
+- The reasons lead to "somewhat vulnerable". A firm serious finding still decides first, and the operator's level still holds.
+- `sussus verdict`, the scan page and the report agree, as they all go through `report/verdict.py`. Levels are computed when shown, so an old scan's report changes when it is made again.
+- JSON: three new reason keys; `format_version` stays 1. Of a failure, the reason has only the error's type, because the message can quote what a target sent. `incomplete_tasks` has all of it.
+
+**Known limits.**
+
+- A web application that was crawled, but whose probes stopped early (request budget, server errors, session ended, host stopped answering) or that never answered, has a finished task and is no gap. The report's web section and the scan's notes say so.
+- In a scan from before `resolved_names` was stored, a host has only the last of its names. A web application listed under another is in Coverage gaps, but not in that host's assessment.
+- A host whose port scan failed or never ran is not among the scan's hosts, so it gets no assessment. The report names it only under "Tasks not completed".
+- A scan made before `scan_info` (store schema 1) does not say whether it had checks, so only its queue counts.
+
+**Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, two names for one address, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. The lab job passed on `wsl-lab` (39b102d: 30 passed, 4 skipped, pytest 34 minutes). Its tests do not look at the new reasons.

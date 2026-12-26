@@ -25,6 +25,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
+from sussus.findings.verdict import ssh_reason
 from sussus.matching.distro import (
     OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
@@ -48,8 +49,10 @@ from sussus.report.i18n import (
     label,
     reason_label,
     severity_label,
+    stage_status_text,
     status_label,
     t,
+    verdict_reason_text,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
 from sussus.report.packages import keeps_article, package_summaries
@@ -418,12 +421,40 @@ def _checks(report: ReportData) -> dict[str, Any]:
 
 def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
-    and hosts whose scan stopped early: no check run is recorded for the ports such a
-    scan missed, so the check runs alone would call the coverage complete."""
+    hosts whose scan stopped early, hosts and web applications whose tests did not run
+    to the end, and hosts listed for SSH that were not read to the end: no check run is
+    recorded for what such a scan missed, so the check runs alone would call the
+    coverage complete. The same holds for a scan whose profile turned the engagement's
+    SSH login off."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
+    ssh = [
+        {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
+        for g in report.ssh_gaps
+    ]
+    off = report.info.get("checks_enabled") is False
+    checks = [
+        {"address": g.hosts[0], "reason": stage_status_text(lang, g.reason)}
+        for g in report.stage_gaps
+        if g.key == "checks_incomplete"
+    ]
+    web = [
+        {"label": g.web_target, "reason": stage_status_text(lang, g.reason)}
+        for g in report.stage_gaps
+        if g.key == "web_incomplete"
+    ]
+    rows: dict[str, Any] = {
+        "off": t(lang, "gaps_checks_off") if off else "",
+        "hosts": hosts,
+        "checks": checks,
+        "web": web,
+        "ssh_off": _ssh_not_run(report),
+        "ssh": ssh,
+    }
     if not report.check_runs:
-        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts}
+        # Nothing recorded, and the lines above do not say why.
+        text = "" if off or checks else t(lang, "gaps_no_data")
+        return {"text": text, "groups": [], **rows}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
     for run in report.check_runs:
@@ -431,7 +462,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        return {"text": "" if hosts else t(lang, "gaps_none"), "groups": [], "hosts": hosts}
+        return {"text": "" if any(rows.values()) else t(lang, "gaps_none"), "groups": [], **rows}
     groups = [
         {
             "check": _check_label(names, plugin_id),
@@ -442,7 +473,18 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         }
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
-    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts}
+    return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
+
+
+def _ssh_not_run(report: ReportData) -> list[str]:
+    """That the scan's profile turned the engagement's SSH login off, and for which hosts."""
+    off, lang = report.ssh_not_run, report.lang
+    if off is None:
+        return []
+    lines = [t(lang, "gaps_ssh_off", level=off.level, profile=_profile_name(report))]
+    if off.hosts:
+        lines.append(t(lang, "gaps_ssh_off_hosts", hosts=", ".join(off.hosts)))
+    return lines
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:
@@ -575,11 +617,9 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     titles = {item.finding.title: item.name for item in report.all_findings()}
     rows = []
     for verdict in report.verdicts:
-        basis = [
-            t(lang, f"verdict_reason_{r.key}", count=r.count)
-            + (f" ({'; '.join(titles.get(e, e) for e in r.examples)})" if r.examples else "")
-            for r in verdict.suggested.reasons
-        ] or [t(lang, "verdict_reason_none")]
+        basis = [verdict_reason_text(lang, r, titles) for r in verdict.suggested.reasons] or [
+            t(lang, "verdict_reason_none")
+        ]
         override = verdict.override
         rows.append(
             {

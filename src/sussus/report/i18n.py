@@ -12,9 +12,11 @@ the ``locale`` module changes process-wide state.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from sussus.findings.models import Confidence, Severity
+from sussus.findings.verdict import Reason
 from sussus.report.diff import Change
 from sussus.report.model import Lang
 
@@ -95,6 +97,15 @@ _EN: dict[str, str] = {
     "verdict_reason_notable": ("Medium or unrated findings: {count}"),
     "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
     "verdict_reason_check_gaps": ("Checks that reached a service but could not tell: {count}"),
+    "verdict_reason_checks_incomplete": "The checks of the host did not run to the end",
+    "verdict_reason_checks_off": (
+        "The checks were turned off for this scan, so none of them tested the host's services"
+    ),
+    "verdict_reason_web_incomplete": (
+        "Web applications on the host that were not tested to the end: {count}"
+    ),
+    "verdict_reason_ssh_no_login": "Listed for SSH login, but Sussus did not log in",
+    "verdict_reason_ssh_incomplete": "The authenticated SSH scan of the host did not finish",
     "verdict_reason_none": (
         "Only low or informational findings, or none, on a host checked to the end"
     ),
@@ -180,6 +191,29 @@ _EN: dict[str, str] = {
         "checks did not run against them. A missing finding on these hosts does not mean that "
         "they are free of weaknesses."
     ),
+    "gaps_checks_off": (
+        "The checks were turned off for this scan, so none of them tested the services found."
+    ),
+    "gaps_checks": (
+        "The checks did not run against the hosts below, or not to the end. A missing finding on "
+        "these hosts does not mean that they are free of weaknesses."
+    ),
+    "gaps_web": (
+        "The web applications below were not tested, or not to the end. A missing finding for "
+        "them does not mean that they are free of weaknesses."
+    ),
+    "gaps_ssh": (
+        "The engagement lists the hosts below for SSH login, but the authenticated scan of them "
+        "did not happen or did not finish. Missing security updates and other weaknesses that "
+        "only show from inside a host may have been missed there."
+    ),
+    "gaps_ssh_off": (
+        "The engagement asks for authenticated SSH scanning (level {level}), but the scan "
+        "profile {profile} turns SSH login off, so Sussus did not log in to any host. Missing "
+        "security updates and other weaknesses that only show from inside a host may have been "
+        "missed."
+    ),
+    "gaps_ssh_off_hosts": "Hosts in this scan that are listed for SSH login: {hosts}.",
     "check_ran": "ran",
     "check_no_result": "no answer",
     "check_error": "error",
@@ -406,6 +440,12 @@ _EN: dict[str, str] = {
     ),
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
+    "ssh_gap_package_list": "package list not read, or only in part",
+    "ssh_gap_module_streams": "module streams not read, so module packages were not checked",
+    "ssh_gap_windows_inventory": "the Windows version or the list of updates not read in full",
+    "ssh_gap_windows_updates": "Sussus logged in, but missing Windows updates are not checked yet",
+    "ssh_gap_no_result": "no result recorded",
+    "ssh_status_not_in_scan": "no host with this address or name among the scanned hosts",
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
@@ -564,6 +604,7 @@ _EN: dict[str, str] = {
     "app_notes_none": "No notes were recorded.",
     "app_tasks": "Tasks not completed",
     "app_tasks_none": "Every task was completed.",
+    "stage_gap_pending": "no result recorded",
     "task_pending": "pending",
     "task_done": "done",
     "task_skipped": "skipped",
@@ -657,6 +698,15 @@ _NB: dict[str, str] = {
     "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
     "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
     "verdict_reason_check_gaps": ("Sjekker som nådde en tjeneste, men ikke kunne avgjøre: {count}"),
+    "verdict_reason_checks_incomplete": "Sjekkene av verten ble ikke kjørt ferdig",
+    "verdict_reason_checks_off": (
+        "Sjekkene var slått av for denne skanningen, så ingen av dem testet tjenestene på verten"
+    ),
+    "verdict_reason_web_incomplete": (
+        "Webapplikasjoner på verten som ikke ble testet ferdig: {count}"
+    ),
+    "verdict_reason_ssh_no_login": "Oppført for SSH-innlogging, men Sussus logget ikke inn",
+    "verdict_reason_ssh_incomplete": "Den autentiserte SSH-skanningen av verten ble ikke fullført",
     "verdict_reason_none": (
         "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
     ),
@@ -741,6 +791,30 @@ _NB: dict[str, str] = {
         "oversett, og kontrollene ble ikke kjørt mot dem. At det mangler funn på disse vertene, "
         "betyr ikke at de er uten svakheter."
     ),
+    "gaps_checks_off": (
+        "Kontrollene var slått av for denne skanningen, så ingen av dem testet tjenestene som ble "
+        "funnet."
+    ),
+    "gaps_checks": (
+        "Kontrollene ble ikke kjørt mot vertene nedenfor, eller ikke kjørt ferdig. At det mangler "
+        "funn på disse vertene, betyr ikke at de er uten svakheter."
+    ),
+    "gaps_web": (
+        "Webapplikasjonene nedenfor ble ikke testet, eller ikke testet ferdig. At det mangler "
+        "funn for dem, betyr ikke at de er uten svakheter."
+    ),
+    "gaps_ssh": (
+        "Vertene nedenfor er oppført for SSH-innlogging i oppdraget, men den autentiserte "
+        "skanningen av dem ble ikke gjort eller ikke fullført. Manglende sikkerhetsoppdateringer "
+        "og andre svakheter som bare synes fra innsiden av en vert, kan ha blitt oversett der."
+    ),
+    "gaps_ssh_off": (
+        "Oppdraget ber om autentisert SSH-skanning (nivå {level}), men skannmalen {profile} slår "
+        "av SSH-innlogging, så Sussus logget ikke inn på noen vert. Manglende "
+        "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, kan "
+        "ha blitt oversett."
+    ),
+    "gaps_ssh_off_hosts": "Verter i denne skanningen som er oppført for SSH-innlogging: {hosts}.",
     "check_ran": "kjørt",
     "check_no_result": "ingen svar",
     "check_error": "feil",
@@ -968,6 +1042,15 @@ _NB: dict[str, str] = {
     ),
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
+    "ssh_gap_package_list": "pakkelisten ble ikke lest, eller bare delvis",
+    "ssh_gap_module_streams": "modulstrømmene ble ikke lest, så modulpakker ble ikke sjekket",
+    "ssh_gap_windows_inventory": "Windows-versjonen eller listen over oppdateringer ble ikke lest "
+    "i sin helhet",
+    "ssh_gap_windows_updates": (
+        "Sussus logget inn, men manglende Windows-oppdateringer kontrolleres ikke ennå"
+    ),
+    "ssh_gap_no_result": "ikke noe resultat registrert",
+    "ssh_status_not_in_scan": "ingen av de skannede vertene har denne adressen eller dette navnet",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
@@ -1127,6 +1210,7 @@ _NB: dict[str, str] = {
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",
     "app_tasks_none": "Alle oppgaver ble fullført.",
+    "stage_gap_pending": "ikke noe resultat registrert",
     "task_pending": "venter",
     "task_done": "fullført",
     "task_skipped": "hoppet over",
@@ -1174,6 +1258,41 @@ def _label(lang: Lang, prefix: str, value: str) -> str:
     """A label from the catalogue, or ``value`` itself when there is none (unknown code)."""
     text = CATALOGUES[lang].get(f"{prefix}_{value}")
     return value if text is None else text
+
+
+def _ssh_gap_text(lang: Lang, code: str) -> str:
+    """``SshGap.reason`` of an unfinished run: "<command>: <error>", or a code of its own."""
+    command, stopped, error = code.partition(": ")
+    if stopped:
+        return f"{command}: {label(lang, 'ssh_status', error)}"
+    return label(lang, "ssh_gap", code)
+
+
+def stage_status_text(lang: Lang, code: str) -> str:
+    """``StageGap.reason``: why a stage of the scan did not finish."""
+    if code == "pending":  # "pending" alone reads as if the scan were still at it
+        return t(lang, "stage_gap_pending")
+    status, _, detail = code.partition(": ")
+    text = status_label(lang, "task", status)
+    return f"{text} ({detail})" if detail else text
+
+
+def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | None = None) -> str:
+    """One line of a host's basis: why the level was suggested, with the examples.
+
+    ``names`` gives a finding title's text in the report's language."""
+    text = t(lang, f"verdict_reason_{reason.key}", count=reason.count)
+    # After a colon: several of these texts end in a parenthesis of their own.
+    if reason.key == "checks_incomplete":
+        return f"{text}: {'; '.join(stage_status_text(lang, e) for e in reason.examples)}"
+    if reason.key == "ssh_no_login":
+        return f"{text}: {'; '.join(label(lang, 'ssh_status', e) for e in reason.examples)}"
+    if reason.examples == ("windows_updates",):  # the run itself was whole
+        return _ssh_gap_text(lang, "windows_updates")
+    if reason.key == "ssh_incomplete":
+        return f"{text}: {'; '.join(_ssh_gap_text(lang, e) for e in reason.examples)}"
+    examples = [(names or {}).get(e, e) for e in reason.examples]
+    return f"{text} ({'; '.join(examples)})" if examples else text
 
 
 def severity_label(lang: Lang, severity: Severity) -> str:

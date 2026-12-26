@@ -112,7 +112,9 @@ hand-written files get the same rules:
   `hosts` must lie entirely inside the scope; the stage logs in only to addresses the port
   scan found with the SSH port open.
 - An address may appear under one target entry only. Two entries naming the same host
-  would mean two credentials for one host, which is guessing by configuration.
+  would mean two credentials for one host, which is guessing by configuration. What the
+  file cannot show is found at login time: every in-scope name that resolves to the address
+  counts, and a host that two entries name gets no login (`ambiguous_target`).
 - `level: inventory` or `config` needs at least one target; every target needs `user`,
   `credential`, and either `host_keys` or a top-level `known_hosts`.
 - `user` matches `^[a-z_][a-z0-9_.-]{0,31}$` (POSIX portable user names plus `.`), and is
@@ -142,7 +144,9 @@ SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,
 host-key source; never a secret). A resume with another effective plan is refused, as with
 profiles and the web plan. A resumed scan redoes a host's SSH stage as a whole if it did
-not finish (one login, so "partially done" is not worth tracking).
+not finish (one login, so "partially done" is not worth tracking). The names found for each
+address are stored with the scan, so a name that no longer resolves on the resume still
+counts.
 
 ### 2.4 Profiles
 
@@ -625,8 +629,18 @@ Findings use the existing `findings` table.
 - The method section lists the command table and says that logins leave records in the
   targets' logs (`auth.log`/`secure`, `wtmp`, `lastlog`).
 - Hosts listed for SSH where login did not happen are listed as coverage gaps with the
-  reason (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `ssh_port_closed`,
-  `connect_failed`, `timeout`, `level_off_in_profile`).
+  reason: any `status` but `ok` (the list is in `docs/report-format.md`, `ssh_hosts`). So is a
+  host where the run did not finish: a command failed and the rest were skipped, the package
+  list or the module streams were not read whole, or there is no record (also when the scan
+  died before its SSH stage). Such a host is never assessed as "most likely not vulnerable"
+  (`ssh.inventory.ssh_gaps`). A listed name or single address that none of the scan's hosts
+  has is a gap too.
+- `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile
+  turned SSH off (2.4), Coverage gaps says so once, names the profile and lists the hosts of
+  the scan that an `ssh.targets` entry names. It is read from the engagement copy and the
+  profile record stored with the scan, so reports made again for older scans say it too. It
+  does not change the host assessment (owner's decision, 2026-12-26): the operator chose the
+  profile, which is not a login that failed. JSON: `scan.ssh_not_run`.
 - JSON and CSV carry the same fields; the format doc (`docs/report-format.md`) gets them.
 
 ### 8.3 Diff

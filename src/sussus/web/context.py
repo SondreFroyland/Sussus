@@ -40,9 +40,11 @@ class WebContext:
         label: str,
         budget: int,
         cookie: str | None = None,
+        scope_name: str | None = None,
     ) -> None:
         """``cookie``: the operator's session (a Cookie header value) for this
-        origin, or None. It is sent with every request and never recorded."""
+        origin, or None. It is sent with every request and never recorded.
+        ``scope_name``: the in-scope name of an origin that is an address."""
         if budget < 0:
             raise ValueError("budget must not be negative")
         self._http = http
@@ -52,6 +54,7 @@ class WebContext:
         self.budget = budget
         self.requests = 0
         self._cookie = cookie
+        self._scope_name = scope_name
 
     async def fetch(
         self, url: WebUrl, *, max_body: int = 512 * 1024, check: str = "web-crawl"
@@ -71,6 +74,7 @@ class WebContext:
             follow_redirects=False,
             max_body=max_body,
             check=check,
+            scope_name=self._scope_name,
         )
 
     def audit_skip(self, skip: Skip) -> None:

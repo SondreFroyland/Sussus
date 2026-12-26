@@ -214,6 +214,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `port_budget`; `ScanPlan.port_rate` is now the rate with every address up). Checked in a
   network namespace with both engines, not on a real network (decision log "Port-scan budget
   shared by the hosts that are up").
+- Port sweep apart from service detection (2026-12-26): Nmap's TCP scan is two runs, mode
+  `sweep` (8 outstanding probes, no `-sV`) and `ports` (`-sV` on the open ports, at
+  `per_host_concurrency`); a failed second run keeps the open ports. Firewalled host 107 s ->
+  32 s for top-1000. Not run in the lab or on a real network (decision log "Port sweep and
+  service detection are two Nmap runs").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

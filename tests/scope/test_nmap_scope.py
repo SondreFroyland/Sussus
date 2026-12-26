@@ -16,6 +16,7 @@ import structlog
 from sussus.audit.log import AuditLog
 from sussus.discovery import nmap_scanner
 from sussus.discovery.base import Scanner, ScanTarget
+from sussus.discovery.connect_scanner import MAX_PORT_WORKERS
 from sussus.discovery.models import Host
 from sussus.discovery.nmap_scanner import DISCOVERY_CHUNK, NmapRunError, NmapScanner
 from sussus.discovery.nmap_xml import NmapRun, parse_nmap_xml
@@ -23,7 +24,7 @@ from sussus.engagement.models import Limits
 from sussus.net.backend import NmapCommand, ProcessResult
 from sussus.net.guarded import GuardedNet
 from sussus.net.nmap import FORBIDDEN_OPTIONS, NmapInfo, NmapOptionError, check_options
-from sussus.scan.plan import parse_ports
+from sussus.scan.plan import PortSpec, parse_ports
 from sussus.scope.addresses import IPNetwork, normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeDecision, ScopeGuard
 from tests.helpers import WINDOW_END, WINDOW_START, FakeBackend, fast_limiter, make_guard, make_net
@@ -247,7 +248,7 @@ class TestOnlyAuthorisedTargetsReachNmap:
         host = await scanner_for(backend, info=PRIVILEGED).scan_host(
             targets("10.20.0.5")[0], TOP_100
         )
-        assert [run_targets for _, run_targets in backend.nmap_runs] == [("10.20.0.5",)] * 2
+        assert [run_targets for _, run_targets in backend.nmap_runs] == [("10.20.0.5",)] * 3
         assert host.address == "10.20.0.5"
 
 
@@ -272,7 +273,7 @@ class TestTimeWindow:
         assert excinfo.value.decision.reason is reason
         assert backend.nmap_runs == []
 
-    async def test_window_closing_between_tcp_and_udp_stops_the_udp_run(self) -> None:
+    async def test_window_closing_during_the_sweep_stops_every_later_run(self) -> None:
         clock = [WINDOW_END - timedelta(minutes=1)]
         loaded_guard = make_guard(INCLUDE, EXCLUDE)
         guard = ScopeGuard(
@@ -281,7 +282,7 @@ class TestTimeWindow:
         backend = FakeBackend()
 
         def handler(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
-            clock[0] = WINDOW_END + timedelta(seconds=1)  # the TCP scan outlasts the window
+            clock[0] = WINDOW_END + timedelta(seconds=1)  # the sweep outlasts the window
             return everything_is_up(command, run_targets)
 
         backend.nmap_handler = handler
@@ -290,7 +291,7 @@ class TestTimeWindow:
             await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
         assert excinfo.value.decision.reason is Reason.DENIED_WINDOW_ENDED
         assert len(backend.nmap_runs) == 1
-        assert "-sU" not in backend.nmap_runs[0][0]
+        assert not {"-sU", "-sV"} & set(backend.nmap_runs[0][0])
 
 
 class TestCommandsThatReachTheBackend:
@@ -301,7 +302,7 @@ class TestCommandsThatReachTheBackend:
         await scanner.discover(targets("10.20.0.5", "fd00:20::10"))
         await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
         await scanner.scan_host(targets("fd00:20::10")[0], parse_ports("22,443"))
-        expected = 6 if info.privileged else 4
+        expected = 8 if info.privileged else 6  # sweep, -sV and as root UDP per host
         assert len(backend.nmap_runs) == expected
         return backend.nmap_runs
 
@@ -347,10 +348,14 @@ class TestCommandsThatReachTheBackend:
             else:
                 # 300 probes/s shared by 10 hosts scanned in parallel.
                 assert option_value(options, "--max-rate") == "30"
-                assert option_value(options, "--host-timeout") == "900s"
+                timeout = option_value(options, "--host-timeout")
+                # Service detection gets what the sweep left of the 900 s.
+                assert 890 <= float(timeout.removesuffix("s")) <= 900
                 assert "-Pn" in options
-                # Limits.per_host_concurrency, which defaults to 2.
-                assert option_value(options, "--max-parallelism") == "2"
+                # Limits.per_host_concurrency, which defaults to 2; the sweep,
+                # which opens no connection to a service, has its own cap.
+                cap = "2" if "-sV" in options else "8"
+                assert option_value(options, "--max-parallelism") == cap
 
     @pytest.mark.parametrize("info", [UNPRIVILEGED, PRIVILEGED])
     async def test_version_detection_is_capped_by_per_host_concurrency(
@@ -362,8 +367,11 @@ class TestCommandsThatReachTheBackend:
         backend.nmap_handler = everything_is_up
         scanner = scanner_for(backend, info=info, limits=Limits(per_host_concurrency=5))
         await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
-        assert len(backend.nmap_runs) == (2 if info.privileged else 1)
-        for options, run_targets in backend.nmap_runs:
+        (sweep, _), *detection = backend.nmap_runs
+        assert "-sV" not in sweep
+        assert option_value(sweep, "--max-parallelism") == "8"
+        assert len(detection) == (2 if info.privileged else 1)
+        for options, run_targets in detection:
             assert "-sV" in options
             assert option_value(options, "--max-parallelism") == "5"
             # Nmap counts the cap over the run; one target per run is what
@@ -383,24 +391,25 @@ class TestCommandsThatReachTheBackend:
         backend.nmap_handler = everything_is_up
         limits = Limits(port_scan_pps=5, max_hosts_parallel=64, host_timeout_s=60)
         await scanner_for(backend, limits=limits).scan_host(targets("10.20.0.5")[0], TOP_100)
-        ((options, _),) = backend.nmap_runs
+        (options, _), _ = backend.nmap_runs
         assert option_value(options, "--max-rate") == "1"
         assert option_value(options, "--host-timeout") == "60s"
 
     async def test_scan_types_follow_privileges(self) -> None:
         unprivileged = await self.all_runs(UNPRIVILEGED)
         assert not any({"-sS", "-sU", "-PE"} & set(options) for options, _ in unprivileged)
-        assert sum("-sT" in options for options, _ in unprivileged) == 2
+        assert sum("-sT" in options for options, _ in unprivileged) == 4
         privileged = await self.all_runs(PRIVILEGED)
         assert not any("-sT" in options for options, _ in privileged)
-        assert sum("-sS" in options for options, _ in privileged) == 2
+        assert sum("-sS" in options for options, _ in privileged) == 4
         assert sum("-sU" in options for options, _ in privileged) == 2
         assert sum("-PE" in options for options, _ in privileged) == 2
 
     async def test_port_specification_is_passed_on(self) -> None:
         runs = await self.all_runs(UNPRIVILEGED)
         assert option_value(runs[2][0], "--top-ports") == "100"
-        assert option_value(runs[3][0], "-p") == "22,443"
+        assert option_value(runs[3][0], "-p") == "80"  # -sV: what the sweep found open
+        assert option_value(runs[4][0], "-p") == "22,443"
 
     async def test_discovery_is_chunked(self) -> None:
         backend = FakeBackend()
@@ -481,10 +490,10 @@ class TestNmapOutputIsNotTrusted:
         assert host.address == "10.20.0.5"
         assert [s.port for s in host.services] == [22]
         assert not host.complete
-        assert host.note == "TCP scan: Nmap reported 1 host(s) that were not asked for"
+        assert host.note.startswith("TCP scan: Nmap reported 1 host(s) that were not asked for")
         events = audit_events(tmp_path / "audit.jsonl")
-        (record,) = [e for e in events if e["event"] == "nmap_unexpected_host"]
-        assert record["data"]["hosts"] == ["10.20.0.77"]
+        records = [e for e in events if e["event"] == "nmap_unexpected_host"]
+        assert [r["data"]["hosts"] for r in records] == [["10.20.0.77"]] * 2  # sweep and -sV
 
     async def test_another_hosts_ports_are_not_attributed_to_the_target(self) -> None:
         backend = FakeBackend()
@@ -636,9 +645,10 @@ class TestScanHostResults:
             return ok((FIXTURES / name).read_bytes())
 
         host, backend = await self.scan(handler, info=PRIVILEGED)
-        assert len(backend.nmap_runs) == 2
+        assert len(backend.nmap_runs) == 3
         assert "-sS" in backend.nmap_runs[0][0]
-        assert "-sU" in backend.nmap_runs[1][0]
+        assert {"-sS", "-sV"} <= set(backend.nmap_runs[1][0])
+        assert "-sU" in backend.nmap_runs[2][0]
         assert host.complete
         assert [(s.proto, s.port, s.state) for s in host.services] == [
             ("tcp", 22, "open"),
@@ -667,20 +677,21 @@ class TestScanHostResults:
         monkeypatch.setattr(nmap_scanner, "parse_nmap_xml", recording_parse)
         host, _ = await self.scan(everything_is_up, info=PRIVILEGED)
         assert host.complete
-        assert len(parsed_on) == 2  # the TCP run and the UDP run
+        assert len(parsed_on) == 3  # the sweep, service detection and the UDP run
         assert loop_thread not in parsed_on
 
     async def test_wsl_as_root_runs_a_connect_scan_and_no_udp_scan(self) -> None:
         host, backend = await self.scan(everything_is_up, info=WSL_ROOT)
-        assert len(backend.nmap_runs) == 1
-        assert "-sT" in backend.nmap_runs[0][0]
-        assert not {"-sS", "-sU"} & set(backend.nmap_runs[0][0])
+        assert len(backend.nmap_runs) == 2
+        for options, _ in backend.nmap_runs:
+            assert "-sT" in options
+            assert not {"-sS", "-sU"} & set(options)
         assert host.complete  # leaving out UDP is the engine's design, not a failure
 
     async def test_unprivileged_runs_no_udp_scan(self) -> None:
         _, backend = await self.scan(everything_is_up)
-        assert len(backend.nmap_runs) == 1
-        assert "-sU" not in backend.nmap_runs[0][0]
+        assert len(backend.nmap_runs) == 2
+        assert not any("-sU" in options for options, _ in backend.nmap_runs)
 
     async def test_a_run_only_contributes_ports_of_its_own_protocol(self) -> None:
         body = f"<ports>{open_port(80)}{open_port(53, 'udp')}</ports>"
@@ -753,7 +764,9 @@ class TestScanHostResults:
 
         host, _ = await self.scan(handler)
         assert not host.complete
-        assert host.note == "TCP scan: Nmap exited with status 1"
+        assert host.note == (
+            "TCP scan: Nmap exited with status 1; service detection: Nmap exited with status 1"
+        )
         assert [s.port for s in host.services] == [80]
 
     async def test_non_zero_exit_without_output(self) -> None:
@@ -820,6 +833,73 @@ class TestScanHostResults:
         host, _ = await self.scan(lambda c, t: ok(xml))
         assert not host.complete
         assert host.note == "TCP scan: Nmap reported an error: route failure"
+
+
+def detection_run(result: Handler) -> Handler:
+    """A sweep that finds 22 and 80 open; ``result`` answers the -sV run."""
+
+    def handler(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+        if "-sV" in command.options:
+            return result(command, run_targets)
+        body = f"<ports>{open_port(22, name='ssh')}{open_port(80)}</ports>"
+        return ok(nmap_xml([host_element(run_targets[0], reason="user-set", body=body)]))
+
+    return handler
+
+
+class TestServiceDetection:
+    """The -sV run after the sweep, on the open ports alone."""
+
+    async def scan(self, handler: Handler, ports: PortSpec = TOP_100) -> tuple[Host, FakeBackend]:
+        backend = FakeBackend()
+        backend.nmap_handler = handler
+        host = await scanner_for(backend).scan_host(targets("10.20.0.5")[0], ports)
+        return host, backend
+
+    def test_the_sweep_is_as_wide_as_the_connect_engine(self) -> None:
+        assert nmap_scanner.SWEEP_PARALLELISM == MAX_PORT_WORKERS
+
+    async def test_no_open_port_means_no_detection_run(self) -> None:
+        host, backend = await self.scan(
+            lambda c, t: ok((FIXTURES / "no_open_ports.xml").read_bytes())
+        )
+        assert len(backend.nmap_runs) == 1
+        assert host.complete
+
+    async def test_its_services_replace_the_sweeps(self) -> None:
+        def detected(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+            # 80 closed meanwhile (--open leaves it out), 3389 nobody asked about.
+            body = f"<ports>{open_port(22, name='telnet')}{open_port(3389)}</ports>"
+            return ok(nmap_xml([host_element(run_targets[0], reason="user-set", body=body)]))
+
+        host, backend = await self.scan(detection_run(detected))
+        assert option_value(backend.nmap_runs[1][0], "-p") == "22,80"
+        assert [(s.port, s.name) for s in host.services] == [(22, "telnet"), (80, "http")]
+        assert host.complete
+
+    async def test_a_failed_run_keeps_the_open_ports(self) -> None:
+        def timed_out(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+            xml = (FIXTURES / "host_timeout.xml").read_bytes()
+            return ok(xml.replace(b"10.20.0.9", run_targets[0].encode()))
+
+        def killed(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+            raise TimeoutError
+
+        for result, note in ((timed_out, "gave up"), (killed, "did not finish")):
+            host, _ = await self.scan(detection_run(result))
+            assert [(s.port, s.name) for s in host.services] == [(22, "ssh"), (80, "http")]
+            assert not host.complete
+            assert host.note.startswith("service detection: ")
+            assert note in host.note
+
+    async def test_more_scattered_ports_than_fit_a_command_line(self) -> None:
+        body = "<ports>" + "".join(open_port(p) for p in range(1, 10_001, 2)) + "</ports>"
+        host, backend = await self.scan(
+            lambda c, t: ok(nmap_xml([host_element(t[0], reason="user-set", body=body)])),
+            parse_ports("1-10000"),
+        )
+        assert len(host.services) == 5000
+        assert option_value(backend.nmap_runs[1][0], "-p") == "1-10000"
 
 
 class TestDiscoveryFailures:
@@ -920,7 +1000,7 @@ class TestPortRate:
             backend.nmap_runs.clear()
             assert scanner.share_port_budget(hosts) == float(rate)
             await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
-            assert len(backend.nmap_runs) == 2  # TCP and UDP
+            assert len(backend.nmap_runs) == 3  # sweep, service detection and UDP
             for options, _ in backend.nmap_runs:
                 assert option_value(options, "--max-rate") == rate
 

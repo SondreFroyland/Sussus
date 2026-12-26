@@ -232,7 +232,9 @@ Borderline checks that I want you to approve explicitly are listed in section 15
 - Per-host circuit breaker: after N consecutive timeouts/resets the host is backed off
   exponentially, then marked "degraded, remaining checks skipped" instead of being hammered.
 - Nmap is run with `--max-rate`, `--max-parallelism` and `--host-timeout` derived from the
-  engagement limits, timing template never above `-T3`, default version intensity.
+  engagement limits, timing template never above `-T3`, default version intensity. The TCP
+  port sweep has its own cap of 8 outstanding probes; version detection runs on the open
+  ports only, at `per_host_concurrency`.
 - Ctrl+C: first signal stops scheduling, cancels work in flight (which terminates Nmap) and
   persists state so the scan can be resumed. Second signal aborts immediately.
 - `--dry-run` only builds and prints the plan. The planning code has no access to a network
@@ -3396,4 +3398,26 @@ The design is in `docs/report-package-summary.md`. The owner approved it with th
 
 Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a real network, the lab, all 65535 ports.
 
-**Not changed.** `--max-parallelism` still comes from `per_host_concurrency` (2). On a host that drops probes it is the limit, not the rate: 1000 ports took 114 s at 300 probes/s with 2 outstanding probes, 33 s with 8 and 17 s with 20.
+**Left over.** On a host that drops probes, `--max-parallelism` 2 is the limit, not the rate. The next entry covers it.
+
+### Port sweep and service detection are two Nmap runs (2026-12-26)
+
+**Why.** One run did both, with `--max-parallelism` from `per_host_concurrency` (2) to bound the connections version detection opens. The same cap held the port sweep back. When a firewall drops probes, each one waits for its timeout, two at a time: 1000 ports took 114 s at 300 probes/s with 2 outstanding probes, 33 s with 8 and 17 s with 20.
+
+**What was built.** The owner approved a cap of 8 for the sweep.
+
+- **Sweep** (`build_command` mode `sweep`): no `-sV`, `--max-parallelism` 8 (`SWEEP_PARALLELISM`), or `per_host_concurrency` when that is higher. The connect engine already used 8. It applies at every speed, "gentle" included. The rate limit is unchanged.
+- **Service detection:** `-sV` on the ports the sweep found open, still at `per_host_concurrency`. No open port means no second run.
+- **Time:** detection gets what the sweep left of the host timeout, at least 60 s, so a host can run up to a minute past it.
+- **Failure:** when detection fails or times out, the open ports are kept with the port table's names and the host is marked incomplete. Before, the host lost every port.
+- **Audit:** the purposes are now `tcp port scan` and `tcp version detection`, two `nmap_start` records per host with open ports.
+- UDP and check scripts are unchanged.
+
+**Checked.** `sussus scan`, top-1000, Nmap 7.94 as root, network namespaces on one machine. The open ports were the same before and after.
+
+| Host | TCP before | TCP after |
+|---|---|---|
+| Drops every probe except to 22 and 80 | 106.5 s | 31.6 s |
+| Refuses closed ports (three runs each) | 8.6-8.7 s | about 8.8 s |
+
+Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. Not verified: a real network, the lab, WSL, devices that handle 8 half-open connections badly.

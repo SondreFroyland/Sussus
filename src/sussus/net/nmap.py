@@ -38,9 +38,9 @@ from sussus.net.backend import NmapCommand
 from sussus.scan.plan import PortSpec
 from sussus.scope.addresses import IPNetwork
 
-type NmapMode = Literal["discovery", "ports", "scripts", "udp"]
+type NmapMode = Literal["discovery", "sweep", "ports", "scripts", "udp"]
 
-_MODES: Final[frozenset[str]] = frozenset({"discovery", "ports", "scripts", "udp"})
+_MODES: Final[frozenset[str]] = frozenset({"discovery", "sweep", "ports", "scripts", "udp"})
 
 # TCP ports probed during host discovery. A host counts as up when any of them
 # answers, open (SYN/ACK) or closed (RST). The list is fixed so that discovery
@@ -669,8 +669,9 @@ def build_command(
 ) -> NmapCommand:
     """Build the Nmap invocation for one stage of a scan. Targets are added later.
 
-    ``discovery`` finds hosts that are up, ``ports`` scans TCP ports of a host
-    already known to be up and identifies services, ``udp`` does the same for
+    ``discovery`` finds hosts that are up, ``sweep`` finds the open TCP ports
+    of a host already known to be up, ``ports`` scans TCP ports and identifies
+    the services on them (``-sV``), ``udp`` does the same for
     the short fixed UDP list and needs raw sockets. ``scripts`` runs NSE
     scripts against known open TCP ports, without version detection.
 
@@ -718,19 +719,21 @@ def build_command(
         options += ["-sn", "-PS" + ",".join(str(p) for p in DISCOVERY_TCP_PORTS)]
         if info.privileged:
             options.append("-PE")
-    elif mode in ("ports", "scripts"):
+    elif mode in ("sweep", "ports", "scripts"):
         if ports is None:
             raise NmapOptionError("a port scan needs a port specification")
         if mode == "scripts" and not scripts:
             raise NmapOptionError("a script run needs at least one script")
-        # A script run checks a service that is already identified: version
+        # A sweep only finds open ports, so that its --max-parallelism can be
+        # higher than version detection's without opening more connections to
+        # a service. A script run checks a service that is already identified: version
         # detection again would only add probes (and once took 80 s of a
         # check's 60 s budget against an NLA-only RDP server).
         version = ["-sV"] if mode == "ports" else []
         options += ["-Pn", "-sS" if info.raw_port_scan else "-sT", *version]
         options += ["--host-timeout", host_timeout, *parallelism]
         options += ["--open", *_port_options(ports)]
-        if mode == "ports":
+        if mode != "scripts":
             options += ["--stats-every", STATS_EVERY]
     else:
         if not info.privileged:

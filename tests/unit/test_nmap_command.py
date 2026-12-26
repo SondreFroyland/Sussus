@@ -87,7 +87,7 @@ WSL_ROOT = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=True, wsl=True)
 TOP_1000 = parse_ports("top-1000")
 # The options every command carries; check_options accepts this list as it is.
 BASE_OPTIONS = ("-n", "-oX", "-", "-T3", "--max-rate", "10", "--max-retries", "2")
-MODES: tuple[nmap.NmapMode, ...] = ("discovery", "ports", "udp")
+MODES: tuple[nmap.NmapMode, ...] = ("discovery", "sweep", "ports", "udp")
 EXCLUSIONS: tuple[IPNetwork, ...] = (
     ipaddress.ip_network("10.20.0.1/32"),
     ipaddress.ip_network("10.20.0.200/29"),
@@ -110,7 +110,7 @@ def build(
     return build_command(
         info,
         mode=mode,
-        ports=ports if mode in ("ports", "scripts") else None,
+        ports=ports if mode in ("sweep", "ports", "scripts") else None,
         ipv6=ipv6,
         max_rate=max_rate,
         host_timeout_s=host_timeout_s,
@@ -466,6 +466,22 @@ class TestNumericInput:
     def test_ipv6_must_be_a_bool(self) -> None:
         with pytest.raises(NmapOptionError):
             build(ipv6="yes")  # type: ignore[arg-type]
+
+
+class TestSweep:
+    @pytest.mark.parametrize("info", [UNPRIVILEGED, PRIVILEGED])
+    def test_finds_open_ports_without_version_detection(self, info: nmap.NmapInfo) -> None:
+        options = build(info, mode="sweep", max_parallelism=8).options
+        assert not {"-sV", "-sU", "--script"} & set(options)
+        assert {"-Pn", "--open", "--stats-every", "--host-timeout"} <= set(options)
+        assert ("-sS" if info.privileged else "-sT") in options
+        # The same command otherwise: rate, retries, ports and timeout.
+        detection = build(info, mode="ports", max_parallelism=8).options
+        assert [o for o in detection if o != "-sV"] == list(options)
+
+    def test_needs_ports(self) -> None:
+        with pytest.raises(NmapOptionError, match="port specification"):
+            build(mode="sweep", ports=None)
 
 
 class TestParallelism:

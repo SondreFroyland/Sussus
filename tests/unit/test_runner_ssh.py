@@ -9,13 +9,16 @@ from pathlib import Path
 from typing import Any
 
 import asyncssh
+import pytest
 import yaml
 
-from sussus.audit.log import AuditLog
+from sussus.audit.log import AuditError, AuditLog
+from sussus.discovery.models import Host
 from sussus.engagement.models import parse_engagement
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import Command, CommandOutput, GuardedSsh, SshAuth, SshFailure
-from sussus.report.verdict import host_verdicts
+from sussus.plugins.engine import HostResult
+from sussus.report.verdict import host_verdicts, scan_ssh_gaps
 from sussus.scan.plan import build_plan, parse_ports
 from sussus.scan.runner import STAGE_SSH, ScanRunner, ScanSummary
 from sussus.scope.guard import ScopeGuard
@@ -35,12 +38,18 @@ DEBIAN = {
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, up: Sequence[str], level: str = "inventory") -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        up: Sequence[str],
+        level: str = "inventory",
+        hosts: Sequence[str] = ("10.20.0.0/29",),
+    ) -> None:
         data = engagement_dict(["10.20.0.0/29"], ())
         data["ssh"] = {
             "level": level,
             "targets": [
-                {"hosts": ["10.20.0.0/29"], "user": "scan", "credential": "ops",
+                {"hosts": list(hosts), "user": "scan", "credential": "ops",
                  "host_keys": [HOST_KEY]}
             ],
         }  # fmt: skip
@@ -57,6 +66,11 @@ class Harness:
             operator="test",
             engine="fake",
         )
+        # As service.scan does before the scan starts.
+        self.store.update_scan_info(
+            self.scan_id, ssh={"plan": self.loaded.engagement.ssh.plan().record()}
+        )
+        self.checks: Callable[[Host], Any] | None = None
         self.connect: Callable[[str], Any] = lambda ip: FakeSshConnection(DEBIAN)
         self.backend.ssh_handler = lambda permit, *_: self.connect(str(permit.ip))
 
@@ -79,6 +93,7 @@ class Harness:
                 ports=self.ports,
                 stop=self.stop,
                 clock=lambda: NOW,
+                checks=self.checks,
                 ssh=SshStage(ssh, eng.scope.include_hostnames),
             ).run(resume=resume)
 
@@ -91,6 +106,13 @@ class Harness:
             v.host.address: (v.level, [(r.key, r.examples) for r in v.suggested.reasons])
             for v in host_verdicts(self.store, self.scan_id, NOW.date())
         }
+
+    def gaps(self) -> list[tuple[str, str, str]]:
+        store, scan = self.store, self.scan_id
+        gaps = scan_ssh_gaps(
+            store.ssh_hosts(scan), store.tasks(scan), store.hosts(scan), store.scan_info(scan)
+        )
+        return [(g.host, g.key, g.reason) for g in gaps]
 
     def ssh_tasks(self) -> dict[str, str]:
         return {t.target: t.status for t in self.store.tasks(self.scan_id) if t.stage == STAGE_SSH}
@@ -122,6 +144,60 @@ async def test_inventory_and_failed_login_are_stored(tmp_path: Path) -> None:
     assert results == {"10.20.0.2": "ok", "10.20.0.3": "auth_failed", "10.20.0.4": "timeout"}
     assert {r["ip"] for r in h.records("ssh_host_done")} == set(results)
     assert any("10.20.0.3: ssh login not done (auth_failed)" in n for n in summary.notes)
+
+
+async def test_a_scan_that_dies_before_the_ssh_stage_leaves_a_gap(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2"])
+
+    async def checks(host: Host) -> HostResult:
+        raise AuditError("disk full")
+
+    h.checks = checks
+    with pytest.raises(AuditError):
+        await h.run()
+    # No login was queued yet; the plan stored with the scan says there should be one.
+    assert h.ssh_tasks() == {} and h.store.ssh_hosts(h.scan_id) == []
+    assert h.assessment() == {
+        "10.20.0.2": ("somewhat_vulnerable", [("ssh_incomplete", ("no_result",))])
+    }
+
+
+async def test_a_listed_host_that_is_down_is_a_gap(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2"], hosts=["10.20.0.2", "10.20.0.3"])
+    assert (await h.run()).status == "completed"
+    assert h.gaps() == [("10.20.0.3", "ssh_no_login", "not_in_scan")]
+    assert h.assessment() == {"10.20.0.2": ("likely_not_vulnerable", [])}
+    # In a network most addresses are unused: only the hosts that are up count.
+    (tmp_path / "net").mkdir()
+    h = Harness(tmp_path / "net", up=["10.20.0.2"])
+    assert (await h.run()).status == "completed" and h.gaps() == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "gap"),
+    [
+        ((FIXTURES / "alma8-nodejs20" / "rpm-modules").read_bytes(), None),
+        ((1, b""), "module_streams"),
+        ((None, b""), "module_streams"),
+        (b"cut at the limit " * 100_000, "module_streams"),
+        (SshFailure("timeout", "rpm-modules"), "rpm-modules: timeout"),
+    ],
+)
+async def test_module_streams_not_read_are_a_gap(
+    tmp_path: Path, answer: Any, gap: str | None
+) -> None:
+    lab = FIXTURES / "alma8-nodejs20"
+    h = Harness(tmp_path, up=["10.20.0.2"])
+    h.connect = lambda ip: FakeSshConnection(
+        {
+            "os-release": (lab / "os-release").read_bytes(),
+            "uname": b"Linux 4.18.0-553.el8_10.x86_64 x86_64\n",
+            "rpm": (lab / "packages").read_bytes(),
+            "rpm-modules": answer,
+        }
+    )
+    await h.run()
+    assert h.gaps() == ([] if gap is None else [("10.20.0.2", "ssh_incomplete", gap)])
 
 
 async def test_a_windows_host_is_a_result_without_findings(tmp_path: Path) -> None:

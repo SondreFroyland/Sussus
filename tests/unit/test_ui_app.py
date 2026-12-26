@@ -555,7 +555,7 @@ def test_a_failed_ssh_login_shows_in_the_assessment(ui: UiApp, tmp_path: Path) -
     store.save_ssh_host(scan, "10.20.0.4", SshHostResult("10.20.0.4", "auth_failed").record())
     store.close()
     page = body(get(ui, f"/scans/{eid}/{scan}"))
-    assert "Listed for SSH login, but Sussus did not log in (authentication failed)" in page
+    assert "Listed for SSH login, but Sussus did not log in: authentication failed" in page
     assert "Most likely not vulnerable</span>" not in page
 
 

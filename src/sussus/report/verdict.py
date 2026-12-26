@@ -11,8 +11,11 @@ from datetime import date
 from typing import Any
 
 from sussus.discovery.models import Host
+from sussus.engagement.ssh import single_address
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, assess
+from sussus.scope.addresses import normalize_ip
+from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import SshGap, ssh_gaps
 from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord
 
@@ -56,10 +59,35 @@ def open_findings(findings: list[Finding], triage: dict[str, TriageRecord]) -> l
     ]
 
 
-def scan_ssh_gaps(records: list[dict[str, Any]], tasks: list[TaskRecord]) -> list[SshGap]:
-    """The scan's SSH gaps, from its host records and the hosts queued for the SSH stage
-    (tasks of ``scan.runner.STAGE_SSH``)."""
-    return ssh_gaps(records, [task.target for task in tasks if task.stage == "ssh"])
+def scan_ssh_gaps(
+    records: list[dict[str, Any]],
+    tasks: list[TaskRecord],
+    hosts: list[Host],
+    info: dict[str, Any],
+) -> list[SshGap]:
+    """The scan's SSH gaps. The hosts it was to log in to are those queued for the SSH
+    stage (tasks of ``scan.runner.STAGE_SSH``) and those the SSH plan names.
+
+    The plan (``info``, the store's ``scan_info``) is stored when the scan starts, the
+    queue only after the checks: a scan that died before that has no queue. A listed
+    name or single address that none of the hosts has is a gap of its own; a network
+    or range is not, since most of its addresses are normally unused."""
+    listed = {task.target for task in tasks if task.stage == "ssh"}
+    unmatched: list[str] = []
+    plan = (info.get("ssh") or {}).get("plan") or {}
+    addresses = [(host.address, normalize_ip(host.address)) for host in hosts]
+    for raw in (raw for entry in plan.get("targets") or [] for raw in entry["hosts"]):
+        target = parse_target(raw)
+        if isinstance(target, HostnameTarget):
+            found = [host.address for host in hosts if target.name in host.hostnames]
+            single = True
+        else:
+            found = [address for address, ip in addresses if target.contains(ip)]
+            single = single_address(target) is not None
+        listed.update(found)
+        if single and not found:
+            unmatched.append(raw)
+    return ssh_gaps(records, listed, unmatched)
 
 
 def assess_hosts(
@@ -79,11 +107,14 @@ def assess_hosts(
 
 def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[HostVerdict]:
     """Every host of the scan, in address order, with its suggestion and override."""
+    hosts = store.hosts(scan_id)
     return assess_hosts(
-        store.hosts(scan_id),
+        hosts,
         store.findings(scan_id),
         store.check_runs(scan_id),
-        scan_ssh_gaps(store.ssh_hosts(scan_id), store.tasks(scan_id)),
+        scan_ssh_gaps(
+            store.ssh_hosts(scan_id), store.tasks(scan_id), hosts, store.scan_info(scan_id)
+        ),
         store.active_triage(today),
         store.verdicts(scan_id),
     )

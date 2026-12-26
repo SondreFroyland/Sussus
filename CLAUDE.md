@@ -222,8 +222,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   and service detection are two Nmap runs").
 - SSH coverage gaps (2026-12-26): a host listed for SSH whose login did not happen or whose run
   did not finish is a coverage gap in the report and never "most likely not vulnerable"
-  (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Unit tests only, not
-  run in the lab (decision log "A missing SSH login is a coverage gap").
+  (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Lab job green on
+  `wsl-lab` (423fc2e), but its tests do not look at the new reasons (decision log "A missing SSH
+  login is a coverage gap").
 - SSH off by profile (2026-12-26): Coverage gaps says when the profile turned off the SSH login
   the engagement asks for (`ReportData.ssh_not_run`, JSON `scan.ssh_not_run`); the assessment
   does not count it (owner's choice). Unit tests only (decision log "SSH turned off by the scan
@@ -295,8 +296,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
+  recommended). Built: only the first step of phase W1. A server named `OpenSSH_for_Windows_` is left
+  before the login (`windows_not_supported`, `net/ssh.py::_Client.begin_auth`); a Windows `uname`
+  (`*_NT`), or no answer to `os-release` and `uname`, ends the run (`ssh/stage.py`). Next: the rest of
+  W1 (eight `reg.exe` commands, parser, end of life, account guide). Facts: `docs/data-sources.md`,
+  "MSRC (Windows updates)" and "Windows over SSH".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
-- Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
+- Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
+  the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide

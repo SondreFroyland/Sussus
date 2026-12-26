@@ -15,6 +15,9 @@ Three barriers, each in one place:
 * The host key is checked against the engagement's pins and the known_hosts
   file before any credential is sent. There is no accept-any mode.
 
+A server that names itself OpenSSH for Windows is left before the login:
+every command in the table is written for Linux (docs/ssh-windows.md).
+
 Every failure leaves this module as a fixed reason code (:data:`REASONS`):
 asyncssh's own messages can quote paths, key comments or server banners, so
 they never reach a log, the store or the audit.
@@ -64,6 +67,9 @@ SUDO_PREFIX = b"sudo: "
 LOGIN_TIMEOUT = 30.0
 MAX_KNOWN_HOSTS = 4 * 1024 * 1024
 MAX_KEY_FILE = 64 * 1024
+# How Microsoft's OpenSSH server starts its name; no setting removes it
+# (docs/data-sources.md, "Windows over SSH").
+WINDOWS_SERVER = "OpenSSH_for_Windows_"
 
 REASONS: Final = frozenset(
     {
@@ -75,6 +81,7 @@ REASONS: Final = frozenset(
         "protocol_error",
         "credential_unavailable",  # the agent key was not in the agent
         "refused",  # no login permit (scope, window, a second attempt)
+        "windows_not_supported",  # OpenSSH for Windows: no user name or credential sent
     }
 )
 
@@ -251,11 +258,30 @@ def password_credential(name: str, password: str) -> SshAuth:
 # -- the live connection (LiveBackend.ssh_connect) ------------------------------------
 
 
+class _WindowsServer(asyncssh.DisconnectError):
+    def __init__(self) -> None:
+        super().__init__(asyncssh.DISC_BY_APPLICATION, "Windows is not supported")
+
+
 class _Client(asyncssh.SSHClient):
-    """Remembers the key a server offered when it was not trusted."""
+    """Remembers the key a server offered when it was not trusted, and ends the
+    connection to a Windows server before the login."""
 
     def __init__(self) -> None:
         self.offered = ""
+        self._conn: asyncssh.SSHClientConnection | None = None
+
+    def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
+        self._conn = conn
+
+    def begin_auth(self, username: str) -> None:
+        # Called when the host key is verified and the encryption is on, before
+        # the first message that names the user. A login would be for nothing,
+        # and the first one creates a profile on the host.
+        assert self._conn is not None
+        version = str(self._conn.get_extra_info("server_version") or "")  # "SSH-2.0-<name>"
+        if version.split("-", 2)[-1].startswith(WINDOWS_SERVER):
+            raise _WindowsServer
 
     def validate_host_public_key(self, host: str, addr: str, port: int, key: Any) -> bool:
         self.offered = _fingerprint(key)
@@ -428,6 +454,8 @@ async def open_ssh(
         conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
     except asyncssh.HostKeyNotVerifiable:
         raise SshFailure("host_key_mismatch", client.offered) from None
+    except _WindowsServer:
+        raise SshFailure("windows_not_supported") from None
     except asyncssh.PermissionDenied:
         raise SshFailure("auth_failed") from None
     except TimeoutError:

@@ -67,7 +67,7 @@ from sussus.discovery.ports import (
 from sussus.engagement.models import Limits
 from sussus.net.guarded import GuardedNet
 from sussus.ratelimit.limiter import Clock, HostDegradedError, RateLimiter, Sleep, TokenBucket
-from sussus.scan.plan import PortSpec
+from sussus.scan.plan import PortSpec, port_rate_per_host
 from sussus.scope.guard import PERMIT_TTL, PermitError
 
 # The label on every audit record this engine causes.
@@ -128,7 +128,9 @@ def port_scan_limiter(
 
     ``port_rate`` is the plan's share per host (``ScanPlan.port_rate``: the
     budget over the hosts that can be scanned at once); 0 splits it over
-    ``max_hosts_parallel``.
+    ``max_hosts_parallel``. It holds during discovery; after that
+    ``ConnectScanner.share_port_budget`` splits the budget over the hosts
+    that are up, which is why this limiter is adjustable.
 
     Only the composition root can build the ``GuardedNet`` itself, because
     that takes the raw backend.
@@ -138,6 +140,7 @@ def port_scan_limiter(
         per_host_rps=port_rate or limits.port_scan_pps / limits.max_hosts_parallel,
         per_host_concurrency=MAX_PORT_WORKERS,
         failure_threshold=_BREAKER_OFF,
+        adjustable=True,
         clock=clock,
         sleep=sleep,
     )
@@ -327,6 +330,11 @@ class ConnectScanner:
         return None
 
     # --- port scan -----------------------------------------------------------
+
+    def share_port_budget(self, hosts: int) -> float:
+        rate = port_rate_per_host(self._limits, hosts, deferred=False)
+        self._net.limiter.set_per_host_rps(rate)
+        return rate
 
     async def scan_host(
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None

@@ -51,6 +51,14 @@ class Scanner(Protocol):
         """
         ...
 
+    def share_port_budget(self, hosts: int) -> float:
+        """Split ``port_scan_pps`` over the ``hosts`` about to be port-scanned.
+
+        Called once, before the first ``scan_host``, with every host the port
+        stage will scan. Returns the probes per second each host gets.
+        """
+        ...
+
     async def scan_host(
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
     ) -> Host:

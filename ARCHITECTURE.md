@@ -3373,3 +3373,27 @@ The design is in `docs/report-package-summary.md`. The owner approved it with th
 - **Unchanged:** findings, tiles, JSON and CSV rows, and the diff. JSON gets `ssh_hosts[].package_summary`.
 
 **Print.** Chromium does not print the content of a closed `<details>`. The print stylesheet opens it with `::details-content`. This was checked in Chromium 158: 12 of 12 articles printed with the rule, 7 without it.
+
+### Port-scan budget shared by the hosts that are up (2026-12-26)
+
+**Why.** The budget was split over `min(max_hosts_parallel, planned addresses)` before discovery. A `/24` with one live host scanned it at a tenth of `port_scan_pps` and left the rest unused. All 65535 ports then need 36 minutes at the default limits, past the host timeout of 15, and the host lost every port.
+
+**What was built.** After discovery the runner calls `Scanner.share_port_budget` with the number of hosts it is about to port-scan. The rate per host becomes `port_scan_pps / min(max_hosts_parallel, hosts up)`.
+
+- **The total is unchanged.** The hosts scanned at once never exceed `port_scan_pps` together. One host can now get all of it, as a one-host plan already allowed. Ten or more live hosts get the same rate as before.
+- **Resume** counts the hosts that are left. Names resolved at scan time count as the addresses that are up.
+- **Connect engine.** The rate sits in the port scan's limiter, which is the only one built `adjustable`. The limiter for checks and web requests refuses the change, so `per_host_rps` stays what the engagement says.
+- **Audit.** The new record `port_budget` states the hosts and the rate per host.
+- **Dry run and preview** cannot know which hosts are up. They show the rate with every address up, and the host-timeout warning says so.
+
+**Checked.** Scans of one live host among 17 addresses, default limits, a network namespace on one machine (no latency), Nmap 7.94 as root. The open ports and the number of findings were the same before and after:
+
+| Scan | Before | After |
+|---|---|---|
+| Nmap TCP scan, top-1000 | 38.6 s | 8.6 s |
+| Nmap TCP scan, 1-6000 | 205.3 s | 25.3 s |
+| Connect engine, port stage, 1-1000 | 34.1 s | 3.7 s |
+
+Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a real network, the lab, all 65535 ports.
+
+**Not changed.** `--max-parallelism` still comes from `per_host_concurrency` (2). On a host that drops probes it is the limit, not the rate: 1000 ports took 114 s at 300 probes/s with 2 outstanding probes, 33 s with 8 and 17 s with 20.

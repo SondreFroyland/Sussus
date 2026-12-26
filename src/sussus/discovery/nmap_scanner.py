@@ -43,7 +43,7 @@ from sussus.net.nmap import (
     NmapInfo,
     build_command,
 )
-from sussus.scan.plan import PortSpec
+from sussus.scan.plan import PortSpec, port_rate_per_host
 from sussus.scope.addresses import IPAddress, IPNetwork, normalize_ip
 
 log = structlog.get_logger(__name__)
@@ -146,7 +146,8 @@ class NmapScanner:
         port_rate: float = 0.0,
     ) -> None:
         self._net = net
-        # Probes per second for one host (ScanPlan.port_rate); 0: the budget
+        # Probes per second for one host. The plan's rate (ScanPlan.port_rate)
+        # until share_port_budget knows how many hosts are up; 0: the budget
         # split over max_hosts_parallel.
         self._port_rate = port_rate
         self._info = info
@@ -387,6 +388,10 @@ class NmapScanner:
             # state means Nmap did not scan the host's ports.
             return host, f"{label}: Nmap reported the host as {host.state}"
         return host, ""
+
+    def share_port_budget(self, hosts: int) -> float:
+        self._port_rate = port_rate_per_host(self._limits, hosts, deferred=False)
+        return self._port_rate
 
     async def scan_host(
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None

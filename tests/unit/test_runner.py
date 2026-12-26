@@ -36,6 +36,11 @@ class FakeScanner:
         self.finished: dict[str, asyncio.Event] = {}
         self.fail: set[str] = set()
         self.cancelled: list[str] = []
+        self.budget_shared_over: list[int] = []
+
+    def share_port_budget(self, hosts: int) -> float:
+        self.budget_shared_over.append(hosts)
+        return 300 / hosts
 
     def describe(self) -> str:
         return "fake scanner"
@@ -140,10 +145,12 @@ async def test_full_scan(tmp_path: Path) -> None:
     assert h.events() == [
         "scan_start",
         "discovery_done",
+        "port_budget",
         "host_scanned",
         "host_scanned",
         "scan_end",
     ]
+    assert h.scanner.budget_shared_over == [2]  # the hosts up, not the 7 addresses
     assert verify_audit_log(h.audit_path).ok
     scan = h.store.get_scan(h.scan_id)
     assert scan is not None
@@ -176,6 +183,7 @@ async def test_stop_cancels_work_in_flight_and_resume_finishes_it(tmp_path: Path
     assert [a for a, _ in h.scanner.scanned] == ["10.20.0.2", "10.20.0.3"]  # .2 not rescanned
     assert [host.address for host in resumed.hosts] == ["10.20.0.2", "10.20.0.3"]
     assert "scan_resume" in h.events()
+    assert h.scanner.budget_shared_over == [2, 1]  # the resume has one host left
 
 
 async def test_window_closing_mid_scan_pauses_and_cancels(tmp_path: Path) -> None:

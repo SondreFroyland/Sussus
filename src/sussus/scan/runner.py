@@ -309,6 +309,13 @@ class ScanRunner:
     async def _scan_ports(self, targets: Sequence[ScanTarget]) -> None:
         if not targets or self._should_stop():
             return
+        # Discovery has told which hosts are up: an address range with one
+        # live host gives that host the whole budget, not a tenth of it.
+        rate = self._scanner.share_port_budget(len(targets))
+        self._audit.write(
+            "port_budget",
+            {"scan_id": self._scan_id, "hosts": len(targets), "probes_per_second_per_host": rate},
+        )
         gate = asyncio.Semaphore(self._parallel)
 
         async def all_hosts() -> None:

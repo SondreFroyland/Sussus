@@ -909,6 +909,21 @@ class TestPortRate:
         (options, _), *_ = backend.nmap_runs
         assert option_value(options, "--max-rate") == "300"
 
+    async def test_the_budget_is_shared_by_the_hosts_that_are_up(self) -> None:
+        backend = FakeBackend()
+        backend.nmap_handler = everything_is_up
+        guard = make_guard(INCLUDE, EXCLUDE)
+        scanner = NmapScanner(
+            make_net(guard, backend), PRIVILEGED, LIMITS, exclusions(guard), port_rate=30
+        )
+        for hosts, rate in ((1, "300"), (3, "100"), (10, "30"), (200, "30")):
+            backend.nmap_runs.clear()
+            assert scanner.share_port_budget(hosts) == float(rate)
+            await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
+            assert len(backend.nmap_runs) == 2  # TCP and UDP
+            for options, _ in backend.nmap_runs:
+                assert option_value(options, "--max-rate") == rate
+
     async def test_without_it_the_budget_is_split_over_the_maximum(self) -> None:
         backend = FakeBackend()
         backend.nmap_handler = everything_is_up

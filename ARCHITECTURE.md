@@ -3621,3 +3621,27 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - A scan made before `scan_info` (store schema 1) does not say whether it had checks, so only its queue counts.
 
 **Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, two names for one address, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. The lab job passed on `wsl-lab` (39b102d: 30 passed, 4 skipped, pytest 34 minutes). Its tests do not look at the new reasons.
+
+### A silent RDP server is no proof of NLA (2026-12-26)
+
+**Why.** `rdp-no-nla` returned "no finding" for every answer it did not understand: no script output, a table without protocols, a closed connection, bytes that are not an X.224 confirm, every failure code except 2 (standard RDP security only, a finding). The engine records that as `ran`. The coverage section then showed no gap, and `matching.windows` wrote "RDP requires NLA (rdp-no-nla ran and found it enforced)" on the BlueKeep guess (CVE-2019-0708). Reproduced with real scans of stand-in servers on loopback: one that closes the connection, one that never answers, one that sends an SSH banner and one that refuses every protocol were all said to require NLA.
+
+**The check.** "No finding" now means that the answer showed NLA. Two answers do:
+
+- the table of Nmap's `rdp-enum-encryption` has `CredSSP (NLA): SUCCESS` and neither `Native RDP` nor `SSL`;
+- the check's own request, which offers only TLS, is refused with failure code 5, HYBRID_REQUIRED_BY_SERVER.
+
+Everything else raises `NoResult` with the reason. What counts as a finding is unchanged, and so is what the check sends.
+
+**The failure codes** were read in MS-RDPBCGR 2.2.1.2.2 (2026-12-26). Only code 5 asks for CredSSP. The task also named "HYBRID_REQUIRED with early user auth", but there is no such failure code: early user authorisation exists only as a protocol to request or select (PROTOCOL_HYBRID_EX). The nearest name is code 6, SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER, which asks for TLS with a client certificate. Code 7 asks for Entra ID. Neither is CredSSP, so both are `no_result`.
+
+**The BlueKeep guess.** A run that could not tell, failed or did not run gives "Whether RDP requires NLA is unknown", with the reason, as the Print Spooler rule does. Before, a check that did not run (no Nmap) added nothing. The check runs per port and the guess is about the host, so such a run on one port also outweighs NLA seen on another. A port found to accept connections without NLA still decides.
+
+**Effect.** Hosts whose RDP answers cannot be read get a coverage gap, so they are at least "somewhat vulnerable". A scan made before this change keeps its `ran` records and its notes; only a new scan corrects them.
+
+**Known limits.**
+
+- Nmap 7.94 prints nothing when the server refuses every protocol, so the reason is then only "rdp-enum-encryption printed nothing". The check does not send its own request in that case, as before.
+- A missing row in the table is read as a refusal. That holds for the script of Nmap 7.94, which ends with an error text when a request gets no readable answer. Other versions were not read.
+
+**Checked.** Unit tests, with three new recordings of the stand-ins; the new tests fail on the old code. `sussus scan` with Nmap 7.94, old and new code against the same six stand-ins (the lab's Windows 6.1.7601 replay on port 445 gave the BlueKeep guess): the four above went from `ran` to `no_result`, each with its reason in the report's Coverage gaps and in the note, while the one that requires NLA and the one that accepts TLS came out as before. The three RDP lab hosts (.102-.104), built from the lab's Dockerfiles in a scratch network and scanned from the host: both xrdp servers are found, and FreeRDP with NLA only is `ran` without a finding. Not verified: the lab's own test run, a Windows host.

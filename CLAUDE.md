@@ -247,6 +247,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
   `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
   not finish are a coverage gap").
+- RDP without an answer (2026-12-26): `rdp-no-nla` gives no finding only when the answer shows NLA
+  (the script's table, or failure code 5 to its own request); anything else is `no_result`, and the
+  BlueKeep note then says NLA is unknown. Checked with Nmap 7.94 against stand-ins and the three RDP
+  lab images in a scratch network; not in the lab job (decision log "A silent RDP server is no proof
+  of NLA").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

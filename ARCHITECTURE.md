@@ -3495,6 +3495,33 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
 - A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2, not built): it has no SSH records.
 
-**Known limit.** When two in-scope names resolve to one address, the runner keeps the last one. If the `ssh` section lists only the other, Sussus does not log in. Coverage gaps then names the listed name, but the host itself can still be "most likely not vulnerable", because nothing stored links the two. The fix is to log in, which changes what a scan does, so it is not made here.
+**Known limit, since fixed** (next entry). When two in-scope names resolved to one address, the runner kept the last one. If the `ssh` section listed only the other, Sussus did not log in. Coverage gaps named the listed name, but the host itself could still be "most likely not vulnerable", because nothing stored linked the two. In a scan made before the fix it still can.
 
 **Checked.** A review of the first version, with three readers and each finding reproduced through the real runner, found the scan that dies before its SSH stage, the listed host that is down, the unread module streams and the limit above. Unit tests: every login result, an early stop, a scan that dies during the checks and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above and the review: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.
+
+### Every in-scope name of an address is kept (2026-12-26)
+
+**Why.** `ScanRunner._register_targets` kept one name per address: the last one in `scope.include` that resolved to it. The SSH stage matches `ssh.targets` on a host's names, so a dropped name gave three faults, each reproduced through the real runner:
+
+- **A login silently skipped.** `ssh.targets` listed the dropped name: no login, no task, no record, no note. Swapping the names in `scope.include` made the login happen.
+- **A guess between credentials.** Two entries named the host, each by its own name. Sussus logged in with the entry of the last name. Section 2.2 of `docs/ssh-auth-scanning.md` forbids that, and rule 3 allows one credential per host.
+- **A resume that differed.** After a stop while names were being resolved, the resume registered the address a second time, under its name. The host was port-scanned twice, and the scan that finished last decided whether the name was kept.
+
+**What was built.** An address has one discovery task and one port scan, and `Host.hostnames` holds every in-scope name that resolves to it.
+
+- **SSH:** the login happens when any of the names is listed, with that entry's account. A host that two entries name, through two names or a name and an address, is `ambiguous_target` and gets no login.
+- **SNI and Host are unchanged.** The name listed last is still the first in `Host.hostnames`. The engines, the checks and the `hostname` of findings use the first one.
+- **Resume:** the names are stored with the scan (`names` in `scan_info`: address to names). A resume adds what it resolves to them and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
+- **Report:** the host lists all its names, so Coverage gaps no longer calls such a name "not in scan".
+
+**Not chosen: preferring the name `ssh.targets` lists.** It is a smaller change, but it cannot see that two entries name the host. It would also change SNI and Host in the checks because of an unrelated section, so findings would differ from an earlier scan of the same host.
+
+**Web stage.** A web target listed by any name of the host now covers its service on that port (`WebStage.targets`), as its rule says. Before, a target listed by the dropped name did not count, and the service was also crawled passively at its address. That extra crawl is gone. Where the address answers with another site than the listed name does, that site is now crawled only if it is listed as a target.
+
+**Left over.**
+
+- The checks still use one name per address: `tls-cert-hostname-mismatch` and `dns-zone-transfer` look at the first name only.
+- `ssh.known_hosts` is searched by address and by one name, the first that the entry lists. If the file has the key under another name of the same entry, the login ends as `host_key_unknown`, which is recorded and is a coverage gap.
+- Seen while testing, older than this change: when a host is in scope only through a name, a check that sends HTTP to its address is refused (`not listed in scope.include`), and the rest of the host's checks are skipped with a note.
+
+**Checked.** Unit tests through the runner: both orders, with and without the address in scope, two entries (two names, name and address), one entry with both names, a stop after each lookup, a name that stops resolving, a name first resolved on the resume, a scan an older version began, and a narrowed scope. They fail on the old runner. `sussus scan` with the connect engine in a network namespace, old and new code side by side: the login happens in both orders and not with two entries, and the server saw the same SNI and Host values, as often, with the same seven findings. Not verified: Nmap with two names, the lab, a real network.

@@ -119,7 +119,8 @@ null. The full engagement file is deliberately not included.
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
 `up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
-stopped early.
+stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
+one used for SNI and Host, and the `hostname` of findings. Scans an earlier version made kept one.
 
 ### `findings`
 

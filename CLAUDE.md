@@ -225,6 +225,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Lab job green on
   `wsl-lab` (423fc2e), but its tests do not look at the new reasons (decision log "A missing SSH
   login is a coverage gap").
+- Names per address (2026-12-26): a host keeps every in-scope name that resolves to it (`names` in
+  `scan_info`; SNI and Host use the first, the one listed last in `scope.include`), so an SSH login
+  no longer depends on the order of the names, and two entries through two names are
+  `ambiguous_target`. One task per address, also on resume. Checked in a network namespace with the
+  connect engine; not in the lab (decision log "Every in-scope name of an address is kept").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

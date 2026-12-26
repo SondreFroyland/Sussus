@@ -152,6 +152,18 @@ def test_only_a_hotpatch_has_a_row() -> None:
     assert judge(updates, "CVE-2026-0001", 300).answer == "fixed"
 
 
+def test_a_hotpatch_that_is_installed_beside_the_months_own() -> None:
+    """KB5123607 of August 2026: its rows call it a hotpatch. KB5123273 is the same for hosts
+    with ordinary updates, and the next baseline has both."""
+    updates, cve = line("11-25h2"), "CVE-2026-6726"
+    assert updates.hotpatch_month_at(9165) == updates.hotpatch_month_at(9106) == "2026-08"
+    assert judge(updates, cve, 9106, 8875) == Verdict(
+        "undecided", "separate", ("5123273", "5123607")
+    )
+    assert judge(updates, cve, 9911, 9711).answer == "fixed"  # in the next baseline
+    assert judge(updates, cve, 9168).answer == "fixed"  # ordinary updates
+
+
 ROLLUP = "Package_for_RollupFix~31bf3856ad364e35~amd64~~26100.{}.1.1"
 HOTPATCH = "Package_for_HotpatchFix_{0}~31bf3856ad364e35~amd64~~26100.{0}.1.16"
 
@@ -160,12 +172,34 @@ HOTPATCH = "Package_for_HotpatchFix_{0}~31bf3856ad364e35~amd64~~26100.{0}.1.16"
     ("revision", "packages", "how"),
     [
         (34034, [ROLLUP.format(1742), ROLLUP.format(34034)], Installed("ordinary")),
-        (33222, [HOTPATCH.format(33222), ROLLUP.format(33158)], Installed("hotpatch", 33158)),
-        # Downloaded, never installed: below the revision, but not a baseline.
+        (
+            33922,
+            [HOTPATCH.format(33922), ROLLUP.format(33650)],
+            Installed("hotpatch", 33650, hotpatched=True),
+        ),
+        # Downloaded, never installed: the rows have a hotpatch beside it.
+        (
+            33922,
+            [HOTPATCH.format(33922), ROLLUP.format(33650), ROLLUP.format(33822)],
+            Installed("hotpatch", 33650, hotpatched=True),
+        ),
+        # The rows do not name the newer one: a preview update, or one that repairs the
+        # baseline and has it inside.
         (
             33222,
             [HOTPATCH.format(33222), ROLLUP.format(33158), ROLLUP.format(33200)],
-            Installed("hotpatch", 33158),
+            Installed("hotpatch", 33158, hotpatched=True),
+        ),
+        (
+            33222,
+            [HOTPATCH.format(33222), ROLLUP.format(1742), ROLLUP.format(33160)],
+            Installed("hotpatch", 33158, hotpatched=True),
+        ),
+        # Newer than the data: no baseline there is the host's.
+        (
+            34300,
+            [HOTPATCH.format(34300), ROLLUP.format(33650), ROLLUP.format(34200)],
+            Installed("unknown", hotpatched=True),
         ),
         # A newer update waits for a restart.
         (
@@ -173,7 +207,8 @@ HOTPATCH = "Package_for_HotpatchFix_{0}~31bf3856ad364e35~amd64~~26100.{0}.1.16"
             [ROLLUP.format(32995), ROLLUP.format(34034)],
             Installed("ordinary", waiting=34034),
         ),
-        (33222, [HOTPATCH.format(33222)], Installed("unknown")),  # no baseline in the list
+        # No baseline in the list.
+        (33922, [HOTPATCH.format(33922)], Installed("unknown", hotpatched=True)),
         (34034, [ROLLUP.format(1742)], Installed("unknown")),
         (34034, None, Installed("unknown")),
     ],

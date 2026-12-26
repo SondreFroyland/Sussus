@@ -173,8 +173,8 @@ _EN: dict[str, str] = {
     ),
     "gaps_openssh_no_login": (
         "These servers say OpenSSH for Windows 9.5 or higher, as every version since October 2024 "
-        "does. Without a login that read the host's updates, Sussus cannot tell whether they have "
-        "the later security updates:"
+        "does. Without a login whose updates could be compared with Microsoft's data, Sussus "
+        "cannot tell whether they have the later security updates:"
     ),
     "gaps_openssh_not_windows_own": (
         "These servers say OpenSSH for Windows 9.5 or higher, and the login did not show that "
@@ -273,6 +273,7 @@ _EN: dict[str, str] = {
     "f_confidence": "Confidence",
     "f_kev": "CISA KEV",
     "kev_yes": "Yes, known to be exploited",
+    "kev_unknown": "Not known: CISA's catalogue was not in the database",
     "f_epss": "EPSS",
     "f_cvss": "CVSS",
     "f_cve": "CVE",
@@ -395,7 +396,7 @@ _EN: dict[str, str] = {
     "win_openssh_outdated": "the OpenSSH server lacks its updates: see the finding",
     "win_older": "older than the first build in the data: older fixes are not counted",
     "win_hotpatch": "hotpatches on top of build {build}",
-    "win_kind_unknown": "the package list does not show which updates the host takes",
+    "win_kind_unknown": "the package list does not show for certain which updates the host takes",
     "win_packages_not_read": "the package list could not be read",
     "win_waiting": "an installed update (build {build}) waits for a restart",
     "win_undecided": "CVEs not decided: {n}. Look for the update on the host: {names}",
@@ -407,9 +408,13 @@ _EN: dict[str, str] = {
         "CVEs whose fix is not in the hotpatch or not shown to be: {n}. It comes with the next "
         "baseline: {names}"
     ),
+    "win_hotpatch_only": (
+        "CVEs not decided, because Microsoft names only a hotpatch as the fix ({n}). The data "
+        "does not show whether the host's own updates have it: {names}"
+    ),
     "win_dotnet_restart": (
         ".NET Framework {version}: update {revision} is in the package list and a restart is "
-        "pending. Restart the host and scan again. CVEs not decided: {n}"
+        "pending. Restart the host and scan again. CVEs not decided: {n}{kev}"
     ),
     "win_data_ends": (
         "Microsoft's data for this release and processor ends in {month}: later fixes are not known"
@@ -422,15 +427,18 @@ _EN: dict[str, str] = {
     "win_dotnet_not_checked": ".NET Framework not checked: {reason}",
     "win_reason_no_data": "Microsoft's data (msrc) has not been downloaded",
     "win_reason_release_unknown": "the Windows release could not be told",
-    "win_reason_release_not_covered": "Microsoft's data does not cover the release",
+    "win_reason_release_not_covered": "Sussus has no data from Microsoft for this release",
     "win_reason_not_read": "the host did not give the revision or the package list",
     "win_reason_not_on_this_release": "on this release only part of it is updated with Windows",
     "win_reason_no_package": "no update package in the list",
     "win_reason_version_unknown": "the package list and the registry do not name one version",
     "win_reason_not_judged": "this scan was made before Sussus could judge it",
     # why a diff calls an update finding "not re-tested"
-    "win_reason_kind_unknown": "the package list does not show which updates the host takes",
+    "win_reason_kind_unknown": (
+        "the package list does not show for certain which updates the host takes"
+    ),
     "win_reason_undecided": "the data does not decide it for the host's build",
+    "win_reason_restart": "an installed .NET Framework update waits for a restart",
     "win_reason_older_data": "its data from Microsoft was older than the old scan's",
     "win_reason_another_machine": "the SSH port may lead to another machine",
     "not_decided": "not decided: {names}",
@@ -818,8 +826,8 @@ _NB: dict[str, str] = {
     ),
     "gaps_openssh_no_login": (
         "Disse tjenerne oppgir OpenSSH for Windows 9.5 eller høyere, slik alle versjoner siden "
-        "oktober 2024 gjør. Uten en innlogging som leste maskinens oppdateringer, kan ikke Sussus "
-        "se om de har de senere sikkerhetsoppdateringene:"
+        "oktober 2024 gjør. Uten en innlogging der oppdateringene kunne sammenlignes med "
+        "Microsofts data, kan ikke Sussus se om de har de senere sikkerhetsoppdateringene:"
     ),
     "gaps_openssh_not_windows_own": (
         "Disse tjenerne oppgir OpenSSH for Windows 9.5 eller høyere, og innloggingen viste ikke "
@@ -917,6 +925,7 @@ _NB: dict[str, str] = {
     "f_confidence": "Konfidens",
     "f_kev": "CISA KEV",
     "kev_yes": "Ja, kjent utnyttet",
+    "kev_unknown": "Ikke kjent: CISAs katalog var ikke i databasen",
     "f_epss": "EPSS",
     "f_cvss": "CVSS",
     "f_cve": "CVE",
@@ -1043,7 +1052,7 @@ _NB: dict[str, str] = {
     "win_openssh_outdated": "OpenSSH-tjeneren mangler oppdateringene sine: se funnet",
     "win_older": "eldre enn det første bygget i dataene: eldre rettelser er ikke talt med",
     "win_hotpatch": "hotpatcher oppå bygg {build}",
-    "win_kind_unknown": "pakkelisten viser ikke hvilken type oppdateringer maskinen får",
+    "win_kind_unknown": "pakkelisten viser ikke sikkert hvilken type oppdateringer maskinen får",
     "win_packages_not_read": "pakkelisten kunne ikke leses",
     "win_waiting": "en installert oppdatering (bygg {build}) venter på omstart",
     "win_undecided": "CVE-er ikke avgjort: {n}. Se etter oppdateringen på maskinen: {names}",
@@ -1054,9 +1063,13 @@ _NB: dict[str, str] = {
         "CVE-er der rettelsen ikke er i hotpatchen eller ikke er vist å være der: {n}. Den kommer "
         "med neste baseline: {names}"
     ),
+    "win_hotpatch_only": (
+        "CVE-er ikke avgjort, fordi Microsoft bare oppgir en hotpatch som rettelse ({n}). Dataene "
+        "viser ikke om maskinens egne oppdateringer har den: {names}"
+    ),
     "win_dotnet_restart": (
         ".NET Framework {version}: oppdatering {revision} står i pakkelisten, og en omstart "
-        "venter. Start maskinen på nytt og skann igjen. CVE-er ikke avgjort: {n}"
+        "venter. Start maskinen på nytt og skann igjen. CVE-er ikke avgjort: {n}{kev}"
     ),
     "win_data_ends": (
         "Microsofts data for denne versjonen og prosessoren slutter i {month}: senere rettelser "
@@ -1072,14 +1085,17 @@ _NB: dict[str, str] = {
     "win_dotnet_not_checked": ".NET Framework ikke kontrollert: {reason}",
     "win_reason_no_data": "Microsofts data (msrc) er ikke lastet ned",
     "win_reason_release_unknown": "Windows-versjonen lot seg ikke fastslå",
-    "win_reason_release_not_covered": "Microsofts data dekker ikke versjonen",
+    "win_reason_release_not_covered": "Sussus har ingen data fra Microsoft for denne versjonen",
     "win_reason_not_read": "maskinen ga ikke revisjonen eller pakkelisten",
     "win_reason_not_on_this_release": "på denne versjonen oppdateres bare deler av den med Windows",
     "win_reason_no_package": "ingen oppdateringspakke i listen",
     "win_reason_version_unknown": "pakkelisten og registeret oppgir ikke én og samme versjon",
     "win_reason_not_judged": "skanningen er fra før Sussus kunne vurdere dette",
-    "win_reason_kind_unknown": "pakkelisten viser ikke hvilken type oppdateringer maskinen får",
+    "win_reason_kind_unknown": (
+        "pakkelisten viser ikke sikkert hvilken type oppdateringer maskinen får"
+    ),
     "win_reason_undecided": "dataene avgjør det ikke for maskinens bygg",
+    "win_reason_restart": "en installert .NET Framework-oppdatering venter på omstart",
     "win_reason_older_data": "dataene fra Microsoft var eldre enn i den gamle skanningen",
     "win_reason_another_machine": "SSH-porten kan lede til en annen maskin",
     "not_decided": "ikke avgjort: {names}",

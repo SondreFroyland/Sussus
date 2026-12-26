@@ -7,7 +7,7 @@ else would show that a question is open (docs/ssh-windows.md 6.6).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from sussus.discovery.models import Host
@@ -23,6 +23,47 @@ _NOT_READ = frozenset({"kind_unknown", "no_build"})
 
 def _dict(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def whole_login(record: Mapping[str, Any]) -> bool:
+    """Whether the login could answer everything. On Windows it can break off, a command can
+    give no answer, or the package list can leave open which updates the host takes."""
+    if record.get("status") != LOGGED_IN:
+        return False
+    if record.get("platform") != "windows":
+        return True
+    updates = _dict(_dict(record.get("matching")).get("updates"))
+    if record.get("inventory_complete") is False or any(
+        _dict(u).get("why") == "kind_unknown" for u in updates.get("undecided") or []
+    ):
+        return False
+    return bool(updates.get("checked")) or updates.get("reason") == "release_not_covered"
+
+
+def left_open_unread(record: Mapping[str, Any], cves: Iterable[str]) -> bool:
+    """Whether the login said nothing of these CVEs only because it did not read enough:
+    they are open for no reason of the host's or of the data's."""
+    matching = _dict(record.get("matching"))
+    updates, dotnet = _dict(matching.get("updates")), _dict(matching.get("dotnet"))
+    if record.get("status") != LOGGED_IN or not updates.get("checked"):
+        return True
+    if record.get("inventory_complete") is not False:
+        return False
+    answered = _dict(matching.get("answered"))
+    why = {u.get("cve"): u.get("why") for u in map(_dict, updates.get("undecided") or [])}
+    no_dotnet = dotnet.get("reason") == "not_read"
+    return all(
+        why[cve] == "kind_unknown" if cve in why else no_dotnet
+        for cve in cves
+        if cve not in answered
+    )
+
+
+def older_data(before: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Whether the ``matching`` record ``now`` rests on older data from Microsoft than
+    ``before``."""
+    months = [str(_dict(m.get("updates")).get("source_month") or "") for m in (before, now)]
+    return months[1] < months[0]
 
 
 def openssh_untold(

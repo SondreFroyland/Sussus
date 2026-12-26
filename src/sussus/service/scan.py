@@ -44,6 +44,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
 from sussus.matching.windows import correlate, windows_findings
+from sussus.matching.windows_gaps import older_data
 from sussus.matching.windows_host import replaced_by_login
 from sussus.matching.windows_missing import HostUpdates, MsrcData, answer_guesses, windows_match
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
@@ -1044,12 +1045,19 @@ def _answer_guesses(
 
 def _judged_more(earlier: dict[str, Any], match: HostMatch) -> bool:
     """Whether an earlier round of the scan judged something of a Windows host that this
-    one could not, with a database that has lost a source."""
+    one could not, with a database that has lost a source or has older data. Without CISA's
+    catalogue a finding would lose its exploited CVEs, and its id."""
     if earlier.get("eol_checked") and not match.eol_checked:
+        return True
+    if older_data(earlier, match.record()):
         return True
     now = {"updates": match.updates or {}, "dotnet": match.dotnet or {}}
     return any(
-        (earlier.get(part) or {}).get("checked") and not judged.get("checked")
+        (earlier.get(part) or {}).get("checked")
+        and (
+            not judged.get("checked")
+            or (judged.get("exploited") is None and earlier[part].get("exploited") is not None)
+        )
         for part, judged in now.items()
     )
 
@@ -1076,7 +1084,9 @@ def finalize_findings(
                     logins: dict[str, SshHostResult] = {}
                     # A resumed scan is matched again, perhaps against newer data: what an
                     # earlier round said of a Windows host goes, once this one has judged it.
-                    dropped = [f.id for f in network if f.plugin_id == OPENSSH_PLUGIN_ID]
+                    openssh = [f for f in network if f.plugin_id == OPENSSH_PLUGIN_ID]
+                    stands: set[str] = set()  # hosts where the earlier round's word stands
+                    dropped: list[str] = []
                     ssh_matching: list[tuple[dict[str, Any], HostMatch]] = []
                     # Authenticated hosts: packages, kernel and OS end of life
                     # (docs/ssh-auth-scanning.md 6.1, 6.2; docs/ssh-windows.md 6.4). The
@@ -1090,7 +1100,8 @@ def finalize_findings(
                             ssh_match, judged = windows_match(microsoft, ssh_result, now)
                             earlier = record.get("matching") or {}
                             if _judged_more(earlier, ssh_match):
-                                continue  # what the earlier round found stands
+                                stands.add(ssh_result.host)
+                                continue
                             # The guesses it answered are gone: _answer_guesses reads these.
                             ssh_match.answered = earlier.get("answered") or {}
                             if judged is not None:
@@ -1105,10 +1116,23 @@ def finalize_findings(
                             ssh_match = ssh_host_findings(db, ssh_result, now)
                         matched += ssh_match.findings
                         ssh_matching.append((record, ssh_match))
+                    # Without the data, what it said of the servers' flaws would be gone too.
+                    kept = {
+                        (f.host, f.port)
+                        for f in openssh
+                        if f.host in stands
+                        or (f.cve and not microsoft.synced)
+                        or (f.kev and not microsoft.kev_known)
+                    }
+                    dropped += [f.id for f in openssh if (f.host, f.port) not in kept]
                     for h in summary.hosts:
-                        matched += openssh_findings(
-                            microsoft, h, logins.get(h.address), network, now
-                        )
+                        matched += [
+                            f
+                            for f in openssh_findings(
+                                microsoft, h, logins.get(h.address), network, now
+                            )
+                            if (f.host, f.port) not in kept
+                        ]
                     store.delete_findings(scan_id, dropped)
                     store.save_findings(scan_id, matched)
                     for record, ssh_match in ssh_matching:

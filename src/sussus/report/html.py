@@ -525,6 +525,13 @@ def _triage(lang: Lang, record: TriageRecord | None) -> dict[str, str] | None:
     }
 
 
+def _kev_known(report: ReportData) -> bool:
+    sources = report.info.get("vulndb") or []
+    return any(
+        isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
+    )
+
+
 def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:
     lang, f = report.lang, item.finding
     kind = _KIND_LABEL.get(f.plugin_id)
@@ -542,6 +549,8 @@ def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:
         else "",
         "confidence": confidence_label(lang, f.confidence),
         "kev": f.kev,
+        # A CVE is only known not to be exploited when CISA's catalogue was in the database.
+        "no_kev": t(lang, "kev_unknown" if f.cve and not _kev_known(report) else "no"),
         "epss": "" if f.epss is None else format_percent(lang, f.epss),
         "cvss": [
             {

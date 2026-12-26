@@ -446,6 +446,7 @@ def _ssh_run(
     status: str,
     findings: list[Finding],
     broken: str | None = None,
+    complete: bool = True,
     **matching: Any,
 ) -> ScanSnapshot:
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
@@ -456,7 +457,18 @@ def _ssh_run(
         "host": SSH_HOST,
         "status": status,
         "platform": "windows",
-        "windows": {"build": 20348},
+        "inventory_complete": complete and not broken,
+        "windows": {"build": 20348}
+        | (
+            {}
+            if broken
+            else {
+                "revision": 6019,
+                "installation_type": "Server",
+                "edition": "ServerStandard",
+                "packages": [],
+            }
+        ),
         "commands": [{"id": "win-ubr", "error": broken}],
         "matching": {"updates": {"checked": status == "ok" and not broken}} | matching,
     }
@@ -533,6 +545,22 @@ def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
     unsure = {"checked": True, "undecided": [{"cve": "CVE-2026-1", "why": "kind_unknown"}]}
     fifth = _ssh_run(store, "ok", [], updates=unsure)
     assert _told(store, fifth, _ssh_run(store, "ok", [missing])) == []
+    # The same on a release without hotpatches, where only .NET Framework needs the list.
+    dotnet = _ssh_finding("dotnet", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-3")
+    _ssh_run(store, "ok", [dotnet])
+    seventh = _ssh_run(store, "ok", [], complete=False)
+    assert _told(store, seventh, _ssh_run(store, "ok", [dotnet])) == []
+    store.close()
+
+
+def test_a_windows_command_without_an_answer_is_a_problem(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = _ssh_run(store, "ok", [])
+    record = scan.ssh_hosts[SSH_HOST]
+    record["windows"]["packages"] = None  # the command ended with exit status 1
+    assert _login_problems(scan) == {SSH_HOST: "no answer from win-packages"}
+    record["windows"] = None
+    assert _login_problems(scan)[SSH_HOST].startswith("no answer from win-build")
     store.close()
 
 

@@ -62,7 +62,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`) |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`, and what was not judged on a Windows host: its updates, .NET Framework or OpenSSH server; examples are `"<check> (<port>)"`, without the port for a check of the whole host, such as `windows-update-missing`) |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `engagement`
@@ -182,8 +182,9 @@ On a Windows host (`docs/ssh-windows.md`) `matching` also has:
 
 | Field | Content |
 |---|---|
-| `updates` | `checked`, and `reason` when it is false: `no_data` (source `msrc` never synced), `not_read` (no revision, or a client without a readable package list), `release_unknown`, `release_not_covered`. When checked: `data_month` (the newest month Microsoft's data has for this release and processor, `2026-12`), `data_ends` (true when that month is two or more behind the rest of the data and no end of support explains it: later fixes are not known), `month` (the last monthly update the host has, "" when none), `kind` (`ordinary`, `hotpatch`, or `unknown` when the package list does not show it), `baseline` (the revision a hotpatched host builds on), `missing` and `exploited` (counts; `exploited` is null when CISA's catalogue was not in the database), `undecided` (`{cve, why, kbs}`, with `why` one of `separate` (a hotpatched host: the fix is in an update shipped beside the monthly one), `not_in_hotpatch` (a hotpatched host: the fix is in the month's ordinary update and not named for the hotpatch), `hotpatch_only` (the other way round), `elsewhere` (an update that does not change the host's revision: the recovery environment, the Secure Boot list, the servicing stack), `no_build` (Microsoft names no build for the update) or `kind_unknown` (the package list does not show the kind of updates, and the answer depends on it)), `undecided_exploited` (how many of those are in CISA's catalogue, null as for `exploited`), `waiting` (the revision of an installed update that waits for a restart, or null), `older_not_counted` (the host is older than the first build in the data) |
-| `dotnet` | .NET Framework: `checked`, `reason` (as above, or `not_on_this_release`, `in_windows` (Server 2016 with .NET 4.7.2 or older, which Windows' own update carries), `no_package`, `version_unknown`), `version`, `revision` (of the newest update in the package list), `older_revision` (an older update of the same version in the list while a restart is pending, or null: either of the two can be the one that runs), `missing`, `exploited`, `undecided` (`{cve, why, kbs}` with `why` `restart`: fixed in `revision`, not in `older_revision`) |
+| `updates` | `checked`, and `reason` when it is false: `no_data` (source `msrc` never synced), `not_read` (no revision, or a client without a readable package list), `release_unknown`, `release_not_covered`. When checked: `data_month` (the newest month Microsoft's data has for this release and processor, `2026-12`), `source_month` (the newest month of the whole of Microsoft's data; a diff uses it to see which scan had the older data), `data_ends` (true when that month is two or more behind the rest of the data and no end of support explains it: later fixes are not known), `month` (of the last monthly update or hotpatch the host has; "" when it is older than the data, or when the package list does not show which of the two the build is), `kind` (`ordinary`, `hotpatch`, or `unknown` when the package list does not show it), `baseline` (the revision a hotpatched host builds on), `missing` and `exploited` (counts; `exploited` is null when CISA's catalogue was not in the database), `undecided` (`{cve, why, kbs}`, with `why` one of `separate` (a hotpatched host: the fix is in an update shipped beside the monthly one), `not_in_hotpatch` (a hotpatched host: the fix is in the month's ordinary update and not named for the hotpatch), `hotpatch_only` (a host that takes ordinary updates: Microsoft names only a hotpatch), `elsewhere` (an update that does not change the host's revision: the recovery environment, the Secure Boot list, the servicing stack), `no_build` (Microsoft names no build for the update) or `kind_unknown` (the package list does not show the kind of updates, and the answer depends on it)), `undecided_exploited` (how many of those are in CISA's catalogue, null as for `exploited`), `waiting` (the revision of an installed update that waits for a restart, or null), `older_not_counted` (the host is older than the first build in the data) |
+| `dotnet` | .NET Framework: `checked`, `reason` (as above, or `not_on_this_release`, `in_windows` (Server 2016 with .NET 4.7.2 or older, which Windows' own update carries), `no_package`, `version_unknown`), `version`, `revision` (of the newest update in the package list), `older_revision` (an older update of the same version in the list while a restart is pending, or null: either of the two can be the one that runs), `missing`, `exploited`, `undecided` (`{cve, why, kbs}` with `why` `restart`: fixed in `revision`, not in `older_revision`), `undecided_exploited` (as for `updates`) |
+| `other_build` | only when the network showed a build that cannot be the machine the login reached: that build. The two may be different machines, and nothing is dropped or closed across them |
 | `answered` | CVEs of the network's guesses (`windows-kev`, `windows-kev-other`) that the login answered, `{cve: "fixed" / "missing" / "other_release"}`. Those guesses are not among the findings. When a resumed scan is matched against newer data, a CVE can also be `undecided`: the first round answered it and dropped the guess, the newer data no longer decides it |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
@@ -197,12 +198,20 @@ CVEs the installed version lacks a fix for, the evidence names the advisories),
 `ssh:sudoers`, Medium) is added. On Windows `windows-eol` (`via` `ssh:win-build`) is judged for
 the host's edition and replaces the network's `windows-eol` when the two builds can be one machine
 (over the network Windows 10 22H2, build 19045, presumably shows 19041); a diff treats the two as one
-finding. The diff decides them by the SSH rules S1-S5, SM, SC and SW in
+finding. `windows-update-missing` (`via` `ssh:win-build`) and `windows-dotnet-missing` (`via`
+`ssh:win-packages`) are one finding per host each, with every missing CVE in `cve`, the exploited
+ones first and then by EPSS. `windows-openssh-outdated` stands on the server's port and needs no login.
+
+The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW and WU in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
 `command_failed`, `no_database`, `support_not_judged`, `kernel_not_matched`, `module_not_checked`,
-`config_not_checked`). Under SC an
+`upstream_not_checked`, `superseded_by_distribution`, `config_not_checked`, `updates_not_judged`,
+`replaced`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
+A guess from the network (`windows-kev`, `windows-kev-other`) that the newer login answered closes with
+`login_showed_fix`, `other_release` or `replaced` (the CVE is in the host's own finding). One that is
+new because the newer login failed or did not read enough has the reason `answered_before`.
 
 ### `web_targets`
 
@@ -291,13 +300,13 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `priority` | 0 to 100; empty for an unrated finding |
 | `severity` | `critical`, `high`, `medium`, `low`, `info` or `unrated` |
 | `confidence` | `confirmed`, `probable` or `possible` |
-| `kev` | `true` or `false` |
+| `kev` | `true` or `false`; `false` also when CISA's catalogue was not in the database |
 | `epss` | 0 to 1; empty when unknown |
 | `host`, `hostname`, `port`, `proto` | where; `hostname` and `port` may be empty |
 | `plugin_id`, `finding_id` | which check, and the stable finding id |
 | `name` | the check's name in the report language |
 | `title` | the finding's own title |
-| `cve`, `cwe` | space-separated lists |
+| `cve`, `cwe` | space-separated lists. More than 1,000 CVEs are cut there, and the cell ends in ` (+N more)`; the JSON report has them all |
 | `cvss_score`, `cvss_vector` | the highest CVSS 3.1/4.0 base score and its vector; empty when there is none |
 | `severity_source` | where the severity came from |
 | `evidence_summary` | short evidence text |

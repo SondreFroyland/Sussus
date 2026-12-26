@@ -43,10 +43,12 @@ from sussus.matching.windows_host import (
 )
 from sussus.matching.windows_update import (
     Answer,
+    Fix,
     Installed,
     UpdateLine,
     Verdict,
     installed,
+    judge,
     judge_all,
     processor,
     update_line,
@@ -54,8 +56,8 @@ from sussus.matching.windows_update import (
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import CveRecord
-from sussus.vulndb.sources.msrc import dotnet_version
+from sussus.vulndb.models import CveRecord, WindowsFix
+from sussus.vulndb.sources.msrc import FIRST_BUILD_MONTH, dotnet_version
 
 UPDATE_PLUGIN_ID = "windows-update-missing"
 DOTNET_PLUGIN_ID = "windows-dotnet-missing"
@@ -135,6 +137,9 @@ class ReleaseData:
     dotnet: dict[str, dict[str, DotnetFix]]  # .NET version -> CVE -> the last fix
     dotnet_cves: frozenset[str]  # also those whose rows name no .NET version
     openssh: tuple[str, ...]
+    # The same for a host whose .NET Framework is updated with Windows: its fixes are
+    # in ``line``. None on the releases where that never happens.
+    dotnet_in_windows: ReleaseData | None = None
 
 
 class MsrcData:
@@ -169,12 +174,40 @@ class MsrcData:
                 known = fixes.get(r.cve_id)
                 if known is None or r.revision > known.revision:
                     fixes[r.cve_id] = DotnetFix(r.revision, r.kb)
-        return ReleaseData(
+        found = ReleaseData(
             line=update_line(rows),
             dotnet=dotnet,
             dotnet_cves=frozenset(r.cve_id for r in rows if r.kind.startswith("dotnet")),
             openssh=tuple(sorted({r.cve_id for r in rows if r.component == OPENSSH_COMPONENT})),
         )
+        if key in _DOTNET_IN_WINDOWS:
+            found.dotnet_in_windows = _with_dotnet(found, rows)
+        return found
+
+
+def _with_dotnet(data: ReleaseData, rows: Iterable[WindowsFix]) -> ReleaseData:
+    """``data`` with the .NET Framework fixes that come in an update of Windows itself: the
+    rows name the same KB."""
+    rows = list(rows)
+    builds: dict[str, int] = {}
+    for r in rows:
+        if r.kind == "ordinary":
+            builds[r.kb] = max(r.revision, builds.get(r.kb, 0))
+    fixes, older = dict(data.line.fixes), set(data.line.older)
+    told: set[str] = set()
+    for r in rows:
+        if not r.kind.startswith("dotnet") or r.kb not in builds:
+            continue
+        if revision := builds[r.kb]:
+            fix = fixes.get(r.cve_id, Fix())
+            fixes[r.cve_id] = replace(fix, ordinary=fix.ordinary | {(revision, r.kb)})
+        elif r.month < FIRST_BUILD_MONTH:
+            older.add(r.cve_id)
+        else:
+            continue
+        told.add(r.cve_id)
+    line = replace(data.line, fixes=fixes, older=frozenset(older - set(fixes)))
+    return replace(data, line=line, dotnet_cves=data.dotnet_cves - told)
 
 
 @dataclass(slots=True)
@@ -215,6 +248,8 @@ def windows_match(
         match.updates = {"checked": False, "reason": reason}
         match.dotnet = dict(match.updates)
         return match, None
+    if found.dotnet_in_windows and dotnet_installed(info, release).reason == "in_windows":
+        found = found.dotnet_in_windows
     match = host_findings(data.db, result, now, found.line)
     match.data = True
     updates = HostUpdates(info, release, found, {})
@@ -232,23 +267,30 @@ def _updates(
     info, line = host.info, host.data.line
     assert info.revision is not None
     how = installed(line, info.revision, info.packages)
+    # A new baseline is a monthly update, and can be the last thing with a month.
+    month, hotpatch_month = line.month_at(how.baseline or info.revision), ""
+    if how.hotpatched:
+        hotpatch_month = line.hotpatch_month_at(info.revision)
+    elif how.kind == "unknown" and line.hotpatches:
+        month = ""  # the revision can be a hotpatch's as well as a monthly update's
     host.verdicts = judge_all(line, info.revision, how)
     missing = _ranked(data.db, (c for c, v in host.verdicts.items() if v.answer == "missing"))
     exploited = [c for c in missing if data.db.kev(c) is not None]
     undecided = _ranked(data.db, (c for c, v in host.verdicts.items() if v.answer == "undecided"))
     waiting = how.waiting if info.restart_pending else None
-    month = line.newest_month
+    newest = line.newest_month
     before = line.first is not None and info.revision < line.first
     match.updates = {
         "checked": True,
         "reason": "",
-        "data_month": month,
+        "data_month": newest,
+        "source_month": data.month,  # of all releases: tells which scan had the older data
         # Microsoft's data for this release and processor stops early, though no end of
         # support explains it: later fixes are not known.
-        "data_ends": not match.support_ended and _months(data.month) - _months(month) >= 2,
+        "data_ends": not match.support_ended and _months(data.month) - _months(newest) >= 2,
         "kind": how.kind,
         "baseline": how.baseline,
-        "month": line.month_at(info.revision, hotpatched=how.kind == "hotpatch"),
+        "month": max(month, hotpatch_month),
         "missing": len(missing),
         "exploited": len(exploited) if data.kev_known else None,
         "undecided": [
@@ -263,7 +305,17 @@ def _updates(
     }
     if missing:
         match.findings.append(
-            _update_finding(data, result, host, how, missing, exploited, match, now)
+            _update_finding(
+                data,
+                result,
+                host,
+                how,
+                missing,
+                exploited,
+                match,
+                now,
+                has="hotpatch of" if hotpatch_month > month else "monthly update of",
+            )
         )
 
 
@@ -297,6 +349,18 @@ def _exploited(data: MsrcData, exploited: list[str]) -> str:
 type _Kind = Literal["ordinary", "hotpatch", "baseline"]
 
 
+_RUN_UPDATE = "Run Windows Update until it offers nothing more, and restart."
+_ESU = (
+    "Support for this Windows has ended, and Windows Update offers it these updates only"
+    " with Extended Security Updates (ESU). Enrol the host in ESU, or upgrade it to a"
+    " supported release."
+)
+_UPGRADE = (
+    "Support for this Windows has ended: Windows Update no longer offers it updates."
+    " Upgrade it to a supported release."
+)
+
+
 def _needed(line: UpdateLine, host: HostUpdates, how: Installed) -> tuple[int, _Kind]:
     """The update a host needs at least: its revision and what it is. A hotpatched host
     needs the newest baseline before the hotpatches on top of it."""
@@ -327,7 +391,10 @@ def _update_finding(
     exploited: list[str],
     match: HostMatch,
     now: datetime,
+    *,
+    has: str,
 ) -> Finding:
+    """``has``: what the month in the host's record is the month of."""
     info, line = host.info, host.data.line
     name = edition_name(info)
     month = match.updates["month"] if match.updates else ""
@@ -335,8 +402,7 @@ def _update_finding(
     # For a release that gets no more updates, a row can name an update of its sibling.
     kb = "" if match.support_ended == "upgrade" else line.kb_of(needed)
     update = f"KB{kb} (build {info.build}.{needed})"
-    monthly = f"{'hotpatch' if how.kind == 'hotpatch' else 'monthly update'} of"
-    description = (f"{name} has the {monthly} {month_name(month)}. " if month else f"{name}: ") + (
+    description = (f"{name} has the {has} {month_name(month)}. " if month else f"{name}: ") + (
         f"{_count(len(missing), 'CVE')} {'is' if len(missing) == 1 else 'are'} fixed in later"
         f" updates{_exploited(data, exploited)}."
     )
@@ -359,6 +425,9 @@ def _update_finding(
         "unknown": (
             "its package list could not be read"
             if info.packages is None
+            else "its package list holds the hotpatch with that number, but no baseline for it"
+            " that Microsoft's data knows"
+            if how.hotpatched
             else "its package list does not hold an update with that number"
         ),
     }[how.kind]
@@ -372,7 +441,7 @@ def _update_finding(
         missing,
         title=(
             f"Windows security updates are missing (build {info.version}"
-            + (f", {monthly} {month_name(month)})" if month else ")")
+            + (f", {has} {month_name(month)})" if month else ")")
         ),
         confidence=Confidence.CONFIRMED if how.kind == "ordinary" else Confidence.PROBABLE,
         evidence=Evidence(
@@ -407,16 +476,9 @@ def _update_advice(
         if waiting >= needed:
             return parts[0]
     if match.support_ended == "upgrade":
-        parts.append(
-            "Support for this Windows has ended: Windows Update no longer offers it updates."
-            " Upgrade it to a supported release."
-        )
+        parts.append(_UPGRADE)
     elif match.support_ended:
-        parts.append(
-            "Support for this Windows has ended, and Windows Update offers it these updates only"
-            " with Extended Security Updates (ESU). Enrol the host in ESU, or upgrade it to a"
-            f" supported release. At least {update} is needed."
-        )
+        parts.append(f"{_ESU} At least {update} is needed.")
     elif kind == "baseline":
         parts.append(
             f"The host takes hotpatches on top of build {host.info.build}.{how.baseline}. Install"
@@ -427,11 +489,14 @@ def _update_advice(
             "Run Windows Update until it offers nothing more. At least the hotpatch"
             f" {update} is needed."
         )
+        if any(
+            v.answer == "missing"
+            and judge(host.data.line, cve, needed, how.baseline).answer != "fixed"
+            for cve, v in host.verdicts.items()
+        ):
+            parts.append("Some of the fixes may only come with the next baseline.")
     else:
-        parts.append(
-            "Run Windows Update until it offers nothing more, and restart. At least"
-            f" {update} is needed."
-        )
+        parts.append(f"{_RUN_UPDATE} At least {update} is needed.")
     return " ".join(parts)
 
 
@@ -543,6 +608,7 @@ def _dotnet(
         "missing": 0,
         "exploited": 0,
         "undecided": [],
+        "undecided_exploited": 0,
     }
     if seen.reason:
         return
@@ -559,6 +625,9 @@ def _dotnet(
         "missing": len(missing),
         "exploited": len(exploited) if data.kev_known else None,
         "undecided": [{"cve": c, "why": "restart", "kbs": [fixes[c].kb]} for c in waiting],
+        "undecided_exploited": (
+            sum(data.db.kev(c) is not None for c in waiting) if data.kev_known else None
+        ),
     }
     if not missing:
         return
@@ -605,8 +674,11 @@ def _dotnet(
                 " part is not known."
             ),
             remediation=(
-                "Run Windows Update until it offers nothing more, and restart. At least"
-                f" KB{last.kb} (.NET Framework {seen.version}, update {last.revision}) is needed."
+                _UPGRADE
+                if match.support_ended == "upgrade"
+                else (_ESU if match.support_ended else _RUN_UPDATE)
+                + f" At least KB{last.kb} (.NET Framework {seen.version}, update {last.revision})"
+                " is needed."
             ),
             references=(_kb_page(last.kb),) if last.kb else (),
         )
@@ -775,6 +847,11 @@ def _stays(host: HostUpdates, cve: str) -> tuple[str, str]:
         return more, advice if have == "has" else ""
     if verdict is not None and verdict.answer == "undecided":
         kbs = " or ".join(f"KB{kb}" for kb in verdict.kbs)
+        if verdict.why == "hotpatch_only":
+            return (
+                f"Microsoft names only a hotpatch ({kbs}) as the fix, and its data does not show"
+                " whether the host's own updates have it."
+            ), ""
         return (
             f"the host's build ({host.info.version}) does not tell whether the fix is installed:"
             f" look for {kbs} on the host."

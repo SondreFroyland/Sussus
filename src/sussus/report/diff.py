@@ -126,9 +126,10 @@ SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
 WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     (``matching/windows_missing.py``): the newer scan could not judge them, for
     example without Microsoft's data (``matching.updates``, ``matching.dotnet``),
-    with older data than the older scan's, without the package list for a CVE where it
-    decides, for none of the finding's CVEs, or because the login reached another
-    machine than the network's and the older login's
+    with older data than the older scan's (``updates.source_month``), without the package list
+    for a CVE where it decides, because an installed .NET Framework update waits for a
+    restart, for none of the finding's CVEs, or because the login reached another machine
+    than the network's and the older login's
     -> not re-tested [``updates_not_judged``] with the reason; the host still has a
     finding of the same kind -> closed [``replaced``]: another build or another set of
     exploited CVEs makes another finding, and the flaws may still be there; otherwise
@@ -143,8 +144,9 @@ newer scan's login (``matching.answered``) -> closed, [``replaced``] when the fi
 missing for one of them (it is in the host's own finding), [``other_release``] when the
 flaw is only in a release the host does not have, else [``login_showed_fix``]. An answer
 that newer data took back ("undecided") -> not re-tested [``updates_not_judged``]. A guess
-that is new because the newer scan's login could not judge a host where the older scan's
-login had answered it stays new, with the reason [``answered_before``]; so does the
+that is new because the newer scan's login failed or did not read enough
+(``matching/windows_gaps.py::left_open_unread``), on a host where the older scan's
+login had answered it, stays new, with the reason [``answered_before``]; so does the
 network's ``windows-eol`` when the older login had judged the support. Neither when the
 network or the server's host key shows another machine.
 
@@ -188,6 +190,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows import other_parts, same_files
+from sussus.matching.windows_gaps import left_open_unread, older_data
 from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
@@ -357,7 +360,7 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
         answered = matching.get("eol_checked") and not judged.get("eol_checked")
     else:
-        answered = _answers(f, old) and not (judged.get("updates") or {}).get("checked")
+        answered = _answers(f, old) and left_open_unread(now, _guessed(f))
     return "answered_before" if answered else ""
 
 
@@ -580,15 +583,15 @@ def _windows_updates_gone(
     same = isinstance(old_build, int) and isinstance(build, int) and same_files(old_build, build)
     if matching.get("other_build") and not same:
         return not_retested("updates_not_judged", "another_machine")
-    months = [str((m.get("updates") or {}).get("data_month") or "") for m in (was, matching)]
-    if months[1] < months[0]:
+    if older_data(was, matching):
         return not_retested("updates_not_judged", "older_data")
     still = any(g.host == f.host and g.plugin_id == f.plugin_id for g in new.findings)
     undecided = {str(u.get("cve")): u.get("why") for u in judged.get("undecided") or []}
     open_cves = [c for c in f.cve if c in undecided]
     if not still and open_cves:
-        if any(undecided[c] == "kind_unknown" for c in open_cves):
-            return not_retested("updates_not_judged", "kind_unknown")
+        for why in ("kind_unknown", "restart"):
+            if any(undecided[c] == why for c in open_cves):
+                return not_retested("updates_not_judged", why)
         if len(open_cves) == len(f.cve):
             return not_retested("updates_not_judged", "undecided")
     detail = ""

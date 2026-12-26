@@ -24,6 +24,15 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 MAX_LISTED = 5000  # key names kept per command (Microsoft's images have 3 or 4)
+# What every Windows host has an answer to, and the command that asks. The others can be
+# silent for a reason: no .NET Framework, no OpenSSH package, no restart pending.
+NEEDED = {
+    "win-build": "build",
+    "win-ubr": "revision",
+    "win-type": "installation_type",
+    "win-edition": "edition",
+    "win-packages": "packages",
+}
 
 _NT = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
 _CBS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing"

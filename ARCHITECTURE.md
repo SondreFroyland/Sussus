@@ -3545,4 +3545,14 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - In a diff, a guess could close as "replaced" without any finding that names the CVE, and a scan with older Microsoft data could close a finding. A resumed scan dropped findings before the new ones were saved.
 - A shrunken list or document from Microsoft could empty the table. Both are refused, and the stored rows stay. A single document that disappears from the list is kept.
 
-**Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none different. It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@
+**Reviewed a second time**, the fixes above and the rule, three reviewers and a verifier each: 24 of 25 findings held. The ones that gave a wrong answer, all fixed:
+
+- A hotpatched host newer than the data was judged by the update its image was made with, which stays in the package list: 628 false "missing". Its baseline is now "not known".
+- One separate update (KB5123607) is called a hotpatch in Microsoft's rows, so an up-to-date Windows 11 host of August 2026 lacked it for good.
+- On Server 2016 the .NET Framework fixes that come with Windows itself were in no finding, CVE-2026-142748 among them, though the report said that Windows' update covers them.
+- A hotpatched host just after a new baseline was said to have an older month than it had.
+- A scheduled scan called old findings new when a login broke off after the build was read, and a scan resumed against an older database lost findings.
+
+One was a fault in Microsoft's rows (May 2026, two releases), and is documented instead: the fix that was proposed would have given a false "fixed" elsewhere. One was not taken: refusing a document that renames a release would keep every other release's new months out too.
+
+**Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, and two differ, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

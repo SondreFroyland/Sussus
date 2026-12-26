@@ -399,7 +399,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <dt>{{ t('f_priority') }}</dt><dd><strong>{{ f.priority }}</strong></dd>
         <dt>{{ t('f_severity') }}</dt><dd><span class="badge {{ f.css }}">{{ f.severity }}</span>{% if f.severity_source %} <span class="muted small">{{ f.severity_source }}</span>{% endif %}</dd>
         <dt>{{ t('f_confidence') }}</dt><dd>{{ f.confidence }}</dd>
-        <dt>{{ t('f_kev') }}</dt><dd>{% if f.kev %}<span class="badge sev-critical">{{ t('kev_yes') }}</span>{% else %}{{ t('no') }}{% endif %}</dd>
+        <dt>{{ t('f_kev') }}</dt><dd>{% if f.kev %}<span class="badge sev-critical">{{ t('kev_yes') }}</span>{% else %}{{ f.no_kev }}{% endif %}</dd>
         <dt>{{ t('f_target') }}</dt><dd class="mono">{{ f.target }}</dd>
         <dt>{{ t('f_epss') }}</dt><dd>{{ f.epss if f.epss else '–' }}</dd>
         {% if f.hostname %}<dt>{{ t('f_hostname') }}</dt><dd class="mono">{{ f.hostname }}</dd>{% endif %}

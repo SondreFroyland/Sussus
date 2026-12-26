@@ -1157,6 +1157,7 @@ def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
     for why, cves, reason in (
         ("separate", ("CVE-2026-1001", "CVE-2026-1002"), "undecided"),
         ("kind_unknown", ("CVE-2026-1001",), "kind_unknown"),
+        ("restart", ("CVE-2026-1001",), "restart"),
     ):
         judged = {"checked": True, "undecided": [{"cve": c, "why": why, "kbs": []} for c in cves]}
         assert entry(updates_record(**{part: judged})) == (
@@ -1172,19 +1173,23 @@ def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
 
 
 def test_older_data_does_not_close_a_windows_finding() -> None:
-    def judged(month: str) -> dict[str, Any]:
-        updates = {"checked": True, "undecided": [], "data_month": month}
-        return updates_record(updates=updates)
+    def judged(source: str, month: str = "") -> dict[str, Any]:
+        updates = {"checked": True, "undecided": [], "data_month": month or source}
+        return updates_record(updates=updates | {"source_month": source})
 
     old = updates_finding("windows-update-missing", "CVE-2026-1001")
+    closed = (Change.CLOSED, "check_ran", "")
     for before, now, expected in (
-        ("2026-12", "2026-11", (Change.NOT_RETESTED, "updates_not_judged", "older_data")),
-        ("2026-11", "2026-12", (Change.CLOSED, "check_ran", "")),
-    ):
+        (judged("2026-12"), judged("2026-11"),
+         (Change.NOT_RETESTED, "updates_not_judged", "older_data")),
+        (judged("2026-11"), judged("2026-12"), closed),
+        # Upgraded to a release whose own rows end earlier: the same data.
+        (judged("2026-12"), judged("2026-12", "2026-11"), closed),
+    ):  # fmt: skip
         entry = only(
             diff_scans(
-                snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: judged(before)}),
-                snapshot("new", findings=[], hosts=[host()], ssh_hosts={HOST: judged(now)}),
+                snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: before}),
+                snapshot("new", findings=[], hosts=[host()], ssh_hosts={HOST: now}),
             ).entries
         )
         assert (entry.change, entry.reason, entry.detail) == expected
@@ -1252,6 +1257,12 @@ def test_an_answer_that_no_finding_carries_closes_nothing(answer: str) -> None:
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "updates_not_judged")
 
 
+def unread(why: str = "") -> dict[str, Any]:
+    undecided = [{"cve": "CVE-2026-1001", "why": why}] if why else []
+    dotnet = {"checked": False, "reason": "not_read"}
+    return updates_record(updates={"checked": True, "undecided": undecided}, dotnet=dotnet)
+
+
 def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
     answered = updates_record(answered={"CVE-2026-1001": "fixed"})
     before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})
@@ -1260,6 +1271,12 @@ def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
         (windows_record(status="timeout"), "answered_before"),
         # Logged in, but the login broke off before the updates.
         (updates_record(updates={"checked": False, "reason": "not_read"}), "answered_before"),
+        # Logged in, and the package list was not read.
+        (unread("kind_unknown") | {"inventory_complete": False}, "answered_before"),
+        (unread() | {"inventory_complete": False}, "answered_before"),
+        # It was read and does not show the kind of updates, or the data decides nothing.
+        (unread("kind_unknown"), ""),
+        (unread("separate") | {"inventory_complete": False}, ""),
         # Another machine may have the address.
         (windows_record(status="host_key_mismatch"), ""),
         (updates_record(answered={}), ""),  # logged in, and it is open again

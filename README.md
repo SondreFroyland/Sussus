@@ -181,7 +181,7 @@ Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 ## Vulnerability data
 
 ```sh
-sussus db sync     # first run downloads about 1.4 GB and builds a 1.5 GB database
+sussus db sync     # first run downloads about 1.8 GB and builds a 1.9 GB database
 sussus db status   # what is loaded, how old it is, and the source notices
 ```
 

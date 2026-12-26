@@ -49,6 +49,7 @@ from sussus.ssh.parse import (
 from sussus.ssh.sshd_config import includes_stock_dropins
 from sussus.ssh.sudo import sshd_effective_record, sudoers_record
 from sussus.ssh.windows import (
+    NEEDED,
     WindowsInfo,
     parse_build,
     parse_dotnet_release,
@@ -269,16 +270,7 @@ class SshStage:
             info.restart_pending = True if result.commands[-1].succeeded else None
         finally:
             result.os = OsRelease("windows", info.version, "", (), host_name(info), "Windows")
-        unread = [
-            command
-            for command, value in (
-                ("win-ubr", info.revision),
-                ("win-type", info.installation_type),
-                ("win-edition", info.edition),
-                ("win-packages", info.packages),
-            )
-            if value is None
-        ]
+        unread = [command for command, name in NEEDED.items() if getattr(info, name) is None]
         if unread:
             result.notes.append(f"no answer from {', '.join(unread)}")
 

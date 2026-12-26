@@ -37,7 +37,7 @@ def _exploited(lang: Lang, judged: dict[str, Any]) -> str:
 # What to say of the CVEs that the login left open, by the reason (matching/windows_update.py).
 _UNDECIDED = {
     "not_in_hotpatch": "win_next_baseline",
-    "hotpatch_only": "win_next_baseline",
+    "hotpatch_only": "win_hotpatch_only",
     "kind_unknown": "win_undecided_kind",
 }
 
@@ -114,7 +114,9 @@ def update_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> list
         elif not dotnet.get("undecided"):
             say("win_dotnet_none", **values)
         if n := len(dotnet.get("undecided") or []):
-            say("win_dotnet_restart", True, n=format_count(lang, n), **values)
+            m = _int(dotnet.get("undecided_exploited"))
+            kev = t(lang, "win_exploited", n=format_count(lang, m)) if m else ""
+            say("win_dotnet_restart", True, n=format_count(lang, n), kev=kev, **values)
     elif updates.get("checked"):
         if dotnet.get("reason") == "in_windows":
             say("win_dotnet_in_windows")

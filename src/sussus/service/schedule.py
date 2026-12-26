@@ -20,6 +20,7 @@ from typing import Any
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
+from sussus.matching.windows_gaps import whole_login
 from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
@@ -42,6 +43,7 @@ from sussus.service.scan import (
 )
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
 from sussus.ssh.inventory import LOGGED_IN
+from sussus.ssh.windows import NEEDED
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -264,29 +266,21 @@ def _previous_scan(
     return found
 
 
-def _judged(record: dict[str, Any]) -> bool:
-    """Whether a login was whole. On Windows it can break off before the updates were read,
-    or without the package list that decides which of them the host has."""
-    if record.get("status") != LOGGED_IN:
-        return False
-    if record.get("platform") != "windows":
-        return True
-    updates = (record.get("matching") or {}).get("updates") or {}
-    if any(u.get("why") == "kind_unknown" for u in updates.get("undecided") or []):
-        return False
-    return bool(updates.get("checked")) or updates.get("reason") == "release_not_covered"
-
-
 def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
     """Hosts the scan was set up to log in to and did not read to the end, with the reason."""
     problems = {}
     for host, record in snapshot.ssh_hosts.items():
         status = str(record.get("status"))
-        broken = [c for c in record.get("commands") or [] if c.get("error")]
         if status != LOGGED_IN:
             problems[host] = status
-        elif record.get("platform") == "windows" and broken:
-            problems[host] = f"{broken[0].get('id')}: {broken[0].get('error')}"
+        elif record.get("platform") == "windows":
+            broken = [c for c in record.get("commands") or [] if c.get("error")]
+            info = record.get("windows") or {}
+            unread = [command for command, name in NEEDED.items() if info.get(name) is None]
+            if broken:
+                problems[host] = f"{broken[0].get('id')}: {broken[0].get('error')}"
+            elif unread:
+                problems[host] = f"no answer from {', '.join(unread)}"
     return problems
 
 
@@ -298,7 +292,7 @@ def _seen_at_last_login(
     failed = {
         host
         for host, record in new.ssh_hosts.items()
-        if record.get("status") == LOGGED_IN and not _judged(old.ssh_hosts.get(host) or {})
+        if record.get("status") == LOGGED_IN and not whole_login(old.ssh_hosts.get(host) or {})
     }
     seen: set[str] = set()
     earlier = [
@@ -316,7 +310,7 @@ def _seen_at_last_login(
             seen |= {
                 f.id for f in store.findings(scan_id) if f.host in here and f.via.startswith("ssh:")
             }
-            failed -= {h for h in here if _judged(records[h])}
+            failed -= {h for h in here if whole_login(records[h])}
     return seen
 
 

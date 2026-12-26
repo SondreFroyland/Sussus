@@ -25,6 +25,10 @@ from sussus.vulndb.sources.msrc import FIRST_BUILD_MONTH
 # build, but the host's revision does not tell whether they are installed.
 _NOT_THE_REVISION = frozenset({"5012170", "5042320", "5042322", "5046399", "5046400"})
 
+# Installed beside the month's hotpatch, and its rows call it a hotpatch: nothing else in
+# them tells (docs/data-sources.md, "Separate updates").
+_SEPARATE = frozenset({"5123607"})
+
 type Answer = Literal["fixed", "missing", "undecided"]
 
 
@@ -81,10 +85,13 @@ class UpdateLine:
     def newest_month(self) -> str:
         return max((m.month for m in (*self.ordinary, *self.hotpatches)), default="")
 
-    def month_at(self, revision: int, *, hotpatched: bool = False) -> str:
-        """The last month whose update a host at ``revision`` has, "" when before them all."""
-        updates = self.hotpatches if hotpatched else self.ordinary
-        return max((m.month for m in updates if m.revision <= revision), default="")
+    def month_at(self, revision: int) -> str:
+        """The last month whose cumulative update a host at ``revision`` has, "" when before
+        them all."""
+        return max((m.month for m in self.ordinary if m.revision <= revision), default="")
+
+    def hotpatch_month_at(self, revision: int) -> str:
+        return max((m.month for m in self.hotpatches if m.revision <= revision), default="")
 
     def kb_of(self, revision: int) -> str:
         """The KB of an ordinary update or a hotpatch, the month's main one first."""
@@ -112,7 +119,7 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
     ordinary: dict[_Key, set[str]] = {}  # an update -> its CVEs
     hotpatch: dict[_Key, set[str]] = {}
     fixes: dict[str, Fix] = {}
-    standalone: set[str] = set()
+    standalone: set[str] = set(_SEPARATE)
     older: set[str] = set()
     rows = _with_builds([r for r in rows if not r.kind.startswith("dotnet")])
     for r in rows:
@@ -130,7 +137,7 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
             continue
         table = hotpatch if r.kind == "hotpatch" and r.kb not in standalone else ordinary
         table.setdefault((r.month, r.revision, r.kb), set()).add(r.cve_id)
-    separate = standalone | _separate(ordinary)
+    separate = standalone | _separate({k: v for k, v in ordinary.items() if k[2] not in _SEPARATE})
     for table, kind in ((ordinary, "ordinary"), (hotpatch, "hotpatch")):
         for (_, revision, kb), cves in table.items():
             for cve in cves:
@@ -296,6 +303,9 @@ class Installed:
     kind: Literal["ordinary", "hotpatch", "unknown"]
     baseline: int | None = None  # of a hotpatched host
     waiting: int | None = None  # a newer cumulative update in the list, not running yet
+    # The hotpatch the host runs is in the list. With the kind "unknown", its baseline is not
+    # one that Microsoft's rows know.
+    hotpatched: bool = False
 
 
 def processor(packages: Iterable[str]) -> str:
@@ -314,11 +324,15 @@ def installed(line: UpdateLine, revision: int, packages: Iterable[str] | None) -
     if revision in rollups:
         return Installed("ordinary", waiting=waiting)
     if revision in hotpatches:
-        # The list can also name updates that were downloaded and never installed.
-        known = rollups.intersection(line.baselines)
-        baseline = max((r for r in known if r < revision), default=None)
-        if baseline is not None:
-            return Installed("hotpatch", baseline, waiting)
+        # The list can also name updates that were downloaded and never installed, and older
+        # baselines: Windows 11 and Server 2025 keep the update they were made with for good.
+        # So the newest update below the revision leads to the baseline. One that is newer
+        # than everything in the rows may be a baseline that they do not have yet.
+        newest = max((r for r in rollups if r < revision), default=0)
+        baseline = max((b for b in line.baselines if b <= newest), default=None)
+        if baseline is not None and newest <= max((*line.baselines, *line.beside)):
+            return Installed("hotpatch", baseline, waiting, True)
+        return Installed("unknown", waiting=waiting, hotpatched=True)
     return Installed("unknown", waiting=waiting)
 
 

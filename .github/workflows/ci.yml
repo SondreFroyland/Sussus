@@ -58,7 +58,8 @@ jobs:
       - name: Tests
         # A test still running after 120 s dumps every thread's stack to the
         # log, so a hang shows where it is before the job's timeout cancels it.
-        run: uv run pytest -o faulthandler_timeout=120
+        # Eight processes, also on a 4-CPU runner: many tests wait for a socket.
+        run: uv run pytest -n 8 --dist worksteal -o faulthandler_timeout=120
         env:
           # tests/scope/test_browser_containment.py fails instead of skipping.
           SUSSUS_REQUIRE_BROWSER: "1"

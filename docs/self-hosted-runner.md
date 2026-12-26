@@ -186,7 +186,14 @@ Without them, `tests/scope/test_browser_containment.py` does not fail: on `wsl-l
 at about 5% of the tests until the job's 10-minute timeout cancelled it (2026-12-07). The
 Tests step runs pytest with `faulthandler_timeout=120`, so a test that hangs prints its stack
 to the log. With the libraries installed, both `quality` jobs and `package` passed there
-(5528 tests in about 2 minutes 15 seconds). uv downloads Python 3.12 and 3.13 itself.
+(5528 tests in about 2 minutes 15 seconds; since 2026-12-26 they run in eight processes).
+uv downloads Python 3.12 and 3.13 itself.
+
+**With one runner, these jobs queue behind the lab.** On 2026-12-26 `package` waited 38 minutes
+for 12 seconds of work, and one `quality` job 45 minutes. GitHub's standard runners are free and
+unlimited for a public repository (4 CPUs, 20 jobs at a time on the Free plan; GitHub's billing,
+runner and limits pages, read 2026-12-26). Set the variable `CI_RUNNER` to `ubuntu-latest` to
+send `quality` and `package` there; the lab stays on `LAB_RUNNER`.
 
 Notes:
 

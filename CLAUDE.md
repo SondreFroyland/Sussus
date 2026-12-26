@@ -341,7 +341,7 @@ Windows (uv is a Python module here):
 
 ```sh
 python -m uv sync
-python -m uv run pytest
+python -m uv run pytest -n 8 --dist worksteal  # never -n for tests/integration: one shared lab
 python -m uv run ruff check . && python -m uv run ruff format --check .
 python -m uv run mypy
 python -m uv run sussus scan examples/engagement.example.yaml --dry-run
@@ -354,7 +354,7 @@ Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/m
 ```sh
 wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
-  cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -p no:cacheprovider'
+  cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -n 8 --dist worksteal -p no:cacheprovider'
 # lab + integration tests (about 10 minutes before the infra family, not timed since);
 # SUSSUS_LAB_KEEP=1 leaves the lab running
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider

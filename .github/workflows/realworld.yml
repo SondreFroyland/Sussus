@@ -1,9 +1,11 @@
 name: Real-world check
 
-# Authenticated SSH scans of booted distribution cloud images, compared with the
-# host's own package manager (docs/realworld-check.md). Weekly and by hand
-# (Actions -> Real-world check -> Run workflow): the distributions' advisory
-# data changes under Sussus, and only a real host shows what that does.
+# Two checks against what changes under Sussus (docs/realworld-check.md). Weekly and by
+# hand (Actions -> Real-world check -> Run workflow).
+#   vm        authenticated SSH scans of booted distribution cloud images, compared with
+#             the host's own package manager: the distributions' advisory data changes
+#   programs  the newest image of each program web-product knows, compared with the
+#             version the program gives itself: programs move their versions
 on:
   schedule:
     - cron: "17 3 * * 1"  # Mondays 03:17 UTC
@@ -146,4 +148,39 @@ jobs:
             work/pm.txt
             work/engagement.yaml
             work/console.log
+          retention-days: 30
+
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Every program of lab/realworld/programs.py once (tests/unit/test_realworld_programs.py).
+          - name: small
+            programs: >-
+              grafana gitea adminer filebrowser portainer vaultwarden syncthing traefik vault
+              influxdb node-red mailpit
+          - name: php
+            programs: >-
+              phpmyadmin roundcube nextcloud owncloud freshrss privatebin pihole
+          - name: python-node
+            programs: n8n pgadmin sabnzbd sonarr jupyter plex jellyfin ollama
+          - name: java
+            programs: tomcat jenkins metabase nexus sonarqube teamcity
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Install (locked)
+        run: uv sync --locked --python 3.12
+      - name: Compare
+        run: |
+          uv run python lab/realworld/programs.py work ${{ matrix.programs }} \
+            --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realworld-programs-${{ matrix.name }}
+          path: work/report-*/*.json
           retention-days: 30

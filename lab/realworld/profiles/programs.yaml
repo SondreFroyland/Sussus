@@ -1,0 +1,6 @@
+# Only web-product, for programs.py (docs/realworld-check.md).
+id: programs
+name: Programs
+description: Names the program behind a web port, with its version.
+ports: "80"
+checks: {categories: [other], include: [web-product]}

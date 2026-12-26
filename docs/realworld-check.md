@@ -7,7 +7,8 @@ runners"): Rocky's records name source RPMs and carry one-digit epochs, so a Roc
 got 71 of the 87 updates dnf listed. Nothing in the fixtures showed it.
 
 This check therefore runs every week and by hand: workflow `realworld.yml`, Actions ->
-"Real-world check" -> "Run workflow".
+"Real-world check" -> "Run workflow". It has two parts: the distribution images, which the
+rest of this page is about, and the web programs, at the end.
 
 ## What it does
 
@@ -112,4 +113,45 @@ The "only Sussus" entries are listed by the package manager too, under another s
   - Alpine, which has no security-only list in apk.
   - Module streams: no image enables one.
   - The owner's WSL runner: the jobs need KVM on GitHub's runners.
+- **Programs.** Four more jobs of 5 to 15 minutes, estimated from the times below.
 - **Scheduled runs use `main`.** GitHub runs a scheduled workflow from the default branch only, so a change to the check takes effect once it is merged.
+
+## Programs
+
+`web-product` reads the version of a program from its start page or from a fixed path
+(`docs/web-products.md`, section 4). Programs move their versions, and the recordings in the
+repository cannot show it. So four jobs (`programs`) start the newest image of each of
+33 programs, scan it, and compare the version Sussus names with the one the program
+gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
+without a route out, except Pi-hole, which does not start without DNS.
+
+By hand, on a machine with Docker:
+
+```bash
+uv run python lab/realworld/programs.py work grafana gitea
+```
+
+The images are removed again afterwards; `--keep-images` keeps them.
+
+**It fails** when a program did not start, was not recognised, got a wrong version, or got none. A
+known limit is marked with `limit` in the script: there no name or no version is accepted, but a
+wrong version is not. Rows for programs that need a licence, a database, the Docker socket or a
+device are listed in `tests/unit/test_realworld_programs.py`, which also holds the workflow to
+starting every program once.
+
+### First run (2026-12-26)
+
+Run in a cloud session with the same script, not yet as a workflow.
+
+| Result | Programs |
+|---|---|
+| Right version (30) | Grafana 13.4.1, Gitea 28.5.0, Metabase 0.66.3.4, Nexus 3.99.2, phpMyAdmin 5.2.3, Adminer 6.3.2, Roundcube 1.7.7, File Browser 2.63.23, Syncthing 2.2.0, Portainer 2.45.6, Jellyfin 12.4.0, Nextcloud 35.0.4, ownCloud 10.16.8, Vaultwarden 1.38.0, SonarQube 26.12.0, Traefik 3.8.3, Sonarr 4.0.20, Plex 1.43.6, Jupyter Server 2.21.3, InfluxDB 2.10.3, Node-RED 5.0.12, TeamCity 2026.3.1, Ollama 0.40.26, Tomcat 11.0.30, Jenkins 2.596, Mailpit 1.35.1, FreshRSS 1.31.1, pgAdmin 9.20, PrivateBin 2.1.1, SABnzbd 5.2.0 |
+| Named, no version (2, known limit) | n8n 3.7.6, Pi-hole 6 |
+| Not recognised (1, known limit) | Vault 2.2.3 |
+
+Three of the thirty were wrong at first, and the rows were corrected: Traefik and TeamCity had
+changed their start pages, and Sonarr 4 had moved its version to `/initialize.json`. PrivateBin was
+scanned by hand: its image needs IPv6, which that machine does not have.
+
+A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
+so did Ollama's download.

@@ -3534,4 +3534,4 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **Extended Security Updates** show in the build: a host with a monthly update from after the end of support has them.
 - **A diff closes these findings only when the newer scan judged the same question**, and says "replaced" when another finding of the same kind took over. A scheduled scan reports a failed login as a problem.
 
-@@W2RUN@@
+**Run.** A real sync of `msrc` took 92 s and gave the same 156,660 rows as the files the rule was checked on; a second one read only the list (0.4 s). It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

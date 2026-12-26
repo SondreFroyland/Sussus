@@ -478,7 +478,6 @@ to find.
   read from container images.
 - Adding the OpenSSH server on a host that gets its updates from WSUS.
 - Azure Local, and Windows in other languages than English.
-- How long Sussus's own sync takes for the 371 MB. A plain download took 27 s.
 
 ## 10. Questions for the owner (all answered as recommended, 2026-12-26)
 

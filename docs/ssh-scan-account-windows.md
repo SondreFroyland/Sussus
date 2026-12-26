@@ -389,4 +389,28 @@ name deletes every local rule.** Last, delete `C:\Program Files\sussus-setup`.
 
 ## 13. What was checked, and what was not
 
-@@CHECKED@@
+Checked on 2026-12-26 on GitHub's machines with Windows Server 2022 (20348.6019), Windows Server 2025
+(26100.34034) and Windows 11 25H2 on ARM64 (26200.10251). The blocks above were cut out of this file and
+run in order, with the machine itself as the scanner:
+
+- steps 0 to 9 gave no error, and steps 0, 2, 6, 7 and 8 could be repeated after the server had been
+  switched off;
+- Sussus logged in with the key and all eight commands answered, with cmd and with Windows PowerShell as
+  the server's shell. The build it read was the machine's own. Git Bash gave the note in the table;
+- the first command took 14 to 17 seconds, every later one less than half a second;
+- step 3 showed 8.1.0.1 on Windows Server 2022, the old server it warns of. Installing the update was
+  tried on the same kind of machine earlier that day and gave 9.5.5.4;
+- a disabled account gave "Windows dropped the login";
+- members that the four `Deny` rights had before were still there after step 5 and after step 12, and a
+  `Match` block of somebody else below ours survived step 12;
+- another administrator could log in with a password, and could not with `AllowUsers sussus-scan`;
+- with PowerShell's module logging on, the account's password was not in the log;
+- on the two servers, a second machine (a virtual one on the same computer) got no connection while the
+  firewall rule named another address, and got one when the rule named its own;
+- after logins, Windows refused to delete the profile: the block in step 12 said so and left the account.
+  With a profile that was not loaded, as after a restart, it removed the account, the folder and the entry
+  in the profile list, and steps 0 to 9 could then be run again.
+
+Not checked: a domain member, a policy that sets the four rights, WSUS, Windows Server 2019, Windows 10,
+Windows in other languages than English, and the restart in step 12 itself, because GitHub's machines
+cannot be restarted in the middle of a job.

@@ -445,6 +445,9 @@ to find.
   different findings to `sussus triage`, though a diff treats them as one.
 - **`restart_pending`** is stored but not judged; that comes with the update rule.
 - **The package names are stored**, ready for W2's rule.
+- **Run on GitHub's Windows machines** (Server 2022, Server 2025, Windows 11 25H2), with the account
+  guide's own blocks: build, revision and edition were the machine's own. What was checked and what was
+  not is in the guide's last section.
 
 ## 9. Not verified
 

@@ -288,7 +288,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s
   table), any other SSH server on Windows is stopped after `uname` (`*_NT`). `ssh/windows.py` (parser),
   `matching/windows_host.py` (end of life for the edition, channel releases; replaces the network's
-  `windows-eol`), diff rule SW, account guide `docs/ssh-scan-account-windows.md`. @@CLAUDE@@
+  `windows-eol`), diff rule SW, account guide `docs/ssh-scan-account-windows.md`. Run on
+  GitHub's Server 2022, Server 2025 and Windows 11 25H2 machines with the guide's own blocks (2026-12-26;
+  recordings in `tests/fixtures/ssh/windows`); not on Windows 10, Server 2016/2019, a domain member, or
+  in the lab. sshd never unloads the account's profile: removing the account needs a restart.
   Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.

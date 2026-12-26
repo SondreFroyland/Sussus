@@ -228,8 +228,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Unfinished checks (2026-12-26): a host with open services whose checks, or web applications,
   did not run to the end is a coverage gap (`scan_stage_gaps` in `report/verdict.py`, reasons
   `checks_incomplete`, `web_incomplete`), also when the scan died before it queued them. With the
-  checks turned off, `checks_off` unless an SSH login read the host. Not run in the lab (decision
-  log "Checks that did not finish are a coverage gap").
+  checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
+  `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
+  not finish are a coverage gap").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

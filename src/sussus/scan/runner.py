@@ -193,8 +193,9 @@ class ScanRunner:
         A resume runs this again and adds only what is missing. The names are stored
         with the scan, so one that no longer resolves on the resume still counts.
         """
-        stored = self._store.scan_info(self._scan_id).get("names") or {}
-        found = {address: set(names) for address, names in stored.items()}
+        # Per name its addresses, as the report reads them too (report/verdict.py).
+        stored = self._store.scan_info(self._scan_id).get("resolved_names") or {}
+        resolved = {name: set(addresses) for name, addresses in stored.items()}
         registered: set[str] = set()
         for task in self._store.tasks(self._scan_id):
             if task.stage != STAGE_DISCOVERY:
@@ -202,12 +203,13 @@ class ScanRunner:
             if task.status != "skipped":  # skipped: out of scope then, perhaps not now
                 registered.add(task.target)
             if task.key:  # the one name kept by a scan begun before all were stored
-                found.setdefault(task.target, set()).add(task.key)
+                resolved.setdefault(task.key, set()).add(task.target)
         for target in await self._hostname_targets():
             if target.hostname is not None:
-                found.setdefault(str(target.address), set()).add(target.hostname)
+                resolved.setdefault(target.hostname, set()).add(str(target.address))
         self._store.update_scan_info(
-            self._scan_id, names={address: sorted(names) for address, names in found.items()}
+            self._scan_id,
+            resolved_names={name: sorted(addresses) for name, addresses in resolved.items()},
         )
         # Names still in scope, the last listed first: SNI and Host use the first.
         order = dict.fromkeys(
@@ -215,9 +217,12 @@ class ScanRunner:
             for entry in reversed(self._guard.engagement.scope.include)
             if isinstance(entry, HostnameTarget)
         )
-        self._names = {a: tuple(n for n in order if n in names) for a, names in found.items()}
-        addresses = [t.address for t in self._plan.targets]
-        addresses += [address for address, names in self._names.items() if names]
+        names: dict[str, list[str]] = {}
+        for name in order:
+            for address in sorted(resolved.get(name, ())):
+                names.setdefault(address, []).append(name)
+        self._names = {address: tuple(found) for address, found in names.items()}
+        addresses = [*(t.address for t in self._plan.targets), *self._names]
         self._store.add_tasks(
             self._scan_id,
             [

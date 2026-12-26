@@ -180,6 +180,53 @@ async def test_a_listed_host_that_is_down_is_a_gap(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("hosts", "gaps"),
+    [
+        # One login, whichever of the host's names the entry lists.
+        (["db.lab.test", "www.lab.test"], []),
+        (["10.20.0.5", "db.lab.test"], []),
+        (["www.lab.test"], []),
+        (["db.lab.test"], []),
+        # A name that does not resolve, and one whose host is down.
+        (
+            ["www.lab.test", "gone.lab.test", "off.lab.test"],
+            [
+                ("gone.lab.test", "ssh_no_login", "not_in_scan"),
+                ("off.lab.test", "ssh_no_login", "not_in_scan"),
+            ],
+        ),
+    ],
+)
+async def test_two_names_of_one_address(
+    tmp_path: Path, hosts: list[str], gaps: list[tuple[str, str, str]]
+) -> None:
+    names = ["db.lab.test", "www.lab.test", "gone.lab.test", "off.lab.test"]
+    h = Harness(tmp_path, up=["10.20.0.5"], hosts=hosts, include=["10.20.0.0/29", *names])
+    h.backend.dns = {
+        "db.lab.test": ["10.20.0.5"],
+        "www.lab.test": ["10.20.0.5"],
+        "off.lab.test": ["10.20.0.6"],
+    }
+    assert (await h.run()).status == "completed"
+    assert len(h.store.ssh_hosts(h.scan_id)) == len(h.backend.ssh_logins) == 1
+    assert h.gaps() == gaps
+    assert h.assessment()["10.20.0.5"][0] == "likely_not_vulnerable"
+    # A resume resolves the names again and forgets none of them.
+    h.backend.dns = {}
+    await h.run(resume=True)
+    assert h.gaps() == gaps
+
+
+def test_an_older_scan_makes_no_claim_about_a_name_it_did_not_store(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[], hosts=["db.lab.test", "off.lab.test"],
+                include=["10.20.0.0/29", "db.lab.test", "off.lab.test"])  # fmt: skip
+    h.store.save_host(h.scan_id, Host(address="10.20.0.5", hostnames=("www.lab.test",)))
+    h.store.add_tasks(h.scan_id, [("10.20.0.6", "discovery", "off.lab.test")])
+    # db.lab.test may be another name of 10.20.0.5; off.lab.test was looked for at .6.
+    assert h.gaps() == [("off.lab.test", "ssh_no_login", "not_in_scan")]
+
+
+@pytest.mark.parametrize(
     ("answer", "gap"),
     [
         ((FIXTURES / "alma8-nodejs20" / "rpm-modules").read_bytes(), None),

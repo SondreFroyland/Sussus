@@ -92,6 +92,7 @@ def judge(db: VulnDb, build: int, kind: str | None, edition: str | None) -> Host
         (17763, "Server Core", "ServerDatacenterACor",
          "Windows Server version 1809 Datacenter (Server Core)", "2020-11-10"),
         (17763, "Server Core", "ServerDatacenter", "", ""),
+        (17763, "Server Core", "ServerHyper", "", ""),
         (19042, "Server Core", "ServerStandardACor",
          "Windows Server version 20H2 Standard (Server Core)", "2022-08-09"),
         (25398, "Server Core", "ServerDatacenter",

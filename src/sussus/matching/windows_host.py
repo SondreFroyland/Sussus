@@ -84,6 +84,8 @@ EDITIONS: dict[str, Edition] = {
     "ServerTurbine": Edition("Datacenter: Azure Edition"),
     "ServerTurbineCor": Edition("Datacenter: Azure Edition"),
     "ServerSolution": Edition("Essentials"),
+    "ServerHyper": Edition("Hyper-V Server"),
+    "ServerHyperCore": Edition("Hyper-V Server"),
     "ServerStandardEval": Edition("Standard Evaluation"),
     "ServerDatacenterEval": Edition("Datacenter Evaluation"),
 }

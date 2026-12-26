@@ -3642,7 +3642,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 - **Only the version leaves the reader** (`recognition/version.py`). The answer that holds it can hold secrets too: Sonarr's has its API key.
 - **Fixed paths, after recognition only.** At most two per program and three programs, GET, each through `request_refusal`. A path is never tried to see whether a program is there.
-- **By name at the same address.** `ctx.http(..., hostname=)` takes only names of the host that are listed in scope, and the client connects to the address that was scanned (`request(..., address=)`), whatever DNS says at that moment.
+- **By name at the same address.** `ctx.http(..., hostname=)` takes only names of the host that are listed in scope, and the client connects to the address that was scanned (`request(..., address=)`), whatever DNS says at that moment. The name in the URL never puts the address in scope: the address must be listed, or covered by `scope_name` (entry "A host in scope only through a name").
 - **Store schema 7**, table `components`: what was named, in which version, by which check. A component without a version is stored too; that is how a diff knows that a program is still there and its version hidden.
 - **Diff.** A match on a component closes only when the newer scan read a version of the same product on that port (rule for every `via` check that hands over a component). With two sites of a program on the port, both versions must have been read.
 - **`NoResult` can carry observations.** A check that must stop (the service no longer answers, 60 requests, 30 seconds) reports what it found and stays a coverage gap for the rest.

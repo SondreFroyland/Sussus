@@ -116,3 +116,33 @@ async def test_a_pinned_address_must_itself_be_in_scope() -> None:
             "GET", "http://www.lab.test/", address="10.20.0.5", follow_redirects=True
         )
     assert backend.http_requests == [] and backend.lookups == []
+
+
+async def test_a_host_in_scope_only_through_a_name_is_asked_by_name_too() -> None:
+    backend = FakeBackend()
+    guard = make_guard(["www.lab.test", "git.lab.test"], ["10.20.0.66"])
+    http = GuardedHttpClient(GuardedNet(guard, fast_limiter(), backend, None), "test")
+
+    async def ask(url_name: str, address: str, scope_name: str | None) -> int:
+        result = await http.request(
+            "GET",
+            f"http://{url_name}/",
+            address=address,
+            scope_name=scope_name,
+            follow_redirects=False,
+        )
+        return result.status
+
+    assert await ask("git.lab.test", "10.20.0.5", "www.lab.test") == 200
+    (request,) = backend.http_requests
+    assert (request.url.host, request.headers["host"]) == ("10.20.0.5", "git.lab.test")
+    for refused in (
+        ("git.lab.test", "10.20.0.5", None),  # the name in the URL vouches for no address
+        ("git.lab.test", "10.20.0.5", "other.test"),
+        ("git.lab.test", "10.20.0.66", "www.lab.test"),  # excluded
+        ("git.lab.test", "192.0.2.1", "www.lab.test"),  # public
+        ("other.test", "10.20.0.5", "www.lab.test"),  # a name out of scope is not sent
+    ):
+        with pytest.raises(OutOfScopeError):
+            await ask(*refused)
+    assert len(backend.http_requests) == 1 and backend.lookups == []

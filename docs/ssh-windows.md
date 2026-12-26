@@ -209,6 +209,11 @@ installed. It also keeps old ones: Windows 11 24H2 and Server 2025 list the upda
 (26100.1742, a baseline) for good. So when the package is newer than everything in the rows, the
 data is older than the host, its baseline is not known, and the kind of updates is "not known".
 
+In October 2025 a second ordinary update without a hotpatch came later in the month (20348.4297 and
+26100.6905, for WSUS), and hotpatched hosts got its fix as a separate update. Such an update is the
+host's baseline only when its own package is in the list; otherwise the month's main update is. When
+the package list was not read, a CVE is decided only if both baselines give the same answer.
+
 A hotpatch stands beside an ordinary update when more than half of that update's CVEs also name a
 hotpatch; it is the one that most of them name.
 
@@ -244,10 +249,12 @@ Boot list.
 ### 5.3 How the rule was checked
 
 **Against Microsoft's release calendar.** 722 ordinary builds and 88 hotpatches of the eight
-releases were compared with the CVEs of their release: 4.55 million answers, 727 of them
+releases were compared with the CVEs of their release: 4.55 million answers, 729 of them
 undecided. None is a false "fixed" or a false "missing". (34 more differ from the calendar and are
-right; `docs/data-sources.md` explains them.) Without the hotpatch rule there would be 17,704
-false "missing", and taking the lowest build of any kind gives 119 false "fixed".
+right; `docs/data-sources.md` explains them.) The first version of the rule had 727 undecided and two
+wrong "missing", which the calendar cannot show: CVE-2026-6726, fixed by KB5123607, the separate
+update that its rows call a hotpatch. Without the hotpatch rule there would be 17,704 false
+"missing", and taking the lowest build of any kind gives 119 false "fixed".
 
 The rule was adjusted on these same rows, so this shows that it fits today's data, not next
 month's. The check took the kind of host and its baseline from the calendar, not from a package
@@ -300,7 +307,8 @@ one action installs them all. So one finding per host:
 ### 6.2 `windows-dotnet-missing`
 
 .NET Framework is updated separately on everything newer than Server 2016. CVE-2026-142748, listed
-as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`.
+as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`, or `probable` when
+`win-dotnet` gave no answer.
 
 - `Package_for_DotNetRollup~...~10.0.4813.1` in the package list is `4.8.4813.0` in Microsoft's
   rows. The number also shows the version: 39xx to 41xx is 4.7.2, 44xx to 48xx is 4.8, 90xx and up
@@ -310,9 +318,10 @@ as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`
   exploited CVE. `Package_for_DotNetRollup_481` decides when it is there, else the highest
   `Package_for_DotNetRollup`. If `win-dotnet` names another version, .NET is undecided and the
   report says so.
-- On Server 2016 .NET 4.7.2 and older get their fixes with Windows itself, so 6.1 covers them: a
-  .NET row whose KB is one of Windows' own updates counts as a row of that update there. .NET 4.8 is
-  updated apart; that is not checked, and the report says so.
+- On Server 2016 and Windows 10 1507 and 1607 .NET 4.7.2 and older get their fixes with Windows
+  itself, so 6.1 covers them: a .NET row whose KB is one of Windows' own updates counts as a row of
+  that update there. .NET 4.8 is updated apart; that is not checked, and the report says so. When
+  `win-dotnet` gave no answer, which of the two holds is not known, and the report says that too.
 - **With two updates of the same version in the list and a pending restart**, either can be the one
   that runs. A CVE fixed only in the newer one is undecided. The report counts these CVEs and says
   how many are exploited; the JSON report lists them.
@@ -366,7 +375,8 @@ Windows 11 24H2 share a build). It stays when:
 - Microsoft's data has no fix for it on this release. One exception: a CVE from before May 2021
   counts as fixed when the host is at or above the first build of section 4, but not when Microsoft
   lists it under .NET Framework (CVE-2020-0646) or Defender (CVE-2017-8540), which are updated apart
-  from Windows (on Server 2016 only .NET 4.8 is, but .NET is not checked there);
+  from Windows. On Server 2016 and Windows 10 1507 and 1607 .NET 4.7.2 and older are updated with
+  Windows (6.2), so such a .NET CVE counts as fixed there; with .NET 4.8 it stays, not checked;
 - the update is not enough. A short list in the code: CVE-2021-34527, CVE-2021-36942 and
   CVE-2022-26925 (Microsoft asks for further settings), CVE-2021-36934 (old shadow copies must be
   deleted; LTSC 2019) and CVE-2013-3900 (a setting). The text says so;
@@ -385,14 +395,15 @@ says so.
   gets at most 1,000, because Excel cuts longer cells. JSON keeps all. The finding stores its CVEs
   in that order, because the report does not read the database.
 - **New diff rule** (WU in the code). A finding closes only when the newer scan could decide the same question:
-  the commands it depends on answered, `msrc` was read and covers the release, and the kind of
-  updates (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
+  the commands it depends on answered, `msrc` was read and covers the release, and the baseline
+  (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
   old finding that are now undecided are listed with the closed one. When the host still has a
-  finding of the same kind, the old one closes as `replaced`, not as fixed. A guess that the login
-  answered closes with that reason.
+  finding of the same kind, the old one closes as `replaced`, not as fixed. When the newer login did
+  not read everything, and its finding for the same build names no other exploited CVE, the two are
+  the same finding. A guess that the login answered closes with that reason.
 - **Scheduled scans** report a login that failed or did not read everything as a problem; today they
-  say nothing. Guesses that return because of it are not counted as new. The next run is then compared
-  with the last whole login, so a finding that is really new still counts.
+  say nothing. Guesses that return because of it are not counted as new. The next run's findings are
+  then compared with the last login that could judge them, so one that is really new still counts.
 
 ## 7. The account
 

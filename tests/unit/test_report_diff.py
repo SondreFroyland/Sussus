@@ -1172,6 +1172,65 @@ def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
     assert entry(updates_record(), later) == (Change.CLOSED, "replaced", "")
 
 
+def test_a_finding_of_a_login_that_read_less_is_not_new() -> None:
+    old = updates_finding("windows-update-missing", "CVE-2026-1001", "CVE-2026-1002")
+    less = updates_finding("windows-update-missing", "CVE-2026-1002")
+
+    def record(exploited: int, *, complete: bool = True, revision: int = 5870) -> dict[str, Any]:
+        judged = {"checked": True, "undecided": [], "exploited": exploited}
+        host_record = updates_record(updates=judged)
+        host_record["windows"] = host_record["windows"] | {"revision": revision}
+        return host_record | {"inventory_complete": complete}
+
+    def changes(now: dict[str, Any], found: Finding = less) -> list[tuple[Change, str]]:
+        result = diff_scans(
+            snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: record(2)}),
+            snapshot("new", findings=[found], hosts=[host()], ssh_hosts={HOST: now}),
+        )
+        return [(e.change, e.reason) for e in result.entries]
+
+    news = [(Change.NEW, ""), (Change.CLOSED, "replaced")]
+    assert changes(record(1, complete=False)) == [(Change.UNCHANGED, "")]
+    # The login read everything, or another build.
+    assert changes(record(1)) == changes(record(1, complete=False, revision=5871)) == news
+    # A flaw that is newly exploited is news, whatever the login read.
+    another = updates_finding("windows-update-missing", "CVE-2026-1003", "CVE-2026-1002")
+    assert changes(record(1, complete=False), another) == news
+
+
+@pytest.mark.parametrize(
+    ("dotnet", "expected"),
+    [
+        ({"checked": False, "reason": "in_windows"}, (Change.CLOSED, "check_ran", "")),
+        # .NET Framework 4.8 since then, which has updates of its own.
+        (
+            {"checked": False, "reason": "not_on_this_release"},
+            (Change.CLOSED, "check_ran", "not decided: CVE-2026-1002"),
+        ),
+        (
+            {"checked": False, "reason": "not_read"},
+            (Change.NOT_RETESTED, "updates_not_judged", "not_read"),
+        ),
+        ({"checked": True, "undecided": []}, (Change.CLOSED, "check_ran", "")),
+    ],
+)
+def test_dotnet_flaws_that_windows_own_update_fixed(
+    dotnet: dict[str, Any], expected: tuple[Change, str, str]
+) -> None:
+    old = updates_finding("windows-update-missing", "CVE-2026-1001", "CVE-2026-1002")
+    was = {"checked": False, "reason": "in_windows", "missing_in_windows": ["CVE-2026-1002"]}
+    result = diff_scans(
+        snapshot(
+            "old", findings=[old], hosts=[host()], ssh_hosts={HOST: updates_record(dotnet=was)}
+        ),
+        snapshot(
+            "new", findings=[], hosts=[host()], ssh_hosts={HOST: updates_record(dotnet=dotnet)}
+        ),
+    )
+    entry = only(result.entries)
+    assert (entry.change, entry.reason, entry.detail) == expected
+
+
 def test_older_data_does_not_close_a_windows_finding() -> None:
     def judged(source: str, month: str = "") -> dict[str, Any]:
         updates = {"checked": True, "undecided": [], "data_month": month or source}

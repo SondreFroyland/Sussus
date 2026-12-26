@@ -130,11 +130,14 @@ WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     for a CVE where it decides, because an installed .NET Framework update waits for a
     restart, for none of the finding's CVEs, or because the login reached another machine
     than the network's and the older login's
-    -> not re-tested [``updates_not_judged``] with the reason; the host still has a
+    -> not re-tested [``updates_not_judged``] with the reason; the newer login did not read
+    everything, and its finding for the same build names no other exploited CVE
+    (``matching/windows_gaps.py::says_no_more``) -> unchanged; the host still has a
     finding of the same kind -> closed [``replaced``]: another build or another set of
     exploited CVEs makes another finding, and the flaws may still be there; otherwise
     closed [``check_ran``]. In both cases ``detail`` names the CVEs of the old finding
-    that the newer scan could not decide.
+    that the newer scan could not decide, also those of a .NET Framework that was updated
+    with Windows then and is not now.
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
@@ -190,7 +193,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows import other_parts, same_files
-from sussus.matching.windows_gaps import left_open_unread, older_data
+from sussus.matching.windows_gaps import left_open_unread, older_data, says_no_more
 from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
@@ -318,6 +321,10 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             )
             if previous is not None:
                 paired.add(previous.id)
+        if previous is None:
+            previous = _read_less(finding, old, new)
+            if previous is not None:
+                paired.add(previous.id)
         if previous is not None:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
         else:
@@ -327,6 +334,15 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _read_less(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> Finding | None:
+    """The older scan's finding that ``f`` is a part of, when the newer login read less."""
+    record = new.ssh_hosts.get(f.host)
+    if record is None:
+        return None
+    before = old.ssh_hosts.get(f.host) or {}
+    return next((g for g in old.findings if says_no_more(f, record, g, before)), None)
 
 
 def _guessed(f: Finding) -> tuple[str, ...]:
@@ -587,9 +603,15 @@ def _windows_updates_gone(
         return not_retested("updates_not_judged", "older_data")
     still = any(g.host == f.host and g.plugin_id == f.plugin_id for g in new.findings)
     undecided = {str(u.get("cve")): u.get("why") for u in judged.get("undecided") or []}
+    dotnet = matching.get("dotnet") or {}
+    if f.plugin_id == UPDATE_PLUGIN_ID and not dotnet.get("checked"):
+        # On Server 2016 the finding also has the flaws of .NET Framework up to 4.7.2.
+        why = {"in_windows": "", "not_read": "not_read"}.get(str(dotnet.get("reason")), "apart")
+        moved = (was.get("dotnet") or {}).get("missing_in_windows") or []
+        undecided = (dict.fromkeys(moved, why) if why else {}) | undecided
     open_cves = [c for c in f.cve if c in undecided]
     if not still and open_cves:
-        for why in ("kind_unknown", "restart"):
+        for why in ("kind_unknown", "restart", "not_read"):
             if any(undecided[c] == why for c in open_cves):
                 return not_retested("updates_not_judged", why)
         if len(open_cves) == len(f.cve):

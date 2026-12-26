@@ -93,6 +93,21 @@ class UpdateLine:
     def hotpatch_month_at(self, revision: int) -> str:
         return max((m.month for m in self.hotpatches if m.revision <= revision), default="")
 
+    def is_monthly(self, revision: int) -> bool:
+        """Whether it is a month's main update, not one released in between."""
+        return any(m.revision == revision for m in self.ordinary)
+
+    def baselines_under(self, revision: int) -> list[int]:
+        """Those a hotpatched host at ``revision`` can be on: the last month's main one, and
+        updates released after it without a hotpatch, which only look like baselines."""
+        found: list[int] = []
+        for baseline in reversed(self.baselines):
+            if baseline < revision:
+                found.append(baseline)
+                if self.is_monthly(baseline):
+                    break
+        return found
+
     def kb_of(self, revision: int) -> str:
         """The KB of an ordinary update or a hotpatch, the month's main one first."""
         for monthly in (*self.ordinary, *self.hotpatches):
@@ -326,10 +341,14 @@ def installed(line: UpdateLine, revision: int, packages: Iterable[str] | None) -
     if revision in hotpatches:
         # The list can also name updates that were downloaded and never installed, and older
         # baselines: Windows 11 and Server 2025 keep the update they were made with for good.
-        # So the newest update below the revision leads to the baseline. One that is newer
-        # than everything in the rows may be a baseline that they do not have yet.
+        # So the newest update below the revision leads to the baseline: one in the list, or
+        # the month's main one when only a repaired version of it is there. An update that is
+        # newer than everything in the rows may be a baseline that they do not have yet.
         newest = max((r for r in rollups if r < revision), default=0)
-        baseline = max((b for b in line.baselines if b <= newest), default=None)
+        baseline = max(
+            (b for b in line.baselines if b <= newest and (b in rollups or line.is_monthly(b))),
+            default=None,
+        )
         if baseline is not None and newest <= max((*line.baselines, *line.beside)):
             return Installed("hotpatch", baseline, waiting, True)
         return Installed("unknown", waiting=waiting, hotpatched=True)
@@ -341,18 +360,16 @@ def judge_all(line: UpdateLine, revision: int, how: Installed) -> dict[str, Verd
     answer only where both rules give the same."""
     if how.kind == "ordinary" or not line.hotpatches:
         return {cve: judge(line, cve, revision) for cve in line.fixes}
-    baseline = how.baseline
-    if baseline is None:
-        baseline = max((b for b in line.baselines if b < revision), default=None)
-    if how.kind == "hotpatch" and baseline is not None:
-        return {cve: judge(line, cve, revision, baseline) for cve in line.fixes}
+    if how.kind == "hotpatch" and how.baseline is not None:
+        return {cve: judge(line, cve, revision, how.baseline) for cve in line.fixes}
+    baselines = line.baselines_under(revision)
     answers = {}
     for cve in line.fixes:
         verdict = judge(line, cve, revision)
-        if baseline is not None and verdict.answer != "undecided":
-            other = judge(line, cve, revision, baseline)
-            if other.answer != verdict.answer:
-                fix = line.fixes[cve]
-                verdict = Verdict("undecided", "kind_unknown", _kbs(fix.ordinary | fix.hotpatch))
+        if verdict.answer != "undecided" and any(
+            judge(line, cve, revision, baseline).answer != verdict.answer for baseline in baselines
+        ):
+            fix = line.fixes[cve]
+            verdict = Verdict("undecided", "kind_unknown", _kbs(fix.ordinary | fix.hotpatch))
         answers[cve] = verdict
     return answers

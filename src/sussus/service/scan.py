@@ -1116,12 +1116,14 @@ def finalize_findings(
                             ssh_match = ssh_host_findings(db, ssh_result, now)
                         matched += ssh_match.findings
                         ssh_matching.append((record, ssh_match))
-                    # Without the data, what it said of the servers' flaws would be gone too.
+                    # Without the data, or with older data, what an earlier round said of the
+                    # servers' flaws would be gone too.
+                    month = str(store.scan_info(scan_id).get("windows_month") or "")
                     kept = {
                         (f.host, f.port)
                         for f in openssh
                         if f.host in stands
-                        or (f.cve and not microsoft.synced)
+                        or (f.cve and (not microsoft.synced or microsoft.month < month))
                         or (f.kev and not microsoft.kev_known)
                     }
                     dropped += [f.id for f in openssh if (f.host, f.port) not in kept]
@@ -1135,6 +1137,8 @@ def finalize_findings(
                         ]
                     store.delete_findings(scan_id, dropped)
                     store.save_findings(scan_id, matched)
+                    if microsoft.month > month:
+                        store.update_scan_info(scan_id, windows_month=microsoft.month)
                     for record, ssh_match in ssh_matching:
                         store.save_ssh_host(
                             scan_id, record["host"], record | {"matching": ssh_match.record()}

@@ -565,20 +565,24 @@ def test_every_source_used_gets_its_own_notice(tmp_path: Path, lang: Lang) -> No
 
 @pytest.mark.parametrize("lang", LANGUAGES)
 def test_exploited_is_not_known_without_the_catalogue(tmp_path: Path, lang: Lang) -> None:
-    store, scan_id = _store(tmp_path)
     plain = _finding(plugin_id="no-cve", title="No CVE", cve=(), kev=False)
     named = _finding(plugin_id="with-cve", title="A CVE", cve=("CVE-2026-1001",), kev=False)
-    store.save_findings(scan_id, [plain, named])
+    store, scan_id = _store(tmp_path, [plain, named])
     unknown = escape(CATALOGUES[lang]["kev_unknown"])
-    for sources, shown in (
-        ([{"source": "kev", "last_success": "2026-12-01T00:00:00+00:00", "records": 3}], 0),
-        ([{"source": "kev", "last_success": None, "records": 0}], 1),
-        (None, 1),
+    tile = '<div class="tile kev"><div class="n">{}</div>'
+    for sources, shown, count in (
+        ([{"source": "kev", "last_success": "2026-12-01T00:00:00+00:00", "records": 3}], 0, "0"),
+        ([{"source": "kev", "last_success": None, "records": 0}], 1, "\u2013"),
+        (None, 1, "\u2013"),
     ):
         store.update_scan_info(scan_id, vulndb=sources)
         report = build_report(store, scan_id, lang=lang, plugins={}, now=NOW)
         # Only the finding that names a CVE and is not in the catalogue.
-        assert render_html(report).count(f"<dd>{unknown}</dd>") == shown
+        page = render_html(report)
+        assert page.count(f"<dd>{unknown}</dd>") == shown and tile.format(count) in page
+    store.delete_findings(scan_id, [named.id])
+    report = build_report(store, scan_id, lang=lang, plugins={}, now=NOW)
+    assert tile.format(0) in render_html(report)  # no finding names a CVE
     store.close()
 
 

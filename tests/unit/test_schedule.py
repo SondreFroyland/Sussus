@@ -553,6 +553,63 @@ def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
     store.close()
 
 
+def test_a_login_that_read_less_makes_nothing_look_new(tmp_path: Path) -> None:
+    """The finding's id names the exploited flaws, and such a login leaves one open."""
+    store = EngagementStore(tmp_path / "e.sqlite")
+
+    def run(findings: list[Finding], exploited: int, *, complete: bool = True) -> ScanSnapshot:
+        left = [] if complete else [{"cve": "CVE-2026-9", "why": "kind_unknown"}]
+        updates = {"checked": True, "exploited": exploited, "undecided": left}
+        return _ssh_run(store, "ok", findings, complete=complete, updates=updates)
+
+    def missing(*cves: str) -> Finding:
+        return _ssh_finding("+".join(cves), "windows-update-missing", "ssh:win-build", *cves)
+
+    whole = missing("CVE-2026-1", "CVE-2026-2")
+    first = run([whole], 2)
+    second = run([missing("CVE-2026-2")], 1, complete=False)
+    assert _told(store, first, second) == []
+    third = _ssh_run(store, "auth_failed", [])
+    fourth = run([missing("CVE-2026-1")], 1, complete=False)
+    assert _told(store, third, fourth) == []
+    fifth = run([whole], 2)
+    assert _told(store, fourth, fifth) == []
+    # A third flaw is exploited now.
+    sixth = run([missing("CVE-2026-2", "CVE-2026-3")], 2, complete=False)
+    assert _told(store, fifth, sixth) == ["CVE-2026-2+CVE-2026-3"]
+    store.close()
+
+
+def test_a_finding_that_came_back_is_told_when_the_logins_could_see_it(tmp_path: Path) -> None:
+    """A late command broke off each time: the updates were judged all the same."""
+    store = EngagementStore(tmp_path / "e.sqlite")
+    missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
+    updates = {"checked": True, "undecided": []}
+    _ssh_run(store, "ok", [missing], complete=False, updates=updates)
+    second = _ssh_run(store, "ok", [], complete=False, updates=updates)
+    third = _ssh_run(store, "ok", [missing], complete=False, updates=updates)
+    assert _told(store, second, third) == ["missing"]
+    # Server 2016: without the version of .NET Framework they were not all judged.
+    unread = {"checked": False, "reason": "not_read"}
+    for release, told in (("windows:server-2016", []), ("windows:server-2019", ["missing"])):
+        _ssh_run(store, "ok", [missing], updates=updates)
+        gone = _ssh_run(store, "ok", [], updates=updates, dotnet=unread, release=release)
+        assert _told(store, gone, _ssh_run(store, "ok", [missing], updates=updates)) == told
+    store.close()
+
+
+def test_the_login_findings_of_a_host_that_was_away_are_not_new(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
+    guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
+    _ssh_run(store, "ok", [missing, guess])
+    away = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.update_scan_info(away, schedule="nightly")
+    back = _ssh_run(store, "ok", [missing, guess])
+    assert _told(store, ScanSnapshot.from_store(store, away), back) == ["guess"]
+    store.close()
+
+
 def test_a_windows_command_without_an_answer_is_a_problem(tmp_path: Path) -> None:
     store = EngagementStore(tmp_path / "e.sqlite")
     scan = _ssh_run(store, "ok", [])
@@ -561,6 +618,10 @@ def test_a_windows_command_without_an_answer_is_a_problem(tmp_path: Path) -> Non
     assert _login_problems(scan) == {SSH_HOST: "no answer from win-packages"}
     record["windows"] = None
     assert _login_problems(scan)[SSH_HOST].startswith("no answer from win-build")
+    # Server 2016 always has a .NET Framework, and Windows' own updates fix it there.
+    unread = {"checked": False, "reason": "not_read"}
+    scan = _ssh_run(store, "ok", [], dotnet=unread, release="windows:server-2016")
+    assert _login_problems(scan) == {SSH_HOST: "no answer from win-dotnet"}
     store.close()
 
 

@@ -158,7 +158,7 @@ def render_html(report: ReportData) -> str:
             for severity in SEVERITY_ORDER
         ],
         "total": len(report.findings),
-        "kev": sum(1 for f in report.findings if f.finding.kev),
+        "kev": _kev_count(report),
         "risk": _risk_statement(report),
         "scope": _scope(report),
         "method": _method(report),
@@ -530,6 +530,13 @@ def _kev_known(report: ReportData) -> bool:
     return any(
         isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
     )
+
+
+def _kev_count(report: ReportData) -> str:
+    """0 only when CISA's catalogue was there to say so, or when no finding names a CVE."""
+    count = sum(1 for f in report.findings if f.finding.kev)
+    unknown = not count and not _kev_known(report) and any(f.finding.cve for f in report.findings)
+    return "–" if unknown else str(count)  # noqa: RUF001
 
 
 def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:

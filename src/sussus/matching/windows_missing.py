@@ -123,6 +123,12 @@ def _months(month: str) -> int:
     return int(month[:4]) * 12 + int(month[5:7]) if month else 0
 
 
+def with_dotnet(release: str) -> bool:
+    """Whether .NET Framework up to 4.7.2 gets its fixes with Windows itself on a release, as
+    the host's record names it."""
+    return release.removeprefix("windows:") in _DOTNET_IN_WINDOWS
+
+
 @dataclass(frozen=True, slots=True)
 class DotnetFix:
     revision: int
@@ -140,6 +146,7 @@ class ReleaseData:
     # The same for a host whose .NET Framework is updated with Windows: its fixes are
     # in ``line``. None on the releases where that never happens.
     dotnet_in_windows: ReleaseData | None = None
+    dotnet_moved: frozenset[str] = frozenset()  # in that one: the .NET CVEs in ``line.fixes``
 
 
 class MsrcData:
@@ -207,7 +214,12 @@ def _with_dotnet(data: ReleaseData, rows: Iterable[WindowsFix]) -> ReleaseData:
             continue
         told.add(r.cve_id)
     line = replace(data.line, fixes=fixes, older=frozenset(older - set(fixes)))
-    return replace(data, line=line, dotnet_cves=data.dotnet_cves - told)
+    return replace(
+        data,
+        line=line,
+        dotnet_cves=data.dotnet_cves - told,
+        dotnet_moved=frozenset(told.intersection(fixes)),
+    )
 
 
 @dataclass(slots=True)
@@ -566,9 +578,10 @@ class Dotnet:
 def dotnet_installed(info: WindowsInfo, release: Release) -> Dotnet:
     """The one package that counts: the list can also hold a leftover of an older version."""
     if release.key in _DOTNET_IN_WINDOWS:
+        if info.dotnet_release is None:
+            return Dotnet("not_read")  # these releases always have a .NET Framework 4
         apart = _DOTNET_RELEASES[1][0]  # 4.8 is updated apart from Windows here too
-        in_windows = info.dotnet_release is not None and info.dotnet_release < apart
-        return Dotnet("in_windows" if in_windows else "not_on_this_release")
+        return Dotnet("in_windows" if info.dotnet_release < apart else "not_on_this_release")
     if info.packages is None:
         return Dotnet("not_read")
     found: dict[bool, set[int]] = {True: set(), False: set()}
@@ -610,6 +623,10 @@ def _dotnet(
         "undecided": [],
         "undecided_exploited": 0,
     }
+    if seen.reason == "in_windows":
+        match.dotnet["missing_in_windows"] = sorted(
+            cve for cve in host.data.dotnet_moved if host.verdicts[cve].answer == "missing"
+        )
     if seen.reason:
         return
     for cve, fix in fixes.items():

@@ -396,13 +396,13 @@ _EN: dict[str, str] = {
     "win_openssh_outdated": "the OpenSSH server lacks its updates: see the finding",
     "win_older": "older than the first build in the data: older fixes are not counted",
     "win_hotpatch": "hotpatches on top of build {build}",
-    "win_kind_unknown": "the package list does not show for certain which updates the host takes",
+    "win_kind_unknown": "it is not certain which monthly update the host builds on",
     "win_packages_not_read": "the package list could not be read",
     "win_waiting": "an installed update (build {build}) waits for a restart",
     "win_undecided": "CVEs not decided: {n}. Look for the update on the host: {names}",
     "win_undecided_kind": (
-        "CVEs not decided, because the package list does not show the kind of updates ({n}): "
-        "{names}"
+        "CVEs not decided, because it is not certain which monthly update the host builds on "
+        "({n}): {names}"
     ),
     "win_next_baseline": (
         "CVEs whose fix is not in the hotpatch or not shown to be: {n}. It comes with the next "
@@ -410,7 +410,7 @@ _EN: dict[str, str] = {
     ),
     "win_hotpatch_only": (
         "CVEs not decided, because Microsoft names only a hotpatch as the fix ({n}). The data "
-        "does not show whether the host's own updates have it: {names}"
+        "does not show whether this host has it: {names}"
     ),
     "win_dotnet_restart": (
         ".NET Framework {version}: update {revision} is in the package list and a restart is "
@@ -428,15 +428,15 @@ _EN: dict[str, str] = {
     "win_reason_no_data": "Microsoft's data (msrc) has not been downloaded",
     "win_reason_release_unknown": "the Windows release could not be told",
     "win_reason_release_not_covered": "Sussus has no data from Microsoft for this release",
-    "win_reason_not_read": "the host did not give the revision or the package list",
+    "win_reason_not_read": (
+        "the host did not give the revision, the package list or the .NET Framework version"
+    ),
     "win_reason_not_on_this_release": "on this release only part of it is updated with Windows",
     "win_reason_no_package": "no update package in the list",
     "win_reason_version_unknown": "the package list and the registry do not name one version",
     "win_reason_not_judged": "this scan was made before Sussus could judge it",
     # why a diff calls an update finding "not re-tested"
-    "win_reason_kind_unknown": (
-        "the package list does not show for certain which updates the host takes"
-    ),
+    "win_reason_kind_unknown": "it is not certain which monthly update the host builds on",
     "win_reason_undecided": "the data does not decide it for the host's build",
     "win_reason_restart": "an installed .NET Framework update waits for a restart",
     "win_reason_older_data": "its data from Microsoft was older than the old scan's",
@@ -1052,12 +1052,13 @@ _NB: dict[str, str] = {
     "win_openssh_outdated": "OpenSSH-tjeneren mangler oppdateringene sine: se funnet",
     "win_older": "eldre enn det første bygget i dataene: eldre rettelser er ikke talt med",
     "win_hotpatch": "hotpatcher oppå bygg {build}",
-    "win_kind_unknown": "pakkelisten viser ikke sikkert hvilken type oppdateringer maskinen får",
+    "win_kind_unknown": "det er ikke sikkert hvilken månedsoppdatering maskinen bygger på",
     "win_packages_not_read": "pakkelisten kunne ikke leses",
     "win_waiting": "en installert oppdatering (bygg {build}) venter på omstart",
     "win_undecided": "CVE-er ikke avgjort: {n}. Se etter oppdateringen på maskinen: {names}",
     "win_undecided_kind": (
-        "CVE-er ikke avgjort, fordi pakkelisten ikke viser typen oppdateringer ({n}): {names}"
+        "CVE-er ikke avgjort, fordi det ikke er sikkert hvilken månedsoppdatering maskinen "
+        "bygger på ({n}): {names}"
     ),
     "win_next_baseline": (
         "CVE-er der rettelsen ikke er i hotpatchen eller ikke er vist å være der: {n}. Den kommer "
@@ -1065,7 +1066,7 @@ _NB: dict[str, str] = {
     ),
     "win_hotpatch_only": (
         "CVE-er ikke avgjort, fordi Microsoft bare oppgir en hotpatch som rettelse ({n}). Dataene "
-        "viser ikke om maskinens egne oppdateringer har den: {names}"
+        "viser ikke om denne maskinen har den: {names}"
     ),
     "win_dotnet_restart": (
         ".NET Framework {version}: oppdatering {revision} står i pakkelisten, og en omstart "
@@ -1086,14 +1087,14 @@ _NB: dict[str, str] = {
     "win_reason_no_data": "Microsofts data (msrc) er ikke lastet ned",
     "win_reason_release_unknown": "Windows-versjonen lot seg ikke fastslå",
     "win_reason_release_not_covered": "Sussus har ingen data fra Microsoft for denne versjonen",
-    "win_reason_not_read": "maskinen ga ikke revisjonen eller pakkelisten",
+    "win_reason_not_read": (
+        "maskinen ga ikke revisjonen, pakkelisten eller versjonen av .NET Framework"
+    ),
     "win_reason_not_on_this_release": "på denne versjonen oppdateres bare deler av den med Windows",
     "win_reason_no_package": "ingen oppdateringspakke i listen",
     "win_reason_version_unknown": "pakkelisten og registeret oppgir ikke én og samme versjon",
     "win_reason_not_judged": "skanningen er fra før Sussus kunne vurdere dette",
-    "win_reason_kind_unknown": (
-        "pakkelisten viser ikke sikkert hvilken type oppdateringer maskinen får"
-    ),
+    "win_reason_kind_unknown": "det er ikke sikkert hvilken månedsoppdatering maskinen bygger på",
     "win_reason_undecided": "dataene avgjør det ikke for maskinens bygg",
     "win_reason_restart": "en installert .NET Framework-oppdatering venter på omstart",
     "win_reason_older_data": "dataene fra Microsoft var eldre enn i den gamle skanningen",

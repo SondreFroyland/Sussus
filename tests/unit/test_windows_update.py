@@ -2,7 +2,7 @@
 release calendars (tests/fixtures/vulndb/msrc; the rule and the calendars share no data).
 
 The same comparison over every document and all eight releases of the note was run by hand on
-2026-12-26: 4,549,933 answers, none wrong."""
+2026-12-26: 4,549,933 answers, none wrong, 729 undecided."""
 
 from __future__ import annotations
 
@@ -152,6 +152,36 @@ def test_only_a_hotpatch_has_a_row() -> None:
     assert judge(updates, "CVE-2026-0001", 300).answer == "fixed"
 
 
+def test_an_update_between_two_months_is_a_baseline_only_when_installed() -> None:
+    """As in October 2025: a second update without a hotpatch beside it fixes one more flaw,
+    and hotpatched hosts got that fix as a separate update."""
+    october, november = "2026-10", "2026-11"
+    updates = update_line(
+        [
+            *(fix(n, 100, month=october) for n in range(1, 6)),
+            fix(5, 105, month=october),
+            fix(5, 101, "standalone", month=october),
+            *(fix(n, 120, month=november) for n in range(6, 9)),
+            *(fix(n, 110, "hotpatch", month=november) for n in range(6, 9)),
+        ]
+    )
+    assert updates.baselines == (100, 105) and updates.beside == {120: 110}
+    late = "CVE-2026-0005"
+
+    def judged(*rollups: int) -> tuple[int | None, str, str]:
+        packages = [ROLLUP.format(r) for r in rollups] + [HOTPATCH.format(130)]
+        how = installed(updates, 130, packages)
+        verdict = judge_all(updates, 130, how)[late]
+        return how.baseline, verdict.answer, verdict.why
+
+    # Downloaded and not installed: the newer update in the list leads to the month's main one.
+    assert judged(50, 100, 120) == (100, "undecided", "separate")
+    assert judged(50, 105, 120) == (105, "fixed", "")
+    # Which of the two the host is on is not known without the list.
+    assert judge_all(updates, 130, Installed("unknown"))[late].why == "kind_unknown"
+    assert judge_all(updates, 130, Installed("unknown"))["CVE-2026-0001"].answer == "fixed"
+
+
 def test_a_hotpatch_that_is_installed_beside_the_months_own() -> None:
     """KB5123607 of August 2026: its rows call it a hotpatch. KB5123273 is the same for hosts
     with ordinary updates, and the next baseline has both."""
@@ -194,6 +224,12 @@ HOTPATCH = "Package_for_HotpatchFix_{0}~31bf3856ad364e35~amd64~~26100.{0}.1.16"
             33222,
             [HOTPATCH.format(33222), ROLLUP.format(1742), ROLLUP.format(33160)],
             Installed("hotpatch", 33158, hotpatched=True),
+        ),
+        # Older baselines stay in the list, and an update with a hotpatch is no baseline.
+        (
+            33922,
+            [HOTPATCH.format(33922), *map(ROLLUP.format, (1742, 33158, 33650, 33822))],
+            Installed("hotpatch", 33650, hotpatched=True),
         ),
         # Newer than the data: no baseline there is the host's.
         (

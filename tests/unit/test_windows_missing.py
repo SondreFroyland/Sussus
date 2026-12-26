@@ -42,7 +42,7 @@ from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Affected, CveRecord, KevEntry
+from sussus.vulndb.models import Affected, CveRecord, KevEntry, WindowsFix
 from sussus.vulndb.sources.cvelist import parse_record
 from sussus.vulndb.sources.eol import parse_dump
 from sussus.vulndb.sources.kev import parse_catalog
@@ -499,7 +499,7 @@ def test_dotnet_with_a_restart_pending(db: VulnDb) -> None:
 
 @pytest.mark.parametrize(
     ("release", "reason"),
-    [(528049, "not_on_this_release"), (None, "not_on_this_release"), (461814, "in_windows")],
+    [(528049, "not_on_this_release"), (None, "not_read"), (461814, "in_windows")],
 )
 def test_dotnet_on_server_2016(db: VulnDb, release: int | None, reason: str) -> None:
     matched, _ = match(db, login(14393, 9784, dotnet_release=release))
@@ -516,6 +516,8 @@ def test_dotnet_that_is_updated_with_windows(db: VulnDb) -> None:
     finding = found(matched)
     assert finding is not None and EXPLOITED_DOTNET in finding.cve
     assert matched.updates is not None and matched.updates["exploited"] == 2
+    assert matched.dotnet is not None
+    assert matched.dotnet["missing_in_windows"] == [EXPLOITED_DOTNET]
     record = db.cve(EXPLOITED_DOTNET) or CveRecord(EXPLOITED_DOTNET, "2026-12-09T00:00:00Z", "", "")
     assert updates is not None and answer(updates, record) == "missing"
     # .NET Framework 4.8 is updated apart: not judged, and not in this finding.
@@ -523,6 +525,38 @@ def test_dotnet_that_is_updated_with_windows(db: VulnDb) -> None:
     finding = found(matched)
     assert finding is not None and EXPLOITED_DOTNET not in finding.cve
     assert updates is not None and answer(updates, record) == ""
+
+
+def test_an_old_dotnet_fix_without_a_build(tmp_path: Path) -> None:
+    """Rows from before May 2021 name no build, those of Windows' own updates neither."""
+
+    def row(cve: str, kind: str, month: str, revision: int, kb: str) -> WindowsFix:
+        return WindowsFix(month, month, "server-2016", "", cve, kind, revision, kb, "")
+
+    old, new, apart = "CVE-2020-0646", "CVE-2026-0002", "CVE-2020-0605"
+    with VulnDb(tmp_path / "v.sqlite") as database:
+        with database.transaction():
+            database.replace_windows_fixes(
+                "2020-Jan",
+                [
+                    row("CVE-2020-0601", "ordinary", "2020-01", 0, "4534271"),
+                    row(old, "dotnet", "2020-01", 0, "4534271"),
+                    row(apart, "dotnet-4.8", "2020-01", 0, "4532933"),
+                ],
+            )
+            database.replace_windows_fixes(
+                "2026-Dec",
+                [
+                    row("CVE-2026-0001", "ordinary", "2026-12", 9782, "5134786"),
+                    row(new, "dotnet-4.7.2", "2026-12", 4152, "5134786"),
+                ],
+            )
+            database.set_sync_state("msrc", cursor={}, records=1)
+        for revision, missing in ((9784, []), (9688, [new])):
+            matched, updates = match(database, login(14393, revision, dotnet_release=461814))
+            assert matched.dotnet is not None and updates is not None
+            assert matched.dotnet["missing_in_windows"] == missing
+            assert old in updates.data.line.older and apart in updates.data.dotnet_cves
 
 
 @pytest.mark.parametrize(
@@ -967,17 +1001,26 @@ def test_an_older_database_takes_nothing_back(db: VulnDb, tmp_path: Path) -> Non
     store = EngagementStore(path)
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
     host = ssh_host("for_Windows_8.1")
+    other = host.model_copy(update={"address": "10.20.0.6"})  # no login
     store.save_host(scan, host)
+    store.save_host(scan, other)
+    network = [
+        f.model_copy(update={"host": other.address, "id": f"other-{f.id}"})
+        for f in seen_version("10.0.20348")
+    ]
+    store.save_findings(scan, network)
     store.save_ssh_host(scan, ADDRESS, login(revision=5870).record())
-    summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[host])
+    summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[host, other])
 
-    def round_with(database: Path) -> dict[str, tuple[str, ...]]:
+    def round_with(database: Path) -> dict[tuple[str, str], tuple[str, ...]]:
         outcome = finalize_findings(summary, scan, path, database)
         assert outcome.error is None
-        return {f.plugin_id: f.cve for f in outcome.findings}
+        return {(f.host, f.plugin_id): f.cve for f in outcome.findings}
 
     first = round_with(db.path)
-    assert set(EXPLOITED) <= set(first[UPDATE_PLUGIN_ID]) and first[OPENSSH_PLUGIN_ID]
+    assert set(EXPLOITED) <= set(first[ADDRESS, UPDATE_PLUGIN_ID])
+    for address in (ADDRESS, other.address):
+        assert HIGH_EPSS in first[address, OPENSSH_PLUGIN_ID]  # of December
     for name in ("older", "no-msrc", "no-kev"):
         with VulnDb(tmp_path / f"{name}.sqlite") as database:
             fill(database, msrc=name != "no-msrc", kev=name != "no-kev")

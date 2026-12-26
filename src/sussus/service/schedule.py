@@ -20,7 +20,7 @@ from typing import Any
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
-from sussus.matching.windows_gaps import whole_login
+from sussus.matching.windows_gaps import could_tell, says_no_more
 from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
@@ -277,6 +277,9 @@ def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
             broken = [c for c in record.get("commands") or [] if c.get("error")]
             info = record.get("windows") or {}
             unread = [command for command, name in NEEDED.items() if info.get(name) is None]
+            dotnet = (record.get("matching") or {}).get("dotnet") or {}
+            if not unread and dotnet.get("reason") == "not_read":
+                unread = ["win-dotnet"]
             if broken:
                 problems[host] = f"{broken[0].get('id')}: {broken[0].get('error')}"
             elif unread:
@@ -287,30 +290,36 @@ def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
 def _seen_at_last_login(
     store: EngagementStore, engagement_id: str, name: str, old: ScanSnapshot, new: ScanSnapshot
 ) -> set[str]:
-    """Ids of the SSH findings since the last run with a whole login, for each host where
-    the previous run had none and this one logged in: they are not new."""
-    failed = {
-        host
-        for host, record in new.ssh_hosts.items()
-        if record.get("status") == LOGGED_IN and not whole_login(old.ssh_hosts.get(host) or {})
-    }
-    seen: set[str] = set()
+    """Ids of findings from a login that the diff calls new and that are not: the last run
+    whose login could tell had them already."""
+    before = {f.id for f in old.findings}
+    left = [
+        f
+        for f in new.findings
+        if f.via.startswith("ssh:") and f.id not in before and f.host in new.ssh_hosts
+    ]
     earlier = [
         scan.id
         for scan in store.scans(engagement_id)
         if scan.id not in (old.scan.id, new.scan.id)
         and store.scan_info(scan.id).get("schedule") == name
     ]
-    for scan_id in reversed(earlier):
-        if not failed:
+    seen: set[str] = set()
+    for scan_id in (old.scan.id, *reversed(earlier)):
+        if not left:
             break
         records = {str(r.get("host")): r for r in store.ssh_hosts(scan_id)}
-        here = {h for h in failed if (records.get(h) or {}).get("status") == LOGGED_IN}
-        if here:
-            seen |= {
-                f.id for f in store.findings(scan_id) if f.host in here and f.via.startswith("ssh:")
-            }
-            failed -= {h for h in here if whole_login(records[h])}
+        findings = store.findings(scan_id)
+        still = []
+        for f in left:
+            record = records.get(f.host) or {}
+            if any(
+                f.id == g.id or says_no_more(f, new.ssh_hosts[f.host], g, record) for g in findings
+            ):
+                seen.add(f.id)
+            elif not could_tell(record, f):
+                still.append(f)
+        left = still
     return seen
 
 

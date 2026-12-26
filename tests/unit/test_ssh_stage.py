@@ -11,9 +11,10 @@ import pytest
 from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import GuardedSsh, SshAuth, SshFailure
+from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state, config_findings
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
-from tests.helpers import FakeBackend, FakeSshConnection, fast_limiter, make_guard
+from tests.helpers import NOW, FakeBackend, FakeSshConnection, fast_limiter, make_guard
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
 HOST_KEY = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
@@ -243,6 +244,77 @@ async def test_unreadable_sshd_config_runs_no_dropin_command() -> None:
     assert conns[0].ran == ["os-release", "uname", "rpm", "sshd-config", "world-writable"]
     assert result.config is not None and not result.config["sshd"]["checked"]
     assert not result.config["world_writable"]["checked"]
+
+
+GIT_SSHD_CONFIG = b"PasswordAuthentication yes\nSubsystem sftp /usr/lib/ssh/sftp-server\n"
+
+
+@pytest.mark.parametrize(
+    "uname",
+    [
+        b"MSYS_NT-10.0-26100 3.6.4-b9f03e96.x86_64 x86_64\n",
+        b"MINGW64_NT-10.0-20348 3.6.4-b9f03e96.x86_64 x86_64\n",
+        b"CYGWIN_NT-10.0-20348 3.6.5-1.x86_64 x86_64\n",
+        b"hello from autorun\r\nMSYS_NT-10.0-26100 3.6.4-b9f03e96.x86_64 x86_64\n",
+    ],
+)
+@pytest.mark.parametrize("os_release", [None, b"ID=cygwin\nPRETTY_NAME=Cygwin\n"])
+async def test_windows_behind_another_ssh_server_gets_no_more_commands(
+    uname: bytes, os_release: bytes | None
+) -> None:
+    # Git's or Cygwin's tools answer; /etc/ssh/sshd_config is then their own copy.
+    outputs: dict[str, Any] = {"uname": uname, "sshd-config": GIT_SSHD_CONFIG}
+    if os_release is not None:
+        outputs["os-release"] = os_release
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config", sudo=True)
+    result = await stage.run(host())
+    assert conns[0].ran[-1] == "uname" and conns[0].closed
+    assert result.status == "ok" and not result.inventory_complete
+    (note,) = result.notes
+    assert note.startswith("a Windows host (uname: ") and "_NT-10.0-2" in note
+    # The version is that of the Unix tools, not of a kernel.
+    assert result.kernel is None and config_findings(result, NOW) == []
+    for plugin_id in CONFIG_PLUGIN_IDS:  # what a diff says about an older finding
+        assert check_state(result.record(), plugin_id) == (False, note)
+
+
+async def test_no_answer_to_the_first_commands_ends_the_run() -> None:
+    # cmd.exe knows neither cat nor uname; the message may come with exit status 0.
+    for answer in ((1, b""), (0, b"'uname' is not recognized as a command\r\n")):
+        stage, _, conns = stage_for(entry("10.20.0.5"), outputs={"uname": answer}, level="config")
+        result = await stage.run(host())
+        assert conns[0].ran == ["os-release", "usr-os-release", "uname"]
+        (note,) = result.notes
+        assert note.startswith("neither os-release nor uname")
+        assert check_state(result.record(), CONFIG_PLUGIN_IDS[0]) == (False, note)
+
+
+async def test_a_line_printed_by_the_shell_does_not_hide_the_uname_answer() -> None:
+    # RHEL 6 has no os-release; bash prints what .bashrc echoes before the answer.
+    outputs = recorded_config("lab180") | {
+        "uname": b"Authorized users only\nLinux 2.6.32-754.el6.x86_64 x86_64\n"
+    }
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert conns[0].ran[-1] == "world-writable"
+    assert result.kernel is not None and result.kernel.release == "2.6.32-754.el6.x86_64"
+
+
+async def test_a_command_that_times_out_before_the_config_commands_is_the_reason() -> None:
+    outputs = distro("debian12") | {"uname": SshFailure("timeout", "uname")}
+    stage, _, _ = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert check_state(result.record(), "sshd-password-auth") == (
+        False, "command uname: timeout; remaining commands skipped"
+    )  # fmt: skip
+
+
+async def test_a_unix_without_os_release_still_gets_the_config_commands() -> None:
+    outputs = {"uname": b"FreeBSD 14.3-RELEASE amd64\n"} | recorded_config("lab182")
+    stage, _, conns = stage_for(entry("10.20.0.5"), outputs=outputs, level="config")
+    result = await stage.run(host())
+    assert conns[0].ran[-2:] == ["sshd-config", "world-writable"]
+    assert result.config is not None and result.config["sshd"]["checked"]
 
 
 async def test_level_inventory_runs_no_config_command() -> None:

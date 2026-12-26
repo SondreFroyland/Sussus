@@ -163,7 +163,7 @@ never stored; this is the parsed result:
 | Key | Content |
 |---|---|
 | `host`, `port`, `user`, `credential` | the address, SSH port, account and credential *name* |
-| `status` | `ok` (logged in), a login failure (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `connect_failed`, `timeout`, `protocol_error`, `credential_unavailable`, `refused`), `ssh_port_closed` or `ambiguous_target` (two entries name the host: no login) |
+| `status` | `ok` (logged in), a login failure (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `connect_failed`, `timeout`, `protocol_error`, `credential_unavailable`, `refused`, `windows_not_supported`), `ssh_port_closed` or `ambiguous_target` (two entries name the host: no login) |
 | `identity` | key type and SHA-256 fingerprint, or `password`; never the secret |
 | `host_key` | fingerprint of the host key the server proved (or offered, on a mismatch) |
 | `os` | `{id, version_id, codename, id_like, pretty_name, name}` from os-release (`name` is `NAME`, absent in records before 2026-12-08), or null |

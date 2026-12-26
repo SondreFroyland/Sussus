@@ -3424,6 +3424,52 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 
 Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.
 
+### Windows over SSH: design note (2026-12-26)
+
+**Why.** The network shows a Windows release, not its updates, so every exploited CVE that names the release becomes a guess. A login can read one number, the update revision, that says which cumulative update a host has.
+
+**Status.** The owner approved `docs/ssh-windows.md` the same day, every question as recommended. Rule 3 stands as written. What is built is in the next entry.
+
+**Measured before writing**, because Microsoft publishes no schema for its data and the documentation did not answer the questions (`docs/data-sources.md`, "MSRC (Windows updates)" and "Windows over SSH"):
+
+- The commands were run over SSH as a standard account on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines, with three shells. Older states came from Microsoft's Server images.
+- The rule was run over all 132 documents and compared with Microsoft's release calendar, and its result with Microsoft's own update agent.
+
+**What the checks changed.** The first draft was reviewed adversarially, each finding checked by a second reader, and these parts were wrong:
+
+- A fully updated Server 2022 machine would have got a false finding with an exploited CVE: its package list also names an older .NET version. An eighth command now reads which version is active.
+- Separate updates for hotpatched hosts were taken for the month's ordinary update, so two PowerShell flaws were called fixed. They are now recognised from Microsoft's rows.
+- The guide said to open port 22 last. Adding the OpenSSH server also adds a firewall rule that is open to every sender.
+- Reading the registry over SMB was written off as needing an administrator. A standard account can read the revision on Server 2022 and 2025, so it is now a real alternative in question 1.
+
+**Found on the way.** A Windows host in the `ssh` section got the Linux commands, and with Git's tools installed Sussus stored a finding from the wrong `sshd_config` (next entry).
+
+**Not verified.** A hotpatched host, domain accounts, and a login on Windows 10, Server 2016 and Server 2019 (section 9 of the note).
+
+### Windows hosts get no Linux commands (2026-12-26)
+
+**Why.** Every command in the table is written for Linux. On a Windows host with Git's or Cygwin's tools some of them answer, from files the Windows server never reads.
+
+**Decided.**
+
+- **Microsoft's server is left before the login**, not only before the first command. The first login of an account creates a profile on the host, and there is nothing to read yet. asyncssh calls `begin_auth` when the host key is verified and before the user name is sent; the name the server gave itself (`OpenSSH_for_Windows_...`) is tested there. Result `windows_not_supported`: a result, not a failure, so the host is not listed among the tasks that did not finish.
+- **An untrusted host key still comes first**: the result is then `host_key_mismatch`.
+- **Another SSH server on Windows** cannot be told from its name. The run ends after `uname` when it answers `..._NT`, and when neither `os-release` nor `uname` gives an answer. The note names what `uname` said, and a run that stops before the config commands records why, so the diff shows the real reason. A Unix without `os-release` (the BSDs, macOS) still gets the config commands.
+- **Old wrong findings** become "not re-tested" in a diff, not "fixed": the newer scan did not check them.
+
+**Checked** on GitHub's Windows Server 2022 and 2025 (their own OpenSSH server, a new standard account, level `config`), with the old code as the control:
+
+| | Before | After |
+|---|---|---|
+| Result | logged in, 5 commands | `windows_not_supported`, no command |
+| Finding `sshd-password-auth` (false) | yes | no |
+| Profile folder for the account | created | not created |
+| The server's log | the user name and the key | "Received disconnect ... Windows is not supported [preauth]", no user name |
+
+MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` and `-26100`, `os-release` `ID=msys2`): the old code stored the false finding there too, the new code stops after `os-release` and `uname`.
+
+**Not verified.** Cygwin's and Bitvise's servers: the rule is tested on made-up answers only.
+
 ### A missing SSH login is a coverage gap (2026-12-26)
 
 **Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.

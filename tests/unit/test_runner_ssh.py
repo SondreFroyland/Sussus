@@ -217,6 +217,38 @@ async def test_two_names_of_one_address(
     assert h.gaps() == gaps
 
 
+async def test_every_machine_of_a_listed_name_counts(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.5"], hosts=["db.lab.test"], include=[NET, DB])
+    # Two machines, one of them down, and an IPv6 address the scan could not reach: that
+    # is normally the machine at .5, which was read.
+    h.backend.dns = {"db.lab.test": ["10.20.0.5", "10.20.0.6", "fd00:20::5"]}
+    assert (await h.run()).status == "completed"
+    assert h.gaps() == [("db.lab.test (10.20.0.6)", "ssh_no_login", "not_in_scan")]
+
+
+async def test_a_live_host_in_a_listed_network_counts_without_a_port_scan(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2", "10.20.0.3"])
+    h.scanner.fail = {"10.20.0.3"}
+    assert (await h.run()).status == "completed"
+    assert h.gaps() == [("10.20.0.3", "ssh_no_login", "not_in_scan")]
+    # Without discovery every address counts as up, and most of them are unused.
+    h.store.update_scan_info(h.scan_id, skip_discovery=True)
+    assert h.gaps() == []
+
+
+async def test_a_scan_that_dies_while_resolving_names_misses_them_all(tmp_path: Path) -> None:
+    hosts = ["10.20.0.5", "db.lab.test"]
+    h = Harness(tmp_path, up=["10.20.0.5"], hosts=hosts, include=[NET, DB])
+
+    async def dies(hostname: str) -> list[Any]:
+        raise AuditError("disk full")
+
+    h.backend.resolve = dies  # type: ignore[method-assign]
+    with pytest.raises(AuditError):
+        await h.run()
+    assert h.gaps() == [(host, "ssh_no_login", "not_in_scan") for host in hosts]
+
+
 def test_an_older_scan_makes_no_claim_about_a_name_it_did_not_store(tmp_path: Path) -> None:
     h = Harness(tmp_path, up=[], hosts=["db.lab.test", "off.lab.test"],
                 include=["10.20.0.0/29", "db.lab.test", "off.lab.test"])  # fmt: skip

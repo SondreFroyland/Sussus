@@ -206,30 +206,30 @@ class SshGap:
     """Why a host the ``ssh`` section names was not read to the end.
 
     ``reason`` is, for ``ssh_no_login``, the login result (a status above) or
-    ``not_in_scan`` for an entry that matches none of the scan's hosts; for
+    ``not_in_scan`` for a listed host the scan has no result for; for
     ``ssh_incomplete``, what is missing: ``"<command>: <error>"`` for the command
     the run stopped at, ``package_list`` or ``module_streams`` when that list was not
     read or not to its end, or ``no_result`` when the host has no record at all."""
 
-    host: str  # the address, or for ``not_in_scan`` the entry as the engagement writes it
+    host: str  # the address; for ``not_in_scan`` also a name, with or without an address
     key: Literal["ssh_no_login", "ssh_incomplete"]
     reason: str
 
 
 def ssh_gaps(
-    records: Iterable[dict[str, Any]], listed: Iterable[str], unmatched: Iterable[str] = ()
+    records: Iterable[dict[str, Any]], listed: Iterable[str], missing: Iterable[str] = ()
 ) -> list[SshGap]:
     """The hosts whose authenticated checks were not done, one gap each, by address.
 
     ``records`` are the store's SSH host records, ``listed`` the addresses the scan
     was to log in to. A listed host has no record when the scan ended before its turn,
-    the time window closed or the host stopped answering during its run. ``unmatched``
+    the time window closed or the host stopped answering during its run. ``missing``
     are the addresses and names listed for SSH that none of the scan's hosts has.
 
     A config command that ran but could not read its file (an ``sshd_config`` only
     root can read, a sudo refusal) is not a gap here: the run was done, and the
     report's SSH section says "not checked" with the reason."""
-    gaps = {entry: SshGap(entry, "ssh_no_login", "not_in_scan") for entry in unmatched}
+    gaps = {entry: SshGap(entry, "ssh_no_login", "not_in_scan") for entry in missing}
     recorded: set[str] = set()
     for record in records:
         host = str(record.get("host") or "")

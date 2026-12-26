@@ -212,13 +212,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Port-scan budget over live hosts (2026-12-26): after discovery `Scanner.share_port_budget`
   splits `port_scan_pps` over the hosts that are up, not the planned addresses (audit record
   `port_budget`; `ScanPlan.port_rate` is now the rate with every address up). Checked in a
-  network namespace with both engines, not on a real network (decision log "Port-scan budget
-  shared by the hosts that are up").
+  network namespace with both engines and in the lab job on `wsl-lab` (f004932: 30 passed,
+  4 skipped, pytest 33 minutes), not on a real network (decision log "Port-scan budget
+  shared by the hosts that are up"). PR #35 merged (72c2b8a).
 - Port sweep apart from service detection (2026-12-26): Nmap's TCP scan is two runs, mode
   `sweep` (8 outstanding probes, no `-sV`) and `ports` (`-sV` on the open ports, at
   `per_host_concurrency`); a failed second run keeps the open ports. Firewalled host 107 s ->
-  32 s for top-1000. Not run in the lab or on a real network (decision log "Port sweep and
-  service detection are two Nmap runs").
+  32 s for top-1000. Same PR and lab run; not on a real network (decision log "Port sweep
+  and service detection are two Nmap runs").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

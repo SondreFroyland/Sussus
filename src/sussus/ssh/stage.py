@@ -49,7 +49,7 @@ log = structlog.get_logger(__name__)
 
 # uname of Cygwin (CYGWIN_NT-10.0-20348), MSYS2 and Git for Windows (MSYS_NT-,
 # MINGW64_NT-), at the start of a line: a shell may print something first.
-_WINDOWS_UNAME = re.compile(rb"^[A-Za-z0-9]+_NT\b", re.MULTILINE)
+_WINDOWS_UNAME = re.compile(r"^[A-Za-z0-9]{1,16}_NT\b[-.0-9A-Za-z]{0,40}", re.MULTILINE)
 
 
 class Session(Protocol):
@@ -135,6 +135,9 @@ class SshStage:
                     await self._inventory(session, result)
                     if level_rank(self.plan.level) >= level_rank("config"):
                         await self._config(session, result)
+                if result.config is None and level_rank(self.plan.level) >= level_rank("config"):
+                    # Stopped before the config commands: say why, for the report and the diff.
+                    result.config = self._not_checked(result.notes[-1])
         except SshFailure as exc:
             if result.status == "ok":
                 raise  # not raised by the login: _inventory records its own failures
@@ -161,6 +164,13 @@ class SshStage:
             )
         )
         return output.stdout
+
+    def _not_checked(self, reason: str) -> dict[str, object]:
+        part = {"checked": False, "reason": reason}
+        config: dict[str, object] = {"sshd": dict(part), "world_writable": dict(part)}
+        if self.plan.sudo:
+            config["sudo"] = {"sshd": dict(part), "sudoers": dict(part)}
+        return config
 
     async def _config(self, session: Session, result: SshHostResult) -> None:
         config: dict[str, object] = {}
@@ -203,13 +213,18 @@ class SshStage:
             run = await self._run(session, result, "usr-os-release")
             release = parse_os_release(run.decode("utf-8", "replace"))
         result.os = release
-        kernel = await self._run(session, result, "uname")
-        result.kernel = parse_uname(kernel.decode("utf-8", "replace"))
-        if _WINDOWS_UNAME.search(kernel):
+        uname = (await self._run(session, result, "uname")).decode("utf-8", "replace")
+        windows = _WINDOWS_UNAME.search(uname)
+        if windows is not None:
             result.notes.append(
-                "a Windows host (uname): Sussus cannot read it, remaining commands skipped"
+                f"a Windows host (uname: {windows[0]}): Sussus cannot read it,"
+                " remaining commands skipped"
             )
             raise _Stop
+        if result.commands[-1].succeeded:
+            # The last line that reads as uname's answer: a shell may print something first.
+            answers = [k for k in map(parse_uname, uname.splitlines()) if k is not None]
+            result.kernel = answers[-1] if answers else None
         if release is None and result.kernel is None:
             result.notes.append(
                 "neither os-release nor uname gave an answer: not a system Sussus can read"

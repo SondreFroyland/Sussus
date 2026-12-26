@@ -418,6 +418,42 @@ def test_a_run_that_died_before_its_notice_does_not_hide_its_news(nightly: Any, 
         assert [run(), run()] == [([OLD_SERVER], []), ([], [])]
 
 
+def test_the_notice_counts_the_runs_that_did_not_finish(nightly: Any, tmp_path: Path) -> None:
+    run, port = nightly
+
+    def dies(*_: Any) -> None:
+        raise MemoryError
+
+    def night(dead: bool = False) -> dict[str, Any]:
+        if dead:
+            with pytest.MonkeyPatch.context() as patch, pytest.raises(MemoryError):
+                patch.setattr(schedule_service, "_compare", dies)
+                run()
+        else:
+            run()
+        return notice.read(notice.notices_path(tmp_path / "data", ENGAGEMENT_ID))[-1]
+
+    def unfinished(item: dict[str, Any]) -> list[str]:
+        return [p for p in item["problems"] if "did not finish" in p]
+
+    # The first run dies: there is nothing to compare the next one with, and it says so.
+    dead = night(dead=True)
+    assert (dead["status"], dead["problems"]) == ("failed", ["the run failed: MemoryError"])
+    with OldServer.on(port):
+        second = night()
+        assert second["previous_at"] is None and second["new_findings"] == []
+        (problem,) = unfinished(second)
+        assert problem.startswith("1 earlier run(s) did not finish: no run to compare with")
+        third = night()
+        assert unfinished(third) == [] and third["previous_scan"] == second["scan_id"]
+        assert datetime.fromisoformat(third["previous_at"]) >= datetime.fromisoformat(second["at"])
+        night(dead=True)
+        night(dead=True)
+        last = night()
+    assert unfinished(last) == ["2 earlier run(s) did not finish"]
+    assert last["previous_scan"] == third["scan_id"]
+
+
 def test_a_changed_engagement_file_refuses_the_run(
     tmp_path: Path, ports: tuple[socket.socket, int, int]
 ) -> None:

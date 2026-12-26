@@ -311,6 +311,17 @@ def _earlier_runs(store: EngagementStore, engagement_id: str, name: str, current
     ]
 
 
+def _unfinished(
+    store: EngagementStore, engagement_id: str, name: str, previous: str | None, current: str
+) -> int:
+    """How many of the schedule's runs since ``previous``, the last one whose notice was made,
+    ended before theirs."""
+    scans = [s.id for s in store.scans(engagement_id)]
+    start = 0 if previous is None else scans.index(previous) + 1
+    between = scans[start : scans.index(current)]
+    return sum(store.scan_info(scan_id).get("schedule") == name for scan_id in between)
+
+
 def _news(
     store: EngagementStore, engagement_id: str, name: str, diff: DiffResult, new: ScanSnapshot
 ) -> tuple[list[Finding], list[str]]:
@@ -374,6 +385,10 @@ def run_schedule(
     data_dir = Path(schedule.data_dir)
     try:
         _run(path, schedule, result, identity, started)
+    except Exception as exc:
+        result.notice.status, result.notice.kind = "failed", "problem"
+        result.notice.problems.append(f"the run failed: {type(exc).__name__}")
+        raise
     finally:
         _deliver(schedule, result, data_dir, notify)
         if result.held_back is not None and result.notice.scan_id is not None:
@@ -518,6 +533,8 @@ def _compare(
         old = None if previous is None else ScanSnapshot.from_store(store, previous)
         comparison = None if old is None else diff_scans(old, new)
         result.notice.previous_scan = previous
+        result.notice.previous_at = None if old is None else old.scan.started_at
+        unfinished = _unfinished(store, eng.info.id, schedule.name, previous, scan_id)
         held: list[str] = []
         if old is not None and comparison is not None:
             news, held = _news(store, eng.info.id, schedule.name, comparison, new)
@@ -565,6 +582,7 @@ def _compare(
         incomplete=incomplete,
         status=status,
         no_login=no_login,
+        unfinished=unfinished,
     )
 
 

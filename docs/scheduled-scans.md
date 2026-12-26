@@ -113,7 +113,8 @@ schtasks /Create /TN "Sussus\nightly" /SC DAILY /ST 02:30 ^
 - "Wake the computer to run this task" and "Run task as soon as possible after a
   scheduled start is missed" are set by `--apply` (via an XML task definition, since
   `schtasks` flags do not cover both). A laptop asleep on battery may still skip a run:
-  the notice for the next run says how long ago the last one was.
+  the next notice says when the run it was compared with started. A skipped run alone makes no
+  notice.
 - Nmap: the owner's WSL scans run as root with `-sT` (decision log "First real-network
   scan"). The task runs as the user; `schedule run` uses Nmap unprivileged
   (`--unprivileged`, connect scan) unless the schedule was added as root. The diff then
@@ -131,7 +132,8 @@ After each run `schedule run` diffs the new scan against the **previous run of t
 schedule** (same profile and ports, so coverage noise stays out), writes the HTML report,
 and decides whether to notify. The previous run is the last one that got as far as its notice:
 what a run found that died before that (the machine restarted, the disk was full) is still new
-to the next one.
+to the next one, whose notice says how many runs did not finish. When no run before it got that
+far, there is nothing to compare with: nothing is told as new, and the notice says so.
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that

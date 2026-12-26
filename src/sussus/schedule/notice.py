@@ -49,6 +49,7 @@ class Notice:
     kind: str = "quiet"
     scan_id: str | None = None
     previous_scan: str | None = None
+    previous_at: str | None = None  # when that run started
     status: str = ""
     new_findings: list[dict[str, Any]] = field(default_factory=list)
     new_services: list[str] = field(default_factory=list)
@@ -90,6 +91,7 @@ class Notice:
             "kind": self.kind,
             "scan_id": self.scan_id,
             "previous_scan": self.previous_scan,
+            "previous_at": self.previous_at,
             "status": self.status,
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
@@ -144,9 +146,16 @@ def housekeeping(
     incomplete: list[str],
     status: str,
     no_login: Mapping[str, str] | None = None,
+    unfinished: int = 0,
 ) -> None:
     """Problems worth a notice even when nothing changed. ``no_login``: hosts the scan was
-    set up to log in to and could not, with the result, or where the login broke off."""
+    set up to log in to and could not, with the result, or where the login broke off.
+    ``unfinished``: runs since the previous one that ended before their notice."""
+    if unfinished:
+        problem = f"{unfinished} earlier run(s) did not finish"
+        if notice.previous_scan is None:
+            problem += ": no run to compare with, so nothing is told as new. Read the report"
+        notice.problems.append(problem)
     if status and status != "completed":
         notice.problems.append(f"the scan ended as '{status}'")
     if incomplete:

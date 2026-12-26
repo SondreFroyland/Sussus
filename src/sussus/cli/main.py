@@ -1882,5 +1882,7 @@ def notices(
             typer.echo(f"    new host: {host}")
         for problem in item.get("problems") or []:
             typer.echo(f"    {problem}")
+        if item.get("previous_at"):
+            typer.echo(f"    compared with the run of {item['previous_at']}")
         if item.get("report"):
             typer.echo(f"    report: {item['report']}")

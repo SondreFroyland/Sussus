@@ -349,8 +349,10 @@ version; then it says "> 13.0.1". On eight programs in versions from 2022 and 20
   root of the service.
 - **A program that only answers to its own name** (ownCloud's trusted domains) gives no version by address. List
   the name in scope.
-- **Rows nobody ran here:** Bamboo, Bitbucket, Confluence, Jira, Cacti and MikroTik. Their versions are read as
-  the library's recognisers do.
+- **The library's own version readers are not used**, a change from section 5. Many take the first number that
+  fits: the one for ActiveMQ reads the copyright year. A wrong version gives wrong CVEs. Six were gone through
+  and became rows, though nobody ran the programs here: Bamboo, Bitbucket, Confluence, Jira, Cacti and
+  MikroTik. So 43 programs have a version row, not the 95 or more that section 5 hoped for.
 - **Not done:** Dolibarr, GLPI and Zabbix are recognised by name only, or not at all.
 - **The excludes** of the engagement's web targets apply to the web stage only, not to `web-product`. A path it asks
   for is held against the general deny list.

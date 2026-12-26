@@ -192,6 +192,12 @@ third party. A finding based only on a version number is `possible`:
 distributions back-port fixes without changing the version. Sources:
 [docs/data-sources.md](docs/data-sources.md).
 
+Nmap names servers such as nginx, but not the program behind them. The check
+`web-product` recognises programs from their start page (Grafana, Nextcloud, a
+router's login page) with a library of about 3,500 recognisers and, for 43 of
+them, reads the version that the program gives to anyone;
+[docs/web-products.md](docs/web-products.md).
+
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
 ## Checks and plugins

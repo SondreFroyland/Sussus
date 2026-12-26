@@ -626,9 +626,10 @@ Findings use the existing `findings` table.
 - Hosts listed for SSH where login did not happen are listed as coverage gaps with the
   reason (`auth_failed`, `host_key_mismatch`, `host_key_unknown`, `ssh_port_closed`,
   `connect_failed`, `timeout`). So is a host where the run did not finish: a command
-  failed and the rest were skipped, the package list was not read whole, or the run left no
-  record. Such a host is never assessed as "most likely not vulnerable"
-  (`ssh.inventory.ssh_gaps`).
+  failed and the rest were skipped, the package list or the module streams were not read
+  whole, or there is no record (also when the scan died before its SSH stage). Such a host is
+  never assessed as "most likely not vulnerable" (`ssh.inventory.ssh_gaps`). A listed name or
+  single address that none of the scan's hosts has is a gap too.
 - `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile
   turned SSH off (2.4), Coverage gaps says so once, names the profile and lists the hosts of
   the scan that an `ssh.targets` entry names. It is read from the engagement copy and the

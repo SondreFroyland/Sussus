@@ -3424,11 +3424,11 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 
 Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.
 
-### Windows over SSH: design note, nothing built (2026-12-26)
+### Windows over SSH: design note (2026-12-26)
 
 **Why.** The network shows a Windows release, not its updates, so every exploited CVE that names the release becomes a guess. A login can read one number, the update revision, that says which cumulative update a host has.
 
-**Status.** `docs/ssh-windows.md` is a proposal and waits for the owner's answers to its eight questions. Only documents changed; rule 3 stands as written.
+**Status.** The owner approved `docs/ssh-windows.md` the same day, every question as recommended. Rule 3 stands as written. What is built is in the next entry.
 
 **Measured before writing**, because Microsoft publishes no schema for its data and the documentation did not answer the questions (`docs/data-sources.md`, "MSRC (Windows updates)" and "Windows over SSH"):
 
@@ -3442,6 +3442,28 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 - The guide said to open port 22 last. Adding the OpenSSH server also adds a firewall rule that is open to every sender.
 - Reading the registry over SMB was written off as needing an administrator. A standard account can read the revision on Server 2022 and 2025, so it is now a real alternative in question 1.
 
-**Found on the way.** A Windows host in the `ssh` section today gets the Linux commands, and with Git's tools installed Sussus stored a finding from the wrong `sshd_config`. Fixing that is the first step of phase W1 and does not depend on the rest.
+**Found on the way.** A Windows host in the `ssh` section got the Linux commands, and with Git's tools installed Sussus stored a finding from the wrong `sshd_config` (next entry).
 
 **Not verified.** A hotpatched host, domain accounts, and a login on Windows 10, Server 2016 and Server 2019 (section 9 of the note).
+
+### Windows hosts get no Linux commands (2026-12-26)
+
+**Why.** Every command in the table is written for Linux. On a Windows host with Git's or Cygwin's tools some of them answer, from files the Windows server never reads.
+
+**Decided.**
+
+- **Microsoft's server is left before the login**, not only before the first command. The first login of an account creates a profile on the host, and there is nothing to read yet. asyncssh calls `begin_auth` when the host key is verified and before the user name is sent; the name the server gave itself (`OpenSSH_for_Windows_...`) is tested there. Result `windows_not_supported`: a result, not a failure, so the host is not listed among the tasks that did not finish.
+- **An untrusted host key still comes first**: the result is then `host_key_mismatch`.
+- **Another SSH server on Windows** cannot be told from its name. The run ends after `uname` when it answers `..._NT`, and when neither `os-release` nor `uname` gives an answer. The note names what `uname` said, and a run that stops before the config commands records why, so the diff shows the real reason. A Unix without `os-release` (the BSDs, macOS) still gets the config commands.
+- **Old wrong findings** become "not re-tested" in a diff, not "fixed": the newer scan did not check them.
+
+**Checked** on GitHub's Windows Server 2022 and 2025 (their own OpenSSH server, a new standard account, level `config`), with the old code as the control:
+
+| | Before | After |
+|---|---|---|
+| Result | logged in, 5 commands | `windows_not_supported`, no command |
+| Finding `sshd-password-auth` (false) | yes | no |
+| Profile folder for the account | created | not created |
+| The server's log | the user name and the key | "Received disconnect ... Windows is not supported [preauth]", no user name |
+
+**Not verified.** Another SSH server on a real Windows host: the rule after `uname` is tested on recorded and made-up answers only.

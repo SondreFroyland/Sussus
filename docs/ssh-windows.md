@@ -1,9 +1,9 @@
 # Authenticated SSH: Windows hosts (design note)
 
-Status: **proposed on 2026-12-26, waiting for the owner.** Nothing in it is built. Section 10 has
-eight questions, each with a recommended answer. A yes to the note also covers the two rule texts
-in 3.5. One part should be done whatever the answers are: stopping the Linux commands on Windows
-hosts (section 1).
+Status: **approved by the owner on 2026-12-26**, every question in section 10 as recommended, and
+with that the two rule texts in 3.5. Built so far: the first step of phase W1 (section 8). Sussus
+recognises a Windows host and stops: before the login when the server is Microsoft's, after `uname`
+otherwise. Nothing is read from Windows yet.
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -28,11 +28,11 @@ a host has, and a login can read it.
 | has the newest update of December 2026 | 109 guesses | no missing update; 106 guesses are answered, three need a setting too (6.5) |
 | is one month behind | the same 109 guesses | one confirmed finding: 691 CVEs, 2 of them exploited, and what to install |
 
-**A scan that logs in to Windows today gives wrong results.** Nothing stops the `ssh` section from
-naming a Windows host, and Sussus then sends its Linux commands. On GitHub's two Windows servers,
+**A scan that logged in to Windows gave wrong results.** Nothing stopped the `ssh` section from
+naming a Windows host, and Sussus then sent its Linux commands. On GitHub's two Windows servers,
 Git's Unix tools answered: Sussus stored `sshd-password-auth` from Git's own copy of
 `sshd_config`, a file the Windows server never reads. The first step of phase W1 (section 8) stops
-this, and can be merged on its own.
+this.
 
 ## 2. What is added
 
@@ -125,7 +125,8 @@ Measured with an unprivileged local account and a key login:
 
 Windows checks the account itself, not only the key. When the account is disabled or expired, or a
 policy keeps it from logging in over the network, the server drops the connection instead of
-refusing the login (measured). Sussus reports that today as `connect_failed` or `protocol_error`.
+refusing the login (measured). Before the first step of W1 Sussus reported that as
+`connect_failed` or `protocol_error`; now it stops before the login.
 
 It gets its own result, `account_refused`, used only when the name says OpenSSH for Windows, the
 host key was accepted, the login had begun and the connection then ended. The text says
@@ -137,7 +138,7 @@ resolve user"). It is not retried.
 Rule 3 in `ARCHITECTURE.md` stands as written: it already covers one login per listed host and
 "read-only commands from a fixed, reviewed table". Two other texts change.
 
-`docs/ssh-auth-scanning.md`, non-goals. Today: "Windows hosts (WinRM, SMB with credentials),
+`docs/ssh-auth-scanning.md`, non-goals. Before W1: "Windows hosts (WinRM, SMB with credentials),
 network devices ...". Proposed:
 
 > Windows hosts by any other way than their OpenSSH server (`docs/ssh-windows.md`): no WinRM, no
@@ -439,7 +440,7 @@ to find.
 - Azure Local, and Windows in other languages than English.
 - How long Sussus's own sync takes for the 371 MB. A plain download took 27 s.
 
-## 10. Questions for the owner
+## 10. Questions for the owner (all answered as recommended, 2026-12-26)
 
 1. **Way in.** All four cost the customer something:
 

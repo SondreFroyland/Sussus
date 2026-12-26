@@ -79,8 +79,9 @@ def scan_stage_gaps(
 
     With the checks turned off, a host with open services is a gap unless an SSH login
     looked at it from the inside: otherwise nothing tested it, and "most likely not
-    vulnerable" would rest on version numbers alone. A scan made before ``scan_info``
-    does not say whether it had checks, so only its queue counts."""
+    vulnerable" would rest on version numbers alone. A login whose packages were then
+    compared with nothing is a gap of its own (``ssh_gaps``). A scan made before
+    ``scan_info`` does not say whether it had checks, so only its queue counts."""
     checks = {task.target: task for task in tasks if task.stage == "checks"}
     enabled = info.get("checks_enabled")
     logged_in = {r.get("host") for r in ssh_records if r.get("status") == LOGGED_IN}
@@ -123,6 +124,12 @@ def _task_reason(task: TaskRecord) -> str:
     # The report's list of unfinished tasks has all of it.
     detail = task.detail.partition(":")[0] if task.status == "failed" else task.detail
     return f"{task.status}: {detail}" if detail else task.status
+
+
+def had_no_database(info: dict[str, Any]) -> bool:
+    """The scan had no vulnerability database. ``info`` (the store's ``scan_info``) says
+    so with ``vulndb: null``; without the key the matching never ran, or did not finish."""
+    return "vulndb" in info and info["vulndb"] is None
 
 
 def scan_ssh_gaps(
@@ -173,7 +180,7 @@ def scan_ssh_gaps(
             missing += found - scanned
         elif not found & scanned:
             missing.append(raw)
-    return ssh_gaps(records, listed, missing)
+    return ssh_gaps(records, listed, missing, no_database=had_no_database(info))
 
 
 def assess_hosts(

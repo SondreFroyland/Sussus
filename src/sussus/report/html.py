@@ -56,6 +56,7 @@ from sussus.report.i18n import (
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
 from sussus.report.packages import keeps_article, package_summaries
+from sussus.report.verdict import had_no_database
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -63,6 +64,7 @@ from sussus.ssh.checks import (
     SUDO_NOPASSWD_PLUGIN_ID,
     WORLD_WRITABLE_PLUGIN_ID,
 )
+from sussus.ssh.inventory import LOGGED_IN, not_matched
 from sussus.store.db import TriageRecord
 from sussus.web.urls import AUDITED_SKIPS
 
@@ -342,7 +344,7 @@ def _risk_statement(report: ReportData) -> list[str]:
     incomplete = sum(1 for host in report.hosts if not host.complete)
     if incomplete:
         sentences.append(t(lang, "risk_incomplete_hosts", n=incomplete))
-    if "vulndb" in report.info and report.info["vulndb"] is None:
+    if had_no_database(report.info):
         sentences.append(t(lang, "risk_no_vulndb"))
     return sentences
 
@@ -417,7 +419,8 @@ def _checks(report: ReportData) -> dict[str, Any]:
 def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
     hosts whose scan stopped early, hosts and web applications whose tests did not run
-    to the end, and hosts listed for SSH that were not read to the end: no check run is
+    to the end, and hosts listed for SSH that were not read to the end or whose packages
+    were compared with nothing: no check run is
     recorded for what such a scan missed, so the check runs alone would call the
     coverage complete. The same holds for a scan whose profile turned the engagement's
     SSH login off."""
@@ -763,6 +766,7 @@ def _count(value: object) -> int:
 def _ssh(report: ReportData) -> list[dict[str, Any]]:
     """One row per host the SSH stage handled (docs/ssh-auth-scanning.md 8.2)."""
     lang = report.lang
+    no_database = had_no_database(report.info)
     rows = []
     for record in report.ssh_hosts:
         status = _text(record.get("status"))
@@ -771,6 +775,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
         packages = record.get("packages")
         commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
         matching = _dict(record.get("matching"))
+        unmatched = not_matched(record, no_database=no_database)
         config = _dict(record.get("config"))
         sshd = _dict(config.get("sshd"))
         writable = _dict(config.get("world_writable"))
@@ -801,8 +806,8 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "notes": [_text(n) for n in record.get("notes") or []]
                 + [_text(n) for n in matching.get("notes") or []],
                 # What matching against the distribution's advisories did (S2).
-                "matched": bool(matching),
-                "advisory_data": bool(matching.get("data")),
+                "advisory_data": status == LOGGED_IN and unmatched is None,
+                "unmatched": "" if unmatched is None else label(lang, "ssh_gap", unmatched),
                 "release": _text(matching.get("release")),
                 "missing": _count(matching.get("packages_missing_updates")),
                 "no_fix": _count(matching.get("no_fix_cves")),

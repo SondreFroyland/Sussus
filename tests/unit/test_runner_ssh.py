@@ -25,7 +25,14 @@ from sussus.scope.addresses import IPAddress
 from sussus.scope.guard import ScopeGuard
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
-from tests.helpers import NOW, FakeBackend, FakeSshConnection, engagement_dict, fast_limiter
+from tests.helpers import (
+    NOW,
+    FakeBackend,
+    FakeSshConnection,
+    engagement_dict,
+    fast_limiter,
+    match_packages,
+)
 from tests.unit.test_runner import FakeScanner
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
@@ -76,6 +83,7 @@ class Harness:
         self.store.update_scan_info(
             self.scan_id, ssh={"plan": self.loaded.engagement.ssh.plan().record()}
         )
+        self.match = True
         self.checks: Callable[[Host], Any] | None = None
         self.connect: Callable[[str], Any] = lambda ip: FakeSshConnection(DEBIAN)
         self.backend.ssh_handler = lambda permit, *_: self.connect(str(permit.ip))
@@ -88,7 +96,7 @@ class Harness:
         with AuditLog(self.audit_path) as audit:
             net = GuardedNet(guard, fast_limiter(), self.backend, audit)
             ssh = GuardedSsh(net, eng.ssh.plan(), {"ops": AUTH})
-            return await ScanRunner(
+            summary = await ScanRunner(
                 scan_id=self.scan_id,
                 guard=guard,
                 net=net,
@@ -102,6 +110,9 @@ class Harness:
                 checks=self.checks,
                 ssh=SshStage(ssh, eng.scope.include_hostnames),
             ).run(resume=resume)
+        if self.match:
+            match_packages(self.store, self.scan_id)  # as every caller does after a run
+        return summary
 
     def records(self, event: str) -> list[dict[str, Any]]:
         lines = self.audit_path.read_text(encoding="utf-8").splitlines()

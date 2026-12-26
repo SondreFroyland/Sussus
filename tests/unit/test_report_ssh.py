@@ -21,7 +21,7 @@ from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.store.db import EngagementStore, VerdictRecord
-from tests.helpers import load
+from tests.helpers import MATCHED, load, match_packages
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -254,6 +254,7 @@ def _coverage_store(tmp_path: Path, *hosts: str) -> tuple[EngagementStore, str]:
                 commands=commands.get(host, []),
             )
             store.save_ssh_host(scan, host, result.record())
+    match_packages(store, scan)
     store.add_tasks(scan, [(host, "ssh", "") for host in hosts])
     store.set_scan_status(scan, "completed")
     return store, scan
@@ -409,7 +410,7 @@ def _profile_store(
         if plan.enabled and address != UNLISTED:
             commands = [CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)]
             result = SshHostResult(address, "ok", package_format="dpkg", commands=commands)
-            store.save_ssh_host(scan, address, result.record())
+            store.save_ssh_host(scan, address, result.record() | {"matching": MATCHED})
             store.add_tasks(scan, [(address, "ssh", "")])
     store.set_scan_status(scan, "completed")
     return store, scan

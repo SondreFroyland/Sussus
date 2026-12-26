@@ -440,13 +440,17 @@ async def test_web_applications_that_failed(
 
 
 async def test_a_web_application_under_the_hosts_other_name(tmp_path: Path) -> None:
-    """Two names lead to one host, which carries the last; the first one is listed."""
+    """Two names lead to one host; the first one is listed."""
     web, names = web_stage.PASSIVE | {"auto_targets": False}, ["www.lab.test", "z.lab.test"]
     h = WebScan(tmp_path, web, up="10.20.0.5", names=names)
     h.stage.fail = {LISTED}
     assert (await h.run()).status == "completed"
     [host] = h.store.hosts(h.scan_id)
-    assert host.address == "10.20.0.5" and host.hostnames == ("z.lab.test",)
+    assert host.address == "10.20.0.5" and host.hostnames == ("z.lab.test", "www.lab.test")
+    assert h.assessment() == {"10.20.0.5": web_gap(LISTED)}
+    # A scan from before a host kept every name has only the last one: ``resolved_names``
+    # still links the application to it.
+    h.store.save_host(h.scan_id, host.model_copy(update={"hostnames": ("z.lab.test",)}))
     assert h.assessment() == {"10.20.0.5": web_gap(LISTED)}
 
 

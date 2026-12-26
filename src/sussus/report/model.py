@@ -17,12 +17,14 @@ from typing import Any, Literal
 from sussus import __version__
 from sussus.discovery.models import Host
 from sussus.engagement.models import Engagement, EngagementError, parse_engagement
+from sussus.engagement.ssh import SshLevel
 from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
 from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
+from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
 from sussus.web.checks import page_check_metas
@@ -48,6 +50,26 @@ class ReportFinding:
     # The decision that held on this finding when the report was built. None
     # when there is none or it has expired: an expired decision changes nothing.
     triage: TriageRecord | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SshNotRun:
+    """The engagement asks for SSH login, but the scan's profile turned it off.
+
+    A coverage gap of the whole scan, stated in the report only. It is not one of
+    ``ssh_gaps`` and does not touch the host assessment: the operator chose the
+    narrower profile, which is not a login that was tried and failed."""
+
+    level: SshLevel  # what the engagement asks for
+    hosts: tuple[str, ...]  # hosts this scan recorded that an ``ssh.targets`` entry names
+
+    def record(self) -> dict[str, object]:
+        """JSON-native form, for the JSON report."""
+        return {
+            "reason": "level_off_in_profile",
+            "level": self.level,
+            "hosts": list(self.hosts),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +105,9 @@ class ReportData:
     ssh_gaps: list[SshGap] = field(default_factory=list)
     # Checks and web applications that did not run to their end, or were turned off.
     stage_gaps: list[StageGap] = field(default_factory=list)
+    # Set when the profile turned off the SSH login the engagement asks for: there
+    # are no ``ssh_hosts`` then, and nothing else in the data says why.
+    ssh_not_run: SshNotRun | None = None
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -114,6 +139,31 @@ def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, 
 def _texts_name(meta: PluginMeta, lang: Lang) -> str:
     text = meta.translations.get(lang) if lang != "en" else None
     return meta.name if text is None else text.name
+
+
+def _ssh_not_run(
+    engagement: Engagement | None, info: Mapping[str, Any], hosts: list[Host]
+) -> SshNotRun | None:
+    """Whether the scan's profile turned the engagement's SSH login off.
+
+    Read from what the scan stored: its copy of the engagement and its profile. Both
+    are as old as the ``ssh`` section itself, so this holds for every scan that could
+    have logged in. A scan without a recorded profile gives None: not known. A host
+    carries one of the names that resolved to it; ``resolved_names`` has them all."""
+    profile = info.get("profile")
+    if engagement is None or not isinstance(profile, dict) or profile.get("ssh") != "off":
+        return None
+    plan = engagement.ssh.plan()
+    if not plan.enabled:
+        return None
+    listed = engagement.scope.include_hostnames
+    resolved: dict[str, list[str]] = info.get("resolved_names") or {}
+    named: list[str] = []
+    for host in hosts:
+        names = {*host.hostnames, *(name for name, at in resolved.items() if host.address in at)}
+        if plan.entries_for(normalize_ip(host.address), listed & names):
+            named.append(host.address)
+    return SshNotRun(plan.level, tuple(named))
 
 
 def build_report(
@@ -208,5 +258,6 @@ def build_report(
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,
         stage_gaps=stages,
+        ssh_not_run=_ssh_not_run(engagement, info, hosts),
         verdicts=verdicts,
     )

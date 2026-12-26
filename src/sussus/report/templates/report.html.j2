@@ -354,6 +354,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% endif %}
+  {% for line in gaps.ssh_off %}
+  <p>{{ line }}</p>
+  {% endfor %}
   {% if gaps.ssh %}
   <p>{{ t('gaps_ssh') }}</p>
   <table>

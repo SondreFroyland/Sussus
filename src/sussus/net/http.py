@@ -152,15 +152,23 @@ class _Endpoint:
     ``host`` is the ASCII form of the URL host and the single source for the
     DNS lookup, the ``Host`` header and SNI, so the name that is resolved is
     always the name that is requested.
+
+    ``scope_name`` is the in-scope name an address literal was resolved from. It
+    only authorises the address and is never sent.
     """
 
     host: str
     port: int
     literal: IPAddress | None
+    scope_name: str | None = None
 
     @property
     def hostname(self) -> str | None:
         return None if self.literal is not None else self.host
+
+    @property
+    def authorised_by(self) -> str | None:
+        return self.scope_name if self.literal is not None else self.host
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,6 +420,7 @@ class GuardedHttpClient:
         max_redirects: int = 5,
         max_body: int = DEFAULT_MAX_BODY,
         check: str = "",
+        scope_name: str | None = None,
     ) -> HttpResult:
         """Send one read request and follow in-scope redirects.
 
@@ -419,6 +428,11 @@ class GuardedHttpClient:
         to the scheme, host and port of ``url`` only: a redirect to another
         host or port, or between https and http, gets our own headers and
         nothing else.
+
+        ``scope_name``: the in-scope name that the address in ``url`` was
+        resolved from, for a host in scope only through that name. It counts
+        for that address alone, so a redirect cannot carry it to another one,
+        and it changes neither ``Host`` nor SNI.
 
         Raises ``ValueError`` (before any traffic) for a URL or header this
         client refuses. The message never repeats the URL.
@@ -431,12 +445,13 @@ class GuardedHttpClient:
         caller_headers = _checked_caller_headers(headers)
         try:
             current = httpx.URL(url)
-            endpoint = _endpoint(current)
+            endpoint = replace(_endpoint(current), scope_name=scope_name)
         except _UrlRejectedError as exc:
             raise ValueError(exc.text) from None
         except (httpx.InvalidURL, ValueError):
             # "from None" and a fixed text: the URL may hold credentials.
             raise ValueError("not a valid URL") from None
+        named_address = endpoint.literal
         # The scheme is part of the origin: the target must not be able to
         # move a cookie that was given for https onto a clear-text connection.
         origin = (current.scheme, endpoint.host, endpoint.port)
@@ -492,6 +507,8 @@ class GuardedHttpClient:
                 endpoint = _endpoint(target)
             except _UrlRejectedError as exc:
                 return self._blocked(last, _loggable(target), exc.reason, check)
+            if endpoint.literal is not None and endpoint.literal == named_address:
+                endpoint = replace(endpoint, scope_name=scope_name)
             current = target
 
         assert last is not None
@@ -542,7 +559,9 @@ class GuardedHttpClient:
     async def _resolve(self, endpoint: _Endpoint) -> IPAddress:
         """Pick the address to contact. Raises before queueing when out of scope."""
         if endpoint.literal is not None:
-            return self._net.authorize(endpoint.literal, endpoint.port).ip
+            return self._net.authorize(
+                endpoint.literal, endpoint.port, hostname=endpoint.authorised_by
+            ).ip
         permits = await self._net.authorize_hostname(endpoint.host, endpoint.port)
         return permits[0].ip
 
@@ -604,7 +623,7 @@ class GuardedHttpClient:
         async with self._net.limiter.slot(ip):
             # Authorised here, not before queueing: the wait for a slot can
             # outlive a permit, and the time window may have closed meanwhile.
-            permit = self._net.authorize(address, endpoint.port, hostname=endpoint.hostname)
+            permit = self._net.authorize(address, endpoint.port, hostname=endpoint.authorised_by)
             request = self._build_request(method, url, endpoint, permit, caller_headers, form)
             record = {
                 "method": method,

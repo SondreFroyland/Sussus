@@ -67,10 +67,18 @@ def service_origin(address: str, service: Service) -> Origin:
     return Origin("https" if https else "http", address, service.port)
 
 
-def crawl_targets(plan: WebPlan, limits: WebLimits, hosts: Sequence[Host]) -> list[CrawlTarget]:
+def crawl_targets(
+    plan: WebPlan,
+    limits: WebLimits,
+    hosts: Sequence[Host],
+    listed_name: Callable[[Iterable[str]], str | None] | None = None,
+) -> list[CrawlTarget]:
     """What the stage crawls: listed targets first, then a passive crawl of each web
     service found whose origin no listed target already covers. The report asks the
-    same question of a stored scan (``report.verdict``)."""
+    same question of a stored scan (``report.verdict``).
+
+    ``listed_name`` (``ScopeGuard.listed_name``) gives the in-scope name that a found
+    service's address needs to be reached; without it the targets are only for naming."""
     if not plan.enabled:
         return []
     found = [CrawlTarget.listed(t) for t in plan.targets]
@@ -80,12 +88,14 @@ def crawl_targets(plan: WebPlan, limits: WebLimits, hosts: Sequence[Host]) -> li
     labels = {t.label for t in found}
     for host in hosts:
         names = {host.address, *host.hostnames}
+        scope_name = listed_name(host.hostnames) if listed_name is not None else None
         for service in host.services:
             if not is_web_service(service):
                 continue
             if any((name, service.port) in covered for name in names):
                 continue
-            target = CrawlTarget.found(service_origin(host.address, service), limits)
+            origin = service_origin(host.address, service)
+            target = CrawlTarget.found(origin, limits, scope_name)
             if target.label not in labels:
                 labels.add(target.label)
                 found.append(target)
@@ -198,7 +208,7 @@ class WebStage:
         self._live: dict[str, WebOutcome] = {}
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
-        return crawl_targets(self.plan, self._limits, hosts)
+        return crawl_targets(self.plan, self._limits, hosts, self._net.guard.listed_name)
 
     def _session(self, target: CrawlTarget) -> str | None:
         """The operator's Cookie header for a ``session: cookie`` target."""
@@ -212,6 +222,7 @@ class WebStage:
             label=target.label,
             budget=budget,
             cookie=self._session(target),
+            scope_name=target.scope_name,
         )
 
     async def run(self, target: CrawlTarget) -> WebOutcome:

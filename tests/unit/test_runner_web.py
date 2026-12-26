@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 import yaml
 
 from sussus.audit.log import AuditLog, verify_audit_log
@@ -129,6 +130,18 @@ async def test_listed_and_found_targets_are_crawled(tmp_path: Path) -> None:
     assert all("skipped" not in d for d in done)  # the long list stays in the store
     # (Skip records go to the network layer's audit log: tests/scope/test_web_crawl_scope.py.)
     assert verify_audit_log(h.audit_path).ok
+
+
+@pytest.mark.parametrize(
+    "names", [["www.lab.test", "db.lab.test"], ["db.lab.test", "www.lab.test"]]
+)
+async def test_a_target_listed_by_any_name_of_the_host_covers_its_service(
+    tmp_path: Path, names: list[str]
+) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.5"], names=names)
+    assert (await h.run()).status == "completed"
+    assert [t["label"] for t in h.store.web_targets(h.scan_id)] == [LISTED]
+    assert {r.headers["host"] for r in h.backend.http_requests} == {"www.lab.test"}
 
 
 async def test_auto_targets_can_be_switched_off(tmp_path: Path) -> None:

@@ -419,7 +419,8 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     hosts whose scan stopped early, hosts and web applications whose tests did not run
     to the end, and hosts listed for SSH that were not read to the end: no check run is
     recorded for what such a scan missed, so the check runs alone would call the
-    coverage complete."""
+    coverage complete. The same holds for a scan whose profile turned the engagement's
+    SSH login off."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     ssh = [
@@ -442,6 +443,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         "hosts": hosts,
         "checks": checks,
         "web": web,
+        "ssh_off": _ssh_not_run(report),
         "ssh": ssh,
     }
     if not report.check_runs:
@@ -467,6 +469,17 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
+
+
+def _ssh_not_run(report: ReportData) -> list[str]:
+    """That the scan's profile turned the engagement's SSH login off, and for which hosts."""
+    off, lang = report.ssh_not_run, report.lang
+    if off is None:
+        return []
+    lines = [t(lang, "gaps_ssh_off", level=off.level, profile=_profile_name(report))]
+    if off.hosts:
+        lines.append(t(lang, "gaps_ssh_off_hosts", hosts=", ".join(off.hosts)))
+    return lines
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:

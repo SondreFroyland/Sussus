@@ -37,7 +37,7 @@ The host assessment (`sussus verdict`) added `verdict` on each host, also
 without raising the version. The reason keys `ssh_no_login`,
 `ssh_incomplete`, `checks_incomplete`, `checks_off` and `web_incomplete` came
 later (2026-12-26), the same way: readers must accept a reason key they do not
-know.
+know. `scan.ssh_not_run` was added the same day, also without raising the version.
 
 ### Top level
 
@@ -99,6 +99,7 @@ are present, and `note` says why the rest is missing.
 | `vulndb_stale` | names of the sources that were out of date |
 | `notes` | notes the scan recorded |
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
+| `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.
@@ -120,7 +121,8 @@ null. The full engagement file is deliberately not included.
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
 `up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
-stopped early.
+stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
+one used for SNI and Host, and the `hostname` of findings. Scans an earlier version made kept one.
 
 ### `findings`
 

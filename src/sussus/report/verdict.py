@@ -98,7 +98,7 @@ def scan_stage_gaps(
         elif enabled and not completed:
             gaps.append(StageGap((host.address,), "checks_incomplete", "pending"))
 
-    resolved = info.get("resolved_names") or {}  # every name's addresses; a host has one name
+    resolved = info.get("resolved_names") or {}  # an older scan's host has one name
 
     def web_gap(name: str, reason: str, label: str) -> StageGap:
         at = {name, *resolved.get(name, ())}
@@ -139,9 +139,9 @@ def scan_ssh_gaps(
     host the scan has no result for is a gap of its own. Of a network or range only
     the addresses that discovery found up count, since most are normally unused.
 
-    A host carries one of the names that resolved to it; ``resolved_names`` in ``info``
-    has them all. In a scan from before it was stored (2026-12-26), a listed name that
-    left no trace may be another name of a scanned host, so nothing is said about it."""
+    ``resolved_names`` in ``info`` has every name's addresses. A scan from before it was
+    stored (2026-12-26) kept one name per host: a listed name that left no trace there may
+    be another name of a scanned host, so nothing is said about it."""
     listed = {task.target for task in tasks if task.stage == "ssh"}
     missing: list[str] = []
     plan = (info.get("ssh") or {}).get("plan") or {}

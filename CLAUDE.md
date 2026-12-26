@@ -225,6 +225,18 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Lab job green on
   `wsl-lab` (423fc2e), but its tests do not look at the new reasons (decision log "A missing SSH
   login is a coverage gap").
+- Names per address (2026-12-26): a host keeps every in-scope name that resolves to it
+  (`resolved_names` in `scan_info`; SNI and Host use the first, the one listed last in
+  `scope.include`), so an SSH login no longer depends on the order of the names, and two entries
+  through two names are `ambiguous_target`. One task per address, also on resume. Checked in a
+  network namespace with the connect engine; not in the lab (decision log "Every in-scope name of
+  an address is kept").
+- Hosts in scope only by name (2026-12-26): their address is refused unless the listed name goes
+  with it. Nmap called them down and the checks were skipped; now `run_nmap(hostnames=)` and
+  `GuardedHttpClient.request(scope_name=)` carry the name (for authorisation only, never sent).
+  New code that contacts `host.address` must pass `guard.listed_name(host.hostnames)`. Checked in a
+  network namespace with both engines; not in the lab (decision log "A host in scope only through a
+  name is scanned like any other").
 - SSH off by profile (2026-12-26): Coverage gaps says when the profile turned off the SSH login
   the engagement asks for (`ReportData.ssh_not_run`, JSON `scan.ssh_not_run`); the assessment
   does not count it (owner's choice). Unit tests only (decision log "SSH turned off by the scan

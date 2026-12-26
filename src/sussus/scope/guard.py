@@ -263,6 +263,14 @@ class ScopeGuard:
     def engagement_sha256(self) -> str:
         return self._sha256
 
+    def listed_name(self, names: Iterable[str]) -> str | None:
+        """The first of a host's ``names`` that ``scope.include`` lists.
+
+        It goes with the address into :meth:`authorize`: a host in scope only
+        through a name is refused without it.
+        """
+        return next((name for name in names if name in self._hostnames), None)
+
     def check(
         self,
         target: str | IPAddress,

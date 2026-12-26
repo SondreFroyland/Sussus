@@ -184,12 +184,14 @@ class WebStage:
         labels = {t.label for t in found}
         for host in hosts:
             names = {host.address, *host.hostnames}
+            scope_name = self._net.guard.listed_name(host.hostnames)
             for service in host.services:
                 if not is_web_service(service):
                     continue
                 if any((name, service.port) in covered for name in names):
                     continue
-                target = CrawlTarget.found(service_origin(host.address, service), self._limits)
+                origin = service_origin(host.address, service)
+                target = CrawlTarget.found(origin, self._limits, scope_name)
                 if target.label not in labels:
                     labels.add(target.label)
                     found.append(target)
@@ -207,6 +209,7 @@ class WebStage:
             label=target.label,
             budget=budget,
             cookie=self._session(target),
+            scope_name=target.scope_name,
         )
 
     async def run(self, target: CrawlTarget) -> WebOutcome:

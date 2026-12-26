@@ -23,8 +23,9 @@ from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
 type Method = Literal["GET", "HEAD", "OPTIONS"]
-# Runs NSE scripts against (address, port); built by the CLI, which owns Nmap.
-type NseRunner = Callable[[str, int, tuple[str, ...], str], Awaitable[dict[str, str]]]
+# Runs NSE scripts against (address, port), given the scripts, the check and the
+# in-scope name of the address; built by the CLI, which owns Nmap.
+type NseRunner = Callable[[str, int, tuple[str, ...], str, str | None], Awaitable[dict[str, str]]]
 
 
 # Names under which a service gets the web checks' requests (as in web/stage.py).
@@ -41,6 +42,7 @@ async def port_answers(
     one TCP connect. Scope, rate limit and audit apply as to every check; the
     audit ``check`` field is ``port-probe``.
     """
+    name = net.guard.listed_name(host.hostnames)
     try:
         if service.name in WEB_SERVICE_NAMES:
             scheme = "https" if service.tls else "http"
@@ -51,9 +53,12 @@ async def port_answers(
                 follow_redirects=False,
                 max_body=0,
                 check=PORT_PROBE_CHECK,
+                scope_name=name,
             )
         else:
-            _, writer = await net.connect_tcp(host.address, service.port, check=PORT_PROBE_CHECK)
+            _, writer = await net.connect_tcp(
+                host.address, service.port, hostname=name, check=PORT_PROBE_CHECK
+            )
             writer.close()
     except (OutOfScopeError, AuditError, PermitError, HostDegradedError):
         raise
@@ -148,6 +153,7 @@ class LiveProbeContext:
                 follow_redirects=follow_redirects,
                 max_body=max_body,
                 check=self._check,
+                scope_name=self._hostname,
             )
         except TRANSPORT_ERRORS as exc:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
@@ -163,7 +169,9 @@ class LiveProbeContext:
     async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
         if self._nse is None:
             raise RuntimeError("Nmap is not available for this scan")
-        return await self._nse(self._address, self._service.port, scripts, self._check)
+        return await self._nse(
+            self._address, self._service.port, scripts, self._check, self._hostname
+        )
 
 
 class _RecordingSession:

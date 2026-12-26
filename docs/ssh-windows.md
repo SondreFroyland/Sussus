@@ -54,9 +54,10 @@ Windows 11 24H2, 25H2 and 26H2. Windows 10 LTSC, Windows 11 23H2 and 26H1 use th
 are tested in W2. Server 2012 R2 and older get end of life only. For any other build, such as
 Server 23H2, the report says that the release is not covered.
 
-**Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server
-of its own, only Microsoft's download from GitHub, and it leaves support on 2027-01-12 (ESU until
-January 2030). The rule works for it without extra code, so it is not left out.
+**Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server of
+its own, only Microsoft's download from GitHub, and it leaves support on 2027-01-12 (ESU until
+January 2030). The rule needs only two small exceptions for it (5.2, 6.2), so it is not left out. The
+guide in section 7 does not cover installing and updating the GitHub download.
 
 **Not covered**, and the report says so:
 
@@ -144,9 +145,9 @@ network devices ...". Proposed:
 
 `ARCHITECTURE.md` section 5, "Authenticated SSH", gains:
 
-> On a Windows host the string is run by the server's default shell: `/c "<string>"` for cmd, `-c`
-> for PowerShell. Only commands marked for Windows are sent there, and only to a server that
-> identifies itself as OpenSSH for Windows.
+> A server that identifies itself as OpenSSH for Windows gets only commands marked for Windows, and
+> no other server gets those. Its default shell runs the string: `/c "<string>"` for cmd, `-c` for
+> PowerShell.
 
 ## 4. Microsoft's data
 
@@ -156,11 +157,12 @@ this KB in this build.
 
 The rules that follow from the documents (counts in `docs/data-sources.md`):
 
-- **Builds are used from May 2021 on.** Before that they are often missing. Updates are
-  cumulative, so a host at or above the first build listed since then has all older fixes. A host
-  below it gets the finding, with "and older fixes, not counted".
-- **All 132 documents are read** (371 MB), because Microsoft adds new fixes to old ones. Later
-  syncs read only those that changed, which can still be half of it.
+- **A fix without a build counts as installed from the first build listed since May 2021.** Before
+  that month builds are often missing. Updates are cumulative, so a host at or above that build has
+  every fix that has no build. A host below it gets the finding, with "and older fixes, not
+  counted".
+- **All 132 documents are read** (371 MB), because Microsoft adds new fixes to old ones. Later syncs
+  read only those that changed: about half of it after a week, nearly all after a month.
 - **Server 2025 and Windows 11 24H2** share build 26100. They are matched as two releases, by
   `InstallationType`.
 - **Releases with shared revisions count as one group**: 19041 to 19045; 22621 and 22631; Windows
@@ -345,9 +347,9 @@ Windows 11 24H2 share a build). It stays when:
 
 - the rule leaves the CVE undecided, or `msrc` was never read;
 - Microsoft's data has no fix for it on this release. One exception: a CVE from before May 2021
-  counts as fixed when the host is at or above the first build of section 4, but not when
-  Microsoft lists it under .NET Framework (CVE-2020-0646) or Defender (CVE-2017-8540), which
-  Windows updates do not carry;
+  counts as fixed when the host is at or above the first build of section 4, but not when Microsoft
+  lists it under .NET Framework (CVE-2020-0646) or Defender (CVE-2017-8540), which are updated apart
+  from Windows (on Server 2016 only .NET 4.8 is, but .NET is not checked there);
 - the update is not enough. A short list in the code: CVE-2021-34527, CVE-2021-36942 and
   CVE-2022-26925 (Microsoft asks for further settings), CVE-2021-36934 (old shadow copies must be
   deleted; LTSC 2019) and CVE-2013-3900 (a setting). The text says so;

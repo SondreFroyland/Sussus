@@ -3439,7 +3439,7 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 
 - A fully updated Server 2022 machine would have got a false finding with an exploited CVE: its package list also names an older .NET version. An eighth command now reads which version is active.
 - Separate updates for hotpatched hosts were taken for the month's ordinary update, so two PowerShell flaws were called fixed. They are now recognised from Microsoft's rows.
-- The guide said to open port 22 last. Adding the OpenSSH server opens it at once, for every sender.
+- The guide said to open port 22 last. Adding the OpenSSH server also adds a firewall rule that is open to every sender.
 - Reading the registry over SMB was written off as needing an administrator. A standard account can read the revision on Server 2022 and 2025, so it is now a real alternative in question 1.
 
 **Found on the way.** A Windows host in the `ssh` section today gets the Linux commands, and with Git's tools installed Sussus stored a finding from the wrong `sshd_config`. Fixing that is the first step of phase W1 and does not depend on the rest.

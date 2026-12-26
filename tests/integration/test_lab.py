@@ -144,11 +144,22 @@ TWINS = [
     "172.28.0.192",
 ]
 TRUE_OF_TWINS = {
+    "web-product",  # a hardened Tomcat is still Tomcat; the names are checked below
     "http-security-headers",
     "https-hsts-missing",
     "http-default-page",
     "http-risky-methods",
     "tls-cert-self-signed",
+}
+
+# What web-product must call these hosts; a host that is not listed may have a name
+# (it is printed), but none of these.
+PRODUCT_NAMES = {
+    "172.28.0.74": "Tomcat recognised",
+    "172.28.0.76": "Tomcat recognised",
+    "172.28.0.150": "Apache CouchDB recognised",
+    "172.28.0.151": "Apache CouchDB recognised",
+    "172.28.0.152": "Apache CouchDB recognised",
 }
 
 pytestmark = pytest.mark.skipif(
@@ -493,6 +504,36 @@ def test_checks_find_the_planted_weaknesses_and_spare_the_twins() -> None:
     for found in (nmap_scan, connect_scan):
         wrong = sorted((h, p) for h, p in found if h in TWINS and p not in TRUE_OF_TWINS)
         assert wrong == [], f"false positives on hardened twins: {wrong}"
+
+
+PRODUCTS_SQL = """
+import glob, json, sqlite3
+db = sqlite3.connect(glob.glob("/home/sussus/engagements/LAB-LOCAL-001/*.sqlite")[0])
+scans = [s for (s,) in db.execute("SELECT id FROM scans ORDER BY rowid")]
+print(json.dumps([
+    [[host, port, json.loads(data)["title"]] for host, port, data in db.execute(
+        "SELECT host, port, data FROM findings WHERE scan_id=? AND plugin_id='web-product'", (s,))]
+    for s in scans[-2:]
+]))
+"""
+
+
+def test_web_programs_get_their_own_name_and_no_other() -> None:
+    """Runs after both scans above. The page of .74 and .150-.152 is the program's own."""
+    for found in json.loads(scanner("python", "-c", PRODUCTS_SQL).stdout):
+        print(*sorted(map(str, found)), sep="\n")
+        named: dict[str, set[str]] = {}
+        for host, _port, title in found:
+            named.setdefault(host, set()).add(title)
+        assert {h: named.get(h) for h in PRODUCT_NAMES} == {
+            h: {title} for h, title in PRODUCT_NAMES.items()
+        }
+        assert not [
+            (h, t)
+            for h, titles in named.items()
+            for t in titles
+            if t in PRODUCT_NAMES.values() and t != PRODUCT_NAMES.get(h)
+        ]
 
 
 def _head(output: str) -> tuple[str, str]:

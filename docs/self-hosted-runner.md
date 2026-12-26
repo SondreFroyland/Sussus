@@ -164,7 +164,8 @@ set:
 | `LAB_RUNNER` | `sussus-lab` |
 
 `lab.yml` reads it in `runs-on: ${{ vars.LAB_RUNNER || 'ubuntu-latest' }}`. Delete the
-variable to go back to GitHub's runners.
+variable to go back to GitHub's runners. One run can go there while the variable is set, for
+example when this runner is busy: Actions → Lab → Run workflow, runner `ubuntu-latest`.
 
 Test it with **Actions → Lab → Run workflow**. While it runs, `docker ps` in Debian shows the
 lab containers.

@@ -3622,6 +3622,29 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, two names for one address, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. The lab job passed on `wsl-lab` (39b102d: 30 passed, 4 skipped, pytest 34 minutes). Its tests do not look at the new reasons.
 
+### The lab scans more hosts at a time (2026-12-26)
+
+**Why.** The lab job took 29 to 47 minutes, and with one self-hosted runner every pull request waited for the ones before it. Two scans of the whole lab, one per engine, took 13 of 29 minutes (run 52017329406). They mostly waited: the connect engine for about 150 empty addresses, ten at a time; Nmap for services that never answer its version probes (up to 164 seconds for one memcached with authentication).
+
+**What was changed.**
+
+- `lab/make_engagement.py` writes `max_hosts_parallel` 64, `global_rps` 400 and `port_scan_pps` 5000 (before 10, 50 and 500). `per_host_rps` (10) and `per_host_concurrency` (2) are as before, and so is every check. `--limits normal` gives the old values.
+- The resume test keeps the old values: it needs hosts left to scan when the signal comes, and one lab scan should run with the limits of a normal engagement.
+- `lab_state()` asks Docker for all containers in one call and reads the services' data eight at a time.
+- The scanner image installs the dependencies and Chromium before it copies `src/`, so a source change rebuilds seconds of it instead of all of it.
+- `lab.yml` run by hand can choose GitHub's runner.
+
+**Checked** in a cloud session with 38 of the lab's hosts on an IPv4-only network (4 CPUs, Nmap 7.94), old and new limits against the same containers:
+
+| Scan | Old | New | Findings | Check runs |
+|---|---|---|---|---|
+| connect | 451 s | 91 s | 74, the same | 595, the same |
+| nmap | 298 s | 214 s | 73, the same | 624, the same |
+
+Severity, confidence, services and versions were the same too. nginx's log showed at most 10 requests from Sussus in a second. The old and new `lab_state()` returned the same state from the same calls (with Docker stubbed), and a target that is down still fails it. The scanner image took 82 seconds from nothing and 4 seconds after a change in `src/`.
+
+**Not changed.** The Nmap scan cannot be shorter than its slowest host. The three start-up waves stay: GitHub's 4-CPU runner needs them.
+
 ### Web testing turned off or lowered by the scan profile is stated in the report (2026-12-26)
 
 **Why.** The same hole as for SSH, in the web part. The profiles `discovery`, `tls`, `infrastructure` and `inventory` turn web application testing off, and `quick` caps it at `passive`. With web testing off there is no web section in the report, and with a lowered level the section does not say that the engagement asked for more. Coverage gaps could say "Every check that applied to a service ran and gave an answer" in both cases.

@@ -292,7 +292,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   GitHub's Server 2022, Server 2025 and Windows 11 25H2 machines with the guide's own blocks (2026-12-26;
   recordings in `tests/fixtures/ssh/windows`); not on Windows 10, Server 2016/2019, a domain member, or
   in the lab. sshd never unloads the account's profile: removing the account needs a restart.
-  Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
+  Phase W2 (decision log "Windows hosts over SSH: missing updates"): source `msrc` (vulndb schema 4),
+  rule `matching/windows_update.py` (ordinary, hotpatched), findings `windows-update-missing`,
+  `windows-dotnet-missing` (`matching/windows_missing.py`) and `windows-openssh-outdated` (no login
+  needed), guesses answered by the login (`matching.answered`), diff rule WU. @@W2CLAUDE@@
+  Next: W3 (lab host .188, weekly check). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about

@@ -980,7 +980,7 @@ def db_sync(
     """Download public vulnerability data into the local database.
 
     Whole datasets only: nothing about any scanned target is ever sent. The
-    first run downloads about 1 GB.
+    first run downloads about 1.4 GB.
     """
     names = source or list(SOURCE_ORDER)
     unknown = sorted(set(names) - set(SOURCE_ORDER))

@@ -1,9 +1,9 @@
 # Authenticated SSH: Windows hosts (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question in section 10 as recommended, and
-with that the two rule texts in 3.5. Phase W1 (section 8) is built: Sussus logs in to Microsoft's
-SSH server, runs the eight commands, and judges the end of support for the edition. Which updates
-are missing comes with W2; until then the report says that it is not checked.
+with that the two rule texts in 3.5. Phases W1 and W2 (section 8) are built: Sussus logs in to
+Microsoft's SSH server, runs the eight commands, and judges the end of support for the edition and
+which updates are missing. W3 and W4 are not.
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -443,11 +443,28 @@ to find.
   say which hosts are Windows.
 - **An accepted risk on the network's finding does not carry over** to the login's: they are
   different findings to `sussus triage`, though a diff treats them as one.
-- **`restart_pending`** is stored but not judged; that comes with the update rule.
-- **The package names are stored**, ready for W2's rule.
+- **The package names are stored**, so an old scan can be judged again.
 - **Run on GitHub's Windows machines** (Server 2022, Server 2025, Windows 11 25H2), with the account
   guide's own blocks: build, revision and edition were the machine's own. What was checked and what was
   not is in the guide's last section.
+
+### W2 as built
+
+- **Files.** `vulndb/sources/msrc.py` (table `windows_fix`, schema 4 of the local database),
+  `matching/windows_update.py` (the rule), `matching/windows_missing.py` (Windows, .NET, the
+  guesses), `matching/windows_openssh.py`, `report/windows.py`.
+- **A host record says what was judged.** `matching.updates` and `matching.dotnet` hold a result or
+  a reason (`docs/report-format.md`). The report and the diff read only that.
+- **The KB "at least" is the first cumulative update that has every missing fix.** A separate
+  update is never the advice: the next cumulative one has it too.
+- **An older guess of the network can lack the release in its text.** The records of EternalBlue
+  leave out Server 2016. So a guess from before May 2021 is never dropped as "another release".
+- **The diff rule is called WU** (`report/diff.py`). A guess that the login answered closes as
+  "the login showed the fix", "another release" or "replaced", the last one when the fix is missing.
+- **Without CISA's catalogue in the database** the findings say so. They do not say that none of the
+  CVEs is exploited.
+- **OpenSSH 9.5 or higher without a login** stands under the coverage gaps: every version since
+  October 2024 says it.
 
 ## 9. Not verified
 

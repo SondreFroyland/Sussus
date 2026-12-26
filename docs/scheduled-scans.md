@@ -73,6 +73,10 @@ Commands:
   is still going when `hours` end stops as at the window's end: state saved, host marked
   incomplete. The next run starts a new scan; it does not resume. An incomplete host is
   "not re-tested" in the diff, never "closed".
+- **SSH logins that fail** are a problem in the notice, with the host and the reason. What the
+  failed login brings back or hides is not news: a Windows guess that an earlier login had answered
+  is not counted as new, and when the login works again, the host's SSH findings are compared with
+  the last run that logged in.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs
     `--confirm-production`, a human decision per run);

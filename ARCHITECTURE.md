@@ -3519,3 +3519,19 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **Reviewed adversarially**, four readers, each finding checked by a second one. What held was fixed: the confirmation listed the Linux commands only; an open question about the edition was called judged, and a diff then called the old finding fixed; a Windows 10 22H2 host kept a false finding with the note that the SSH port may lead to another machine; and a report on Windows hosts alone said that Sussus had run two commands as root.
 
 **Run on real machines.** GitHub's Windows Server 2022, Windows Server 2025 and Windows 11 25H2 (ARM64), with the account guide's own blocks cut out of the document and run in order, then `sussus scan` over SSH: the build, revision and edition equalled the machine's own on all three, with cmd and with PowerShell as the server's shell. Windows 11 25H2 says build 26100 over the network and 26200 in the registry, so the rule about shared system files is needed. The recordings are in `tests/fixtures/ssh/windows`. What the runs changed: the guide deleted the account's profile right after the last login, which Windows refuses, because its SSH server never unloads a profile; the account is now switched off at once and removed after a restart. `New-LocalUser` also leaves "Password required: No"; the guide sets it. Not run: Windows 10, Windows Server 2016 and 2019 (their registry was read from Microsoft's images), domain members, the lab (no Windows host there before W3).
+
+### Windows hosts over SSH: missing updates, .NET Framework, outdated OpenSSH (2026-12-26)
+
+**Why.** Phase W2 of `docs/ssh-windows.md`. The network gives a guess per exploited CVE that names the Windows release (109 for Server 2022); the update revision and the list of update packages, which W1 reads, answer nearly all of them.
+
+**Decided.**
+
+- **Source `msrc`**: Microsoft's own monthly documents, the 132 for Windows, read whole (371 MB the first time, afterwards only the documents whose date in Microsoft's list has moved). The Linux documents are left out. One row per CVE, release, processor and update goes into `windows_fix` (schema 4).
+- **The rule is `matching/windows_update.py`**, and it answers `fixed`, `missing` or `undecided` with a reason. A hotpatched host is judged by its baseline and its hotpatch. An update that Microsoft ships beside the monthly one is never called installed, because how it looks in the package list is not known.
+- **One finding per host for Windows and one for .NET Framework**, with the exploited CVEs in the id: another exploited CVE makes another finding, so an accepted risk does not hide it. The CVEs are stored exploited ones first, then by EPSS, and the HTML report cuts the list.
+- **`windows-openssh-outdated` needs no login.** A server name below 9.5 is Windows' server without an update since October 2024, or an old build from GitHub. The connect engine now calls the product "OpenSSH for Windows", so it is no longer matched against the OpenSSH project's version ranges.
+- **A login answers the network's guesses**, but only when both can be one machine, and never for the five CVEs where Microsoft asks for more than the update. A direct test that disagrees with the login keeps its finding, and the finding says so.
+- **Extended Security Updates** show in the build: a host with a monthly update from after the end of support has them.
+- **A diff closes these findings only when the newer scan judged the same question**, and says "replaced" when another finding of the same kind took over. A scheduled scan reports a failed login as a problem.
+
+@@W2RUN@@

@@ -255,9 +255,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   show SMBv1, and gives no finding only for a refusal or a connection the server ended (a reset too:
   that is how Windows does it); silence and unreadable answers are `no_result`. `Session.timed_out`
   tells a timed-out read from a closed connection. A per-host check's answer also settles the ports
-  before it (139 when 445 answered). Still open: `smb-ms17-010` takes silence for "no SMBv1".
-  Scanned in network namespaces; not in the lab (decision log "A silent SMB server has not refused
-  SMBv1").
+  before it (139 when 445 answered). `smb-ms17-010` judges the reply to its first request the same
+  way, so silence no longer removes the MS17-010 guesses. Scanned in network namespaces; not in the
+  lab (decision log "A silent SMB server has not refused SMBv1").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

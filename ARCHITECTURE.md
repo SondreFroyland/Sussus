@@ -3664,17 +3664,18 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 **Telling silence from a closed connection.** `read`, `read_exactly` and `read_until` return the same short answer for both. They still do, so the other checks are untouched, but the session now has `timed_out`: whether the last read stopped because its time ran out. A recording keeps it on the step (`"timed_out": true`) only when it is set, so older recordings stay valid; in those, silence replays as a closed connection. Replay raises a recorded `ConnectionResetError` as one, as the live session does. `rdp-no-nla` does not need the difference: it treats both as `no_result`.
 
-**Port 139.** The check has no request of its own there (it would need a NetBIOS session first), so a list without SMBv1 is `no_result` and the engine goes on to 445. Before, 139 came first and settled the matter for the whole host, so 445 was never asked.
+**`smb-ms17-010`** opens with the same request and had the same fault, with a worse effect: its `ran` also takes the `windows-kev` guesses for MS17-010 off the host (`DIRECT_TESTS` in `matching/windows.py`), so a filter that drops SMBv1 made an unpatched Windows look tested. It now judges the reply to that first request by the same rules. A server without SMBv1 that resets the connection was `no_result` and is now `ran`, which removes the guesses there, as it should. The steps after the first reply are unchanged; they already gave `no_result`. Built-in checks do not share code, so the rules are written out in both files, and the same tests run against both.
+
+**Port 139.** `smbv1-enabled` has no request of its own there (it would need a NetBIOS session first), so a list without SMBv1 is `no_result` and the engine goes on to 445. Before, 139 came first and settled the matter for the whole host, so 445 was never asked.
 
 **A per-host check that answers on a later port.** The engine recorded "answered for the host on port N" only on the ports after N; a port before it that could not tell stayed a coverage gap. With the change above, every Windows host with both ports open would have had one. An answer now stands for the host's earlier ports too: the `no_result` becomes `ran` with the same detail, and its note goes away. A plugin error stays. This holds for `smb-signing-not-required` as well, the only other per-host check with more than one port.
 
 **Known limits.**
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
-- **`smb-ms17-010` has the same fault.** It opens with the same request and takes silence and unreadable answers for "no SMBv1 server". There `ran` also removes the `windows-kev` guesses for MS17-010 (`DIRECT_TESTS` in `matching/windows.py`).
-- A filter that resets the connection, or closes it, looks like a server without SMBv1.
+- A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
 
-**Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each through the check engine and then replayed from its recording. The tests for silence and unreadable answers, and the one for a reset, fail on the old check. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
+**Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 
 | Port 445 of the target | Old | New |
 |---|---|---|
@@ -3694,4 +3695,15 @@ The fourth row is a server that refuses the scanner's address with a NetBIOS mes
 | Samba, SMBv1 on, behind the filter | `ran` | `ran` (answered on 139) | `no_result` | `no_result` |
 | Samba, SMBv1 off, only 139 open | `ran` | | `no_result` | |
 
-The report lists the last two as coverage gaps and the first as none. Not verified: the lab's own test run, a Windows host.
+The report lists the last two as coverage gaps and the first as none.
+
+A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_vulndb`):
+
+| Target | `smb-ms17-010` old | New |
+|---|---|---|
+| The lab's SYNTHETIC unpatched Windows | found | found |
+| The same behind a filter that drops only SMBv1 | `ran`, both MS17-010 guesses removed | `no_result`, both kept with the reason |
+| Samba, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Samba, SMBv1 off | `ran` | `ran` |
+
+Not verified: the lab's own test run, a Windows host.

@@ -3423,3 +3423,25 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 | Refuses closed ports (three runs each) | 8.6-8.7 s | about 8.8 s |
 
 Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.
+
+### Windows over SSH: design note, nothing built (2026-12-26)
+
+**Why.** The network shows a Windows release, not its updates, so every exploited CVE that names the release becomes a guess. A login can read one number, the update revision, that says which cumulative update a host has.
+
+**Status.** `docs/ssh-windows.md` is a proposal and waits for the owner's answers to its eight questions. Only documents changed; rule 3 stands as written.
+
+**Measured before writing**, because Microsoft publishes no schema for its data and the documentation did not answer the questions (`docs/data-sources.md`, "MSRC (Windows updates)" and "Windows over SSH"):
+
+- The commands were run over SSH as a standard account on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines, with three shells. Older states came from Microsoft's Server images.
+- The rule was run over all 132 documents and compared with Microsoft's release calendar, and its result with Microsoft's own update agent.
+
+**What the checks changed.** The first draft was reviewed adversarially, each finding checked by a second reader, and these parts were wrong:
+
+- A fully updated Server 2022 machine would have got a false finding with an exploited CVE: its package list also names an older .NET version. An eighth command now reads which version is active.
+- Separate updates for hotpatched hosts were taken for the month's ordinary update, so two PowerShell flaws were called fixed. They are now recognised from Microsoft's rows.
+- The guide said to open port 22 last. Adding the OpenSSH server opens it at once, for every sender.
+- Reading the registry over SMB was written off as needing an administrator. A standard account can read the revision on Server 2022 and 2025, so it is now a real alternative in question 1.
+
+**Found on the way.** A Windows host in the `ssh` section today gets the Linux commands, and with Git's tools installed Sussus stored a finding from the wrong `sshd_config`. Fixing that is the first step of phase W1 and does not depend on the rest.
+
+**Not verified.** A hotpatched host, domain accounts, and a login on Windows 10, Server 2016 and Server 2019 (section 9 of the note).

@@ -283,6 +283,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- Windows over SSH (2026-12-26): design note only, `docs/ssh-windows.md`, **not approved yet, nothing
+  built**. Facts measured on GitHub's Windows machines and from Microsoft's data:
+  `docs/data-sources.md`, "MSRC (Windows updates)" and "Windows over SSH". Until W1 is built, an
+  `ssh` target that is Windows gets the Linux commands and can get wrong findings.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: private repo github.com/SondreFroyland/Sussus (`origin`). CI: workflow `ci.yml` with job `quality` (ruff,
   mypy, pytest; 3.12 and 3.13) and `package`, skipped for docs-only changes; workflow `lab.yml`

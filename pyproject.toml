@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Vulnerability scanner for authorised security testing (detection only)"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/sussus/recognition/LICENSE.nuclei-templates"]
 requires-python = ">=3.12"
 dependencies = [
     "asyncssh[bcrypt]>=2.24.2",
@@ -62,6 +62,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "T20"]
+"tools/**" = ["T20"]
 "src/sussus/cli/**" = ["B008"]  # typer.Option in defaults is the Typer idiom
 "src/sussus/web/intrusive.py" = ["S608"]  # SQL in probe values sent to a target, not queries run here
 
@@ -69,7 +70,7 @@ ignore = [
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

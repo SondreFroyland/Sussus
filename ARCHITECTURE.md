@@ -3464,3 +3464,24 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 **Not covered.** A custom profile that lowers level `config` to `inventory` is not stated: the login happened, and the SSH section shows what was read.
 
 **Checked.** Unit tests: the HTML report in both languages with SSH off by profile, with SSH on and without an `ssh` section; the JSON value for every built-in profile; a `discovery` scan through the CLI against an SSH server on 127.0.0.1 that got no login. Not run in the lab.
+
+### Web testing turned off or lowered by the scan profile is stated in the report (2026-12-26)
+
+**Why.** The same hole as for SSH, in the web part. The profiles `discovery`, `tls`, `infrastructure` and `inventory` turn web application testing off, and `quick` caps it at `passive`. With web testing off there is no web section in the report, and with a lowered level the section does not say that the engagement asked for more. Coverage gaps could say "Every check that applied to a service ran and gave an answer" in both cases.
+
+**What was built.** Coverage gaps names the profile and the engagement's level, and says one of these:
+
+- Web testing was turned off, so no web application was crawled.
+- The level was lowered to `passive` or `active`, and what Sussus does not do at that level.
+- The intrusive probes the engagement allows did not run. This is a line of its own: a custom profile can turn off the probes alone (`web_intrusive: false`). It is left out when web testing was off altogether.
+
+Then it lists the engagement's `web.targets`, when there are any.
+
+- **A lowered level is stated too** (owner's decision). `quick` is a built-in profile, and a reader of its report could not see that an engagement at level `full` was only crawled.
+- **The assessment does not change**, as for SSH: the operator chose the profile.
+- **Source of the answer:** the engagement copy compared with the web plan in `scan_info.web`, which is what the scan ran with. Only the profile can make them differ (`service.scan.web_plan`), and the profile record gives its name. All three came with the `web` section itself (commit 1c943aa), so a report made again for an older scan says it too. When one is missing, nothing is claimed.
+- **JSON:** `scan.web_reduced`, null or `{reason, level, scan_level, intrusive_off, targets}`; `format_version` stays 1. It is not named `web_not_run` after `ssh_not_run`, because at a lowered level web testing did run. CSV holds findings only and is unchanged.
+
+**Not covered.** With `auto_targets` a scan also crawls the web services the port scan finds. When the profile turned web testing off, these are not listed as missed; the hosts section shows the services. The SSH entry's exception stands: a custom profile that lowers SSH from `config` to `inventory` is not stated.
+
+**Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.

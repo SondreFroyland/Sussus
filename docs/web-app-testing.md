@@ -120,9 +120,10 @@ With `auto_targets: true`, every open HTTP(S) service from the port scan becomes
 A profile only caps what the engagement authorises: the effective level is the lower of the
 two, and `web_intrusive: false` turns intrusive probes off for a run. The default is `full`
 and `true` (the engagement decides), which is what `basic`, `full` and `web` use; `quick` caps
-at `passive`; `discovery`, `tls` and `infrastructure` switch web testing off. The effective
-plan (`WebPlan.record()`) is stored in `scan_info` and in `scan_authorized`, and a resume with
-another effective plan is refused, as with profiles.
+at `passive`; `discovery`, `tls`, `infrastructure` and `inventory` switch web testing off. The
+effective plan (`WebPlan.record()`) is stored in `scan_info` and in `scan_authorized`, and a
+resume with another effective plan is refused, as with profiles. The report says what a profile
+took away (section 7.1).
 
 ## 3. Crawler (shared by all levels)
 
@@ -672,6 +673,12 @@ difference to be exactly that list.
 - The report gets a "Web application" section per target: pages crawled, skipped (by
   reason), parameters probed, budget used, forms submitted, and the list of checks not run
   at the effective level.
+- Coverage gaps says when the scan's profile turned web testing off, lowered its level or
+  turned off the intrusive probes the engagement allows (2.3). It names the profile and the
+  engagement's level, says what the scan did not do, and lists the engagement's
+  `web.targets`. It is read from the engagement copy, the profile and the web plan stored with
+  the scan, so reports made again for older scans say it too. It does not change the host
+  assessment (owner's decision, 2026-12-26, as for SSH). JSON: `scan.web_reduced`.
 
 ### 7.2 Evidence and redaction
 

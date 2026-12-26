@@ -418,15 +418,16 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     hosts whose scan stopped early, and hosts listed for SSH that were not read to the
     end: no check run is recorded for the ports or packages such a scan missed, so the
     check runs alone would call the coverage complete. The same holds for a scan whose
-    profile turned the engagement's SSH login off."""
+    profile turned off the engagement's SSH login, or turned off or lowered its web
+    testing."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     ssh = [
         {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
         for g in report.ssh_gaps
     ]
-    ssh_off = _ssh_not_run(report)
-    beside: dict[str, Any] = {"hosts": hosts, "ssh": ssh, "ssh_off": ssh_off}
+    by_profile = [*_web_reduced(report), *_ssh_not_run(report)]
+    beside: dict[str, Any] = {"hosts": hosts, "ssh": ssh, "by_profile": by_profile}
     if not report.check_runs:
         return {"text": t(lang, "gaps_no_data"), "groups": [], **beside}
     names = _check_names(report.info)
@@ -436,7 +437,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        text = "" if hosts or ssh or ssh_off else t(lang, "gaps_none")
+        text = "" if hosts or ssh or by_profile else t(lang, "gaps_none")
         return {"text": text, "groups": [], **beside}
     groups = [
         {
@@ -449,6 +450,27 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **beside}
+
+
+def _web_reduced(report: ReportData) -> list[str]:
+    """That the scan's profile turned off or lowered the engagement's web testing, what
+    the scan did not do because of it, and the web applications the engagement lists."""
+    web, lang = report.web_reduced, report.lang
+    if web is None:
+        return []
+    profile = _profile_name(report)
+    if web.reason == "level_off_in_profile":
+        lines = [t(lang, "gaps_web_off", level=web.level, profile=profile)]
+    else:
+        lines = []
+        if web.reason == "level_lowered_in_profile":
+            key = f"gaps_web_lowered_{web.scan_level}"  # to passive or to active
+            lines.append(t(lang, key, level=web.level, profile=profile))
+        if web.intrusive_off:
+            lines.append(t(lang, "gaps_web_no_intrusive", profile=profile))
+    if web.targets:
+        lines.append(t(lang, "gaps_web_targets", targets=", ".join(web.targets)))
+    return lines
 
 
 def _ssh_not_run(report: ReportData) -> list[str]:

@@ -71,7 +71,9 @@ negotiable:
   answer, a page) hands it over as the observation's `component`
   (`Component("cpe", "vendor:product", version, seen_at)`, NVD's spelling,
   optional `edition` and `display_name`), and the database does the matching;
-  `web-app-versions` and the infra checks do this.
+  `web-app-versions` and the infra checks do this. A check that names a product without a
+  version may leave the version empty (`web-product`): nothing is matched then, and in a diff
+  the product's earlier matches are "not re-tested" instead of "closed".
 
 ## Metadata
 
@@ -149,6 +151,7 @@ class MyCheck(Plugin):
             await session.send(b"...")
             reply = await session.read_until(b"\r\n", 4096, wait=3.0)
         response = await ctx.http("GET", "/path")  # read-only HTTP (https if the service is TLS)
+        by_name = await ctx.http("GET", "/", hostname=ctx.hostnames[0])  # see below
         result = await ctx.tls()  # one TLS handshake: version, cipher, leaf certificate
         outputs = await ctx.nse(("smb-protocols",))  # allow-listed NSE scripts; requires: [nmap]
         return [Observation(summary="...", excerpt="...", confidence=...)]
@@ -156,6 +159,11 @@ class MyCheck(Plugin):
 
 PLUGIN = MyCheck()
 ```
+
+`ctx.hostnames` holds the names of the host that are listed in scope, and may be empty.
+`ctx.http(..., hostname=name)` asks for one of them, in `Host` and SNI, at the address that is
+being scanned; any other name is refused before anything is sent. Without it the request goes to
+the address, and a reverse proxy then shows its default page.
 
 When one check covers cases of different weight (an open Tomcat Manager next
 to a status page), an `Observation` can carry its own `cvss_v31`; the finding's

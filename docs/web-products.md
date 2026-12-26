@@ -1,7 +1,8 @@
 # Recognising web products and their versions (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question answered as recommended (section 10).
-**P1 is built** (section 11); P2 to P4 are not started. Sections 1, 2 and 4 to 10 are the design as approved.
+**P1 and P2 are built** (sections 11 and 12); P3 and P4 are not started. Sections 1, 2 and 4 to 10 are
+the design as approved, except that the table in section 4 follows what has been seen since.
 
 Sussus can look up more than 450,000 CVEs in its local database, but only for products it can name.
 Behind most web ports it sees "http" and nothing more. This note proposes that Sussus finds out
@@ -120,31 +121,31 @@ running program without a login.
 | Program | Where the version is | Seen on | Note |
 |---|---|---|---|
 | Grafana | start page; `/api/health` | 9.5.2; 13.4.1 | the newest leaves it out of the page |
-| Gitea | start page | 1.20.0 | |
-| Metabase | `/auth/login` | 0.46.0 | |
-| Nexus Repository | start page | 3.50.0 | |
-| phpMyAdmin | start page (`?v=`) | 5.2.0 | |
-| Adminer | start page | 4.8.1 | |
-| Roundcube | start page (`rcversion`) | 1.6.1 | written as `10601` |
+| Gitea | start page | 1.20.0; 28.5.0 | |
+| Metabase | `/auth/login` | 0.46.0; 0.66.3.4 | |
+| Nexus Repository | start page | 3.50.0; 3.99.2 | |
+| phpMyAdmin | start page (`?v=`) | 5.2.0; 5.2.3 | |
+| Adminer | start page | 4.8.1; 6.3.2 | |
+| Roundcube | start page (`rcversion`) | 1.6.1; 1.7.7 | written as `10601` |
 | File Browser | start page | 2.23.0, 2.63.23 | |
-| Syncthing | header `X-Syncthing-Version` on `/` | 1.23.4 | |
+| Syncthing | header `X-Syncthing-Version` on `/` | 1.23.4; 2.2.0 | |
 | Portainer | `/api/status` | 2.18.4, 2.45.6 | |
 | Jellyfin | `/System/Info/Public` | 10.8.9, 12.4.0 | |
-| Nextcloud | `/status.php` | 26.0.1 | must say `Nextcloud` |
-| ownCloud | `/status.php` | 10.12.0 | must say `ownCloud`; the CPE is `owncloud_server` |
+| Nextcloud | `/status.php` | 26.0.1; 35.0.4 | must say `Nextcloud` |
+| ownCloud | `/status.php` | 10.12.0; 10.16.8 | must say `ownCloud`; the CPE is `owncloud_server` |
 | Vaultwarden | `/api/version` | 1.28.0, 1.38.0 | see below |
-| n8n | `/rest/settings` | 1.0.0 | the newest did not answer in time |
-| SonarQube | `/api/server/version` | 9.9.0 | |
-| Traefik | `/api/version` | 2.9.6 | only when its API is open |
-| Pi-hole | `/admin/api.php?versions` | 5.16.2 (core), 5.19 (web) | two products in NVD |
-| Sonarr | `/initialize.js` | 3.0.10 | **the same answer holds the API key** |
+| n8n | `/rest/settings` | 1.0.0 | 3.7.6 no longer gives it |
+| SonarQube | `/api/server/version` | 9.9.0; 26.12.0 | |
+| Traefik | `/api/version` | 2.9.6; 3.8.3 | only when its API is open |
+| Pi-hole | `/admin/api.php?versions` | 5.16.2 (core), 5.19 (web) | two products in NVD; 6 asks for its password |
+| Sonarr | `/initialize.json`, `/initialize.js` | 4.0.20; 3.0.10 | **the same answer holds the API key** |
 | Plex | `/identity` | 1.43.6 | |
-| Jupyter | `/api` | 2.7.0 | this is Jupyter Server, not Notebook |
-| InfluxDB | header on `/ping` | 2.6.1 | |
-| Node-RED | `/settings` | 3.0.2 | |
-| Vault | `/v1/sys/health` | 1.13.0 | |
-| TeamCity | `/login.html` | 2022.10.2 | |
-| Ollama | `/api/version` | 0.1.30 | |
+| Jupyter | `/api` | 2.7.0; 2.21.3 | this is Jupyter Server, not Notebook |
+| InfluxDB | header on `/ping` | 1.8, 2.6.1; 2.10.3 | |
+| Node-RED | `/settings` | 3.0.2; 5.0.12 | |
+| Vault | `/v1/sys/health` | 1.13.0 | 2.2.3 is not recognised, see section 12 |
+| TeamCity | start page | 2022.10.2; 2026.3.1 | both as first started, on its page for the first start |
+| Ollama | `/api/version` | 0.1.30; 0.40.26 | |
 
 **No version without a login:** Keycloak, Home Assistant, AdGuard Home, Uptime Kuma, RabbitMQ, Gogs
 and ActiveMQ. They are reported by name only.
@@ -304,3 +305,52 @@ programs nobody ran here do.
 **Left for later:** a page that nobody recognises often says its name in the title ("Radarr", "Netdata"). Showing that
 title for the unrecognised ones would cover much of the missing half. It is text chosen by the target, so it needs
 its own decision.
+
+## 12. P2 as built
+
+**The version.** A row in `recognition/products.py` says where it is, tried in order: the pages already
+fetched, then at most two fixed paths. Only the version leaves the reader (`recognition/version.py`). The
+finding holds the path, the status and the version, and the store's table `components` (schema 7) holds the
+same. Tests check that Sonarr's API key is in neither.
+
+**By name.** The host is asked by address, then by each of its names listed in scope (at most ten), always
+at the address that was scanned (`ctx.http(..., hostname=)`). A name that shows the same page as before
+costs one request. Any other name is refused before anything is sent.
+
+**In the report** the table "Programs with known vulnerabilities" has one line per program. The last column is
+the lowest later version that none of the matches is listed for. Sources often name only the last affected
+version; then it says "> 13.0.1". On eight programs in versions from 2022 and 2023, the open list went from
+672 findings to 53, with the rest folded under their program.
+
+**In the diff** a match closes only when the newer scan read a version of the same product on that port.
+
+**Checked:**
+
+- Two CVEs per program from NVD, frozen in `tests/fixtures/vulndb/products`, in the lab
+  (`lab/compose.d/products.yml`, `.200`-`.205`): Grafana, Gitea, Vaultwarden and Nextcloud get the right version
+  and matches, Gitea also behind a proxy that shows it by name only. When a twin hides its version path between
+  two scans, its matches are "not re-tested". Run on a scratch copy of the lab in a cloud session, not yet in the
+  lab job.
+- **Side effects.** Before and after three scans of the four programs with all checks, one of them with Nmap,
+  every table in their databases was the same. Nextcloud fills its file cache at the first visit by anyone.
+- **The newest release** of 33 programs on 2026-12-26, against what each says about itself
+  (`docs/realworld-check.md`, "Programs"): 30 right, 3 without a version, none wrong. The first run found
+  three rows that had gone stale: Traefik 3.8 and TeamCity 2026.3 were not recognised, and Sonarr 4 has moved
+  its version.
+
+**Limits:**
+
+- **No version without a login:** the newest n8n (3.7.6) and Pi-hole 6. If any of the program's CVEs is in KEV,
+  the finding says how many.
+- **Vault 2.2.3 is "no result".** Its start page comes back empty to a client that does not take compressed
+  answers, and Sussus asks for none.
+- **A program under a path** (`/grafana/`) gets no version from a fixed path: the paths are only asked for at the
+  root of the service.
+- **A program that only answers to its own name** (ownCloud's trusted domains) gives no version by address. List
+  the name in scope.
+- **Rows nobody ran here:** Bamboo, Bitbucket, Confluence, Jira, Cacti and MikroTik. Their versions are read as
+  the library's recognisers do.
+- **Not done:** Dolibarr, GLPI and Zabbix are recognised by name only, or not at all.
+- **The excludes** of the engagement's web targets apply to the web stage only, not to `web-product`. A path it asks
+  for is held against the general deny list.
+- **HTTPS by name** and a scan from Windows have not been tried.

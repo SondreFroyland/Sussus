@@ -293,8 +293,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by
   `tools/import_nuclei.py` (never edit it by hand; what is no program goes in
-  `tools/nuclei_left_out.txt`), own rows in `recognition/products.py`. No versions or CVE
-  matching yet (P2). Recorded against 58 programs; not on real appliances.
+  `tools/nuclei_left_out.txt`), own rows in `recognition/products.py`. Recorded against 58
+  programs; not on real appliances.
+- Web products, P2 (2026-12-26, same branch; section 12 of the note): versions from the start
+  page or a fixed path in the program's row, asked by address and by each name in scope, CVE
+  matches (`possible`), store schema 7 (`components`), diff rule "no version read", report
+  table per program (`report/programs.py`). Lab .200-.205 (`lab/compose.d/products.yml`):
+  passed in a cloud scratch lab. Weekly job `programs` in `realworld.yml` compares the newest
+  image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
+  none wrong). P3 (weakness checks) and P4 (new CVEs without a scan) need their own notes.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

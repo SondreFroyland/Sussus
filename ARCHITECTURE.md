@@ -3483,3 +3483,18 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **The report** adds the program to the title in both languages; the translated title alone did not say which program it was.
 
 **Checked** against 58 programs in containers, recorded in `tests/fixtures/plugins/web-product`. Of the 34 in the design, 33 get their name and none a wrong one. Of 25 programs chosen before anything was known about them, the first answer was right for 12, missing for 11 and wrong for 2; one of the 12 also got a wrong name beside the right one. The causes are fixed, and those programs have rows now. An adversarial review found about 45 pages and headers that only say a name and were taken for the program, 12 shared icons, and the `%2e%2e` path; all are fixed and in the tests, and the blind sets were not run again afterwards. HTTPS was tried once (Portainer, 9443). Not verified: real appliances, Windows.
+
+### web-product reads versions, and their CVEs follow (2026-12-26)
+
+**Why.** Phase P2 of `docs/web-products.md` (section 12, "P2 as built"): a name without a version matches nothing.
+
+- **Only the version leaves the reader** (`recognition/version.py`). The answer that holds it can hold secrets too: Sonarr's has its API key.
+- **Fixed paths, after recognition only.** At most two per program and three programs, GET, each through `request_refusal`. A path is never tried to see whether a program is there.
+- **By name at the same address.** `ctx.http(..., hostname=)` takes only names of the host that are listed in scope, and the client connects to the address that was scanned (`request(..., address=)`), whatever DNS says at that moment.
+- **Store schema 7**, table `components`: what was named, in which version, by which check. A component without a version is stored too; that is how a diff knows that a program is still there and its version hidden.
+- **Diff.** A match on a component closes only when the newer scan read a version of the same product on that port (rule for every `via` check that hands over a component).
+- **KEV without a version** is a sentence in the Info finding, not a finding per guess: the Windows work had to undo those.
+- **The report** sums up version matches per program, with the lowest later version none of them is listed for. "Lowest clean version" is computed from the versions the sources name, never guessed; "> X" when they only name the last affected one.
+- **A weekly check** starts the newest image of 33 programs and compares (`lab/realworld/programs.py`). Its first run found three stale rows.
+
+**Checked and not verified:** section 12 of the note. In short: the lab test and the comparison were run in a cloud session, not yet by CI; no real appliance, no scan from Windows.

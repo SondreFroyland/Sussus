@@ -288,6 +288,11 @@ def test_the_browser_judges_the_path_as_written_too() -> None:
     # normalize escapes "%u" to "%25u"; IIS decodes %u0061 as "a" in the raw URL
     # the browser forwards.
     assert request_refusal("https://app.lab.test/trace.%u0061xd") == "debug_endpoint"
+    # "/x" once normalised, but a server that routes by prefix sees the first segment.
+    assert request_refusal("https://app.lab.test/logout/%2e%2e/x") == "deny_list"
+    hidden = "https://app.lab.test/admin/%2e%2e/x"
+    assert request_refusal(hidden, exclude=("/admin/",)) == "excluded"
+    assert request_refusal(hidden) is None
     assert request_refusal("https://app.lab.test/%u005Fprofiler/") == "debug_endpoint"
     assert request_refusal("https://app.lab.test/%u0061pp") is None
 

@@ -464,8 +464,10 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
     cannot read even without the length cap (invalid UTF-8 in the query, say)
     is refused as ``invalid``, and the path as written is held against the
-    debug endpoints too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS). The
-    browser's origin lock stays in ``sussus.net.browser``."""
+    debug endpoints too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS), and against
+    the excludes and the deny list: ``/logout/%2e%2e/x`` is ``/x`` once normalised,
+    but a server that routes by prefix sees ``/logout/``. The browser's origin
+    lock stays in ``sussus.net.browser``."""
     url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
@@ -476,7 +478,13 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
         written = urlsplit(raw).path
     except ValueError:
         return "invalid"
-    return "debug_endpoint" if debug_endpoint(written) else None
+    if debug_endpoint(written):
+        return "debug_endpoint"
+    if any(written.startswith(prefix) for prefix in exclude):
+        return "excluded"
+    if any(_denied_words(unquote(segment)) for segment in written.split("/")):
+        return "deny_list"
+    return None
 
 
 def skipped_extension(url: WebUrl) -> bool:

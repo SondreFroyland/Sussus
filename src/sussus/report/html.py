@@ -417,15 +417,18 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
     hosts whose scan stopped early, and hosts listed for SSH that were not read to the
     end: no check run is recorded for the ports or packages such a scan missed, so the
-    check runs alone would call the coverage complete."""
+    check runs alone would call the coverage complete. The same holds for a scan whose
+    profile turned the engagement's SSH login off."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
     ssh = [
         {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
         for g in report.ssh_gaps
     ]
+    ssh_off = _ssh_not_run(report)
+    beside: dict[str, Any] = {"hosts": hosts, "ssh": ssh, "ssh_off": ssh_off}
     if not report.check_runs:
-        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts, "ssh": ssh}
+        return {"text": t(lang, "gaps_no_data"), "groups": [], **beside}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
     for run in report.check_runs:
@@ -433,8 +436,8 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        text = "" if hosts or ssh else t(lang, "gaps_none")
-        return {"text": text, "groups": [], "hosts": hosts, "ssh": ssh}
+        text = "" if hosts or ssh or ssh_off else t(lang, "gaps_none")
+        return {"text": text, "groups": [], **beside}
     groups = [
         {
             "check": _check_label(names, plugin_id),
@@ -445,7 +448,18 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         }
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
-    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts, "ssh": ssh}
+    return {"text": t(lang, "gaps_intro"), "groups": groups, **beside}
+
+
+def _ssh_not_run(report: ReportData) -> list[str]:
+    """That the scan's profile turned the engagement's SSH login off, and for which hosts."""
+    off, lang = report.ssh_not_run, report.lang
+    if off is None:
+        return []
+    lines = [t(lang, "gaps_ssh_off", level=off.level, profile=_profile_name(report))]
+    if off.hosts:
+        lines.append(t(lang, "gaps_ssh_off_hosts", hosts=", ".join(off.hosts)))
+    return lines
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:

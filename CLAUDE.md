@@ -224,6 +224,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   did not finish is a coverage gap in the report and never "most likely not vulnerable"
   (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Unit tests only, not
   run in the lab (decision log "A missing SSH login is a coverage gap").
+- SSH off by profile (2026-12-26): Coverage gaps says when the profile turned off the SSH login
+  the engagement asks for (`ReportData.ssh_not_run`, JSON `scan.ssh_not_run`); the assessment
+  does not count it (owner's choice). Unit tests only (decision log "SSH turned off by the scan
+  profile is stated in the report").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

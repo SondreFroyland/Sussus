@@ -3446,6 +3446,21 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 **Not counted as a gap:**
 
 - A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
-- A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2, not built): it has no SSH records.
+- A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2): it has no SSH records. The next entry covers it.
 
 **Checked.** Unit tests: every login result, an early stop and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. Not run in the lab.
+
+### SSH turned off by the scan profile is stated in the report (2026-12-26)
+
+**Why.** Section 8.2 of `docs/ssh-auth-scanning.md` listed the reason `level_off_in_profile`, but it was never built. The profiles `quick`, `discovery`, `tls` and `web` turn SSH login off. The stage then does not run and leaves no records, so the report of such a scan did not say that the login the engagement asks for never happened. Coverage gaps could even say "Every check that applied to a service ran and gave an answer".
+
+**What was built.** Coverage gaps now says that the engagement asks for authenticated SSH scanning at its level and that the named profile turned it off. It then lists the hosts of the scan that an `ssh.targets` entry names, when there are any.
+
+- **The assessment does not change** (owner's decision). The operator chose the narrower profile, which is not a login that was tried and failed. That is why it is `ReportData.ssh_not_run` and not one of `ssh_gaps`. A host can therefore be "most likely not vulnerable" after a `quick` scan that never read its packages; the coverage section is where the report says so.
+- **Source of the answer:** the engagement copy and the profile record in `scan_info`. Scans have stored both since the `ssh` section exists, so a report made again for an older scan says it too. When either is missing, nothing is claimed.
+- **One rule for which hosts are listed:** `SshPlan.entries_for`, used by the SSH stage and by the report.
+- **JSON:** `scan.ssh_not_run`, null or `{reason, level, hosts}`; `format_version` stays 1. CSV holds findings only and is unchanged.
+
+**Not covered.** A custom profile that lowers level `config` to `inventory` is not stated: the login happened, and the SSH section shows what was read.
+
+**Checked.** Unit tests: the HTML report in both languages with SSH off by profile, with SSH on and without an `ssh` section; the JSON value for every built-in profile; a `discovery` scan through the CLI against an SSH server on 127.0.0.1 that got no login. Not run in the lab.

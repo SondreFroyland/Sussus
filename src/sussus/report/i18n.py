@@ -189,6 +189,13 @@ _EN: dict[str, str] = {
         "did not happen or did not finish. Missing security updates and other weaknesses that "
         "only show from inside a host may have been missed there."
     ),
+    "gaps_ssh_off": (
+        "The engagement asks for authenticated SSH scanning (level {level}), but the scan "
+        "profile {profile} turns SSH login off, so Sussus did not log in to any host. Missing "
+        "security updates and other weaknesses that only show from inside a host may have been "
+        "missed."
+    ),
+    "gaps_ssh_off_hosts": "Hosts in this scan that are listed for SSH login: {hosts}.",
     "check_ran": "ran",
     "check_no_result": "no answer",
     "check_error": "error",
@@ -737,6 +744,13 @@ _NB: dict[str, str] = {
         "skanningen av dem ble ikke gjort eller ikke fullført. Manglende sikkerhetsoppdateringer "
         "og andre svakheter som bare synes fra innsiden av en vert, kan ha blitt oversett der."
     ),
+    "gaps_ssh_off": (
+        "Oppdraget ber om autentisert SSH-skanning (nivå {level}), men skannmalen {profile} slår "
+        "av SSH-innlogging, så Sussus logget ikke inn på noen vert. Manglende "
+        "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, kan "
+        "ha blitt oversett."
+    ),
+    "gaps_ssh_off_hosts": "Verter i denne skanningen som er oppført for SSH-innlogging: {hosts}.",
     "check_ran": "kjørt",
     "check_no_result": "ingen svar",
     "check_error": "feil",

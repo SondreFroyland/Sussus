@@ -626,8 +626,13 @@ Findings use the existing `findings` table.
   `connect_failed`, `timeout`). So is a host where the run did not finish: a command
   failed and the rest were skipped, the package list was not read whole, or the run left no
   record. Such a host is never assessed as "most likely not vulnerable"
-  (`ssh.inventory.ssh_gaps`). Not built: `level_off_in_profile`. A scan whose profile turns
-  SSH off has no SSH records, and its report does not say so.
+  (`ssh.inventory.ssh_gaps`).
+- `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile
+  turned SSH off (2.4), Coverage gaps says so once, names the profile and lists the hosts of
+  the scan that an `ssh.targets` entry names. It is read from the engagement copy and the
+  profile record stored with the scan, so reports made again for older scans say it too. It
+  does not change the host assessment (owner's decision, 2026-12-26): the operator chose the
+  profile, which is not a login that failed. JSON: `scan.ssh_not_run`.
 - JSON and CSV carry the same fields; the format doc (`docs/report-format.md`) gets them.
 
 ### 8.3 Diff

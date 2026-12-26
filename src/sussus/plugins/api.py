@@ -26,6 +26,8 @@ from sussus.discovery.models import Service
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
+from sussus.recognition.pages import icon_path, redirect_path
+from sussus.recognition.products import Recognised, recognise
 from sussus.web.urls import debug_endpoint, denied_name, request_refusal
 
 __all__ = [
@@ -39,6 +41,7 @@ __all__ = [
     "Plugin",
     "PluginMeta",
     "ProbeContext",
+    "Recognised",
     "Service",
     "Session",
     "Severity",
@@ -47,7 +50,10 @@ __all__ = [
     "debug_endpoint",
     "denied_name",
     "fingerprint",
+    "icon_path",
+    "recognise",
     "redact_pairs",
+    "redirect_path",
     "request_refusal",
 ]
 

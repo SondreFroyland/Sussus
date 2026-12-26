@@ -1,0 +1,180 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.54",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.54:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "host",
+      "172.30.77.54:8080"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-powered-by",
+      "PHP/7.4.33"
+     ],
+     [
+      "set-cookie",
+      "adminer_sid=p203rc5akd8efqte2ki5pi1ccp; path=/; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "adminer_key=52ff883738c6837d47bb04223ee61942; path=/; HttpOnly; SameSite=lax"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "cache-control",
+      "no-cache"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "referrer-policy",
+      "origin-when-cross-origin"
+     ],
+     [
+      "content-security-policy",
+      "script-src 'self' 'unsafe-inline' 'nonce-YjdhNjQ2OTgxNjE1NTU4MTJiOGEyYTIwZGY3YmQ2NzM=' 'strict-dynamic'; connect-src 'self'; frame-src https://www.adminer.org; object-src 'none'; base-uri 'none'; form-action 'self'"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIiBkaXI9Imx0ciI+CjxtZXRhIGh0dHAtZXF1aXY9IkNvbnRlbnQtVHlwZSIgY29udGVudD0idGV4dC9odG1sOyBjaGFyc2V0PXV0Zi04Ij4KPG1ldGEgbmFtZT0icm9ib3RzIiBjb250ZW50PSJub2luZGV4Ij4KPHRpdGxlPkxvZ2luIC0gQWRtaW5lcjwvdGl0bGU+CjxsaW5rIHJlbD0ic3R5bGVzaGVldCIgdHlwZT0idGV4dC9jc3MiIGhyZWY9Ij9maWxlPWRlZmF1bHQuY3NzJmFtcDt2ZXJzaW9uPTQuOC4xIj4KPHNjcmlwdCBzcmM9Jz9maWxlPWZ1bmN0aW9ucy5qcyZhbXA7dmVyc2lvbj00LjguMScgbm9uY2U9IllqZGhOalEyT1RneE5qRTFOVFU0TVRKaU9HRXlZVEl3WkdZM1ltUTJOek09Ij48L3NjcmlwdD4KPGxpbmsgcmVsPSJzaG9ydGN1dCBpY29uIiB0eXBlPSJpbWFnZS94LWljb24iIGhyZWY9Ij9maWxlPWZhdmljb24uaWNvJmFtcDt2ZXJzaW9uPTQuOC4xIj4KPGxpbmsgcmVsPSJhcHBsZS10b3VjaC1pY29uIiBocmVmPSI/ZmlsZT1mYXZpY29uLmljbyZhbXA7dmVyc2lvbj00LjguMSI+Cgo8Ym9keSBjbGFzcz0ibHRyIG5vanMiPgo8c2NyaXB0IG5vbmNlPSJZamRoTmpRMk9UZ3hOakUxTlRVNE1USmlPR0V5WVRJd1pHWTNZbVEyTnpNPSI+Cm1peGluKGRvY3VtZW50LmJvZHksIHtvbmtleWRvd246IGJvZHlLZXlkb3duLCBvbmNsaWNrOiBib2R5Q2xpY2ssIG9ubG9hZDogcGFydGlhbCh2ZXJpZnlWZXJzaW9uLCAnNC44LjEnLCAnPycsICc5MDI0OTc6NTA5Nzc4Jyl9KTsKZG9jdW1lbnQuYm9keS5jbGFzc05hbWUgPSBkb2N1bWVudC5ib2R5LmNsYXNzTmFtZS5yZXBsYWNlKC8gbm9qcy8sICcganMnKTsKdmFyIG9mZmxpbmVNZXNzYWdlID0gJ1lvdSBhcmUgb2ZmbGluZS4nOwp2YXIgdGhvdXNhbmRzU2VwYXJhdG9yID0gJywnOwo8L3NjcmlwdD4KCjxkaXYgaWQ9ImhlbHAiIGNsYXNzPSJqdXNoLXNxbCBqc29ubHkgaGlkZGVuIj48L2Rpdj4KPHNjcmlwdCBub25jZT0iWWpkaE5qUTJPVGd4TmpFMU5UVTRNVEppT0dFeVlUSXdaR1kzWW1RMk56TT0iPm1peGluKHFzKCcjaGVscCcpLCB7b25tb3VzZW92ZXI6IGZ1bmN0aW9uICgpIHsgaGVscE9wZW4gPSAxOyB9LCBvbm1vdXNlb3V0OiBoZWxwTW91c2VvdXR9KTs8L3NjcmlwdD4KCjxkaXYgaWQ9ImNvbnRlbnQiPgo8aDI+TG9naW48L2gyPgo8ZGl2IGlkPSdhamF4c3RhdHVzJyBjbGFzcz0nanNvbmx5IGhpZGRlbic+PC9kaXY+Cjxmb3JtIGFjdGlvbj0nJyBtZXRob2Q9J3Bvc3QnPgo8ZGl2PjwvZGl2Pgo8dGFibGUgY2VsbHNwYWNpbmc9JzAnIGNsYXNzPSdsYXlvdXQnPgo8dHI+PHRoPlN5c3RlbTx0ZD48c2VsZWN0IG5hbWU9J2F1dGhbZHJpdmVyXSc+PG9wdGlvbiB2YWx1ZT0ic2VydmVyIiBzZWxlY3RlZD5NeVNRTDxvcHRpb24gdmFsdWU9InNxbGl0ZSI+U1FMaXRlIDM8b3B0aW9uIHZhbHVlPSJzcWxpdGUyIj5TUUxpdGUgMjxvcHRpb24gdmFsdWU9InBnc3FsIj5Qb3N0Z3JlU1FMPG9wdGlvbiB2YWx1ZT0ib3JhY2xlIj5PcmFjbGUgKGJldGEpPG9wdGlvbiB2YWx1ZT0ibXNzcWwiPk1TIFNRTCAoYmV0YSk8b3B0aW9uIHZhbHVlPSJtb25nbyI+TW9uZ29EQiAoYWxwaGEpPG9wdGlvbiB2YWx1ZT0iZWxhc3RpYyI+RWxhc3RpY3NlYXJjaCAoYmV0YSk8L3NlbGVjdD48c2NyaXB0IG5vbmNlPSJZamRoTmpRMk9UZ3hOakUxTlRVNE1USmlPR0V5WVRJd1pHWTNZbVEyTnpNPSI+cXNsKCdzZWxlY3QnKS5vbmNoYW5nZSA9IGZ1bmN0aW9uICgpIHsgbG9naW5Ecml2ZXIodGhpcyk7IH07PC9zY3JpcHQ+Cjx0cj48dGg+U2VydmVyPHRkPjxpbnB1dCBuYW1lPSJhdXRoW3NlcnZlcl0iIHZhbHVlPSJkYiIgdGl0bGU9Imhvc3RuYW1lWzpwb3J0XSIgcGxhY2Vob2xkZXI9ImxvY2FsaG9zdCIgYXV0b2NhcGl0YWxpemU9Im9mZiI+Cjx0cj48dGg+VXNlcm5hbWU8dGQ+PGlucHV0IG5hbWU9ImF1dGhbdXNlcm5hbWVdIiBpZD0idXNlcm5hbWUiIHZhbHVlPSIiIGF1dG9jb21wbGV0ZT0idXNlcm5hbWUiIGF1dG9jYXBpdGFsaXplPSJvZmYiPjxzY3JpcHQgbm9uY2U9IllqZGhOalEyT1RneE5qRTFOVFU0TVRKaU9HRXlZVEl3WkdZM1ltUTJOek09Ij5mb2N1cyhxcygnI3VzZXJuYW1lJykpOyBxcygnI3VzZXJuYW1lJykuZm9ybVsnYXV0aFtkcml2ZXJdJ10ub25jaGFuZ2UoKTs8L3NjcmlwdD4KPHRyPjx0aD5QYXNzd29yZDx0ZD48aW5wdXQgdHlwZT0icGFzc3dvcmQiIG5hbWU9ImF1dGhbcGFzc3dvcmRdIiBhdXRvY29tcGxldGU9ImN1cnJlbnQtcGFzc3dvcmQiPgo8dHI+PHRoPkRhdGFiYXNlPHRkPjxpbnB1dCBuYW1lPSJhdXRoW2RiXSIgdmFsdWU9IiIgYXV0b2NhcGl0YWxpemU9Im9mZiI+CjwvdGFibGU+CjxwPjxpbnB1dCB0eXBlPSdzdWJtaXQnIHZhbHVlPSdMb2dpbic+CjxsYWJlbD48aW5wdXQgdHlwZT0nY2hlY2tib3gnIG5hbWU9J2F1dGhbcGVybWFuZW50XScgdmFsdWU9JzEnPlBlcm1hbmVudCBsb2dpbjwvbGFiZWw+CjwvZm9ybT4KPC9kaXY+Cgo8Zm9ybSBhY3Rpb249JycgbWV0aG9kPSdwb3N0Jz4KPGRpdiBpZD0nbGFuZyc+TGFuZ3VhZ2U6IDxzZWxlY3QgbmFtZT0nbGFuZyc+PG9wdGlvbiB2YWx1ZT0iZW4iIHNlbGVjdGVkPkVuZ2xpc2g8b3B0aW9uIHZhbHVlPSJhciI+2KfZhNi52LHYqNmK2Kk8b3B0aW9uIHZhbHVlPSJiZyI+0JHRitC70LPQsNGA0YHQutC4PG9wdGlvbiB2YWx1ZT0iYm4iPuCmrOCmvuCmguCmsuCmvjxvcHRpb24gdmFsdWU9ImJzIj5Cb3NhbnNraTxvcHRpb24gdmFsdWU9ImNhIj5DYXRhbMOgPG9wdGlvbiB2YWx1ZT0iY3MiPsSMZcWhdGluYTxvcHRpb24gdmFsdWU9ImRhIj5EYW5zazxvcHRpb24gdmFsdWU9ImRlIj5EZXV0c2NoPG9wdGlvbiB2YWx1ZT0iZWwiPs6VzrvOu863zr3Ouc66zqw8b3B0aW9uIHZhbHVlPSJlcyI+RXNwYcOxb2w8b3B0aW9uIHZhbHVlPSJldCI+RWVzdGk8b3B0aW9uIHZhbHVlPSJmYSI+2YHYp9ix2LPbjDxvcHRpb24gdmFsdWU9ImZpIj5TdW9taTxvcHRpb24gdmFsdWU9ImZyIj5GcmFuw6dhaXM8b3B0aW9uIHZhbHVlPSJnbCI+R2FsZWdvPG9wdGlvbiB2YWx1ZT0iaGUiPtei15HXqNeZ16o8b3B0aW9uIHZhbHVlPSJodSI+TWFneWFyPG9wdGlvbiB2YWx1ZT0iaWQiPkJhaGFzYSBJbmRvbmVzaWE8b3B0aW9uIHZhbHVlPSJpdCI+SXRhbGlhbm88b3B0aW9uIHZhbHVlPSJqYSI+5pel5pys6KqePG9wdGlvbiB2YWx1ZT0ia2EiPuGDpeGDkOGDoOGDl+GDo+GDmuGDmDxvcHRpb24gdmFsdWU9ImtvIj7tlZzqta3slrQ8b3B0aW9uIHZhbHVlPSJsdCI+TGlldHV2acWzPG9wdGlvbiB2YWx1ZT0ibXMiPkJhaGFzYSBNZWxheXU8b3B0aW9uIHZhbHVlPSJubCI+TmVkZXJsYW5kczxvcHRpb24gdmFsdWU9Im5vIj5Ob3JzazxvcHRpb24gdmFsdWU9InBsIj5Qb2xza2k8b3B0aW9uIHZhbHVlPSJwdCI+UG9ydHVndcOqczxvcHRpb24gdmFsdWU9InB0LWJyIj5Qb3J0dWd1w6pzIChCcmF6aWwpPG9wdGlvbiB2YWx1ZT0icm8iPkxpbWJhIFJvbcOibsSDPG9wdGlvbiB2YWx1ZT0icnUiPtCg0YPRgdGB0LrQuNC5PG9wdGlvbiB2YWx1ZT0ic2siPlNsb3ZlbsSNaW5hPG9wdGlvbiB2YWx1ZT0ic2wiPlNsb3ZlbnNraTxvcHRpb24gdmFsdWU9InNyIj7QodGA0L/RgdC60Lg8b3B0aW9uIHZhbHVlPSJzdiI+U3ZlbnNrYTxvcHRpb24gdmFsdWU9InRhIj7grqTigIzgrq7grr/grrTgr408b3B0aW9uIHZhbHVlPSJ0aCI+4Lig4Liy4Lip4Liy4LmE4LiX4LiiPG9wdGlvbiB2YWx1ZT0idHIiPlTDvHJrw6dlPG9wdGlvbiB2YWx1ZT0idWsiPtCj0LrRgNCw0ZfQvdGB0YzQutCwPG9wdGlvbiB2YWx1ZT0idmkiPlRp4bq/bmcgVmnhu4d0PG9wdGlvbiB2YWx1ZT0iemgiPueugOS9k+S4reaWhzxvcHRpb24gdmFsdWU9InpoLXR3Ij7nuYHpq5TkuK3mloc8L3NlbGVjdD48c2NyaXB0IG5vbmNlPSJZamRoTmpRMk9UZ3hOakUxTlRVNE1USmlPR0V5WVRJd1pHWTNZbVEyTnpNPSI+cXNsKCdzZWxlY3QnKS5vbmNoYW5nZSA9IGZ1bmN0aW9uICgpIHsgdGhpcy5mb3JtLnN1Ym1pdCgpOyB9Ozwvc2NyaXB0PiA8aW5wdXQgdHlwZT0nc3VibWl0JyB2YWx1ZT0nVXNlJyBjbGFzcz0naGlkZGVuJz4KPGlucHV0IHR5cGU9J2hpZGRlbicgbmFtZT0ndG9rZW4nIHZhbHVlPSc5NjYwMzM6MzExMjAyJz4KPC9kaXY+CjwvZm9ybT4KPGRpdiBpZD0ibWVudSI+CjxoMT4KPGEgaHJlZj0naHR0cHM6Ly93d3cuYWRtaW5lci5vcmcvJyB0YXJnZXQ9Il9ibGFuayIgcmVsPSJub3JlZmVycmVyIG5vb3BlbmVyIiBpZD0naDEnPkFkbWluZXI8L2E+IDxzcGFuIGNsYXNzPSJ2ZXJzaW9uIj40LjguMTwvc3Bhbj4KPGEgaHJlZj0iaHR0cHM6Ly93d3cuYWRtaW5lci5vcmcvI2Rvd25sb2FkIiB0YXJnZXQ9Il9ibGFuayIgcmVsPSJub3JlZmVycmVyIG5vb3BlbmVyIiBpZD0idmVyc2lvbiI+PC9hPgo8L2gxPgo8L2Rpdj4KPHNjcmlwdCBub25jZT0iWWpkaE5qUTJPVGd4TmpFMU5UVTRNVEppT0dFeVlUSXdaR1kzWW1RMk56TT0iPnNldHVwU3VibWl0SGlnaGxpZ2h0KGRvY3VtZW50KTs8L3NjcmlwdD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/?file=favicon.ico&amp;version=4.8.1",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.54:8080/?file=favicon.ico&amp;version=4.8.1",
+    "status": 200,
+    "headers": [
+     [
+      "host",
+      "172.30.77.54:8080"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-powered-by",
+      "PHP/7.4.33"
+     ],
+     [
+      "expires",
+      "Sun, 26 Dec 2027 15:04:58 GMT"
+     ],
+     [
+      "last-modified",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "cache-control",
+      "immutable"
+     ],
+     [
+      "content-type",
+      "image/x-icon"
+     ]
+    ],
+    "body": "AAABAAEAEBAQAAEABAAoAQAAFgAAACgAAAAQAAAAIAAAAAEABAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////AAAA/wBhTgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERERAAAAAAETMzEQAAAAATERExAAAAABMRETEAAAAAExERMQAAAAATERExAAAAABMRETEAAAAAEzMzMREREQATERExEhEhABEzMxEhEREAAREREhERIRAAAAARIRESEAAAAAESEiEQAAAAABEREQAAAAAAAAAAD//9UAwP/VAIB/AACAf/AAgH+kAIB/gACAfwAAgH8AAIABAACAAf8AgAH/AMAA/wD+AP8A/wAIAf+B1QD//9UA",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.54:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "host",
+      "172.30.77.54:8080"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "544"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PHRpdGxlPjQwNCBOb3QgRm91bmQ8L3RpdGxlPjxzdHlsZT4KYm9keSB7IGJhY2tncm91bmQtY29sb3I6ICNmY2ZjZmM7IGNvbG9yOiAjMzMzMzMzOyBtYXJnaW46IDA7IHBhZGRpbmc6MDsgfQpoMSB7IGZvbnQtc2l6ZTogMS41ZW07IGZvbnQtd2VpZ2h0OiBub3JtYWw7IGJhY2tncm91bmQtY29sb3I6ICM5OTk5Y2M7IG1pbi1oZWlnaHQ6MmVtOyBsaW5lLWhlaWdodDoyZW07IGJvcmRlci1ib3R0b206IDFweCBpbnNldCBibGFjazsgbWFyZ2luOiAwOyB9CmgxLCBwIHsgcGFkZGluZy1sZWZ0OiAxMHB4OyB9CmNvZGUudXJsIHsgYmFja2dyb3VuZC1jb2xvcjogI2VlZWVlZTsgZm9udC1mYW1pbHk6bW9ub3NwYWNlOyBwYWRkaW5nOjAgMnB4O30KPC9zdHlsZT4KPC9oZWFkPjxib2R5PjxoMT5Ob3QgRm91bmQ8L2gxPjxwPlRoZSByZXF1ZXN0ZWQgcmVzb3VyY2UgPGNvZGUgY2xhc3M9InVybCI+L2Zhdmljb24uaWNvPC9jb2RlPiB3YXMgbm90IGZvdW5kIG9uIHRoaXMgc2VydmVyLjwvcD48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "The web service is Adminer, going by",
+  "note": "adminer:4.8.1"
+ }
+}

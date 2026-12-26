@@ -3396,7 +3396,9 @@ The design is in `docs/report-package-summary.md`. The owner approved it with th
 | Nmap TCP scan, 1-6000 | 205.3 s | 25.3 s |
 | Connect engine, port stage, 1-1000 | 34.1 s | 3.7 s |
 
-Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a real network, the lab, all 65535 ports.
+Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a real network, all 65535 ports.
+
+**Lab.** The lab job passed with this change and the next entry's on `wsl-lab` (2026-12-26, f004932: 30 passed, 4 skipped, pytest 33 minutes): the full scan with each engine, the root Nmap scan, resume, and the scope checks. It shows that they work and stay in scope, not how fast they are; the times above come from the namespace.
 
 **Left over.** On a host that drops probes, `--max-parallelism` 2 is the limit, not the rate. The next entry covers it.
 
@@ -3420,4 +3422,4 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 | Drops every probe except to 22 and 80 | 106.5 s | 31.6 s |
 | Refuses closed ports (three runs each) | 8.6-8.7 s | about 8.8 s |
 
-Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. Not verified: a real network, the lab, WSL, devices that handle 8 half-open connections badly.
+Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.

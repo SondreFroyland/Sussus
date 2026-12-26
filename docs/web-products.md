@@ -332,7 +332,8 @@ version; then it says "> 13.0.1". On eight programs in versions from 2022 and 20
   two scans, its matches are "not re-tested". Run on a scratch copy of the lab in a cloud session, not yet in the
   lab job.
 - **Side effects.** Before and after three scans of the four programs with all checks, one of them with Nmap,
-  every table in their databases was the same. Nextcloud fills its file cache at the first visit by anyone.
+  every table in their databases was the same, but for those where Grafana notes its own background jobs.
+  Nextcloud fills its file cache at the first visit by anyone.
 - **The newest release** of 33 programs on 2026-12-26, against what each says about itself
   (`docs/realworld-check.md`, "Programs"): 30 right, 3 without a version, none wrong. The first run found
   three rows that had gone stale: Traefik 3.8 and TeamCity 2026.3 were not recognised, and Sonarr 4 has moved

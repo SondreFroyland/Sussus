@@ -419,7 +419,8 @@ def lab_state() -> dict[str, object]:
 
 
 # The products family's databases, and the tables the programs write by themselves or for
-# any visitor's first page: when Grafana last applied its alert settings and held a lock,
+# any visitor's first page: when Grafana last applied its alert settings and held a lock
+# (it deletes old login attempts and keeps its silences every fifteen minutes or so),
 # and Nextcloud's file cache (it assembles its CSS and JavaScript at the first visit).
 PRODUCT_DATABASES = {
     "product-grafana": (
@@ -430,7 +431,7 @@ PRODUCT_DATABASES = {
     "product-vaultwarden": ("/data/db.sqlite3", set[str]()),
     "product-nextcloud": (
         "/var/www/html/data/nextcloud.db",
-        {"oc_filecache", "oc_mimetypes", "oc_jobs", "sqlite_sequence"},
+        {"oc_filecache", "oc_mimetypes", "oc_jobs"},
     ),
 }
 
@@ -454,7 +455,8 @@ def product_state() -> dict[str, object]:
                 for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
             ]
             assert len(names) > 10, (service, names)
-            for name in sorted(set(names) - own):
+            # sqlite_sequence: the highest row number of every table, the left out ones too.
+            for name in sorted(set(names) - own - {"sqlite_sequence"}):
                 rows = sorted(map(repr, db.execute(f'SELECT * FROM "{name}"')))
                 digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()
                 state[f"{service} {name}"] = (len(rows), digest)

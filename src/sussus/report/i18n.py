@@ -12,9 +12,11 @@ the ``locale`` module changes process-wide state.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from sussus.findings.models import Confidence, Severity
+from sussus.findings.verdict import Reason
 from sussus.report.diff import Change
 from sussus.report.model import Lang
 
@@ -95,6 +97,8 @@ _EN: dict[str, str] = {
     "verdict_reason_notable": ("Medium or unrated findings: {count}"),
     "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
     "verdict_reason_check_gaps": ("Checks that reached a service but could not tell: {count}"),
+    "verdict_reason_ssh_no_login": "Listed for SSH login, but Sussus did not log in",
+    "verdict_reason_ssh_incomplete": "The authenticated SSH scan of the host did not finish",
     "verdict_reason_none": (
         "Only low or informational findings, or none, on a host checked to the end"
     ),
@@ -179,6 +183,11 @@ _EN: dict[str, str] = {
         "The scan of the hosts below stopped early: open ports may have been missed, and the "
         "checks did not run against them. A missing finding on these hosts does not mean that "
         "they are free of weaknesses."
+    ),
+    "gaps_ssh": (
+        "The engagement lists the hosts below for SSH login, but the authenticated scan of them "
+        "did not happen or did not finish. Missing security updates and other weaknesses that "
+        "only show from inside a host may have been missed there."
     ),
     "check_ran": "ran",
     "check_no_result": "no answer",
@@ -385,6 +394,8 @@ _EN: dict[str, str] = {
     "ssh_status_refused": "login not permitted (scope or time window)",
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
+    "ssh_gap_package_list": "package list not read, or only in part",
+    "ssh_gap_no_result": "no result recorded",
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
@@ -635,6 +646,8 @@ _NB: dict[str, str] = {
     "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
     "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
     "verdict_reason_check_gaps": ("Sjekker som nådde en tjeneste, men ikke kunne avgjøre: {count}"),
+    "verdict_reason_ssh_no_login": "Oppført for SSH-innlogging, men Sussus logget ikke inn",
+    "verdict_reason_ssh_incomplete": "Den autentiserte SSH-skanningen av verten ble ikke fullført",
     "verdict_reason_none": (
         "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
     ),
@@ -718,6 +731,11 @@ _NB: dict[str, str] = {
         "Skanningen av vertene nedenfor stoppet før den var ferdig. Åpne porter kan ha blitt "
         "oversett, og kontrollene ble ikke kjørt mot dem. At det mangler funn på disse vertene, "
         "betyr ikke at de er uten svakheter."
+    ),
+    "gaps_ssh": (
+        "Vertene nedenfor er oppført for SSH-innlogging i oppdraget, men den autentiserte "
+        "skanningen av dem ble ikke gjort eller ikke fullført. Manglende sikkerhetsoppdateringer "
+        "og andre svakheter som bare synes fra innsiden av en vert, kan ha blitt oversett der."
     ),
     "check_ran": "kjørt",
     "check_no_result": "ingen svar",
@@ -925,6 +943,8 @@ _NB: dict[str, str] = {
     "ssh_status_refused": "innlogging ikke tillatt (scope eller tidsvindu)",
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
+    "ssh_gap_package_list": "pakkelisten ble ikke lest, eller bare delvis",
+    "ssh_gap_no_result": "ikke noe resultat registrert",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
@@ -1130,6 +1150,28 @@ def _label(lang: Lang, prefix: str, value: str) -> str:
     """A label from the catalogue, or ``value`` itself when there is none (unknown code)."""
     text = CATALOGUES[lang].get(f"{prefix}_{value}")
     return value if text is None else text
+
+
+def _ssh_gap_text(lang: Lang, code: str) -> str:
+    """``SshGap.reason`` of an unfinished run: "<command>: <error>", or a code of its own."""
+    command, stopped, error = code.partition(": ")
+    if stopped:
+        return f"{command}: {label(lang, 'ssh_status', error)}"
+    return label(lang, "ssh_gap", code)
+
+
+def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | None = None) -> str:
+    """One line of a host's basis: why the level was suggested, with the examples.
+
+    ``names`` gives a finding title's text in the report's language."""
+    if reason.key == "ssh_no_login":
+        examples = [label(lang, "ssh_status", e) for e in reason.examples]
+    elif reason.key == "ssh_incomplete":
+        examples = [_ssh_gap_text(lang, e) for e in reason.examples]
+    else:
+        examples = [(names or {}).get(e, e) for e in reason.examples]
+    text = t(lang, f"verdict_reason_{reason.key}", count=reason.count)
+    return f"{text} ({'; '.join(examples)})" if examples else text
 
 
 def severity_label(lang: Lang, severity: Severity) -> str:

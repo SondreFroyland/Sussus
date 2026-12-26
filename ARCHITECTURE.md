@@ -3423,3 +3423,29 @@ Service detection takes about 5 s of each Nmap scan at any rate. Not verified: a
 | Refuses closed ports (three runs each) | 8.6-8.7 s | about 8.8 s |
 
 Test hosts must not share a namespace: they then share the kernel's ICMP rate limit, and the UDP scan of one slows the others. The lab job passed (previous entry). Not verified: a real network, a scan run directly in WSL (the lab scans from a container), devices that handle 8 half-open connections badly.
+
+### A missing SSH login is a coverage gap (2026-12-26)
+
+**Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.
+
+**What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts queued for the SSH stage. The assessment and the Coverage gaps section both use it.
+
+- **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too.
+- **`ssh_incomplete`:** the login worked, or may have, but the run did not finish. Three cases:
+  - a command failed, and the ones after it were skipped;
+  - the package list was not read, or only in part (operating system not known, output cut, non-zero exit);
+  - the host was queued but has no record: the scan was stopped, the window closed, or the host stopped answering during its run. The records alone would hide this case.
+
+**Effect.**
+
+- Both are reasons for "somewhat vulnerable", next to `host_incomplete` and `check_gaps`. A firm serious finding still decides the level first, and the operator's level still holds.
+- `sussus verdict`, the scan page and the report go through `report/verdict.py`, so they agree. The report and the scan page now share the text too (`i18n.verdict_reason_text`).
+- Levels are computed when shown, so an old scan's report changes when it is made again.
+- JSON: two new reason keys in `hosts[].verdict`; `format_version` stays 1.
+
+**Not counted as a gap:**
+
+- A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
+- A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2, not built): it has no SSH records.
+
+**Checked.** Unit tests: every login result, an early stop and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. Not run in the lab.

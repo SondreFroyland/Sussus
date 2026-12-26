@@ -220,6 +220,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `per_host_concurrency`); a failed second run keeps the open ports. Firewalled host 107 s ->
   32 s for top-1000. Same PR and lab run; not on a real network (decision log "Port sweep
   and service detection are two Nmap runs").
+- SSH coverage gaps (2026-12-26): a host listed for SSH whose login did not happen or whose run
+  did not finish is a coverage gap in the report and never "most likely not vulnerable"
+  (`ssh.inventory.ssh_gaps`, reasons `ssh_no_login` and `ssh_incomplete`). Unit tests only, not
+  run in the lab (decision log "A missing SSH login is a coverage gap").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

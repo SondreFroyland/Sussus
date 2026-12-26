@@ -15,6 +15,7 @@ from sussus.audit.log import AuditLog
 from sussus.engagement.models import parse_engagement
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import Command, CommandOutput, GuardedSsh, SshAuth, SshFailure
+from sussus.report.verdict import host_verdicts
 from sussus.scan.plan import build_plan, parse_ports
 from sussus.scan.runner import STAGE_SSH, ScanRunner, ScanSummary
 from sussus.scope.guard import ScopeGuard
@@ -85,6 +86,12 @@ class Harness:
         lines = self.audit_path.read_text(encoding="utf-8").splitlines()
         return [r["data"] for r in map(json.loads, lines) if r["event"] == event]
 
+    def assessment(self) -> dict[str, tuple[str, list[tuple[str, tuple[str, ...]]]]]:
+        return {
+            v.host.address: (v.level, [(r.key, r.examples) for r in v.suggested.reasons])
+            for v in host_verdicts(self.store, self.scan_id, NOW.date())
+        }
+
     def ssh_tasks(self) -> dict[str, str]:
         return {t.target: t.status for t in self.store.tasks(self.scan_id) if t.stage == STAGE_SSH}
 
@@ -115,6 +122,33 @@ async def test_inventory_and_failed_login_are_stored(tmp_path: Path) -> None:
     assert results == {"10.20.0.2": "ok", "10.20.0.3": "auth_failed", "10.20.0.4": "timeout"}
     assert {r["ip"] for r in h.records("ssh_host_done")} == set(results)
     assert any("10.20.0.3: ssh login not done (auth_failed)" in n for n in summary.notes)
+
+
+async def test_a_host_not_read_to_the_end_is_never_most_likely_not_vulnerable(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2", "10.20.0.3", "10.20.0.4", "10.20.0.5", "10.20.0.6"])
+
+    def connect(ip: str) -> FakeSshConnection:
+        if ip == "10.20.0.3":
+            raise SshFailure("auth_failed")
+        if ip == "10.20.0.4":
+            return FakeSshConnection(DEBIAN | {"dpkg": SshFailure("timeout", "dpkg")})
+        if ip == "10.20.0.5":
+            return FakeSshConnection({"os-release": b"ID=plan9\n", "uname": DEBIAN["uname"]})
+        if ip == "10.20.0.6":
+            raise RuntimeError("a bug in the SSH layer: the task fails without a record")
+        return FakeSshConnection(DEBIAN)
+
+    h.connect = connect
+    assert (await h.run()).status == "completed"
+    assert h.assessment() == {
+        "10.20.0.2": ("likely_not_vulnerable", []),
+        "10.20.0.3": ("somewhat_vulnerable", [("ssh_no_login", ("auth_failed",))]),
+        "10.20.0.4": ("somewhat_vulnerable", [("ssh_incomplete", ("dpkg: timeout",))]),
+        "10.20.0.5": ("somewhat_vulnerable", [("ssh_incomplete", ("package_list",))]),
+        "10.20.0.6": ("somewhat_vulnerable", [("ssh_incomplete", ("no_result",))]),
+    }
 
 
 async def test_level_config_findings_are_stored_during_the_scan(tmp_path: Path) -> None:
@@ -160,6 +194,9 @@ async def test_stop_during_the_ssh_stage_and_resume(tmp_path: Path) -> None:
     assert summary.status == "interrupted" and summary.pending == 1
     assert blocking.closed  # the connection is closed when the host is cancelled
     assert h.store.ssh_hosts(h.scan_id) == []
+    assert h.assessment()["10.20.0.2"] == (
+        "somewhat_vulnerable", [("ssh_incomplete", ("no_result",))]
+    )  # fmt: skip
 
     # A resume redoes the host as a whole: a new run, so one new login.
     h.stop = asyncio.Event()
@@ -169,6 +206,7 @@ async def test_stop_during_the_ssh_stage_and_resume(tmp_path: Path) -> None:
     assert h.ssh_tasks() == {"10.20.0.2": "done"}
     assert len(h.backend.ssh_logins) == 2
     assert h.store.ssh_hosts(h.scan_id)[0]["status"] == "ok"
+    assert h.assessment()["10.20.0.2"] == ("likely_not_vulnerable", [])
 
 
 async def test_finished_hosts_are_not_logged_in_again_on_resume(tmp_path: Path) -> None:

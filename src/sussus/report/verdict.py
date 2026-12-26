@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 from sussus.discovery.models import Host
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, assess
-from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
+from sussus.ssh.inventory import SshGap, ssh_gaps
+from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,16 +56,23 @@ def open_findings(findings: list[Finding], triage: dict[str, TriageRecord]) -> l
     ]
 
 
+def scan_ssh_gaps(records: list[dict[str, Any]], tasks: list[TaskRecord]) -> list[SshGap]:
+    """The scan's SSH gaps, from its host records and the hosts queued for the SSH stage
+    (tasks of ``scan.runner.STAGE_SSH``)."""
+    return ssh_gaps(records, [task.target for task in tasks if task.stage == "ssh"])
+
+
 def assess_hosts(
     hosts: list[Host],
     findings: list[Finding],
     runs: list[CheckRun],
+    ssh: list[SshGap],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
 ) -> list[HostVerdict]:
     counted = open_findings(findings, triage)
     return [
-        HostVerdict(host, assess(host, counted, runs), overrides.get(host.address))
+        HostVerdict(host, assess(host, counted, runs, ssh), overrides.get(host.address))
         for host in hosts
     ]
 
@@ -74,6 +83,7 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
         store.hosts(scan_id),
         store.findings(scan_id),
         store.check_runs(scan_id),
+        scan_ssh_gaps(store.ssh_hosts(scan_id), store.tasks(scan_id)),
         store.active_triage(today),
         store.verdicts(scan_id),
     )

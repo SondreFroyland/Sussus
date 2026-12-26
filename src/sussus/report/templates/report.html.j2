@@ -329,6 +329,17 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% endif %}
+  {% if gaps.ssh %}
+  <p>{{ t('gaps_ssh') }}</p>
+  <table>
+    <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_reason') }}</th></tr></thead>
+    <tbody>
+    {% for h in gaps.ssh %}
+      <tr><td class="mono">{{ h.address }}</td><td>{{ h.reason }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 
   <h3>{{ t('vulndb_heading') }}</h3>
   <p>{{ vulndb.text }}</p>

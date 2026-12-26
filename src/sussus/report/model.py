@@ -21,7 +21,8 @@ from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
-from sussus.report.verdict import HostVerdict, assess_hosts
+from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps
+from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
 from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
@@ -77,6 +78,8 @@ class ReportData:
     web_targets: list[dict[str, Any]] = field(default_factory=list)
     # One record per host the SSH stage handled (store.ssh_hosts), logged in or not.
     ssh_hosts: list[dict[str, Any]] = field(default_factory=list)
+    # The hosts among them, and those without a record, that were not read to the end.
+    ssh_gaps: list[SshGap] = field(default_factory=list)
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -175,7 +178,10 @@ def build_report(
 
     hosts = store.hosts(scan_id)
     runs = store.check_runs(scan_id)
-    verdicts = assess_hosts(hosts, findings, runs, decisions, store.verdicts(scan_id))
+    tasks = store.tasks(scan_id)
+    ssh_hosts = store.ssh_hosts(scan_id)
+    gaps = scan_ssh_gaps(ssh_hosts, tasks)
+    verdicts = assess_hosts(hosts, findings, runs, gaps, decisions, store.verdicts(scan_id))
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -190,10 +196,11 @@ def build_report(
         suppressed=[item for item in items if item.triage is not None],
         triage=decisions,
         check_runs=runs,
-        tasks=store.tasks(scan_id),
+        tasks=tasks,
         diff=diff,
         check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
         web_targets=store.web_targets(scan_id),
-        ssh_hosts=store.ssh_hosts(scan_id),
+        ssh_hosts=ssh_hosts,
+        ssh_gaps=gaps,
         verdicts=verdicts,
     )

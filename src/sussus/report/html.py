@@ -25,6 +25,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
+from sussus.findings.verdict import ssh_reason
 from sussus.matching.distro import (
     OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
@@ -50,6 +51,7 @@ from sussus.report.i18n import (
     severity_label,
     status_label,
     t,
+    verdict_reason_text,
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
 from sussus.report.packages import keeps_article, package_summaries
@@ -413,12 +415,17 @@ def _checks(report: ReportData) -> dict[str, Any]:
 
 def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
-    and hosts whose scan stopped early: no check run is recorded for the ports such a
-    scan missed, so the check runs alone would call the coverage complete."""
+    hosts whose scan stopped early, and hosts listed for SSH that were not read to the
+    end: no check run is recorded for the ports or packages such a scan missed, so the
+    check runs alone would call the coverage complete."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
+    ssh = [
+        {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
+        for g in report.ssh_gaps
+    ]
     if not report.check_runs:
-        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts}
+        return {"text": t(lang, "gaps_no_data"), "groups": [], "hosts": hosts, "ssh": ssh}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
     for run in report.check_runs:
@@ -426,7 +433,8 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        return {"text": "" if hosts else t(lang, "gaps_none"), "groups": [], "hosts": hosts}
+        text = "" if hosts or ssh else t(lang, "gaps_none")
+        return {"text": text, "groups": [], "hosts": hosts, "ssh": ssh}
     groups = [
         {
             "check": _check_label(names, plugin_id),
@@ -437,7 +445,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         }
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
-    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts}
+    return {"text": t(lang, "gaps_intro"), "groups": groups, "hosts": hosts, "ssh": ssh}
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:
@@ -570,11 +578,9 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     titles = {item.finding.title: item.name for item in report.all_findings()}
     rows = []
     for verdict in report.verdicts:
-        basis = [
-            t(lang, f"verdict_reason_{r.key}", count=r.count)
-            + (f" ({'; '.join(titles.get(e, e) for e in r.examples)})" if r.examples else "")
-            for r in verdict.suggested.reasons
-        ] or [t(lang, "verdict_reason_none")]
+        basis = [verdict_reason_text(lang, r, titles) for r in verdict.suggested.reasons] or [
+            t(lang, "verdict_reason_none")
+        ]
         override = verdict.override
         rows.append(
             {

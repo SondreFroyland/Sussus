@@ -296,6 +296,21 @@ def test_html_shows_missing_and_unfinished_logins_as_gaps(
     assert t(lang, "verdict_reason_none") in row
 
 
+@pytest.mark.parametrize("network", ["no_result", "none"])
+def test_html_shows_ssh_gaps_beside_other_gaps(tmp_path: Path, network: str) -> None:
+    store, scan = _coverage_store(tmp_path, FAILED)
+    if network == "none":  # a scan without network checks: no check runs at all
+        store._db.execute("DELETE FROM check_runs")
+    else:
+        store.save_check_runs(
+            scan, [CheckRun(host=FAILED, port=445, plugin_id="smb-ms17-010", status="no_result")]
+        )
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    gaps = _part(page, "<h3>Coverage gaps</h3>", t("en", "vulndb_heading"))
+    assert ("smb-ms17-010" in gaps) is (network == "no_result")
+    assert "did not log in: authentication failed" in gaps
+
+
 @pytest.mark.parametrize("lang", ["en", "nb"])
 def test_html_after_a_complete_login_has_no_gap(tmp_path: Path, lang: Lang) -> None:
     store, scan = _coverage_store(tmp_path, DONE)
@@ -316,7 +331,8 @@ def test_html_names_a_listed_host_the_scan_never_reached(
 ) -> None:
     store, scan = _coverage_store(tmp_path, DONE)
     hosts = [DONE, "10.20.0.9", "db.lab.test", "10.20.0.128/25"]
-    store.update_scan_info(scan, ssh={"plan": {"targets": [{"hosts": hosts}]}})
+    # The name did not resolve: no address is stored for it.
+    store.update_scan_info(scan, ssh={"plan": {"targets": [{"hosts": hosts}]}}, resolved_names={})
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
     assert t(lang, "gaps_none") not in gaps

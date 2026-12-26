@@ -98,26 +98,26 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         versions=(Version(rf"<(?:title|h3)>Apache Tomcat/{NUMBER}"),),
     ),
     # Library only, like the other Atlassian rows.
-    Product(
+    Product(  # library only
         "Atlassian Bamboo",
         "atlassian:bamboo",
         ("bamboo",),
         versions=(Version(rf"(?i)atlassian bamboo</a> version {NUMBER}"),),
     ),
-    Product(
+    Product(  # library only
         "Atlassian Bitbucket",
         "atlassian:bitbucket",
         ("bitbucket",),
         versions=(Version(rf'id="product-version"[^<>]{{0,200}}>\s{{0,20}}{NUMBER}'),),
     ),
-    Product(
+    Product(  # library only
         "Atlassian Confluence",
         "atlassian:confluence_server",
         ("confluence",),
         ["has", "body", 'name="confluence-base-url"'],
         versions=(Version(rf'<meta name="ajs-version-number" content="{NUMBER}"'),),
     ),
-    Product(
+    Product(  # library only
         "Atlassian Jira",
         "atlassian:jira_server",
         ("jira",),
@@ -132,7 +132,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ("prometheus", "prometheustimeseriescollectionandprocessingserver"),
     ),
     # Library only.
-    Product(
+    Product(  # library only
         "Cacti",
         "cacti:cacti",
         versions=(Version(rf"<div class='versionInfo'>Version {NUMBER}"),),
@@ -282,7 +282,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         versions=(Version(rf'"version":\{{[^{{}}]{{0,200}}"tag":"{NUMBER}'),),
     ),
     # Library only.
-    Product(
+    Product(  # library only
         "MikroTik RouterOS",
         "mikrotik:routeros",
         ("mikrotikrouteros", "routerosrouter"),

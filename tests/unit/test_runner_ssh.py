@@ -44,8 +44,9 @@ class Harness:
         up: Sequence[str],
         level: str = "inventory",
         hosts: Sequence[str] = ("10.20.0.0/29",),
+        names: Sequence[str] = (),
     ) -> None:
-        data = engagement_dict(["10.20.0.0/29"], ())
+        data = engagement_dict(["10.20.0.0/29", *names], ())
         data["ssh"] = {
             "level": level,
             "targets": [
@@ -171,6 +172,56 @@ async def test_a_listed_host_that_is_down_is_a_gap(tmp_path: Path) -> None:
     (tmp_path / "net").mkdir()
     h = Harness(tmp_path / "net", up=["10.20.0.2"])
     assert (await h.run()).status == "completed" and h.gaps() == []
+
+
+@pytest.mark.parametrize(
+    ("hosts", "logins", "gaps"),
+    [
+        # Both names are listed: the login is done under the name that was kept.
+        (["db.lab.test", "www.lab.test"], 1, []),
+        (["10.20.0.5", "db.lab.test"], 1, []),
+        (["www.lab.test"], 1, []),
+        # Only the dropped name is listed: no login, which the host's level must show.
+        (["db.lab.test"], 0, [("10.20.0.5", "ssh_incomplete", "no_result")]),
+        # A name that does not resolve, and one whose host is down.
+        (
+            ["www.lab.test", "gone.lab.test", "off.lab.test"],
+            1,
+            [
+                ("gone.lab.test", "ssh_no_login", "not_in_scan"),
+                ("off.lab.test", "ssh_no_login", "not_in_scan"),
+            ],
+        ),
+    ],
+)
+async def test_two_names_of_one_address(
+    tmp_path: Path, hosts: list[str], logins: int, gaps: list[tuple[str, str, str]]
+) -> None:
+    names = ["db.lab.test", "www.lab.test", "gone.lab.test", "off.lab.test"]
+    h = Harness(tmp_path, up=["10.20.0.5"], hosts=hosts, names=names)
+    h.backend.dns = {
+        "db.lab.test": ["10.20.0.5"],
+        "www.lab.test": ["10.20.0.5"],
+        "off.lab.test": ["10.20.0.6"],
+    }
+    assert (await h.run()).status == "completed"
+    assert len(h.store.ssh_hosts(h.scan_id)) == logins
+    assert h.gaps() == gaps
+    level = "likely_not_vulnerable" if logins else "somewhat_vulnerable"
+    assert h.assessment()["10.20.0.5"][0] == level
+    # A resume resolves the names again and forgets none of them.
+    h.backend.dns = {}
+    await h.run(resume=True)
+    assert h.gaps() == gaps
+
+
+def test_an_older_scan_makes_no_claim_about_a_name_it_did_not_store(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[], hosts=["db.lab.test", "off.lab.test"],
+                names=["db.lab.test", "off.lab.test"])  # fmt: skip
+    h.store.save_host(h.scan_id, Host(address="10.20.0.5", hostnames=("www.lab.test",)))
+    h.store.add_tasks(h.scan_id, [("10.20.0.6", "discovery", "off.lab.test")])
+    # db.lab.test may be another name of 10.20.0.5; off.lab.test was looked for at .6.
+    assert h.gaps() == [("off.lab.test", "ssh_no_login", "not_in_scan")]
 
 
 @pytest.mark.parametrize(

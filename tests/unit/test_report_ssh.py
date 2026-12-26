@@ -15,7 +15,7 @@ from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import label, t
-from sussus.report.model import Lang, build_report
+from sussus.report.model import Lang, SshNotRun, build_report
 from sussus.scan.profiles import BUILTIN_PROFILES
 from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
@@ -301,6 +301,21 @@ def test_html_shows_missing_and_unfinished_logins_as_gaps(
     assert t(lang, "verdict_reason_none") in row
 
 
+@pytest.mark.parametrize("network", ["no_result", "none"])
+def test_html_shows_ssh_gaps_beside_other_gaps(tmp_path: Path, network: str) -> None:
+    store, scan = _coverage_store(tmp_path, FAILED)
+    if network == "none":  # a scan without network checks: no check runs at all
+        store._db.execute("DELETE FROM check_runs")
+    else:
+        store.save_check_runs(
+            scan, [CheckRun(host=FAILED, port=445, plugin_id="smb-ms17-010", status="no_result")]
+        )
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    gaps = _part(page, "<h3>Coverage gaps</h3>", t("en", "vulndb_heading"))
+    assert ("smb-ms17-010" in gaps) is (network == "no_result")
+    assert "did not log in: authentication failed" in gaps
+
+
 @pytest.mark.parametrize("lang", ["en", "nb"])
 def test_html_after_a_complete_login_has_no_gap(tmp_path: Path, lang: Lang) -> None:
     store, scan = _coverage_store(tmp_path, DONE)
@@ -321,7 +336,8 @@ def test_html_names_a_listed_host_the_scan_never_reached(
 ) -> None:
     store, scan = _coverage_store(tmp_path, DONE)
     hosts = [DONE, "10.20.0.9", "db.lab.test", "10.20.0.128/25"]
-    store.update_scan_info(scan, ssh={"plan": {"targets": [{"hosts": hosts}]}})
+    # The name did not resolve: no address is stored for it.
+    store.update_scan_info(scan, ssh={"plan": {"targets": [{"hosts": hosts}]}}, resolved_names={})
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
     assert t(lang, "gaps_none") not in gaps
@@ -466,6 +482,15 @@ def test_json_carries_the_reason_for_each_profile(tmp_path: Path, profile: str) 
     off = {"reason": "level_off_in_profile", "level": "config", "hosts": [LISTED, NAMED]}
     expected = off if profile in {"quick", "discovery", "tls", "web"} else None
     assert data["scan"]["ssh_not_run"] == expected
+
+
+def test_a_host_listed_under_another_name_of_its_address_is_named(tmp_path: Path) -> None:
+    store, scan = _profile_store(tmp_path, "quick", _ssh_section("db1.lab.test"))
+    # The runner keeps one name per address and stores the rest beside the hosts.
+    store.update_scan_info(scan, resolved_names={"db1.lab.test": [LISTED, NAMED]})
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    assert report.ssh_not_run == SshNotRun("config", (LISTED, NAMED))
+    assert report.ssh_gaps == []
 
 
 @pytest.mark.parametrize("missing", ["profile", "engagement_yaml"])

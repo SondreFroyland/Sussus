@@ -1,7 +1,7 @@
 {
  "format": 1,
  "plugin": "web-product",
- "address": "172.30.77.44",
+ "address": "172.17.0.2",
  "hostnames": [],
  "service": {
   "port": 8989,
@@ -26,7 +26,7 @@
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.44:8989/",
+    "url": "http://172.17.0.2:8989/",
     "status": 200,
     "headers": [
      [
@@ -59,7 +59,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:58:58 GMT"
+      "Sat, 26 Dec 2026 16:34:19 GMT"
      ],
      [
       "connection",
@@ -82,7 +82,7 @@
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.44:8989/Content/Images/Icons/favicon-32x32.png?h=s64FHSxrh1sgZCiBBIVikQ",
+    "url": "http://172.17.0.2:8989/Content/Images/Icons/favicon-32x32.png?h=s64FHSxrh1sgZCiBBIVikQ",
     "status": 200,
     "headers": [
      [
@@ -95,7 +95,7 @@
      ],
      [
       "expires",
-      "Sun, 26 Dec 2027 15:44:16 GMT"
+      "Sun, 26 Dec 2027 16:34:01 GMT"
      ],
      [
       "last-modified",
@@ -119,7 +119,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:58:58 GMT"
+      "Sat, 26 Dec 2026 16:34:19 GMT"
      ],
      [
       "connection",
@@ -142,7 +142,7 @@
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.44:8989/favicon.ico",
+    "url": "http://172.17.0.2:8989/favicon.ico",
     "status": 200,
     "headers": [
      [
@@ -155,7 +155,7 @@
      ],
      [
       "expires",
-      "Sun, 26 Dec 2027 15:44:16 GMT"
+      "Sun, 26 Dec 2027 16:34:01 GMT"
      ],
      [
       "last-modified",
@@ -175,7 +175,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:58:58 GMT"
+      "Sat, 26 Dec 2026 16:34:19 GMT"
      ],
      [
       "connection",
@@ -194,11 +194,67 @@
   {
    "type": "http",
    "method": "GET",
+   "path": "/initialize.json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.17.0.2:8989/initialize.json",
+    "status": 200,
+    "headers": [
+     [
+      "x-application-version",
+      "3.0.10.1567"
+     ],
+     [
+      "x-ua-compatible",
+      "IE=edge"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate, max-age=0"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "0"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "server",
+      "Mono-HTTPAPI/1.0"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 16:34:19 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ii8+PG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCxpbml0aWFsLXNjYWxlPTEiLz48bWV0YSBuYW1lPSJtb2JpbGUtd2ViLWFwcC1jYXBhYmxlIiBjb250ZW50PSJ5ZXMiLz48bWV0YSBuYW1lPSJhcHBsZS1tb2JpbGUtd2ViLWFwcC1jYXBhYmxlIiBjb250ZW50PSJ5ZXMiLz48bWV0YSBuYW1lPSJ0aGVtZS1jb2xvciIgY29udGVudD0iIzNhM2Y1MSIvPjxtZXRhIG5hbWU9Im1zYXBwbGljYXRpb24tbmF2YnV0dG9uLWNvbG9yIiBjb250ZW50PSIjM2EzZjUxIi8+PG1ldGEgbmFtZT0iZGVzY3JpcHRpb24iIGNvbnRlbnQ9IlNvbmFyciIvPjxsaW5rIHJlbD0iYXBwbGUtdG91Y2gtaWNvbiIgc2l6ZXM9IjE4MHgxODAiIGhyZWY9Ii9Db250ZW50L0ltYWdlcy9JY29ucy9hcHBsZS10b3VjaC1pY29uLnBuZz9oPWQraVM0eFd4bjJBMmJqVXdyRVJtU2ciLz48bGluayByZWw9Imljb24iIHR5cGU9ImltYWdlL3BuZyIgc2l6ZXM9IjMyeDMyIiBocmVmPSIvQ29udGVudC9JbWFnZXMvSWNvbnMvZmF2aWNvbi0zMngzMi5wbmc/aD1zNjRGSFN4cmgxc2daQ2lCQklWaWtRIi8+PGxpbmsgcmVsPSJpY29uIiB0eXBlPSJpbWFnZS9wbmciIHNpemVzPSIxNngxNiIgaHJlZj0iL0NvbnRlbnQvSW1hZ2VzL0ljb25zL2Zhdmljb24tMTZ4MTYucG5nP2g9d2tzVmJQcWhLR0IyQjVQME8waDhJUSIvPjxsaW5rIHJlbD0ibWFuaWZlc3QiIGhyZWY9Ii9Db250ZW50L0ltYWdlcy9JY29ucy9tYW5pZmVzdC5qc29uP2g9RG1vU2pRcUJ5R3IxYUlOT3F2U2c5dyIgY3Jvc3NvcmlnaW49InVzZS1jcmVkZW50aWFscyIvPjxsaW5rIHJlbD0ibWFzay1pY29uIiBocmVmPSIvQ29udGVudC9JbWFnZXMvSWNvbnMvc2FmYXJpLXBpbm5lZC10YWIuc3ZnP2g9TExGdXh4NzRUTUluM1Z4MmFpNmExQSIgY29sb3I9IiMwMGNjZmYiLz48bGluayByZWw9InNob3J0Y3V0IGljb24iIHR5cGU9ImltYWdlL2ljbyIgaHJlZj0iL2Zhdmljb24uaWNvIi8+PG1ldGEgbmFtZT0ibXNhcHBsaWNhdGlvbi1jb25maWciIGNvbnRlbnQ9Ii9Db250ZW50L0ltYWdlcy9JY29ucy9icm93c2VyY29uZmlnLnhtbCIvPjxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iL0NvbnRlbnQvRm9udHMvZm9udHMuY3NzP2g9bUJ2MXgxL3lIbnZwaExjbHplUUlCQSI+PHRpdGxlPlNvbmFycjwvdGl0bGU+PHN0eWxlPi5yb290IHsNCiAgICAgICAgb3ZlcmZsb3c6IGhpZGRlbjsNCiAgICAgICAgaGVpZ2h0OiAxMDAlOyAvKiBuZWVkZWQgZm9yIHByb3BlciBsYXlvdXQgKi8NCiAgICAgIH0NCg0KICAgICAgQG1lZGlhIG9ubHkgc2NyZWVuIGFuZCAobWF4LXdpZHRoOiA3NjhweCkgew0KICAgICAgICAucm9vdCB7DQogICAgICAgICAgZGlzcGxheTogZmxleDsNCiAgICAgICAgICBmbGV4LWRpcmVjdGlvbjogY29sdW1uOw0KICAgICAgICAgIG1pbi1oZWlnaHQ6IDEwMCU7DQogICAgICAgICAgaGVpZ2h0OiBhdXRvOw0KICAgICAgICB9DQogICAgICB9PC9zdHlsZT48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvdmVuZG9ycy5qcz9oPWxjYTVnaGhQRFhoZ093aHp2eENpNXciPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9pbmRleC5qcz9oPWdXaXlkNTBFN2tFTC92Y3hwWG81ZUEiPjwvc2NyaXB0PjxsaW5rIGhyZWY9Ii9Db250ZW50L3N0eWxlcy5jc3M/aD10dUtaRWF6QTl6Q1VYalhzbGJZWmlnIiByZWw9InN0eWxlc2hlZXQiPjwvaGVhZD48Ym9keT48ZGl2IGlkPSJwb3J0YWwtcm9vdCI+PC9kaXY+PGRpdiBpZD0icm9vdCIgY2xhc3M9InJvb3QiPjwvZGl2PjwvYm9keT48c2NyaXB0IHNyYz0iL2luaXRpYWxpemUuanMiPjwvc2NyaXB0PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
    "path": "/initialize.js",
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.44:8989/initialize.js",
+    "url": "http://172.17.0.2:8989/initialize.js",
     "status": 200,
     "headers": [
      [
@@ -227,7 +283,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:58:58 GMT"
+      "Sat, 26 Dec 2026 16:34:19 GMT"
      ],
      [
       "connection",

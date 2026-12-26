@@ -542,11 +542,27 @@ async def test_a_program_that_hides_its_version_is_still_named(
     assert found.component is not None and found.component.version == ""
 
 
-async def test_only_the_version_leaves_an_answer_with_secrets() -> None:
-    script = "window.Sonarr = { version: '3.0.10.1567', apiKey: 'secret-key' };"
-    ctx = Ctx({"/": answer("<title>Sonarr</title>"), "/initialize.js": answer(script)})
+@pytest.mark.parametrize(
+    ("path", "text", "version"),
+    [
+        (
+            "/initialize.js",
+            "window.Sonarr = { version: '3.0.10.1567', apiKey: 'secret-key' };",
+            "3.0.10.1567",
+        ),
+        (
+            "/initialize.json",
+            '{"apiKey": "secret-key", "version": "4.0.20.3014", "instanceName": "Sonarr"}',
+            "4.0.20.3014",
+        ),
+    ],
+)
+async def test_only_the_version_leaves_an_answer_with_secrets(
+    path: str, text: str, version: str
+) -> None:
+    ctx = Ctx({"/": answer("<title>Sonarr</title>"), path: answer(text)})
     (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
-    assert found.title == "Sonarr 3.0.10.1567 recognised"
+    assert found.title == f"Sonarr {version} recognised"
     assert "secret" not in repr(found) and "apiKey" not in repr(found)
 
 

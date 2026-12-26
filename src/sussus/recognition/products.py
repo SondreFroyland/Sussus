@@ -423,7 +423,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "body", "<title>Sonarr</title>"],
         versions=(
-            # The same answer holds the API key: only the version leaves ``version.read``.
+            # Version 4, then 3. The same answer holds the API key: only the version
+            # leaves ``version.read``.
+            Version(
+                rf'"version": ?"{NUMBER}"',
+                path="/initialize.json",
+                shows='"instanceName"',
+            ),
             Version(rf"\bversion: '{NUMBER}", path="/initialize.js", shows="window.Sonarr"),
         ),
     ),
@@ -444,11 +450,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "TeamCity",
         "jetbrains:teamcity",
         ("jetbrainsteamcity",),
+        # On every answer, the maintenance page of a server that is not set up included.
+        ["has", "header", "Teamcity-Node-Id:"],
         versions=(Version(rf">\s{{0,40}}TeamCity {NUMBER}"),),
     ),
     Product(
         "Traefik",
         "traefik:traefik",
+        # The dashboard of 3.8; the library knows the older one.
+        when=["all", ["has", "title", "Traefik Proxy"], ["has", "body", "window.APIUrl"]],
         versions=(Version(rf'"Version":"{NUMBER}', path="/api/version", shows='"Codename"'),),
     ),
     Product(

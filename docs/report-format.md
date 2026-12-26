@@ -37,7 +37,8 @@ The host assessment (`sussus verdict`) added `verdict` on each host, also
 without raising the version. The reason keys `ssh_no_login`,
 `ssh_incomplete`, `ssh_not_matched`, `checks_incomplete`, `checks_off` and
 `web_incomplete` came later (2026-12-26), the same way: readers must accept a
-reason key they do not know. `scan.ssh_not_run` was added the same day, also without raising the version.
+reason key they do not know. `scan.ssh_not_run` and `scan.web_reduced` were
+added the same day, also without raising the version.
 
 ### Top level
 
@@ -100,6 +101,7 @@ are present, and `note` says why the rest is missing.
 | `notes` | notes the scan recorded |
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
 | `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
+| `web_reduced` | set when the scan profile turned off or lowered the web application testing the engagement asks for: `{reason, level, scan_level, intrusive_off, targets}`. `reason` is `level_off_in_profile`, `level_lowered_in_profile` or, when only the intrusive probes were turned off, `intrusive_off_in_profile`; `level` is the engagement's and `scan_level` the one the scan ran at (`off`, `passive`, `active` or `full`); `intrusive_off` is true when the engagement allows intrusive probes and the scan ran without them, at any `reason`; `targets` holds the labels of the engagement's `web.targets` (may be empty). Null otherwise, also when the scan has no stored engagement copy, profile or web plan to tell from. The host assessment does not count it |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.

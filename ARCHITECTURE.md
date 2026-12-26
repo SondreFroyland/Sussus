@@ -3622,9 +3622,32 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, two names for one address, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. The lab job passed on `wsl-lab` (39b102d: 30 passed, 4 skipped, pytest 34 minutes). Its tests do not look at the new reasons.
 
+### Web testing turned off or lowered by the scan profile is stated in the report (2026-12-26)
+
+**Why.** The same hole as for SSH, in the web part. The profiles `discovery`, `tls`, `infrastructure` and `inventory` turn web application testing off, and `quick` caps it at `passive`. With web testing off there is no web section in the report, and with a lowered level the section does not say that the engagement asked for more. Coverage gaps could say "Every check that applied to a service ran and gave an answer" in both cases.
+
+**What was built.** Coverage gaps names the profile and says which of these holds:
+
+- Web testing was turned off, so no web application was crawled. The engagement's level is named.
+- The level was lowered to `passive` or `active`, and what Sussus does not do at that level. The engagement's level is named.
+- The intrusive probes the engagement allows did not run. This is a line of its own, alone or after the second: a custom profile can turn off the probes only (`web_intrusive: false`). It is left out when web testing was off altogether.
+
+Then it lists the engagement's `web.targets`, when there are any.
+
+- **A lowered level is stated too** (owner's decision). `quick` is a built-in profile, and a reader of its report could not see that an engagement at level `full` was only crawled.
+- **The assessment does not change**, as for SSH: the operator chose the profile.
+- **Source of the answer:** the engagement copy compared with the web plan in `scan_info.web`, which is what the scan ran with. Only the profile can make them differ (`service.scan.web_plan`), and the profile record gives its name. The web plan and the profile's cap on it came with the `web` section itself (commit 1c943aa); the engagement copy and the profile record are older. So a report made again for an older scan says it too. When one is missing, nothing is claimed, also when an engagement file is given to `sussus report`.
+- **JSON:** `scan.web_reduced`, null or `{reason, level, scan_level, intrusive_off, targets}`; `format_version` stays 1. It is not named `web_not_run` after `ssh_not_run`, because at a lowered level web testing did run. CSV holds findings only and is unchanged.
+
+**Not covered.** With `auto_targets` a scan also crawls the web services the port scan finds. When the profile turned web testing off, these are not listed as missed; the hosts section shows the services. The SSH entry's exception stands: a custom profile that lowers SSH from `config` to `inventory` is not stated.
+
+**Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
+
+**Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
 ### Packages compared with nothing are a coverage gap (2026-12-26)
 
-**Why.** After a whole SSH login the assessment took for granted that the packages had been compared with the distribution's advisories. When there was nothing to compare them with, the host was still "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". Reproduced through `finalize_findings` and `build_report` in four cases: Debian without a vulnerability database (checks on, and checks off), Debian with an empty database, and Fedora, which has no advisory source. With the checks off, nothing at all had judged the host: the exception in `scan_stage_gaps` for a host that a login read (see the entry above) rested on the same assumption.
+**Why.** After a whole SSH login the assessment took for granted that the packages had been compared with the distribution's advisories. When there was nothing to compare them with, the host was still "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". Reproduced through `finalize_findings` and `build_report` in four cases: Debian without a vulnerability database (checks on, and checks off), Debian with an empty database, and Fedora, which has no advisory source. With the checks off, nothing at all had judged the host: the exception in `scan_stage_gaps` for a host that a login read (the entry "Checks that did not finish are a coverage gap") rested on the same assumption.
 
 **What was built.** A gap of its own, `ssh_not_matched`, from `ssh.inventory.ssh_gaps`: the login is `ok` and the run finished, but the host record's `matching` is missing or its `data` is not true. `ssh.inventory.not_matched` gives the reason, and the update cell in the SSH table shows the same text:
 

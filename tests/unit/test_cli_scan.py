@@ -17,6 +17,9 @@ from typer.testing import CliRunner
 from sussus.audit.log import verify_audit_log
 from sussus.cli.main import EXIT_INCOMPLETE, app
 from sussus.discovery.models import Host
+from sussus.engagement.web import WebLevel
+from sussus.report.html import render_html
+from sussus.report.model import WebReduced, build_report
 from sussus.store.db import EngagementStore
 from tests.helpers import engagement_dict
 
@@ -401,6 +404,36 @@ def test_dry_run_shows_the_web_plan(tmp_path: Path, http_port: int) -> None:
     assert "web application testing: level full" in result.output
     assert "PRODUCTION web target(s) get form submission" in result.output
     assert _Handler.connections == 0
+
+
+@pytest.mark.parametrize(
+    ("profile", "scan_level", "said"),
+    [
+        ("tls", "off", "the scan profile TLS/SSL (tls) turns it off"),
+        ("quick", "passive", "the scan profile Quick scan (quick) lowers it to level passive"),
+    ],
+)
+def test_the_report_says_what_the_profile_did_to_web_testing(
+    tmp_path: Path, http_port: int, profile: str, scan_level: WebLevel, said: str
+) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    # No --confirm-production: nothing is submitted at the level the profile leaves.
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    args = scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--profile", profile)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    (scan,) = store.scans(ENGAGEMENT_ID)
+    crawled = [str(target["label"]) for target in store.web_targets(scan.id)]
+    report = build_report(store, scan.id, lang="en", plugins={}, now=datetime.now(UTC))
+    store.close()
+    label = f"http://127.0.0.1:{http_port}/"
+    assert crawled == ([] if scan_level == "off" else [label])
+    assert report.web_reduced == WebReduced("full", scan_level, False, (label,))
+    page = render_html(report)
+    assert said in page
+    assert f"Web applications listed in the engagement: {label}." in page
 
 
 def _session_engagement(tmp_path: Path, port: int) -> Path:

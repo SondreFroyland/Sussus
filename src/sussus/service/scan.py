@@ -905,13 +905,16 @@ class ScanSession:
             )
         engine_: CheckEngine | None = None
         if plugins:
-            listed = eng.scope.include_hostnames
             nse: NseRunner | None = None
             if info is not None:
                 nmap_info = info
 
                 async def run_scripts(
-                    address: str, port: int, scripts: tuple[str, ...], check: str
+                    address: str,
+                    port: int,
+                    scripts: tuple[str, ...],
+                    check: str,
+                    hostname: str | None,
                 ) -> dict[str, str]:
                     command = build_command(
                         nmap_info,
@@ -930,13 +933,14 @@ class ScanSession:
                         [address],
                         run_timeout=limits.host_timeout_s + 60,
                         purpose=f"check {check}",
+                        hostnames={address: hostname} if hostname else None,
                     )
                     return parse_script_output(result.stdout, address, port)
 
                 nse = run_scripts
 
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                names = tuple(h for h in host.hostnames if h in listed)
+                names = tuple(h for h in host.hostnames if guard.listed_name((h,)))
                 live = LiveProbeContext(
                     net, http, host.address, service, plugin.meta.id, hostnames=names, nse=nse
                 )

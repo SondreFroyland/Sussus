@@ -366,8 +366,6 @@ where two sites show the program, the version of both.
   for is held against the general deny list.
 - **Two sites of one program on a port.** A CVE that both versions match is one finding, and counts for one of
   them. A site that no longer shows the program at all is not noticed while the other one still does.
-- **A host that is listed by name only,** and not by its address, is not looked at: the first request, by address,
-  is refused, and that ends the host's checks. This is so for every web check and older than this work.
 - **A scan by name over HTTPS** was only tried against a small test server, and none was run from Windows.
 
 **Reviewed** by two agents that tried to break it. Nothing went to an address or a name out of scope. They

@@ -111,6 +111,10 @@ class ScanRunner:
         self._unregistered = False
         self._notes: list[str] = []
         self._parallel = guard.engagement.limits.max_hosts_parallel
+        # Per address, the in-scope names that resolve to it (_register_targets).
+        self._names: dict[str, tuple[str, ...]] = {}
+        # Per stage and address, the keys its pending tasks were registered with.
+        self._keys: dict[str, dict[str, list[str]]] = {}
 
     # -- stopping -----------------------------------------------------------
 
@@ -180,28 +184,75 @@ class ScanRunner:
         return targets
 
     async def _register_targets(self) -> None:
-        targets = {t.address: ScanTarget(normalize_ip(t.address)) for t in self._plan.targets}
-        # A task holds one name. All the names of an address (sites behind one reverse
-        # proxy) are kept here, for the host's record.
-        names: dict[str, list[str]] = self._store.scan_info(self._scan_id).get("names", {})
+        """One discovery task per address, and every in-scope name that resolves to it.
+
+        An address is scanned once, however many names it has. All of them are kept:
+        an ``ssh.targets`` entry may list any one of them, and a dropped name would be
+        a login that silently never happens, or two entries for one host unnoticed.
+
+        A resume runs this again and adds only what is missing. The names are stored
+        with the scan, so one that no longer resolves on the resume still counts.
+        """
+        # Per name its addresses, as the report reads them too (report/verdict.py).
+        stored = self._store.scan_info(self._scan_id).get("resolved_names") or {}
+        resolved = {name: set(addresses) for name, addresses in stored.items()}
+        registered: set[str] = set()
+        for task in self._store.tasks(self._scan_id):
+            if task.stage != STAGE_DISCOVERY:
+                continue
+            if task.status != "skipped":  # skipped: out of scope then, perhaps not now
+                registered.add(task.target)
+            if task.key:  # the one name kept by a scan begun before all were stored
+                resolved.setdefault(task.key, set()).add(task.target)
         for target in await self._hostname_targets():
-            address = str(target.address)
-            targets[address] = target  # keep the hostname for SNI/Host later
-            if target.hostname and target.hostname not in names.setdefault(address, []):
-                names[address].append(target.hostname)
-        if names:
-            self._store.update_scan_info(self._scan_id, names=names)
+            if target.hostname is not None:
+                resolved.setdefault(target.hostname, set()).add(str(target.address))
+        self._store.update_scan_info(
+            self._scan_id,
+            resolved_names={name: sorted(addresses) for name, addresses in resolved.items()},
+        )
+        # Names still in scope, the last listed first: SNI and Host use the first.
+        order = dict.fromkeys(
+            entry.name
+            for entry in reversed(self._guard.engagement.scope.include)
+            if isinstance(entry, HostnameTarget)
+        )
+        names: dict[str, list[str]] = {}
+        for name in order:
+            for address in sorted(resolved.get(name, ())):
+                names.setdefault(address, []).append(name)
+        self._names = {address: tuple(found) for address, found in names.items()}
+        addresses = [*(t.address for t in self._plan.targets), *self._names]
         self._store.add_tasks(
             self._scan_id,
-            [(address, STAGE_DISCOVERY, t.hostname or "") for address, t in targets.items()],
+            [
+                (address, STAGE_DISCOVERY, self._hostname(address) or "")
+                for address in dict.fromkeys(addresses)
+                if address not in registered
+            ],
         )
+        # Hosts scanned before the stop, when a name of theirs was not known yet.
+        for host in self._store.hosts(self._scan_id):
+            named = self._with_names(host)
+            if named != host:
+                self._store.save_host(self._scan_id, named)
+
+    def _hostname(self, address: str) -> str | None:
+        """The name used for SNI and Host at ``address``."""
+        return next(iter(self._names.get(address, ())), None)
+
+    def _with_names(self, host: Host) -> Host:
+        names = dict.fromkeys([*self._names.get(host.address, ()), *host.hostnames])
+        return host.model_copy(update={"hostnames": tuple(names)})
 
     def _pending(self, stage: str) -> list[ScanTarget]:
-        return [
-            ScanTarget(normalize_ip(task.target), task.key or None)
-            for task in self._store.tasks(self._scan_id, "pending")
-            if task.stage == stage
-        ]
+        """The addresses with a pending task in ``stage``, each once."""
+        keys: dict[str, list[str]] = {}
+        for task in self._store.tasks(self._scan_id, "pending"):
+            if task.stage == stage:
+                keys.setdefault(task.target, []).append(task.key)
+        self._keys[stage] = keys
+        return [ScanTarget(normalize_ip(address), self._hostname(address)) for address in keys]
 
     def _mark(
         self,
@@ -210,9 +261,9 @@ class ScanRunner:
         status: Literal["done", "skipped", "failed"],
         detail: str,
     ) -> None:
-        self._store.mark_task(
-            self._scan_id, str(target.address), stage, target.hostname or "", status, detail
-        )
+        address = str(target.address)
+        for key in self._keys.get(stage, {}).get(address, [""]):
+            self._store.mark_task(self._scan_id, address, stage, key, status, detail)
 
     def _in_scope(self, targets: list[ScanTarget], stage: str) -> list[ScanTarget]:
         """Targets the current engagement still covers; the rest are marked skipped.
@@ -300,10 +351,7 @@ class ScanRunner:
                 self._note(f"{target.address}: scan failed ({type(exc).__name__})")
                 log.exception("host_scan_failed", host=str(target.address))
                 return
-            names = self._store.scan_info(self._scan_id).get("names", {})
-            others = [n for n in names.get(host.address, []) if n not in host.hostnames]
-            if others:
-                host = host.model_copy(update={"hostnames": (*host.hostnames, *others)})
+            host = self._with_names(host)
             self._store.save_host(self._scan_id, host)
             self._mark(target, STAGE_PORTS, "done", host.note or "complete")
             self._audit.write(

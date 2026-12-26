@@ -8,7 +8,11 @@ promises a target (docs/ssh-auth-scanning.md sections 4 and 5).
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
+import struct
+import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,19 +23,23 @@ import pytest
 
 from sussus.audit.log import AuditLog
 from sussus.engagement.ssh import parse_host_key
+from sussus.net import ssh as net_ssh
 from sussus.net.backend import DryRunBackend, DryRunViolationError, LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import (
     COMMANDS,
+    REASONS,
     Command,
     GuardedSsh,
     KnownHosts,
     SshAuth,
     SshFailure,
+    agent_credential,
     load_key_file,
     password_credential,
     table_digest,
 )
+from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.guard import OutOfScopeError, PermitError, ScopeGuard
 from tests.helpers import FakeBackend, FakeSshConnection, fast_limiter, make_guard
@@ -312,6 +320,176 @@ async def test_right_password_logs_in(lab: Lab) -> None:
     async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
         await session.run("uname")
     assert [m for m, _, _ in lab.seen.auth] == ["password"]
+
+
+# -- an ssh-agent ---------------------------------------------------------------------
+
+LIST_KEYS, SIGN = 11, 13  # what a client asks an agent
+
+
+def ssh_string(data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + data
+
+
+@dataclass
+class Agent:
+    """The part of ssh-agent a login uses: list the keys, sign with one of them."""
+
+    keys: list[asyncssh.SSHKey] = field(default_factory=list)
+    requests: list[int] = field(default_factory=list)  # message types, in order
+    mute: bool = False  # take the connection and the requests, never answer
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while head := await reader.read(4):
+                request = await reader.readexactly(int.from_bytes(head))
+                self.requests.append(request[0])
+                if self.mute:
+                    continue
+                writer.write(ssh_string(self.answer(request)))
+        finally:
+            writer.close()
+
+    def answer(self, request: bytes) -> bytes:
+        if request[0] == LIST_KEYS:
+            listed = [ssh_string(k.public_data) + ssh_string(b"a comment") for k in self.keys]
+            return b"\x0c" + struct.pack(">I", len(listed)) + b"".join(listed)
+        assert request[0] == SIGN
+        size = int.from_bytes(request[1:5])
+        blob, rest = request[5 : 5 + size], request[5 + size :]
+        data = rest[4 : 4 + int.from_bytes(rest[:4])]
+        (key,) = [k for k in self.keys if k.public_data == blob]
+        return b"\x0e" + ssh_string(key.sign(data, key.algorithm))
+
+
+@pytest.fixture
+async def agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Agent]:
+    if sys.platform == "win32":
+        pytest.skip("no Unix sockets in asyncio")
+    state = Agent()
+    path = str(tmp_path / "agent.sock")
+    server = await asyncio.start_unix_server(state.serve, path)
+    monkeypatch.setenv("SSH_AUTH_SOCK", path)
+    try:
+        yield state
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("lab", ["OpenSSH_9.6p1 Ubuntu-3ubuntu13.14"], indirect=True)
+async def test_agent_login_offers_only_the_chosen_key(
+    lab: Lab, agent: Agent, audit_path: Path
+) -> None:
+    agent.keys = [asyncssh.generate_private_key("ssh-ed25519"), lab.user_key]
+    chosen = lab.user_key.get_fingerprint()
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, agent_credential("ops", chosen))
+        async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+            await session.run("os-release")
+    assert lab.seen.commands == [COMMANDS["os-release"].text]
+    assert {(method, detail) for method, _, detail in lab.seen.auth} == {("publickey", chosen)}
+    assert agent.requests == [LIST_KEYS, SIGN]
+    (login,) = records(audit_path, "ssh_login")
+    assert login["result"] == "ok" and login["identity"] == f"agent {chosen}"
+
+
+async def test_agent_without_the_key_sends_no_credential(
+    lab: Lab, agent: Agent, audit_path: Path
+) -> None:
+    # The server would accept the key the agent does hold: it is not the one named.
+    agent.keys = [lab.user_key]
+    wanted = asyncssh.generate_private_key("ssh-ed25519").get_fingerprint()
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, agent_credential("ops", wanted))
+        with pytest.raises(SshFailure, match="credential_unavailable"):
+            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                pass
+    assert lab.seen.auth == [] and agent.requests == [LIST_KEYS]
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["credential_unavailable"]
+
+
+async def test_agent_that_never_answers_does_not_hold_the_scan(
+    lab: Lab, agent: Agent, audit_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent.mute = True
+    monkeypatch.setattr(net_ssh, "AGENT_TIMEOUT", 0.3)
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, agent_credential("ops", lab.user_key.get_fingerprint()))
+        with pytest.raises(SshFailure, match="credential_unavailable"):
+            async with (
+                asyncio.timeout(5),
+                ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]),
+            ):
+                pass
+    assert lab.seen.auth == [] and agent.requests == [LIST_KEYS]
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["credential_unavailable"]
+
+
+@pytest.mark.skipif(
+    "windows_not_supported" not in REASONS, reason="Windows servers are not told apart yet"
+)
+@pytest.mark.parametrize("lab", ["OpenSSH_for_Windows_9.5"], indirect=True)
+async def test_agent_signs_nothing_for_a_windows_server(
+    lab: Lab, agent: Agent, audit_path: Path
+) -> None:
+    agent.keys = [lab.user_key]
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, agent_credential("ops", lab.user_key.get_fingerprint()))
+        with pytest.raises(SshFailure, match="windows_not_supported"):
+            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                pass
+    assert lab.seen.auth == [] and SIGN not in agent.requests
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["windows_not_supported"]
+
+
+# -- a login that gets no answer --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("greeting", "closes", "result"),
+    [
+        (b"", False, "timeout"),
+        (b"SSH-2.0-OpenSSH_9.6\r\n", False, "timeout"),  # a name, then no key exchange
+        (b"", True, "protocol_error"),  # an answer of a kind: the host did not hang
+    ],
+)
+async def test_a_login_that_hangs_is_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, audit_path: Path, greeting: bytes, closes: bool, result: str
+) -> None:
+    hung_up = asyncio.Event()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(greeting)
+        await reader.readline()  # the client's name
+        if not closes:
+            await reader.read()  # until the client gives up
+            hung_up.set()
+        writer.close()
+
+    monkeypatch.setattr(net_ssh, "open_ssh", functools.partial(net_ssh.open_ssh, login_timeout=0.3))
+    user_key = asyncssh.generate_private_key("ssh-ed25519")
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        lab = Lab(server.sockets[0].getsockname()[1], user_key, user_key, Seen())
+        guard = guard_for(lab)
+        limiter = RateLimiter(
+            global_rps=1000, per_host_rps=1000, per_host_concurrency=4,
+            failure_threshold=1, max_trips=0,
+        )  # fmt: skip
+        with AuditLog(audit_path) as audit:
+            net = GuardedNet(guard, limiter, LiveBackend(guard), audit)
+            ssh = GuardedSsh(net, guard.engagement.ssh.plan(), {"ops": key_auth(lab)})
+            with pytest.raises(SshFailure) as caught:
+                async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                    pass
+        if not closes:
+            await asyncio.wait_for(hung_up.wait(), 5)  # the connection is not left open
+    assert caught.value.code == result
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == [result]
+    assert limiter.is_degraded("127.0.0.1") is (result == "timeout")
 
 
 async def test_level_and_unknown_commands_are_refused(lab: Lab) -> None:

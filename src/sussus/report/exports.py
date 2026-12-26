@@ -75,6 +75,7 @@ def _scan(report: ReportData) -> dict[str, Any]:
         "ports": info.get("ports"),
         "scan_sussus_version": info.get("sussus_version"),
         **{key: info.get(key) for key in _SCAN_INFO_KEYS},
+        "ssh_not_run": None if report.ssh_not_run is None else report.ssh_not_run.record(),
     }
 
 

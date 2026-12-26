@@ -226,6 +226,7 @@ class TestJson:
             "vulndb_stale",
             "notes",
             "scope_changed_on_resume",
+            "ssh_not_run",
         ]
         assert set(data["summary"]) == {
             "findings",
@@ -348,6 +349,7 @@ class TestJson:
             "vulndb_stale",
             "notes",
             "scope_changed_on_resume",
+            "ssh_not_run",
         ):
             assert scan[key] is None, key
         assert data["findings"] == []

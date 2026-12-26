@@ -50,6 +50,7 @@ from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
 from sussus.report.i18n import t as report_t
+from sussus.report.i18n import verdict_reason_text
 from sussus.report.verdict import host_verdicts
 from sussus.scan.profiles import (
     BUILTIN_IDS,
@@ -1196,11 +1197,7 @@ class UiApp:
                 "level": row.level,
                 "level_text": report_t("en", f"level_{row.level}"),
                 "suggested": report_t("en", f"level_{row.suggested.level}"),
-                "basis": [
-                    report_t("en", f"verdict_reason_{r.key}", count=r.count)
-                    + (f" ({'; '.join(r.examples)})" if r.examples else "")
-                    for r in row.suggested.reasons
-                ]
+                "basis": [verdict_reason_text("en", r) for r in row.suggested.reasons]
                 or [report_t("en", "verdict_reason_none")],
                 "override": row.override,
             }

@@ -25,6 +25,7 @@ import binascii
 import hashlib
 import ipaddress
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -186,6 +187,12 @@ class SshPlan:
         (two entries would mean two credentials for one host)."""
         found = [t for t in self.targets if t.lists(ip, hostname)]
         return found[0] if len(found) == 1 else None
+
+    def entries_for(self, ip: IPAddress, hostnames: Iterable[str]) -> list[SshTarget]:
+        """Every entry naming the host by address or by one of ``hostnames`` (the
+        names the scope lists that the host was resolved from)."""
+        names = set(hostnames)
+        return [t for t in self.targets if t.lists(ip, None) or names & t.hostnames]
 
     def describe(self) -> str:
         if not self.enabled:

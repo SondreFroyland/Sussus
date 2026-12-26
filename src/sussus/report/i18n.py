@@ -353,6 +353,14 @@ _EN: dict[str, str] = {
     "pkg_folded": "{n} more package updates on {host}",
     "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
     "ssh_no_data": "no advisory data for this release",
+    "ssh_windows_updates": "missing updates are not checked on Windows yet",
+    "ssh_windows_text": (
+        "On a Windows host Sussus read the build, the update revision, the edition, the names of "
+        "the update packages, the .NET Framework version and whether Windows' own SSH server is "
+        "installed, all from the registry. The end of support is judged for the edition. Which "
+        "security updates are missing is not judged yet: no finding here does not mean that the "
+        "host is up to date."
+    ),
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
         "host's release (Debian DSA/DLA and security tracker, Ubuntu USN and CVE tracker, "
@@ -372,7 +380,9 @@ _EN: dict[str, str] = {
     ),
     "ssh_traces": (
         "A login leaves records on the host: the account, source address and key "
-        "fingerprint in auth.log or secure, and entries in wtmp and lastlog."
+        "fingerprint in auth.log or secure, and entries in wtmp and lastlog. On Windows they are "
+        "in the event logs (OpenSSH, Security), and the account's first login creates its profile "
+        "folder."
     ),
     "ssh_status_ok": "logged in",
     "ssh_status_auth_failed": "authentication failed",
@@ -383,7 +393,11 @@ _EN: dict[str, str] = {
     "ssh_status_protocol_error": "SSH protocol error",
     "ssh_status_credential_unavailable": "credential not available (agent key missing)",
     "ssh_status_refused": "login not permitted (scope or time window)",
-    "ssh_status_windows_not_supported": "Windows host, not supported yet (no login)",
+    "ssh_status_account_refused": (
+        "Windows dropped the login: probably the account is disabled, expired or not allowed to "
+        'log on over the network (the server\'s OpenSSH log then says "unable to resolve user")'
+    ),
+    "ssh_status_windows_not_supported": "Windows host, not supported by that version (no login)",
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "sec_web": "Web applications",
@@ -895,6 +909,14 @@ _NB: dict[str, str] = {
     "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
     "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
     "ssh_no_data": "ingen advisory-data for denne versjonen",
+    "ssh_windows_updates": "manglende oppdateringer kontrolleres ikke på Windows ennå",
+    "ssh_windows_text": (
+        "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, utgaven, navnene "
+        "på oppdateringspakkene, .NET Framework-versjonen og om Windows' egen SSH-server er "
+        "installert, alt fra registeret. Slutt på støtte vurderes for utgaven. Hvilke "
+        "sikkerhetsoppdateringer som mangler, vurderes ikke ennå: at det ikke er funn her, betyr "
+        "ikke at maskinen er oppdatert."
+    ),
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "
         "vertens versjon (Debian DSA/DLA og security tracker, Ubuntu USN og CVE-tracker, "
@@ -913,7 +935,9 @@ _NB: dict[str, str] = {
     ),
     "ssh_traces": (
         "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "
-        "i auth.log eller secure, og oppføringer i wtmp og lastlog."
+        "i auth.log eller secure, og oppføringer i wtmp og lastlog. På Windows står de i "
+        "hendelsesloggene (OpenSSH, Security), og kontoens første innlogging oppretter "
+        "profilmappen dens."
     ),
     "ssh_status_ok": "logget inn",
     "ssh_status_auth_failed": "autentisering feilet",
@@ -924,7 +948,13 @@ _NB: dict[str, str] = {
     "ssh_status_protocol_error": "feil i SSH-protokollen",
     "ssh_status_credential_unavailable": "legitimasjon ikke tilgjengelig (agentnøkkel mangler)",
     "ssh_status_refused": "innlogging ikke tillatt (scope eller tidsvindu)",
-    "ssh_status_windows_not_supported": "Windows-maskin, støttes ikke ennå (ingen innlogging)",
+    "ssh_status_account_refused": (
+        "Windows brøt innloggingen: trolig er kontoen deaktivert, utløpt eller nektet pålogging "
+        "over nettverket (serverens OpenSSH-logg sier da «unable to resolve user»)"
+    ),
+    "ssh_status_windows_not_supported": (
+        "Windows-maskin, støttes ikke av den versjonen (ingen innlogging)"
+    ),
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
     "sec_web": "Webapplikasjoner",

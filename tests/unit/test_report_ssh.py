@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from sussus.matching.distro import HostMatch
+from sussus.matching.windows_host import host_name
 from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
@@ -14,6 +16,7 @@ from sussus.report.i18n import label
 from sussus.report.model import Lang, build_report
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
+from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
@@ -215,3 +218,41 @@ def test_no_sudo_text_without_the_switch(tmp_path: Path) -> None:
 def test_every_login_result_has_a_text(lang: Lang) -> None:
     for status in NOT_LOGGED_IN | REASONS | {LOGGED_IN}:
         assert label(lang, "ssh_status", status) not in ("", status), status
+
+
+@pytest.mark.parametrize(
+    ("lang", "updates", "refused"),
+    [
+        ("en", "missing updates are not checked on Windows yet", "Windows dropped the login"),
+        ("nb", "manglende oppdateringer kontrolleres ikke", "Windows brøt innloggingen"),
+    ],
+)
+def test_a_windows_host_in_the_report(
+    tmp_path: Path, lang: Lang, updates: str, refused: str
+) -> None:
+    store, scan = _store(tmp_path)
+    linux = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert updates not in linux
+    info = WindowsInfo(20348, 6019, "Server", "ServerStandard", ("Package_for_RollupFix~~1",))
+    windows = SshHostResult(
+        "10.20.0.7",
+        "ok",
+        os=OsRelease("windows", "20348.6019", "", (), host_name(info), "Windows"),
+        platform="windows",
+        windows=info,
+        commands=[CommandRun(c, 0) for c in ("win-build", "win-ubr")],
+    )
+    matching = HostMatch("windows:server-2022", False, eol_checked=True).record()
+    store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
+    dropped = SshHostResult("10.20.0.8", "account_refused")
+    store.save_ssh_host(scan, dropped.host, dropped.record())
+    report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+    page = render_html(report)
+    assert "Windows Server 2022 Standard, build 20348.6019" in page
+    assert page.count(f'<span class="flag">{updates}') == 1 and refused in page
+    # No count of packages (Sussus read names, not an inventory) and no claim about data.
+    row = page[page.index("10.20.0.7</") :].split("</tr>")[0]
+    assert '<td class="num"></td>' in row and label(lang, "ssh_no", "data") not in row
+    hosts = {h["host"]: h for h in report_to_dict(report)["ssh_hosts"]}
+    assert hosts["10.20.0.7"]["windows"]["build"] == 20348
+    assert hosts["10.20.0.7"]["matching"]["eol_checked"] is True

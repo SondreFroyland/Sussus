@@ -73,6 +73,7 @@ def test_profile_cap_lowers_the_level() -> None:
         ({"level": "inventory", "targets": []}, "at least one entry"),
         (ssh(target(host_keys=[])), "host_keys or ssh.known_hosts"),
         (ssh(target(user="root")), "allow_root_login"),
+        (ssh(target(user="administrator")), "allow_root_login"),  # Windows' built-in one
         (ssh(target(user="Bad User")), "user"),
         (ssh(target(credential="../x")), "credential"),
         (
@@ -93,9 +94,10 @@ def test_refusals(section: dict[str, Any], message: str) -> None:
         load(["10.20.0.0/24"], ["10.20.0.99"], ssh=section)
 
 
-def test_root_with_the_flag_is_allowed() -> None:
-    eng = load(["10.20.0.0/24"], ssh=ssh(target(user="root", allow_root_login=True))).engagement
-    assert eng.ssh.targets[0].user == "root"
+@pytest.mark.parametrize("user", ["root", "administrator"])
+def test_root_with_the_flag_is_allowed(user: str) -> None:
+    eng = load(["10.20.0.0/24"], ssh=ssh(target(user=user, allow_root_login=True))).engagement
+    assert eng.ssh.targets[0].user == user
 
 
 def test_known_hosts_replaces_pins() -> None:

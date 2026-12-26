@@ -13,7 +13,7 @@ import httpx
 import yaml
 
 from sussus.engagement.models import LoadedEngagement, parse_engagement
-from sussus.engagement.ssh import HostKey
+from sussus.engagement.ssh import HostKey, SshPlatform
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
@@ -206,9 +206,15 @@ class FakeSshConnection:
     with no output, as a shell does for a missing program.
     """
 
-    def __init__(self, outputs: Mapping[str, Any], host_key: str = "SHA256:fake") -> None:
+    def __init__(
+        self,
+        outputs: Mapping[str, Any],
+        host_key: str = "SHA256:fake",
+        platform: SshPlatform = "posix",
+    ) -> None:
         self.outputs = dict(outputs)
         self.host_key = host_key
+        self.platform = platform
         self.ran: list[str] = []
         self.closed = False
 

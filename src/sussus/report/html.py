@@ -179,6 +179,7 @@ def render_html(report: ReportData) -> str:
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
         "ssh_sudo": any(r["sudo"] for r in ssh_rows),
+        "ssh_windows": any(r["windows"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -749,6 +750,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "kernel": _text(kernel.get("release")),
                 "packages": len(packages) if isinstance(packages, list) else 0,
                 "complete": bool(record.get("inventory_complete")),
+                "windows": record.get("platform") == "windows",
                 "commands": ", ".join(
                     _text(c.get("id"))
                     + (

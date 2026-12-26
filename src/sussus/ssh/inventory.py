@@ -11,7 +11,8 @@ Status values (also the report's coverage-gap reasons and the diff's):
 * a login failure from ``sussus.net.ssh.REASONS`` (``auth_failed``,
   ``host_key_mismatch``, ``host_key_unknown``, ``connect_failed``, ``timeout``,
   ``protocol_error``, ``credential_unavailable``, ``refused``,
-  ``windows_not_supported``);
+  ``account_refused``), or ``windows_not_supported`` in a record from before
+  Sussus logged in to Windows (2026-12-26);
 * ``ssh_port_closed``: the port scan did not find the target's SSH port open;
 * ``ambiguous_target``: more than one ``ssh.targets`` entry names the host
   (through its address and its names), so no credential was chosen.
@@ -22,7 +23,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from sussus.engagement.ssh import SshPlatform
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
+from sussus.ssh.windows import WindowsInfo
 
 LOGGED_IN = "ok"
 NOT_LOGGED_IN = frozenset(
@@ -35,6 +38,7 @@ NOT_LOGGED_IN = frozenset(
         "protocol_error",
         "credential_unavailable",
         "refused",
+        "account_refused",
         "windows_not_supported",
         "ssh_port_closed",
         "ambiguous_target",
@@ -118,6 +122,10 @@ class SshHostResult:
     # RPM module packages and their stream (``nodejs`` -> ``nodejs:20``), read by
     # ``rpm-modules`` when the list holds a module build (docs/ssh-rpm.md section 3).
     modules: dict[str, str] = field(default_factory=dict)
+    # What the server's name said it is, and what a Windows host's registry said
+    # (docs/ssh-windows.md); ``windows`` is None when the first command gave no answer.
+    platform: SshPlatform = "posix"
+    windows: WindowsInfo | None = None
 
     @property
     def modules_known(self) -> bool:
@@ -134,7 +142,16 @@ class SshHostResult:
 
     @property
     def inventory_complete(self) -> bool:
-        """The package list is whole: its command ran to the end, exit 0, uncut."""
+        """The package list is whole: its command ran to the end, exit 0, uncut. On
+        Windows: the build, the revision, the edition and the update packages are known."""
+        if self.platform == "windows":
+            info = self.windows
+            return (
+                info is not None
+                and None not in (info.revision, info.installation_type, info.edition)
+                and info.packages is not None
+                and not any(c.error for c in self.commands)
+            )
         if self.package_format is None:
             return False
         run = self.command(self.package_format)
@@ -166,12 +183,15 @@ class SshHostResult:
             "notes": list(self.notes),
             "config": self.config,
             "modules": dict(self.modules),
+            "platform": self.platform,
+            "windows": None if self.windows is None else self.windows.record(),
         }
 
     @classmethod
     def load(cls, data: dict[str, Any]) -> SshHostResult:
         os_data = data.get("os")
         kernel = data.get("kernel")
+        windows = data.get("windows")
         return cls(
             host=data["host"],
             status=data["status"],
@@ -197,4 +217,6 @@ class SshHostResult:
             notes=list(data.get("notes", [])),
             config=data.get("config"),
             modules=dict(data.get("modules") or {}),
+            platform=data.get("platform", "posix"),
+            windows=None if windows is None else WindowsInfo.load(windows),
         )

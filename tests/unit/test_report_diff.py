@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -39,6 +41,7 @@ def finding(
     via: str = "",
     title: str = "A finding",
     epss: float | None = None,
+    summary: str = "seen",
 ) -> Finding:
     return Finding(
         id=Finding.new_id(host, proto, port, plugin_id),
@@ -50,7 +53,7 @@ def finding(
         severity=severity,
         severity_source="plugin",
         confidence=Confidence.CONFIRMED,
-        evidence=Evidence(summary="seen"),
+        evidence=Evidence(summary=summary),
         via=via,
         epss=epss,
         first_seen=NOW,
@@ -948,3 +951,74 @@ class TestWindowsFindings:
         result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
         [entry] = [e for e in result.entries if e.finding.id == guess.id]
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+# -- Windows end of life: the network's finding and the login's (rule SW) ----------------
+
+
+def windows_record(**changes: Any) -> dict[str, Any]:
+    ids = ("win-build", "win-ubr", "win-type", "win-edition")
+    return ssh_record(
+        platform="windows",
+        package_format=None,
+        commands=[{"id": i, "exit_status": 0, "error": None, "truncated": False} for i in ids],
+        matching={"release": "windows:server-2012-r2", "data": False, "eol_checked": True},
+    ) | dict(changes)
+
+
+def windows_eol(build: int = 9600, *, login: bool, release: str = "Server 2012 R2") -> Finding:
+    said = (
+        f"The host's registry says build {build}.1000 (type Server, edition ServerStandard);"
+        if login
+        else f"NTLM on port 445 reports Windows 6.3.{build} (Windows {release});"
+    )
+    return finding(
+        "windows-eol",
+        port=None if login else 445,
+        via="ssh:win-build" if login else "windows-version",
+        title=f"Windows {release} is end-of-life",
+        summary=f"{said} endoflife.date lists it as end-of-life since 2023-10-10.",
+    )
+
+
+@pytest.mark.parametrize("login_first", [True, False])
+def test_windows_eol_from_the_network_and_from_a_login_are_one(login_first: bool) -> None:
+    old, new = windows_eol(login=login_first), windows_eol(login=not login_first)
+    assert old.id != new.id
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    (entry,) = result.entries
+    assert (entry.change, entry.finding, entry.previous) == (Change.UNCHANGED, new, old)
+
+
+def test_windows_eol_of_another_build_is_new() -> None:
+    # Upgraded from 2012 R2 to 2016 between the scans; or another machine behind the port.
+    old = windows_eol(login=False)
+    new = windows_eol(14393, login=True, release="Server 2016")
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    assert sorted(e.change for e in result.entries if e.finding is new) == [Change.NEW]
+    assert [e.change for e in result.entries if e.finding is old] == [Change.CLOSED]
+
+
+def test_windows_eol_from_a_login_rules() -> None:
+    commands = windows_record()["commands"]
+    failed = {"exit_status": None, "error": "timeout"}
+    cases: list[tuple[dict[str, Any] | None, str]] = [
+        (None, "ssh_not_run"),
+        (windows_record(status="account_refused"), "login_failed"),
+        (windows_record(commands=[commands[0] | failed]), "command_failed"),
+        (windows_record(commands=commands[:3]), "command_failed"),
+        (windows_record(commands=[*commands[:3], commands[3] | failed]), "command_failed"),
+        (windows_record(matching={"eol_checked": False}), "no_database"),
+        (windows_record(matching={}), "no_database"),
+    ]
+    for record, reason in cases:
+        entry = ssh_gone(windows_eol(login=True), record)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, reason), record
+    entry = ssh_gone(windows_eol(login=True), windows_record())
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")

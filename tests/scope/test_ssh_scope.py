@@ -8,6 +8,7 @@ promises a target (docs/ssh-auth-scanning.md sections 4 and 5).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from sussus.net.ssh import (
     SshAuth,
     SshFailure,
     load_key_file,
+    open_ssh,
     password_credential,
     table_digest,
 )
@@ -58,6 +60,7 @@ class Lab:
     output: bytes = b'ID=debian\nVERSION_ID="12"\n'
     errors: bytes = b""
     exit_status: int = 0
+    login: str = ""  # "drop": close the connection at the user's key; "stall": never answer
 
     @property
     def host_line(self) -> str:
@@ -84,8 +87,12 @@ async def lab(request: pytest.FixtureRequest) -> AsyncIterator[Lab]:
         def public_key_auth_supported(self) -> bool:
             return True
 
-        def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+        async def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
             seen.auth.append(("publickey", username, key.get_fingerprint()))
+            if state.login == "drop":
+                self._conn.abort()
+            if state.login == "stall":
+                await asyncio.sleep(30)
             return key.public_data == user_key.public_data
 
         def password_auth_supported(self) -> bool:
@@ -227,27 +234,37 @@ async def test_untrusted_host_key_sends_no_credential(lab: Lab, audit_path: Path
 WINDOWS_NAMES = ["OpenSSH_for_Windows_9.5", "OpenSSH_for_Windows_8.1 addendum"]
 
 
+UBR = b"\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    UBR"
+
+
 @pytest.mark.parametrize("lab", WINDOWS_NAMES, indirect=True)
 @pytest.mark.parametrize("kind", ["key", "password"])
-async def test_a_windows_server_is_left_before_the_login(
+async def test_a_windows_server_gets_only_windows_commands(
     lab: Lab, audit_path: Path, kind: str
 ) -> None:
-    guard = guard_for(lab)
+    lab.output = UBR
+    guard = guard_for(lab, level="config", sudo=True)
     auth = key_auth(lab) if kind == "key" else password_credential("ops", PASSWORD)
+    posix = [c.id for c in COMMANDS.values() if c.platform == "posix"]
+    windows = [c.id for c in COMMANDS.values() if c.platform == "windows"]
     with AuditLog(audit_path) as audit:
-        ssh = ssh_for(guard, audit, auth)
-        with pytest.raises(SshFailure) as caught:
-            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
-                pass
-    assert caught.value.code == "windows_not_supported"
-    # The server's begin_auth never ran: it was not even told the user name.
-    assert lab.seen.connections == 1 and lab.seen.client_versions == []
-    assert lab.seen.auth == [] and lab.seen.commands == []
-    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["windows_not_supported"]
+        async with ssh_for(guard, audit, auth).login(
+            "127.0.0.1", guard.engagement.ssh.targets[0]
+        ) as session:
+            assert session.platform == "windows"
+            for command in posix:
+                with pytest.raises(SshFailure, match="is not for a windows server"):
+                    await session.run(command)
+            for command in windows:
+                assert (await session.run(command)).stdout == UBR
+    assert len(windows) == 8 and lab.seen.commands == [COMMANDS[c].text for c in windows]
+    assert all(c.startswith("C:\\Windows\\System32\\reg.exe query ") for c in lab.seen.commands)
+    assert records(audit_path, "ssh_login")[0]["platform"] == "windows"
+    assert [r["command"] for r in records(audit_path, "ssh_command")] == windows
 
 
 @pytest.mark.parametrize("lab", WINDOWS_NAMES[:1], indirect=True)
-async def test_an_untrusted_key_comes_before_the_windows_answer(lab: Lab) -> None:
+async def test_an_untrusted_key_is_refused_before_a_windows_login(lab: Lab) -> None:
     other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
     guard = guard_for(lab, target={"host_keys": [other.strip()]})
     with pytest.raises(SshFailure, match="host_key_mismatch"):
@@ -255,14 +272,62 @@ async def test_an_untrusted_key_comes_before_the_windows_answer(lab: Lab) -> Non
             "127.0.0.1", guard.engagement.ssh.targets[0]
         ):
             pass
+    assert lab.seen.auth == []
+
+
+# Windows drops the connection when the key is right and the account may not log on
+# (measured: disabled, expired, network logon denied); the same drop from another
+# server says nothing about an account.
+@pytest.mark.parametrize(
+    ("lab", "result"),
+    [(WINDOWS_NAMES[0], "account_refused"), ("OpenSSH_9.6p1", "protocol_error")],
+    indirect=["lab"],
+)
+async def test_a_connection_dropped_during_the_login(
+    lab: Lab, audit_path: Path, result: str
+) -> None:
+    lab.login = "drop"
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit, pytest.raises(SshFailure) as caught:
+        async with ssh_for(guard, audit, key_auth(lab)).login(
+            "127.0.0.1", guard.engagement.ssh.targets[0]
+        ):
+            pass
+    assert caught.value.code == result
+    assert lab.seen.connections == 1 and lab.seen.commands == []  # not retried
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == [result]
+
+
+@pytest.mark.parametrize("lab", WINDOWS_NAMES[:1], indirect=True)
+async def test_a_wrong_key_at_a_windows_server_is_an_authentication_failure(lab: Lab) -> None:
+    guard = guard_for(lab)
+    other = SshAuth("ops", "key", "x", key=asyncssh.generate_private_key("ssh-ed25519"))
+    with pytest.raises(SshFailure, match="auth_failed"):
+        async with ssh_for(guard, None, other).login("127.0.0.1", guard.engagement.ssh.targets[0]):
+            pass
+
+
+@pytest.mark.parametrize("lab", WINDOWS_NAMES[:1], indirect=True)
+async def test_a_windows_login_that_never_ends_is_a_timeout(lab: Lab) -> None:
+    lab.login = "stall"
+    guard = guard_for(lab)
+    permit = guard.authorize(normalize_ip("127.0.0.1"), lab.port, "tcp")
+    login = guard.authorize_login(permit, "sussus-scan", "ops")
+    trusted = guard.engagement.ssh.targets[0].host_keys
+    with pytest.raises(SshFailure) as caught:
+        await open_ssh(permit, login, key_auth(lab), trusted, connect_timeout=5, login_timeout=0.3)
+    assert caught.value.code == "timeout"
 
 
 @pytest.mark.parametrize("lab", ["OpenSSH_9.6p1 Ubuntu-3ubuntu13.14"], indirect=True)
-async def test_a_linux_server_name_logs_in(lab: Lab) -> None:
+async def test_a_server_of_another_name_gets_no_windows_command(lab: Lab) -> None:
     guard = guard_for(lab)
     async with ssh_for(guard, None, key_auth(lab)).login(
         "127.0.0.1", guard.engagement.ssh.targets[0]
     ) as session:
+        assert session.platform == "posix"
+        with pytest.raises(SshFailure, match="win-build is not for a posix server"):
+            await session.run("win-build")
         await session.run("os-release")
     assert lab.seen.commands == [COMMANDS["os-release"].text]
 
@@ -482,7 +547,7 @@ def test_host_key_lines_round_trip() -> None:
 def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
-    assert table_digest() == "0ef3b679a91a9f91f57c3c93fe95ba3011d0cab06e60c3809a9cdaa19c405205"
+    assert table_digest() == "158968fed34172d4da75f4299e61033da67d985b017b60183ab1893fd761f68f"
 
 
 async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:

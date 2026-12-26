@@ -35,6 +35,8 @@ from sussus.scope.targets import HostnameTarget, IPTarget, NetworkTarget, RangeT
 
 type SshLevel = Literal["off", "inventory", "config"]
 LEVELS: tuple[SshLevel, ...] = ("off", "inventory", "config")
+# What a server's name says it is; each command is for one of the two (docs/ssh-windows.md).
+type SshPlatform = Literal["posix", "windows"]
 # Host-key algorithms a pin may name. Certificates are not accepted: the client
 # trusts the listed keys themselves, never a CA.
 HOST_KEY_TYPES = frozenset(
@@ -136,9 +138,10 @@ class SshTarget(_Model):
 
     @model_validator(mode="after")
     def _root(self) -> SshTarget:
-        if self.user == "root" and not self.allow_root_login:
+        # Windows' own administrator too: the file does not say which hosts are Windows.
+        if self.user in ("root", "administrator") and not self.allow_root_login:
             raise ValueError(
-                "ssh target user 'root': a scan account should not be root; set "
+                f"ssh target user {self.user!r}: a scan account should not be {self.user}; set "
                 "allow_root_login: true on the target if the authoriser agreed to it"
             )
         return self

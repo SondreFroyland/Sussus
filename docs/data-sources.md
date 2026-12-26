@@ -961,6 +961,72 @@ security tracker; Canonical security-metadata; secdb.alpinelinux.org; Red Hat se
 data; Debian Policy; man pages dpkg-query(1), rpm-version(7), rpm-queryformat(7),
 apk-package(5), apk(8); Debian kernel handbook; packages.debian.org.
 
+## MSRC (Windows updates)
+
+Checked 2026-12-26 for `docs/ssh-windows.md`: every monthly document was downloaded and counted
+with scripts, and the rule of that note was run over them. Microsoft publishes no schema for the
+fields: the API's own description (`/cvrf/v3.0/swagger/v3/swagger.json`) lists the paths but not
+what a document holds. The field meanings below are therefore what the data and Microsoft's own
+PowerShell module (`microsoft/MSRC-Microsoft-Security-Updates-API`) show.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Endpoints | `GET https://api.msrc.microsoft.com/cvrf/v3.0/updates`: a list with `ID`, `InitialReleaseDate`, `CurrentReleaseDate`, `CvrfUrl`. `GET .../cvrf/v3.0/cvrf/{ID}`: one document, JSON with `Accept: application/json`. No key | requests |
+| Documents | 221 entries: 132 monthly Windows documents (2016 to 2026-Dec) and 89 for Microsoft's Linux (`Mariner` in the title). Ids are `YYYY-Mon`; the odd ones (`2017-May-B`, `2018-FEB`, `Dec-2026`) are listed too, so ids are read from the list, never built | the list |
+| Size | 132 documents, 371 MB, 27 s with five connections, the largest (2026-Oct) 33 MB. The 69 from 2021-May on are 291 MB. Not compressed | download |
+| Changes | No `ETag`, no `Last-Modified`, `Cache-Control: no-store`, `HEAD` answers 405. `CurrentReleaseDate` in the list moves when a document changes: 20 of the monthly Windows documents (177 MB) in 7 days, 110 (346 MB) in 30 | headers, the list |
+| Rows | `Vulnerability[].Remediations[]` with `Type` 2 (vendor fix): `Description.Value` = KB number, `ProductID[]`, `FixedBuild`, `SubType`, `Supercedence`, `RestartRequired`, `URL`. `Type` 3 is release notes, 6 a known issue. Names come from `ProductTree` | all documents |
+| `FixedBuild` | `10.0.20348.6019`. On 98 to 100 % of the Windows rows of every month from 2021-May, on 80 % in 2021-March, none in 2021-April and few in the months before. Old documents get new builds: CVE-2020-17103 (2020-Dec) has 17763.8880 from June 2026. A few hold zero-width characters | count per month |
+| KB-only rows | None after 2021-04 for the eight releases below. So a host at or above the first build listed for its release has every older fix: 14393.4401, 17763.1935, 19045.2251, 20348.230, 26100.2314 (Server 2025), 26100.1457 (Windows 11 24H2) | count |
+| `SubType` | `Security Update`, `Monthly Rollup`, `Security Only`, `Standalone Security Update`, `Servicing Stack Update`, `IE Cumulative`, and the hotpatch in five spellings (`Security Hotpatch Update`, `SecurityHotpatchUpdate`, `Security HotPatch Update`, `AzureHotpatch` ...): compared without spaces and case | count |
+| Separate updates | A row of an update that is neither the month's cumulative update nor its hotpatch. Its `FixedBuild` can be a file version, not an OS build: 26100.33991 for KB5141821, the version of its DLLs in Microsoft's file list, while the KB's title says 26100.33917. Not marked in the rows. Sign used: `SubType` `Standalone Security Update`, or in every document that names the KB another ordinary update of the release has more CVEs and the same or a higher build. On Server 2022, Server 2025 and Windows 11 24H2 to 26H2 that gives KB5070892, KB5074353, KB5123303; KB5070893, KB5074204, KB5135386, KB5141821; KB5074204, KB5123273, KB5135385, KB5141820, all of them separate | KB articles, file list (CSV), compared with the release calendars |
+| Rows that are not about the OS revision | Servicing stack of Server 2016: 14 CVEs, 9 with no other fix, build 14393.9773 for KB5134638, which is `Package_for_KB5134638~...~14393.9773.1.4` in the December image. Recovery environment: KB5042322 and KB5046399 (Server 2022), KB5042320 and KB5046400 (Windows 10 22H2), CVE-2024-38163 and CVE-2024-43513. Secure Boot list: KB5012170, 4 CVEs | rows, KB articles, image |
+| `Supercedence` | Sometimes swapped between rows: update chains are not built from it | count |
+| Wrong build | Builds of another release, for example 26200.4349 under Server 2025 (CVE-2025-49735). 26100.8655 (KB5094126), a Windows 11 build, stands under Server 2025 for CVE-2026-50507: the only Server 2025 row since January 2026 between 7463 and 32229 | compared with the release's builds |
+| Sibling builds | Releases with shared revisions carry each other's builds: 72 rows for Windows 10 21H2 have 19041.3570. Without them it loses 114 CVEs, six in KEV; 22H2 loses 7, Windows 11 22H2 5 and 23H2 4 | count |
+| Server Core | Full and Core installation differ in 2 to 19 CVEs per release over all months, except July 2026: 316 of Server 2022's 325 CVEs lack the Core row | count |
+| Processor | x64 and ARM64 rows of one release differ by at most 37 CVEs in a month; no month lacks one of them | count |
+| Shared build | Server 2025 and Windows 11 24H2 are both 26100. Same revisions until 2025-12 (7462), own series from 2026-01 (32230 and 7623) | rows, release calendars |
+| End of support | The release disappears from the documents instead of being listed as affected: Windows 11 23H2 after 2026-Nov (22631.7711), Server 2012 R2 after 2026-Oct. The rows go on while ESU is sold (Windows 10 22H2: last free build 19045.6456, rows up to 19045.7943) or another edition is supported | rows, lifecycle pages |
+| The update is not enough | Microsoft's text asks for more after the update: CVE-2021-34527 (two printer settings), CVE-2021-36942 and CVE-2022-26925 (KB5005413), CVE-2021-36934 (delete old shadow copies) | `Notes` of the CVEs |
+| Exploited | `Threats[]` `Type` 1 says `Exploited:No` for CVE-2025-59287, which CISA lists: not used | rows, KEV |
+| No update | Two advisories since 2025 name Windows and have no vendor-fix row: ADV260001 and ADV260003 (about CVE-2026-126983). Their id is not a CVE number | rows |
+| .NET Framework | Own product names (`Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2022`), 4,517 rows and 82 CVEs since 2021-May. `FixedBuild` lists several versions (`2.0.50727.9192 AND 4.8.4813.0`), separated by `AND`, `and` or `&`. Older rows also use `4.8.1.09321.01` or a wrong product's version. Range per version: 4.7.2 3905 to 4152, 4.8 4465 to 4813, 4.8.1 9082 to 9366 and, on Windows 11 26H2, `4.8.10008.0` and up. On Server 2016 the fixes up to 4.7.2 name the ordinary Windows update (KB5134786 = 14393.9782), .NET 4.8 its own (KB5137295) | rows |
+| CVE List V5 | Microsoft's own CVE records have the same build for 4,548 of 4,592 compared (CVE, product) pairs, no KB and no hotpatch build | compared |
+| Rows to store | 40,637 (release, CVE) pairs with an ordinary build and 8,506 with a hotpatch build for the eight releases of the note; 74,660 ordinary pairs over all 25 releases | count |
+| The rule of the note, against the release calendars | 722 ordinary builds and 88 hotpatches: 4,549,933 answers, 0 wrong "fixed", 0 wrong "missing", 727 undecided. Left out: 17 hotpatches (no baseline in the calendar) and the 15 CVEs of the row "not about the OS revision". 34 more differ from the calendar and are right: 33 for 19045.6466 (KB5071959), 1 for 26100.33917 (CVE-2026-122215). In 8,344 answers the fix's build is not in the calendar, so its number was compared. Without the hotpatch rule: 17,704 false "missing" and 62 false "fixed"; lowest build of any kind: 119 false "fixed" | script over all documents |
+| CVEs missing at a build | Server 2022: 5870 691, 5256 3,514, 3207 4,509. Server 2025: 32995 3,798, 7462 4,252; hotpatch 33222 3,187. A host with hotpatch 33922 on baseline 33650: 5,115 fixed, 7 not in the hotpatch, 7 in a separate update; without the hotpatch rule 749 "missing", 741 of them wrong (median over the 88 hotpatches: 41). Windows 10 22H2 at 19045.6456: 3,677 (16 in KEV) | same |
+
+Terms: no licence is stated for the data. Microsoft's API terms
+(`https://learn.microsoft.com/en-us/legal/microsoft-apis/terms-of-use`) allow copying what is
+"necessary to enable an intended usage scenario"; a 2017 MSRC blog post points to the MIT licence
+of the PowerShell module. Not legal advice: question 2 of `docs/ssh-windows.md`.
+
+Hotpatches, from Microsoft's articles and release calendars
+(`https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info`,
+`.../windows11-release-information`), read 2026-12-26:
+
+- A hotpatched host normally has a lower build than a host with the same month's ordinary
+  update (Server 2025, December 2026: 26100.33922 and 26100.34034), but not always: on 2026-04-19
+  the hotpatch was 26100.32704 and the ordinary update 26100.32698. One build can be two updates:
+  26100.6905 is KB5070881 (ordinary) and KB5070893 (separate).
+- Baselines in 2026: January, April, June, July, September and October for Server 2025 and Windows 11;
+  November and December as well for Server 2022, whose last hotpatch is 20348.5440 (August). In the rows a
+  baseline is an ordinary update of which at most half of the CVEs also name a hotpatch. Three other
+  ordinary updates look the same: 20348.4297 and 26100.6905 (out-of-band), and 20348.2322 (February
+  2024, whose hotpatch 20348.2277 has no rows).
+- The calendars list the planned hotpatches only. The out-of-band ones of December 2026 (33919,
+  33922 and 33923) are missing from them.
+- KB5134633 (26100.33917) leaves out four CVEs of an optional storage feature. KB5143439 (33919)
+  repairs the fix for CVE-2026-122215. KB5143994 (33923) repairs a start-up failure after the
+  hotpatches 33917 to 33922, seen "only on a limited number of enterprise devices within Microsoft's own
+  environment". It is not a security update and not in the MSRC data, and the article for 33922 names no
+  known issue.
+- KB5071959 (Windows 10, 19045.6466, 2025-11-11) holds October 2025's fixes. The first Extended
+  Security Update is KB5068781 (19045.6575).
+- Support dates: endoflife.date, as before. Checked against Microsoft's lifecycle pages for the
+  releases in the note.
+
 ## sshd_config and find (authenticated SSH, level config)
 
 Checked 2026-12-06 for S3 (`docs/ssh-auth-scanning.md` 6.3) by running `sshd -T` and the
@@ -1000,6 +1066,50 @@ The commands ran as root and as the `sussus-scan` account via `su`, without a TT
 | JSON bindings | `Defaults:name` and `Defaults>name` both print as `{"Binding": [{"username": name}]}`; `Defaults@host` as `{"hostname": ...}`, `Defaults!cmnd` as `{"command": ...}`, `Defaults:%group` as `{"usergroup": ...}`. The text form (`cvtsudoers -f sudoers`) keeps the difference | same, all three versions |
 | JSON specs | Aliases are listed under `User_Aliases`, `Runas_Aliases` and `Command_Aliases`; members are `username`, `usergroup`, `userid`, `useralias`, `runasalias`, `cmndalias`, `command`, and a negated member has `"negated": true`. A tag carries over as in sudoers (`NOPASSWD: /bin/ls, ALL` puts both in one spec with `{"authenticate": false}`); a rule with no runas list has no `runasusers` key | same |
 | No TTY | `use_pty` is set on Debian and does not get in the way: without a TTY, the commands ran and their output came back | `su` in `docker run` without `-t` |
+
+## Windows over SSH
+
+Checked 2026-12-26 for `docs/ssh-windows.md`. Runs: GitHub's hosted machines `windows-2022`
+(20348.6019), `windows-2025` (26100.34034) and `windows-11-arm` (26200.10251), with their own OpenSSH
+server and an asyncssh client on the same machine. Images: Microsoft's `windows/servercore` for
+2016, 2019, 2022 and 2025 in twelve states, the registry read in a container or straight from the
+image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2.0 to v10.0.0.0.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Identification string | `SSH-2.0-OpenSSH_for_Windows_9.5` (Server 2025, Windows 11), `..._8.1` (Server 2022, feature just added). Compiled in (`version.h`); `VersionAddendum` only adds text after it. GitHub's builds from 9.8 on append ` Win32-OpenSSH-GitHub` | connection; source |
+| How a command runs | `"<default shell>" /c "<command>"` with cmd; `-c` and quoting for others. PowerShell turns exit codes above 1 into 1 | source; run with cmd, Windows PowerShell, PowerShell 7 |
+| Availability | Optional feature on Windows 10 1809 and later, Windows 11, Server 2019 and 2022; installed but off on Server 2025; none on Server 2016 | `https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-overview` |
+| Allowed accounts | Server 2025's default `sshd_config` has `AllowGroups administrators "openssh users"` (group `OpenSSH Users`, S-1-5-32-585). Server 2022 has neither | the machines |
+| Registry reads as a standard user | The eight commands of the note, exact text with `/reg:64`, over SSH: allowed. 0.02 to 0.1 s each with cmd, 0.1 to 0.4 s with Windows PowerShell and PowerShell 7. `CurrentBuildNumber` is text, `UBR` and .NET's `Release` are numbers in hex (`0x82405` = 533509 = 4.8.1). A key that is absent: exit 1 | key login, three machines, three shells |
+| Refused as a standard user | `systeminfo`, `Get-HotFix`, `dism`, and `wmic qfe` on Server 2022. Server 2025 and Windows 11 have no `wmic` | same |
+| The whole package list | 0.65 to 1.8 MB, 0.3 to 10 s. With `/f Package_for_ /k`: at most 1 KB, 0.1 s. In the images: 3 to 4 of 2,067 to 4,737 names | same; hives |
+| Package names | `Package_for_RollupFix~31bf3856ad364e35~amd64~~20348.6019.1.1`: its revision was the host's `UBR` on all three machines and in all twelve image states. On Windows 11 25H2 the name says 26100, the host 26200. `Package_for_DotNetRollup` (4.7.2, 4.8) and `Package_for_DotNetRollup_481`: `10.0.4813.1`, `10.0.9366.1`. Lower entries can be staged leftovers (26100.1742, `CurrentState` 0x40). **An installed leftover is possible too:** `windows-2022` lists `DotNetRollup_481` 9366 and `DotNetRollup` 4811, both `CurrentState` 0x70, while .NET 4.8.1 is active and Microsoft's agent finds nothing missing | same |
+| Hotpatch package | `Package_for_HotpatchFix_33222~...~26100.33222.1.16` installed, with `Package_for_RollupFix~...~26100.33158.1.29` (the July 2026 baseline) under it | **not run here**: a recording of a real Server 2025 Azure Edition host in `mondoohq/mql` pull request 12035 |
+| `UBR` in Microsoft's documentation | "Update Build Revision (UBR)", compared as an integer, beside `CurrentBuildNumber` as text | `https://learn.microsoft.com/en-us/intune/app-management/deployment/deploy-win32-update-package` |
+| 32-bit shell | Without `/reg:64` the package list is not found on any of the three, and `InstallationType` is missing on ARM64. With it, every answer is the same as from a 64-bit shell | `SysWOW64\cmd.exe` on the machine itself |
+| Restart pending | Windows 11, KB5143899 installed with DISM (exit 3010): `UBR` stays 10251, `RebootPending` exists, the list gains `Package_for_RollupFix~...~26100.10253.1.1`. Windows Update's `RebootRequired` does not appear. A standard account sees the key: `reg query` gives exit 0 and an empty line. On the two servers no feature tried led to a pending restart | `windows-11-arm`; servers |
+| Feature added later | Server 2022 at 20348.6019: adding `OpenSSH.Server` gives sshd 8.1.0.1 and the package `OpenSSH-Server-Package~...~10.0.20348.1`; `UBR` unchanged. Microsoft's update agent then offers KB5143584 again; installing it (328 s, no restart) gives 9.5.5.4. On Windows 11 the feature came with 9.5.6.5 | `windows-2022`, `windows-11-arm` |
+| Defaults after adding the feature | The service is stopped and manual. The firewall rule `OpenSSH-Server-In-TCP` is on, for any sender: all network profiles on Server 2022, Private only on Windows 11 and in Microsoft's Server 2025 image. GitHub's Server 2025 machine is set up differently (running, automatic, all profiles) | `windows-2022`, `windows-11-arm`, image |
+| First login | Creates the profile: 13 to 20 s before the first answer, 0.1 to 0.2 s from the second login on | three machines |
+| Key without a profile | `Match User sussus-scan` with `AuthorizedKeysFile __PROGRAMDATA__/ssh/<file>`, the file writable for Administrators and SYSTEM only | `windows-2022`, `windows-2025` |
+| `restrict,from=` | Terminal and port forwarding refused, commands run, SFTP still allowed. Another key: refused | same |
+| Account settings | The key login works with interactive, RDP, batch and service logon denied, and with "must change password". Disabled or expired account, or network logon denied: the connection drops, and the log `OpenSSH/Admin` says `ga_init, unable to resolve user` | same |
+| cmd `AutoRun` | Its output comes before the answer | same |
+| Git Bash as default shell | Backslashes are lost: exit 127 | `windows-2025` |
+| Sussus as it is today | `os-release` is missing; `uname` answers `MSYS_NT-10.0-26100` and `cat /etc/ssh/sshd_config` gives Git's own file (3,347 bytes), both from Git's tools in `PATH`; level `config` stored `sshd-password-auth` from it | c5ebaa0 on `windows-2022` and `windows-2025` |
+| Package version of a feature | Server 2022: the OpenSSH client's package follows the updates (20348.3451 at revision 4294, 20348.6016 at 6019). **Server 2019: it stays 17763.1 while `ssh.exe` itself goes from 9.5.4.1 (revision 7919) to 9.5.5.4 (9625)**, so there the package version says nothing | registry and files of Microsoft's images |
+| Version of Windows' own sshd | 9.5 since the updates of October 2024: `sshd.exe` 9.5.2.1 is in the lists of KB5044281 (Server 2022), KB5044285 (Windows 11 22H2 and 23H2) and KB5044284 (24H2), and in none from September 2024. Server 2019: a user's report of 7.7 becoming 9.5 that month, and 9.5.5.3 in the list of October 2026, as for Windows 10. December 2026: 9.5.5.4 (Windows 10, Server 2019 and 2022) and 9.5.6.5 (Server 2025, Windows 11). The hotpatch of December (KB5134633) has the fix in a separate `sshd_hotpatch.exe` | Microsoft's file lists (CSV, linked from the KB articles); the machines |
+| Microsoft's OpenSSH fixes | Component "OpenSSH for Windows" (`Notes` `Type` 7): 13 CVEs with a row for Server 2019 and for Server 2022 since October 2024, 11 for Server 2025, none for Server 2016. Two are CVSS 9.8 without a login: CVE-2026-97816 (2026-10-13) and CVE-2026-125570 (2026-12-08) | MSRC documents |
+| Registry over SMB, standard account with a password | `CurrentBuildNumber`, `UBR`, `InstallationType` and `EditionID` can be read; the package list and .NET's `Release` give access denied. Reason: Windows' list of remotely accessible registry paths (`...\SecurePipeServers\winreg\AllowedExactPaths`, the policy "Network access: Remotely accessible registry paths") holds the `CurrentVersion` key. With the two other paths added there, both could be read; `RebootPending` still not. The Remote Registry service is on by default on the servers, disabled on Windows 11. From another address (a container) on both servers: works over NTLM once Windows' file-sharing firewall rule is on (it was off), a stopped service starts by itself, no profile is created, and without a login access is denied. | `reg.exe`, `impacket`; `windows-2022`, `windows-2025`, `windows-11-arm` |
+| WinRM, standard account | Refused without the group `Remote Management Users`. With it: "could not launch a host process", while an administrator account worked in the same run on the servers. Cause not found | three machines |
+| Hardening guides | Microsoft's MDM security baseline for Windows clients denies `Local Account` network logon and allows it for Administrators and Remote Desktop Users only. CIS Windows 11 v4.0.0 the same (2.2.2, 2.2.16), and wants `sshd` off (5.13). CIS Server 2022 v3.0.0 denies only local administrators (2.2.22). DISA's Server 2022 STIG may deny all local accounts on domain members | the guides, read 2026-12-26 |
+| Domain accounts with a key | Some fail since Microsoft's updates of January 2026: `https://github.com/PowerShell/Win32-OpenSSH/issues/2422`, open | the issue; not tried |
+| How Sussus reads the server's name today | Nmap gives no version that matches OpenSSH's ranges; Sussus's connect engine reads `OpenSSH_for_Windows_9.5` as OpenSSH 9.5 and matches them | `discovery/banners.py`, run |
+| NTLM | Microsoft plans to switch network NTLM off by default in the next major Windows Server release | `https://techcommunity.microsoft.com/blog/windows-itpro-blog/advancing-windows-security-disabling-ntlm-by-default/4489526` (read through a web search only) |
+| Update agent, online | On the three machines Microsoft's agent offers no Windows or .NET Framework update, and the rule finds none missing | `Microsoft.Update.Session` |
+| Update agent, offline | With `wsusscn2.cab` (705,394,480 bytes, signed by Microsoft) in Server Core images, 104 to 351 s each. 26100.32995 and 26100.7462: KB5143580 and KB5137282 (.NET). 20348.5256: KB5143584 and KB5139776 (.NET, the collective number of KB5137284 and KB5137287). 20348.3207: **KB5122882 (September 2026)** and KB5139776 | `Microsoft.Update.ServiceManager` offline scan in process-isolated containers |
+| Older update first | "You must have the Windows update released on or after July 8, 2025 (such as KB5062572) installed before installing this update" | `https://support.microsoft.com/help/5143584` |
 
 ## EUVD (ENISA)
 

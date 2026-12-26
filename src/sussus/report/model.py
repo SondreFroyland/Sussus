@@ -203,9 +203,12 @@ def _web_reduced(engagement: Engagement | None, info: Mapping[str, Any]) -> WebR
 
     Read from what the scan stored: its copy of the engagement against the web plan it
     ran with. Only the profile makes the two differ (``service.scan.web_plan``). All
-    three are as old as the ``web`` section itself. When one is missing or not
-    readable, None: not known."""
+    three are at least as old as the ``web`` section itself. When one is missing or
+    not readable, None: not known. An engagement file given now does not stand in for
+    a missing copy, as it may ask for something else than the scan did."""
     ran = info.get("web")
+    if not isinstance(info.get("engagement_yaml"), str):
+        return None
     if engagement is None or not isinstance(info.get("profile"), dict) or not isinstance(ran, dict):
         return None
     asked = engagement.web.plan()

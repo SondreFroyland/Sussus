@@ -674,11 +674,12 @@ difference to be exactly that list.
   reason), parameters probed, budget used, forms submitted, and the list of checks not run
   at the effective level.
 - Coverage gaps says when the scan's profile turned web testing off, lowered its level or
-  turned off the intrusive probes the engagement allows (2.3). It names the profile and the
-  engagement's level, says what the scan did not do, and lists the engagement's
-  `web.targets`. It is read from the engagement copy, the profile and the web plan stored with
-  the scan, so reports made again for older scans say it too. It does not change the host
-  assessment (owner's decision, 2026-12-26, as for SSH). JSON: `scan.web_reduced`.
+  turned off the intrusive probes the engagement allows (2.3). It names the profile, and the
+  engagement's level when web testing was turned off or lowered, says what the scan did not
+  do, and lists the engagement's `web.targets`. It is read from the engagement copy, the
+  profile and the web plan stored with the scan, so reports made again for older scans say it
+  too. It does not change the host assessment (owner's decision, 2026-12-26, as for SSH).
+  JSON: `scan.web_reduced`.
 
 ### 7.2 Evidence and redaction
 

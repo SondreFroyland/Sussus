@@ -203,8 +203,8 @@ _EN: dict[str, str] = {
     "gaps_web_lowered_active": (
         "The engagement asks for web application testing at level {level}, but the scan profile "
         "{profile} lowers it to level active. At that level Sussus sends test values in URL "
-        "parameters, but submits no forms. Weaknesses that only show when a form is submitted "
-        "may have been missed."
+        "parameters and in the fields of GET forms, but submits no POST forms. Weaknesses that "
+        "only show when a POST form is submitted may have been missed."
     ),
     "gaps_web_no_intrusive": (
         "The engagement allows intrusive web probes, but they did not run with the scan profile "
@@ -784,9 +784,9 @@ _NB: dict[str, str] = {
     ),
     "gaps_web_lowered_active": (
         "Oppdraget ber om testing av webapplikasjoner på nivå {level}, men skannmalen {profile} "
-        "senker det til nivå active. På det nivået sender Sussus testverdier i URL-parametere, "
-        "men sender ikke inn skjemaer. Svakheter som bare synes når et skjema sendes inn, kan ha "
-        "blitt oversett."
+        "senker det til nivå active. På det nivået sender Sussus testverdier i URL-parametere og "
+        "i feltene til GET-skjemaer, men sender ikke inn POST-skjemaer. Svakheter som bare synes "
+        "når et POST-skjema sendes inn, kan ha blitt oversett."
     ),
     "gaps_web_no_intrusive": (
         "Oppdraget tillater inngripende webprober, men de ble ikke kjørt med skannmalen "

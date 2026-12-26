@@ -22,6 +22,7 @@ from sussus.matching.windows_host import (
     host_name,
     host_release,
     same_windows,
+    support_cycles,
 )
 from sussus.plugins.api import Component
 from sussus.scan.runner import ScanSummary
@@ -143,6 +144,32 @@ def test_support_that_differs_between_editions_is_not_judged_without_one(
     assert note.startswith(f"Windows {name}") and "for some editions of this release" in note
 
 
+@pytest.mark.parametrize(
+    ("build", "version"), [(22621, "22H2"), (22631, "23H2"), (26200, "25H2"), (26300, "26H2")]
+)
+def test_an_edition_without_a_date_for_the_release_gets_none(
+    db: VulnDb, build: int, version: str
+) -> None:
+    # Microsoft has no LTSC of these versions. Every edition of 22H2 and 23H2 has ended, which
+    # says nothing of a host that calls itself one.
+    match = judge(db, build, "Client", "EnterpriseS")
+    assert match.eol_checked is False and match.findings == []
+    assert match.notes == [
+        f"no end-of-life data for Windows 11 version {version} Enterprise LTSC in the local"
+        " database"
+    ]
+
+
+def test_every_client_release_has_a_date_for_home_pro_and_enterprise(db: VulnDb) -> None:
+    product = db.eol_product("windows")
+    assert product is not None
+    for release in RELEASES:
+        if release.eol_product == "windows":
+            for edition in ("Core", "Professional", "Enterprise", "Education"):
+                (cycle,) = support_cycles(product, release, edition)
+                assert cycle.name in release.eol_cycles
+
+
 def test_without_the_installation_type(db: VulnDb) -> None:
     # A build is not a release: 9600 is Windows 8.1 or Server 2012 R2, and Azure Local has
     # Windows Server's builds.
@@ -195,7 +222,9 @@ def test_without_end_of_life_data_nothing_is_judged(tmp_path: Path) -> None:
     with VulnDb(tmp_path / "empty.sqlite") as empty:
         match = judge(empty, 9600, "Server", "ServerStandard")
     assert match.eol_checked is False and match.findings == []
-    assert match.notes == ["no end-of-life data for Windows Server 2012 R2 in the local database"]
+    assert match.notes == [
+        "no end-of-life data for Windows Server 2012 R2 Standard in the local database"
+    ]
 
 
 def test_every_build_names_one_release_per_installation_type() -> None:

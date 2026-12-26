@@ -171,15 +171,18 @@ def host_name(info: WindowsInfo) -> str:
 
 
 def support_cycles(product: EolProduct, release: Release, edition: str) -> list[EolRelease]:
-    """The cycles whose end date can be the host's: one, or every edition's when the
-    edition is not one Sussus knows for the release."""
+    """The cycles whose end date can be the host's: one, or every edition's when Sussus
+    does not know the edition's support. None when the edition has no date for this
+    release: there is no LTSC of Windows 11 version 23H2, so nothing is said of one."""
     cycles = _eol_cycles(product, release)
     known = EDITIONS.get(edition)
-    for suffix in _CYCLES.get(known.support if known else "", ()):
+    if release.family != "client" or known is None or not known.support:
+        return cycles
+    for suffix in _CYCLES[known.support]:
         exact = [c for c in cycles if c.name == f"{release.eol_cycles[0]}{suffix}"]
         if exact:
             return exact
-    return cycles
+    return []
 
 
 def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch:
@@ -202,7 +205,7 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     product = db.eol_product(release.eol_product)
     cycles = [] if product is None else support_cycles(product, release, info.edition or "")
     if product is None or not cycles:
-        match.notes.append(f"no end-of-life data for {release.label} in the local database")
+        match.notes.append(f"no end-of-life data for {edition_name(info)} in the local database")
         return match
     today = now.astimezone(UTC).date()
     ended = [_is_eol(c, today) for c in cycles]

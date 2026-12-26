@@ -3197,7 +3197,8 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
 
 ### SSH logins: agent keys, and a login that hangs (2026-12-26)
 
-Two older bugs in `net/ssh.py::open_ssh`, found in a code review.
+Two older bugs in `net/ssh.py::open_ssh`, found in a code review, and a third found while
+fixing them.
 
 - **Agent keys never worked.** The key was chosen with `SSHKey.get_fingerprint`, which
   asyncssh's object for an agent key does not have. The `AttributeError` came after the TCP
@@ -3207,6 +3208,10 @@ Two older bugs in `net/ssh.py::open_ssh`, found in a code review.
   `ConnectionLost`, the same error as a server that hangs up. `asyncio.timeout` around the
   call now fires first, as in `fetch_host_key`, and the rate limiter counts a failure for the
   host. A server that hangs up is still `protocol_error`.
+- **An agent that never answers** held the login, and so the scan, without a time limit. It
+  now has 10 s to list its keys (`AGENT_TIMEOUT`); after that the result is
+  `credential_unavailable`. The time to sign, with any prompt the agent shows, counts in the
+  30 s of the login.
 
 **Checked** besides the unit tests, which use a fake agent: OpenSSH 9.6's `ssh-agent` and
 `sshd` in a cloud session, with ed25519, RSA and ECDSA keys, a key loaded with its
@@ -3215,8 +3220,7 @@ certificate, and one `sussus scan` with `agent: true` before and after the fix.
 **Not verified:** other agents (gpg-agent, a password manager's, a forwarded one), hardware
 keys, a real host that hangs, the lab.
 
-**Left as it is.** An agent that accepts the connection and never answers still holds the
-login without a time limit. An agent that holds only the certificate, not the key, gives
+**Left as it is.** An agent that holds only the certificate, not the key, gives
 `credential_unavailable`.
 
 ## 18. Known limits of what I can verify

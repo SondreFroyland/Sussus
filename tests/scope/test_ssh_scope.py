@@ -293,12 +293,15 @@ class Agent:
 
     keys: list[asyncssh.SSHKey] = field(default_factory=list)
     requests: list[int] = field(default_factory=list)  # message types, in order
+    mute: bool = False  # take the connection and the requests, never answer
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             while head := await reader.read(4):
                 request = await reader.readexactly(int.from_bytes(head))
                 self.requests.append(request[0])
+                if self.mute:
+                    continue
                 writer.write(ssh_string(self.answer(request)))
         finally:
             writer.close()
@@ -358,6 +361,24 @@ async def test_agent_without_the_key_sends_no_credential(
         ssh = ssh_for(guard, audit, agent_credential("ops", wanted))
         with pytest.raises(SshFailure, match="credential_unavailable"):
             async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]):
+                pass
+    assert lab.seen.auth == [] and agent.requests == [LIST_KEYS]
+    assert [r["result"] for r in records(audit_path, "ssh_login")] == ["credential_unavailable"]
+
+
+async def test_agent_that_never_answers_does_not_hold_the_scan(
+    lab: Lab, agent: Agent, audit_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent.mute = True
+    monkeypatch.setattr(net_ssh, "AGENT_TIMEOUT", 0.3)
+    guard = guard_for(lab)
+    with AuditLog(audit_path) as audit:
+        ssh = ssh_for(guard, audit, agent_credential("ops", lab.user_key.get_fingerprint()))
+        with pytest.raises(SshFailure, match="credential_unavailable"):
+            async with (
+                asyncio.timeout(5),
+                ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]),
+            ):
                 pass
     assert lab.seen.auth == [] and agent.requests == [LIST_KEYS]
     assert [r["result"] for r in records(audit_path, "ssh_login")] == ["credential_unavailable"]

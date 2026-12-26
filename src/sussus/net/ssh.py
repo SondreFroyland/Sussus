@@ -63,6 +63,7 @@ STDERR_CAP = 64 * 1024
 # docs/data-sources.md, "sudo, sshd -T and cvtsudoers".
 SUDO_PREFIX = b"sudo: "
 LOGIN_TIMEOUT = 30.0
+AGENT_TIMEOUT = 10.0  # to list the agent's keys; signing counts in the login's time
 MAX_KNOWN_HOSTS = 4 * 1024 * 1024
 MAX_KEY_FILE = 64 * 1024
 
@@ -380,9 +381,10 @@ async def open_ssh(
             if not agent_path:
                 raise SshFailure("credential_unavailable", "SSH_AUTH_SOCK is not set")
             try:
-                agent = await asyncssh.connect_agent(agent_path)
-                offered = await agent.get_keys() if agent is not None else []
-            except (asyncssh.Error, OSError, ValueError):
+                async with asyncio.timeout(AGENT_TIMEOUT):
+                    agent = await asyncssh.connect_agent(agent_path)
+                    offered = await agent.get_keys() if agent is not None else []
+            except (asyncssh.Error, OSError, ValueError):  # TimeoutError is an OSError
                 raise SshFailure("credential_unavailable", "the agent did not answer") from None
             chosen = [k for k in offered if _agent_fingerprint(k) == auth.agent_fingerprint]
             if len(chosen) != 1:

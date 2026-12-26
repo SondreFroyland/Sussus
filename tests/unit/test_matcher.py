@@ -872,6 +872,67 @@ class TestComponents:
         assert [f.component for f in findings(db, httpd())] == ["apache:http_server"]
 
 
+class TestCleanVersion:
+    """The lowest version that none of a program's matches is listed for."""
+
+    def _clean(self, db: VulnDb, version: str = "2.0") -> set[str]:
+        found = findings(db, widget(version))
+        assert all(f.matched and f.matched.version == version for f in found)
+        assert {f.component for f in found} <= {"acme:widget"}
+        return {f.matched.clean_version for f in found if f.matched}
+
+    def test_the_lowest_fix_that_no_other_branch_undoes(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_excl="2.4"))
+        assert self._clean(db) == {"2.4"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="3.1"))
+        assert self._clean(db) == {"3.1"}
+        # Fixed in 2.6 and 3.3: so 3.1 is still affected by it.
+        rows = (
+            nvd("acme", "widget", end_excl="2.6"),
+            nvd("acme", "widget", start_incl="3.0", end_excl="3.3"),
+        )
+        add(db, "CVE-2026-1003", *rows)
+        assert self._clean(db) == {"3.3"}
+        # A CVE that does not match the version found has no say.
+        add(db, "CVE-2026-1004", nvd("acme", "widget", start_incl="3.0", end_excl="9.0"))
+        assert self._clean(db) == {"3.3"}
+
+    def test_only_the_last_affected_version_is_named(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="2.63.1"))
+        assert self._clean(db) == {"> 2.63.1"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.63.1"))
+        assert self._clean(db) == {"> 2.63.1"}
+        add(db, "CVE-2026-1003", nvd("acme", "widget", end_excl="2.64"))
+        assert self._clean(db) == {"2.64"}
+
+    def test_the_version_found_is_the_last_affected_one(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", version="2.0"))
+        assert self._clean(db) == {"> 2.0"}
+
+    def test_every_version_is_affected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget"))
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.4"))
+        assert self._clean(db) == {""}
+
+    def test_versions_a_cna_writes_as_comparators_or_as_unaffected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", cna("a", "acme", "widget", version=">= 1.0, < 2.5"))
+        assert self._clean(db) == {"2.5"}
+        rows = (
+            cna("a", "acme", "widget", end_excl="*"),
+            cna("a", "acme", "widget", version="2.7", status="unaffected"),
+        )
+        add(db, "CVE-2026-1002", *rows)
+        assert self._clean(db) == {"2.7"}
+
+    def test_the_same_product_under_two_vendors_is_one(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("f5", "nginx", end_excl="1.20.1"))
+        add(db, "CVE-2026-1002", nvd("nginx", "nginx", end_excl="1.22.0"))
+        found = findings(db, Service(port=80, product="nginx", cpe23=NGINX_CPES))
+        assert {(f.component, f.matched and f.matched.clean_version) for f in found} == {
+            ("f5:nginx", "1.22.0")
+        }
+
+
 def recognised(summary: str = "The web service is Grafana.", **changes: object) -> Finding:
     found = Finding(
         id="f1",

@@ -189,6 +189,7 @@ class TestJson:
             "hosts",
             "findings",
             "suppressed",
+            "programs",
             "check_runs",
             "web_targets",
             "incomplete_tasks",

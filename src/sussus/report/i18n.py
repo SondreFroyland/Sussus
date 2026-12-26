@@ -352,6 +352,24 @@ _EN: dict[str, str] = {
     "pkg_top": "Ranked highest",
     "pkg_folded": "{n} more package updates on {host}",
     "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
+    "prog_heading": "Known vulnerabilities per program",
+    "prog_intro": (
+        "These programs told their version, and the version is one that known vulnerabilities "
+        "are listed for. One upgrade answers all the findings of a program. The version in the "
+        "table is the lowest that none of them is listed for: a newer release can have "
+        "vulnerabilities of its own, so install the newest one that is still supported. A "
+        "distribution may have fixed some of them without changing the version."
+    ),
+    "prog_col_program": "Program",
+    "prog_col_matches": "Known vulnerabilities",
+    "prog_col_highest": "Highest rating",
+    "prog_col_clean": "Lowest version without them",
+    "prog_after": "later than {version}",
+    "prog_no_clean": "none is named",
+    "prog_folded": "{n} more known vulnerabilities in {name} on {where}",
+    "prog_count_note": (
+        "Of these findings, {n} are known vulnerabilities in {m} program(s), going by the version."
+    ),
     "ssh_no_data": "no advisory data for this release",
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
@@ -894,6 +912,24 @@ _NB: dict[str, str] = {
     "pkg_top": "Rangert høyest",
     "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
     "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
+    "prog_heading": "Kjente sårbarheter per program",
+    "prog_intro": (
+        "Disse programmene oppga versjonen sin, og det finnes kjente sårbarheter som gjelder "
+        "den versjonen. Én oppgradering svarer på alle funnene for et program. Versjonen i "
+        "tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha egne "
+        "sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En distribusjon "
+        "kan ha rettet noen av dem uten å endre versjonen."
+    ),
+    "prog_col_program": "Program",
+    "prog_col_matches": "Kjente sårbarheter",
+    "prog_col_highest": "Høyeste alvorlighetsgrad",
+    "prog_col_clean": "Laveste versjon uten dem",
+    "prog_after": "nyere enn {version}",
+    "prog_no_clean": "ingen er oppgitt",
+    "prog_folded": "{n} flere kjente sårbarheter i {name} på {where}",
+    "prog_count_note": (
+        "Av disse funnene er {n} kjente sårbarheter i {m} program(mer), ut fra versjonen."
+    ),
     "ssh_no_data": "ingen advisory-data for denne versjonen",
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "

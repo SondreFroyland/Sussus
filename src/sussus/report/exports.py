@@ -17,6 +17,7 @@ from typing import Any
 from sussus.findings.models import Severity
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import package_summaries
+from sussus.report.programs import program_summaries
 
 FORMAT = "sussus-report"
 # Bumped on a breaking change (a key removed, renamed or given another type).
@@ -129,6 +130,9 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         # Findings a triage decision held on: recorded by the scan, set aside by
         # a decision. Same shape as ``findings``.
         "suppressed": [_finding(rf, report.lang) for rf in report.suppressed],
+        # Each program with open version matches (docs/web-products.md): the matches
+        # themselves are in ``findings``.
+        "programs": [summary.record() for summary in program_summaries(report)],
         "check_runs": [run.model_dump(mode="json") for run in report.check_runs],
         "web_targets": [
             target | {"finding_ids": [f.id for f in every if f.web_target == target["label"]]}

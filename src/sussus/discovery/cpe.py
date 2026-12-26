@@ -725,6 +725,14 @@ def _with_siblings(cpe: Cpe) -> Iterator[Cpe]:
         yield sibling
 
 
+def same_product(one: Cpe, other: Cpe) -> bool:
+    """Whether ``other`` is ``one`` under that name or another vendor's
+    (``igor_sysoev:nginx`` is ``f5:nginx``)."""
+    named = (other.vendor, other.product)
+    own = (one.vendor, one.product)
+    return named == own or named in _SIBLINGS.get(own, ())
+
+
 def service_cpes(nmap_cpes: Sequence[str], product: str, version: str) -> tuple[str, ...]:
     """CPE 2.3 formatted strings (applications only) for one detected service.
 

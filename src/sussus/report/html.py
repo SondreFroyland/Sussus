@@ -53,6 +53,7 @@ from sussus.report.i18n import (
 )
 from sussus.report.model import Lang, ReportData, ReportFinding, with_product
 from sussus.report.packages import keeps_article, package_summaries
+from sussus.report.programs import place, program_summaries
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -169,6 +170,7 @@ def render_html(report: ReportData) -> str:
         ],
         "findings": [_finding(lang, f) for f in report.findings],
         **_package_views(report),
+        **_program_views(report),
         "suppressed": [_finding(lang, f) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
@@ -597,6 +599,45 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     return rows
 
 
+def _folded_label(lang: Lang, items: list[ReportFinding]) -> str:
+    f = items[0].finding
+    if f.matched is None:
+        return t(lang, "pkg_folded", n=len(items), host=f.host)
+    name = f"{f.matched.name} {f.matched.version}"
+    return t(lang, "prog_folded", n=len(items), name=name, where=_where(f))
+
+
+def _program_views(report: ReportData) -> dict[str, Any]:
+    """One row per program whose version matches known vulnerabilities
+    (``report/programs.py``), and the line under the summary tiles."""
+    lang = report.lang
+    summaries = program_summaries(report)
+    rows = [
+        {
+            "name": f"{s.name} {s.version}",
+            "where": _target(s.host, s.port, s.proto),
+            "matches": s.matches,
+            "kev": s.kev,
+            "epss_high": s.epss_high,
+            "highest": severity_label(lang, s.highest or Severity.UNRATED),
+            "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
+            "clean": t(lang, "prog_after", version=s.clean_version[2:])
+            if s.clean_version.startswith("> ")
+            else s.clean_version,
+            "top": [
+                {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
+                for i in s.top
+            ],
+        }
+        for s in summaries
+    ]
+    matches = sum(s.matches for s in summaries)
+    return {
+        "programs": rows,
+        "program_count_note": t(lang, "prog_count_note", n=matches, m=len(rows)) if rows else "",
+    }
+
+
 def _package_views(report: ReportData) -> dict[str, Any]:
     """The per-host package summaries and the findings section's open and folded
     articles (docs/report-package-summary.md)."""
@@ -605,12 +646,15 @@ def _package_views(report: ReportData) -> dict[str, Any]:
     top_ids = {item.finding.id for item in report.findings[:_TOP]}
     folding = {s.host for s in summaries}
     open_items: list[dict[str, Any]] = []
-    folded: dict[str, list[dict[str, Any]]] = {}
+    folded: dict[tuple[Any, ...], list[ReportFinding]] = {}
     for item in report.findings:
-        if item.finding.host in folding and not keeps_article(item, top_ids):
-            folded.setdefault(item.finding.host, []).append(_finding(lang, item))
-        else:
+        where: tuple[Any, ...] | None = place(item.finding)
+        if where is None and item.finding.host in folding:
+            where = (item.finding.host,)
+        if where is None or keeps_article(item, top_ids):
             open_items.append(_finding(lang, item))
+        else:
+            folded.setdefault(where, []).append(item)
     views = []
     for s in summaries:
         facts = [t(lang, "pkg_sentence", host=s.host, os=s.os or s.release, n=s.packages)]
@@ -650,8 +694,8 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         ),
         "findings_open": open_items,
         "findings_folded": [
-            {"label": t(lang, "pkg_folded", n=len(items), host=host), "findings": items}
-            for host, items in folded.items()
+            {"label": _folded_label(lang, items), "findings": [_finding(lang, i) for i in items]}
+            for items in folded.values()
         ],
     }
 

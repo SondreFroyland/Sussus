@@ -36,6 +36,9 @@ everything the scan found reads `findings` and `suppressed` together.
 The host assessment (`sussus verdict`) added `verdict` on each host, also
 without raising the version.
 
+The summary per program added `programs`, and `component` and `matched` on each finding,
+also without raising the version.
+
 ### Top level
 
 | Key | Content |
@@ -49,6 +52,7 @@ without raising the version.
 | `hosts` | every host the scan recorded |
 | `findings` | every open finding, highest priority first |
 | `suppressed` | findings a triage decision held on when the report was made, same shape as `findings`, highest priority first |
+| `programs` | one object per program whose version matches known vulnerabilities, see below |
 | `check_runs` | every check against every service and its outcome |
 | `incomplete_tasks` | scan tasks that did not finish |
 | `web_targets` | one object per web application the scan crawled, see below |
@@ -124,7 +128,7 @@ stopped early.
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `web_target`, `location`, `parameter`,
+`remediation`, `references`, `via`, `component`, `matched`, `web_target`, `location`, `parameter`,
 `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -137,11 +141,30 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 The finding id is stable: the same issue on the same service has the same id in
 every scan. `first_seen`/`last_seen` describe this scan's record of it.
 
+`component` is the product a finding is about, as `vendor:product` in NVD or `npm:<package>`;
+empty for a finding about something else, and in scans made before 2026-12-26. `matched` is
+null except on version matches (`cve-version-match`): `{name, version, clean_version}`, the same
+on every match of one program (`clean_version` as in `programs`, but "" when none is named).
+
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
 strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
+
+### `programs`
+
+One object per program on a service with open version matches (`report/programs.py`), the one
+with the highest-ranked match first. The matches themselves are in `findings`.
+
+| Key | Content |
+|---|---|
+| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings |
+| `name`, `version` | the name for people and the version that was compared |
+| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1 |
+| `highest_severity` | the highest rating among them, null when none is rated |
+| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither. A newer release can have vulnerabilities of its own |
+| `top_finding_ids` | the five highest-ranked matches |
 
 ### `check_runs` and `incomplete_tasks`
 

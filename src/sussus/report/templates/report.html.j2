@@ -222,6 +222,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <div class="tile"><div class="n">{{ suppressed_count }}</div><div class="l">{{ t('suppressed_count') }}</div></div>
   {% endif %}
   </div>
+  {% if program_count_note %}<p class="small muted">{{ program_count_note }} <a href="#programs">{{ t('prog_heading') }}</a></p>{% endif %}
   {% if package_count_note %}<p class="small muted">{{ package_count_note }} <a href="#packages">{{ t('pkg_heading') }}</a></p>{% endif %}
 
   <h3>{{ t('risk_heading') }}</h3>
@@ -455,6 +456,18 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   <h2>{{ t('sec_findings') }}</h2>
   {% if not findings %}
   <p class="muted">{{ t('findings_none') }}</p>
+  {% endif %}
+  {% if programs %}
+  <h3 id="programs">{{ t('prog_heading') }}</h3>
+  <p>{{ t('prog_intro') }}</p>
+  <table>
+    <thead><tr><th>{{ t('prog_col_program') }}</th><th class="num">{{ t('prog_col_matches') }}</th><th class="num">KEV</th><th class="num">EPSS &ge; {{ '0,1' if lang == 'nb' else '0.1' }}</th><th>{{ t('prog_col_highest') }}</th><th>{{ t('prog_col_clean') }}</th><th>{{ t('pkg_top') }}</th></tr></thead>
+    <tbody>
+    {% for p in programs %}
+      <tr><td>{{ p.name }}<br><span class="mono small muted">{{ p.where }}</span></td><td class="num">{{ p.matches }}</td><td class="num">{{ p.kev }}</td><td class="num">{{ p.epss_high }}</td><td><span class="badge {{ p.css }}">{{ p.highest }}</span></td><td>{{ p.clean or t('prog_no_clean') }}</td><td class="small">{% for x in p.top %}<a href="#{{ x.anchor }}">{{ x.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
   {% endif %}
   {% for f in findings_open %}
 {{ finding_article(f) }}

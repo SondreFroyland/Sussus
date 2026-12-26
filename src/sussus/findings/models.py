@@ -69,6 +69,16 @@ class CheckRun(_Model):
     detail: str = ""
 
 
+class Matched(_Model):
+    """What a version match compared: the same on every match of one product on a service."""
+
+    name: str  # for people: "Grafana"
+    version: str
+    # The lowest later version that none of these matches is listed for; "" when the
+    # data names none. A newer release can have vulnerabilities of its own.
+    clean_version: str = ""
+
+
 class ComponentSeen(_Model):
     """A product a check recognised on a service, in the version it read there."""
 
@@ -118,6 +128,7 @@ class Finding(_Model):
     # only when a version of the product was read again, and the report sums the
     # matches up per product.
     component: str = ""
+    matched: Matched | None = None  # version matches only
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""

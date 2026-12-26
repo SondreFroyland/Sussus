@@ -401,6 +401,8 @@ def test_a_windows_login_is_a_gap_while_nothing_judges_the_updates(
     gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
     row = _part(_part(page, 'id="verdicts"', t(lang, "top_heading")), DONE, "</tr>")
     assert reason in gaps and reason.removeprefix("<td>").removesuffix("</td>") in row
+    # The sentence above the table holds for a run that was read to its end, too.
+    assert {"en": "does not check everything yet", "nb": "kontrollerer ikke alt ennå"}[lang] in gaps
     assert t(lang, "level_somewhat_vulnerable") in row
 
 

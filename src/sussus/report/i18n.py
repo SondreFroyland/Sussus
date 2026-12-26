@@ -204,8 +204,8 @@ _EN: dict[str, str] = {
     ),
     "gaps_ssh": (
         "The engagement lists the hosts below for SSH login, but the authenticated scan of them "
-        "did not happen or did not finish. Missing security updates and other weaknesses that "
-        "only show from inside a host may have been missed there."
+        "did not happen, did not finish or does not check everything yet. Missing security updates "
+        "and other weaknesses that only show from inside a host may have been missed there."
     ),
     "gaps_ssh_off": (
         "The engagement asks for authenticated SSH scanning (level {level}), but the scan "
@@ -805,8 +805,9 @@ _NB: dict[str, str] = {
     ),
     "gaps_ssh": (
         "Vertene nedenfor er oppført for SSH-innlogging i oppdraget, men den autentiserte "
-        "skanningen av dem ble ikke gjort eller ikke fullført. Manglende sikkerhetsoppdateringer "
-        "og andre svakheter som bare synes fra innsiden av en vert, kan ha blitt oversett der."
+        "skanningen av dem ble ikke gjort, ble ikke fullført eller kontrollerer ikke alt ennå. "
+        "Manglende sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en "
+        "vert, kan ha blitt oversett der."
     ),
     "gaps_ssh_off": (
         "Oppdraget ber om autentisert SSH-skanning (nivå {level}), men skannmalen {profile} slår "

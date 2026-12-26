@@ -3528,7 +3528,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
-- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases (a fifth, a Windows host after a whole login, is in the entry above):
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;

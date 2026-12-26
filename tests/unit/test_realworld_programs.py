@@ -40,6 +40,12 @@ def _programs() -> ModuleType:
     return module
 
 
+def test_only_a_program_with_a_known_limit_may_go_unrecognised() -> None:
+    programs = _programs().PROGRAMS
+    assert {key for key, program in programs.items() if program.unnamed} == {"vault"}
+    assert all(program.limit for program in programs.values() if program.unnamed)
+
+
 def test_every_row_with_a_version_is_compared_or_listed_as_left_out() -> None:
     compared = {program.name for program in _programs().PROGRAMS.values()}
     rows = {row.name for row in PRODUCTS if row.versions}
@@ -71,6 +77,10 @@ def test_the_workflow_starts_each_program_once() -> None:
         ("4.1", "grafana version 13.4.1", False),
         ("2026.11.5", "Vaultwarden 1.38.0", False),
         ("1.7.7", "", False),
+        ("1.35.1", "/mailpit v1.35.1 compiled with go1.27.5", True),
+        ("1.27.5", "/mailpit v1.35.1 compiled with go1.27.5", False),
+        ("5.0.0", "influxd 2.10.3 (git: ec9dcde5d6)", False),
+        ("5.0.0", "dev1.5", False),
     ],
 )
 def test_a_version_is_the_same_only_when_the_program_gives_it_whole(

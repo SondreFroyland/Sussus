@@ -37,9 +37,9 @@ class Program:
     own: tuple[str, ...]  # command in the container that prints its version
     run: tuple[str, ...] = ()  # options for docker run; {address} is its own address
     args: tuple[str, ...] = ()  # the container's command
-    # A known limit (docs/web-products.md): no name or no version is accepted, a wrong
-    # one is not.
+    # A known limit (docs/web-products.md): no version is accepted, a wrong one is not.
     limit: str = ""
+    unnamed: bool = False  # with ``limit``: not being recognised is accepted as well
     network: str = NETWORK
 
 
@@ -127,9 +127,12 @@ PROGRAMS = {
         "Node-RED", "nodered/node-red", 1880, ("printenv", "NODE_RED_VERSION")
     ),
     "vault": Program(
-        "HashiCorp Vault", "hashicorp/vault", 8200, ("vault", "version"),
+        # Not "vault version": this one fails when the server does not answer.
+        "HashiCorp Vault", "hashicorp/vault", 8200,
+        ("vault", "status", "-address=http://127.0.0.1:8200"),
         ("--cap-add", "IPC_LOCK"),
         limit="2.2.3 sends an empty start page to a client that takes no compressed answer",
+        unnamed=True,
     ),
     "teamcity": Program(
         "TeamCity", "jetbrains/teamcity-server", 8111,
@@ -169,6 +172,7 @@ _ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
 
 
 def docker(*args: str, check: bool = True, timeout: float = 900) -> str:
+    """What docker printed: errors too, unless ``check`` has made sure there are none."""
     result = subprocess.run(
         ["docker", *args], capture_output=True, text=True, timeout=timeout, check=False
     )
@@ -180,10 +184,11 @@ def docker(*args: str, check: bool = True, timeout: float = 900) -> str:
 def same_version(read: str, own: str) -> bool:
     """The program's own answer contains the version read, whole: "2.63.23" in "File Browser
     v2.63.23/e8a388f8", "12.4.0" in "12.4.0.0", but not "13.4" in "13.4.1"."""
-    if read.endswith(".0") and same_version(read.removesuffix(".0"), own):
+    if read.count(".") > 1 and read.endswith(".0") and same_version(read.removesuffix(".0"), own):
         return True  # pgAdmin: 9.20 is 92000 in its pages, read as 9.20.0
     more = r"(?![0-9])" if read.count(".") >= 2 else r"(?![0-9]|\.[0-9])"
-    return re.search(rf"(?<![0-9.]){re.escape(read)}{more}", own) is not None
+    # Not in "go1.25.3", the compiler's; "v1.25.3" is the program's.
+    return re.search(rf"(?<![0-9A-Za-z.])v?{re.escape(read)}{more}", own) is not None
 
 
 def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], str]:
@@ -239,10 +244,13 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
         if titles and (titles != [named] or program.limit):
             break
         time.sleep(PAUSE)
-    own = " ".join(docker("exec", container, *program.own, check=False, timeout=120).split())[:200]
     said = "; ".join(titles)
+    try:
+        own = " ".join(docker("exec", container, *program.own, timeout=120).split())[:200]
+    except RuntimeError as exc:
+        return False, "", said, f"it did not give its own version: {exc}"
     if not titles:
-        return bool(program.limit) and not failed, own, said, failed or "not recognised"
+        return program.unnamed and not failed, own, said, failed or "not recognised"
     if titles == [named]:
         return bool(program.limit), own, said, "no version"
     version = re.fullmatch(rf"{re.escape(program.name)} (\S+) recognised", said)

@@ -133,9 +133,10 @@ uv run python lab/realworld/programs.py work grafana gitea
 
 The images are removed again afterwards; `--keep-images` keeps them.
 
-**It fails** when a program did not start, was not recognised, got a wrong version, or got none. A
-known limit is marked with `limit` in the script: there no name or no version is accepted, but a
-wrong version is not. Rows for programs that need a licence, a database, the Docker socket or a
+**It fails** when a program did not start, was not recognised, got a wrong version, or got none, and
+when the program did not give its own version. A known limit is marked in the script: with `limit`
+no version is accepted, with `unnamed` (Vault only) not being recognised as well, a wrong version
+never. Rows for programs that need a licence, a database, the Docker socket or a
 device are listed in `tests/unit/test_realworld_programs.py`, which also holds the workflow to
 starting every program once.
 

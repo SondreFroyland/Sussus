@@ -180,7 +180,8 @@ def _ssh_not_run(
 
     Read from what the scan stored: its copy of the engagement and its profile. Both
     are as old as the ``ssh`` section itself, so this holds for every scan that could
-    have logged in. A scan without a recorded profile gives None: not known."""
+    have logged in. A scan without a recorded profile gives None: not known. A host
+    carries one of the names that resolved to it; ``resolved_names`` has them all."""
     profile = info.get("profile")
     if engagement is None or not isinstance(profile, dict) or profile.get("ssh") != "off":
         return None
@@ -188,14 +189,13 @@ def _ssh_not_run(
     if not plan.enabled:
         return None
     listed = engagement.scope.include_hostnames
-    return SshNotRun(
-        plan.level,
-        tuple(
-            h.address
-            for h in hosts
-            if plan.entries_for(normalize_ip(h.address), listed.intersection(h.hostnames))
-        ),
-    )
+    resolved: dict[str, list[str]] = info.get("resolved_names") or {}
+    named: list[str] = []
+    for host in hosts:
+        names = {*host.hostnames, *(name for name, at in resolved.items() if host.address in at)}
+        if plan.entries_for(normalize_ip(host.address), listed & names):
+            named.append(host.address)
+    return SshNotRun(plan.level, tuple(named))
 
 
 def _web_reduced(engagement: Engagement | None, info: Mapping[str, Any]) -> WebReduced | None:

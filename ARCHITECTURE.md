@@ -3674,6 +3674,7 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
+- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses.
 
 **Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 

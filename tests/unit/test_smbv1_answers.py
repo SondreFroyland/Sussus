@@ -238,13 +238,23 @@ async def test_an_accepting_server_is_found_whatever_it_does_next(
     replay.finish()
 
 
-@pytest.mark.parametrize("check", [SMBV1, MS17], ids=lambda c: c.meta.id)
+@pytest.mark.parametrize(
+    ("check", "detail"),
+    [
+        pytest.param(SMBV1, "ConnectionResetError", id="smbv1-enabled"),
+        pytest.param(
+            MS17,
+            "the connection was reset inside the answer to an SMBv1 negotiate request",
+            id="smb-ms17-010",
+        ),
+    ],
+)
 async def test_a_reset_inside_the_answer_is_a_gap(
-    check: Plugin, monkeypatch: pytest.MonkeyPatch
+    check: Plugin, detail: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with server(says(ACCEPTS[:40], reset_later)) as (port, _):
         result, _ = await scan(port, monkeypatch, check)
-    assert [(r.status, r.detail) for r in result.checks] == [("no_result", "ConnectionResetError")]
+    assert [(r.status, r.detail) for r in result.checks] == [("no_result", detail)]
 
 
 async def test_silence_leaves_the_eternalblue_guess_and_a_refusal_removes_it(

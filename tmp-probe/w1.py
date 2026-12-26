@@ -29,7 +29,13 @@ def say(text: str) -> None:
 
 def run(name: str, *args: str, timeout: int = 900) -> str:
     start = time.monotonic()
-    r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
+    # PowerShell 7's module path keeps Windows PowerShell from loading its own modules.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+    except subprocess.TimeoutExpired as exc:
+        say(f"## {name}: TIMEOUT after {timeout} s {exc.stdout!r}")
+        return ""
     out = (r.stdout + r.stderr).strip()
     (OUT / f"{name}.txt").write_text(out, encoding="utf-8")
     say(f"## {name}: exit {r.returncode}, {time.monotonic() - start:.0f} s\n{out[-3500:]}\n")
@@ -73,7 +79,7 @@ def guide_scripts(public_key: str, category: str) -> tuple[str, str, str]:
     say(f"guide: {len(steps)} blocks, steps {[n for n, _ in steps]}")
     first = script([x for x in steps if x[0] < 10])
     assert "127.0.0.1" in first and public_key in first and f"'{category}'" in first
-    return first, script([x for x in steps if x[0] in (0, 2, 6, 7, 8)]), script(last[:2])
+    return first, script([x for x in steps if x[0] in (0, 2, 6, 7, 8)]), script(last[:3])
 
 
 async def record(key: Path) -> None:
@@ -143,29 +149,62 @@ if ((Get-Service sshd -ErrorAction SilentlyContinue).Status -eq 'Running') {
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory | Out-String
 """ + RIGHTS
 FIREWALL = """
-$image = docker images --format '{{.Repository}}:{{.Tag}}' | Where-Object { $_ -match 'windows/(servercore|nanoserver):ltsc20(22|25)' -and $_ -match 'servercore' } | Select-Object -First 1
-if (-not $image) { 'no container image here'; exit }
-$gw = docker network inspect nat --format '{{(index .IPAM.Config 0).Gateway}}'
-$net = docker network inspect nat --format '{{(index .IPAM.Config 0).Subnet}}'
-"image $image, host $gw, containers $net"
+$env:WSL_UTF8 = 1
+$has = (wsl --list --quiet) -join ' '
+"distributions: $has"
+if ($has -notmatch 'Debian') {
+    wsl --update 2>&1 | Out-String
+    wsl --install -d Debian --no-launch --web-download 2>&1 | Out-String
+    debian install --root 2>&1 | Out-String
+}
+wsl -d Debian -u root -- uname -a
+$gw = (wsl -d Debian -u root -- sh -c "ip route show default" | Out-String) -replace '(?s).*via ([0-9.]+).*', '$1'
+$me = (wsl -d Debian -u root -- hostname -I | Out-String).Trim().Split(' ')[0]
+"host $gw, the other machine $me"
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory | Out-String
 function Try22($what) {
-    $r = docker run --rm --isolation process $image powershell -NoProfile -Command "`$c = New-Object Net.Sockets.TcpClient; try { `$ok = `$c.ConnectAsync('$gw', 22).Wait(6000) } catch { `$ok = `$false }; `$ok"
-    "RESULT firewall, $what : another address connects = $r"
+    $r = wsl -d Debian -u root -- timeout 6 bash -c "exec 3<>/dev/tcp/$gw/22 && head -c 30 <&3" 2>&1 | Out-String
+    "RESULT firewall, $what : " + $(if ($r -match 'SSH-2.0') { 'connects' } else { 'refused or silent' })
 }
 $n = 'OpenSSH-Server-In-TCP'
 $old = (Get-NetFirewallRule -Name $n).Profile
 Try22 'as the guide left it (scanner 127.0.0.1)'
 Set-NetFirewallRule -Name $n -RemoteAddress Any -Profile Any
 Try22 'any sender, any network'
-Set-NetFirewallRule -Name $n -RemoteAddress $net -Profile Any
-Try22 'the containers network as the scanner'
+Set-NetFirewallRule -Name $n -RemoteAddress $me -Profile Any
+Try22 'the other machine as the scanner, any network'
+Set-NetFirewallRule -Name $n -RemoteAddress $me -Profile $old
+Try22 "the other machine as the scanner, network $old"
 Set-NetFirewallRule -Name $n -RemoteAddress '192.0.2.50' -Profile Any
 Try22 'another scanner address'
 Set-NetFirewallRule -Name $n -RemoteAddress '127.0.0.1' -Profile $old
 """
 
 
+HOLDERS = r"""
+Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -match 'sussus' } | Format-List LocalPath, Loaded, RefCount, Special, Status, LastUseTime
+Get-Process -IncludeUserName | Where-Object { $_.UserName -match 'sussus' } | Format-Table Id, ProcessName, UserName, StartTime
+Get-ChildItem Registry::HKEY_USERS | Select-Object -ExpandProperty Name
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class Rm {
+  [StructLayout(LayoutKind.Sequential)] struct U { public int id; public System.Runtime.InteropServices.ComTypes.FILETIME t; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct P { public U u;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string app; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string svc;
+    public int type; public uint status; public uint session; [MarshalAs(UnmanagedType.Bool)] public bool r; }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, string k);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] f, uint a, IntPtr b, uint c, IntPtr d);
+  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] P[] p, ref uint why);
+  public static string Who(string file) { uint h; if (RmStartSession(out h, 0, Guid.NewGuid().ToString("N")) != 0) return "?";
+    try { if (RmRegisterResources(h, 1, new[] { file }, 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return "?"; uint need, n = 20, why = 0; var p = new P[20];
+      int e = RmGetList(h, out need, ref n, p, ref why); if (e != 0) return "error " + e; var s = new List<string>();
+      for (int i = 0; i < n; i++) s.Add(p[i].u.id + " " + p[i].app + " " + p[i].svc); return string.Join("; ", s.ToArray()); } finally { RmEndSession(h); } } }
+'@
+Get-ChildItem 'C:\Users\sussus-scan' -Recurse -Force -File -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object {
+    $w = [Rm]::Who($_.FullName); if ($w) { "$($_.FullName): $w" }
+}
+"""
 LOGGING = """
 $p = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell\\ModuleLogging'
 New-Item "$p\\ModuleNames" -Force | Out-Null
@@ -252,7 +291,8 @@ icacls C:\\ProgramData\\ssh
     w = host.get("windows") or {}
     seen = f"{w.get('build')}.{w.get('revision')} {w.get('installation_type')} {w.get('edition')}"
     say(f"RESULT build: scan says {seen!r}, the machine {want.splitlines()[0] if want else ''!r}: {'EQUAL' if want.startswith(seen) else 'DIFFERENT'}")
-    powershell("firewall", FIREWALL)
+    if "windows-11" not in os.environ.get("PROBE_OS", ""):
+        powershell("firewall", FIREWALL)
     powershell("disable", "Disable-LocalUser sussus-scan")
     scan("w1b", key)
     powershell("enable", "Enable-LocalUser sussus-scan")
@@ -269,8 +309,10 @@ icacls C:\\ProgramData\\ssh
     before = config.read_text(encoding="utf-8")
     config.write_text(before + "  Match User somebody\n    PasswordAuthentication no\n", encoding="utf-8", newline="")
     powershell("no-folder", "Remove-Item -Recurse -Force 'C:\\Program Files\\sussus-setup'")
+    powershell("holders", HOLDERS)
     done = powershell("guide-12", last)
-    say(f"RESULT somebody's block kept: {'Match User somebody' in config.read_text(encoding='utf-8')}, ours gone: {'sussus' not in config.read_text(encoding='utf-8')}")
+    powershell("holders-after", HOLDERS)
+    say(f"RESULT somebody's block kept: {'Match User somebody' in config.read_text(encoding='utf-8')}, ours gone: {'Match User sussus-scan' not in config.read_text(encoding='utf-8')}")
     say(f"RESULT removal: errors={len(re.findall('FullyQualifiedErrorId', done))}")
     powershell("rights-after-removal", RIGHTS)
     powershell("after", """

@@ -128,10 +128,13 @@ Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $sid
 if (Get-LocalGroup -SID 'S-1-5-32-585' -ErrorAction SilentlyContinue) {
     Add-LocalGroupMember -SID 'S-1-5-32-585' -Member $sid
 }
+net.exe user sussus-scan /passwordreq:yes
 net.exe user sussus-scan
 ```
 
 - The password is random and nobody sees it. Nobody needs it: the login uses the key.
+- `New-LocalUser` leaves the account with "Password required: No", which would let an administrator
+  empty the password. `/passwordreq:yes` takes that away.
 - The two groups are `Users` and, where it exists, `OpenSSH Users`. Windows Server 2025 refuses the
   login without the second one.
 - The last command lists the account's groups. **`Administrators` must not be among them.**
@@ -295,7 +298,7 @@ ssh:
 
 ## 12. Remove it afterwards
 
-Take the block out of `sshd_config`, remove the account's rights, its profile and the account:
+Take the block out of `sshd_config` and remove the account's rights:
 
 ```powershell
 $work = 'C:\Program Files\sussus-setup'
@@ -330,9 +333,6 @@ if ($sid -and ($now -match '^SeNetworkLogonRight')) {
 } else {
     Write-Warning 'The rights could not be read, or the account is gone: the rights were not changed.'
 }
-
-Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance
-Remove-LocalUser -SID $sid
 ```
 
 The comparison must show only the block's three lines. If it shows more, somebody has written settings
@@ -341,6 +341,25 @@ block. The comparison does not show them, and from now on they belong to the `Ma
 a default installation the administrators' block. If you added `AllowUsers sussus-scan`, take that line
 out and restart the service.
 
+Then remove the profile and the account. Windows can hold the profile for a while after the last login,
+so the block tries for two minutes:
+
+```powershell
+$work = 'C:\Program Files\sussus-setup'
+$sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
+for ($try = 1; $try -le 24; $try++) {
+    $folder = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
+    if (-not $folder) { break }
+    if ($try -gt 1) { Start-Sleep -Seconds 5 }
+    $folder | Remove-CimInstance -ErrorAction SilentlyContinue
+}
+if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") {
+    Write-Warning 'The profile is still in use: restart the machine and run this block again.'
+} else {
+    Remove-LocalUser -SID $sid
+}
+```
+
 Check that nothing else is left:
 
 ```powershell
@@ -348,7 +367,7 @@ Test-Path 'C:\Users\sussus-scan*'
 Test-Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
 secedit.exe /export /cfg "$work\rights-end.inf" /areas USER_RIGHTS /quiet
 Select-String -Path "$work\rights-end.inf" -Pattern $sid, 'sussus-scan'
-Compare-Object $now (Get-Content "$work\rights-end.inf") | Format-Table SideIndicator, InputObject -Wrap
+Compare-Object (Get-Content "$work\rights-now.inf") (Get-Content "$work\rights-end.inf") | Format-Table SideIndicator, InputObject -Wrap
 ```
 
 Both tests must say `False`, and the search must find nothing. The comparison may show the four `Deny`

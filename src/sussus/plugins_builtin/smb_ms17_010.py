@@ -27,8 +27,14 @@ and data offsets 74, setup words 0x0023 and 0x0000, name ``\\PIPE\\``).
 
 Outcomes:
 
-* no SMBv1 dialect accepted (the server answers SMB2, refuses the dialect or
-  closes the connection): no finding; MS17-010 is a flaw in the SMBv1 server;
+* no SMBv1 server: no finding, because MS17-010 is a flaw in that server. Only
+  the server can say so, as in ``smbv1-enabled`` (its docstring has the
+  sources): it refuses the dialect (index 0xFFFF), answers with SMB2, or ends
+  the connection without a word, a TCP reset included;
+* the negotiate request got no answer, or one that stops halfway, carries an
+  error status or cannot be read: ``NoResult``. A filter that drops SMBv1 looks
+  like this. "No finding" here also drops the version guesses for these CVEs
+  (``DIRECT_TESTS`` in ``matching/windows.py``);
 * the anonymous session or the ``IPC$`` connection refused: ``NoResult``, the
   check cannot tell (the report lists it as a coverage gap);
 * 0xC0000205: finding; 0xC0000008 or 0xC0000022: no finding; anything else:
@@ -184,6 +190,36 @@ async def read_message(session: Session, wait: float = WAIT) -> bytes:
     return body if len(body) == size else b""
 
 
+async def read_negotiate_reply(session: Session) -> bytes:
+    """The answer to the negotiate request, or b"" when the server ended the connection
+    instead. ``NoResult`` when it was silent or sent no whole message."""
+    try:
+        prefix = await session.read_exactly(4, wait=WAIT)
+    except ConnectionResetError:
+        return b""
+    if session.timed_out:
+        raise NoResult(f"no answer to an SMBv1 negotiate request within {WAIT:g} seconds")
+    if not prefix:
+        return b""
+    size = int.from_bytes(prefix[1:], "big")
+    if len(prefix) < 4 or prefix[0] != 0 or not HEADER.size < size <= MAX_REPLY:
+        raise NoResult(
+            "the answer to an SMBv1 negotiate request is not an SMB message "
+            f"(starts {prefix.hex(' ')})"
+        )
+    try:
+        body = await session.read_exactly(size, wait=WAIT)
+    except ConnectionResetError:
+        raise NoResult(
+            "the connection was reset inside the answer to an SMBv1 negotiate request"
+        ) from None
+    if len(body) < size:
+        raise NoResult(
+            f"the answer to an SMBv1 negotiate request stopped after {len(body)} of {size} bytes"
+        )
+    return body
+
+
 def parse_header(message: bytes, command: int) -> tuple[int, int, int] | None:
     """(status, tid, uid) of an SMB1 reply to ``command``, or None."""
     if len(message) < HEADER.size + 3:
@@ -209,6 +245,17 @@ def parse_negotiate(message: bytes) -> int | None:
     # DialectIndex(2) SecurityMode(1) MaxMpxCount(2) MaxNumberVcs(2) MaxBufferSize(4)
     # MaxRawSize(4) SessionKey(4)
     return int(struct.unpack_from("<I", message, 33 + 15)[0])
+
+
+def refuses_smb1(message: bytes) -> bool:
+    """Whether the server says that it does not take the one dialect offered: dialect
+    index 0xFFFF in a negotiate response ([MS-CIFS] 2.2.4.52.2), or an SMB2 message."""
+    if message[:4] == SMB2:
+        return len(message) >= 64  # a whole SMB2 header ([MS-SMB2] 2.2.1)
+    parsed = parse_header(message, CMD_NEGOTIATE)
+    if parsed is None or parsed[0] != STATUS_SUCCESS:
+        return False
+    return message[32] >= 1 and message[33:35] == b"\xff\xff"
 
 
 def session_action(message: bytes) -> int:
@@ -297,11 +344,15 @@ class SmbMs17010(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         async with ctx.tcp() as session:
             await session.send(negotiate_request())
-            reply = await read_message(session)
+            reply = await read_negotiate_reply(session)
+            if not reply or refuses_smb1(reply):
+                return []  # the server says it has no SMBv1
             session_key = parse_negotiate(reply)
             if session_key is None:
-                # Closed, SMB2 only, or our one dialect refused: no SMBv1 server here.
-                return []
+                raise NoResult(
+                    "the answer to an SMBv1 negotiate request neither accepts nor refuses it "
+                    f"(starts {reply[:35].hex(' ')})"
+                )
 
             await session.send(session_setup_request(session_key))
             reply = await read_message(session)

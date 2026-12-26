@@ -4,7 +4,8 @@
 give it. Silence is what a filter that drops SMBv1 looks like: ``no_result``.
 Every case runs through the check engine with the real backend, is recorded,
 and is then replayed: a transcript must keep the difference between a server
-that hung up and one that never answered.
+that hung up and one that never answered. ``smb-ms17-010`` opens with the same
+request; test_smb_ms17_010_answers.py runs it against the same servers.
 """
 
 from __future__ import annotations
@@ -114,10 +115,13 @@ def nmap_says(request: pytest.FixtureRequest) -> str:
 
 
 async def scan(
-    port: int, monkeypatch: pytest.MonkeyPatch, nmap_says: str = SMB2_ONLY
+    port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    nmap_says: str = SMB2_ONLY,
+    check: Plugin = CHECK,
 ) -> tuple[HostResult, ReplayContext]:
-    """One engine run of the check against ``port``, and its transcript for replay."""
-    monkeypatch.setattr(MODULE, "WAIT", WAIT)
+    """One engine run of ``check`` against ``port``, and its transcript for replay."""
+    monkeypatch.setattr(sys.modules[type(check).__module__], "WAIT", WAIT)
     guard = make_guard(["127.0.0.1"])
     net = GuardedNet(guard, fast_limiter(), LiveBackend(guard), connect_timeout=2)
     client = GuardedHttpClient(net, "Sussus/test")
@@ -132,11 +136,11 @@ async def scan(
         recorded.append(RecordingContext(live))
         return recorded[-1]
 
-    engine = CheckEngine([CHECK], context, nmap_available=True, clock=lambda: NOW)
+    engine = CheckEngine([check], context, nmap_available=True, clock=lambda: NOW)
     result = await engine.check_host(Host(address="127.0.0.1", services=(SMB,)))
     await client.aclose()
     [ctx] = recorded
-    data = json.dumps(transcript(CHECK.meta.id, ctx.address, None, SMB, ctx.events))
+    data = json.dumps(transcript(check.meta.id, ctx.address, None, SMB, ctx.events))
     return result, ReplayContext(json.loads(data))
 
 
@@ -145,7 +149,7 @@ NOT_SMB = "the answer to an SMBv1 negotiate request is not an SMB message (start
 UNCLEAR = "the answer to an SMBv1 negotiate request neither accepts nor refuses it (starts "
 
 
-@pytest.mark.parametrize(
+unreadable_answers = pytest.mark.parametrize(
     ("behave", "detail"),
     [
         pytest.param(silence, SILENT, id="silent"),
@@ -178,6 +182,9 @@ UNCLEAR = "the answer to an SMBv1 negotiate request neither accepts nor refuses 
         pytest.param(says(frame(b"\xfeSMB" + b"\x00" * 40)), UNCLEAR, id="half-an-smb2-header"),
     ],
 )
+
+
+@unreadable_answers
 async def test_no_readable_answer_is_a_gap(
     behave: Behaviour, detail: str, nmap_says: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -193,7 +200,7 @@ async def test_no_readable_answer_is_a_gap(
     assert raised.value.detail == run.detail
 
 
-@pytest.mark.parametrize(
+refusals = pytest.mark.parametrize(
     "behave",
     [
         pytest.param(says(b""), id="closed"),
@@ -203,6 +210,9 @@ async def test_no_readable_answer_is_a_gap(
         pytest.param(says(frame(b"\xfeSMB" + b"\x00" * 68)), id="smb2-answer"),
     ],
 )
+
+
+@refusals
 async def test_a_refusal_or_a_closed_connection_is_no_finding(
     behave: Behaviour, nmap_says: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

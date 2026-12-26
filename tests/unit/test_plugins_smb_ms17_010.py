@@ -212,17 +212,33 @@ async def test_guest_mapping_is_named() -> None:
     [
         b"",  # closed
         smb_reply(M.CMD_NEGOTIATE, words=b"\xff\xff"),  # no dialect chosen
-        smb_reply(M.CMD_NEGOTIATE, 0xC0000022, words=b"\x00" * 34),
-        smb_reply(M.CMD_NEGOTIATE, words=b"\x01\x00" + b"\x00" * 32),  # not our dialect
-        smb_reply(M.CMD_SESSION_SETUP, words=b"\x00" * 34),  # wrong command
         b"\x00\x00\x00\x48\xfeSMB" + b"\x00" * 0x44,  # SMB2
-        b"\x00\xff\xff\xff",  # beyond the cap
-        b"\x85\x00\x00\x00",  # NetBIOS keep-alive, not a message
     ],
 )
 async def test_no_smbv1_means_no_finding_and_nothing_more_sent(reply: bytes) -> None:
     ctx = ctx_with([{"op": "send", "data": b64(M.negotiate_request())}, *reply_steps(reply)])
     assert await PLUGIN.run(ctx) == []
+    ctx.finish()  # nothing after the negotiate
+
+
+# Silence, cut-off answers and more of these over a socket: test_smb_ms17_010_answers.py.
+@pytest.mark.parametrize(
+    "reply",
+    [
+        smb_reply(M.CMD_NEGOTIATE, 0xC0000022, words=b"\x00" * 34),
+        smb_reply(M.CMD_NEGOTIATE, words=b"\x01\x00" + b"\x00" * 32),  # not our dialect
+        smb_reply(M.CMD_SESSION_SETUP, words=b"\x00" * 34),  # wrong command
+        smb_reply(M.CMD_SESSION_SETUP, words=b"\xff\xff"),  # a refusal of something else
+        b"\x00\xff\xff\xff",  # beyond the cap
+        b"\x85\x00\x00\x00",  # NetBIOS keep-alive, not a message
+    ],
+)
+async def test_an_unreadable_negotiate_reply_is_no_result_and_nothing_more_sent(
+    reply: bytes,
+) -> None:
+    ctx = ctx_with([{"op": "send", "data": b64(M.negotiate_request())}, *reply_steps(reply)])
+    with pytest.raises(NoResult, match=r"^the answer to an SMBv1 negotiate request "):
+        await PLUGIN.run(ctx)
     ctx.finish()  # nothing after the negotiate
 
 

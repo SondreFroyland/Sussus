@@ -1,0 +1,43 @@
+{
+ "format": 1,
+ "plugin": "smb-ms17-010",
+ "address": "10.99.0.6",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "netbios-ssn",
+  "product": "Samba smbd",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "Samba smbd",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "gwAAAQ=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "no_result": "the answer to an SMBv1 negotiate request is not an SMB message (starts 83 00 00 01)",
+  "note": "Samba 4.19.5 with SMBv1 on and the scanner outside its 'hosts allow': a NetBIOS negative session response, whatever was asked (scratch network namespace of a cloud session, 2026-12-26; Nmap 7.94SVN (Ubuntu package))."
+ }
+}

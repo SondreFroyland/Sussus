@@ -31,7 +31,8 @@ negotiable:
   decide (its tool printed nothing readable, the service refused a step the
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
   there"; the report then calls the coverage complete. `NoResult` is a coverage
-  gap, and a `per_host` check is tried again on the host's next port.
+  gap, and a `per_host` check is tried again on the host's next port. An answer
+  there stands for the whole host, so the first port is then no gap.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.

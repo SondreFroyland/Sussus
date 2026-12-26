@@ -18,16 +18,20 @@ and the scanner collapses whitespace, so the text a plugin sees is
 script lists only dialects the server accepted in a negotiate response, so a
 listed NT LM 0.12 is direct evidence.
 
-When the script prints no dialect list (it printed nothing on port 139 of a
+A list without NT LM 0.12 says less: the script leaves a dialect out when the
+server refused it and also when the server never answered. A filter that drops
+only SMBv1 gives the same list as a server without it (Nmap 7.94, 2026-12-26).
+The script may also print no list at all (it printed nothing on port 139 of a
 Windows Server 2008 R2 - 2012 domain controller that answered Nmap's own SMBv1
-version probe, 2026-12-07), the check does not take that as "not accepted":
+version probe, 2026-12-07). The check takes neither as "not accepted":
 
 * on port 445 it sends one SMB1 NEGOTIATE itself, offering only NT LM 0.12
   ([MS-CIFS] 2.2.4.52, Direct TCP framing of [MS-SMB2] 2.1, the same request
   ``smb-ms17-010`` opens with) and reads the reply. An NT LM 0.12 response
   (word count 17) choosing that dialect is SMBv1 accepted;
-* on any other port it raises ``NoResult``, so the report shows a coverage
-  gap and the engine tries the host's next SMB port (445 after 139).
+* on any other port it raises ``NoResult``, and the engine tries the host's next
+  SMB port (445 after 139). An answer there stands for the host; without one,
+  the report shows a coverage gap.
 
 "Not accepted" is a claim too, so the check makes it only when the server
 said so in answer to its own request:
@@ -235,12 +239,14 @@ class Smbv1Enabled(Plugin):
         outputs = await ctx.nse((SCRIPT,))
         text = outputs.get(SCRIPT, "")
         dialects = self.parse(text)
-        if dialects is None:
+        if dialects is None or SMB1 not in dialects:
             if ctx.service.port == 445:
                 return await self.negotiate(ctx, text)
-            raise NoResult(f"{SCRIPT} printed no dialect list")
-        if SMB1 not in dialects:
-            return []
+            raise NoResult(
+                f"{SCRIPT} printed no dialect list"
+                if dialects is None
+                else f"{SCRIPT} lists no SMBv1, which does not tell a refusal from no answer"
+            )
         listed = ", ".join(dialect_name(d) for d in dialects)
         return [
             Observation(

@@ -154,6 +154,7 @@ SOA_CLAIMS_65535 = _claims_65535()
 # --- SMB ----------------------------------------------------------------------
 
 SMB1_LAB = "dialects: NT LM 0.12 (SMBv1) [dangerous, but default] 202 210 300 302 311"
+SMB2_ONLY = "dialects: 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"
 
 
 def test_smb_dialects_parse_both_spellings() -> None:
@@ -203,6 +204,10 @@ async def test_smbv1_without_a_dialect_list() -> None:
         with pytest.raises(NoResult, match="printed no dialect list"):
             await PLUGINS["smbv1-enabled"].run(ctx)
         ctx.finish()
+    # Nmap lists the same dialects for a server that refused SMBv1 and one that never answered.
+    ctx = nse_ctx("smbv1-enabled", 139, "netbios-ssn", "smb-protocols", SMB2_ONLY)
+    with pytest.raises(NoResult, match="lists no SMBv1, which does not tell a refusal from"):
+        await PLUGINS["smbv1-enabled"].run(ctx)
     ctx = nse_ctx("smbv1-enabled", 139, "netbios-ssn", "smb-protocols", SMB1_LAB)
     [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
     assert "NT LM 0.12, 2.0.2, 2.1, 3.0, 3.0.2, 3.1.1)" in obs.summary
@@ -255,16 +260,17 @@ async def test_smbv1_negotiate_fallback_on_445(reply: bytes, found: bool) -> Non
         assert "smb-protocols: no output" in observations[0].excerpt
 
 
-async def test_smbv1_fallback_only_when_the_dialect_list_is_missing() -> None:
-    # A readable list (with or without SMBv1) never opens a connection.
-    for text in (SMB1_LAB, "dialects: 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"):
-        ctx = nse_ctx("smbv1-enabled", 445, "microsoft-ds", "smb-protocols", text)
-        await PLUGINS["smbv1-enabled"].run(ctx)
-        ctx.finish()
-    ctx = smbv1_fallback_ctx(smb1_negotiate_reply(), "No dialects accepted. Something may be")
-    [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
+async def test_smbv1_own_request_unless_the_list_shows_smbv1() -> None:
+    # A list with SMBv1 is evidence enough: no connection of its own.
+    ctx = nse_ctx("smbv1-enabled", 445, "microsoft-ds", "smb-protocols", SMB1_LAB)
+    assert len(await PLUGINS["smbv1-enabled"].run(ctx)) == 1
     ctx.finish()
-    assert "No dialects accepted" in obs.excerpt
+    # A list without it, or no list, says nothing of a request that went unanswered.
+    for text in (SMB2_ONLY, "No dialects accepted. Something may be"):
+        ctx = smbv1_fallback_ctx(smb1_negotiate_reply(), text)
+        [obs] = await PLUGINS["smbv1-enabled"].run(ctx)
+        ctx.finish()
+        assert text in obs.excerpt
 
 
 def test_smbv1_negotiate_is_the_documented_request() -> None:

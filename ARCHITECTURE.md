@@ -3649,20 +3649,28 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.
 
-**The check.** "No finding" from its own request now means that the server said no. Two answers do:
+Nmap's list has the same hole. The script leaves a dialect out when the server refused it and also when the server never answered, so a filter that drops only SMBv1 gives the same list as a server without SMBv1. The check took such a list as "not accepted" without asking.
+
+**When the check asks.** On port 445 it now sends its own request whenever Nmap's output does not show SMBv1, with or without a dialect list (the owner's choice, 2026-12-26). That is one more connection to each such host, with the request that `smb-ms17-010` already sends there. A list that shows SMBv1 is evidence enough and gets no request.
+
+**What counts as an answer.** "No finding" now means that the server said no to that request. Two answers do:
 
 - a refusal: a negotiate response with dialect index 0xFFFF, or an SMB2 message;
 - a connection that the server ended without an answer, by an orderly close or a reset.
 
-Everything else raises `NoResult` with the reason: silence for 10 seconds, an answer that stops halfway, an SMB error status, a dialect that was not offered, and bytes that are not SMB. What the check sends is unchanged.
+Everything else raises `NoResult` with the reason: silence for 10 seconds, an answer that stops halfway, an SMB error status, a dialect that was not offered, and bytes that are not SMB. The request itself is unchanged.
 
 **A reset counts as a closed connection.** [MS-SMB2] 3.3.5.3.2 says that a server without SMB1 "MUST disconnect the connection [...] without sending a response", and Microsoft's "SMB is Dead, Long Live SMB!" shows Windows doing it with a TCP reset (both read 2026-12-26). Before, a reset was `no_result`, so the answer of the servers the rule is about did not count. A reset after the answer has begun is still `no_result`.
 
 **Telling silence from a closed connection.** `read`, `read_exactly` and `read_until` return the same short answer for both. They still do, so the other checks are untouched, but the session now has `timed_out`: whether the last read stopped because its time ran out. A recording keeps it on the step (`"timed_out": true`) only when it is set, so older recordings stay valid; in those, silence replays as a closed connection. Replay raises a recorded `ConnectionResetError` as one, as the live session does. `rdp-no-nla` does not need the difference: it treats both as `no_result`.
 
+**Port 139.** The check has no request of its own there (it would need a NetBIOS session first), so a list without SMBv1 is `no_result` and the engine goes on to 445. Before, 139 came first and settled the matter for the whole host, so 445 was never asked.
+
+**A per-host check that answers on a later port.** The engine recorded "answered for the host on port N" only on the ports after N; a port before it that could not tell stayed a coverage gap. With the change above, every Windows host with both ports open would have had one. An answer now stands for the host's earlier ports too: the `no_result` becomes `ran` with the same detail, and its note goes away. A plugin error stays. This holds for `smb-signing-not-required` as well, the only other per-host check with more than one port.
+
 **Known limits.**
 
-- **A filter that drops only SMBv1 still hides the finding when SMB2 works.** Nmap then lists the SMB2 and SMB3 dialects and says nothing about SMBv1 going unanswered. The list is the same as from a server that refused SMBv1, so the check returns no finding without a request of its own. Closing this means sending the request on every port 445 whose list lacks SMBv1.
+- A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - **`smb-ms17-010` has the same fault.** It opens with the same request and takes silence and unreadable answers for "no SMBv1 server". There `ran` also removes the `windows-kev` guesses for MS17-010 (`DIRECT_TESTS` in `matching/windows.py`).
 - A filter that resets the connection, or closes it, looks like a server without SMBv1.
 
@@ -3676,6 +3684,14 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 | Samba 4.19.5, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
 | Resets after the request | `no_result` | `ran` |
 | Closes after the request | `ran` | `ran` |
-| Samba 4.19.5, SMBv1 on, behind a filter that drops only SMBv1 | `ran` | `ran` (the first limit above) |
+| Samba 4.19.5, SMBv1 on, behind a filter that drops only SMBv1 | `ran` | `no_result` |
 
-The fourth row is a server that refuses the scanner's address with a NetBIOS message and never looks at the request. Not verified: the lab's own test run, a Windows host.
+The fourth row is a server that refuses the scanner's address with a NetBIOS message and never looks at the request. A second run had ports 139 and 445 open on each target:
+
+| Target | 139 old | 445 old | 139 new | 445 new |
+|---|---|---|---|---|
+| Samba, SMBv1 off | `ran` | `ran` (answered on 139) | `ran` (answered on 445) | `ran` |
+| Samba, SMBv1 on, behind the filter | `ran` | `ran` (answered on 139) | `no_result` | `no_result` |
+| Samba, SMBv1 off, only 139 open | `ran` | | `no_result` | |
+
+The report lists the last two as coverage gaps and the first as none. Not verified: the lab's own test run, a Windows host.

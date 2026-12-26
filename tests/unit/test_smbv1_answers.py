@@ -34,7 +34,9 @@ CHECK = builtin_plugins("smbv1_*.py")["smbv1-enabled"]
 MODULE = sys.modules[type(CHECK).__module__]
 REQUEST: bytes = MODULE.NEGOTIATE
 SMB = Service(port=445, proto="tcp", state="open", name="microsoft-ds")
-NO_LIST = "No dialects accepted. Something may be blocking the responses"  # Nmap 7.94
+# What Nmap 7.94 prints when nothing gets through, and when only SMBv1 does not.
+NO_LIST = "No dialects accepted. Something may be blocking the responses"
+SMB2_ONLY = "dialects: 2:0:2 2:1:0 3:0:0 3:0:2 3:1:1"
 WAIT = 0.3
 
 type Behaviour = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
@@ -106,7 +108,14 @@ class Context(LiveProbeContext):
         return self._net.tcp_session(self._address, self.real_port, check=self._check)
 
 
-async def scan(port: int, monkeypatch: pytest.MonkeyPatch) -> tuple[HostResult, ReplayContext]:
+@pytest.fixture(params=[NO_LIST, SMB2_ONLY], ids=["no-list", "smb2-list"])
+def nmap_says(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+async def scan(
+    port: int, monkeypatch: pytest.MonkeyPatch, nmap_says: str = SMB2_ONLY
+) -> tuple[HostResult, ReplayContext]:
     """One engine run of the check against ``port``, and its transcript for replay."""
     monkeypatch.setattr(MODULE, "WAIT", WAIT)
     guard = make_guard(["127.0.0.1"])
@@ -115,7 +124,7 @@ async def scan(port: int, monkeypatch: pytest.MonkeyPatch) -> tuple[HostResult, 
     recorded: list[RecordingContext] = []
 
     async def nse(*_: object) -> dict[str, str]:
-        return {"smb-protocols": NO_LIST}
+        return {"smb-protocols": nmap_says}
 
     def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
         live = Context(net, client, host.address, service, plugin.meta.id, nse=nse)
@@ -170,10 +179,10 @@ UNCLEAR = "the answer to an SMBv1 negotiate request neither accepts nor refuses 
     ],
 )
 async def test_no_readable_answer_is_a_gap(
-    behave: Behaviour, detail: str, monkeypatch: pytest.MonkeyPatch
+    behave: Behaviour, detail: str, nmap_says: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with server(behave) as (port, seen):
-        result, replay = await scan(port, monkeypatch)
+        result, replay = await scan(port, monkeypatch, nmap_says)
     [run] = result.checks
     assert (run.status, result.findings) == ("no_result", [])
     assert run.detail.startswith(detail)
@@ -195,10 +204,10 @@ async def test_no_readable_answer_is_a_gap(
     ],
 )
 async def test_a_refusal_or_a_closed_connection_is_no_finding(
-    behave: Behaviour, monkeypatch: pytest.MonkeyPatch
+    behave: Behaviour, nmap_says: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with server(behave) as (port, seen):
-        result, replay = await scan(port, monkeypatch)
+        result, replay = await scan(port, monkeypatch, nmap_says)
     [run] = result.checks
     assert (run.status, run.detail, result.findings) == ("ran", "", [])
     assert seen == [REQUEST]

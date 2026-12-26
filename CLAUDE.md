@@ -251,12 +251,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
   `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
   not finish are a coverage gap").
-- Silent SMB (2026-12-26): the own request of `smbv1-enabled` gives no finding only for a refusal or
-  a connection the server ended (a reset too: that is how Windows does it); silence and unreadable
-  answers are `no_result`. `Session.timed_out` tells a timed-out read from a closed connection. Still
-  open: a filter that drops only SMBv1 while Nmap lists SMB2 dialects, and `smb-ms17-010`, which
-  takes silence for "no SMBv1". Scanned in network namespaces; not in the lab (decision log "A
-  silent SMB server has not refused SMBv1").
+- Silent SMB (2026-12-26): `smbv1-enabled` sends its own request on 445 whenever Nmap's list does not
+  show SMBv1, and gives no finding only for a refusal or a connection the server ended (a reset too:
+  that is how Windows does it); silence and unreadable answers are `no_result`. `Session.timed_out`
+  tells a timed-out read from a closed connection. A per-host check's answer also settles the ports
+  before it (139 when 445 answered). Still open: `smb-ms17-010` takes silence for "no SMBv1".
+  Scanned in network namespaces; not in the lab (decision log "A silent SMB server has not refused
+  SMBv1").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

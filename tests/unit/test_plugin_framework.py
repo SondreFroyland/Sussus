@@ -517,24 +517,61 @@ async def test_a_per_host_check_runs_once_per_host() -> None:
     assert retried.runs == 2
 
 
-async def test_no_result_is_a_coverage_gap_and_a_per_host_check_moves_on() -> None:
+@pytest.mark.parametrize("why", [NoResult("script printed nothing"), ConnectionResetError()])
+async def test_a_per_host_check_that_cannot_tell_moves_on(why: Exception) -> None:
     smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
 
-    class CannotTellOn139(Finds):
+    silent = {139}
+
+    class CannotTell(Finds):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port in silent:
+                raise why
+            return await super().run(ctx)
+
+    # The answer on 445 stands for the host: 139 is no gap, as if 445 had come first.
+    # Another check's gap on 139 stays.
+    other = Raising(NoResult("cannot tell"), "other")
+    other.meta = other.meta.model_copy(update={"applies_to": CannotTell.meta.applies_to})
+    host = Host(address="10.20.0.5", services=smb)
+    result = await engine(CannotTell(), other).check_host(host)
+    assert [f.port for f in result.findings if f.plugin_id == "per-host"] == [445]
+    assert [(r.port, r.status, r.detail) for r in result.checks if r.plugin_id == "per-host"] == [
+        (139, "ran", "answered for the host on port 445"),
+        (445, "ran", ""),
+    ]
+    assert [(r.port, r.status) for r in result.checks if r.plugin_id == "other"] == [
+        (139, "no_result"),
+        (445, "no_result"),
+    ]
+    assert result.notes == [
+        "other on 10.20.0.5:139: no result (cannot tell)",
+        "other on 10.20.0.5:445: no result (cannot tell)",
+    ]
+
+    # No port answers: every one is a gap.
+    silent.add(445)
+    result = await engine(CannotTell()).check_host(host)
+    assert [(r.port, r.status) for r in result.checks] == [(139, "no_result"), (445, "no_result")]
+    assert len(result.notes) == 2
+
+
+async def test_a_plugin_error_on_an_earlier_port_stays_visible() -> None:
+    smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
+
+    class Buggy(Finds):
         meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
 
         async def run(self, ctx: ProbeContext) -> list[Observation]:
             if ctx.service.port == 139:
-                raise NoResult("script printed nothing")
+                raise KeyError("x")
             return await super().run(ctx)
 
-    result = await engine(CannotTellOn139()).check_host(Host(address="10.20.0.5", services=smb))
-    assert [f.port for f in result.findings] == [445]
-    assert [(r.port, r.status, r.detail) for r in result.checks] == [
-        (139, "no_result", "script printed nothing"),
-        (445, "ran", ""),
-    ]
-    assert result.notes == ["per-host on 10.20.0.5:139: no result (script printed nothing)"]
+    result = await engine(Buggy()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [(r.port, r.status) for r in result.checks] == [(139, "error"), (445, "ran")]
+    assert result.notes == ["per-host on 10.20.0.5:139: plugin error (KeyError)"]
 
 
 async def test_no_result_does_not_count_as_a_silent_port() -> None:

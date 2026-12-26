@@ -151,10 +151,6 @@ class MsrcData:
         self.synced = bool(db.sync_state("msrc").last_success)
         self.kev_known = bool(db.sync_state("kev").last_success)
         self.month = db.newest_windows_month()
-        # On any release, so that a finding's id does not depend on what a login showed.
-        self.openssh_exploited = sorted(
-            c for c in db.windows_component_cves(OPENSSH_COMPONENT) if db.kev(c) is not None
-        )
         self._read: dict[tuple[str, str], ReleaseData | None] = {}
 
     def release(self, key: str, arch: str) -> ReleaseData | None:

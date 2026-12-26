@@ -131,14 +131,17 @@ WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     restart, for none of the finding's CVEs, or because the login reached another machine
     than the network's and the older login's
     -> not re-tested [``updates_not_judged``] with the reason; the newer login did not read
-    everything, or that scan had no catalogue from CISA, and its finding for the same build
-    names no other exploited CVE
+    everything, or that scan had no catalogue from CISA or older data from Microsoft, and
+    its finding for the same build (or the same .NET Framework) names no other exploited CVE
     (``matching/windows_gaps.py::says_no_more``) -> unchanged; the host still has a
     finding of the same kind -> closed [``replaced``]: another build or another set of
     exploited CVEs makes another finding, and the flaws may still be there; otherwise
     closed [``check_ran``]. In both cases ``detail`` names the CVEs of the old finding
     that the newer scan could not decide, also those of a .NET Framework that was updated
     with Windows then and is not now.
+SE. ``os-eol`` of a Linux host, and the newer scan's database did not have the
+    same release in endoflife.date's data (``matching.eol_checked`` is false; null in
+    a scan from before that was recorded) -> not re-tested [``support_not_judged``].
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
@@ -157,8 +160,8 @@ reason when only the older login saw the host's Extended Security Updates (``esu
 
 ``windows-openssh-outdated`` follows the rules above by its own check run. A finding of
 the same kind on the same port, with another version or other exploited CVEs, closes it
-as [``replaced``]. One that names no exploited CVE is the older finding of the same version,
-whatever its id: the id names those of Windows' own server.
+as [``replaced``]. One that names no other exploited CVE than the older finding of the same
+version is that finding, unchanged: the flaws it names depend on what was read of Windows.
 
 A host's Windows end-of-life finding comes from the network in one scan and from
 a login in another, with different ids. When the two builds can be one machine
@@ -173,7 +176,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -183,6 +186,7 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
+    OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
     UPSTREAM_PLUGIN_ID,
@@ -206,6 +210,7 @@ from sussus.matching.windows_gaps import (
 from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.matching.windows_openssh import exploited_in
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -312,28 +317,18 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
 
-    # Windows end of life: from the network in one scan, from a login in the other.
-    windows_eol = [
-        f
-        for fid, f in old_by_id.items()
-        if f.plugin_id == WINDOWS_EOL_PLUGIN_ID and fid not in new_by_id
-    ]
+    left = by_kind(f for fid, f in old_by_id.items() if fid not in new_by_id)
     paired: set[str] = set()
 
     entries: list[DiffEntry] = []
     for fid, finding in new_by_id.items():
         previous = old_by_id.get(fid)
-        if previous is None and finding.plugin_id == WINDOWS_EOL_PLUGIN_ID:
-            previous = next(
-                (f for f in windows_eol if f.host == finding.host and same_windows(f, finding)),
-                None,  # another release, not another view of the same
-            )
-            if previous is not None:
-                paired.add(previous.id)
         if previous is None:
-            previous = _read_less(finding, old, new)
+            kind = left.get((finding.host, finding.plugin_id), [])
+            previous = next((f for f in kind if says_again(finding, new, f, old)), None)
             if previous is not None:
                 paired.add(previous.id)
+                kind.remove(previous)
         if previous is not None:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
         else:
@@ -345,21 +340,32 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
 
 
-def _read_less(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> Finding | None:
-    """The older scan's finding that ``f`` is a part of, when the newer scan read less, or that
-    it repeats."""
-    if f.plugin_id == OPENSSH_PLUGIN_ID and not f.kev:
-        # The id names the exploited flaws of Windows' own server, also when ``f`` has none.
-        same = (f.host, f.port, f.proto, f.plugin_id, f.title)
-        return next(
-            (g for g in old.findings if (g.host, g.port, g.proto, g.plugin_id, g.title) == same),
-            None,
-        )
-    record = new.ssh_hosts.get(f.host)
-    if record is None:
-        return None
-    before = old.ssh_hosts.get(f.host) or {}
-    return next((g for g in old.findings if says_no_more(f, record, g, before)), None)
+def by_kind(findings: Iterable[Finding]) -> dict[tuple[str, str], list[Finding]]:
+    """Findings by host and check."""
+    kinds: dict[tuple[str, str], list[Finding]] = {}
+    for f in findings:
+        kinds.setdefault((f.host, f.plugin_id), []).append(f)
+    return kinds
+
+
+def says_again(f: Finding, scan: ScanSnapshot, known: Finding, earlier: ScanSnapshot) -> bool:
+    """Whether ``f`` of ``scan`` says nothing that ``known`` of an earlier scan did not. Their
+    ids can differ: one scan read less, or one saw Windows from the network only."""
+    if f.id == known.id:
+        return True
+    if f.host != known.host or f.plugin_id != known.plugin_id:
+        return False
+    if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
+        return same_windows(f, known)  # another release is not another view of the same
+    if f.plugin_id == OPENSSH_PLUGIN_ID:
+        return _same_server(f, known) and exploited_in(f) <= exploited_in(known)
+    record, before = (s.ssh_hosts.get(f.host) or {} for s in (scan, earlier))
+    return says_no_more(f, record, known, before)
+
+
+def _same_server(f: Finding, other: Finding) -> bool:
+    """Whether two ``windows-openssh-outdated`` findings are of one server and version."""
+    return (f.host, f.proto, f.port, f.title) == (other.host, other.proto, other.port, other.title)
 
 
 def _guessed(f: Finding) -> tuple[str, ...]:
@@ -378,6 +384,12 @@ def _answers(f: Finding, scan: ScanSnapshot) -> list[str]:
     matching = (scan.ssh_hosts.get(f.host) or {}).get("matching") or {}
     answered = matching.get("answered") or {}
     return [str(answered[c]) for c in cves] if cves and all(c in answered for c in cves) else []
+
+
+def held_back(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
+    """Whether ``f`` of ``new`` may be there only because its login read less than the one of
+    ``old``: nobody knows yet whether it is news."""
+    return _returned(f, old, new) == "answered_before"
 
 
 def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
@@ -584,8 +596,13 @@ def _ssh_gone(
         for key, needed in (("installation_type", "win-type"), ("edition", "win-edition")):
             if not info.get(key):
                 return not_retested("command_failed", needed)
-        if not matching.get("eol_checked"):
-            return not_retested("support_not_judged", str(matching.get("release") or ""))
+    if (windows and not matching.get("eol_checked")) or (
+        f.plugin_id == OS_EOL_PLUGIN_ID and matching.get("eol_checked") is False
+    ):
+        release = str(matching.get("release") or "")
+        was = str(((old.ssh_hosts.get(f.host) or {}).get("matching") or {}).get("release") or "")
+        if windows or was in ("", release):  # another release has taken the finding's place
+            return not_retested("support_not_judged", release)
     if f.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID):
         return _windows_updates_gone(f, old, new, not_retested)
     kernel_sources = matching.get("kernel_sources") or []
@@ -601,9 +618,18 @@ def _ssh_gone(
 
 
 def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
-    """Whether the login of ``earlier``, which lacks ``f`` of ``scan``, showed that the host
-    did not have it then: the coverage rules for a login's findings, asked backwards."""
-    record, before = scan.ssh_hosts[f.host], earlier.ssh_hosts.get(f.host) or {}
+    """Whether ``earlier``, which lacks ``f`` of ``scan``, showed that the host did not have it
+    then: the coverage rules for a login's findings, asked backwards."""
+    if f.plugin_id == OPENSSH_PLUGIN_ID:
+        where = (f.host, f.proto, f.port, f.plugin_id)
+        ran = any(
+            r.status == "ran" and (r.host, r.proto, r.port, r.plugin_id) == where
+            for r in earlier.check_runs
+        )
+        # With other exploited flaws it may only have known less of the server.
+        same = any(_same_server(f, g) for g in earlier.findings if g.plugin_id == f.plugin_id)
+        return ran and not same
+    record, before = (s.ssh_hosts.get(f.host) or {} for s in (scan, earlier))
     if read_another(f, record, before):
         return True
     if any(says_no_more(g, before, f, record) for g in earlier.findings):

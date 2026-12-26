@@ -10,6 +10,7 @@ import stat
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +19,16 @@ import yaml
 
 from sussus.audit.log import verify_audit_log
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Evidence, Finding, Severity
+from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.matching.windows_host import same_windows
 from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service.schedule import (
+    HELD_BACK,
     ScheduleSetup,
     _login_problems,
-    _seen_at_last_login,
+    _news,
     add_schedule,
     remove_schedule,
     run_schedule,
@@ -503,11 +506,25 @@ def _ssh_finding(key: str, plugin_id: str, via: str, *cves: str) -> Finding:
     )
 
 
-def _told(store: EngagementStore, old: ScanSnapshot, new: ScanSnapshot) -> list[str]:
+def _told(store: EngagementStore, new: ScanSnapshot) -> list[str]:
+    """What the notice of ``new`` names, after the notices of the runs before it."""
+    told: list[Finding] = []
+    runs = [s.id for s in store.scans("E")]
+    for before, scan_id in pairwise(runs[: runs.index(new.scan.id) + 1]):
+        if HELD_BACK in store.scan_info(scan_id) and scan_id != new.scan.id:
+            continue
+        old, now = (ScanSnapshot.from_store(store, i) for i in (before, scan_id))
+        told, held = _news(store, "E", "nightly", diff_scans(old, now), now)
+        store.update_scan_info(scan_id, **{HELD_BACK: held})
     item = notice.Notice(local(3), "E", "nightly")
-    known = _seen_at_last_login(store, "E", "nightly", old, new)
-    notice.changes(item, diff_scans(old, new), old.hosts, new.hosts, {}, Severity.LOW, known)
+    notice.changes(item, told, new.hosts, new.hosts, {}, Severity.LOW)
     return [f["id"] for f in item.new_findings]
+
+
+def _away(store: EngagementStore) -> ScanSnapshot:
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.update_scan_info(scan, schedule="nightly")
+    return ScanSnapshot.from_store(store, scan)
 
 
 def test_a_failed_login_makes_nothing_look_new(tmp_path: Path) -> None:
@@ -516,17 +533,17 @@ def test_a_failed_login_makes_nothing_look_new(tmp_path: Path) -> None:
     fresh = _ssh_finding("fresh", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-3")
     guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
     other = _ssh_finding("other", "windows-kev", "windows-version", "CVE-2026-4")
-    first = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
+    _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
     second = _ssh_run(store, "auth_failed", [guess, other])
     # Only the login that failed brings the first guess back; the other one is news.
-    assert _told(store, first, second) == ["other"]
+    assert _told(store, second) == ["other"]
     # The login works again: what the last run that logged in had seen is not new.
     third = _ssh_run(store, "ok", [missing, fresh], answered={"CVE-2026-2": "fixed"})
-    assert _told(store, second, third) == ["fresh"]
+    assert _told(store, third) == ["fresh"]
     # Without an earlier login all of it is.
     alone = EngagementStore(tmp_path / "f.sqlite")
-    before = _ssh_run(alone, "auth_failed", [])
-    assert sorted(_told(alone, before, _ssh_run(alone, "ok", [missing, fresh]))) == [
+    _ssh_run(alone, "auth_failed", [])
+    assert sorted(_told(alone, _ssh_run(alone, "ok", [missing, fresh]))) == [
         "fresh",
         "missing",
     ]
@@ -540,22 +557,22 @@ def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
     guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
     first = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
     second = _ssh_run(store, "ok", [guess], "connection_lost")
-    assert _told(store, first, second) == []
+    assert _told(store, second) == []
     assert _login_problems(first) == {}
     assert _login_problems(second) == {SSH_HOST: "win-ubr: connection_lost"}
     # Two in a row: the last whole login counts.
-    third = _ssh_run(store, "ok", [guess], "connection_lost")
+    _ssh_run(store, "ok", [guess], "connection_lost")
     fourth = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
-    assert _told(store, third, fourth) == []
+    assert _told(store, fourth) == []
     # A login that did not read the package list left the CVEs open.
     unsure = {"checked": True, "undecided": [{"cve": "CVE-2026-1", "why": "kind_unknown"}]}
-    fifth = _ssh_run(store, "ok", [], updates=unsure)
-    assert _told(store, fifth, _ssh_run(store, "ok", [missing])) == []
+    _ssh_run(store, "ok", [], updates=unsure)
+    assert _told(store, _ssh_run(store, "ok", [missing])) == []
     # The same on a release without hotpatches, where only .NET Framework needs the list.
     dotnet = _ssh_finding("dotnet", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-3")
     _ssh_run(store, "ok", [dotnet])
-    seventh = _ssh_run(store, "ok", [], complete=False)
-    assert _told(store, seventh, _ssh_run(store, "ok", [dotnet])) == []
+    _ssh_run(store, "ok", [], complete=False)
+    assert _told(store, _ssh_run(store, "ok", [dotnet])) == []
     store.close()
 
 
@@ -574,17 +591,17 @@ def test_a_login_that_read_less_makes_nothing_look_new(tmp_path: Path) -> None:
         return _ssh_finding("+".join(cves), "windows-update-missing", "ssh:win-build", *cves)
 
     whole = missing("CVE-2026-1", "CVE-2026-2")
-    first = run([whole], 2)
+    run([whole], 2)
     second = run([missing("CVE-2026-2")], 1, complete=False)
-    assert _told(store, first, second) == []
-    third = _ssh_run(store, "auth_failed", [])
+    assert _told(store, second) == []
+    _ssh_run(store, "auth_failed", [])
     fourth = run([missing("CVE-2026-1")], 1, complete=False)
-    assert _told(store, third, fourth) == []
+    assert _told(store, fourth) == []
     fifth = run([whole], 2)
-    assert _told(store, fourth, fifth) == []
+    assert _told(store, fifth) == []
     # A third flaw is exploited now.
     sixth = run([missing("CVE-2026-2", "CVE-2026-3")], 2, complete=False)
-    assert _told(store, fifth, sixth) == ["CVE-2026-2+CVE-2026-3"]
+    assert _told(store, sixth) == ["CVE-2026-2+CVE-2026-3"]
     store.close()
 
 
@@ -594,18 +611,18 @@ def test_a_finding_that_came_back_is_told_when_the_logins_could_see_it(tmp_path:
     missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
     updates = {"checked": True, "undecided": []}
     _ssh_run(store, "ok", [missing], complete=False, updates=updates)
-    second = _ssh_run(store, "ok", [], complete=False, updates=updates)
+    _ssh_run(store, "ok", [], complete=False, updates=updates)
     third = _ssh_run(store, "ok", [missing], complete=False, updates=updates)
-    assert _told(store, second, third) == ["missing"]
+    assert _told(store, third) == ["missing"]
     # Server 2016: without the version of .NET Framework they were not all judged.
     unread = {"checked": False, "reason": "not_read"}
     in_windows = {"checked": False, "reason": "in_windows", "missing_in_windows": ["CVE-2026-1"]}
     for release, told in (("windows:server-2016", []), ("windows:server-2019", ["missing"])):
         _ssh_run(store, "ok", [missing], updates=updates)
-        gone = _ssh_run(store, "ok", [], updates=updates, dotnet=unread, release=release)
+        _ssh_run(store, "ok", [], updates=updates, dotnet=unread, release=release)
         also = unread if told else in_windows
         back = _ssh_run(store, "ok", [missing], updates=updates, dotnet=also)
-        assert _told(store, gone, back) == told
+        assert _told(store, back) == told
     store.close()
 
 
@@ -616,8 +633,8 @@ def test_an_update_that_was_rolled_back_is_told_after_an_incomplete_login(tmp_pa
     for between, told in ((6019, ["missing"]), (5499, [])):
         _ssh_run(store, "ok", [missing], revision=5499)
         # The list of packages was not read; the build was.
-        second = _ssh_run(store, "ok", [], complete=False, revision=between, updates=unsure)
-        assert _told(store, second, _ssh_run(store, "ok", [missing], revision=5499)) == told
+        _ssh_run(store, "ok", [], complete=False, revision=between, updates=unsure)
+        assert _told(store, _ssh_run(store, "ok", [missing], revision=5499)) == told
     # .NET Framework: another update than either of the two that could be the one running.
     dotnet = _ssh_finding("dotnet", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-3")
     has: dict[str, Any] = {
@@ -630,8 +647,8 @@ def test_an_update_that_was_rolled_back_is_told_after_an_incomplete_login(tmp_pa
     for older, left, told in ((4700, waits, []), (None, [], ["dotnet"])):
         _ssh_run(store, "ok", [dotnet], dotnet=has)
         newer = {"revision": 4813, "older_revision": older, "undecided": left}
-        second = _ssh_run(store, "ok", [], dotnet=has | newer)
-        assert _told(store, second, _ssh_run(store, "ok", [dotnet], dotnet=has)) == told
+        _ssh_run(store, "ok", [], dotnet=has | newer)
+        assert _told(store, _ssh_run(store, "ok", [dotnet], dotnet=has)) == told
     store.close()
 
 
@@ -639,39 +656,156 @@ def test_poorer_data_for_one_night_makes_nothing_look_new(tmp_path: Path) -> Non
     store = EngagementStore(tmp_path / "e.sqlite")
     missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
     updates = {"checked": True, "undecided": [], "source_month": "2026-12", "exploited": 1}
-    first = _ssh_run(store, "ok", [missing], updates=updates)
+    _ssh_run(store, "ok", [missing], updates=updates)
     # Microsoft's data was a month older: the finding was not there, and had not gone.
     older = updates | {"source_month": "2026-11"}
     second = _ssh_run(store, "ok", [], updates=older)
     third = _ssh_run(store, "ok", [missing], updates=updates)
-    assert _told(store, first, second) == _told(store, second, third) == []
+    assert _told(store, second) == _told(store, third) == []
     # Without CISA's catalogue the finding has another id, because it names no exploited CVE.
     unnamed = _ssh_finding("unnamed", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
     fourth = _ssh_run(store, "ok", [unnamed], updates=updates | {"exploited": None})
     assert [e.change.value for e in diff_scans(third, fourth).entries] == ["unchanged"]
     fifth = _ssh_run(store, "ok", [missing], updates=updates)
-    assert _told(store, third, fourth) == _told(store, fourth, fifth) == []
+    assert _told(store, fourth) == _told(store, fifth) == []
+    # A host further behind has the finding with older data too, with fewer flaws.
+    fewer = _ssh_finding("fewer", "windows-update-missing", "ssh:win-build", "CVE-2026-0")
+    sixth = _ssh_run(store, "ok", [fewer], updates=older | {"exploited": 0})
+    assert [e.change.value for e in diff_scans(fifth, sixth).entries] == ["unchanged"]
+    again = _ssh_run(store, "ok", [missing], updates=updates)
+    assert _told(store, sixth) == _told(store, again) == []
     # A flaw that CISA added in the meantime is news.
     _ssh_run(store, "ok", [unnamed], updates=updates | {"exploited": None})
     more = _ssh_finding("more", "windows-update-missing", "ssh:win-build", "CVE-2026-2")
     seventh = _ssh_run(store, "ok", [more], updates=updates)
-    assert _told(store, fourth, seventh) == ["more"]
+    assert _told(store, seventh) == ["more"]
+    store.close()
+
+
+def test_dotnet_is_the_same_when_windows_was_updated_on_a_poorer_night(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    named = _ssh_finding("named", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-1")
+    plain = named.model_copy(update={"id": "plain"})
+    dotnet = {"checked": True, "undecided": [], "version": "4.8", "revision": 4700, "exploited": 1}
+    _ssh_run(store, "ok", [named], dotnet=dotnet, revision=5870)
+    for revision, told in ((4700, []), (4614, ["plain"])):
+        # No catalogue from CISA that night.
+        poorer = dotnet | {"exploited": None, "revision": revision}
+        updated = _ssh_run(store, "ok", [plain], dotnet=poorer, revision=6019)
+        assert _told(store, updated) == told
+        named_again = _ssh_run(store, "ok", [named], dotnet=dotnet, revision=6019)
+        assert _told(store, named_again) == (["named"] if told else [])
     store.close()
 
 
 def test_a_login_that_missed_the_extended_updates_makes_no_news(tmp_path: Path) -> None:
-    store = EngagementStore(tmp_path / "e.sqlite")
+    """The finding is there only because the login broke off before it saw them (esu None)."""
     ended = _ssh_finding("ended", "windows-eol", "ssh:win-build")
-    first = _ssh_run(store, "ok", [], eol_checked=True, esu=True)
-    second = _ssh_run(store, "ok", [ended], "timeout", eol_checked=True)
-    assert [e.reason for e in diff_scans(first, second).entries] == ["answered_before"]
-    third = _ssh_run(store, "auth_failed", [])
-    fourth = _ssh_run(store, "ok", [ended], "timeout", eol_checked=True)
-    assert _told(store, first, second) == _told(store, third, fourth) == []
-    # The host has them no more, or their last day has passed.
-    _ssh_run(store, "ok", [], eol_checked=True, esu=True)
-    last = _ssh_run(store, "ok", [ended], eol_checked=True, esu=False)
-    assert _told(store, first, last) == ["ended"]
+    for between in (0, 1):
+        store = EngagementStore(tmp_path / f"{between}.sqlite")
+        first = _ssh_run(store, "ok", [], eol_checked=True, esu=True)
+        for _ in range(between):
+            assert _told(store, _ssh_run(store, "auth_failed", [])) == []
+        for _ in range(2):
+            broken = _ssh_run(store, "ok", [ended], "timeout", eol_checked=True)
+            assert _told(store, broken) == []
+        assert [e.reason for e in diff_scans(first, broken).entries] == ["answered_before"]
+        # Whole again: the host still gets them, or it does not.
+        assert _told(store, _ssh_run(store, "ok", [], eol_checked=True, esu=True)) == []
+        assert _told(store, _ssh_run(store, "ok", [ended], "timeout", eol_checked=True)) == []
+        for told in (["ended"], []):  # once
+            last = _ssh_run(store, "ok", [ended], eol_checked=True, esu=False)
+            assert _told(store, last) == told
+        store.close()
+
+
+def _seen_from_the_network(key: str) -> Finding:
+    return _ssh_finding(key, "windows-eol", "windows-version")
+
+
+@pytest.mark.parametrize("nights", [1, 3])
+@pytest.mark.parametrize("read", ["nothing", "part", "away"])
+def test_an_end_of_support_is_told_when_the_login_works_again(
+    tmp_path: Path, nights: int, read: str
+) -> None:
+    """Support ends on a night when the login fails. The network's finding is not told, since
+    the last login said otherwise, and the login's own finding is told once it can judge."""
+    store = EngagementStore(tmp_path / "e.sqlite")
+    network = _seen_from_the_network("network")
+    ended = _ssh_finding("ended", "windows-eol", "ssh:win-build").model_copy(
+        update={"evidence": Evidence(summary="The host's registry says build 20348.6019 (x).")}
+    )
+    assert same_windows(ended, network)
+    _ssh_run(store, "ok", [], eol_checked=True)
+    for _ in range(nights):
+        if read == "nothing":
+            now = _ssh_run(store, "auth_failed", [network])
+        elif read == "part":
+            now = _ssh_run(store, "ok", [network], "timeout", eol_checked=False)
+        else:
+            now = _away(store)
+        assert _told(store, now) == []
+    for told in (["ended"], []):
+        assert _told(store, _ssh_run(store, "ok", [ended], eol_checked=True)) == told
+    # Another poor night, and the finding is known.
+    assert _told(store, _ssh_run(store, "auth_failed", [network])) == []
+    assert _told(store, _ssh_run(store, "ok", [ended], eol_checked=True)) == []
+    store.close()
+
+
+def test_a_guess_that_a_login_leaves_open_is_told_after_a_failed_login(tmp_path: Path) -> None:
+    """The host's update was taken back: the login that worked had answered the guess, and
+    the next one that works cannot."""
+    store = EngagementStore(tmp_path / "e.sqlite")
+    guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
+    _ssh_run(store, "ok", [], answered={"CVE-2026-2": "fixed"})
+    assert _told(store, _ssh_run(store, "auth_failed", [guess])) == []
+    updates = {"checked": True, "undecided": [{"cve": "CVE-2026-2", "why": "separate"}]}
+    for told in (["guess"], []):
+        assert _told(store, _ssh_run(store, "ok", [guess], updates=updates)) == told
+    store.close()
+
+
+def _openssh(*exploited: str, cves: tuple[str, ...] = ("CVE-2026-9",)) -> Finding:
+    """What matching/windows_openssh.py writes: the exploited flaws first, and named in the id."""
+    text = f"Flaws, {len(exploited)} of them exploited in the wild (CISA KEV): x."
+    return _ssh_finding(f"ssh {'+'.join(exploited)}", "windows-openssh-outdated", "").model_copy(
+        update={
+            "port": 22,
+            "title": "OpenSSH server for Windows without updates (version 8.1)",
+            "cve": (*exploited, *cves),
+            "kev": bool(exploited),
+            "description": text if exploited else "Flaws.",
+        }
+    )
+
+
+def test_a_newly_exploited_flaw_of_the_openssh_server_is_told_once(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+
+    def told(status: str, *findings: Finding) -> list[str]:
+        scan = _ssh_run(store, status, list(findings))
+        store.save_check_runs(
+            scan.scan.id,
+            [CheckRun(host=SSH_HOST, port=22, plugin_id="windows-openssh-outdated", status="ran")],
+        )
+        return _told(store, scan)
+
+    told("ok", _openssh())
+    # CISA adds a flaw on a night when the login fails: the release is not known, so the
+    # finding names no flaw at all.
+    assert told("auth_failed", _openssh(cves=())) == []
+    assert told("ok", _openssh("CVE-2026-1")) == ["ssh CVE-2026-1"]
+    # A night without the login, or without CISA's catalogue.
+    assert told("auth_failed", _openssh(cves=())) == told("ok", _openssh("CVE-2026-1")) == []
+    assert told("ok", _openssh()) == told("ok", _openssh("CVE-2026-1")) == []
+    # A night when the host was away: nobody looked.
+    assert _told(store, _away(store)) == told("ok", _openssh("CVE-2026-1")) == []
+    # One more flaw is exploited.
+    assert told("ok", _openssh("CVE-2026-1", "CVE-2026-3")) == ["ssh CVE-2026-1+CVE-2026-3"]
+    # The server was updated, and an old one is back.
+    assert told("ok") == []
+    assert told("ok", _openssh("CVE-2026-1")) == ["ssh CVE-2026-1"]
     store.close()
 
 
@@ -712,15 +846,16 @@ def test_a_linux_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> 
     everything = [tar, paths]
     run(everything)
     for broken, left in (("dpkg", [paths]), ("world-writable", [tar])):
-        second = run(left, broken)
-        assert _told(store, second, run(everything)) == []
+        run(left, broken)
+        assert _told(store, run(everything)) == []
         # What is really new the night after is told, and only that.
         run(left, broken)
-        assert _told(store, second, run([*everything, bash])) == ["bash"]
+        assert _told(store, run([*everything, bash])) == ["bash"]
         run(everything)  # bash is updated
     # Each was really gone for a night, which the login of that night could see.
     for f in everything:
-        assert _told(store, run([g for g in everything if g is not f]), run(everything)) == [f.id]
+        run([g for g in everything if g is not f])
+        assert _told(store, run(everything)) == [f.id]
     store.close()
 
 
@@ -729,10 +864,9 @@ def test_the_login_findings_of_a_host_that_was_away_are_not_new(tmp_path: Path) 
     missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
     guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
     _ssh_run(store, "ok", [missing, guess])
-    away = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
-    store.update_scan_info(away, schedule="nightly")
+    _away(store)
     back = _ssh_run(store, "ok", [missing, guess])
-    assert _told(store, ScanSnapshot.from_store(store, away), back) == ["guess"]
+    assert _told(store, back) == ["guess"]
     store.close()
 
 

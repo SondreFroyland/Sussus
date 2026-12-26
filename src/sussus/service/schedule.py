@@ -11,17 +11,27 @@ A run never asks anything: every secret it needs is in a file the operator chose
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
-from sussus.findings.models import Severity
-from sussus.matching.windows_gaps import esu_not_read, says_no_more
-from sussus.report.diff import ScanSnapshot, diff_scans, shown_gone
+from sussus.findings.models import Finding, Severity
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.report.diff import (
+    Change,
+    DiffResult,
+    ScanSnapshot,
+    by_kind,
+    diff_scans,
+    held_back,
+    says_again,
+    shown_gone,
+)
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
 from sussus.schedule.model import Schedule, ScheduleError
@@ -287,39 +297,70 @@ def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
     return problems
 
 
-def _seen_at_last_login(
-    store: EngagementStore, engagement_id: str, name: str, old: ScanSnapshot, new: ScanSnapshot
-) -> set[str]:
-    """Ids of findings from a login that the diff calls new and that are not: the last run
-    whose login could tell had them already."""
-    before = {f.id for f in old.findings}
-    left = [
-        f
-        for f in new.findings
-        if f.via.startswith("ssh:") and f.id not in before and f.host in new.ssh_hosts
-    ]
+HELD_BACK = "held_back"  # in a run's scan_info: ids of findings its notice left open
+
+
+@dataclass(frozen=True)
+class _Run:
+    """An earlier run of the schedule."""
+
+    snapshot: ScanSnapshot
+    findings: dict[tuple[str, str], list[Finding]]  # by host and check
+    held: frozenset[str]
+
+
+def _news(
+    store: EngagementStore, engagement_id: str, name: str, diff: DiffResult, new: ScanSnapshot
+) -> tuple[list[Finding], list[str]]:
+    """The findings to tell, and the ids of those held back: a login that read less than an
+    earlier one makes findings appear that may not be news. They are asked about again in the
+    next run, against the last run that did not hold them back, so that a poor night delays
+    news and does not lose it."""
+    scans = [s.id for s in store.scans(engagement_id)]
     earlier = [
-        scan.id
-        for scan in store.scans(engagement_id)
-        if scan.id not in (old.scan.id, new.scan.id)
-        and store.scan_info(scan.id).get("schedule") == name
+        scan_id
+        for scan_id in reversed(scans[: scans.index(new.scan.id)])
+        if store.scan_info(scan_id).get("schedule") == name
     ]
-    seen: set[str] = set()
-    for scan_id in (old.scan.id, *reversed(earlier)):
-        if not left:
+
+    @cache
+    def read(scan_id: str) -> _Run:
+        snapshot = ScanSnapshot.from_store(store, scan_id)
+        held = map(str, snapshot.info.get(HELD_BACK) or ())
+        return _Run(snapshot, by_kind(snapshot.findings), frozenset(held))
+
+    told, held = [], []
+    for entry in diff.entries:
+        previous = entry.previous
+        again = previous is not None and previous.id in read(diff.old.id).held
+        if entry.change is not Change.NEW and not (entry.change is Change.UNCHANGED and again):
+            continue
+        standing = _standing(entry.finding, new, map(read, earlier))
+        if standing == "news":
+            told.append(entry.finding)
+        elif standing == "held":
+            held.append(entry.finding.id)
+    return told, held
+
+
+def _standing(f: Finding, new: ScanSnapshot, runs: Iterable[_Run]) -> str:
+    """Whether ``f`` is "news", "known" from an earlier run, or to be "held" back. ``runs``: the
+    newest first. A login's finding is compared with the last run that could tell, others with
+    the last run."""
+    for run in runs:
+        kind = run.findings.get((f.host, f.plugin_id), [])
+        same = [g.id for g in kind if says_again(f, new, g, run.snapshot)]
+        if same:
+            if any(i not in run.held for i in same):
+                return "known"
+            continue  # that run did not know either
+        if held_back(f, run.snapshot, new):
+            return "held"
+        if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
             break
-        earlier_scan = ScanSnapshot.from_store(store, scan_id)
-        still = []
-        for f in left:
-            record, before_it = new.ssh_hosts[f.host], earlier_scan.ssh_hosts.get(f.host) or {}
-            if esu_not_read(f, record, before_it) or any(
-                f.id == g.id or says_no_more(f, record, g, before_it) for g in earlier_scan.findings
-            ):
-                seen.add(f.id)
-            elif not shown_gone(f, new, earlier_scan):
-                still.append(f)
-        left = still
-    return seen
+        if shown_gone(f, new, run.snapshot):
+            break
+    return "news"
 
 
 def run_schedule(
@@ -474,17 +515,17 @@ def _compare(
         old = None if previous is None else ScanSnapshot.from_store(store, previous)
         comparison = None if old is None else diff_scans(old, new)
         result.notice.previous_scan = previous
-        notice.changes(
-            result.notice,
-            comparison,
-            [] if old is None else old.hosts,
-            new.hosts,
-            store.active_triage(started.date()),
-            schedule.notify.min_severity,
-            set()
-            if old is None
-            else _seen_at_last_login(store, eng.info.id, schedule.name, old, new),
-        )
+        if old is not None and comparison is not None:
+            news, held = _news(store, eng.info.id, schedule.name, comparison, new)
+            store.update_scan_info(scan_id, **{HELD_BACK: held})
+            notice.changes(
+                result.notice,
+                news,
+                old.hosts,
+                new.hosts,
+                store.active_triage(started.date()),
+                schedule.notify.min_severity,
+            )
         incomplete = [h.address for h in new.hosts if not h.complete]
         no_login = _login_problems(new)
         lang = eng.report.language

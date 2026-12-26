@@ -544,13 +544,6 @@ class VulnDb:
         )
         return [WindowsFix(*r) for r in rows]
 
-    def windows_component_cves(self, component: str) -> set[str]:
-        """Every CVE of one part of Windows, on any release."""
-        if not self.has_windows:
-            return set()
-        query = "SELECT DISTINCT cve_id FROM windows_fix WHERE component = ?"
-        return {str(r[0]) for r in self._db.execute(query, (component,))}
-
     def newest_windows_month(self) -> str:
         """The newest month with a Windows row ("2026-12"), "" without any."""
         if not self.has_windows:

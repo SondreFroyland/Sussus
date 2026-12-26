@@ -9,15 +9,14 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from sussus.discovery.models import Host
-from sussus.findings.models import Severity
-from sussus.report.diff import Change, DiffResult
+from sussus.findings.models import Finding, Severity
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord
 
@@ -104,26 +103,16 @@ class Notice:
 
 def changes(
     notice: Notice,
-    diff: DiffResult | None,
+    findings: Iterable[Finding],
     old_hosts: Iterable[Host],
     new_hosts: Iterable[Host],
     triage: Mapping[str, TriageRecord],
     floor: Severity,
-    known: Collection[str] = frozenset(),
 ) -> None:
-    """Fill the notice from the diff against the previous run of the same schedule.
-    The first run of a schedule has no previous run: nothing is "new" yet. ``known``: ids
-    of findings an earlier run had already seen on a host the previous run could not log
-    in to."""
-    if diff is None:
-        return
-    for entry in diff.entries:
-        finding = entry.finding
-        if entry.change != Change.NEW or finding.id in triage or finding.id in known:
-            continue
-        if entry.reason == "answered_before":
-            continue  # a guess that is back only because this run could not log in
-        if not at_least(finding.severity, floor):
+    """Fill the notice with what is new since the previous run of the same schedule. (The
+    first run of a schedule has none: nothing is "new" yet.)"""
+    for finding in findings:
+        if finding.id in triage or not at_least(finding.severity, floor):
             continue
         notice.new_findings.append(
             {

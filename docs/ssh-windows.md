@@ -402,11 +402,13 @@ says so.
   (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
   old finding that are now undecided are listed with the closed one. When the host still has a
   finding of the same kind, the old one closes as `replaced`, not as fixed. When the newer login did
-  not read everything, and its finding for the same build names no other exploited CVE, the two are
-  the same finding. A guess that the login answered closes with that reason.
+  not read everything, or its scan had older data or no catalogue from CISA, and its finding for the
+  same build (or the same .NET Framework) names no other exploited CVE, the two are the same finding.
+  A guess that the login answered closes with that reason.
 - **Scheduled scans** report a login that failed or did not read everything as a problem; today they
-  say nothing. Guesses that return because of it are not counted as new. The next run's findings are
-  then compared with the last login that could judge them, so one that is really new still counts.
+  say nothing. A finding that appears only because of it is held back, and the run remembers that. The
+  next run's findings are compared with the last login that could judge them, and one that was held
+  back does not count as known, so one that is really new is told a night later and once.
   "Could judge" is the diff's own rules asked backwards (`shown_gone`), for Linux hosts too. A login
   that read another build than the finding's shows that the host did not have it then, whatever else
   that login left open.

@@ -48,7 +48,14 @@ FIRST_UPDATED = (9, 5)  # what every server updated since October 2024 says
 _VERSION = re.compile(r"\bfor[_ ]Windows[_ ]([0-9]{1,3})\.([0-9]{1,3})", re.IGNORECASE)
 # The evidence of ``windows-version`` (plugins_builtin/windows_version.py).
 _NTLM_BUILD = re.compile(r"\bWindows version ([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{3,5})\b")
+_EXPLOITED = re.compile(r", ([0-9]+) of them exploited in the wild ")  # as _exploited() says
 _GITHUB = "the OpenSSH project's Windows port (github.com/PowerShell/Win32-OpenSSH)"
+
+
+def exploited_in(finding: Finding) -> frozenset[str]:
+    """The exploited flaws that a finding of this module names: the first of its CVEs."""
+    found = _EXPLOITED.search(finding.description)
+    return frozenset(finding.cve[: int(found[1])] if found else ())
 
 
 def server_version(service: Service) -> tuple[int, int] | None:
@@ -179,7 +186,7 @@ def _finding(
             service.proto,
             service.port,
             PLUGIN_ID,
-            f"{shown}/{','.join(data.openssh_exploited)}",
+            f"{shown}/{','.join(sorted(exploited))}",
         ),
         host=host.address,
         hostname=host.hostnames[0] if host.hostnames else None,

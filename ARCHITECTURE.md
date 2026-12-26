@@ -3568,8 +3568,18 @@ One was a fault in Microsoft's rows (May 2026, two releases), and is documented 
 - Server 2025 on its first two hotpatches (November and December 2024) was told that the hotpatch's own CVEs are missing, because the rows know no baseline before them. They are undecided now.
 - When the login broke off before `win-restart`, a .NET Framework update that waits for a restart counted as installed.
 - **The notice of a scheduled scan** compared with the last login through a rule of its own, which knew Windows only. A Linux login that broke off for one night made all the host's old findings look new, and an update rolled back after an incomplete login was not told. It now asks the diff's rules backwards, and compares builds first.
-- Four rarer cases of old findings told as new: Extended Security Updates that a broken-off login did not see, older data for one night, no catalogue from CISA for one night, and a GitHub build of OpenSSH after CISA adds a flaw of Windows' own server.
+- Rarer cases of old findings told as new: Extended Security Updates that a broken-off login did not see, older data or no catalogue from CISA for one night, and a GitHub build of OpenSSH after CISA adds a flaw of Windows' own server. (The fifth review found that these were not all of them.)
 
 One is a gap in Microsoft's rows (the hotpatch of February 2024) and is documented: naming it in the code would leave the same 40 CVEs open on hosts that have the fix. One was not taken: judging a server's OpenSSH anew with older data would lose its newest flaws.
+
+**Reviewed a fifth time**, the fixes of the fourth review, one reviewer and a verifier: all five findings held. The first three had one cause: the notice of a scheduled scan did not remember what it had left out.
+
+- Support that ended on a night when the login failed was never told: that night the finding was left out, and the next night it was no longer new. The same with Extended Security Updates that a host lost. A run now stores what it held back (`held_back` in its `scan_info`), and a finding that was held back does not count as known.
+- A flaw of Windows' own OpenSSH server that CISA adds on such a night was never told either, because the finding's id named the exploited flaws of the whole database. It names the finding's own now, and a finding that names fewer of them is the same finding.
+- One night with poorer data still made old findings look new when the finding was there that night too: older data from Microsoft, an OpenSSH server without CISA's catalogue, and an unchanged .NET Framework on a host whose Windows was updated.
+- A test of the fourth review's fix could not fail.
+- Older than this phase: `os-eol` of a Linux host closed as fixed when the database had no dates for the release. It is "not re-tested" now.
+
+The reviewer's and the verifier's random sequences of nights (whole, broken-off and failed logins, hosts away, older or missing data; about 2,500 of them after the fixes) lose no finding any more. A new finding can still be told twice: when it appears on a night with poorer data, and again when more exploited flaws are known.
 
 **Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none wrong. Two of them differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

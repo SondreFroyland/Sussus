@@ -33,7 +33,7 @@ from sussus.matching.windows_missing import (
     windows_match,
 )
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
-from sussus.matching.windows_openssh import openssh_findings, openssh_runs
+from sussus.matching.windows_openssh import exploited_in, openssh_findings, openssh_runs
 from sussus.matching.windows_update import Installed, Verdict, judge_all
 from sussus.plugins.api import Component
 from sussus.scan.runner import ScanSummary
@@ -902,8 +902,22 @@ def test_openssh_on_releases_that_share_their_files(db: VulnDb) -> None:
     assert f"Microsoft lists {len(network.cve)} flaws fixed in its own server" in (
         network.description
     )
-    # The id is the same with and without a login, and whatever is exploited now is in it.
-    assert network.id == signed_in.id
+    # The id is the same with and without a login.
+    assert network.id == signed_in.id and exploited_in(network) == set()
+
+
+def test_the_openssh_findings_id_names_its_own_exploited_flaws(tmp_path: Path) -> None:
+    db = VulnDb(tmp_path / "v.sqlite")
+    fill(db)
+    (before,) = openssh_findings(MsrcData(db), ssh_host(), windows_10_ltsc(), [], NOW)
+    db.replace_kev([KevEntry(HIGH_EPSS, "2026-12-26", vendor_project="Microsoft")])
+    data = MsrcData(db)
+    (signed_in,) = openssh_findings(data, ssh_host(), windows_10_ltsc(), [], NOW)
+    assert signed_in.id != before.id and exploited_in(signed_in) == {HIGH_EPSS}
+    # Nothing is known of the Windows: neither its flaws nor which are exploited.
+    (unknown,) = openssh_findings(data, ssh_host(), None, [], NOW)
+    assert unknown.id == before.id and exploited_in(unknown) == set()
+    db.close()
 
 
 def seen_version(build: str) -> list[Finding]:

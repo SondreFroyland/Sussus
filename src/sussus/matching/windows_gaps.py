@@ -77,22 +77,29 @@ def says_no_more(
     finding: Finding, record: Mapping[str, Any], known: Finding, before: Mapping[str, Any]
 ) -> bool:
     """Whether ``finding``, of a login that did not read everything or of a scan without CISA's
-    catalogue, says nothing that ``known`` of an earlier scan did not: the same kind of finding
-    for the same build. Its id names the exploited CVEs, and such a scan leaves some of them
-    open."""
+    catalogue or with older data from Microsoft, says nothing that ``known`` of an earlier scan
+    did not: the same kind of finding for the same build, or for the same update of .NET
+    Framework. Its id names the exploited CVEs, and such a scan leaves some of them open."""
     part = {UPDATE_PLUGIN_ID: "updates", DOTNET_PLUGIN_ID: "dotnet"}.get(finding.plugin_id)
     if (
         part is None
         or (finding.host, finding.plugin_id) != (known.host, known.plugin_id)
-        or (whole_login(record) and _kev_known(record, part))
+        or (
+            whole_login(record)
+            and _kev_known(record, part)
+            and not older_data(*(_dict(r.get("matching")) for r in (before, record)))
+        )
     ):
         return False
     builds, exploited = [], []
     for f, r in ((finding, record), (known, before)):
         windows, judged = _dict(r.get("windows")), _dict(_dict(r.get("matching")).get(part))
-        builds.append((windows.get("build"), windows.get("revision"), judged.get("revision")))
+        # .NET Framework is the same one also when Windows itself was updated.
+        seen, name = (windows, "build") if part == "updates" else (judged, "version")
+        builds.append((seen.get(name), seen.get("revision")))
         exploited.append(set(f.cve[: judged.get("exploited") or 0]))  # they come first
-    return builds[0] == builds[1] and exploited[0] <= exploited[1]
+    known_build = builds[0][0] is not None
+    return known_build and builds[0] == builds[1] and exploited[0] <= exploited[1]
 
 
 def esu_not_read(f: Finding, record: Mapping[str, Any], before: Mapping[str, Any]) -> bool:

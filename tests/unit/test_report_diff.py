@@ -1367,8 +1367,18 @@ def test_an_end_of_life_that_a_login_had_answered() -> None:
 
 
 def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
-    old = finding("windows-openssh-outdated", port=22).model_copy(update={"id": "a", "kev": True})
-    new = old.model_copy(update={"id": "b"})
+    def openssh(key: str, *exploited: str) -> Finding:
+        text = f", {len(exploited)} of them exploited in the wild (CISA KEV): {exploited}."
+        update = {
+            "id": key,
+            "cve": (*exploited, "CVE-2026-9"),
+            "description": f"Microsoft lists flaws{text}"
+            if exploited
+            else "Microsoft lists flaws.",
+        }
+        return finding("windows-openssh-outdated", port=22).model_copy(update=update)
+
+    old, new = openssh("a", "CVE-2026-1"), openssh("b", "CVE-2026-2", "CVE-2026-1")
     ran = [run("windows-openssh-outdated", port=22)]
     before = snapshot("old", findings=[old], hosts=[host(22)])
     result = diff_scans(before, snapshot("new", findings=[new], hosts=[host(22)], runs=ran))
@@ -1376,7 +1386,32 @@ def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
     assert (gone_.change, gone_.reason) == (Change.CLOSED, "replaced")
     entry = gone(before, snapshot("new", findings=[], hosts=[host(22)], runs=ran))
     assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
-    # The id names the exploited flaws of Windows' own server; one from GitHub names none.
-    plain = new.model_copy(update={"kev": False})
-    result = diff_scans(before, snapshot("new", findings=[plain], hosts=[host(22)], runs=ran))
-    assert [(e.change, e.finding.id) for e in result.entries] == [(Change.UNCHANGED, "b")]
+    # The id names the exploited flaws, and a scan without a login may know none of them.
+    result = diff_scans(
+        before, snapshot("new", findings=[openssh("c")], hosts=[host(22)], runs=ran)
+    )
+    assert [(e.change, e.finding.id) for e in result.entries] == [(Change.UNCHANGED, "c")]
+    # Another version is another finding.
+    other = openssh("c").model_copy(update={"title": "another version"})
+    result = diff_scans(before, snapshot("new", findings=[other], hosts=[host(22)], runs=ran))
+    assert [(e.change, e.finding.id) for e in result.entries] == [
+        (Change.NEW, "c"), (Change.CLOSED, "a"),
+    ]  # fmt: skip
+
+
+def test_end_of_life_of_a_linux_host_needs_data_to_close() -> None:
+    old = finding("os-eol", port=None, via="ssh:os-release")
+    upgraded = (Change.CLOSED, "check_ran")
+    for judged, expected in (
+        ({"eol_checked": True}, (Change.CLOSED, "check_ran")),
+        ({"eol_checked": False}, (Change.NOT_RETESTED, "support_not_judged")),
+        ({}, (Change.CLOSED, "check_ran")),  # a scan from before that was recorded
+    ):
+        record = ssh_record() | {"matching": {"release": "debian:12", "data": True} | judged}
+        now = snapshot("new", findings=[], hosts=[host(22)], ssh_hosts={HOST: record})
+        for was, reason in ((None, expected), ("debian:12", expected), ("debian:11", upgraded)):
+            before = ssh_record() | {"matching": {"release": was, "eol_checked": True}}
+            hosts = {} if was is None else {HOST: before}
+            then = snapshot("old", findings=[old], hosts=[host(22)], ssh_hosts=hosts)
+            entry = gone(then, now)
+            assert (entry.change, entry.reason) == reason

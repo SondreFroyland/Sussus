@@ -49,7 +49,7 @@ from sussus.net.nmap import (
     build_command,
 )
 from sussus.scan.plan import PortSpec, port_rate_per_host
-from sussus.scope.addresses import IPAddress, IPNetwork, normalize_ip
+from sussus.scope.addresses import IPNetwork, normalize_ip
 
 log = structlog.get_logger(__name__)
 
@@ -210,7 +210,7 @@ class NmapScanner:
     async def _run(
         self,
         command: NmapCommand,
-        requested: Sequence[IPAddress],
+        requested: Sequence[ScanTarget],
         run_timeout: float,
         purpose: str,
         on_output: OutputListener | None = None,
@@ -226,10 +226,19 @@ class NmapScanner:
         # decision alone. Reading the clock a second time here could disagree
         # with it at the moment the window opens, and a legitimate run would
         # then have every result thrown away as "not asked for".
-        asked = {str(address) for address in requested if self._net.in_scope(address)}
+        asked = {
+            str(target.address)
+            for target in requested
+            if self._net.in_scope(target.address, hostname=target.hostname)
+        }
         try:
             result = await self._net.run_nmap(
-                command, requested, run_timeout=run_timeout, purpose=purpose, on_output=on_output
+                command,
+                [target.address for target in requested],
+                run_timeout=run_timeout,
+                purpose=purpose,
+                on_output=on_output,
+                hostnames={str(t.address): t.hostname for t in requested if t.hostname},
             )
         except TimeoutError:
             # The backend has already terminated Nmap; its output is gone.
@@ -295,10 +304,10 @@ class NmapScanner:
         return DISCOVERY_BASE_TIMEOUT_S + 4 * packets / rate
 
     async def discover(self, targets: Sequence[ScanTarget]) -> dict[str, str]:
-        addresses: dict[str, IPAddress] = {}
+        wanted: dict[str, ScanTarget] = {}
         for target in targets:
             address = normalize_ip(target.address)
-            addresses.setdefault(str(address), address)
+            wanted.setdefault(str(address), ScanTarget(address, target.hostname))
 
         rate = self._limits.port_scan_pps
         found: dict[str, str] = {}
@@ -307,7 +316,7 @@ class NmapScanner:
         # One address family per run: Nmap needs -6 for IPv6 and then accepts
         # nothing else.
         for version in (4, 6):
-            family = [a for a in addresses.values() if a.version == version]
+            family = [t for t in wanted.values() if t.address.version == version]
             for start in range(0, len(family), DISCOVERY_CHUNK):
                 chunk = family[start : start + DISCOVERY_CHUNK]
                 command = build_command(
@@ -335,7 +344,7 @@ class NmapScanner:
                         {
                             "purpose": purpose,
                             "problem": outcome.problem,
-                            "targets": [str(a) for a in chunk],
+                            "targets": [str(t.address) for t in chunk],
                         },
                     )
                     self._warn(message)
@@ -357,7 +366,7 @@ class NmapScanner:
 
     async def _scan_protocol(
         self,
-        address: IPAddress,
+        target: ScanTarget,
         command: NmapCommand,
         label: str,
         purpose: str,
@@ -370,7 +379,7 @@ class NmapScanner:
         try:
             outcome = await self._run(
                 command,
-                [address],
+                [target],
                 host_timeout + RUN_GRACE_S,
                 purpose,
                 on_output=None if count is None else count.listener(),
@@ -379,7 +388,7 @@ class NmapScanner:
             if count is not None:
                 count.run_ended()
         run = outcome.run
-        host = run.host(str(address)) if run is not None else None
+        host = run.host(str(target.address)) if run is not None else None
         if outcome.problem:
             return host, f"{label}: {outcome.problem}"
         if host is None:
@@ -410,6 +419,7 @@ class NmapScanner:
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
     ) -> Host:
         address = normalize_ip(target.address)
+        target = ScanTarget(address, target.hostname)
         ipv6 = address.version == 6
         # The port-scan budget is shared by the hosts scanned in parallel.
         rate = self._port_rate or max(
@@ -452,7 +462,7 @@ class NmapScanner:
         clock = asyncio.get_running_loop().time
         started = clock()
         tcp, note = await self._scan_protocol(
-            address,
+            target,
             command("sweep", ports),
             "TCP scan",
             "tcp port scan",
@@ -471,7 +481,7 @@ class NmapScanner:
                 # everything) do not fit a command line: use the same list again.
                 detect = command("ports", ports, left)
             identified, note = await self._scan_protocol(
-                address,
+                target,
                 detect,
                 "service detection",
                 "tcp version detection",
@@ -489,7 +499,7 @@ class NmapScanner:
         records.append((tcp, "tcp"))
         if self._info.raw_port_scan:
             udp, note = await self._scan_protocol(
-                address,
+                target,
                 command("udp"),
                 "UDP scan",
                 "udp port scan with version detection",

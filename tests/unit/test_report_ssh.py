@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+import asyncssh
 import pytest
 
 from sussus.discovery.models import Host, Service
@@ -13,10 +15,13 @@ from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import label, t
-from sussus.report.model import Lang, build_report
+from sussus.report.model import Lang, SshNotRun, build_report
+from sussus.scan.profiles import BUILTIN_PROFILES
+from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.store.db import EngagementStore, VerdictRecord
+from tests.helpers import load
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -363,3 +368,134 @@ def test_json_verdict_carries_the_ssh_reasons(tmp_path: Path) -> None:
     assert verdicts[FAILED]["level"] == "likely_not_vulnerable"
     assert verdicts[FAILED]["override"]["operator"] == "kari"
     assert verdicts[STOPPED]["level"] == "somewhat_vulnerable"
+
+
+# -- SSH login turned off by the scan profile ---------------------------------------------
+
+LISTED, NAMED, UNLISTED = "10.20.0.5", "10.20.0.6", "10.20.0.7"
+HOSTS = {LISTED: (), NAMED: ("db1.lab.test",), UNLISTED: ("other.lab.test",)}
+HOST_KEY = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+PROFILES = {p.id: p for p in BUILTIN_PROFILES}
+
+
+def _ssh_section(*hosts: str) -> dict[str, Any]:
+    entry = {"user": "sussus-scan", "credential": "ops-key", "host_keys": [HOST_KEY]}
+    return {"level": "config", "targets": [entry | {"hosts": list(hosts)}]}
+
+
+def _profile_store(
+    tmp_path: Path, profile: str, ssh: dict[str, Any] | None
+) -> tuple[EngagementStore, str]:
+    """A finished scan of ``HOSTS`` with ``profile``, stored as ``service.scan`` stores it:
+    every check answered, and every login the plan allows was read to the end."""
+    loaded = load(["10.20.0.0/24", "db1.lab.test"], ssh=ssh)
+    plan = ssh_plan(loaded, PROFILES[profile])
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(
+        engagement_id="E", engagement_sha256=loaded.sha256, operator="o", engine="x"
+    )
+    store.update_scan_info(
+        scan,
+        engagement_yaml=loaded.raw.decode("utf-8"),
+        engagement_sha256=loaded.sha256,
+        profile=PROFILES[profile].record(),
+        ssh={"plan": plan.record()} if plan.enabled else None,
+    )
+    for address, names in HOSTS.items():
+        service = Service(port=22, name="ssh")
+        store.save_host(scan, Host(address=address, hostnames=names, services=(service,)))
+        run = CheckRun(host=address, port=22, plugin_id="ssh-weak-mac", status="ran")
+        store.save_check_runs(scan, [run])
+        if plan.enabled and address != UNLISTED:
+            commands = [CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)]
+            result = SshHostResult(address, "ok", package_format="dpkg", commands=commands)
+            store.save_ssh_host(scan, address, result.record())
+            store.add_tasks(scan, [(address, "ssh", "")])
+    store.set_scan_status(scan, "completed")
+    return store, scan
+
+
+def _coverage(store: EngagementStore, scan: str, lang: Lang) -> str:
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    # Whatever the coverage section says, the level is decided without it: the operator
+    # chose the profile, which is not a login that failed (owner's decision, 2026-12-26).
+    verdicts = _part(page, 'id="verdicts"', t(lang, "top_heading"))
+    for address in HOSTS:
+        row = _part(verdicts, address, "</tr>")
+        assert t(lang, "level_likely_not_vulnerable") in row
+        assert t(lang, "verdict_reason_none") in row
+    return _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+
+
+SSH_OFF = {
+    "en": "The engagement asks for authenticated SSH scanning (level config), but the scan "
+    "profile Quick scan (quick) turns SSH login off, so Sussus did not log in to any host.",
+    "nb": "Oppdraget ber om autentisert SSH-skanning (nivå config), men skannmalen Rask skann "
+    "(quick) slår av SSH-innlogging, så Sussus logget ikke inn på noen vert.",
+}
+SSH_OFF_HOSTS = {
+    "en": "Hosts in this scan that are listed for SSH login: ",
+    "nb": "Verter i denne skanningen som er oppført for SSH-innlogging: ",
+}
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_html_says_that_the_profile_turned_ssh_off(tmp_path: Path, lang: Lang) -> None:
+    # One host listed by address, one by the name it was resolved from.
+    store, scan = _profile_store(tmp_path, "quick", _ssh_section(LISTED, "db1.lab.test"))
+    gaps = _coverage(store, scan, lang)
+    assert SSH_OFF[lang] in gaps
+    assert f"<p>{SSH_OFF_HOSTS[lang]}{LISTED}, {NAMED}.</p>" in gaps
+    assert t(lang, "gaps_none") not in gaps and t(lang, "gaps_ssh") not in gaps
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_html_says_so_also_when_no_listed_host_was_up(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _profile_store(tmp_path, "quick", _ssh_section("10.20.0.99"))
+    gaps = _coverage(store, scan, lang)
+    assert SSH_OFF[lang] in gaps and SSH_OFF_HOSTS[lang] not in gaps
+    # A listed address missing from the scan is a gap of its own only when SSH ran.
+    assert t(lang, "gaps_ssh") not in gaps
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+@pytest.mark.parametrize(
+    ("profile", "listed"),
+    [("basic", (LISTED, "db1.lab.test")), ("quick", None)],
+    ids=["ssh on", "no ssh section"],
+)
+def test_html_is_silent_when_ssh_ran_or_was_not_asked_for(
+    tmp_path: Path, lang: Lang, profile: str, listed: tuple[str, ...] | None
+) -> None:
+    section = None if listed is None else _ssh_section(*listed)
+    store, scan = _profile_store(tmp_path, profile, section)
+    assert len(store.ssh_hosts(scan)) == (0 if listed is None else 2)
+    gaps = _coverage(store, scan, lang)
+    assert t(lang, "gaps_none") in gaps
+    assert SSH_OFF[lang][:40] not in gaps and SSH_OFF_HOSTS[lang] not in gaps
+
+
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+def test_json_carries_the_reason_for_each_profile(tmp_path: Path, profile: str) -> None:
+    store, scan = _profile_store(tmp_path, profile, _ssh_section(LISTED, "db1.lab.test"))
+    data = report_to_dict(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    off = {"reason": "level_off_in_profile", "level": "config", "hosts": [LISTED, NAMED]}
+    expected = off if profile in {"quick", "discovery", "tls", "web"} else None
+    assert data["scan"]["ssh_not_run"] == expected
+
+
+def test_a_host_listed_under_another_name_of_its_address_is_named(tmp_path: Path) -> None:
+    store, scan = _profile_store(tmp_path, "quick", _ssh_section("db1.lab.test"))
+    # The runner keeps one name per address and stores the rest beside the hosts.
+    store.update_scan_info(scan, resolved_names={"db1.lab.test": [LISTED, NAMED]})
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    assert report.ssh_not_run == SshNotRun("config", (LISTED, NAMED))
+    assert report.ssh_gaps == []
+
+
+@pytest.mark.parametrize("missing", ["profile", "engagement_yaml"])
+def test_nothing_is_claimed_when_the_scan_did_not_store_it(tmp_path: Path, missing: str) -> None:
+    store, scan = _profile_store(tmp_path, "quick", _ssh_section(LISTED))
+    store.update_scan_info(scan, **{missing: None})
+    data = report_to_dict(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert data["scan"]["ssh_not_run"] is None

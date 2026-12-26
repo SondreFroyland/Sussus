@@ -3479,7 +3479,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too.
 - **`ssh_incomplete`:** the login worked, or may have, but the run did not finish. Three cases:
   - a command failed, and the ones after it were skipped;
-  - the package list was not read, or only in part (operating system not known, output cut, non-zero exit);
+  - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the host was queued but has no record: the scan was stopped, the window closed, or the host stopped answering during its run. The records alone would hide this case.
 
 **Effect.**
@@ -3494,4 +3494,4 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - A config command that ran but could not read its file: an `sshd_config` only root can read (the default on RHEL, Rocky and Alma), or a sudo refusal. The run was done, and the SSH section says "not checked" with the reason. Counting it would lift every such host at level `config` without sudo to "somewhat vulnerable".
 - A scan whose profile turns SSH off (`level_off_in_profile` in section 8.2, not built): it has no SSH records.
 
-**Checked.** Unit tests: every login result, an early stop and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. Not run in the lab.
+**Checked.** Unit tests: every login result, an early stop and a complete login, through the runner, the HTML report in both languages, the JSON export, the scan page and `sussus verdict`. The lab job passed with the change on `wsl-lab` (423fc2e, before the merge with the entry above: 30 passed, 4 skipped, pytest 31 minutes). Its tests do not look at the new reasons.

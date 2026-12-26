@@ -138,14 +138,20 @@ async def test_a_windows_host_is_a_result_without_findings(tmp_path: Path) -> No
     assert record["status"] == "windows_not_supported" and record["commands"] == []
     assert h.store.findings(h.scan_id) == []
     assert any("ssh login not done (windows_not_supported)" in n for n in summary.notes)
+    # Nothing was read there, which the assessment says.
+    assert h.assessment()["10.20.0.2"] == (
+        "somewhat_vulnerable", [("ssh_no_login", ("windows_not_supported",))]
+    )  # fmt: skip
 
 
 async def test_a_host_not_read_to_the_end_is_never_most_likely_not_vulnerable(
     tmp_path: Path,
 ) -> None:
-    h = Harness(tmp_path, up=["10.20.0.2", "10.20.0.3", "10.20.0.4", "10.20.0.5", "10.20.0.6"])
+    h = Harness(tmp_path, up=[f"10.20.0.{n}" for n in range(1, 7)])
 
     def connect(ip: str) -> FakeSshConnection:
+        if ip == "10.20.0.1":  # Windows behind another SSH server: stops after uname
+            return FakeSshConnection({"uname": b"MSYS_NT-10.0-20348 3.6.4 x86_64\n"})
         if ip == "10.20.0.3":
             raise SshFailure("auth_failed")
         if ip == "10.20.0.4":
@@ -159,6 +165,7 @@ async def test_a_host_not_read_to_the_end_is_never_most_likely_not_vulnerable(
     h.connect = connect
     assert (await h.run()).status == "completed"
     assert h.assessment() == {
+        "10.20.0.1": ("somewhat_vulnerable", [("ssh_incomplete", ("package_list",))]),
         "10.20.0.2": ("likely_not_vulnerable", []),
         "10.20.0.3": ("somewhat_vulnerable", [("ssh_no_login", ("auth_failed",))]),
         "10.20.0.4": ("somewhat_vulnerable", [("ssh_incomplete", ("dpkg: timeout",))]),

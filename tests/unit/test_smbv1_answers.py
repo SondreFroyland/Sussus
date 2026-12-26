@@ -1,11 +1,12 @@
-"""``smbv1-enabled``'s own request, against servers on 127.0.0.1.
+"""The SMBv1 negotiate request of ``smbv1-enabled`` and ``smb-ms17-010``, against
+servers on 127.0.0.1.
 
-"SMBv1 not accepted" is a claim, so only a server that refuses or hangs up may
-give it. Silence is what a filter that drops SMBv1 looks like: ``no_result``.
+Both checks open with the same request. "SMBv1 not accepted" is a claim, so only a
+server that refuses or hangs up may give it. Silence is what a filter that drops
+SMBv1 looks like: ``no_result``.
 Every case runs through the check engine with the real backend, is recorded,
 and is then replayed: a transcript must keep the difference between a server
-that hung up and one that never answered. ``smb-ms17-010`` opens with the same
-request; test_smb_ms17_010_answers.py runs it against the same servers.
+that hung up and one that never answered.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import pytest
 
 from sussus.discovery.models import Host, Service
+from sussus.findings.models import Confidence, Evidence, Finding, Severity
+from sussus.matching.windows import KEV_PLUGIN_ID, correlate
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
@@ -31,9 +34,9 @@ from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.replay import ReplayContext, transcript
 from tests.helpers import NOW, builtin_plugins, fast_limiter, make_guard
 
-CHECK = builtin_plugins("smbv1_*.py")["smbv1-enabled"]
-MODULE = sys.modules[type(CHECK).__module__]
-REQUEST: bytes = MODULE.NEGOTIATE
+CHECKS = builtin_plugins("smbv1_enabled.py", "smb_ms17_010.py")
+SMBV1, MS17 = CHECKS["smbv1-enabled"], CHECKS["smb-ms17-010"]
+REQUEST: bytes = sys.modules[type(SMBV1).__module__].NEGOTIATE
 SMB = Service(port=445, proto="tcp", state="open", name="microsoft-ds")
 # What Nmap 7.94 prints when nothing gets through, and when only SMBv1 does not.
 NO_LIST = "No dialects accepted. Something may be blocking the responses"
@@ -109,16 +112,18 @@ class Context(LiveProbeContext):
         return self._net.tcp_session(self._address, self.real_port, check=self._check)
 
 
-@pytest.fixture(params=[NO_LIST, SMB2_ONLY], ids=["no-list", "smb2-list"])
-def nmap_says(request: pytest.FixtureRequest) -> str:
-    return str(request.param)
+@pytest.fixture(
+    params=[(SMBV1, NO_LIST), (SMBV1, SMB2_ONLY), (MS17, "")],
+    ids=["smbv1-no-list", "smbv1-smb2-list", "ms17-010"],
+)
+def case(request: pytest.FixtureRequest) -> tuple[Plugin, str]:
+    """A check, and what Nmap's script told it (``smb-ms17-010`` does not use Nmap)."""
+    check, nmap_says = request.param
+    return check, nmap_says
 
 
 async def scan(
-    port: int,
-    monkeypatch: pytest.MonkeyPatch,
-    nmap_says: str = SMB2_ONLY,
-    check: Plugin = CHECK,
+    port: int, monkeypatch: pytest.MonkeyPatch, check: Plugin = SMBV1, nmap_says: str = SMB2_ONLY
 ) -> tuple[HostResult, ReplayContext]:
     """One engine run of ``check`` against ``port``, and its transcript for replay."""
     monkeypatch.setattr(sys.modules[type(check).__module__], "WAIT", WAIT)
@@ -149,7 +154,7 @@ NOT_SMB = "the answer to an SMBv1 negotiate request is not an SMB message (start
 UNCLEAR = "the answer to an SMBv1 negotiate request neither accepts nor refuses it (starts "
 
 
-unreadable_answers = pytest.mark.parametrize(
+@pytest.mark.parametrize(
     ("behave", "detail"),
     [
         pytest.param(silence, SILENT, id="silent"),
@@ -182,25 +187,22 @@ unreadable_answers = pytest.mark.parametrize(
         pytest.param(says(frame(b"\xfeSMB" + b"\x00" * 40)), UNCLEAR, id="half-an-smb2-header"),
     ],
 )
-
-
-@unreadable_answers
 async def test_no_readable_answer_is_a_gap(
-    behave: Behaviour, detail: str, nmap_says: str, monkeypatch: pytest.MonkeyPatch
+    behave: Behaviour, detail: str, case: tuple[Plugin, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with server(behave) as (port, seen):
-        result, replay = await scan(port, monkeypatch, nmap_says)
+        result, replay = await scan(port, monkeypatch, *case)
     [run] = result.checks
     assert (run.status, result.findings) == ("no_result", [])
     assert run.detail.startswith(detail)
     assert seen == [REQUEST]  # one request, nothing after it
     with pytest.raises(NoResult) as raised:
-        await CHECK.run(replay)
+        await case[0].run(replay)
     replay.finish()
     assert raised.value.detail == run.detail
 
 
-refusals = pytest.mark.parametrize(
+@pytest.mark.parametrize(
     "behave",
     [
         pytest.param(says(b""), id="closed"),
@@ -210,18 +212,15 @@ refusals = pytest.mark.parametrize(
         pytest.param(says(frame(b"\xfeSMB" + b"\x00" * 68)), id="smb2-answer"),
     ],
 )
-
-
-@refusals
 async def test_a_refusal_or_a_closed_connection_is_no_finding(
-    behave: Behaviour, nmap_says: str, monkeypatch: pytest.MonkeyPatch
+    behave: Behaviour, case: tuple[Plugin, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with server(behave) as (port, seen):
-        result, replay = await scan(port, monkeypatch, nmap_says)
+        result, replay = await scan(port, monkeypatch, *case)
     [run] = result.checks
     assert (run.status, run.detail, result.findings) == ("ran", "", [])
     assert seen == [REQUEST]
-    assert await CHECK.run(replay) == []
+    assert await case[0].run(replay) == []
     replay.finish()
 
 
@@ -235,17 +234,51 @@ async def test_an_accepting_server_is_found_whatever_it_does_next(
         result, replay = await scan(port, monkeypatch)
     [finding] = result.findings
     assert (finding.plugin_id, result.checks[0].status) == ("smbv1-enabled", "ran")
-    assert len(await CHECK.run(replay)) == 1
+    assert len(await SMBV1.run(replay)) == 1
     replay.finish()
 
 
-async def test_a_reset_inside_the_answer_is_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("check", [SMBV1, MS17], ids=lambda c: c.meta.id)
+async def test_a_reset_inside_the_answer_is_a_gap(
+    check: Plugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async with server(says(ACCEPTS[:40], reset_later)) as (port, _):
-        result, _ = await scan(port, monkeypatch)
+        result, _ = await scan(port, monkeypatch, check)
     assert [(r.status, r.detail) for r in result.checks] == [("no_result", "ConnectionResetError")]
 
 
-# --- what the check relies on: the session tells silence from a closed connection ------
+async def test_silence_leaves_the_eternalblue_guess_and_a_refusal_removes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    guess = Finding(
+        id="guess",
+        host="127.0.0.1",
+        port=445,
+        plugin_id=KEV_PLUGIN_ID,
+        title="CVE-2017-0144",
+        severity=Severity.CRITICAL,
+        severity_source="test",
+        confidence=Confidence.POSSIBLE,
+        cve=("CVE-2017-0144",),
+        evidence=Evidence(summary="Windows 6.1.7601."),
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    host = Host(address="127.0.0.1", services=(SMB,))
+
+    async with server(silence) as (port, _):
+        result, _ = await scan(port, monkeypatch, MS17)
+    outcome = correlate([guess], result.checks, [host])
+    assert outcome.dropped == []
+    [kept] = outcome.changed
+    assert kept.evidence.summary.endswith(f"The direct test smb-ms17-010 could not tell: {SILENT}.")
+
+    async with server(reset) as (port, _):
+        result, _ = await scan(port, monkeypatch, MS17)
+    assert correlate([guess], result.checks, [host]).dropped == ["guess"]
+
+
+# --- what the checks rely on: the session tells silence from a closed connection ------
 
 
 @pytest.mark.parametrize("read", ["read", "read_exactly", "read_until"])

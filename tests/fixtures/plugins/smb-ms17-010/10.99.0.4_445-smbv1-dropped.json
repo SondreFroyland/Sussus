@@ -1,7 +1,7 @@
 {
  "format": 1,
  "plugin": "smb-ms17-010",
- "address": "10.99.0.5",
+ "address": "10.99.0.4",
  "hostname": null,
  "service": {
   "port": 445,
@@ -37,6 +37,6 @@
  ],
  "expect": {
   "no_result": "no answer to an SMBv1 negotiate request within 10 seconds",
-  "note": "A stand-in that takes the connection and never answers (scratch network namespace of a cloud session, 2026-12-26; Nmap 7.94SVN (Ubuntu package))."
+  "note": "The lab's SYNTHETIC unpatched Windows (lab/netsvc/winreplay) behind a stand-in filter that swallows SMBv1 messages and passes the rest (scratch network namespace of a cloud session, 2026-12-26)."
  }
 }

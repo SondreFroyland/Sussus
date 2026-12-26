@@ -27,14 +27,14 @@ and data offsets 74, setup words 0x0023 and 0x0000, name ``\\PIPE\\``).
 
 Outcomes:
 
-* no SMBv1 server: no finding, because MS17-010 is a flaw in that server. Only
-  the server can say so, as in ``smbv1-enabled`` (its docstring has the
-  sources): it refuses the dialect (index 0xFFFF), answers with SMB2, or ends
-  the connection without a word, a TCP reset included;
-* the negotiate request got no answer, or one that stops halfway, carries an
-  error status or cannot be read: ``NoResult``. A filter that drops SMBv1 looks
-  like this. "No finding" here also drops the version guesses for these CVEs
-  (``DIRECT_TESTS`` in ``matching/windows.py``);
+* SMBv1 refused (dialect index 0xFFFF, an SMB2 message, or a connection the
+  server ended without a word, which is what Windows without SMBv1 does): no
+  finding; MS17-010 is a flaw in the SMBv1 server;
+* no answer to the negotiate request, or one that is not an answer to it:
+  ``NoResult``. A filter that drops SMBv1 looks like this, and "no finding"
+  would also take the MS17-010 guesses off the host (``DIRECT_TESTS`` in
+  ``matching.windows``). ``smbv1-enabled`` sends the same request and judges
+  the reply the same way; its docstring has the sources;
 * the anonymous session or the ``IPC$`` connection refused: ``NoResult``, the
   check cannot tell (the report lists it as a coverage gap);
 * 0xC0000205: finding; 0xC0000008 or 0xC0000022: no finding; anything else:
@@ -191,8 +191,8 @@ async def read_message(session: Session, wait: float = WAIT) -> bytes:
 
 
 async def read_negotiate_reply(session: Session) -> bytes:
-    """The answer to the negotiate request, or b"" when the server ended the connection
-    instead. ``NoResult`` when it was silent or sent no whole message."""
+    """The message that answers the negotiate request, or b"" when the server ended the
+    connection instead. ``NoResult`` when it was silent or sent no whole message."""
     try:
         prefix = await session.read_exactly(4, wait=WAIT)
     except ConnectionResetError:
@@ -207,17 +207,12 @@ async def read_negotiate_reply(session: Session) -> bytes:
             "the answer to an SMBv1 negotiate request is not an SMB message "
             f"(starts {prefix.hex(' ')})"
         )
-    try:
-        body = await session.read_exactly(size, wait=WAIT)
-    except ConnectionResetError:
+    reply = await session.read_exactly(size, wait=WAIT)
+    if len(reply) < size:
         raise NoResult(
-            "the connection was reset inside the answer to an SMBv1 negotiate request"
-        ) from None
-    if len(body) < size:
-        raise NoResult(
-            f"the answer to an SMBv1 negotiate request stopped after {len(body)} of {size} bytes"
+            f"the answer to an SMBv1 negotiate request stopped after {len(reply)} of {size} bytes"
         )
-    return body
+    return reply
 
 
 def parse_header(message: bytes, command: int) -> tuple[int, int, int] | None:
@@ -249,13 +244,16 @@ def parse_negotiate(message: bytes) -> int | None:
 
 def refuses_smb1(message: bytes) -> bool:
     """Whether the server says that it does not take the one dialect offered: dialect
-    index 0xFFFF in a negotiate response ([MS-CIFS] 2.2.4.52.2), or an SMB2 message."""
+    index 0xFFFF in a negotiate response, or an SMB2 message (a whole 64-byte header)."""
     if message[:4] == SMB2:
-        return len(message) >= 64  # a whole SMB2 header ([MS-SMB2] 2.2.1)
+        return len(message) >= 64
     parsed = parse_header(message, CMD_NEGOTIATE)
-    if parsed is None or parsed[0] != STATUS_SUCCESS:
-        return False
-    return message[32] >= 1 and message[33:35] == b"\xff\xff"
+    return (
+        parsed is not None
+        and parsed[0] == STATUS_SUCCESS
+        and message[32] >= 1
+        and message[33:35] == b"\xff\xff"
+    )
 
 
 def session_action(message: bytes) -> int:
@@ -346,7 +344,7 @@ class SmbMs17010(Plugin):
             await session.send(negotiate_request())
             reply = await read_negotiate_reply(session)
             if not reply or refuses_smb1(reply):
-                return []  # the server says it has no SMBv1
+                return []  # no SMBv1 server here
             session_key = parse_negotiate(reply)
             if session_key is None:
                 raise NoResult(

@@ -38,6 +38,6 @@
  ],
  "expect": {
   "no_result": "the answer to an SMBv1 negotiate request is not an SMB message (starts 83 00 00 01)",
-  "note": "Samba 4.19.5 with SMBv1 on and the scanner outside its 'hosts allow': a NetBIOS negative session response, whatever was asked (scratch network namespace of a cloud session, 2026-12-26; Nmap 7.94SVN (Ubuntu package))."
+  "note": "Live: Samba 4.19.5 with NT1 enabled whose 'hosts allow' leaves the scanner out: it answers any request with a NetBIOS negative session response (scratch network namespace of a cloud session, 2026-12-26)."
  }
 }

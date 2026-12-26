@@ -46,11 +46,10 @@ class _Capture:
     """A session that answers with the recorded reads, in order, and keeps what the
     check sends instead of comparing it with the recording."""
 
-    timed_out = False  # these recordings hold no read that ran out of time
-
     def __init__(self, steps: list[dict[str, Any]]) -> None:
         self._steps = list(steps)
         self.pairs: list[list[bytes]] = []
+        self.timed_out = False
 
     def _next(self, op: str) -> dict[str, Any]:
         if not self._steps or self._steps[0]["op"] != op:

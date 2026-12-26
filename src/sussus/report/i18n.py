@@ -94,7 +94,7 @@ _EN: dict[str, str] = {
     ),
     "verdict_reason_notable": ("Medium or unrated findings: {count}"),
     "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
-    "verdict_reason_check_gaps": ("Checks that reached a service but could not tell: {count}"),
+    "verdict_reason_check_gaps": ("Checks that reached the host but could not tell: {count}"),
     "verdict_reason_none": (
         "Only low or informational findings, or none, on a host checked to the end"
     ),
@@ -741,7 +741,7 @@ _NB: dict[str, str] = {
     ),
     "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
     "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
-    "verdict_reason_check_gaps": ("Sjekker som nådde en tjeneste, men ikke kunne avgjøre: {count}"),
+    "verdict_reason_check_gaps": ("Sjekker som nådde verten, men ikke kunne avgjøre: {count}"),
     "verdict_reason_none": (
         "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
     ),

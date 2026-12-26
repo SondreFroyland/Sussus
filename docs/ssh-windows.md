@@ -281,8 +281,8 @@ one action installs them all. So one finding per host:
   host may have to take an earlier update first, and Microsoft's data lists security updates only:
   KB5143994, which repairs a start-up fault after the December hotpatches for Server 2025, is not
   in it.
-- **A hotpatched host** with an older baseline is told the newest baseline first, which needs a
-  restart. Only a host on the newest baseline is told a hotpatch.
+- **A hotpatched host** whose hotpatch builds on a newer baseline than its own is told that baseline
+  first, which needs a restart. A host on the newest baseline is told a hotpatch.
 - **A host past its end date with no sign of ESU** (6.4) is told that it needs ESU or a newer
   release: Windows Update offers it nothing.
 - **Waiting for a restart.** The build changes only at the restart (measured on Windows 11). When
@@ -304,8 +304,10 @@ as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`
   exploited CVE. `Package_for_DotNetRollup_481` decides when it is there, else the highest
   `Package_for_DotNetRollup`. If `win-dotnet` names another version, .NET is undecided and the
   report says so.
-- On Server 2016 .NET is not checked, and the report says so.
-- With two versions of the same package and a pending restart, the older one is used.
+- On Server 2016 .NET 4.7.2 and older get their fixes with Windows itself, so 6.1 covers them. .NET
+  4.8 is updated apart there; that is not checked, and the report says so.
+- **With two updates of the same version in the list and a pending restart**, either can be the one
+  that runs. A CVE fixed only in the newer one is undecided, and the report names it.
 
 ### 6.3 `windows-openssh-outdated`
 
@@ -323,13 +325,15 @@ turn the server on, so it has to find this.
   `possible` and gives both ways out. With a login, no package in `win-openssh` means GitHub's,
   provided `win-packages` answered. A package makes the finding `probable`. On Server 2025 the
   package says nothing, so it stays `possible`.
-- **9.5 does not mean safe**: every version since October 2024 says 9.5. For Windows' own server
-  the build answers the rest. Without a login the report says that it cannot tell. The connect
+- **9.5 does not mean safe**: every version since October 2024 says 9.5. Without a login that read
+  the updates the report says that it cannot tell. With one, the build answers for Windows' own
+  server; a server that is not Windows' own, or not shown to be, stays open. The connect
   engine stops matching a Windows server against the OpenSSH project's version ranges; with Nmap
   that does not happen today either.
-- The CVEs are those Microsoft files under "OpenSSH for Windows" for the host's release. None are
-  listed for a GitHub build or an unknown release; the finding is then High, as for unsupported
-  software.
+- The CVEs are those Microsoft files under "OpenSSH for Windows" for the host's release, and only
+  those every release the host can be has in common. None are listed for a GitHub build or an
+  unknown release; the finding is then High, as for unsupported software. Up to build 14393
+  (Server 2016) Windows has no server of its own, so only GitHub's is named there.
 
 ### 6.4 `windows-eol`
 
@@ -369,7 +373,7 @@ says so.
   HTML gets the exploited ones and the 20 with the highest EPSS, then "and N more". A CSV cell
   gets at most 1,000, because Excel cuts longer cells. JSON keeps all. The finding stores its CVEs
   in that order, because the report does not read the database.
-- **New diff rule SW.** A finding closes only when the newer scan could decide the same question:
+- **New diff rule** (WU in the code). A finding closes only when the newer scan could decide the same question:
   the commands it depends on answered, `msrc` was read and covers the release, and the kind of
   updates (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
   old finding that are now undecided are listed with the closed one. When the host still has a
@@ -460,11 +464,22 @@ to find.
 - **An older guess of the network can lack the release in its text.** The records of EternalBlue
   leave out Server 2016. So a guess from before May 2021 is never dropped as "another release".
 - **The diff rule is called WU** (`report/diff.py`). A guess that the login answered closes as
-  "the login showed the fix", "another release" or "replaced", the last one when the fix is missing.
+  "the login showed the fix", "another release" or "replaced". "Replaced" needs a finding in the
+  newer scan that names the CVE.
 - **Without CISA's catalogue in the database** the findings say so. They do not say that none of the
   CVEs is exploited.
 - **OpenSSH 9.5 or higher without a login** stands under the coverage gaps: every version since
   October 2024 says it.
+- **What was not judged counts in the host's assessment** (`matching/windows_gaps.py`). A login
+  removes the network's guesses, so a host whose updates, .NET Framework or OpenSSH server could
+  not be judged is never "most likely not vulnerable"; the assessment names the check.
+- **An update without a build** (some rows name only the KB) takes the build that the same KB has in
+  the release's other rows, when they agree. If none has one, the CVE is undecided.
+- **A document that disappears from Microsoft's list** is kept, unless a new document for the same
+  month has at least half of its rows. A list or a document much smaller than before is refused, and
+  the older data stays.
+- **Data that stops early.** When the last month for the host's release is two or more behind the
+  rest and its support has not ended, the report says that later fixes are not known.
 
 ## 9. Not verified
 

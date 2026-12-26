@@ -3533,5 +3533,16 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - **A login answers the network's guesses**, but only when both can be one machine, and never for the five CVEs where Microsoft asks for more than the update. A direct test that disagrees with the login keeps its finding, and the finding says so.
 - **Extended Security Updates** show in the build: a host with a monthly update from after the end of support has them.
 - **A diff closes these findings only when the newer scan judged the same question**, and says "replaced" when another finding of the same kind took over. A scheduled scan reports a failed login as a problem.
+- **What a login could not tell counts in the host's assessment** (`matching/windows_gaps.py`). A login removes the network's guesses, so a host whose updates were not judged would otherwise look clean.
 
-**Run.** A real sync of `msrc` took 92 s and gave the same 156,660 rows as the files the rule was checked on; a second one read only the list (0.4 s). It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@
+**Reviewed adversarially** (four reviewers, each checked by another who had to reproduce every finding; all but one held). The faults that gave a wrong answer, all fixed:
+
+- A client product without a processor in its name, a .NET name without one (Microsoft writes some so since August 2026) and a build with an odd ending were dropped without a word, so a missing fix was not seen. The reader now reads them, and `db sync` counts the rows whose product looks like a Windows release but is spelled in a way it does not know.
+- An update that has no build in one row and one in another gave "missing" on a host that had it. The build is now taken from the release's other rows with the same KB, when they agree.
+- A host without a readable package list, or with a release Sussus does not know, was called "most likely not vulnerable". The gaps above came of that.
+- The build cannot show that an OpenSSH server for Windows is updated (a feature added later starts at its first version), so a guess about it is never "fixed" by the build alone.
+- With two .NET Framework updates in the list and a restart pending, the older one was judged and a fixed CVE called missing; it is undecided now.
+- In a diff, a guess could close as "replaced" without any finding that names the CVE, and a scan with older Microsoft data could close a finding. A resumed scan dropped findings before the new ones were saved.
+- A shrunken list or document from Microsoft could empty the table. Both are refused, and the stored rows stay. A single document that disappears from the list is kept.
+
+**Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none different. It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

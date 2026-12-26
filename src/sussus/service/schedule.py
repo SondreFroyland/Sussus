@@ -265,12 +265,15 @@ def _previous_scan(
 
 
 def _judged(record: dict[str, Any]) -> bool:
-    """Whether a login was whole. On Windows it can break off before the updates were read."""
+    """Whether a login was whole. On Windows it can break off before the updates were read,
+    or without the package list that decides which of them the host has."""
     if record.get("status") != LOGGED_IN:
         return False
     if record.get("platform") != "windows":
         return True
     updates = (record.get("matching") or {}).get("updates") or {}
+    if any(u.get("why") == "kind_unknown" for u in updates.get("undecided") or []):
+        return False
     return bool(updates.get("checked")) or updates.get("reason") == "release_not_covered"
 
 

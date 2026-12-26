@@ -529,6 +529,10 @@ def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
     third = _ssh_run(store, "ok", [guess], "connection_lost")
     fourth = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
     assert _told(store, third, fourth) == []
+    # A login that did not read the package list left the CVEs open.
+    unsure = {"checked": True, "undecided": [{"cve": "CVE-2026-1", "why": "kind_unknown"}]}
+    fifth = _ssh_run(store, "ok", [], updates=unsure)
+    assert _told(store, fifth, _ssh_run(store, "ok", [missing])) == []
     store.close()
 
 

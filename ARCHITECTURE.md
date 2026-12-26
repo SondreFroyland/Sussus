@@ -3466,4 +3466,6 @@ Test hosts must not share a namespace: they then share the kernel's ICMP rate li
 | Profile folder for the account | created | not created |
 | The server's log | the user name and the key | "Received disconnect ... Windows is not supported [preauth]", no user name |
 
-**Not verified.** Another SSH server on a real Windows host: the rule after `uname` is tested on recorded and made-up answers only.
+MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` and `-26100`, `os-release` `ID=msys2`): the old code stored the false finding there too, the new code stops after `os-release` and `uname`.
+
+**Not verified.** Cygwin's and Bitvise's servers: the rule is tested on made-up answers only.

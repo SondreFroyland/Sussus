@@ -29,6 +29,7 @@ SOURCE_ORDER = (
     "rocky",
     "almalinux",
     "suse",
+    "msrc",
     "cvelist",
     "nvd",
 )
@@ -57,6 +58,7 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
     from sussus.vulndb.sources.eol import EolSource
     from sussus.vulndb.sources.epss import EpssSource
     from sussus.vulndb.sources.kev import KevSource
+    from sussus.vulndb.sources.msrc import MsrcSource
     from sussus.vulndb.sources.nvd import NvdSource
     from sussus.vulndb.sources.osv import OsvSource
 
@@ -72,6 +74,7 @@ def default_sources(nvd_api_key: str | None) -> dict[str, Source]:
         RockySource(),
         AlmaSource(),
         SuseSource(),
+        MsrcSource(),
         CveListSource(),
         NvdSource(api_key=nvd_api_key),
     ]

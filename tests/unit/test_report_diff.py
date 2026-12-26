@@ -8,8 +8,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import (
+    CheckRun,
+    CheckStatus,
+    ComponentSeen,
+    Confidence,
+    Evidence,
+    Finding,
+    Severity,
+)
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
@@ -39,6 +49,7 @@ def finding(
     via: str = "",
     title: str = "A finding",
     epss: float | None = None,
+    component: str = "",
 ) -> Finding:
     return Finding(
         id=Finding.new_id(host, proto, port, plugin_id),
@@ -52,6 +63,7 @@ def finding(
         confidence=Confidence.CONFIRMED,
         evidence=Evidence(summary="seen"),
         via=via,
+        component=component,
         epss=epss,
         first_seen=NOW,
         last_seen=NOW,
@@ -363,6 +375,46 @@ class TestCoverageRules:
             "web-app-versions: no version reported",
         )
 
+    @pytest.mark.parametrize(
+        ("seen", "reason"),
+        [
+            ([("grafana:grafana", "10.1.0", 3000, "web-product")], "check_ran"),
+            # Another check read it: the version was still matched again.
+            ([("grafana:grafana", "10.1.0", 3000, "web-app-versions")], "check_ran"),
+            # Recognised, but it no longer tells its version.
+            ([("grafana:grafana", "", 3000, "web-product")], "check_not_run"),
+            # Another program, or the program on another port.
+            ([("gitea:gitea", "1.20.0", 3000, "web-product")], "check_not_run"),
+            ([("grafana:grafana", "10.1.0", 3001, "web-product")], "check_not_run"),
+            ([], "check_not_run"),
+        ],
+    )
+    def test_a_program_match_closes_only_when_its_version_was_read_again(
+        self, seen: list[tuple[str, str, int, str]], reason: str
+    ) -> None:
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=3000, via="web-product", component="grafana:grafana")
+            runs = [run(plugin_id, port=3000), run("web-product", port=3000)]
+            # web-product reported something: that alone says nothing of the version.
+            info = finding("web-product", port=3000)
+            new = snapshot("new", findings=[info], hosts=[host(3000, 3001)], runs=runs)
+            new.components.extend(
+                ComponentSeen(host=HOST, port=port, product=product, version=version, plugin_id=by)
+                for product, version, port, by in seen
+            )
+            entry = gone(snapshot("old", findings=[f], hosts=[host(3000)]), new)
+            assert entry.reason == reason, plugin_id
+            assert (entry.change is Change.CLOSED) == (reason == "check_ran")
+            if reason == "check_not_run":
+                assert entry.detail == "web-product: no version of grafana:grafana read"
+
+    def test_a_library_gone_from_the_page_still_closes_its_matches(self) -> None:
+        f = finding(MATCH_PLUGIN_ID, port=80, via="web-js-libraries", component="npm:jquery")
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-js-libraries", port=80)]
+        new = snapshot("new", hosts=[host(80)], runs=runs)
+        entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
         entry = gone(old, snapshot("new", runs=[run("icmp-timestamp", port=None)]))
@@ -421,6 +473,9 @@ class TestEntries:
                 ids.append(scan_id)
             store.save_findings(ids[0], [finding(), finding("icmp-timestamp", port=None)])
             store.save_check_runs(ids[1], [run(), run("icmp-timestamp", "not_run", port=None)])
+            part = ComponentSeen(host=HOST, port=80, product="a:b", version="1", plugin_id="p")
+            store.save_components(ids[1], [part])
+            assert ScanSnapshot.from_store(store, ids[1]).components == [part]
             result = diff_scans(
                 ScanSnapshot.from_store(store, ids[0]), ScanSnapshot.from_store(store, ids[1])
             )

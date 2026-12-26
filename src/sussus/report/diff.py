@@ -56,14 +56,20 @@ brackets):
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE);
    - version matching and end-of-life on a component (``via`` set) only looked
-     when check ``f.via`` reported something on that service in the newer scan.
+     when the newer scan read a version of the same product (``f.component``) on
+     that service, whichever check read it (``ScanSnapshot.components``). A
+     program that is recognised but no longer tells its version (someone blocked
+     the path it is read from) has every match "not re-tested", and so does one
+     that another program replaced on the port: Sussus cannot tell that from a
+     hidden one. A finding of a scan made before schema 7 has no product: then
+     check ``f.via`` must have reported something on that service.
      A check hands over its component only with an observation: the infra
      checks (``couchdb-no-auth`` and the like) read the version and report
      nothing once authentication is fixed, and ``web-app-versions`` reports
      nothing once a generator tag or ``X-Powered-By`` header is hidden, so
      their silence says nothing about the version. A via finding without a
-     component (a version that could not be read this time) still closes the
-     match; that gap is accepted. The exception is ``web-js-libraries``
+     component (a version that could not be read this time) still closes such an
+     older match; that gap is accepted. The exception is ``web-js-libraries``
      (``_SILENCE_MEANS_GONE``): when it ran and reported nothing, a start page
      that answered 200 loads no library it recognises (in the up to eight
      scripts it fetches), so a library removed from the site closes its
@@ -134,7 +140,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Confidence, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
     PACKAGE_PLUGIN_ID,
@@ -188,6 +194,8 @@ class ScanSnapshot:
     web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
     # The SSH stage's host records (with what matching did), by host address.
     ssh_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The products the checks recognised, with the versions read (schema 7).
+    components: list[ComponentSeen] = field(default_factory=list)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -208,6 +216,7 @@ class ScanSnapshot:
                 for t in store.web_targets(scan_id)
             },
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
+            components=store.components(scan_id),
         )
 
 
@@ -330,10 +339,18 @@ def _gone(
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
     if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
-        # finding from it means no version was matched this time (unless that
-        # silence shows the component itself is gone).
-        if f.via not in _SILENCE_MEANS_GONE and (f.host, f.proto, f.port, f.via) not in found:
-            return not_retested("check_not_run", f"{f.via}: no version reported")
+        # version of the product means none was matched this time (unless the
+        # silence of the check shows the component itself is gone).
+        if f.component and f.via != _WINDOWS_VIA:
+            place = (f.host, f.proto, f.port, f.component)
+            read = any(c.version and (c.host, c.proto, c.port, c.product) == place
+                       for c in new.components)  # fmt: skip
+            missing = f"{f.via}: no version of {f.component} read"
+        else:
+            read = (f.host, f.proto, f.port, f.via) in found
+            missing = f"{f.via}: no version reported"
+        if not read and f.via not in _SILENCE_MEANS_GONE:
+            return not_retested("check_not_run", missing)
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:

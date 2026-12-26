@@ -78,7 +78,10 @@ PROGRAMS = {
         "Portainer", "portainer/portainer-ce", 9000, ("/portainer", "--version")
     ),
     "jellyfin": Program(
-        "Jellyfin", "jellyfin/jellyfin", 8096, ("/jellyfin/jellyfin", "--version")
+        "Jellyfin",
+        "jellyfin/jellyfin",
+        8096,
+        ("sh", "-c", "/jellyfin/jellyfin --version || true"),  # prints it, then exits 1
     ),
     "nextcloud": Program(
         "Nextcloud", "nextcloud", 80, ("printenv", "NEXTCLOUD_VERSION"),

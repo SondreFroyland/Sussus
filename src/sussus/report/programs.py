@@ -18,7 +18,9 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import EPSS_OPEN, LISTED, RATED
 
-type Place = tuple[str, str, int, str]  # host, proto, port (0: none), product
+# Host, proto, port (0: none), product and version: two sites on one port can show the
+# same program in two versions.
+type Place = tuple[str, str, int, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +60,8 @@ def place(finding: Finding) -> Place | None:
     match stored before the scan kept what it had compared."""
     if finding.plugin_id != MATCH_PLUGIN_ID or finding.matched is None:
         return None
-    return finding.host, finding.proto, finding.port or 0, finding.component
+    port, version = finding.port or 0, finding.matched.version
+    return finding.host, finding.proto, port, finding.component, version
 
 
 def program_summaries(report: ReportData) -> list[ProgramSummary]:

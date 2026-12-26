@@ -57,7 +57,8 @@ brackets):
      scan saw a version for the service (a versioned CPE);
    - version matching and end-of-life on a component (``via`` set) only looked
      when the newer scan read a version of the same product (``f.component``) on
-     that service, whichever check read it (``ScanSnapshot.components``). A
+     that service, whichever check read it (``ScanSnapshot.components``). With two
+     sites of the product on the port, the check must have read both versions. A
      program that is recognised but no longer tells its version (someone blocked
      the path it is read from) has every match "not re-tested", and so does one
      that another program replaced on the port: Sussus cannot tell that from a
@@ -343,8 +344,12 @@ def _gone(
         # silence of the check shows the component itself is gone).
         if f.component and f.via != _WINDOWS_VIA:
             place = (f.host, f.proto, f.port, f.component)
-            read = any(c.version and (c.host, c.proto, c.port, c.product) == place
-                       for c in new.components)  # fmt: skip
+            by_check: dict[str, list[str]] = {}
+            for c in new.components:
+                if (c.host, c.proto, c.port, c.product) == place:
+                    by_check.setdefault(c.plugin_id, []).append(c.version)
+            # Two sites on the port can show the product; one may hide its version.
+            read = any(all(versions) for versions in by_check.values())
             missing = f"{f.via}: no version of {f.component} read"
         else:
             read = (f.host, f.proto, f.port, f.via) in found

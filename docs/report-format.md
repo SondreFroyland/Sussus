@@ -155,7 +155,9 @@ the query parameter that was probed (`id`).
 ### `programs`
 
 One object per program on a service with open version matches (`report/programs.py`), the one
-with the highest-ranked match first. The matches themselves are in `findings`.
+with the highest-ranked match first. The matches themselves are in `findings`. The same program in
+two versions on one port (two sites, two copies of a library) is two objects; a CVE that is listed
+for both versions is one finding, and counts for one of them.
 
 | Key | Content |
 |---|---|
@@ -163,7 +165,7 @@ with the highest-ranked match first. The matches themselves are in `findings`.
 | `name`, `version` | the name for people and the version that was compared |
 | `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1 |
 | `highest_severity` | the highest rating among them, null when none is rated |
-| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither. A newer release can have vulnerabilities of its own |
+| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
 | `top_finding_ids` | the five highest-ranked matches |
 
 ### `check_runs` and `incomplete_tasks`

@@ -383,6 +383,22 @@ class TestCoverageRules:
             ([("grafana:grafana", "10.1.0", 3000, "web-app-versions")], "check_ran"),
             # Recognised, but it no longer tells its version.
             ([("grafana:grafana", "", 3000, "web-product")], "check_not_run"),
+            # Two sites on the port, and one of them hides its version.
+            (
+                [
+                    ("grafana:grafana", "", 3000, "web-product"),
+                    ("grafana:grafana", "11.6.0", 3000, "web-product"),
+                ],
+                "check_not_run",
+            ),
+            # Another check read what web-product could not.
+            (
+                [
+                    ("grafana:grafana", "", 3000, "web-product"),
+                    ("grafana:grafana", "10.1.0", 3000, "web-app-versions"),
+                ],
+                "check_ran",
+            ),
             # Another program, or the program on another port.
             ([("gitea:gitea", "1.20.0", 3000, "web-product")], "check_not_run"),
             ([("grafana:grafana", "10.1.0", 3001, "web-product")], "check_not_run"),

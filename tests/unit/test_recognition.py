@@ -670,3 +670,15 @@ async def test_the_names_that_were_not_looked_at_are_a_gap(
         assert ctx.asked == [] and raised.value.detail == "not looked at: 0 seconds spent"
     else:
         assert said in raised.value.detail and len(raised.value.observations) == 1
+
+
+async def test_a_site_that_hides_its_version_is_reported_next_to_one_that_does_not() -> None:
+    site: dict[str, HttpResponse | Exception] = {
+        "/": answer("<title>Grafana</title>one"),
+        "a.test/": answer("<title>Grafana</title>two"),
+        "a.test/api/health": answer('{"database": "ok", "version": "11.6.0"}'),
+    }
+    first, second = await PLUGIN.run(Ctx(site, "a.test"))  # type: ignore[arg-type]
+    assert (first.title, first.discriminator) == ("Grafana 11.6.0 recognised", "grafana")
+    assert (second.title, second.discriminator) == ("Grafana recognised", "grafana@address")
+    assert [o.component and o.component.version for o in (first, second)] == ["11.6.0", ""]

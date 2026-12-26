@@ -924,6 +924,80 @@ class TestCleanVersion:
         add(db, "CVE-2026-1002", *rows)
         assert self._clean(db) == {"2.7"}
 
+    def test_a_version_that_cannot_be_compared_is_not_clean(self, db: VulnDb) -> None:
+        # 10.0.5 may be before "10.0.12-h1" or not: that suffix has no known order.
+        rows = (
+            nvd("acme", "widget", end_excl="9.5.7"),
+            nvd("acme", "widget", start_incl="10.0.0", end_excl="10.0.12-h1"),
+        )
+        add(db, "CVE-2026-1001", *rows)
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="10.0.5"))
+        assert self._clean(db) == {""}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="9.6"))
+        assert self._clean(db) == {"9.6"}
+
+    def test_a_row_that_never_could_be_compared_has_no_say(self, db: VulnDb) -> None:
+        rows = (nvd("acme", "widget", end_excl="2.4"), cna("a", "acme", "widget", version="< x y"))
+        add(db, "CVE-2026-1001", *rows)
+        assert self._clean(db) == {"2.4"}
+
+    def test_a_later_branch_can_be_affected_again(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="3.0"))
+        assert self._clean(db) == {"> 3.0"}
+        rows = (
+            nvd("acme", "widget", start_incl="1.0", end_incl="2.9"),
+            nvd("acme", "widget", start_incl="5.0"),
+        )
+        add(db, "CVE-2026-1002", *rows)
+        assert self._clean(db) == {""}
+
+    def test_a_pre_release_is_no_answer_for_a_release(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_excl="4.0.0-beta.2"))
+        assert self._clean(db) == {""}
+        assert self._clean(db, "4.0.0-beta.1") == {"4.0.0-beta.2"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="4.3.1"))
+        assert self._clean(db) == {"4.3.1"}
+
+    def test_only_a_pre_release_is_named_as_the_last_affected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="3.0.0-rc1"))
+        assert self._clean(db) == {"> 3.0.0-rc1"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", start_incl="2.0"))
+        assert self._clean(db) == {""}
+
+    def test_the_last_affected_version_keeps_its_patch_level(self, db: VulnDb) -> None:
+        cpe = "cpe:2.3:a:openbsd:openssh:{}:{}:*:*:*:*:*:*"
+        rows = [
+            Affected("nvd", "openbsd", "openssh", cpe=cpe.format(v, u), version=v)
+            for v, u in (("8.0", "p1"), ("9.2", "p1"))
+        ]
+        add(db, "CVE-2026-1001", *rows)
+        (found,) = findings(db, Service(port=22, cpe23=(cpe.format("8.0", "p1"),)))
+        assert found.matched is not None and found.matched.clean_version == "> 9.2p1"
+
+    def test_a_name_that_did_not_match_now_can_match_later(self, db: VulnDb) -> None:
+        rows = (
+            nvd("f5", "nginx", end_excl="1.20.1"),
+            nvd("nginx", "nginx", start_incl="1.19", end_excl="1.25.3"),
+        )
+        add(db, "CVE-2026-1001", *rows)
+        found = findings(db, Service(port=80, product="nginx", cpe23=NGINX_CPES))
+        assert [f.matched and f.matched.clean_version for f in found] == ["1.25.3"]
+
+    def test_a_service_with_two_products_names_each_by_its_own(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("f5", "nginx", end_excl="1.20.1"))
+        add(db, "CVE-2026-1002", nvd("phusion", "passenger", end_excl="5.3.2"))
+        passenger = "cpe:2.3:a:phusion:passenger:5.0.30:*:*:*:*:*:*:*"
+        service = Service(port=80, product="nginx", cpe23=(*NGINX_CPES, passenger))
+        found = {f.component: f for f in findings(db, service)}
+        named = {
+            k: f.matched and (f.matched.name, f.matched.clean_version) for k, f in found.items()
+        }
+        assert named == {
+            "f5:nginx": ("nginx", "1.20.1"),
+            "phusion:passenger": ("passenger", "5.3.2"),
+        }
+        assert "Upgrade passenger" in found["phusion:passenger"].remediation
+
     def test_the_same_product_under_two_vendors_is_one(self, db: VulnDb) -> None:
         add(db, "CVE-2026-1001", nvd("f5", "nginx", end_excl="1.20.1"))
         add(db, "CVE-2026-1002", nvd("nginx", "nginx", end_excl="1.22.0"))
@@ -990,6 +1064,12 @@ class TestUnknownVersions:
         assert unknown_versions(db, [recognised()], [seen]) == []
         for other in ({"port": 80}, {"version": ""}, {"product": "gitea:gitea"}):
             assert unknown_versions(db, [recognised()], [seen.model_copy(update=other)])
+        # Service detection read it, though no check did.
+        cpe = "cpe:2.3:a:grafana:grafana:{}:*:*:*:*:*:*:*"
+        for version, said in (("9.5.2", 0), ("*", 1)):
+            service = Service(port=3000, cpe23=(cpe.format(version),))
+            host = Host(address="10.0.0.5", services=(service,))
+            assert len(unknown_versions(db, [recognised()], [], [host])) == said
         for finding in (recognised(component=""), recognised(plugin_id="redis-no-auth")):
             assert unknown_versions(db, [finding], []) == []
 

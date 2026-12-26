@@ -317,10 +317,10 @@ class WebProduct(Plugin):
     def observations(programs: dict[str, dict[str, Found]]) -> list[Observation]:
         out = []
         for program, versions in sorted(programs.items()):
-            known = [found for version, found in versions.items() if version]
-            for number, found in enumerate(known or versions.values()):
-                # One program in two versions, under two names: two findings.
-                apart = f"@{found.site}" if number else ""
+            # One program in two versions, under two names: two findings. One more for a
+            # site that hides its version, or its matches would count as gone.
+            for number, found in enumerate(sorted(versions.values(), key=lambda f: not f.version)):
+                apart = f"@{found.site or 'address'}" if number else ""
                 out.append(observation(found, program.lower() + apart))
         return out
 

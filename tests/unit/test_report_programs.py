@@ -138,6 +138,16 @@ def test_the_same_program_on_two_ports_is_two(tmp_path: Path) -> None:
     }
 
 
+def test_two_versions_on_one_port_are_two(tmp_path: Path) -> None:
+    newer = Matched(name="TeamCity", version="2026.1", clean_version="2026.4")
+    store, scan = _store(tmp_path, match(1), match(2, matched=newer), match(3, matched=newer))
+    data = report_to_dict(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert {(p["version"], p["matches"], p["clean_version"]) for p in data["programs"]} == {
+        ("2022.10.2", 1, "2026.2.3"),
+        ("2026.1", 2, "2026.4"),
+    }
+
+
 def test_matches_of_an_older_scan_keep_their_articles(tmp_path: Path) -> None:
     old = [match(n, matched=None, component="") for n in range(15)]
     store, scan = _store(tmp_path, *old)

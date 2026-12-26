@@ -1051,7 +1051,12 @@ def finalize_findings(
                     store.save_findings(scan_id, exploit_data(db, store.findings(scan_id)))
                     store.save_findings(
                         scan_id,
-                        unknown_versions(db, store.findings(scan_id), store.components(scan_id)),
+                        unknown_versions(
+                            db,
+                            store.findings(scan_id),
+                            store.components(scan_id),
+                            summary.hosts,
+                        ),
                     )
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(

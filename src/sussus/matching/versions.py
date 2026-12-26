@@ -101,6 +101,12 @@ def compare(a: str, b: str) -> int | None:
     return (left > right) - (left < right)
 
 
+def is_prerelease(version: str) -> bool:
+    """Whether it is an alpha, beta or release candidate, as far as can be told."""
+    key = _key(version)
+    return key is not None and key[1] != _RELEASE
+
+
 def release_numbers(version: str) -> tuple[int, ...] | None:
     """The leading number of each component ("1.1.1w" -> (1, 1, 1)); None if unparseable."""
     key = _key(version)

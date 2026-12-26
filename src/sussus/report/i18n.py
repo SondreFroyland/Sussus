@@ -355,10 +355,11 @@ _EN: dict[str, str] = {
     "ssh_no_data": "no advisory data for this release",
     "ssh_windows_updates": "missing updates are not checked on Windows yet",
     "ssh_windows_text": (
-        "On a Windows host Sussus read the build, the update revision, the edition, the names of "
-        "the update packages, the .NET Framework version and whether Windows' own SSH server is "
-        "installed, all from the registry. Which security updates are missing is not judged yet: "
-        "no finding here does not mean that the host is up to date."
+        "On a Windows host Sussus read the build, the update revision, the installation type, the "
+        "edition, the names of the update packages, the .NET Framework version, whether Windows' "
+        "own SSH server is installed and the sign of a pending restart, all from the registry. "
+        "Which security updates are missing is not judged yet: no finding here does not mean that "
+        "the host is up to date."
     ),
     "ssh_windows_eol": (
         "The end of support was judged for the edition; where that could not be done, the host's "
@@ -917,10 +918,11 @@ _NB: dict[str, str] = {
     "ssh_no_data": "ingen advisory-data for denne versjonen",
     "ssh_windows_updates": "manglende oppdateringer kontrolleres ikke på Windows ennå",
     "ssh_windows_text": (
-        "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, utgaven, navnene "
-        "på oppdateringspakkene, .NET Framework-versjonen og om Windows' egen SSH-server er "
-        "installert, alt fra registeret. Hvilke sikkerhetsoppdateringer som mangler, vurderes "
-        "ikke ennå: at det ikke er funn her, betyr ikke at maskinen er oppdatert."
+        "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
+        "installasjonstypen, utgaven, navnene på oppdateringspakkene, .NET Framework-versjonen, "
+        "om Windows' egen SSH-server er installert og tegnet på en ventende omstart, alt fra "
+        "registeret. Hvilke sikkerhetsoppdateringer som mangler, vurderes ikke ennå: at det ikke "
+        "er funn her, betyr ikke at maskinen er oppdatert."
     ),
     "ssh_windows_eol": (
         "Slutt på støtte ble vurdert for utgaven; der det ikke lot seg gjøre, står årsaken i "

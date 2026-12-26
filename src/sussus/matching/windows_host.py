@@ -131,8 +131,8 @@ _AZURE_LOCAL = "ServerAzureStackHCI"
 def host_release(info: WindowsInfo) -> Release | None:
     """The release of a host that told its build and installation type, or None."""
     edition = info.edition or ""
-    if edition.startswith(_AZURE_LOCAL):
-        return None
+    if edition.startswith(_AZURE_LOCAL) or (info.build == 25398 and not edition):
+        return None  # 25398 without an edition: version 23H2, which has ended, or Azure Local
     family = {"Client": "client", "Server": "server", "Server Core": "server"}.get(
         info.installation_type or ""
     )
@@ -275,6 +275,12 @@ def same_windows(f: Finding, other: Finding) -> bool:
     if f.via == other.via or build is None or other_build is None:
         return False
     return same_files(build, other_build)
+
+
+def can_be_build(f: Finding, build: int | None) -> bool:
+    """Whether an end-of-life finding can be about a machine whose registry says ``build``."""
+    seen = _finding_build(f)
+    return seen is not None and build is not None and same_files(seen, build)
 
 
 def replaced_by_login(

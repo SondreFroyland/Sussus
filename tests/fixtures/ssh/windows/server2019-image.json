@@ -19,7 +19,7 @@
   },
   "win-packages": {
    "exit": 0,
-   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.4137.3\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.4152.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~17763.7919.1.12\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~17763.9625.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_7912~31bf3856ad364e35~amd64~~17763.7912.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_9611~31bf3856ad364e35~amd64~~17763.9611.1.8\r\nEnd of search: 6 match(es) found.\r\n"
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.4152.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~17763.9625.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_9611~31bf3856ad364e35~amd64~~17763.9611.1.8\r\nEnd of search: 3 match(es) found.\r\n"
   },
   "win-dotnet": {
    "exit": 0,

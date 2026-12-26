@@ -1045,6 +1045,34 @@ def test_windows_eol_of_another_build_is_new() -> None:
     assert [e.change for e in result.entries if e.finding is old] == [Change.CLOSED]
 
 
+def test_windows_eol_from_the_network_that_a_login_could_not_judge() -> None:
+    # Windows 10 21H2 has ended for some editions only, and this login did not read the
+    # edition: the network's finding is gone from the newer scan, not fixed.
+    old = windows_eol(19041, login=False, release="10 version 2004")
+    unjudged = {"release": "windows:10-21h2", "eol_checked": False}
+
+    def newer(build: int, matching: dict[str, Any] | None, **new: Any) -> tuple[Change, str]:
+        record = windows_record(windows={"build": build}, matching=matching)
+        after = dataclasses.replace(snapshot("new", **new), ssh_hosts={HOST: record})
+        entries = diff_scans(snapshot("old", findings=[old]), after).entries
+        (entry,) = [e for e in entries if e.finding is old]
+        return entry.change, entry.reason
+
+    seen: dict[str, Any] = {
+        "hosts": [host(445)],
+        "findings": [finding(WINDOWS_VIA, port=445)],
+        "runs": [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)],
+    }
+    assert newer(19044, unjudged, **seen) == (Change.NOT_RETESTED, "support_not_judged")
+    # Port 445 closed since: still the login's to answer.
+    no_port: dict[str, Any] = {"hosts": [host(22)]}
+    assert newer(19044, unjudged, **no_port) == (Change.NOT_RETESTED, "support_not_judged")
+    # Judged and supported (LTSC), or upgraded to another Windows: closed.
+    assert newer(19044, unjudged | {"eol_checked": True}, **seen) == (Change.CLOSED, "check_ran")
+    assert newer(26100, unjudged, **seen) == (Change.CLOSED, "check_ran")
+    assert newer(19044, None, **seen) == (Change.CLOSED, "check_ran")
+
+
 def test_windows_eol_from_a_login_rules() -> None:
     commands = windows_record()["commands"]
     failed = {"exit_status": None, "error": "timeout"}

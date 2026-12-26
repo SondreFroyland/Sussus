@@ -116,8 +116,9 @@ hand-written files get the same rules:
 - `level: inventory` or `config` needs at least one target; every target needs `user`,
   `credential`, and either `host_keys` or a top-level `known_hosts`.
 - `user` matches `^[a-z_][a-z0-9_.-]{0,31}$` (POSIX portable user names plus `.`), and is
-  never `root` unless `allow_root_login: true` is set on that target: a scan account should
-  not be root, and the authoriser has to say so if it is.
+  never `root`, or `administrator` (Windows' own; the file does not say which hosts are
+  Windows), unless `allow_root_login: true` is set on that target: a scan account should
+  be neither, and the authoriser has to say so if it is.
 - `credential` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 - `host_keys` entries are OpenSSH public-key lines (`<type> <base64>`, a comment is
   dropped), not fingerprints: the client checks the key during key exchange, before any

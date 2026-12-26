@@ -355,8 +355,8 @@ Windows 11 24H2 share a build). It stays when:
 - the update is not enough. A short list in the code: CVE-2021-34527, CVE-2021-36942 and
   CVE-2022-26925 (Microsoft asks for further settings), CVE-2021-36934 (old shadow copies must be
   deleted; LTSC 2019) and CVE-2013-3900 (a setting). The text says so;
-- the network and the login show different builds. Port 22 then leads to another machine, and the
-  report says so.
+- the network and the login show builds that cannot be one machine (versions that share system files
+  can: "W1 as built"). The SSH port may then lead to another machine, and the report says so.
 
 A direct test (`smb-ms17-010`) keeps its own finding. If it disagrees with the login, the report
 says so.
@@ -435,7 +435,7 @@ to find.
   When support has ended for some of them only, nothing is claimed: a note says so, and a diff does
   not call the older finding fixed.
 - **The network's `windows-eol` is replaced only when both can be the same machine.** Versions that
-  share system files count as one: over the network a Windows 10 22H2 host (19045) can show 19041.
+  share system files count as one: over the network a Windows 10 22H2 host (19045) presumably shows 19041.
   Any other build means that the SSH port may lead to another machine: both findings stay, with a
   note.
 - **The confirmation before a scan names both lists of commands**, because the engagement does not

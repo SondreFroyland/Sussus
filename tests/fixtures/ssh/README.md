@@ -65,5 +65,5 @@ after against the live repositories.
 `windows/` (2026-12-26, `docs/ssh-windows.md`): the eight `win-*` commands, one JSON file per
 release: `commands.<id>` holds `exit` and `stdout`, `source` says where the answers come from.
 `server2016-image` and `server2019-image` are DERIVED from the registry of Microsoft's container
-images; the others were recorded over SSH on GitHub's machines, as the account that
-`docs/ssh-scan-account-windows.md` makes.
+images, without the names that the update layer marks as deleted; the others were recorded over SSH
+on GitHub's machines, as the account that `docs/ssh-scan-account-windows.md` makes.

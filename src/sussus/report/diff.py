@@ -120,7 +120,9 @@ SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
     and ``win-edition``: one of them gave no answer -> not re-tested
     [``command_failed``]; the newer scan could not judge the end of support,
     for example because it does not know the edition (``matching.eol_checked``)
-    -> not re-tested [``support_not_judged``].
+    -> not re-tested [``support_not_judged``]. So is the network's finding when
+    the newer login could not judge the support and its build can be the same
+    machine: the login took the finding over (``replaced_by_login``).
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
@@ -159,7 +161,7 @@ from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
-from sussus.matching.windows_host import same_windows
+from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -318,6 +320,13 @@ def _gone(
         return not_retested("host_not_scanned")
     if not host.complete:
         return not_retested("host_incomplete")
+    if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
+        # Rule SW: the login took the network's finding over and could not judge it.
+        record = new.ssh_hosts.get(f.host) or {}
+        matching, info = record.get("matching") or {}, record.get("windows") or {}
+        release = str(matching.get("release") or "")
+        if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
+            return not_retested("support_not_judged", release)
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
         if _certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")

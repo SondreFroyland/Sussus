@@ -188,6 +188,13 @@ def test_without_the_installation_type(db: VulnDb) -> None:
         "Windows (Server Core), build 17763.1000: the edition was not read, so Sussus cannot"
         " tell which release it is"
     ]
+    # 25398: version 23H2, whose support ended, or Azure Local with other dates.
+    match = judge(db, 25398, "Server Core", None)
+    assert match.eol_checked is False and match.release is None and match.findings == []
+    assert "the edition was not read" in match.notes[0]
+    # No other product has the older channel releases' builds.
+    (found,) = judge(db, 17134, "Server Core", None).findings
+    assert found.title == "Windows Server version 1803 (Server Core) is end-of-life"
 
 
 @pytest.mark.parametrize(

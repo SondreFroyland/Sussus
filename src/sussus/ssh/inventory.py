@@ -144,7 +144,8 @@ class SshHostResult:
     @property
     def inventory_complete(self) -> bool:
         """The package list is whole: its command ran to the end, exit 0, uncut. On
-        Windows: the build, the revision, the edition and the update packages are known."""
+        Windows: the build, the revision, the installation type, the edition and the
+        update packages are known, and no command broke off (timeout, lost connection)."""
         if self.platform == "windows":
             info = self.windows
             return (

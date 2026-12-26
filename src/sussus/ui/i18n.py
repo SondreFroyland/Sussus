@@ -237,7 +237,10 @@ _EN: dict[str, str] = {
         "With an agreement, the logins must be covered by it."
     ),
     "ssh_level_off": "off",
-    "ssh_level_inventory": "inventory (OS, kernel, packages; on Windows the version and updates)",
+    "ssh_level_inventory": (
+        "inventory (OS, kernel, packages; on Windows the version, the edition and the names of "
+        "installed updates)"
+    ),
     "ssh_level_config": "config (on Linux also the SSH configuration and world-writable paths)",
     "ssh_sudo_label": (
         "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "
@@ -265,8 +268,9 @@ _EN: dict[str, str] = {
     ),
     "ssh_compare": (
         "Compare each fingerprint with the one on the server (ssh-keygen -lf "
-        "/etc/ssh/ssh_host_ed25519_key.pub) before you tick it. A key seen over the network "
-        "is only as trustworthy as the network."
+        "/etc/ssh/ssh_host_ed25519_key.pub, on Windows "
+        "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub) before you tick it. A key seen over the "
+        "network is only as trustworthy as the network."
     ),
     "ssh_no_key": "no key: {problem}",
     "ssh_already_pinned": "already in the form",

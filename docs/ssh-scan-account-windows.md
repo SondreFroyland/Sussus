@@ -31,7 +31,7 @@ Replace the address, the network type and the key.
 $scanner    = '192.0.2.50'                       # the machine that runs Sussus
 $netProfile = 'Domain'                           # Domain, Private or Public: see below
 $publicKey  = 'ssh-ed25519 AAAA... sussus-scan'  # the operator's .pub file, one line
-$work       = 'C:\sussus-setup'                  # copies of what was there before
+$work       = 'C:\Program Files\sussus-setup'    # copies of what was there before
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 icacls.exe $work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' /grant '*S-1-5-18:(OI)(CI)F'
 (Get-CimInstance Win32_OperatingSystem).ProductType
@@ -67,12 +67,12 @@ Adding the server also adds a firewall rule that lets **every** address in on po
 rule. A second, narrower rule does not help, because allow rules add up.
 
 ```powershell
-$rule = @{ RemoteAddress = $scanner; Profile = $netProfile }
+$rule = @{ RemoteAddress = $scanner; Profile = $netProfile; Enabled = 'True' }
 if (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue) {
     Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' @rule
 } else {
     New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH SSH Server (sshd)' `
-        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -Enabled True `
+        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow `
         -Program '%SystemRoot%\system32\OpenSSH\sshd.exe' @rule
 }
 Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Format-List Name, Enabled, Profile, Action
@@ -82,12 +82,12 @@ Get-NetFirewallPortFilter -PolicyStore ActiveStore | Where-Object { $_.LocalPort
     Get-NetFirewallRule | Format-Table Name, Enabled, Direction, Action
 ```
 
-- `RemoteAddress` must show the scanner's address.
+- `RemoteAddress` must show the scanner's address, and the rule must be `Enabled`.
 - In the first table the firewall must be `Enabled` for your network type, and `DefaultInboundAction`
   must not be `Allow`; otherwise the rule limits nothing. If `AllowLocalFirewallRules` is `False`,
   Group Policy decides, and the rule belongs there.
-- The second table lists every rule for port 22. Another inbound `Allow` rule there keeps the port open
-  for those it names.
+- The second table lists the rules that name port 22. Another inbound `Allow` rule there keeps the port
+  open for those it names. A rule for all ports or for a range is not in the table, and does the same.
 
 ## 3. Install updates again
 
@@ -104,9 +104,9 @@ was fully updated a minute ago. Open **Settings > Windows Update** (on Server Co
 | Server 2019, Server 2022, Windows 10 | 9.5.5.4 |
 | Server 2025, Windows 11 | 9.5.6.5 |
 
-A later month can give a higher number. **If it begins with 7.7 or 8.1, the update has not reached the
-server: do not go on.** Windows 10 22H2 gets these updates only with Extended Security Updates. On a
-machine with hotpatching the number can be lower than in the table; check there that the month's
+A later month can give a higher number. **If the number is lower than in the table, the update has not
+reached the server: do not go on.** That includes Windows 10 22H2 without Extended Security Updates. Only
+a machine with hotpatching can show a lower number and still have the fix; check there that the month's
 hotpatch is installed.
 
 If the machine restarts, open the window again, repeat step 0, and look at the rule from step 2 once
@@ -118,10 +118,11 @@ more.
 $bytes = New-Object byte[] 32
 $random = [Security.Cryptography.RandomNumberGenerator]::Create()
 $random.GetBytes($bytes)
-$password = ConvertTo-SecureString ([Convert]::ToBase64String($bytes) + 'aA1!') -AsPlainText -Force
+$password = New-Object Security.SecureString
+foreach ($c in ([Convert]::ToBase64String($bytes) + 'aA1!').ToCharArray()) { $password.AppendChar($c) }
 New-LocalUser -Name 'sussus-scan' -Password $password -PasswordNeverExpires -AccountNeverExpires `
     -UserMayNotChangePassword -Description 'Vulnerability scan over SSH, key login only'
-Remove-Variable password, bytes
+Remove-Variable password, bytes, c
 $sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
 Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $sid
 if (Get-LocalGroup -SID 'S-1-5-32-585' -ErrorAction SilentlyContinue) {
@@ -153,9 +154,13 @@ $lines = foreach ($right in $deny) {
     $members = @(("$line" -replace '^[^=]*=?', '') -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     "$right = " + (($members + "*$sid") -join ',')
 }
-@('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]') + $lines |
-    Set-Content "$work\rights-new.inf" -Encoding Unicode
-secedit.exe /configure /db "$work\rights.sdb" /cfg "$work\rights-new.inf" /areas USER_RIGHTS /overwrite /quiet
+if ($sid -and ($before -match '^SeNetworkLogonRight')) {
+    @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]') + $lines |
+        Set-Content "$work\rights-new.inf" -Encoding Unicode
+    secedit.exe /configure /db "$work\rights.sdb" /cfg "$work\rights-new.inf" /areas USER_RIGHTS /overwrite /quiet
+} else {
+    Write-Warning 'The rights could not be read, or $sid is not set (step 4): nothing was changed.'
+}
 secedit.exe /export /cfg "$work\rights-after.inf" /areas USER_RIGHTS /quiet
 Compare-Object $before (Get-Content "$work\rights-after.inf") | Format-Table SideIndicator, InputObject -Wrap
 ```
@@ -181,6 +186,7 @@ administrator to get round it.
 The server writes its configuration file and its host keys the first time it starts.
 
 ```powershell
+Set-Service -Name sshd -StartupType Manual   # it can be Disabled
 Start-Service sshd
 $keys = 'C:\ProgramData\ssh\sussus-scan.keys'
 if (Test-Path -LiteralPath $keys) { Remove-Item -LiteralPath $keys }  # with its old permissions
@@ -200,16 +206,21 @@ icacls.exe $keys
 
 ```powershell
 $config = 'C:\ProgramData\ssh\sshd_config'
-Copy-Item -LiteralPath $config -Destination "$work\sshd_config.before"
-[IO.File]::AppendAllText($config, "`r`nMatch User sussus-scan`r`n" +
-    "    AuthorizedKeysFile __PROGRAMDATA__/ssh/sussus-scan.keys`r`n" +
-    "    PasswordAuthentication no`r`n")
+$add = -not (Select-String -LiteralPath $config -Pattern '^\s*Match\s+User\s+sussus-scan\b' -Quiet)
+if ($add) {
+    Copy-Item -LiteralPath $config -Destination "$work\sshd_config.before"
+    [IO.File]::AppendAllText($config, "`r`nMatch User sussus-scan`r`n" +
+        "    AuthorizedKeysFile __PROGRAMDATA__/ssh/sussus-scan.keys`r`n" +
+        "    PasswordAuthentication no`r`n")
+}
 C:\Windows\System32\OpenSSH\sshd.exe -t
 if ($LASTEXITCODE -eq 0) {
     Restart-Service sshd
-} else {
+} elseif ($add) {
     Copy-Item -LiteralPath "$work\sshd_config.before" -Destination $config -Force
     Write-Warning 'sshd_config was not valid and has been put back.'
+} else {
+    Write-Warning 'sshd_config is not valid.'
 }
 Get-Service sshd | Format-List Status
 ```
@@ -218,14 +229,20 @@ Get-Service sshd | Format-List Status
 top would switch off the settings under it for everyone else, and on Windows Server 2025 that includes
 the list of who may log in at all. `sshd -t` does not catch that.
 
+**The server also accepts other accounts' passwords**, administrators' included, from the scanner's
+address. If you added the server only for the scan, close that: put the line `AllowUsers sussus-scan` in
+`sshd_config`, above the first line that begins with `Match`. Then run
+`C:\Windows\System32\OpenSSH\sshd.exe -t`, which must print nothing, and `Restart-Service sshd`. Take the
+line out in step 12.
+
 ## 8. Start it automatically
 
 ```powershell
 Set-Service -Name sshd -StartupType Automatic
 ```
 
-Some security baselines want the SSH server off. If yours does, leave this step out and start the
-service before each scan.
+Some security baselines want the SSH server off. If yours does, leave this step out. Set the service to
+`Manual` and start it before each scan, and afterwards stop it and set it back to `Disabled`.
 
 ## 9. Send the operator the host key
 
@@ -271,7 +288,7 @@ ssh:
 
 | Shown (English report) | Likely cause | Look at |
 |---|---|---|
-| "could not connect" | the firewall rule, its network type, or the service is stopped | steps 2 and 8 |
+| "SSH port not open", or the host is not in the report | the firewall rule is off or names another address or network type, or the service is stopped | steps 2, 6 and 8 |
 | "authentication failed" | wrong key, `from=` is another address, the key file's permissions, or `OpenSSH Users` is missing | steps 4, 6 and 7 |
 | "Windows dropped the login" | the account is disabled or expired, or may not log on over the network | step 5; the event log `OpenSSH/Admin` says "unable to resolve user" |
 | "logged in", with the note "win-build gave no build number" | the server's default shell is not cmd or PowerShell (Git Bash does not work) | the registry value `HKLM\SOFTWARE\OpenSSH\DefaultShell` |
@@ -281,7 +298,9 @@ ssh:
 Take the block out of `sshd_config`, remove the account's rights, its profile and the account:
 
 ```powershell
-$work = 'C:\sussus-setup'
+$work = 'C:\Program Files\sussus-setup'
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+icacls.exe $work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' /grant '*S-1-5-18:(OI)(CI)F'
 $sid = (Get-LocalUser -Name 'sussus-scan').SID.Value
 Disable-LocalUser -Name 'sussus-scan'
 
@@ -304,25 +323,40 @@ $lines = foreach ($right in $deny) {
         Where-Object { $_ -and $_ -notin "*$sid", 'sussus-scan' })
     "$right = " + ($members -join ',')
 }
-@('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]') + $lines |
-    Set-Content "$work\rights-removed.inf" -Encoding Unicode
-secedit.exe /configure /db "$work\rights-removed.sdb" /cfg "$work\rights-removed.inf" /areas USER_RIGHTS /overwrite /quiet
+if ($sid -and ($now -match '^SeNetworkLogonRight')) {
+    @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]') + $lines |
+        Set-Content "$work\rights-removed.inf" -Encoding Unicode
+    secedit.exe /configure /db "$work\rights-removed.sdb" /cfg "$work\rights-removed.inf" /areas USER_RIGHTS /overwrite /quiet
+} else {
+    Write-Warning 'The rights could not be read, or the account is gone: the rights were not changed.'
+}
 
 Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance
 Remove-LocalUser -SID $sid
 ```
 
 The comparison must show only the block's three lines. If it shows more, somebody has written settings
-below the block: put those back from the copy. Check that nothing else is left:
+below the block: put those back from the copy. Look also at lines without indentation that stood below the
+block. The comparison does not show them, and from now on they belong to the `Match` line above them, on
+a default installation the administrators' block. If you added `AllowUsers sussus-scan`, take that line
+out and restart the service.
+
+Check that nothing else is left:
 
 ```powershell
 Test-Path 'C:\Users\sussus-scan*'
 Test-Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
 secedit.exe /export /cfg "$work\rights-end.inf" /areas USER_RIGHTS /quiet
 Select-String -Path "$work\rights-end.inf" -Pattern $sid, 'sussus-scan'
+Compare-Object $now (Get-Content "$work\rights-end.inf") | Format-Table SideIndicator, InputObject -Wrap
 ```
 
-Both tests must say `False`, and the search must find nothing.
+Both tests must say `False`, and the search must find nothing. The comparison may show the four `Deny`
+rights only, each without the account and with all its other members.
+
+Take back what you changed in Group Policy for the scan: the account in the four `Deny` rights, the
+exception for network logon, the firewall rule and the setting for optional features. If the search still
+finds the account, a policy names it.
 
 **If the SSH server was added only for the scan**, switch it off:
 
@@ -334,7 +368,7 @@ Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP'
 
 To remove it, use `Remove-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'` and restart the
 machine. The firewall rule stays and must be removed by its name; `Remove-NetFirewallRule` **without a
-name deletes every local rule.** Last, delete `C:\sussus-setup`.
+name deletes every local rule.** Last, delete `C:\Program Files\sussus-setup`.
 
 ## 13. What was checked, and what was not
 

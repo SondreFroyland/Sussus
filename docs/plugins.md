@@ -32,6 +32,8 @@ negotiable:
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
   there"; the report then calls the coverage complete. `NoResult` is a coverage
   gap, and a `per_host` check is tried again on the host's next port.
+  `NoResult("why", observations)` also reports what the check found before it had
+  to stop; it stays a gap for the rest.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.

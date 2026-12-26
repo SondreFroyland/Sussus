@@ -204,8 +204,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 path="/v1/sys/health",
                 shows='"sealed"',
                 editions=(
-                    (r'"version":"[\d.]+[^"]*\+ent', "enterprise"),
-                    (r'"version":"[\d.]+"', "community"),
+                    (r'"version":"[\d.]{1,40}[^"]{0,60}\+ent', "enterprise"),
+                    (r'"version":"[\d.]{1,40}"', "community"),
                 ),
             ),
         ),
@@ -251,8 +251,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 rf"(?i)^X-Jenkins: {NUMBER}",
                 part="header",
                 editions=(
-                    (r"(?i)^X-Jenkins: \d+\.\d+\.\d+$", "lts"),
-                    (r"(?i)^X-Jenkins: \d+\.\d+$", "community"),
+                    (r"(?i)^X-Jenkins: \d{1,6}\.\d{1,6}\.\d{1,6}$", "lts"),
+                    (r"(?i)^X-Jenkins: \d{1,6}\.\d{1,6}$", "community"),
                 ),
             ),
         ),
@@ -437,7 +437,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "SonarQube",
         "sonarsource:sonarqube",
         ("sonarqubes",),
-        versions=(Version(rf"^{NUMBER}", path="/api/server/version"),),
+        versions=(Version(rf"\A{NUMBER}\s?\Z", path="/api/server/version"),),
     ),
     Product(
         "Syncthing",
@@ -486,7 +486,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ["has", "title", "Vaultwarden"],
         ("bitwarden", "bitwardenvault", "bitwardenwebvault"),
         versions=(  # Not /api/config, whose version is Bitwarden's.
-            Version(rf'^"{NUMBER}"$', path="/api/version"),
+            Version(rf'\A"{NUMBER}"\s?\Z', path="/api/version"),
         ),
     ),
 )

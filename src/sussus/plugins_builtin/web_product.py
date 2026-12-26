@@ -16,7 +16,12 @@ component (``matching/matcher.py``).
 
 A server can show a different site for each name. So a host with names listed in
 scope is asked by address and then by each name, at the same address; a name that
-shows the same page costs one request (or the redirects to it).
+shows the same page, byte for byte, costs one request (or the redirects to it).
+
+A service that stops answering is left alone, before it costs the host its other
+checks: no name is asked for after two failures in a row, 60 requests or 30 seconds,
+and no version path after one that got no answer. What was found by then is reported,
+and the names that were not looked at are a coverage gap ("no result").
 
 A page can say anything, so the finding is "probable". The evidence is the ids
 of the recognisers, the path the version came from, its status and the version;
@@ -28,7 +33,8 @@ result": the program may still be there.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from sussus.plugins.api import (
     MAX_VERSION_PATHS,
@@ -54,17 +60,51 @@ MAX_REDIRECTS = 3
 MAX_BODY = 131072
 MAX_PRODUCTS = 3
 MAX_NAMES = 10
+# After these, no other name is asked for. Three failures in a row are one trip of the
+# host's circuit breaker; the plugin timeout is 60 seconds.
+MAX_FAILURES = 2
+MAX_REQUESTS = 60
+MAX_TIME = timedelta(seconds=30)
+
+
+@dataclass(slots=True)
+class Asked:
+    """What this run has asked of the service, over all its names."""
+
+    ctx: ProbeContext
+    requests: int = 0
+    failures: int = 0  # in a row
+    version_paths: bool = True  # False: one of them got no answer
+    pages: set[tuple[int, bytes]] = field(default_factory=set)  # start pages looked at
+    started: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    async def get(self, path: str, name: str | None) -> HttpResponse:
+        self.requests += 1
+        self.failures += 1
+        answer = await self.ctx.http("GET", path, max_body=MAX_BODY, hostname=name)
+        self.failures = 0
+        return answer
+
+    def enough(self) -> str:
+        """Why no other name is asked for; "" while there is no reason."""
+        if self.failures >= MAX_FAILURES:
+            return "the service stopped answering"
+        if self.requests >= MAX_REQUESTS:
+            return f"{self.requests} requests sent"
+        if datetime.now(UTC) - self.started >= MAX_TIME:
+            return f"{MAX_TIME.seconds} seconds spent"
+        return ""
 
 
 @dataclass(frozen=True, slots=True)
 class Site:
     """The service as one name of the host shows it (``None``: asked by address)."""
 
-    ctx: ProbeContext
+    service: Asked
     name: str | None
 
     async def get(self, path: str) -> HttpResponse:
-        return await self.ctx.http("GET", path, max_body=MAX_BODY, hostname=self.name)
+        return await self.service.get(path, self.name)
 
     async def icon(self, path: str) -> bytes | None:
         """The icon at ``path``, after at most one redirect."""
@@ -100,11 +140,14 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
             return Found(product, site.name, "/", pages[-1].status, *reading, cpe)
     asked, status = "", 0
     for path in list(dict.fromkeys(v.path for v in product.versions if v.path))[:MAX_VERSION_PATHS]:
+        if not site.service.version_paths:
+            break
         asked = path
         try:
             answer = await site.get(path)
         except (ConnectionError, TimeoutError):
-            continue
+            site.service.version_paths, status = False, 0
+            break
         status = answer.status
         for version in product.versions:
             reading = read_version(version, [answer]) if version.path == path else None
@@ -114,7 +157,7 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
     return Found(product, site.name, asked, status, cpe=product.cpe)
 
 
-async def look(site: Site, seen: set[tuple[int, bytes]]) -> list[Found]:
+async def look(site: Site) -> list[Found]:
     """The programs one site shows. A page that an earlier site showed as well is not
     looked at again: there the name makes no difference."""
     pages = [await site.get("/")]
@@ -129,9 +172,9 @@ async def look(site: Site, seen: set[tuple[int, bytes]]) -> list[Found]:
             asked.append(path)
             pages.append(await site.get(path))
         shown = (pages[-1].status, pages[-1].body)
-        if shown in seen:
+        if shown in site.service.pages:
             return []
-        seen.add(shown)
+        site.service.pages.add(shown)
         for name in dict.fromkeys((icon_path(pages[-1].url, pages[-1]), "/favicon.ico")):
             icon = await site.icon(name) if name is not None else None
             if icon is not None:
@@ -245,17 +288,33 @@ class WebProduct(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        seen: set[tuple[int, bytes]] = set()
+        service = Asked(ctx)
         programs: dict[str, dict[str, Found]] = {}  # name -> version -> where first seen
-        failed: Exception | None = None
-        for name in (None, *ctx.hostnames[:MAX_NAMES]):
+        failed: list[tuple[str | None, Exception]] = []
+        for number, name in enumerate((None, *ctx.hostnames)):
             try:
-                for found in await look(Site(ctx, name), seen):
+                why = service.enough() or (f"after {MAX_NAMES} names" if number > MAX_NAMES else "")
+                if why:
+                    raise NoResult(f"not looked at: {why}")
+                for found in await look(Site(service, name)):
                     programs.setdefault(found.product.name, {}).setdefault(found.version, found)
             except (ConnectionError, TimeoutError, NoResult) as error:
-                failed = failed or error
-        if failed is not None and not programs:
-            raise failed
+                failed.append((name, error))
+        if failed and not programs:
+            raise failed[0][1]
+        seen = self.observations(programs)
+        # A server that shows its programs by name only often has no answer by address.
+        lost = [(name, error) for name, error in failed if name is not None]
+        if lost:
+            said = (
+                f"{name} ({error.detail if isinstance(error, NoResult) else type(error).__name__})"
+                for name, error in lost
+            )
+            raise NoResult("asked by name: " + ", ".join(said), seen)
+        return seen
+
+    @staticmethod
+    def observations(programs: dict[str, dict[str, Found]]) -> list[Observation]:
         out = []
         for program, versions in sorted(programs.items()):
             known = [found for version, found in versions.items() if version]

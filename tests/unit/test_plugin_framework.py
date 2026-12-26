@@ -574,6 +574,23 @@ async def test_no_result_is_a_coverage_gap_and_a_per_host_check_moves_on() -> No
     assert result.notes == ["per-host on 10.20.0.5:139: no result (script printed nothing)"]
 
 
+async def test_what_a_check_found_before_it_had_to_stop_is_kept() -> None:
+    class Stops(Finds):
+        meta = meta(id="stops", per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            raise NoResult("two names left", await super().run(ctx))
+
+    again = HTTP.model_copy(update={"port": 8080})
+    host = Host(address="10.20.0.5", services=(HTTP, again))
+    result = await engine(Stops()).check_host(host)
+    assert [f.port for f in result.findings] == [80, 8080]  # not answered: the next port too
+    assert [(r.port, r.status, r.detail) for r in result.checks] == [
+        (80, "no_result", "two names left"),
+        (8080, "no_result", "two names left"),
+    ]
+
+
 async def test_no_result_does_not_count_as_a_silent_port() -> None:
     # The port answered; only OSError and timeouts count towards SILENT_PORT_LIMIT.
     plugins = [Raising(NoResult("cannot tell"), f"cannot-tell-{i}") for i in range(5)]

@@ -7,6 +7,7 @@ import json
 import re
 import time
 from collections.abc import Iterator, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -80,12 +81,22 @@ def test_the_library_names_its_source_and_holds_no_path_to_request() -> None:
     assert "ProjectDiscovery" in licence and "MIT License" in licence
 
 
-def test_no_expression_in_the_library_repeats_without_a_limit() -> None:
+def limited(pattern: str) -> bool:
+    bare = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "c", pattern)
+    return not re.search(r"[*+]|\{\d+,\}", bare)
+
+
+def test_no_expression_repeats_without_a_limit() -> None:
+    # An unlimited one can take seconds on a page written for it, and stops the whole scan.
     for row in load():
         for condition in conditions(row.when):
-            if condition[0] == "re":
-                bare = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "c", condition[2])
-                assert not re.search(r"[*+]|\{\d+,\}", bare), row.id
+            assert condition[0] != "re" or limited(condition[2]), row.id
+    for product in PRODUCTS:
+        for condition in conditions(product.when) if product.when else ():
+            assert condition[0] != "re" or limited(condition[2]), product.name
+        for version in product.versions:
+            for pattern in (version.pattern, *(p for p, _ in version.editions)):
+                assert limited(pattern), (product.name, pattern)
 
 
 @pytest.mark.parametrize("unit", ["<", "<a ", "<title>", "<img class=", "<meta name=", " ", "é"])
@@ -501,6 +512,7 @@ def test_versions_as_the_library_writes_them(name: str, page: str, version: str)
         ("v=1.2.3.4.5.6;", None),
         ("v=1.2.x;", None),
         ("v=1234567.1;", None),
+        ("v=\u0669.\u0669.\u0660;", None),  # Arabic digits: no range has them
     ],
 )
 def test_what_a_version_may_look_like(text: str, version: str | None) -> None:
@@ -592,3 +604,69 @@ async def test_a_name_that_cannot_be_asked_does_not_cost_the_others() -> None:
     site["a.test/"] = answer("<title>nothing</title>")
     with pytest.raises(ConnectionError):  # a gap: the address may show a program
         await PLUGIN.run(Ctx(site, "a.test"))  # type: ignore[arg-type]
+
+
+async def test_text_of_a_refusal_is_not_taken_for_a_version() -> None:
+    path = "/api/server/version"
+    blocked = "Request blocked. Your address:\n10.20.0.77\n"
+    for said in (answer(blocked), answer("10.20.0.77", 403), answer("9.9.0", 503)):
+        ctx = Ctx({"/": answer("<title>SonarQube</title>"), path: said})
+        (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+        assert path in ctx.asked and found.title == "SonarQube recognised"
+
+
+async def test_a_version_path_without_an_answer_is_not_asked_for_again() -> None:
+    def page(name: str) -> HttpResponse:  # a token that changes: each name is looked at
+        return answer(f"<title>Sonarr</title>{name}")
+
+    reset = ConnectionResetError()
+    ctx = Ctx(
+        {
+            "/": page("1"),
+            "a.test/": page("2"),
+            "b.test/": page("3"),
+            **{f"{n}/initialize.json": reset for n in ("", "a.test", "b.test")},
+        },
+        *("a.test", "b.test"),
+    )
+    (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert found.title == "Sonarr recognised"
+    assert "not in GET /initialize.json (no answer)" in found.excerpt
+    assert [a for a in ctx.asked if "initialize" in a] == ["/initialize.json"]
+    assert "a.test/" in ctx.asked and "b.test/" in ctx.asked
+
+
+async def test_a_service_that_stops_answering_keeps_what_was_found() -> None:
+    names = ("a.test", "b.test", "c.test")
+    down = {f"{n}/": ConnectionResetError() for n in names}
+    ctx = Ctx({"/": answer("<title>InfluxDB</title>"), **down}, *names)
+    with pytest.raises(NoResult) as raised:
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert [o.title for o in raised.value.observations] == ["InfluxDB recognised"]
+    assert ctx.asked == ["/", "/favicon.ico", "a.test/", "b.test/"]
+    assert raised.value.detail == (
+        "asked by name: a.test (ConnectionResetError), b.test (ConnectionResetError), "
+        "c.test (not looked at: the service stopped answering)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("limit", "value", "said"),
+    [
+        ("MAX_REQUESTS", 2, "a.test (not looked at: 2 requests sent)"),
+        ("MAX_NAMES", 1, "b.test (not looked at: after 1 names)"),
+        ("MAX_TIME", timedelta(0), None),
+    ],
+)
+async def test_the_names_that_were_not_looked_at_are_a_gap(
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: object, said: str | None
+) -> None:
+    names = ("a.test", "b.test")
+    ctx = Ctx({f"{n}/": answer(f"<title>InfluxDB</title>{n}") for n in ("", *names)}, *names)
+    monkeypatch.setattr(web_product, limit, value)
+    with pytest.raises(NoResult) as raised:
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    if said is None:
+        assert ctx.asked == [] and raised.value.detail == "not looked at: 0 seconds spent"
+    else:
+        assert said in raised.value.detail and len(raised.value.observations) == 1

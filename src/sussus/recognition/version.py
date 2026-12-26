@@ -17,19 +17,23 @@ from sussus.recognition.library import Answer, Page
 
 # Digits and dots, and a pre-release tag that ``matching.versions`` can order. What
 # follows ("-62960", "+security-01", "-fa660d0cd") is a build and is left out.
-_TAG: Final = r"(?:-(?:alpha|beta|rc)[.-]?\d{0,3})?"
-NUMBER: Final = r"v?(\d{1,6}(?:\.\d{1,6}){1,4}" + _TAG + r")(?![\w.])"
-_SANE: Final = re.compile(r"\d{1,6}(?:\.\d{1,6}){1,4}" + _TAG)
+# "[0-9]", because "\d" also takes the digits of other scripts.
+_TAG: Final = r"(?:-(?:alpha|beta|rc)[.-]?[0-9]{0,3})?"
+NUMBER: Final = r"v?([0-9]{1,6}(?:\.[0-9]{1,6}){1,4}" + _TAG + r")(?![\w.])"
+_SANE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,4}" + _TAG)
 
 
 @dataclass(frozen=True, slots=True)
 class Version:
-    # What the version is found by ("^" and "$" are of a line). One group is the version;
-    # several are its numbers, written without dots ("10601" is 1.6.1).
+    # What the version is found by ("^" and "$" are of a line; no "*" or "+", which can be
+    # slow on a page written for it). One group is the version; several are its numbers,
+    # written without dots ("10601" is 1.6.1).
     pattern: str
     path: str = ""  # a fixed path; "": the pages the program was recognised by
     part: str = "body"  # as in ``library.py``
-    shows: str = ""  # what the answer must also hold to be this program's
+    # What the answer must also hold to be this program's. Without it, the answer from
+    # ``path`` must have status 200.
+    shows: str = ""
     cpe: str = ""  # when this version is of another product in NVD than the row's
     # (pattern, edition as in NVD's sw_edition): the first that is found in ``part``.
     editions: tuple[tuple[str, str], ...] = ()
@@ -42,8 +46,11 @@ class Reading(NamedTuple):
 
 def read(version: Version, answers: Sequence[Answer]) -> Reading | None:
     """What one of the answers says of the program's version."""
-    for page in map(Page, answers):
+    for answer in answers:
+        page = Page(answer)
         if version.shows not in page.part("response"):
+            continue
+        if version.path and not version.shows and answer.status != 200:
             continue
         found = re.search(version.pattern, page.part(version.part), re.M)
         if found is None:

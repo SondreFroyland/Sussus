@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
@@ -204,11 +204,15 @@ class NoResult(Exception):
     refused a step the check needs. The engine records the check as ``no_result``
     with ``detail``, so the report lists it as a coverage gap instead of "not found",
     and a per-host check is tried again on the host's next applicable port.
+
+    ``observations`` are what the check did find before it had to stop. They become
+    findings; the check stays a gap for what it did not get to.
     """
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
         self.detail = detail[:200]
+        self.observations = tuple(observations)
 
 
 @dataclass(frozen=True, slots=True)

@@ -314,8 +314,13 @@ finding holds the path, the status and the version, and the store's table `compo
 same. Tests check that Sonarr's API key is in neither.
 
 **By name.** The host is asked by address, then by each of its names listed in scope (at most ten), always
-at the address that was scanned (`ctx.http(..., hostname=)`). A name that shows the same page as before
-costs one request. Any other name is refused before anything is sent.
+at the address that was scanned (`ctx.http(..., hostname=)`). A name that shows the same page as before,
+byte for byte, costs one request. Any other name is refused before anything is sent.
+
+**A service that stops answering** must not cost the program that was already found, nor the host its other
+checks. No further name is asked for after two failures in a row, 60 requests or 30 seconds, and no version
+path after one that got no answer. What was found is reported; the names that were not looked at make the
+check a coverage gap (`NoResult` with observations).
 
 **In the report** the table "Programs with known vulnerabilities" has one line per program. The last column is
 the lowest later version that none of the matches is listed for. Sources often name only the last affected

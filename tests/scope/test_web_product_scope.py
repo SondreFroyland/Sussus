@@ -105,7 +105,8 @@ async def test_a_pinned_address_must_itself_be_in_scope() -> None:
     backend = FakeBackend()
     guard = make_guard(["10.20.0.0/24", "www.lab.test"], ["10.20.0.66"])
     http = GuardedHttpClient(GuardedNet(guard, fast_limiter(), backend, None), "test")
-    for address in ("10.20.0.66", "192.0.2.1"):
+    # A private address that nothing lists: that the name is listed does not cover it.
+    for address in ("10.20.0.66", "192.0.2.1", "192.168.77.7"):
         with pytest.raises(OutOfScopeError):
             await http.request(
                 "GET", "http://www.lab.test/", address=address, follow_redirects=False

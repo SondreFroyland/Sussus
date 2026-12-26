@@ -423,8 +423,8 @@ class GuardedHttpClient:
 
         ``address`` contacts that address instead of resolving the name in
         ``url``, which goes into ``Host`` and SNI: one of several sites on a server
-        that was scanned by address. The name must be listed in scope and the
-        address allowed; nothing is resolved, and no redirect is followed.
+        that was scanned by address. The name must be listed in scope, and so must
+        the address by itself; nothing is resolved, and no redirect is followed.
 
         Raises ``ValueError`` (before any traffic) for a URL or header this
         client refuses. The message never repeats the URL.
@@ -550,7 +550,9 @@ class GuardedHttpClient:
     async def _resolve(self, endpoint: _Endpoint, address: str | None = None) -> IPAddress:
         """Pick the address to contact. Raises before queueing when out of scope."""
         if address is not None:
-            # The rule for a name sent to a resolver: listed in scope, or not sent.
+            # In scope by itself: nothing here says that the name leads to it. And the
+            # rule for a name sent to a resolver: listed in scope, or not sent.
+            self._net.authorize(address, endpoint.port)
             name = self._net.guard.authorize_lookup(endpoint.host)
             return self._net.authorize(address, endpoint.port, hostname=name).ip
         if endpoint.literal is not None:

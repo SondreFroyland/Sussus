@@ -220,6 +220,13 @@ class HttpResponse:
 
 
 class Session(Protocol):
+    @property
+    def timed_out(self) -> bool:
+        """Whether the last read stopped because its time ran out. False when it got what
+        it asked for or the peer closed the connection. A peer that resets the connection
+        makes the read raise ``ConnectionResetError`` instead."""
+        ...
+
     async def send(self, data: bytes) -> None: ...
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes: ...

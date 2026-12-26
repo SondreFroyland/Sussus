@@ -50,6 +50,7 @@ def transcript(plugin_id: str, address: str, hostname: str | None, service: Serv
 class _ReplaySession:
     def __init__(self, steps: list[dict[str, Any]]) -> None:
         self._steps = list(steps)
+        self.timed_out = False
 
     def _next(self, op: str, **expected: object) -> dict[str, Any]:
         if not self._steps:
@@ -57,9 +58,17 @@ class _ReplaySession:
         step = self._steps.pop(0)
         if step["op"] != op or any(step.get(k) != v for k, v in expected.items()):
             raise ReplayMismatch(f"plugin did {op} {expected}, recording has {step}")
+        if step.get("error") == "ConnectionResetError":
+            # As live: a check may read a reset as the peer's answer.
+            raise ConnectionResetError(step["error"])
         if "error" in step:
             raise ReplayedError(step["error"])
         return step
+
+    def _read(self, op: str, **expected: object) -> bytes:
+        step = self._next(op, **expected)
+        self.timed_out = step.get("timed_out", False)
+        return _unb64(step["data"])
 
     async def send(self, data: bytes) -> None:
         self._next("send", data=base64.b64encode(data).decode("ascii"))
@@ -72,18 +81,17 @@ class _ReplaySession:
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
         self._size(max_bytes)
-        return _unb64(self._next("read", max=max_bytes)["data"])
+        return self._read("read", max=max_bytes)
 
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
         self._size(count)
-        return _unb64(self._next("read_exactly", max=count)["data"])
+        return self._read("read_exactly", max=count)
 
     async def read_until(
         self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
     ) -> bytes:
         self._size(max_bytes)
-        step = self._next("read_until", marker=base64.b64encode(marker).decode(), max=max_bytes)
-        return _unb64(step["data"])
+        return self._read("read_until", marker=base64.b64encode(marker).decode(), max=max_bytes)
 
     def finish(self) -> None:
         if self._steps:

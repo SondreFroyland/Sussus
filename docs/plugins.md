@@ -162,6 +162,13 @@ severity then follows that vector instead of the metadata's.
 `ctx.nse` runs Nmap against the one port with only the requested scripts and no
 version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
 
+A read that comes back short or empty has two causes: the server closed the
+connection, or it went silent and the time ran out. `session.timed_out` tells which
+(`True` after a timeout). Silence never shows that a weakness is absent, since a
+filter in between looks the same: raise `NoResult("...")` then, and the report lists
+a coverage gap. A server that resets the connection makes the read raise
+`ConnectionResetError`.
+
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than
 scope and audit errors are recorded as "no result" or "plugin error" for that

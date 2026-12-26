@@ -238,14 +238,10 @@ def smb1_negotiate_reply(word_count: int = 17, dialect: int = 0, status: int = 0
 @pytest.mark.parametrize(
     ("reply", "found"),
     [
+        # Silence and unreadable answers: tests/unit/test_smbv1_answers.py.
         (smb1_negotiate_reply(), True),
         (smb1_negotiate_reply(word_count=1, dialect=0xFFFF), False),  # dialect refused
-        (smb1_negotiate_reply(status=0xC0000022), False),
-        (smb1_negotiate_reply(dialect=1), False),  # a dialect never offered
         (b"\x00\x00\x00\x48\xfeSMB" + b"\x00" * 0x44, False),  # SMB2 answer
-        (b"\x00\xff\xff\xff", False),  # length beyond the cap: body never read
-        (b"\x00\x00\x00\x10", False),  # too short to be a reply
-        (b"\x83\x00\x00\x01", False),  # NetBIOS negative session response
         (b"", False),  # connection closed
     ],
 )

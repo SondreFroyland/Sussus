@@ -24,11 +24,27 @@ version probe, 2026-12-07), the check does not take that as "not accepted":
 
 * on port 445 it sends one SMB1 NEGOTIATE itself, offering only NT LM 0.12
   ([MS-CIFS] 2.2.4.52, Direct TCP framing of [MS-SMB2] 2.1, the same request
-  ``smb-ms17-010`` opens with) and reads the reply: an NT LM 0.12 response
-  (word count 17) choosing that dialect is SMBv1 accepted; an SMB2 reply, a
-  refusal (dialect index 0xFFFF) or a closed connection is not;
+  ``smb-ms17-010`` opens with) and reads the reply. An NT LM 0.12 response
+  (word count 17) choosing that dialect is SMBv1 accepted;
 * on any other port it raises ``NoResult``, so the report shows a coverage
   gap and the engine tries the host's next SMB port (445 after 139).
+
+"Not accepted" is a claim too, so the check makes it only when the server
+said so in answer to its own request:
+
+* a negotiate response with dialect index 0xFFFF, "none of these" ([MS-CIFS]
+  2.2.4.52.2; Samba with ``server min protocol = SMB2_02``), or an SMB2 message;
+* a connection the server ended without a word. A server without SMBv1 "MUST
+  disconnect the connection [...] without sending a response" ([MS-SMB2]
+  3.3.5.3.2), and Windows does it with a TCP reset
+  (https://techcommunity.microsoft.com/blog/filecab/smb-is-dead-long-live-smb/1185401),
+  so a reset counts as well as an orderly close.
+
+Everything else is ``NoResult``, a coverage gap: silence (a filter that drops
+SMBv1 looks like this), an answer that stops halfway, an SMB error status, and
+bytes that are not an SMB answer. One of those is the NetBIOS refusal (0x83)
+that Samba sends an address outside its ``hosts allow``: it is about the
+scanner, not about SMBv1.
 """
 
 from __future__ import annotations
@@ -45,6 +61,7 @@ from sussus.plugins.api import (
     Plugin,
     PluginMeta,
     ProbeContext,
+    Session,
     Severity,
 )
 
@@ -80,6 +97,7 @@ _NEGOTIATE_SMB = (
 )
 NEGOTIATE = b"\x00" + len(_NEGOTIATE_SMB).to_bytes(3, "big") + _NEGOTIATE_SMB
 MAX_REPLY = 4096
+WAIT = 10.0  # seconds for each part of the reply
 
 
 class Smbv1Enabled(Plugin):
@@ -151,18 +169,55 @@ class Smbv1Enabled(Plugin):
         status = struct.unpack_from("<I", reply, 5)[0]
         return status == 0 and reply[32] == 17 and reply[33:35] == b"\x00\x00"
 
+    @staticmethod
+    def refuses_smb1(reply: bytes) -> bool:
+        """Whether ``reply`` says that the server does not take the one dialect offered:
+        dialect index 0xFFFF in a negotiate response, or an SMB2 message."""
+        if reply[:4] == b"\xfeSMB":
+            return len(reply) >= 64  # a whole SMB2 header ([MS-SMB2] 2.2.1)
+        if len(reply) < 32 + 1 + 2 or reply[:5] != b"\xffSMBr":
+            return False
+        status = struct.unpack_from("<I", reply, 5)[0]
+        return status == 0 and reply[32] >= 1 and reply[33:35] == b"\xff\xff"
+
+    @staticmethod
+    async def read_reply(session: Session) -> bytes:
+        """The message that answers the request, or b"" when the server ended the
+        connection instead. ``NoResult`` when it was silent or sent no whole message."""
+        try:
+            prefix = await session.read_exactly(4, wait=WAIT)
+        except ConnectionResetError:
+            return b""
+        if session.timed_out:
+            raise NoResult(f"no answer to an SMBv1 negotiate request within {WAIT:g} seconds")
+        if not prefix:
+            return b""
+        size = int.from_bytes(prefix[1:], "big")
+        if len(prefix) < 4 or prefix[0] != 0 or not 32 < size <= MAX_REPLY:
+            raise NoResult(
+                "the answer to an SMBv1 negotiate request is not an SMB message "
+                f"(starts {prefix.hex(' ')})"
+            )
+        reply = await session.read_exactly(size, wait=WAIT)
+        if len(reply) < size:
+            raise NoResult(
+                f"the answer to an SMBv1 negotiate request stopped after {len(reply)} of "
+                f"{size} bytes"
+            )
+        return reply
+
     async def negotiate(self, ctx: ProbeContext, script_text: str) -> list[Observation]:
         """One SMB1 NEGOTIATE (NT LM 0.12 only) on port 445; read the reply, then close."""
         async with ctx.tcp() as session:
             await session.send(NEGOTIATE)
-            prefix = await session.read_exactly(4, wait=10.0)
-            reply = b""
-            if len(prefix) == 4 and prefix[0] == 0:
-                size = int.from_bytes(prefix[1:], "big")
-                if 32 < size <= MAX_REPLY:
-                    reply = await session.read_exactly(size, wait=10.0)
-        if not self.accepts_smb1(reply):
+            reply = await self.read_reply(session)
+        if not reply or self.refuses_smb1(reply):
             return []
+        if not self.accepts_smb1(reply):
+            raise NoResult(
+                "the answer to an SMBv1 negotiate request neither accepts nor refuses it "
+                f"(starts {reply[:35].hex(' ')})"
+            )
         shown = script_text[:200] or "no output"
         return [
             Observation(

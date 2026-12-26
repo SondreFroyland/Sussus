@@ -225,8 +225,8 @@ def test_every_login_result_has_a_text(lang: Lang) -> None:
 @pytest.mark.parametrize(
     ("lang", "updates", "refused"),
     [
-        ("en", "missing updates are not checked on Windows yet", "Windows dropped the login"),
-        ("nb", "manglende oppdateringer kontrolleres ikke", "Windows brøt innloggingen"),
+        ("en", "not checked: Microsoft&#39;s data (msrc) has not", "Windows dropped the login"),
+        ("nb", "ikke kontrollert: Microsofts data (msrc) er ikke", "Windows brøt innloggingen"),
     ],
 )
 def test_a_windows_host_in_the_report(
@@ -244,7 +244,10 @@ def test_a_windows_host_in_the_report(
         windows=info,
         commands=[CommandRun(c, 0) for c in ("win-build", "win-ubr")],
     )
-    matching = HostMatch("windows:server-2022", False, eol_checked=True).record()
+    not_judged = {"checked": False, "reason": "no_data"}
+    matching = HostMatch(
+        "windows:server-2022", False, eol_checked=True, updates=not_judged, dotnet=not_judged
+    ).record()
     store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
     dropped = SshHostResult("10.20.0.8", "account_refused")
     store.save_ssh_host(scan, dropped.host, dropped.record())

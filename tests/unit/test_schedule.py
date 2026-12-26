@@ -17,10 +17,18 @@ import pytest
 import yaml
 
 from sussus.audit.log import verify_audit_log
-from sussus.findings.models import Severity
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import Confidence, Evidence, Finding, Severity
+from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
-from sussus.service.schedule import ScheduleSetup, add_schedule, remove_schedule, run_schedule
+from sussus.service.schedule import (
+    ScheduleSetup,
+    _seen_at_last_login,
+    add_schedule,
+    remove_schedule,
+    run_schedule,
+)
 from sussus.store.db import EngagementStore
 from tests.helpers import engagement_dict
 
@@ -427,3 +435,87 @@ def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> 
     assert "Schedules" in page and "nightly" in page and "Notices from scheduled runs" in page
     assert "1 new finding(s) (1 high)" in page
     assert "<script>x</script>" not in page and "&lt;script&gt;" in page
+
+
+# -- hosts with an SSH login ----------------------------------------------------------------
+
+
+def _ssh_run(
+    store: EngagementStore, status: str, findings: list[Finding], **matching: Any
+) -> ScanSnapshot:
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.update_scan_info(scan, schedule="nightly")
+    store.save_host(scan, Host(address=SSH_HOST, services=(Service(port=22, name="ssh"),)))
+    store.save_findings(scan, findings)
+    record: dict[str, object] = {"host": SSH_HOST, "status": status, "matching": matching}
+    store.save_ssh_host(scan, SSH_HOST, record)
+    return ScanSnapshot.from_store(store, scan)
+
+
+SSH_HOST = "192.0.2.10"
+
+
+def _ssh_finding(key: str, plugin_id: str, via: str, *cves: str) -> Finding:
+    return Finding(
+        id=key,
+        host=SSH_HOST,
+        port=None,
+        plugin_id=plugin_id,
+        via=via,
+        title=key,
+        severity=Severity.HIGH,
+        severity_source="x",
+        cve=cves,
+        confidence=Confidence.PROBABLE,
+        evidence=Evidence(summary="x."),
+        first_seen=local(1),
+        last_seen=local(1),
+    )
+
+
+def _told(store: EngagementStore, old: ScanSnapshot, new: ScanSnapshot) -> list[str]:
+    item = notice.Notice(local(3), "E", "nightly")
+    known = _seen_at_last_login(store, "E", "nightly", old, new)
+    notice.changes(item, diff_scans(old, new), old.hosts, new.hosts, {}, Severity.LOW, known)
+    return [f["id"] for f in item.new_findings]
+
+
+def test_a_failed_login_makes_nothing_look_new(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
+    fresh = _ssh_finding("fresh", "windows-dotnet-missing", "ssh:win-packages", "CVE-2026-3")
+    guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
+    other = _ssh_finding("other", "windows-kev", "windows-version", "CVE-2026-4")
+    first = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
+    second = _ssh_run(store, "auth_failed", [guess, other])
+    # Only the login that failed brings the first guess back; the other one is news.
+    assert _told(store, first, second) == ["other"]
+    # The login works again: what the last run that logged in had seen is not new.
+    third = _ssh_run(store, "ok", [missing, fresh], answered={"CVE-2026-2": "fixed"})
+    assert _told(store, second, third) == ["fresh"]
+    # Without an earlier login all of it is.
+    alone = EngagementStore(tmp_path / "f.sqlite")
+    before = _ssh_run(alone, "auth_failed", [])
+    assert sorted(_told(alone, before, _ssh_run(alone, "ok", [missing, fresh]))) == [
+        "fresh",
+        "missing",
+    ]
+    store.close()
+    alone.close()
+
+
+def test_a_failed_login_is_a_problem_worth_a_notice() -> None:
+    item = notice.Notice(local(3), "E", "nightly")
+    notice.housekeeping(
+        item,
+        now=local(3),
+        expires=local(3) + timedelta(days=80),
+        stale=[],
+        incomplete=[],
+        status="completed",
+        no_login={"192.0.2.11": "host_key_mismatch", SSH_HOST: "auth_failed"},
+    )
+    assert item.problems == [
+        "no SSH login on 2 host(s): 192.0.2.10 (auth failed), 192.0.2.11 (host key mismatch)"
+    ]
+    assert item.kind == "problem" and item.worth_telling

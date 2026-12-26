@@ -41,6 +41,7 @@ from sussus.service.scan import (
     web_plan,
 )
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
+from sussus.ssh.inventory import LOGGED_IN
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -263,6 +264,38 @@ def _previous_scan(
     return found
 
 
+def _seen_at_last_login(
+    store: EngagementStore, engagement_id: str, name: str, old: ScanSnapshot, new: ScanSnapshot
+) -> set[str]:
+    """Ids of the SSH findings of the last run that logged in, for each host that the
+    previous run could not log in to and this one did: they are not new."""
+    failed = {
+        host
+        for host, record in new.ssh_hosts.items()
+        if record.get("status") == LOGGED_IN
+        and (old.ssh_hosts.get(host) or {}).get("status") != LOGGED_IN
+    }
+    seen: set[str] = set()
+    earlier = [
+        scan.id
+        for scan in store.scans(engagement_id)
+        if scan.id not in (old.scan.id, new.scan.id)
+        and store.scan_info(scan.id).get("schedule") == name
+    ]
+    for scan_id in reversed(earlier):
+        if not failed:
+            break
+        here = {
+            str(r.get("host")) for r in store.ssh_hosts(scan_id) if r.get("status") == LOGGED_IN
+        } & failed
+        if here:
+            seen |= {
+                f.id for f in store.findings(scan_id) if f.host in here and f.via.startswith("ssh:")
+            }
+            failed -= here
+    return seen
+
+
 def run_schedule(
     path: Path,
     *,
@@ -422,8 +455,16 @@ def _compare(
             new.hosts,
             store.active_triage(started.date()),
             schedule.notify.min_severity,
+            set()
+            if old is None
+            else _seen_at_last_login(store, eng.info.id, schedule.name, old, new),
         )
         incomplete = [h.address for h in new.hosts if not h.complete]
+        no_login = {
+            host: str(record.get("status"))
+            for host, record in new.ssh_hosts.items()
+            if record.get("status") != LOGGED_IN
+        }
         lang = eng.report.language
         plugins = {p.meta.id: p.meta for p in request.plugins or ()}
         try:
@@ -456,6 +497,7 @@ def _compare(
         stale=stale,
         incomplete=incomplete,
         status=status,
+        no_login=no_login,
     )
 
 

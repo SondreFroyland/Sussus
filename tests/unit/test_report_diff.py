@@ -88,6 +88,7 @@ def snapshot(
     runs: list[CheckRun] | None = None,
     info: dict[str, Any] | None = None,
     engine: str = "nmap",
+    ssh_hosts: dict[str, dict[str, Any]] | None = None,
 ) -> ScanSnapshot:
     record = ScanRecord(
         id=scan_id,
@@ -105,6 +106,7 @@ def snapshot(
         hosts=[host(6379)] if hosts is None else hosts,
         findings=findings or [],
         check_runs=runs or [],
+        ssh_hosts=ssh_hosts or {},
     )
 
 
@@ -1093,4 +1095,138 @@ def test_windows_eol_from_a_login_rules() -> None:
         entry = ssh_gone(windows_eol(login=True), record)
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, reason), record
     entry = ssh_gone(windows_eol(login=True), windows_record())
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+# -- Windows updates (rule WU) and the guesses a login answered ----------------------------
+
+
+def updates_record(**matching: Any) -> dict[str, Any]:
+    record = windows_record()
+    record["commands"].append(
+        {"id": "win-packages", "exit_status": 0, "error": None, "truncated": False}
+    )
+    judged = {"checked": True, "reason": "", "undecided": []}
+    return record | {
+        "matching": record["matching"] | {"updates": judged, "dotnet": dict(judged)} | matching
+    }
+
+
+def updates_finding(plugin_id: str = "windows-update-missing", *cves: str) -> Finding:
+    via = "ssh:win-build" if plugin_id == "windows-update-missing" else "ssh:win-packages"
+    return finding(plugin_id, port=None, via=via, title=f"{plugin_id} {cves}").model_copy(
+        update={"cve": cves, "id": f"{plugin_id}-{'-'.join(cves)}"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("plugin_id", "part"),
+    [("windows-update-missing", "updates"), ("windows-dotnet-missing", "dotnet")],
+)
+def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
+    old = updates_finding(plugin_id, "CVE-2026-1001", "CVE-2026-1002")
+
+    def entry(record: dict[str, Any] | None, *new: Finding) -> tuple[Change, str, str]:
+        hosts = {} if record is None else {HOST: record}
+        result = diff_scans(
+            snapshot("old", findings=[old], hosts=[host()]),
+            snapshot("new", findings=list(new), hosts=[host()], ssh_hosts=hosts),
+        )
+        (gone_,) = [e for e in result.entries if e.finding.id == old.id]
+        return gone_.change, gone_.reason, gone_.detail
+
+    assert entry(updates_record()) == (Change.CLOSED, "check_ran", "")
+    for judged, detail in (({"checked": False, "reason": "no_data"}, "no_data"), (None, "")):
+        assert entry(updates_record(**{part: judged})) == (
+            Change.NOT_RETESTED, "updates_not_judged", detail,
+        )  # fmt: skip
+    assert entry(None)[:2] == (Change.NOT_RETESTED, "ssh_not_run")
+    assert entry(windows_record(status="auth_failed"))[:2] == (Change.NOT_RETESTED, "login_failed")
+    # One of its CVEs is open now: closed, but the reader is told.
+    unsure = {
+        "checked": True,
+        "undecided": [{"cve": "CVE-2026-1002", "why": "separate", "kbs": []}],
+    }
+    assert entry(updates_record(**{part: unsure})) == (
+        Change.CLOSED, "check_ran", "not decided: CVE-2026-1002",
+    )  # fmt: skip
+    # Another month's finding took over: not a sign that it is fixed.
+    later = updates_finding(plugin_id, "CVE-2026-1002")
+    assert entry(updates_record(), later) == (Change.CLOSED, "replaced", "")
+
+
+def kev_guess(cve: str = "CVE-2026-1001") -> Finding:
+    return finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+        update={"cve": (cve,), "id": f"guess-{cve}"}
+    )
+
+
+def kev_summary(*cves: str) -> Finding:
+    text = f"They matter once an attacker has an account on the host. {', '.join(cves)}."
+    return finding("windows-kev-other", port=445, via=WINDOWS_VIA).model_copy(
+        update={"description": text, "id": "summary"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "answered", "expected"),
+    [
+        (kev_guess(), {"CVE-2026-1001": "fixed"}, (Change.CLOSED, "login_showed_fix")),
+        (kev_guess(), {"CVE-2026-1001": "missing"}, (Change.CLOSED, "replaced")),
+        (kev_guess(), {"CVE-2026-1001": "other_release"}, (Change.CLOSED, "other_release")),
+        # The login left it open: the rules for the network's findings decide.
+        (kev_guess(), {"CVE-2026-1009": "fixed"}, (Change.NOT_RETESTED, "check_not_run")),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed", "CVE-2026-1002": "other_release"},
+            (Change.CLOSED, "login_showed_fix"),
+        ),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed", "CVE-2026-1002": "missing"},
+            (Change.CLOSED, "replaced"),
+        ),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed"},
+            (Change.NOT_RETESTED, "check_not_run"),
+        ),
+    ],
+)
+def test_guesses_that_a_login_answered(
+    old: Finding, answered: dict[str, str], expected: tuple[Change, str]
+) -> None:
+    before = snapshot("old", findings=[old], hosts=[host(445)])
+    record = updates_record(answered=answered)
+    after = snapshot("new", findings=[], hosts=[host(445)], runs=[run("x", port=445)],
+                     ssh_hosts={HOST: record})  # fmt: skip
+    entry = only(diff_scans(before, after).entries)
+    assert (entry.change, entry.reason) == expected
+
+
+def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
+    answered = updates_record(answered={"CVE-2026-1001": "fixed"})
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})
+    for record, reason in (
+        (None, "answered_before"),
+        (windows_record(status="timeout"), "answered_before"),
+        (updates_record(answered={}), ""),  # logged in, and it is open again
+    ):
+        hosts = {} if record is None else {HOST: record}
+        after = snapshot("new", findings=[kev_guess()], hosts=[host(445)], ssh_hosts=hosts)
+        result = diff_scans(before, after)
+        entry = only(result.entries)
+        assert (entry.change, entry.reason) == (Change.NEW, reason)
+        assert ("this scan did not log in" in render_diff_text(result)) == bool(reason)
+
+
+def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
+    old = finding("windows-openssh-outdated", port=22).model_copy(update={"id": "a"})
+    new = old.model_copy(update={"id": "b"})
+    ran = [run("windows-openssh-outdated", port=22)]
+    before = snapshot("old", findings=[old], hosts=[host(22)])
+    result = diff_scans(before, snapshot("new", findings=[new], hosts=[host(22)], runs=ran))
+    (gone_,) = [e for e in result.entries if e.finding.id == "a"]
+    assert (gone_.change, gone_.reason) == (Change.CLOSED, "replaced")
+    entry = gone(before, snapshot("new", findings=[], hosts=[host(22)], runs=ran))
     assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")

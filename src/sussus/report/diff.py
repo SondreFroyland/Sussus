@@ -123,8 +123,28 @@ SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
     -> not re-tested [``support_not_judged``]. So is the network's finding when
     the newer login could not judge the support and its build can be the same
     machine: the login took the finding over (``replaced_by_login``).
+WU. ``windows-update-missing`` and ``windows-dotnet-missing``
+    (``matching/windows_missing.py``): the newer scan could not judge them, for
+    example without Microsoft's data (``matching.updates``, ``matching.dotnet``)
+    -> not re-tested [``updates_not_judged``] with the reason; the host still has a
+    finding of the same kind -> closed [``replaced``]: another build or another set of
+    exploited CVEs makes another finding, and the flaws may still be there; otherwise
+    closed [``check_ran``]. In both cases ``detail`` names the CVEs of the old finding
+    that the newer scan could not decide.
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
+
+What a login says of the network's Windows guesses (``windows-kev``,
+``windows-kev-other``), after rule 3: every CVE of the older finding was answered by the
+newer scan's login (``matching.answered``) -> closed, [``replaced``] when the fix is
+missing for one of them (it is in the host's own finding), [``other_release``] when the
+flaw is only in a release the host does not have, else [``login_showed_fix``]. A guess
+that is new because the newer scan had no login on a host where the older scan's login
+had answered it stays new, with the reason [``answered_before``].
+
+``windows-openssh-outdated`` follows the rules above by its own check run. A finding of
+the same kind on the same port, with another version or other exploited CVEs, closes it
+as [``replaced``].
 
 A host's Windows end-of-life finding comes from the network in one scan and from
 a login in another, with different ids. When the two builds can be one machine
@@ -161,7 +181,10 @@ from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
+from sussus.matching.windows import other_parts
 from sussus.matching.windows_host import can_be_build, same_windows
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -182,7 +205,9 @@ class DiffEntry:
     change: Change
     # The newer scan's copy for new/unchanged, the older scan's for closed/not re-tested.
     finding: Finding
-    reason: str = ""  # reason code for closed / not re-tested (see the module docstring)
+    # Reason code (see the module docstring) for closed and not re-tested; for new only
+    # ``answered_before``.
+    reason: str = ""
     detail: str = ""
     previous: Finding | None = None  # unchanged: the older scan's copy
 
@@ -287,12 +312,33 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
         if previous is not None:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
         else:
-            entries.append(DiffEntry(Change.NEW, finding))
+            entries.append(DiffEntry(Change.NEW, finding, reason=_returned(finding, old, new)))
     for fid, finding in old_by_id.items():
         if fid not in new_by_id and fid not in paired:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _answers(f: Finding, scan: ScanSnapshot) -> list[str]:
+    """What the scan's login said of a network guess, one answer per CVE; empty when it
+    left one of them open."""
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID:
+        cves = f.cve
+    elif f.plugin_id == WINDOWS_KEV_OTHER_PLUGIN_ID:
+        cves = other_parts(f.description).cves
+    else:
+        return []
+    matching = (scan.ssh_hosts.get(f.host) or {}).get("matching") or {}
+    answered = matching.get("answered") or {}
+    return [str(answered[c]) for c in cves] if all(c in answered for c in cves) else []
+
+
+def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
+    """``answered_before``: only the missing login makes this guess new."""
+    if (new.ssh_hosts.get(f.host) or {}).get("status") == LOGGED_IN:
+        return ""
+    return "answered_before" if _answers(f, old) else ""
 
 
 def _gone(
@@ -327,6 +373,11 @@ def _gone(
         release = str(matching.get("release") or "")
         if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
             return not_retested("support_not_judged", release)
+    if answers := _answers(f, new):
+        if "missing" in answers:
+            return DiffEntry(Change.CLOSED, f, reason="replaced")
+        other = set(answers) == {"other_release"}
+        return DiffEntry(Change.CLOSED, f, reason="other_release" if other else "login_showed_fix")
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
         if _certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
@@ -362,6 +413,8 @@ def _gone(
         if run.status != "ran":
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
+        if f.plugin_id == OPENSSH_PLUGIN_ID and (f.host, f.proto, f.port, plugin_id) in found:
+            return DiffEntry(Change.CLOSED, f, reason="replaced")
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
@@ -421,6 +474,7 @@ def _web_gone(
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
+_MAX_UNDECIDED = 10  # CVEs named in a detail
 _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 
 
@@ -462,6 +516,8 @@ def _ssh_gone(
                 return not_retested("command_failed", needed)
         if not matching.get("eol_checked"):
             return not_retested("support_not_judged", str(matching.get("release") or ""))
+    if f.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID):
+        return _windows_updates_gone(f, new, matching, not_retested)
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
         return _upstream_gone(f, new, matching, not_retested)
@@ -472,6 +528,28 @@ def _ssh_gone(
     if package is not None and package in (matching.get("unchecked_sources") or []):
         return not_retested("module_not_checked", package)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _windows_updates_gone(
+    f: Finding,
+    new: ScanSnapshot,
+    matching: dict[str, Any],
+    not_retested: Callable[[str, str], DiffEntry],
+) -> DiffEntry:
+    """Rule WU of the module docstring."""
+    judged = matching.get("updates" if f.plugin_id == UPDATE_PLUGIN_ID else "dotnet") or {}
+    if not judged.get("checked"):
+        return not_retested("updates_not_judged", str(judged.get("reason") or ""))
+    undecided = {str(u.get("cve")) for u in judged.get("undecided") or []}
+    open_cves = [c for c in f.cve if c in undecided]
+    detail = ""
+    if open_cves:
+        more = len(open_cves) - _MAX_UNDECIDED
+        detail = "not decided: " + ", ".join(open_cves[:_MAX_UNDECIDED])
+        detail += f" and {more} more" if more > 0 else ""
+    still = any(g.host == f.host and g.plugin_id == f.plugin_id for g in new.findings)
+    reason = "replaced" if still else "check_ran"
+    return DiffEntry(Change.CLOSED, f, reason=reason, detail=detail)
 
 
 def _upstream_gone(
@@ -549,6 +627,11 @@ _REASONS = {
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
     "set_aside": "set aside into the summary finding, not fixed",
+    "replaced": "another finding of the host replaces it; not a sign that it is fixed",
+    "login_showed_fix": "the login showed that the host has the fix",
+    "other_release": "the login showed another Windows release than the flaw is in",
+    "answered_before": "the older scan's login had answered it; this scan did not log in",
+    "updates_not_judged": "the newer scan could not judge the host's updates",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw
@@ -582,6 +665,8 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
         reason = _REASONS.get(entry.reason, _clean(entry.reason))
         detail = _clean(entry.detail)
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
+    elif entry.reason:
+        line += f"\n        {_REASONS.get(entry.reason, _clean(entry.reason))}"
     elif entry.previous is not None and entry.previous.severity != f.severity:
         line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"
         if entry.previous.severity_source != f.severity_source:

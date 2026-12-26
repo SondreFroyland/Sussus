@@ -525,6 +525,53 @@ def _other_finding(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class OtherParts:
+    """The CVEs of a ``windows-kev-other`` description, as ``_other_finding`` wrote it."""
+
+    local: tuple[str, ...]  # not from the network alone
+    absent: tuple[tuple[str, str], ...]  # (CVE, the service it needs)
+    blocked: tuple[tuple[str, str], ...]  # (CVE, the setting that blocks it)
+
+    @property
+    def cves(self) -> tuple[str, ...]:
+        return (*self.local, *(c for c, _ in self.absent), *(c for c, _ in self.blocked))
+
+
+_WITH_REASON = re.compile(r"(CVE-[0-9]{4}-[0-9]{4,}) \((.*?)\)(?=; CVE-|\.$|\. |$)")
+
+
+def other_parts(description: str) -> OtherParts:
+    rest, _, blocked = description.partition(f" {BLOCKED} ")
+    rest, _, absent = rest.partition(f" {NOT_SHOWN} ")
+    return OtherParts(
+        tuple(re.findall(r"CVE-[0-9]{4}-[0-9]{4,}", rest)),
+        tuple(_WITH_REASON.findall(absent)),
+        tuple(_WITH_REASON.findall(blocked)),
+    )
+
+
+def without_answered(summary: Finding, answered: frozenset[str]) -> Finding | None:
+    """A ``windows-kev-other`` finding without the CVEs a login answered: the same object
+    when it has none of them, None when none are left."""
+    parts = other_parts(summary.description)
+    if not answered.intersection(parts.cves):
+        return summary
+    local = [c for c in parts.local if c not in answered]
+    absent = [x for x in parts.absent if x[0] not in answered]
+    blocked = [x for x in parts.blocked if x[0] not in answered]
+    if not (local or absent or blocked):
+        return None
+    prefix = summary.evidence.summary.split("; ", 1)[0]
+    found = re.search(r"\(([^()]+)\)$", prefix)
+    labels = found[1] if found else "this Windows release"
+    place = (summary.host, summary.hostname, summary.proto, summary.port)
+    left = _other_finding(
+        place, local, absent, blocked, prefix, labels, summary.last_seen, via=summary.via
+    )
+    return left.model_copy(update={"first_seen": summary.first_seen})
+
+
 def _eol_cycles(product: EolProduct, release: Release) -> list[EolRelease]:
     """The cycles of ``product`` that can be ``release`` (one per edition)."""
     return [c for c in product.releases if c.name in release.eol_cycles]
@@ -538,16 +585,23 @@ class EolText:
     references: tuple[Reference, ...]
 
 
-def eol_text(product: EolProduct, cycle: EolRelease, name: str, today: date) -> EolText:
-    """What an end-of-life finding says of ``name``, whose support is that of ``cycle``."""
+def eol_text(
+    product: EolProduct, cycle: EolRelease, name: str, today: date, *, no_esu_seen: bool = False
+) -> EolText:
+    """What an end-of-life finding says of ``name``, whose support is that of ``cycle``.
+    ``no_esu_seen``: a login looked for signs of Extended Security Updates."""
     since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
     description = f"{name} is end-of-life {since} according to endoflife.date: "
     extended = _date(cycle.eoes_from)
     if extended is not None and extended >= today:
         description += (
             "Microsoft publishes security updates for it only to customers who pay for Extended "
-            f"Security Updates, until {cycle.eoes_from}. Sussus did not check whether this host "
-            "has them."
+            f"Security Updates, until {cycle.eoes_from}. "
+        )
+        description += (
+            "This host has no monthly update from after that date: no sign that it has them."
+            if no_esu_seen
+            else "Sussus did not check whether this host has them."
         )
     else:
         description += "Microsoft no longer publishes security updates for it."
@@ -665,7 +719,7 @@ class Correlated:
     dropped: list[str]  # ids of version guesses a direct test answered
 
 
-def _with_note(f: Finding, note: str, **changes: object) -> Finding | None:
+def with_note(f: Finding, note: str, **changes: object) -> Finding | None:
     """``f`` with ``note`` added to its evidence once; None when nothing changes."""
     summary = f.evidence.summary
     if note in summary and all(getattr(f, k) == v for k, v in changes.items()):
@@ -699,7 +753,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
                 summaries[f.host] = _set_aside(summary, f, SIGNING_REQUIRED)
                 dropped.append(f.id)
                 continue
-            updated = _with_note(
+            updated = with_note(
                 f,
                 f"The host does not require SMB signing ({SIGNING_CHECK}), which the published "
                 "exploit needs: a domain account and coercion are enough, no user's action."
@@ -716,7 +770,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
                 break
             gap = _gap(host_runs)
             if gap is not None:
-                updated = _with_note(f, f"The direct test {check} {gap}.")
+                updated = with_note(f, f"The direct test {check} {gap}.")
         if f.id in dropped:
             continue
         if cve == BLUEKEEP:
@@ -728,7 +782,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
     changed += summaries.values()
     for f in findings:
         if f.plugin_id == SPOOLER_CHECK and domain_controller(services.get(f.host, ())):
-            raised = _with_note(
+            raised = with_note(
                 f,
                 "The host offers Kerberos and LDAP, so it looks like a domain controller: "
                 "Microsoft wants the spooler disabled there, because a domain user can make "
@@ -813,21 +867,21 @@ def _spooler(
     f: Finding, running: Finding | None, runs: dict[tuple[str, str], list[CheckRun]]
 ) -> Finding | None:
     if running is not None:
-        return _with_note(
+        return with_note(
             f,
             f"The Print Spooler is running: the RPC endpoint mapper lists it "
             f"({SPOOLER_CHECK}, port {running.port}).",
         )
     host_runs = runs.get((f.host, SPOOLER_CHECK), [])
     if any(r.status == "ran" for r in host_runs):
-        return _with_note(
+        return with_note(
             f,
             f"The RPC endpoint mapper does not list the Print Spooler ({SPOOLER_CHECK}): "
             "the service looks stopped, and the flaw needs it running.",
         )
     gap = _gap(host_runs)
     if gap is not None:
-        return _with_note(f, f"Whether the Print Spooler runs is unknown ({SPOOLER_CHECK} {gap}).")
+        return with_note(f, f"Whether the Print Spooler runs is unknown ({SPOOLER_CHECK} {gap}).")
     return None
 
 
@@ -838,19 +892,19 @@ def _bluekeep(
     services: dict[str, tuple[Service, ...]],
 ) -> Finding | None:
     if no_nla is not None:
-        return _with_note(
+        return with_note(
             f,
             f"RDP on port {no_nla.port} accepts connections without NLA ({RDP_CHECK}), so the "
             "flaw is reachable before any login.",
             confidence=Confidence.PROBABLE,
         )
     if any(r.status == "ran" for r in runs.get((f.host, RDP_CHECK), [])):
-        return _with_note(
+        return with_note(
             f,
             f"RDP requires NLA ({RDP_CHECK} ran and found it enforced): an attacker needs "
             "valid credentials before reaching the flaw.",
         )
     rdp = [s for s in services.get(f.host, ()) if s.port == RDP_PORT or s.name == RDP_SERVICE]
     if not rdp:
-        return _with_note(f, "No RDP port was open in this scan.")
+        return with_note(f, "No RDP port was open in this scan.")
     return None

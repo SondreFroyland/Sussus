@@ -14,7 +14,6 @@ packages says it runs.
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -89,24 +88,27 @@ class UpdateLine:
         for monthly in (*self.ordinary, *self.hotpatches):
             if monthly.revision == revision:
                 return monthly.kb
-        named = Counter(
+        named = [
             kb
             for fix in self.fixes.values()
             for number, kb in (*fix.ordinary, *fix.hotpatch)
             if number == revision
-        )
-        return named.most_common(1)[0][0] if named else ""
+        ]
+        return _most_named(named)
 
 
 type _Key = tuple[str, int, str]  # month, revision, KB
 
 
+def _most_named(names: list[str]) -> str:
+    return max(sorted(set(names)), key=names.count, default="")
+
+
 def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
     """What the rows of one release and processor say about its updates."""
-    named: dict[str, set[_Key]] = defaultdict(set)  # CVE -> its updates, by kind below
-    ordinary: dict[_Key, set[str]] = defaultdict(set)
-    hotpatch: dict[_Key, set[str]] = defaultdict(set)
-    fixes: dict[str, Fix] = defaultdict(Fix)
+    ordinary: dict[_Key, set[str]] = {}  # an update -> its CVEs
+    hotpatch: dict[_Key, set[str]] = {}
+    fixes: dict[str, Fix] = {}
     standalone: set[str] = set()
     older: set[str] = set()
     rows = [r for r in rows if not r.kind.startswith("dotnet")]
@@ -114,21 +116,20 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
         if not r.revision:
             older.add(r.cve_id)
         elif r.kind == "servicing" or r.kb in _NOT_THE_REVISION:
-            fixes[r.cve_id].elsewhere.add(r.kb)
+            fixes.setdefault(r.cve_id, Fix()).elsewhere.add(r.kb)
         elif r.kind == "standalone":
             standalone.add(r.kb)
     for r in rows:
         if not r.revision or r.kind == "servicing" or r.kb in _NOT_THE_REVISION:
             continue
         table = hotpatch if r.kind == "hotpatch" and r.kb not in standalone else ordinary
-        table[(r.month, r.revision, r.kb)].add(r.cve_id)
-        named[r.cve_id].add((r.month, r.revision, r.kb))
+        table.setdefault((r.month, r.revision, r.kb), set()).add(r.cve_id)
     separate = standalone | _separate(ordinary)
     for table, kind in ((ordinary, "ordinary"), (hotpatch, "hotpatch")):
         for (_, revision, kb), cves in table.items():
             for cve in cves:
                 updates: set[tuple[int, str]] = getattr(
-                    fixes[cve], "separate" if kb in separate else kind
+                    fixes.setdefault(cve, Fix()), "separate" if kb in separate else kind
                 )
                 updates.add((revision, kb))
     beside, baselines = _pairs(fixes.values())
@@ -139,7 +140,7 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
         if r.kind == "ordinary" and r.revision and r.month >= FIRST_MONTH and r.kb not in separate
     ]
     return UpdateLine(
-        fixes=dict(fixes),
+        fixes=fixes,
         older=frozenset(older - {c for c, f in fixes.items() if f.ordinary or f.hotpatch}),
         ordinary=_monthly(ordinary, separate),
         hotpatches=_monthly(hotpatch, separate),
@@ -152,9 +153,9 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
 def _separate(ordinary: dict[_Key, set[str]]) -> set[str]:
     """KBs beside another ordinary update with more CVEs and the same or a higher
     revision, in every document that names them."""
-    months: dict[str, list[tuple[int, str, int]]] = defaultdict(list)
+    months: dict[str, list[tuple[int, str, int]]] = {}
     for (month, revision, kb), cves in ordinary.items():
-        months[month].append((revision, kb, len(cves)))
+        months.setdefault(month, []).append((revision, kb, len(cves)))
     main = {
         kb
         for updates in months.values()
@@ -170,13 +171,14 @@ def _pairs(fixes: Iterable[Fix]) -> tuple[dict[int, int], tuple[int, ...]]:
     A hotpatch stands beside an ordinary update when more than half of the update's
     CVEs also name a hotpatch: the one that most of them name.
     """
-    together: dict[int, Counter[int | None]] = defaultdict(Counter)
+    together: dict[int, dict[int | None, int]] = {}
     hotpatches: set[int] = set()
     for fix in fixes:
         hotpatches.update(revision for revision, _ in fix.hotpatch)
         last = fix.last("ordinary")
         if last is not None:
-            together[last][fix.last("hotpatch")] += 1
+            counts, beside_it = together.setdefault(last, {}), fix.last("hotpatch")
+            counts[beside_it] = counts.get(beside_it, 0) + 1
     beside = {}
     for revision, counts in together.items():
         paired = {h: n for h, n in counts.items() if h is not None}
@@ -255,9 +257,8 @@ class Installed:
 
 def processor(packages: Iterable[str]) -> str:
     """ "x64", "arm64" or "x86", as most package names say; "" without any."""
-    seen = Counter(_ARCHES.get(m[1].lower(), "") for p in packages if (m := _ANY_PACKAGE.match(p)))
-    del seen[""]
-    return seen.most_common(1)[0][0] if seen else ""
+    seen = [_ARCHES.get(m[1].lower(), "") for p in packages if (m := _ANY_PACKAGE.match(p))]
+    return _most_named([arch for arch in seen if arch])
 
 
 def installed(line: UpdateLine, revision: int, packages: Iterable[str] | None) -> Installed:

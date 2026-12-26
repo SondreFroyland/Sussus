@@ -5,9 +5,7 @@ edition, which the network does not show. So one release is known, not two that
 share a build (Windows Server 2025 and Windows 11 version 24H2 are both 26100),
 and the end of support is that of the edition: Windows 11 version 24H2 ended on
 2026-10-13 for Home and Pro and runs to 2027-10-12 for Enterprise. Design:
-``docs/ssh-windows.md`` 6.4.
-
-Missing updates are not judged yet (phase W2 of the note).
+``docs/ssh-windows.md`` 6.4. Missing updates are ``matching/windows_missing.py``.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ from typing import Literal
 
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
 from sussus.matching.distro import HostMatch
-from sussus.matching.eol import _is_eol
+from sussus.matching.eol import _date, _is_eol
 from sussus.matching.windows import (
     EOL_PLUGIN_ID,
     EOL_SEVERITY_SOURCE,
@@ -31,6 +29,7 @@ from sussus.matching.windows import (
     eol_text,
     same_files,
 )
+from sussus.matching.windows_update import UpdateLine
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.vulndb.db import VulnDb
@@ -187,8 +186,20 @@ def support_cycles(product: EolProduct, release: Release, edition: str) -> list[
     return []
 
 
-def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch:
-    """End of support for one logged-in Windows host."""
+def has_esu(line: UpdateLine, cycle: EolRelease, revision: int) -> bool | None:
+    """Whether a host has a monthly update from after the end of support: only Extended
+    Security Updates bring one. None when the data has no such update."""
+    ended = cycle.eol_from[:7]
+    last = max((m.revision for m in line.ordinary if m.month <= ended), default=0)
+    later = [m.revision for m in line.ordinary if m.month > ended and m.revision > last]
+    return revision >= min(later) if later else None
+
+
+def host_findings(
+    db: VulnDb, result: SshHostResult, now: datetime, line: UpdateLine | None = None
+) -> HostMatch:
+    """End of support for one logged-in Windows host. ``line``: Microsoft's updates of the
+    release, when the database has them, which show whether the host has ESU."""
     match = HostMatch(eol_checked=False)
     info = result.windows
     if info is None:
@@ -222,7 +233,17 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         return match
     cycle = max(cycles, key=lambda c: c.eol_from)
     name = edition_name(info)
-    text = eol_text(product, cycle, name, today)
+    extended = _date(cycle.eoes_from)
+    sold = extended is not None and extended >= today
+    esu = has_esu(line, cycle, info.revision) if sold and line and info.revision else None
+    if esu:
+        match.notes.append(
+            f"{name}: support ended {cycle.eol_from}. The host has a later monthly update, so it"
+            f" gets Extended Security Updates, which end {cycle.eoes_from}"
+        )
+        return match
+    match.support_ended = "esu" if sold else "upgrade"
+    text = eol_text(product, cycle, name, today, no_esu_seen=esu is False)
     match.findings.append(
         Finding(
             # The release, not the edition's cycle: a scan that could not read the edition

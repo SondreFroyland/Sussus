@@ -118,7 +118,11 @@ class TestSsh:
 
     def test_openssh_for_windows(self) -> None:
         found = identify(22, b"SSH-2.0-OpenSSH_for_Windows_8.1\r\n", None)
-        assert (found.product, found.version, found.os_hint) == ("OpenSSH", "8.1", "Windows")
+        assert (found.product, found.version, found.os_hint) == (
+            "OpenSSH for Windows",
+            "8.1",
+            "Windows",
+        )
 
     def test_dropbear(self) -> None:
         found = identify(22, b"SSH-2.0-dropbear_2022.83\r\n", None)

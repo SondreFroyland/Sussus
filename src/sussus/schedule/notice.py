@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -109,15 +109,20 @@ def changes(
     new_hosts: Iterable[Host],
     triage: Mapping[str, TriageRecord],
     floor: Severity,
+    known: Collection[str] = frozenset(),
 ) -> None:
     """Fill the notice from the diff against the previous run of the same schedule.
-    The first run of a schedule has no previous run: nothing is "new" yet."""
+    The first run of a schedule has no previous run: nothing is "new" yet. ``known``: ids
+    of findings an earlier run had already seen on a host the previous run could not log
+    in to."""
     if diff is None:
         return
     for entry in diff.entries:
         finding = entry.finding
-        if entry.change != Change.NEW or finding.id in triage:
+        if entry.change != Change.NEW or finding.id in triage or finding.id in known:
             continue
+        if entry.reason == "answered_before":
+            continue  # a guess that is back only because this run could not log in
         if not at_least(finding.severity, floor):
             continue
         notice.new_findings.append(
@@ -149,13 +154,23 @@ def housekeeping(
     stale: list[str],
     incomplete: list[str],
     status: str,
+    no_login: Mapping[str, str] | None = None,
 ) -> None:
-    """Problems worth a notice even when nothing changed."""
+    """Problems worth a notice even when nothing changed. ``no_login``: hosts the scan was
+    set up to log in to and could not, with the result."""
     if status and status != "completed":
         notice.problems.append(f"the scan ended as '{status}'")
     if incomplete:
         notice.problems.append(
             f"{len(incomplete)} host(s) not scanned to the end: " + ", ".join(incomplete[:10])
+        )
+    if no_login:
+        hosts = [f"{host} ({why.replace('_', ' ')})" for host, why in sorted(no_login.items())]
+        more = len(hosts) - 10
+        notice.problems.append(
+            f"no SSH login on {len(hosts)} host(s): "
+            + ", ".join(hosts[:10])
+            + (f" and {more} more" if more > 0 else "")
         )
     if expires - now <= WARN_BEFORE_EXPIRY:
         days = max(0, (expires - now) // timedelta(days=1))

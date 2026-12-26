@@ -45,6 +45,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 
 from sussus.findings.models import (
     Confidence,
@@ -228,10 +229,19 @@ class HostMatch:
     # Windows: whether the end of support was judged for the host's edition
     # (matching/windows_host.py); None on other systems.
     eol_checked: bool | None = None
+    # Windows (matching/windows_missing.py), None on other systems: what was judged of
+    # Windows' own updates and of .NET Framework, or why it was not; and the CVEs of the
+    # network's guesses that the login answered ("fixed", "missing", "other_release").
+    updates: dict[str, Any] | None = None
+    dotnet: dict[str, Any] | None = None
+    answered: dict[str, str] | None = None
+    # Not stored: support has ended, and the way on is "esu" or "upgrade".
+    support_ended: str = ""
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
     def record(self) -> dict[str, object]:
+        windows = {"updates": self.updates, "dotnet": self.dotnet, "answered": self.answered}
         return {
             "release": self.release,
             "data": self.data,
@@ -247,6 +257,7 @@ class HostMatch:
             "upstream_fixes": self.upstream_fixes,
             "eol_checked": self.eol_checked,
             "notes": list(self.notes),
+            **{key: value for key, value in windows.items() if value is not None},
         }
 
 

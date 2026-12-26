@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -144,7 +143,7 @@ def dotnet_version(revision: int) -> str:
 @dataclass(slots=True)
 class Parsed:
     fixes: set[WindowsFix] = field(default_factory=set)
-    dropped: Counter[str] = field(default_factory=Counter)  # reason -> rows
+    dropped: dict[str, int] = field(default_factory=dict)  # reason -> rows
 
 
 def _dicts(value: object) -> Iterator[dict[str, Any]]:
@@ -244,7 +243,11 @@ def parse_document(document: str, body: bytes) -> Parsed:
     return parsed
 
 
-def _revision(release: str, fixed: str, dropped: Counter[str]) -> int | None:
+def _drop(dropped: dict[str, int], reason: str, rows: int = 1) -> None:
+    dropped[reason] = dropped.get(reason, 0) + rows
+
+
+def _revision(release: str, fixed: str, dropped: dict[str, int]) -> int | None:
     """The revision of a row's build, 0 when the row has none, None when the build is
     another release's."""
     digits = _NOT_BUILD.sub("", fixed)
@@ -252,13 +255,13 @@ def _revision(release: str, fixed: str, dropped: Counter[str]) -> int | None:
         return 0
     found = _BUILD.fullmatch(digits)
     if found is None:
-        dropped["unreadable build"] += 1
+        _drop(dropped, "unreadable build")
         return None
     build, revision = int(found[1]), int(found[2])
     if build not in _BUILDS[release] or (
         release == "server-2025" and revision in _CLIENT_REVISIONS
     ):
-        dropped["another release's build"] += 1
+        _drop(dropped, "another release's build")
         return None
     return revision
 
@@ -347,7 +350,10 @@ class MsrcSource:
             records = db.count_windows_fixes()
             newest = db.newest_windows_month()
             detail = f"{len(listed)} documents, newest {newest}, {records} rows"
-            dropped = sum((p.dropped for p in parsed.values()), Counter[str]())
+            dropped: dict[str, int] = {}
+            for read in parsed.values():
+                for reason, count in read.dropped.items():
+                    _drop(dropped, reason, count)
             if dropped:
                 detail += ", dropped in this sync: " + ", ".join(
                     f"{count} with {reason}" for reason, count in sorted(dropped.items())

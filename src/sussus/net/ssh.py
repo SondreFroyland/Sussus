@@ -23,6 +23,7 @@ they never reach a log, the store or the audit.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import os
@@ -213,6 +214,12 @@ def _fingerprint(key: Any) -> str:
     return str(key.get_fingerprint("sha256"))
 
 
+def _agent_fingerprint(pair: Any) -> str:
+    """The same for a key in an agent: asyncssh's object for one has only the public blob."""
+    digest = hashlib.sha256(pair.key_public_data).digest()
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
 def load_key_file(name: str, path: Path, passphrase: str | None) -> SshAuth:
     """Load one private key. ``SshCredentialError`` with ``needs_passphrase`` set
     when the key is encrypted and no (or a wrong) passphrase was given."""
@@ -377,7 +384,7 @@ async def open_ssh(
                 offered = await agent.get_keys() if agent is not None else []
             except (asyncssh.Error, OSError, ValueError):
                 raise SshFailure("credential_unavailable", "the agent did not answer") from None
-            chosen = [k for k in offered if _fingerprint(k) == auth.agent_fingerprint]
+            chosen = [k for k in offered if _agent_fingerprint(k) == auth.agent_fingerprint]
             if len(chosen) != 1:
                 raise SshFailure("credential_unavailable", "the agent does not hold the key")
             client_keys = chosen
@@ -425,7 +432,10 @@ async def open_ssh(
         "keepalive_interval": 0,
     }
     try:
-        conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
+        # asyncssh's own login timer ends in a ConnectionLost, which reads like a
+        # server that hung up. This one starts first, so a silent host is a timeout.
+        async with asyncio.timeout(login_timeout):
+            conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
     except asyncssh.HostKeyNotVerifiable:
         raise SshFailure("host_key_mismatch", client.offered) from None
     except asyncssh.PermissionDenied:

@@ -305,6 +305,45 @@ async def test_resume_under_a_narrowed_scope_skips_the_removed_host(tmp_path: Pa
     assert any("10.20.0.3" in note for note in resumed.notes)
 
 
+async def test_resume_scans_a_host_through_the_name_still_in_scope(tmp_path: Path) -> None:
+    dns = {"db.lab.test": ["10.30.0.5"], "web.lab.test": ["10.30.0.5"]}
+    h = Harness(tmp_path, ["db.lab.test", "web.lab.test"], up=["10.30.0.5"], dns=dns)
+    h.scanner.block["10.30.0.5"] = asyncio.Event()
+    started = h.scanner.started.setdefault("10.30.0.5", asyncio.Event())
+    run = asyncio.create_task(h.run())
+    await started.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+
+    # web.lab.test left the scope (--accept-scope-change). It named the task, but the
+    # address is still in scope through db.lab.test.
+    h.loaded = load(["db.lab.test"])
+    h.guard = ScopeGuard(h.loaded.engagement, h.loaded.sha256, clock=lambda: h.now)
+    h.net = make_net(h.guard, h.backend)
+    del h.scanner.block["10.30.0.5"]
+    h.stop = asyncio.Event()
+    resumed = await h.run(resume=True)
+
+    assert resumed.status == "completed"
+    assert h.scanner.scanned == [("10.30.0.5", "db.lab.test")]
+    assert [host.hostnames for host in resumed.hosts] == [("db.lab.test",)]
+    assert h.store.tasks(h.scan_id, "skipped") == []
+
+
+async def test_a_host_skipped_out_of_scope_is_scanned_when_another_name_lists_it(
+    tmp_path: Path,
+) -> None:
+    dns = {"db.lab.test": ["10.30.0.5"], "web.lab.test": ["10.30.0.5"]}
+    h = Harness(tmp_path, ["web.lab.test"], up=["10.30.0.5"], dns=dns)
+    h.store.add_tasks(h.scan_id, [("10.30.0.5", "discovery", "web.lab.test")])
+    h.store.mark_task(h.scan_id, "10.30.0.5", "discovery", "web.lab.test", "skipped")
+    h.loaded = load(["db.lab.test"])
+    h.guard = ScopeGuard(h.loaded.engagement, h.loaded.sha256, clock=lambda: h.now)
+    h.net = make_net(h.guard, h.backend)
+    assert (await h.run(resume=True)).status == "completed"
+    assert h.scanner.scanned == [("10.30.0.5", "db.lab.test")]
+
+
 async def test_a_host_that_stops_answering_keeps_its_earlier_findings(tmp_path: Path) -> None:
     h = Harness(tmp_path, ["10.20.0.2"], up=["10.20.0.2"])
     finding = Finding(

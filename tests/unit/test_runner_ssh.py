@@ -117,6 +117,22 @@ async def test_inventory_and_failed_login_are_stored(tmp_path: Path) -> None:
     assert any("10.20.0.3: ssh login not done (auth_failed)" in n for n in summary.notes)
 
 
+async def test_a_windows_host_is_a_result_without_findings(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2"], level="config")
+
+    def windows(ip: str) -> FakeSshConnection:
+        raise SshFailure("windows_not_supported")
+
+    h.connect = windows
+    summary = await h.run()
+    # A result, not a failure: not among the tasks that did not finish.
+    assert summary.status == "completed" and h.ssh_tasks() == {"10.20.0.2": "done"}
+    (record,) = h.store.ssh_hosts(h.scan_id)
+    assert record["status"] == "windows_not_supported" and record["commands"] == []
+    assert h.store.findings(h.scan_id) == []
+    assert any("ssh login not done (windows_not_supported)" in n for n in summary.notes)
+
+
 async def test_level_config_findings_are_stored_during_the_scan(tmp_path: Path) -> None:
     from tests.unit.test_ssh_stage import recorded_config
 

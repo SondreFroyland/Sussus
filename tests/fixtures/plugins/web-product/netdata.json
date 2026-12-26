@@ -138,7 +138,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Netdata, going by",
+  "contains": "Netdata",
+  "component": [
+   "netdata:netdata",
+   "",
+   "",
+   "/"
+  ],
   "note": "netdata/netdata"
  }
 }

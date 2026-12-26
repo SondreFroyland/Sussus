@@ -174,7 +174,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Wallabag, going by",
+  "contains": "Wallabag",
+  "component": [
+   "wallabag:wallabag",
+   "",
+   "",
+   "/"
+  ],
   "note": "wallabag/wallabag"
  }
 }

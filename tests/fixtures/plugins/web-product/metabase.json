@@ -233,7 +233,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Metabase, going by",
+  "contains": "Metabase 0.46.0",
+  "component": [
+   "metabase:metabase",
+   "0.46.0",
+   "",
+   "/"
+  ],
   "note": "metabase/metabase:v0.46.0"
  }
 }

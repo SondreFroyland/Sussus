@@ -134,7 +134,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is InfluxDB, going by",
+  "contains": "InfluxDB 2.6.1",
+  "component": [
+   "influxdata:influxdb",
+   "2.6.1",
+   "",
+   "/"
+  ],
   "note": "influxdb:2.6.1"
  }
 }

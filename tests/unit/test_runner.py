@@ -14,7 +14,7 @@ import pytest
 from sussus.audit.log import AuditLog, verify_audit_log
 from sussus.discovery.base import PortProgress, ScanTarget
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Evidence, Finding, Severity
 from sussus.plugins.engine import HostResult
 from sussus.scan.plan import PortSpec, build_plan, parse_ports
 from sussus.scan.runner import ScanRunner, ScanSummary
@@ -228,6 +228,34 @@ async def test_hostname_targets_are_resolved_and_authorised(tmp_path: Path) -> N
     # The public and unresolved addresses never reached the engine.
     assert "203.0.113.7" not in probed
     assert "198.51.100.4" not in probed
+
+
+async def test_names_that_share_an_address_all_reach_the_checks(tmp_path: Path) -> None:
+    names = ["a.lab.test", "b.lab.test", "c.lab.test"]
+    dns = {"a.lab.test": ["10.30.0.9"], "b.lab.test": ["10.30.0.9"], "c.lab.test": ["10.30.0.8"]}
+    h = Harness(tmp_path, names, up=["10.30.0.9", "10.30.0.8"], dns=dns)
+    checked: dict[str, tuple[str, ...]] = {}
+
+    async def checks(host: Host) -> HostResult:
+        checked[host.address] = host.hostnames
+        seen = ComponentSeen(
+            host=host.address, port=22, product="a:b", version="1.2", plugin_id="x"
+        )
+        return HostResult(components=[seen])
+
+    h.scanner.block = {address: asyncio.Event() for address in ("10.30.0.9", "10.30.0.8")}
+    first = asyncio.create_task(h.run(checks=checks))
+    await h.scanner.started.setdefault("10.30.0.9", asyncio.Event()).wait()
+    h.stop.set()
+    assert (await first).pending == 2 and checked == {}
+    h.scanner.block, h.stop = {}, asyncio.Event()
+    h.backend.dns.clear()  # the resolver no longer answers: the names were kept
+    assert (await h.run(resume=True, checks=checks)).status == "completed"
+    assert {a: sorted(n) for a, n in checked.items()} == {
+        "10.30.0.9": ["a.lab.test", "b.lab.test"],
+        "10.30.0.8": ["c.lab.test"],
+    }
+    assert {c.host for c in h.store.components(h.scan_id)} == {"10.30.0.9", "10.30.0.8"}
 
 
 async def test_skip_discovery_scans_every_target(tmp_path: Path) -> None:

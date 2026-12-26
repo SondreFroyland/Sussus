@@ -58,5 +58,8 @@ async def test_replay(path: Path) -> None:
     assert len(observations) == expect["observations"], expect.get("note", "")
     if "contains" in expect:
         assert any(expect["contains"] in o.summary for o in observations)
+    if "component" in expect:
+        parts = [o.component for o in observations if o.component is not None]
+        assert [[c.name, c.version, c.edition, c.seen_at] for c in parts] == [expect["component"]]
     for observation in observations:
         assert observation.summary and observation.confidence

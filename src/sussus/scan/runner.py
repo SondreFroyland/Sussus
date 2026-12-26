@@ -181,8 +181,16 @@ class ScanRunner:
 
     async def _register_targets(self) -> None:
         targets = {t.address: ScanTarget(normalize_ip(t.address)) for t in self._plan.targets}
+        # A task holds one name. All the names of an address (sites behind one reverse
+        # proxy) are kept here, for the host's record.
+        names: dict[str, list[str]] = self._store.scan_info(self._scan_id).get("names", {})
         for target in await self._hostname_targets():
-            targets[str(target.address)] = target  # keep the hostname for SNI/Host later
+            address = str(target.address)
+            targets[address] = target  # keep the hostname for SNI/Host later
+            if target.hostname and target.hostname not in names.setdefault(address, []):
+                names[address].append(target.hostname)
+        if names:
+            self._store.update_scan_info(self._scan_id, names=names)
         self._store.add_tasks(
             self._scan_id,
             [(address, STAGE_DISCOVERY, t.hostname or "") for address, t in targets.items()],
@@ -292,6 +300,10 @@ class ScanRunner:
                 self._note(f"{target.address}: scan failed ({type(exc).__name__})")
                 log.exception("host_scan_failed", host=str(target.address))
                 return
+            names = self._store.scan_info(self._scan_id).get("names", {})
+            others = [n for n in names.get(host.address, []) if n not in host.hostnames]
+            if others:
+                host = host.model_copy(update={"hostnames": (*host.hostnames, *others)})
             self._store.save_host(self._scan_id, host)
             self._mark(target, STAGE_PORTS, "done", host.note or "complete")
             self._audit.write(
@@ -353,6 +365,7 @@ class ScanRunner:
             # task stays "skipped", so the report lists it as incomplete.
             self._store.save_findings(self._scan_id, result.findings)
             self._store.save_check_runs(self._scan_id, result.checks)
+            self._store.save_components(self._scan_id, result.components)
             for note in result.notes:
                 if "plugin error" in note or "needs Nmap" in note:
                     self._note(note)

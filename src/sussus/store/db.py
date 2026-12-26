@@ -28,13 +28,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Host
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Finding
 from sussus.findings.verdict import LEVELS, Level
 
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -160,6 +160,20 @@ CREATE TABLE IF NOT EXISTS host_verdicts (
     operator TEXT NOT NULL,
     decided_at TEXT NOT NULL,
     PRIMARY KEY (scan_id, host)
+);
+
+-- Schema 7. The products the checks recognised on a service, in the version they
+-- read there ('' when only the product was recognised). ``diff`` closes a version
+-- match only when a version of the same product was read again.
+CREATE TABLE IF NOT EXISTS components (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,  -- 0 for a check without a port
+    product TEXT NOT NULL,  -- CPE vendor:product, or npm:<package>
+    version TEXT NOT NULL,
+    plugin_id TEXT NOT NULL,
+    PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
 );
 """
 
@@ -410,6 +424,33 @@ class EngagementStore:
         return [
             CheckRun(host=h, proto=p, port=port or None, plugin_id=i, status=s, detail=d)
             for h, p, port, i, s, d in rows
+        ]
+
+    def save_components(self, scan_id: str, seen: Iterable[ComponentSeen]) -> None:
+        self._db.executemany(
+            "INSERT OR REPLACE INTO components"
+            "(scan_id, host, proto, port, product, version, plugin_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id)
+                for c in seen
+            ],
+        )
+        self._db.commit()
+
+    def components(self, scan_id: str) -> list[ComponentSeen]:
+        """The products recognised; none for a scan made before schema 7."""
+        try:
+            rows = self._db.execute(
+                "SELECT host, proto, port, product, version, plugin_id FROM components "
+                "WHERE scan_id = ? ORDER BY host, proto, port, product, version, plugin_id",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # opened read-only, before schema 7
+        return [
+            ComponentSeen(host=h, proto=p, port=port or None, product=n, version=v, plugin_id=i)
+            for h, p, port, n, v, i in rows
         ]
 
     def first_seen(self, finding_ids: Iterable[str]) -> dict[str, str]:

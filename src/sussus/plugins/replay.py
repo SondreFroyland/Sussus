@@ -35,13 +35,13 @@ def _unb64(text: str) -> bytes:
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
-def transcript(plugin_id: str, address: str, hostname: str | None, service: Service,
+def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service: Service,
                events: list[dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
     return {
         "format": TRANSCRIPT_FORMAT,
         "plugin": plugin_id,
         "address": address,
-        "hostname": hostname,
+        "hostnames": list(hostnames),
         "service": service.model_dump(mode="json"),
         "events": events,
     }
@@ -96,7 +96,9 @@ class ReplayContext:
             raise ValueError("unsupported transcript format")
         self.plugin_id: str = data["plugin"]
         self._address: str = data["address"]
-        self._hostname: str | None = data.get("hostname")
+        # A recording made before checks could ask by name has the first name only.
+        one = [data["hostname"]] if data.get("hostname") else []
+        self._hostnames: tuple[str, ...] = tuple(data.get("hostnames") or one)
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
 
@@ -110,7 +112,11 @@ class ReplayContext:
 
     @property
     def hostname(self) -> str | None:
-        return self._hostname
+        return self._hostnames[0] if self._hostnames else None
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._hostnames
 
     @property
     def service(self) -> Service:
@@ -153,10 +159,17 @@ class ReplayContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
         event = self._next("http")
-        asked = (method, path, dict(headers or {}), follow_redirects)
-        recorded = (event["method"], event["path"], event["headers"], event["follow_redirects"])
+        asked = (method, path, dict(headers or {}), follow_redirects, hostname)
+        recorded = (
+            event["method"],
+            event["path"],
+            event["headers"],
+            event["follow_redirects"],
+            event.get("hostname"),
+        )
         if asked != recorded:
             raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")
         if "error" in event:

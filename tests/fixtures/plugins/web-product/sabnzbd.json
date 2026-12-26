@@ -222,7 +222,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is sabnzbd, going by",
+  "contains": "SABnzbd 5.2.0",
+  "component": [
+   "sabnzbd:sabnzbd",
+   "5.2.0",
+   "",
+   "/"
+  ],
   "note": "linuxserver/sabnzbd"
  }
 }

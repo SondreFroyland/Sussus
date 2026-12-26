@@ -470,7 +470,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is pgAdmin 4, going by",
+  "contains": "pgAdmin 4 9.20.0",
+  "component": [
+   "pgadmin:pgadmin_4",
+   "9.20.0",
+   "",
+   "/"
+  ],
   "note": "dpage/pgadmin4"
  }
 }

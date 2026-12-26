@@ -2,7 +2,7 @@
  "format": 1,
  "plugin": "web-product",
  "address": "172.30.77.49",
- "hostname": null,
+ "hostnames": [],
  "service": {
   "port": 1880,
   "proto": "tcp",
@@ -47,7 +47,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:58 GMT"
      ],
      [
       "connection",
@@ -99,7 +99,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:58 GMT"
      ],
      [
       "connection",
@@ -110,11 +110,57 @@
     "truncated": false,
     "blocked_redirect": null
    }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/settings",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.49:1880/settings",
+    "status": 200,
+    "headers": [
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "751"
+     ],
+     [
+      "etag",
+      "W/\"2ef-IhHniTwiXg5zKHdsW4ocouf84lA\""
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:58 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJodHRwTm9kZVJvb3QiOiIvIiwidmVyc2lvbiI6IjMuMC4yIiwiY29udGV4dCI6eyJkZWZhdWx0IjoibWVtb3J5Iiwic3RvcmVzIjpbIm1lbW9yeSJdfSwiY29kZUVkaXRvciI6eyJsaWIiOiJtb25hY28iLCJvcHRpb25zIjp7fX0sImxpYnJhcmllcyI6W3siaWQiOiJsb2NhbCIsImxhYmVsIjoiZWRpdG9yOmxpYnJhcnkudHlwZXMubG9jYWwiLCJ1c2VyIjpmYWxzZSwiaWNvbiI6ImZvbnQtYXdlc29tZS9mYS1oZGQtbyJ9LHsiaWQiOiJleGFtcGxlcyIsImxhYmVsIjoiZWRpdG9yOmxpYnJhcnkudHlwZXMuZXhhbXBsZXMiLCJ1c2VyIjpmYWxzZSwiaWNvbiI6ImZvbnQtYXdlc29tZS9mYS1saWZlLXJpbmciLCJ0eXBlcyI6WyJmbG93cyJdLCJyZWFkT25seSI6dHJ1ZX1dLCJmbG93RmlsZVByZXR0eSI6dHJ1ZSwiZXh0ZXJuYWxNb2R1bGVzIjp7fSwiZmxvd0VuY3J5cHRpb25UeXBlIjoic3lzdGVtIiwiZGlhZ25vc3RpY3MiOnsiZW5hYmxlZCI6dHJ1ZSwidWkiOnRydWV9LCJydW50aW1lU3RhdGUiOnsiZW5hYmxlZCI6ZmFsc2UsInVpIjpmYWxzZX0sImZ1bmN0aW9uRXh0ZXJuYWxNb2R1bGVzIjp0cnVlLCJ0bHNDb25maWdEaXNhYmxlTG9jYWxGaWxlcyI6ZmFsc2UsImVkaXRvclRoZW1lIjp7InBhbGV0dGUiOnt9LCJwcm9qZWN0cyI6eyJlbmFibGVkIjpmYWxzZSwid29ya2Zsb3ciOnsibW9kZSI6Im1hbnVhbCJ9fSwibGFuZ3VhZ2VzIjpbImRlIiwiZW4tVVMiLCJqYSIsImtvIiwicnUiLCJ6aC1DTiIsInpoLVRXIl19fQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
   }
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Node-RED, going by",
+  "contains": "Node-RED 3.0.2",
+  "component": [
+   "nodered:node-red",
+   "3.0.2",
+   "",
+   "/settings"
+  ],
   "note": "nodered/node-red:3.0.2"
  }
 }

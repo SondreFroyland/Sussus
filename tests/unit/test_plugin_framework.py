@@ -271,6 +271,7 @@ class FakeContext:
         self.service = service
         self.address = "10.20.0.5"
         self.hostname: str | None = None
+        self.hostnames: tuple[str, ...] = ()
         self._responses = responses
         self.requests: list[tuple[str, str]] = []
 
@@ -285,6 +286,7 @@ class FakeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
         self.requests.append((method, path))
         return self._responses[path]
@@ -444,6 +446,41 @@ async def test_engine_builds_findings_from_metadata() -> None:
     assert finding.confidence is Confidence.PROBABLE
     assert finding.id == finding.new_id("10.20.0.5", "tcp", 80, "test-plugin", "/x")
     assert result.runs == 1
+
+
+async def test_engine_keeps_every_component_and_matches_the_ones_with_a_version() -> None:
+    class Parts(Finds):
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            return [
+                Observation(
+                    summary="seen",
+                    confidence=Confidence.PROBABLE,
+                    discriminator=version,
+                    component=Component("cpe", "grafana:grafana", version, "/"),
+                )
+                for version in ("9.5.2", "")
+            ]
+
+    matched: list[str] = []
+
+    def on_component(host: Host, service: Service, component: Component) -> list[Finding]:
+        matched.append(component.version)
+        return []
+
+    checks = CheckEngine(
+        [Parts()],
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+        on_component=on_component,
+    )
+    result = await checks.check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert matched == ["9.5.2"]
+    assert [(c.port, c.product, c.version, c.plugin_id) for c in result.components] == [
+        (80, "grafana:grafana", "9.5.2", "test-plugin"),
+        (80, "grafana:grafana", "", "test-plugin"),
+    ]
+    assert {f.component for f in result.findings} == {"grafana:grafana"}
 
 
 async def test_engine_notes_failures_and_continues() -> None:

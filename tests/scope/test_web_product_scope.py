@@ -11,6 +11,7 @@ from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.plugins.context import LiveProbeContext
 from sussus.plugins_builtin.web_product import PLUGIN
+from sussus.scope.guard import OutOfScopeError
 from tests.helpers import FakeBackend, fast_limiter, make_guard
 
 ICON = '<title>InfluxDB</title><link rel="icon" href="{}">'
@@ -76,3 +77,41 @@ async def test_a_site_that_moves_everything_costs_eight_requests() -> None:
         *("/i", "/i1"),
         *("/favicon.ico", "/f1"),
     ]
+
+
+async def test_a_name_goes_to_the_address_of_the_host_and_is_never_looked_up() -> None:
+    backend = FakeBackend(
+        dns={"www.lab.test": ["10.20.0.99"]},
+        handler=lambda request: httpx.Response(200, html=str(request.headers["host"])),
+    )
+    guard = make_guard(["10.20.0.0/24", "www.lab.test"])
+    http = GuardedHttpClient(GuardedNet(guard, fast_limiter(), backend, None), "test")
+    net = GuardedNet(guard, fast_limiter(), backend, None)
+    service = Service(port=3000, proto="tcp", state="open", name="http")
+    names = ("www.lab.test", "not-listed.test")
+    ctx = LiveProbeContext(net, http, "10.20.0.5", service, "web-product", hostnames=names)
+    answer = await ctx.http("GET", "/", hostname="www.lab.test")
+    assert answer.body == b"www.lab.test:3000" and answer.url == "http://www.lab.test:3000/"
+    assert backend.contacted_hosts == {"10.20.0.5"} and backend.lookups == []
+    # The context got a name it should not have: the guard still refuses it.
+    with pytest.raises(OutOfScopeError):
+        await ctx.http("GET", "/", hostname="not-listed.test")
+    with pytest.raises(ValueError, match="a name of the host"):
+        await ctx.http("GET", "/", hostname="other.test")
+    assert len(backend.http_requests) == 1
+
+
+async def test_a_pinned_address_must_itself_be_in_scope() -> None:
+    backend = FakeBackend()
+    guard = make_guard(["10.20.0.0/24", "www.lab.test"], ["10.20.0.66"])
+    http = GuardedHttpClient(GuardedNet(guard, fast_limiter(), backend, None), "test")
+    for address in ("10.20.0.66", "192.0.2.1"):
+        with pytest.raises(OutOfScopeError):
+            await http.request(
+                "GET", "http://www.lab.test/", address=address, follow_redirects=False
+            )
+    with pytest.raises(ValueError, match="redirect"):
+        await http.request(
+            "GET", "http://www.lab.test/", address="10.20.0.5", follow_redirects=True
+        )
+    assert backend.http_requests == [] and backend.lookups == []

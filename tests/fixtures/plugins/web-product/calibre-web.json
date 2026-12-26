@@ -382,7 +382,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Calibre-Web, going by",
+  "contains": "Calibre-Web",
+  "component": [
+   "janeczku:calibre-web",
+   "",
+   "",
+   "/"
+  ],
   "note": "linuxserver/calibre-web"
  }
 }

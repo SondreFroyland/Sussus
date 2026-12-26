@@ -2,7 +2,7 @@
  "format": 1,
  "plugin": "web-product",
  "address": "172.30.77.17",
- "hostname": null,
+ "hostnames": [],
  "service": {
   "port": 80,
   "proto": "tcp",
@@ -39,23 +39,23 @@
      ],
      [
       "expires",
-      "Sat, 26 Dec 2026 15:15:16 GMT"
+      "Sat, 26 Dec 2026 16:08:55 GMT"
      ],
      [
       "server",
       "Rocket"
      ],
      [
-      "x-frame-options",
-      "SAMEORIGIN"
+      "x-content-type-options",
+      "nosniff"
      ],
      [
       "permissions-policy",
       "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
      ],
      [
-      "x-content-type-options",
-      "nosniff"
+      "x-frame-options",
+      "SAMEORIGIN"
      ],
      [
       "referrer-policy",
@@ -75,7 +75,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sat, 26 Dec 2026 15:58:55 GMT"
      ]
     ],
     "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgY2xhc3M9InRoZW1lX2xpZ2h0Ij48aGVhZD48bWV0YSBjaGFyc2V0PSJ1dGYtOCIvPjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD0xMDEwIi8+PG1ldGEgbmFtZT0idGhlbWUtY29sb3IiIGNvbnRlbnQ9IiMxNzVEREMiLz48dGl0bGUgcGFnZS10aXRsZT5WYXVsdHdhcmRlbiBXZWIgVmF1bHQ8L3RpdGxlPjxsaW5rIHJlbD0iYXBwbGUtdG91Y2gtaWNvbiIgc2l6ZXM9IjE4MHgxODAiIGhyZWY9ImltYWdlcy9hcHBsZS10b3VjaC1pY29uLnBuZyIvPjxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBzaXplcz0iMzJ4MzIiIGhyZWY9ImltYWdlcy9mYXZpY29uLTMyeDMyLnBuZyIvPjxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBzaXplcz0iMTZ4MTYiIGhyZWY9ImltYWdlcy9mYXZpY29uLTE2eDE2LnBuZyIvPjxsaW5rIHJlbD0ibWFzay1pY29uIiBocmVmPSJpbWFnZXMvc2FmYXJpLXBpbm5lZC10YWIuc3ZnIiBjb2xvcj0iIzE3NUREQyIvPjxsaW5rIHJlbD0ibWFuaWZlc3QiIGhyZWY9ImNhOGY2NmVkN2ZjY2ZjZDA4MDlmLmpzb24iLz48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSJ0aGVtZV9oZWFkLjVmMjRiYThkN2FhOTQ0ZTZmNTJiLmpzIj48L3NjcmlwdD48bGluayBocmVmPSJhcHAvbWFpbi5jMTA3ZjdiOTM1NGI2MzE3NDQ2YS5jc3MiIHJlbD0ic3R5bGVzaGVldCI+PC9oZWFkPjxib2R5IGNsYXNzPSJsYXlvdXRfZnJvbnRlbmQiPjxhcHAtcm9vdD48ZGl2IGNsYXNzPSJtdC01IGQtZmxleCBqdXN0aWZ5LWNvbnRlbnQtY2VudGVyIj48ZGl2PjxpbWcgY2xhc3M9Im1iLTQgbG9nbyBsb2dvLXRoZW1lZCIgYWx0PSJCaXR3YXJkZW4iLz48cCBjbGFzcz0idGV4dC1jZW50ZXIiPjxpIGNsYXNzPSJid2kgYndpLXNwaW5uZXIgYndpLXNwaW4gYndpLTJ4IHRleHQtbXV0ZWQiIHRpdGxlPSJMb2FkaW5nIiBhcmlhLWhpZGRlbj0idHJ1ZSI+PC9pPjwvcD48L2Rpdj48L2Rpdj48L2FwcC1yb290PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9ImFwcC9wb2x5ZmlsbHMuNDI4YzI1NjM4ODQwMzMzYTA5ZWUuanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9ImFwcC92ZW5kb3IuNzc2MjAxNDM5YmZkZWZlZTMyZGMuanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9ImFwcC9tYWluLjNhMjczNzhhNzQzZGQ0YWQ5ZjcwLmpzIj48L3NjcmlwdD48L2JvZHk+PC9odG1sPg==",
@@ -103,23 +103,23 @@
      ],
      [
       "expires",
-      "Sat, 02 Jan 2027 15:05:17 GMT"
+      "Sat, 02 Jan 2027 15:58:55 GMT"
      ],
      [
       "server",
       "Rocket"
      ],
      [
-      "x-frame-options",
-      "SAMEORIGIN"
+      "x-content-type-options",
+      "nosniff"
      ],
      [
       "permissions-policy",
       "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
      ],
      [
-      "x-content-type-options",
-      "nosniff"
+      "x-frame-options",
+      "SAMEORIGIN"
      ],
      [
       "referrer-policy",
@@ -139,7 +139,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sat, 26 Dec 2026 15:58:55 GMT"
      ]
     ],
     "body": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAADPUlEQVR42pSVU7Q1RxSE95nz27ZtWxexbdu2beM5r7Ft27admWvzS62enllzuZKql961qy1LwGiO4XlCWugGyka8yPGMtSwI2IpXaSSDOv4APhfhD0VZyPkG2xJYDHIcxD/ZTt4l4knW8Qxbi8+o9CSR1OzgJBzhm2Ar/sajQXoFmyhmM4yh9BaHYmwmblImoiHbxPbx3F8hxQes5yhGYo55LhTzPhrJ0ayXI4M3GW8cmzT6F69yPwOcOWA8WzOby8XZbK0ocPoAOV6V06OJU4zn8HiZkYxwxiFczlc08jpLxNdpVHSFm0ogx0g5U7xmhPHcP+T+dOij+JgY34oxPmdsOpX75fbDrjCaASLW048A87yB9rgtzQVyrifCodXijavmaIwcS/wabC4li1q28WuwRC6Tu8pvqgG8S4Eb/nTeZK0zDuUtsnifEU5fK8d0N40C3k0bIGQzerJI/JZLMMdLyeIqr14ih3xyb0aYNFDHUxSykp/ZkQt5m6HOup5yElRS4Mf1thw7yrlSylPUAQZ/st4l92I+N1LD5s48kBdJ8CqD45VR9iYWyDnUdfFnMoWnnbDJ7TiymONZJDg/VpSBJrk2uQ6fTqbwBVuTx7iGGJ8yxtmX+RtWwkoXj1HGQU4jz9Z80XkDDeyKiX15nHh8/VAstaHTBtIpnEaCO/yROg6Ak105kOohZzqFdBHFbaknxvdMdcpc/uBvFrryVKkx6uU0v4jpNm6GMYEv0yflYGfpyYM8Sm9XPlhqjC/lNDZLtxEI/dZdQ4L76OWUQzgME3tJSXCN39Kw41GezdfE+IMF8b0UTVwgxUGO2e2PcnqZxP0J+YvfpJyMZXiylN+UCeWwdpcpc51z9GIla1jKlzxPf8yzv6Ivpa5mpRy57HXGiNo+KIt5mc24i0rWYJ5rqJSymTKL2z8olcYL2SdtGDO4nYUcwHecg3meo+gAqbcrO6ztk/aGcQKNnT2qE1lA4MsLFHXxqJ5ujOX1zp/19hypTLtn/R0mmhnbEbX/WDYTjWH0FId19bGUskvyMx5Byf/+2so4lnz6ubI9b9H0nz/XJt5lZ/KWBeM5hdeo4N8RAp+ANXMJ0O9QAAA1nBZwby3z1gAAAABJRU5ErkJggg==",
@@ -167,23 +167,23 @@
      ],
      [
       "expires",
-      "Sat, 02 Jan 2027 15:05:17 GMT"
+      "Sat, 02 Jan 2027 15:58:55 GMT"
      ],
      [
       "server",
       "Rocket"
      ],
      [
-      "x-frame-options",
-      "SAMEORIGIN"
+      "x-content-type-options",
+      "nosniff"
      ],
      [
       "permissions-policy",
       "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
      ],
      [
-      "x-content-type-options",
-      "nosniff"
+      "x-frame-options",
+      "SAMEORIGIN"
      ],
      [
       "referrer-policy",
@@ -203,10 +203,70 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sat, 26 Dec 2026 15:58:55 GMT"
      ]
     ],
     "body": "AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAD///8A////Kf///57////t//////39/f/u7u7/5eXl/+Xl5f/u7u7//f39///////////u////oP///yr///8A////KP///7j////9+vr6/97e3v+Wlpb/X19f/0hISP9ISEj/X19f/5aWlv/e3t7/+vr6//////3///+6////Kv///5z////89vb2/7a2tv9LS0v/GRkZ/xwcHP8DAwP/AwMD/xwcHP8ZGRn/S0tL/7a2tv/29vb//////P///6D////q+/v7/7a2tv8rKyv/RUVF/2xsbP99fX3/BgYG/wYGBv99fX3/bGxs/0VFRf8rKyv/tra2//v7+//////t/////t/f3/9BQUH/KCgo/4+Pj/+4uLj/Wlpa/wAAAP8AAAD/Wlpa/7i4uP+Pj4//KCgo/0FBQf/f39////////7+/v+Wlpb/FhYW/5aWlv//////0dHR/x8fH/8gICD/ICAg/x8fH//R0dH//////5aWlv8WFhb/lpaW//7+/v/v7+//X19f/y0tLf/e3t7//////5GRkf8EBAT/cXFx/3Nzc/8EBAT/kZGR///////e3t7/LS0t/19fX//v7+//5eXl/0VFRf9KSkr/9PT0//Ly8v9KSkr/DQ0N/7u7u/+9vb3/Dg4O/0pKSv/y8vL/9PT0/0pKSv9FRUX/5eXl/+Xl5f9FRUX/PDw8/9vb2//FxcX/FRUV/zo6Ov/q6ur/6+vr/zw8PP8VFRX/xcXF/9vb2/88PDz/RUVF/+Xl5f/v7+//YmJi/0VFRf+Ghob/enp6/wMDA/9+fn7//v7+//7+/v+AgID/BAQE/3p6ev+Ghob/RUVF/2JiYv/v7+///v7+/5eXl/8lJSX/aGho/zs7O/8SEhL/wcHB////////////w8PD/xQUFP87Ozv/aGho/yUlJf+Xl5f//v7+//////7f39//QkJC/xMTE/8GBgb/RkZG/+/v7/////////////Dw8P9JSUn/BQUF/xMTE/9CQkL/39/f///////////q+/v7/7a2tv8pKSn/AAAA/1dXV//b29v/tbW1/7W1tf/b29v/WVlZ/wAAAP8pKSn/tra2//v7+//////s////mv////v29vb/tra2/0NDQ/8XFxf/KCgo/0hISP9ISEj/KCgo/xcXF/9DQ0P/tra2//b29v/////8////nv///yb///+1/////Pr6+v/e3t7/lpaW/15eXv9PT0//T09P/15eXv+Wlpb/3t7e//r6+v/////8////t////yj///8A////J////5r////q/////v39/f/u7u7/5OTk/+Tk5P/u7u7//f39//////7////r////nP///yj///8AgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAEAAA==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.17/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com https://www.gravatar.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.anonaddy.com/api/ https://api.fastmail.com/ ;"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, max-age=0"
+     ],
+     [
+      "content-length",
+      "8"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:55 GMT"
+     ]
+    ],
+    "body": "IjEuMjguMCI=",
     "truncated": false,
     "blocked_redirect": null
    }
@@ -214,7 +274,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Vaultwarden, going by",
+  "contains": "Vaultwarden 1.28.0",
+  "component": [
+   "dani-garcia:vaultwarden",
+   "1.28.0",
+   "",
+   "/api/version"
+  ],
   "note": "vaultwarden/server:1.28.0; the library alone says Bitwarden, whose pages it serves"
  }
 }

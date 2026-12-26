@@ -146,7 +146,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is File Browser, going by",
+  "contains": "File Browser 2.23.0",
+  "component": [
+   "filebrowser:filebrowser",
+   "2.23.0",
+   "",
+   "/"
+  ],
   "note": "filebrowser/filebrowser:v2.23.0"
  }
 }

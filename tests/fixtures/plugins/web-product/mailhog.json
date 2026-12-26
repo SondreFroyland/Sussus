@@ -122,7 +122,7 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is MailHog, going by",
+  "contains": "MailHog",
   "note": "mailhog/mailhog"
  }
 }

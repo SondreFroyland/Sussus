@@ -1,0 +1,56 @@
+"""Where a program says which version it is, and how to read it.
+
+A row in ``products.py`` holds at most a few of these. One without a path is read
+from the pages that were fetched to recognise the program; one with a path costs a
+request, which is sent only once the program is recognised. Only the version leaves
+this module: the answer it was read from can hold secrets (Sonarr's holds its API key).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final, NamedTuple
+
+from sussus.recognition.library import Answer, Page
+
+# Digits and dots, and a pre-release tag that ``matching.versions`` can order. What
+# follows ("-62960", "+security-01", "-fa660d0cd") is a build and is left out.
+_TAG: Final = r"(?:-(?:alpha|beta|rc)[.-]?\d{0,3})?"
+NUMBER: Final = r"v?(\d{1,6}(?:\.\d{1,6}){1,4}" + _TAG + r")(?![\w.])"
+_SANE: Final = re.compile(r"\d{1,6}(?:\.\d{1,6}){1,4}" + _TAG)
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    # What the version is found by ("^" and "$" are of a line). One group is the version;
+    # several are its numbers, written without dots ("10601" is 1.6.1).
+    pattern: str
+    path: str = ""  # a fixed path; "": the pages the program was recognised by
+    part: str = "body"  # as in ``library.py``
+    shows: str = ""  # what the answer must also hold to be this program's
+    cpe: str = ""  # when this version is of another product in NVD than the row's
+    # (pattern, edition as in NVD's sw_edition): the first that is found in ``part``.
+    editions: tuple[tuple[str, str], ...] = ()
+
+
+class Reading(NamedTuple):
+    version: str
+    edition: str  # "": not told
+
+
+def read(version: Version, answers: Sequence[Answer]) -> Reading | None:
+    """What one of the answers says of the program's version."""
+    for page in map(Page, answers):
+        if version.shows not in page.part("response"):
+            continue
+        found = re.search(version.pattern, page.part(version.part), re.M)
+        if found is None:
+            continue
+        groups = [group for group in found.groups() if group]
+        text = groups[0] if len(groups) == 1 else ".".join(str(int(g)) for g in groups)
+        if _SANE.fullmatch(text):
+            said = (e for p, e in version.editions if re.search(p, page.part(version.part), re.M))
+            return Reading(text, next(said, ""))
+    return None

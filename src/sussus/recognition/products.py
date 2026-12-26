@@ -5,9 +5,12 @@ names, misses some, and takes a few for others. A row here gives a program one
 name, says what the library calls it, and may say what its own page holds. A
 row that recognises its page wins over the library.
 
-Every row was read from the running program (docs/web-products.md, section 4);
-FortiGate, Exchange and Forgejo only from the library. Every CPE was looked up in a
-synced database: "" when NVD has none.
+A row may also say where the program's version is (``version.py``): on the pages it was
+recognised by, or at a fixed path that is asked for once it is recognised.
+
+Every row was read from the running program (docs/web-products.md, section 4), but for
+those marked "library only". Every CPE was looked up in a synced database: "" when NVD
+has none.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from sussus.recognition.library import (
     load,
     search,
 )
+from sussus.recognition.version import NUMBER, Version
 
 # Other hosts' checks get their turn after this many recognisers: a page written to be
 # slow costs about a second in all.
@@ -44,10 +48,25 @@ class Product:
     when: Condition | None = None  # what its own answer holds
     # Programs whose pages it serves: the library then sees them, wrongly.
     instead_of: tuple[str, ...] = ()
+    # Where its version is: tried in this order, the pages at hand first. A product whose
+    # version another check reads (Prometheus) has none here.
+    versions: tuple[Version, ...] = ()
+
+
+# Asked for in this many places at most, for each of at most three programs.
+MAX_VERSION_PATHS: Final = 2
 
 
 PRODUCTS: Final[tuple[Product, ...]] = (
-    Product("Adminer", "adminer:adminer"),
+    Product(
+        "Adminer",
+        "adminer:adminer",
+        when=["all", ["has", "title", "Adminer"], ["has", "body", "verifyVersion"]],
+        versions=(
+            Version(rf"verifyVersion, '{NUMBER}'"),
+            Version(rf'class="version">{NUMBER}'),
+        ),
+    ),
     Product(
         "AdGuard Home",
         "adguard:adguardhome",
@@ -61,10 +80,49 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ],
     ),
     Product(
+        "Apache Superset",
+        "apache:superset",
+        versions=(Version(rf"version_string&#34;:\s{{0,5}}&#34;{NUMBER}"),),
+    ),
+    Product(
         "Apache ActiveMQ",
         "apache:activemq",
         ("activemq",),
         ["hasi", "www-authenticate", 'realm="activemqrealm"'],
+    ),
+    Product(
+        "Apache Tomcat",
+        "apache:tomcat",
+        ("tomcat",),
+        ["any", ["has", "body", "<title>Apache Tomcat/"], ["has", "body", "<h3>Apache Tomcat/"]],
+        versions=(Version(rf"<(?:title|h3)>Apache Tomcat/{NUMBER}"),),
+    ),
+    # Library only, like the other Atlassian rows.
+    Product(
+        "Atlassian Bamboo",
+        "atlassian:bamboo",
+        ("bamboo",),
+        versions=(Version(rf"(?i)atlassian bamboo</a> version {NUMBER}"),),
+    ),
+    Product(
+        "Atlassian Bitbucket",
+        "atlassian:bitbucket",
+        ("bitbucket",),
+        versions=(Version(rf'id="product-version"[^<>]{{0,200}}>\s{{0,20}}{NUMBER}'),),
+    ),
+    Product(
+        "Atlassian Confluence",
+        "atlassian:confluence_server",
+        ("confluence",),
+        ["has", "body", 'name="confluence-base-url"'],
+        versions=(Version(rf'<meta name="ajs-version-number" content="{NUMBER}"'),),
+    ),
+    Product(
+        "Atlassian Jira",
+        "atlassian:jira_server",
+        ("jira",),
+        ["has", "body", "jira.webresources"],
+        versions=(Version(rf'title="JiraVersion" value="{NUMBER}"'),),
     ),
     Product(
         "Alertmanager",
@@ -73,14 +131,30 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ["has", "body", "<title>Alertmanager</title>"],
         ("prometheus", "prometheustimeseriescollectionandprocessingserver"),
     ),
+    # Library only.
+    Product(
+        "Cacti",
+        "cacti:cacti",
+        versions=(Version(rf"<div class='versionInfo'>Version {NUMBER}"),),
+    ),
     Product(
         "Calibre-Web",
         "janeczku:calibre-web",
         (),
         ["has", "body", "<title>Calibre-Web |"],
     ),
-    Product("Dozzle", "amirraminfar:dozzle", (), ["has", "body", "<title>Dozzle</title>"]),
-    Product("File Browser", "filebrowser:filebrowser"),
+    Product(
+        "Dozzle",
+        "amirraminfar:dozzle",
+        (),
+        ["has", "body", "<title>Dozzle</title>"],
+        versions=(Version(rf'"version":"{NUMBER}', shows="<title>Dozzle</title>"),),
+    ),
+    Product(
+        "File Browser",
+        "filebrowser:filebrowser",
+        versions=(Version(rf'"Version":"{NUMBER}"'),),
+    ),
     Product(
         "Forgejo",
         "forgejo:forgejo",
@@ -93,10 +167,56 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "fortinet:fortios",
         ("fortinetfortigatesslvpn", "fortinetfortiosmanagementinterface"),
     ),
-    Product("Gitea", "gitea:gitea"),
+    Product(
+        "FreshRSS",
+        "freshrss:freshrss",
+        versions=(
+            Version(rf'Version</label>\s{{0,40}}<div class="group-controls">\s{{0,40}}{NUMBER}'),
+        ),
+    ),
+    Product(
+        "Gitea",
+        "gitea:gitea",
+        versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
+    ),
     Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
-    Product("Grafana", "grafana:grafana"),
-    Product("HashiCorp Vault", "hashicorp:vault", ("vault",)),
+    Product(
+        "Grafana",
+        "grafana:grafana",
+        versions=(
+            Version(
+                rf'"buildInfo":\{{[^{{}}]{{0,400}}"version":"{NUMBER}',
+                editions=(
+                    ('"edition":"Open Source"', "community"),
+                    ('"edition":"Enterprise"', "enterprise"),
+                ),
+            ),
+            Version(rf'"version":\s{{0,5}}"{NUMBER}', path="/api/health", shows='"database"'),
+        ),
+    ),
+    Product(
+        "HashiCorp Vault",
+        "hashicorp:vault",
+        ("vault",),
+        versions=(
+            Version(
+                rf'"version":"{NUMBER}',
+                path="/v1/sys/health",
+                shows='"sealed"',
+                editions=(
+                    (r'"version":"[\d.]+[^"]*\+ent', "enterprise"),
+                    (r'"version":"[\d.]+"', "community"),
+                ),
+            ),
+        ),
+    ),
+    Product(
+        "HedgeDoc",
+        "hedgedoc:hedgedoc",
+        ("hedgedoccollaborativeeditor",),
+        ["hasi", "header", "hedgedoc-version:"],
+        versions=(Version(rf"(?i)^HedgeDoc-Version: {NUMBER}", part="header"),),
+    ),
     Product(
         "Heimdall",
         "linuxserver:heimdall_application_dashboard",
@@ -109,13 +229,70 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "influxdata:influxdb",
         ("influxdatainfluxdb",),
         ["has", "body", "<title>InfluxDB</title>"],
+        versions=(Version(rf"^X-Influxdb-Version: {NUMBER}", part="header"),),
     ),
-    Product("Jellyfin", "jellyfin:jellyfin"),
-    Product("Jupyter", "jupyter:jupyter_server", ("jupyternotebook", "jupyterlab")),
+    Product(
+        "Jellyfin",
+        "jellyfin:jellyfin",
+        versions=(
+            Version(
+                rf'"Version":"{NUMBER}"',
+                path="/System/Info/Public",
+                shows='"ProductName":"Jellyfin',
+            ),
+        ),
+    ),
+    # Weekly releases have two numbers, LTS releases three; NVD tells them apart.
+    Product(
+        "Jenkins",
+        "jenkins:jenkins",
+        versions=(
+            Version(
+                rf"(?i)^X-Jenkins: {NUMBER}",
+                part="header",
+                editions=(
+                    (r"(?i)^X-Jenkins: \d+\.\d+\.\d+$", "lts"),
+                    (r"(?i)^X-Jenkins: \d+\.\d+$", "community"),
+                ),
+            ),
+        ),
+    ),
+    Product(
+        "Jupyter",
+        "jupyter:jupyter_server",
+        ("jupyternotebook", "jupyterlab"),
+        versions=(  # Notebook 4 to 6 has a server of its own; 7 runs on Jupyter Server 2.
+            Version(
+                rf'^\{{"version": "(?=[4-6]\.){NUMBER}"\}}', path="/api", cpe="jupyter:notebook"
+            ),
+            Version(rf'^\{{"version": "(?=[0-3]\.){NUMBER}"\}}', path="/api"),
+        ),
+    ),
     Product("Keycloak", "redhat:keycloak", ("keycloakadmin",)),
-    Product("Mailpit", "axllent:mailpit", (), ["has", "body", "<title>Mailpit</title>"]),
-    Product("Metabase", "metabase:metabase"),
-    Product("n8n", "n8n:n8n"),
+    Product(
+        "Mailpit",
+        "axllent:mailpit",
+        (),
+        ["has", "body", "<title>Mailpit</title>"],
+        versions=(Version(rf'data-version="{NUMBER}"'),),
+    ),
+    Product(
+        "Metabase",
+        "metabase:metabase",
+        versions=(Version(rf'"version":\{{[^{{}}]{{0,200}}"tag":"{NUMBER}'),),
+    ),
+    # Library only.
+    Product(
+        "MikroTik RouterOS",
+        "mikrotik:routeros",
+        ("mikrotikrouteros", "routerosrouter"),
+        versions=(Version(rf"<h1>RouterOS {NUMBER}"),),
+    ),
+    Product(
+        "n8n",
+        "n8n:n8n",
+        versions=(Version(rf'"versionCli":"{NUMBER}', path="/rest/settings"),),
+    ),
     Product(
         "Microsoft Exchange Server",
         "microsoft:exchange_server",
@@ -132,6 +309,14 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "nextcloud:nextcloud_server",
         ("nextcloudproduct",),
         ["all", ["has", "title", "Nextcloud"], ["has", "body", "data-requesttoken="]],
+        versions=(
+            Version(
+                rf'"versionstring":"{NUMBER}',
+                path="/status.php",
+                shows='"productname":"Nextcloud"',
+                editions=(('"edition":""', "community"), ('"edition":"Enterprise', "enterprise")),
+            ),
+        ),
     ),
     Product(
         "Nexus Repository",
@@ -142,30 +327,70 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             "nexusrepositorymanagernrm",
             "sonatypenexusrepositorymanager",
         ),
+        versions=(
+            Version(rf"favicon\.ico\?_v={NUMBER}"),
+            Version(rf"^Server: Nexus/{NUMBER}", part="header"),
+        ),
     ),
-    Product("Node-RED", "nodered:node-red"),
+    Product(
+        "Node-RED",
+        "nodered:node-red",
+        versions=(Version(rf'"version":"{NUMBER}', path="/settings", shows='"httpNodeRoot"'),),
+    ),
     Product(
         "Ollama",
         "ollama:ollama",
         ("ollamallm",),
         ["all", ["has", "content-type", "text/plain"], ["has", "body", "Ollama is running"]],
+        versions=(Version(rf'^\{{"version":"{NUMBER}"\}}', path="/api/version"),),
     ),
     Product(
         "ownCloud",
         "owncloud:owncloud_server",
         (),
         ["all", ["has", "title", "ownCloud"], ["has", "body", "data-requesttoken="]],
+        versions=(
+            Version(
+                rf'"versionstring":"{NUMBER}', path="/status.php", shows='"productname":"ownCloud"'
+            ),
+        ),
     ),
     Product(
         "pgAdmin 4",
         "pgadmin:pgadmin_4",
         ("pgadmin", "postgresqlpgadmin"),
         ["has", "set-cookie", "pga4_session="],
+        versions=(Version(r"favicon\.ico\?ver=(\d{1,2})(\d\d)(\d\d)\b"),),
     ),
-    Product("phpMyAdmin", "phpmyadmin:phpmyadmin"),
-    Product("Pi-hole", "pi-hole:web_interface"),
-    Product("Plex Media Server", "plex:media_server", ("plex", "plexserver")),
-    Product("Portainer", "portainer:portainer", ("portainerdockermanagement",)),
+    Product(
+        "phpMyAdmin",
+        "phpmyadmin:phpmyadmin",
+        versions=(Version(rf'\bversion:"{NUMBER}'),),
+    ),
+    Product(
+        "Pi-hole",
+        "pi-hole:web_interface",
+        versions=(Version(rf'"web_current":"{NUMBER}', path="/admin/api.php?versions"),),
+    ),
+    Product(
+        "Plex Media Server",
+        "plex:media_server",
+        ("plex", "plexserver"),
+        versions=(
+            Version(rf'<MediaContainer\b[^<>]{{0,400}} version="{NUMBER}', path="/identity"),
+        ),
+    ),
+    Product(
+        "Portainer",
+        "portainer:portainer",
+        ("portainerdockermanagement",),
+        versions=(Version(rf'"Version":"{NUMBER}', path="/api/status", shows='"InstanceID"'),),
+    ),
+    Product(
+        "PrivateBin",
+        "privatebin:privatebin",
+        versions=(Version(rf"css/[\w./-]{{1,60}}\.css\?{NUMBER}"),),
+    ),
     Product(
         "Prometheus",
         "prometheus:prometheus",
@@ -181,17 +406,67 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product("RabbitMQ", "vmware:rabbitmq"),
     Product("Radarr", "", (), ["has", "body", "window.Radarr = {"]),
     Product("Redis Insight", "", (), ["has", "body", "<title>Redis Insight</title>"]),
-    Product("Roundcube", "roundcube:webmail", ("roundcubewebmail",)),
-    Product("Sonarr", "sonarr:sonarr", (), ["has", "body", "<title>Sonarr</title>"]),
-    Product("SonarQube", "sonarsource:sonarqube", ("sonarqubes",)),
-    Product("Syncthing", "syncthing:syncthing", (), ["has", "header", "X-Syncthing-Version:"]),
-    Product("TeamCity", "jetbrains:teamcity", ("jetbrainsteamcity",)),
-    Product("Traefik", "traefik:traefik"),
+    Product(
+        "Roundcube",
+        "roundcube:webmail",
+        ("roundcubewebmail",),
+        versions=(Version(r'"rcversion":(\d{1,2})(\d\d)(\d\d)\b'),),
+    ),
+    Product(
+        "SABnzbd",
+        "sabnzbd:sabnzbd",
+        versions=(Version(rf"/staticcfg/[\w./-]{{1,60}}\?v={NUMBER}"),),
+    ),
+    Product(
+        "Sonarr",
+        "sonarr:sonarr",
+        (),
+        ["has", "body", "<title>Sonarr</title>"],
+        versions=(
+            # The same answer holds the API key: only the version leaves ``version.read``.
+            Version(rf"\bversion: '{NUMBER}", path="/initialize.js", shows="window.Sonarr"),
+        ),
+    ),
+    Product(
+        "SonarQube",
+        "sonarsource:sonarqube",
+        ("sonarqubes",),
+        versions=(Version(rf"^{NUMBER}", path="/api/server/version"),),
+    ),
+    Product(
+        "Syncthing",
+        "syncthing:syncthing",
+        (),
+        ["has", "header", "X-Syncthing-Version:"],
+        versions=(Version(rf"^X-Syncthing-Version: {NUMBER}", part="header"),),
+    ),
+    Product(
+        "TeamCity",
+        "jetbrains:teamcity",
+        ("jetbrainsteamcity",),
+        versions=(Version(rf">\s{{0,40}}TeamCity {NUMBER}"),),
+    ),
+    Product(
+        "Traefik",
+        "traefik:traefik",
+        versions=(Version(rf'"Version":"{NUMBER}', path="/api/version", shows='"Codename"'),),
+    ),
     Product(
         "Transmission",
         "transmissionbt:transmission",
         (),
         ["any", ["has", "server", "Transmission"], ["has", "title", "Transmission Web Interface"]],
+    ),
+    Product(
+        "UniFi Network",
+        "ui:unifi_network_application",
+        (),
+        [
+            "any",
+            ["has", "set-cookie", "unifises="],
+            ["has", "body", "<title>UniFi Network</title>"],
+        ],
+        versions=(Version(rf'"server_version":"{NUMBER}', path="/status"),),
     ),
     Product("Uptime Kuma", "uptime-kuma_project:uptime-kuma"),
     Product(
@@ -200,6 +475,9 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "title", "Vaultwarden"],
         ("bitwarden", "bitwardenvault", "bitwardenwebvault"),
+        versions=(  # Not /api/config, whose version is Bitwarden's.
+            Version(rf'^"{NUMBER}"$', path="/api/version"),
+        ),
     ),
 )
 
@@ -209,6 +487,7 @@ class Recognised:
     name: str
     cpe: str  # "" when neither the row nor the library knows it
     by: tuple[str, ...]  # what recognised it: library ids, "sussus" for an own row
+    versions: tuple[Version, ...] = ()  # where it says its version
 
 
 def _key(name: str) -> str:
@@ -275,7 +554,8 @@ async def recognise(
         hits = [hit for name in names for hit in found[name]]
         by = (*(["sussus"] if longest in own else []), *sorted(hit.id for hit in hits))
         if longest in known:
-            out.append(Recognised(longest, known[longest].cpe, by))
+            row = known[longest]
+            out.append(Recognised(longest, row.cpe, by, row.versions))
         else:
             # A template's own name reads better than an entry in a collection.
             best = min(found[longest], key=lambda hit: ("#" in hit.id, not hit.cpe, hit.id))

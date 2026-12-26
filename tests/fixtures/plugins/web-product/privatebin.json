@@ -274,7 +274,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is PrivateBin, going by",
+  "contains": "PrivateBin 2.1.1",
+  "component": [
+   "privatebin:privatebin",
+   "2.1.1",
+   "",
+   "/"
+  ],
   "note": "privatebin/nginx-fpm-alpine"
  }
 }

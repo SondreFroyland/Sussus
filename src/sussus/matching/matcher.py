@@ -16,6 +16,7 @@ from typing import NamedTuple
 from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23, quote_value
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
+    ComponentSeen,
     Confidence,
     CvssMetric,
     Evidence,
@@ -32,6 +33,7 @@ from sussus.vulndb.sources.osv import VENDOR as OSV_VENDOR
 from sussus.vulndb.sources.osv import package_product
 
 PLUGIN_ID = "cve-version-match"
+PRODUCT_PLUGIN_ID = "web-product"  # names a product; its version may be unknown
 MAX_STORED_REFERENCES = 5
 
 _CVE_ID = re.compile(r"CVE-[0-9]{4}-[0-9]{4,19}")
@@ -438,6 +440,7 @@ def _cve_finding(
         epss=epss[0] if epss is not None and 0 <= epss[0] <= 1 else None,
         confidence=Confidence.POSSIBLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
+        component=f"{cpe.vendor}:{cpe.product}",
         description=description,
         remediation=(
             f"Upgrade {product} to a release in which {match.cve_id} is fixed, or install the"
@@ -512,7 +515,53 @@ def component_findings(
         if finding is not None:
             findings.append(finding)
     eol = eol_finding(db, host, library, now, seen=seen[:500])
-    return findings if eol is None else [*findings, eol]
+    if eol is not None:
+        findings.append(eol)
+    return [f.model_copy(update={"component": component.key}) for f in findings]
+
+
+# Starts the sentence below, so that a resumed scan replaces it.
+_EXPLOITED = " Which version runs here is not known, and "
+
+
+def unknown_versions(
+    db: VulnDb, findings: list[Finding], seen: list[ComponentSeen]
+) -> list[Finding]:
+    """The findings that name a product without its version, with how many of the
+    product's known vulnerabilities are exploited (CISA KEV): the reason to look by hand.
+
+    Not where another check read the version: then the matches say it better.
+    Returns only the findings that change.
+    """
+    known = {(c.host, c.proto, c.port, c.product) for c in seen if c.version}
+    changed = []
+    for finding in findings:
+        place = (finding.host, finding.proto, finding.port, finding.component)
+        if finding.plugin_id != PRODUCT_PLUGIN_ID or not finding.component or place in known:
+            continue
+        vendor, _, product = finding.component.partition(":")
+        cves = {
+            cve
+            for cve, row in db.affected_for(vendor, product)
+            if row.status == "affected" and row.vendor == vendor and not row.conditional
+        }
+        exploited = sorted(
+            (cve for cve in cves if _CVE_ID.fullmatch(cve) and db.kev(cve) is not None),
+            key=lambda cve: [int(part) for part in cve.split("-")[1:]],
+            reverse=True,
+        )
+        if not exploited:
+            continue
+        names = ", ".join(exploited[:3]) + (" and others" if len(exploited) > 3 else "")
+        what = "vulnerability is" if len(exploited) == 1 else "vulnerabilities are"
+        summary = (
+            finding.evidence.summary.partition(_EXPLOITED)[0]
+            + f"{_EXPLOITED}{len(exploited)} of the program's known {what} in CISA's list of"
+            f" exploited ones (KEV): {names}. Check the version by hand."
+        )
+        evidence = finding.evidence.model_copy(update={"summary": summary[:1000]})
+        changed.append(finding.model_copy(update={"evidence": evidence}))
+    return changed
 
 
 def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:

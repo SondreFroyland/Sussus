@@ -2,7 +2,7 @@
  "format": 1,
  "plugin": "web-product",
  "address": "172.30.77.20",
- "hostname": null,
+ "hostnames": [],
  "service": {
   "port": 5678,
   "proto": "tcp",
@@ -39,11 +39,11 @@
      ],
      [
       "last-modified",
-      "Sat, 26 Dec 2026 14:42:08 GMT"
+      "Sat, 26 Dec 2026 15:44:15 GMT"
      ],
      [
       "etag",
-      "W/\"13fd-1a2b2cd4b51\""
+      "W/\"13fd-1a2b3062c01\""
      ],
      [
       "content-type",
@@ -59,7 +59,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sat, 26 Dec 2026 15:58:55 GMT"
      ],
      [
       "connection",
@@ -111,7 +111,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:17 GMT"
+      "Sat, 26 Dec 2026 15:58:55 GMT"
      ],
      [
       "connection",
@@ -122,11 +122,57 @@
     "truncated": false,
     "blocked_redirect": null
    }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/rest/settings",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.20:5678/rest/settings",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "2053"
+     ],
+     [
+      "etag",
+      "W/\"805-EzVCWj1aDtpJuaiswhlqY7Ui/Bo\""
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:55 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJkYXRhIjp7ImVuZHBvaW50V2ViaG9vayI6IndlYmhvb2siLCJlbmRwb2ludFdlYmhvb2tUZXN0Ijoid2ViaG9vay10ZXN0Iiwic2F2ZURhdGFFcnJvckV4ZWN1dGlvbiI6ImFsbCIsInNhdmVEYXRhU3VjY2Vzc0V4ZWN1dGlvbiI6ImFsbCIsInNhdmVNYW51YWxFeGVjdXRpb25zIjpmYWxzZSwiZXhlY3V0aW9uVGltZW91dCI6LTEsIm1heEV4ZWN1dGlvblRpbWVvdXQiOjM2MDAsIndvcmtmbG93Q2FsbGVyUG9saWN5RGVmYXVsdE9wdGlvbiI6IndvcmtmbG93c0Zyb21TYW1lT3duZXIiLCJ0aW1lem9uZSI6IkFtZXJpY2EvTmV3X1lvcmsiLCJ1cmxCYXNlV2ViaG9vayI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTY3OC8iLCJ1cmxCYXNlRWRpdG9yIjoiaHR0cDovL2xvY2FsaG9zdDo1Njc4IiwidmVyc2lvbkNsaSI6IjEuMC4wIiwib2F1dGhDYWxsYmFja1VybHMiOnsib2F1dGgxIjoiaHR0cDovL2xvY2FsaG9zdDo1Njc4L3Jlc3Qvb2F1dGgxLWNyZWRlbnRpYWwvY2FsbGJhY2siLCJvYXV0aDIiOiJodHRwOi8vbG9jYWxob3N0OjU2NzgvcmVzdC9vYXV0aDItY3JlZGVudGlhbC9jYWxsYmFjayJ9LCJ2ZXJzaW9uTm90aWZpY2F0aW9ucyI6eyJlbmFibGVkIjp0cnVlLCJlbmRwb2ludCI6Imh0dHBzOi8vYXBpLm44bi5pby9hcGkvdmVyc2lvbnMvIiwiaW5mb1VybCI6Imh0dHBzOi8vZG9jcy5uOG4uaW8vZ2V0dGluZy1zdGFydGVkL2luc3RhbGxhdGlvbi91cGRhdGluZy5odG1sIn0sImluc3RhbmNlSWQiOiJkOTQ4MzRmMTAwMzM5ZWY4ZDhiMzQyYTk4ZDhmYmE4MGQ1NDM2ODQ2ODcxYzEyMzI4NzVmYTJkOWE1YmRlZjg3IiwidGVsZW1ldHJ5Ijp7ImVuYWJsZWQiOnRydWUsImNvbmZpZyI6eyJrZXkiOiIxelBuOWJnV1B6bFFjMHA4R2oxdWlLNkRPVG4iLCJ1cmwiOiJodHRwczovL3RlbGVtZXRyeS5uOG4uaW8ifX0sInBvc3Rob2ciOnsiZW5hYmxlZCI6dHJ1ZSwiYXBpSG9zdCI6Imh0dHBzOi8vcGgubjhuLmlvIiwiYXBpS2V5IjoicGhjXzRVUklBbTF1WWZKTzdqOGtXU2UwSjhsYzhJcW5zdFJMUzdKeDhOY2FrSG8iLCJhdXRvY2FwdHVyZSI6ZmFsc2UsImRpc2FibGVTZXNzaW9uUmVjb3JkaW5nIjp0cnVlLCJkZWJ1ZyI6ZmFsc2V9LCJwZXJzb25hbGl6YXRpb25TdXJ2ZXlFbmFibGVkIjp0cnVlLCJkZWZhdWx0TG9jYWxlIjoiZW4iLCJ1c2VyTWFuYWdlbWVudCI6eyJzaG93U2V0dXBPbkZpcnN0TG9hZCI6dHJ1ZSwic210cFNldHVwIjpmYWxzZSwiYXV0aGVudGljYXRpb25NZXRob2QiOiJlbWFpbCJ9LCJzc28iOnsic2FtbCI6eyJsb2dpbkVuYWJsZWQiOmZhbHNlLCJsb2dpbkxhYmVsIjoiIn0sImxkYXAiOnsibG9naW5FbmFibGVkIjpmYWxzZSwibG9naW5MYWJlbCI6IiJ9fSwicHVibGljQXBpIjp7ImVuYWJsZWQiOnRydWUsImxhdGVzdFZlcnNpb24iOjEsInBhdGgiOiJhcGkiLCJzd2FnZ2VyVWkiOnsiZW5hYmxlZCI6dHJ1ZX19LCJ3b3JrZmxvd1RhZ3NEaXNhYmxlZCI6ZmFsc2UsImxvZ0xldmVsIjoiaW5mbyIsImhpcmluZ0Jhbm5lckVuYWJsZWQiOnRydWUsInRlbXBsYXRlcyI6eyJlbmFibGVkIjp0cnVlLCJob3N0IjoiaHR0cHM6Ly9hcGkubjhuLmlvL2FwaS8ifSwib25ib2FyZGluZ0NhbGxQcm9tcHRFbmFibGVkIjp0cnVlLCJleGVjdXRpb25Nb2RlIjoicmVndWxhciIsInB1c2hCYWNrZW5kIjoid2Vic29ja2V0IiwiY29tbXVuaXR5Tm9kZXNFbmFibGVkIjp0cnVlLCJkZXBsb3ltZW50Ijp7InR5cGUiOiJkZWZhdWx0In0sImlzTnBtQXZhaWxhYmxlIjp0cnVlLCJhbGxvd2VkTW9kdWxlcyI6e30sImVudGVycHJpc2UiOnsic2hhcmluZyI6ZmFsc2UsImxkYXAiOmZhbHNlLCJzYW1sIjpmYWxzZSwibG9nU3RyZWFtaW5nIjpmYWxzZSwiYWR2YW5jZWRFeGVjdXRpb25GaWx0ZXJzIjpmYWxzZSwidmFyaWFibGVzIjpmYWxzZSwic291cmNlQ29udHJvbCI6ZmFsc2UsImF1ZGl0TG9ncyI6ZmFsc2V9LCJoaWRlVXNhZ2VQYWdlIjpmYWxzZSwibGljZW5zZSI6eyJlbnZpcm9ubWVudCI6InByb2R1Y3Rpb24ifSwidmFyaWFibGVzIjp7ImxpbWl0IjowfSwiYmFubmVycyI6eyJ2MSI6eyJkaXNtaXNzZWQiOmZhbHNlfX19fQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
   }
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is n8n, going by",
+  "contains": "n8n 1.0.0",
+  "component": [
+   "n8n:n8n",
+   "1.0.0",
+   "",
+   "/rest/settings"
+  ],
   "note": "n8nio/n8n:1.0.0"
  }
 }

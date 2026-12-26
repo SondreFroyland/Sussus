@@ -198,7 +198,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is qBittorrent, going by",
+  "contains": "qBittorrent",
+  "component": [
+   "qbittorrent:qbittorrent",
+   "",
+   "",
+   "/"
+  ],
   "note": "linuxserver/qbittorrent"
  }
 }

@@ -69,6 +69,17 @@ class CheckRun(_Model):
     detail: str = ""
 
 
+class ComponentSeen(_Model):
+    """A product a check recognised on a service, in the version it read there."""
+
+    host: str
+    port: int | None
+    proto: Literal["tcp", "udp", "icmp"] = "tcp"
+    product: str  # "grafana:grafana" (CPE vendor:product), "npm:jquery"
+    version: str  # "": recognised, version not read
+    plugin_id: str
+
+
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
     """Stable id: the same issue on the same service gets the same id in every scan.
 
@@ -102,6 +113,11 @@ class Finding(_Model):
     # ``plugin_id`` itself: a version match on a component (a JavaScript
     # library) that check ``via`` found. ``diff`` needs both to have run.
     via: str = ""
+    # The product the finding is about, as in ``ComponentSeen.product``: one a check
+    # recognised, or the one a version match compared. ``diff`` closes such a match
+    # only when a version of the product was read again, and the report sums the
+    # matches up per product.
+    component: str = ""
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""

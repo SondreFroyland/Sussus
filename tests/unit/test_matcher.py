@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Finding, Severity
+from sussus.findings.models import ComponentSeen, Confidence, Evidence, Finding, Severity
 from sussus.matching.matcher import (
     APACHE_CNA_VENDOR,
     PLUGIN_ID,
@@ -19,6 +19,7 @@ from sussus.matching.matcher import (
     component_findings,
     findings_for_host,
     match_service,
+    unknown_versions,
 )
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
@@ -861,3 +862,76 @@ class TestComponents:
         (unknown,) = found("")
         assert "for the enterprise edition only" in unknown.evidence.summary
         assert "GET /v1/agent/self reports consul 1.8.4" in unknown.evidence.summary
+
+    def test_every_match_names_its_product(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("grafana", "grafana", end_excl="9.5.3"))
+        part = Component("cpe", "grafana:grafana", "9.5.2", "/api/health")
+        (match,) = component_findings(db, HOST, Service(port=3000), part, NOW)
+        assert match.component == "grafana:grafana"
+        add(db, "CVE-2026-1002", nvd("apache", "http_server", version="2.4.49"))
+        assert [f.component for f in findings(db, httpd())] == ["apache:http_server"]
+
+
+def recognised(summary: str = "The web service is Grafana.", **changes: object) -> Finding:
+    found = Finding(
+        id="f1",
+        host="10.0.0.5",
+        port=3000,
+        plugin_id="web-product",
+        title="Grafana recognised",
+        severity=Severity.INFO,
+        severity_source="plugin web-product",
+        confidence=Confidence.PROBABLE,
+        evidence=Evidence(summary=summary),
+        component="grafana:grafana",
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    return found.model_copy(update=changes)
+
+
+class TestUnknownVersions:
+    def _kev(self, db: VulnDb, *cves: str) -> None:
+        with db.transaction():
+            db.replace_kev([KevEntry(cve, "2026-01-01", "2026-02-01") for cve in cves])
+
+    def test_exploited_vulnerabilities_are_counted_once(self, db: VulnDb) -> None:
+        for number in ("CVE-2021-43798", "CVE-2021-39226", "CVE-2026-10000", "CVE-2020-1001"):
+            add(db, number, nvd("grafana", "grafana", end_excl="8.3.1"), nvd("grafana", "grafana"))
+        add(db, "CVE-2019-1001", nvd("other", "grafana"))
+        add(db, "CVE-2019-1002", nvd("grafana", "grafana", conditional=True))
+        add(db, "CVE-2019-1003", nvd("grafana", "grafana", end_excl="1.0"))  # not in KEV
+        self._kev(
+            db,
+            *("CVE-2021-43798", "CVE-2021-39226", "CVE-2026-10000", "CVE-2020-1001"),
+            *("CVE-2019-1001", "CVE-2019-1002"),
+        )
+        (changed,) = unknown_versions(db, [recognised()], [])
+        assert changed.evidence.summary == (
+            "The web service is Grafana. Which version runs here is not known, and 4 of the"
+            " program's known vulnerabilities are in CISA's list of exploited ones (KEV):"
+            " CVE-2026-10000, CVE-2021-43798, CVE-2021-39226 and others. Check the version by hand."
+        )
+        assert (changed.id, changed.severity) == ("f1", Severity.INFO)
+        # A resumed scan runs this again.
+        assert unknown_versions(db, [changed], []) == [changed]
+
+    def test_nothing_is_added_where_the_version_is_known(self, db: VulnDb) -> None:
+        add(db, "CVE-2021-43798", nvd("grafana", "grafana", end_excl="8.3.1"))
+        self._kev(db, "CVE-2021-43798")
+        seen = ComponentSeen(
+            host="10.0.0.5",
+            port=3000,
+            product="grafana:grafana",
+            version="9.5.2",
+            plugin_id="web-product",
+        )
+        assert unknown_versions(db, [recognised()], [seen]) == []
+        for other in ({"port": 80}, {"version": ""}, {"product": "gitea:gitea"}):
+            assert unknown_versions(db, [recognised()], [seen.model_copy(update=other)])
+        for finding in (recognised(component=""), recognised(plugin_id="redis-no-auth")):
+            assert unknown_versions(db, [finding], []) == []
+
+    def test_a_product_without_exploited_vulnerabilities_says_nothing(self, db: VulnDb) -> None:
+        add(db, "CVE-2021-43798", nvd("grafana", "grafana", end_excl="8.3.1"))
+        assert unknown_versions(db, [recognised()], []) == []

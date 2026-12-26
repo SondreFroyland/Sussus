@@ -196,7 +196,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Freshrss, going by",
+  "contains": "FreshRSS 1.31.1",
+  "component": [
+   "freshrss:freshrss",
+   "1.31.1",
+   "",
+   "/"
+  ],
   "note": "freshrss/freshrss"
  }
 }

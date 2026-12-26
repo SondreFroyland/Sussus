@@ -270,7 +270,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Grafana, going by",
+  "contains": "Grafana 9.5.2",
+  "component": [
+   "grafana:grafana",
+   "9.5.2",
+   "community",
+   "/"
+  ],
   "note": "grafana/grafana:9.5.2"
  }
 }

@@ -41,7 +41,12 @@ from sussus.findings.models import CheckRun, Finding
 from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
+from sussus.matching.matcher import (
+    component_findings,
+    exploit_data,
+    findings_for_host,
+    unknown_versions,
+)
 from sussus.matching.windows import correlate, windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
@@ -931,9 +936,9 @@ class ScanSession:
                 nse = run_scripts
 
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                name = next((h for h in host.hostnames if h in listed), None)
+                names = tuple(h for h in host.hostnames if h in listed)
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostname=name, nse=nse
+                    net, http, host.address, service, plugin.meta.id, hostnames=names, nse=nse
                 )
                 return live if record_dir is None else RecordingContext(live)
 
@@ -944,7 +949,7 @@ class ScanSession:
                 port = ctx.service.port
                 safe = ctx.address.replace(":", "_")
                 data = transcript(
-                    plugin.meta.id, ctx.address, ctx.hostname, ctx.service, ctx.events
+                    plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, ctx.events
                 )
                 (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
                     json.dumps(data, indent=1), encoding="utf-8"
@@ -1044,6 +1049,10 @@ def finalize_findings(
                     # that a confirmed flaw ranks with the exploited ones
                     # (findings/priority.py).
                     store.save_findings(scan_id, exploit_data(db, store.findings(scan_id)))
+                    store.save_findings(
+                        scan_id,
+                        unknown_versions(db, store.findings(scan_id), store.components(scan_id)),
+                    )
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(
                     scan_id,

@@ -202,7 +202,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Home Assistant, going by",
+  "contains": "Home Assistant",
+  "component": [
+   "home-assistant:home-assistant",
+   "",
+   "",
+   "/"
+  ],
   "note": "homeassistant/home-assistant:2023.4.0"
  }
 }

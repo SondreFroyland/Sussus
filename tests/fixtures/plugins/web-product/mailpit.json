@@ -150,7 +150,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Mailpit, going by",
+  "contains": "Mailpit 1.35.1",
+  "component": [
+   "axllent:mailpit",
+   "1.35.1",
+   "",
+   "/"
+  ],
   "note": "axllent/mailpit"
  }
 }

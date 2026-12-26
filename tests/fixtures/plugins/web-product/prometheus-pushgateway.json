@@ -132,7 +132,7 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Prometheus Pushgateway, going by",
+  "contains": "Prometheus Pushgateway",
   "note": "prom/pushgateway; Prometheus alone would be wrong"
  }
 }

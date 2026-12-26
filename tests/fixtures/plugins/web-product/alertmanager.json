@@ -126,7 +126,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Alertmanager, going by",
+  "contains": "Alertmanager",
+  "component": [
+   "prometheus:alertmanager",
+   "",
+   "",
+   "/"
+  ],
   "note": "prom/alertmanager; it has the icon of Prometheus"
  }
 }

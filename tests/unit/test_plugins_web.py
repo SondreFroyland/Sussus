@@ -69,9 +69,8 @@ class FakeContext:
     def address(self) -> str:
         return "172.28.0.70"
 
-    @property
-    def hostname(self) -> str | None:
-        return None
+    hostname: str | None = None
+    hostnames: tuple[str, ...] = ()
 
     @property
     def service(self) -> Service:
@@ -88,6 +87,7 @@ class FakeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
         assert method in ("GET", "HEAD", "OPTIONS")
         assert not follow_redirects

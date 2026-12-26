@@ -2,7 +2,7 @@
  "format": 1,
  "plugin": "web-product",
  "address": "172.30.77.41",
- "hostname": null,
+ "hostnames": [],
  "service": {
   "port": 9000,
   "proto": "tcp",
@@ -71,7 +71,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "connection",
@@ -139,7 +139,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "connection",
@@ -150,11 +150,77 @@
     "truncated": false,
     "blocked_redirect": null
    }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/server/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.41:9000/api/server/version",
+    "status": 200,
+    "headers": [
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'none'; connect-src 'self' http: https:; img-src * data: blob:; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'none'"
+     ],
+     [
+      "x-content-security-policy",
+      "default-src 'self'; base-uri 'none'; connect-src 'self' http: https:; img-src * data: blob:; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'none'"
+     ],
+     [
+      "x-webkit-csp",
+      "default-src 'self'; base-uri 'none'; connect-src 'self' http: https:; img-src * data: blob:; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'none'"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "content-type",
+      "text/plain"
+     ],
+     [
+      "content-length",
+      "11"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "OS45LjAuNjU0NjY=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
   }
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is SonarQube, going by",
+  "contains": "SonarQube 9.9.0.65466",
+  "component": [
+   "sonarsource:sonarqube",
+   "9.9.0.65466",
+   "",
+   "/api/server/version"
+  ],
   "note": "sonarqube:9.9.0-community"
  }
 }

@@ -186,7 +186,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Heimdall, going by",
+  "contains": "Heimdall",
+  "component": [
+   "linuxserver:heimdall_application_dashboard",
+   "",
+   "",
+   "/"
+  ],
   "note": "linuxserver/heimdall, a page of links to other services"
  }
 }

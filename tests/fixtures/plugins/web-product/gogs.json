@@ -134,7 +134,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Gogs, going by",
+  "contains": "Gogs",
+  "component": [
+   "gogs:gogs",
+   "",
+   "",
+   "/"
+  ],
   "note": "gogs/gogs:0.12.10"
  }
 }

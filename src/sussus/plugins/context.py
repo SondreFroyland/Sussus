@@ -97,7 +97,7 @@ class LiveProbeContext:
         service: Service,
         check: str,
         *,
-        hostname: str | None = None,
+        hostnames: tuple[str, ...] = (),
         nse: NseRunner | None = None,
     ) -> None:
         self._net = net
@@ -106,7 +106,7 @@ class LiveProbeContext:
         self._address = address
         self._service = service
         self._check = check
-        self._hostname = hostname
+        self._hostnames = hostnames
 
     @property
     def address(self) -> str:
@@ -114,7 +114,11 @@ class LiveProbeContext:
 
     @property
     def hostname(self) -> str | None:
-        return self._hostname
+        return self._hostnames[0] if self._hostnames else None
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._hostnames
 
     @property
     def service(self) -> Service:
@@ -122,7 +126,7 @@ class LiveProbeContext:
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         return self._net.tcp_session(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self.hostname, check=self._check
         )
 
     async def http(
@@ -133,12 +137,15 @@ class LiveProbeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
-        # ponytail: requests go to the IP literal, so Host is the IP and HTTPS
-        # sends no SNI. Name-based virtual hosts need GuardedHttpClient to pin
-        # an IP for a hostname URL; add that when a check needs a vhost.
+        # Without ``hostname`` the request goes to the IP literal, so Host is the
+        # IP and HTTPS sends no SNI. With it, the same address is contacted.
+        if hostname is not None and hostname not in self._hostnames:
+            raise ValueError("a check may only ask by a name of the host that is in scope")
         scheme = "https" if self._service.tls else "http"
         authority = f"[{self._address}]" if ":" in self._address else self._address
+        authority = hostname or authority
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
         try:
             result = await self._http.request(
@@ -148,6 +155,7 @@ class LiveProbeContext:
                 follow_redirects=follow_redirects,
                 max_body=max_body,
                 check=self._check,
+                address=None if hostname is None else self._address,
             )
         except TRANSPORT_ERRORS as exc:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
@@ -157,7 +165,7 @@ class LiveProbeContext:
 
     async def tls(self) -> TlsResult:
         return await self._net.tls_handshake(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self.hostname, check=self._check
         )
 
     async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
@@ -219,6 +227,10 @@ class RecordingContext:
         return self._inner.hostname
 
     @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._inner.hostnames
+
+    @property
     def service(self) -> Service:
         return self._inner.service
 
@@ -245,6 +257,7 @@ class RecordingContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
         event: dict[str, Any] = {
             "type": "http",
@@ -253,10 +266,17 @@ class RecordingContext:
             "headers": dict(headers or {}),
             "follow_redirects": follow_redirects,
         }
+        if hostname is not None:
+            event["hostname"] = hostname
         self.events.append(event)
         try:
             response = await self._inner.http(
-                method, path, headers=headers, follow_redirects=follow_redirects, max_body=max_body
+                method,
+                path,
+                headers=headers,
+                follow_redirects=follow_redirects,
+                max_body=max_body,
+                hostname=hostname,
             )
         except OSError as exc:
             event["error"] = type(exc).__name__

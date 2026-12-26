@@ -198,7 +198,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Nexus Repository, going by",
+  "contains": "Nexus Repository 3.50.0",
+  "component": [
+   "sonatype:nexus_repository_manager",
+   "3.50.0",
+   "",
+   "/"
+  ],
   "note": "sonatype/nexus3:3.50.0"
  }
 }

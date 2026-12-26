@@ -162,7 +162,7 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Radarr, going by",
+  "contains": "Radarr",
   "note": "linuxserver/radarr"
  }
 }

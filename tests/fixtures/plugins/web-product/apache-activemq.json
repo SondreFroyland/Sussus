@@ -94,7 +94,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Apache ActiveMQ, going by",
+  "contains": "Apache ActiveMQ",
+  "component": [
+   "apache:activemq",
+   "",
+   "",
+   "/"
+  ],
   "note": "apache/activemq-classic:5.18.3"
  }
 }

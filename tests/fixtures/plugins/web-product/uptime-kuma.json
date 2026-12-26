@@ -210,7 +210,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Uptime Kuma, going by",
+  "contains": "Uptime Kuma",
+  "component": [
+   "uptime-kuma_project:uptime-kuma",
+   "",
+   "",
+   "/"
+  ],
   "note": "louislam/uptime-kuma:1.21.0"
  }
 }

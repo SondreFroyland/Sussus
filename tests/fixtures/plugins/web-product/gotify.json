@@ -122,7 +122,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Gotify, going by",
+  "contains": "Gotify",
+  "component": [
+   "gotify:server",
+   "",
+   "",
+   "/"
+  ],
   "note": "gotify/server"
  }
 }

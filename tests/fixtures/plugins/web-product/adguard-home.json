@@ -170,7 +170,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is AdGuard Home, going by",
+  "contains": "AdGuard Home",
+  "component": [
+   "adguard:adguardhome",
+   "",
+   "",
+   "/"
+  ],
   "note": "adguard/adguardhome:v0.107.30, set up"
  }
 }

@@ -200,7 +200,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Roundcube, going by",
+  "contains": "Roundcube 1.6.1",
+  "component": [
+   "roundcube:webmail",
+   "1.6.1",
+   "",
+   "/"
+  ],
   "note": "roundcube/roundcubemail:1.6.1-apache"
  }
 }

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from sussus.plugins.api import HttpResponse, NoResult
+from sussus.plugins.api import MAX_VERSION_PATHS, HttpResponse, NoResult, request_refusal
 from sussus.plugins_builtin import web_product
 from sussus.plugins_builtin.web_product import PLUGIN
 from sussus.recognition import products
@@ -31,6 +31,7 @@ from sussus.recognition.library import (
 )
 from sussus.recognition.pages import icon_path, redirect_path, same_service_path
 from sussus.recognition.products import PRODUCTS, Recognised, recognise
+from sussus.recognition.version import NUMBER, Version, read
 
 HTML = {"content-type": "text/html"}
 URL = "http://10.20.0.5:8080/app/login"
@@ -276,7 +277,7 @@ async def test_an_own_row_wins_over_the_library() -> None:
 
 async def test_the_start_pages_of_the_other_checks_get_no_wrong_name() -> None:
     fixtures = Path(__file__).parents[1] / "fixtures" / "plugins"
-    right = {"172.28.0.74": {"Tomcat"}}  # lab hosts, see lab/README.md
+    right = {"172.28.0.74": {"Apache Tomcat"}}  # lab hosts, see lab/README.md
     right |= {f"172.28.0.{n}": {"Apache CouchDB"} for n in (150, 151, 152)}
     pages = 0
     for path in sorted(fixtures.glob("*/*.json")):
@@ -365,22 +366,25 @@ def test_the_icon_a_page_names(html: str, path: str | None) -> None:
 
 
 class Ctx:
-    address = "10.20.0.5"
-    hostname = None
+    """One site by address, and other ones by name ("name/path")."""
 
-    def __init__(self, site: dict[str, HttpResponse | Exception]) -> None:
+    address = "10.20.0.5"
+
+    def __init__(self, site: dict[str, HttpResponse | Exception], *names: str) -> None:
         self.site = site
+        self.hostnames = names
         self.asked: list[str] = []
 
-    async def http(self, method: str, path: str, *, max_body: int = 0, **_: Any) -> HttpResponse:
+    async def http(
+        self, method: str, path: str, *, max_body: int = 0, hostname: str | None = None
+    ) -> HttpResponse:
         assert method == "GET" and max_body <= MAX_PAGE
-        self.asked.append(path)
-        found = self.site.get(path, answer(status=404, url="http://10.20.0.5:8080" + path))
+        self.asked.append((hostname or "") + path)
+        found = self.site.get((hostname or "") + path, answer(status=404))
         if isinstance(found, Exception):
             raise found
-        return HttpResponse(
-            "http://10.20.0.5:8080" + path, found.status, found.headers, found.body, False, None
-        )
+        url = f"http://{hostname or '10.20.0.5'}:8080{path}"
+        return HttpResponse(url, found.status, found.headers, found.body, False, None)
 
 
 def to(path: str) -> HttpResponse:
@@ -443,3 +447,132 @@ async def test_the_finding_holds_nothing_of_the_page() -> None:
     moved = Ctx({"/": to("/app/?token=secret"), "/app/?token=secret": page})
     (found,) = await PLUGIN.run(moved)  # type: ignore[arg-type]
     assert "secret" not in repr(found)
+
+
+# --- versions ----------------------------------------------------------------------------
+
+
+def test_every_version_path_is_one_the_web_stage_may_request() -> None:
+    paths = {p.name: {v.path for v in p.versions if v.path} for p in PRODUCTS}
+    assert all(len(found) <= MAX_VERSION_PATHS for found in paths.values())
+    asked = set().union(*paths.values())
+    assert len(asked) > 10
+    for path in asked:
+        assert path.startswith("/") and request_refusal("http://10.20.0.5" + path) is None
+    assert paths["Vaultwarden"] == {"/api/version"}  # /api/config has Bitwarden's version
+
+
+def test_programs_whose_version_another_check_reads_have_no_version_here() -> None:
+    other = {"Prometheus", "RabbitMQ", "Keycloak"}
+    assert not any(p.versions for p in PRODUCTS if p.name in other)
+
+
+@pytest.mark.parametrize(
+    ("name", "page", "version"),
+    [  # rows that no running program was read for: their text is the library's
+        ("Atlassian Bamboo", ">Atlassian Bamboo</a> version 9.2.1 build 90201", "9.2.1"),
+        ("Atlassian Bitbucket", '<span id="product-version" title="x"> v7.21.0</span>', "7.21.0"),
+        (
+            "Atlassian Confluence",
+            '<meta name="ajs-version-number" content="7.18.1">',
+            "7.18.1",
+        ),
+        ("Atlassian Jira", '<input title="JiraVersion" value="8.20.10#820010-sha1:x" />', ""),
+        ("Atlassian Jira", '<input title="JiraVersion" value="8.20.10" />', "8.20.10"),
+        ("Cacti", "<div class='versionInfo'>Version 1.2.22 | (c) 2004", "1.2.22"),
+        ("MikroTik RouterOS", "<h1>RouterOS v6.49.7</h1>", "6.49.7"),
+    ],
+)
+def test_versions_as_the_library_writes_them(name: str, page: str, version: str) -> None:
+    (row,) = [p for p in PRODUCTS if p.name == name]
+    found = [r.version for v in row.versions if (r := read(v, [answer(page)]))]
+    assert found == ([version] if version else [])
+
+
+@pytest.mark.parametrize(
+    ("text", "version"),
+    [
+        ("v=1.2.3;", "1.2.3"),
+        ("v=v1.2;", "1.2"),
+        ("v=1.2.3-rc1;", "1.2.3-rc1"),
+        ("v=1.2.3-62960;", "1.2.3"),  # a build
+        ("v=1.2.3+security-01;", "1.2.3"),
+        ("v=1;", None),
+        ("v=1.2.3.4.5.6;", None),
+        ("v=1.2.x;", None),
+        ("v=1234567.1;", None),
+    ],
+)
+def test_what_a_version_may_look_like(text: str, version: str | None) -> None:
+    found = read(Version(rf"v={NUMBER}"), [answer(text)])
+    assert (found and found.version) == version
+
+
+GRAFANA = answer("<title>Grafana</title>")
+
+
+async def test_a_version_path_is_asked_for_only_once_the_program_is_recognised() -> None:
+    health = answer('{"database": "ok", "version": "9.5.2"}')
+    ctx = Ctx({"/": GRAFANA, "/api/health": health})
+    (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert found.title == "Grafana 9.5.2 recognised" and found.discriminator == "grafana"
+    assert found.component is not None and found.component.key == "grafana:grafana"
+    assert (found.component.version, found.component.seen_at) == ("9.5.2", "/api/health")
+    assert "9.5.2, from GET /api/health (200)" in found.excerpt
+    assert ctx.asked == ["/", "/favicon.ico", "/api/health"]
+    other = Ctx({"/": answer("<title>Something</title>"), "/api/health": health})
+    assert await PLUGIN.run(other) == []  # type: ignore[arg-type]
+    assert "/api/health" not in other.asked
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        answer(status=404),
+        answer('{"version": "9.5.2"}'),  # not Grafana's health answer
+        ConnectionResetError(),
+        TimeoutError(),
+    ],
+)
+async def test_a_program_that_hides_its_version_is_still_named(
+    said: HttpResponse | Exception,
+) -> None:
+    (found,) = await PLUGIN.run(Ctx({"/": GRAFANA, "/api/health": said}))  # type: ignore[arg-type]
+    assert found.title == "Grafana recognised" and "did not read its version" in found.summary
+    assert found.component is not None and found.component.version == ""
+
+
+async def test_only_the_version_leaves_an_answer_with_secrets() -> None:
+    script = "window.Sonarr = { version: '3.0.10.1567', apiKey: 'secret-key' };"
+    ctx = Ctx({"/": answer("<title>Sonarr</title>"), "/initialize.js": answer(script)})
+    (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert found.title == "Sonarr 3.0.10.1567 recognised"
+    assert "secret" not in repr(found) and "apiKey" not in repr(found)
+
+
+async def test_each_name_shows_its_own_program() -> None:
+    page = answer("<title>nothing</title>")
+    influx = answer("<title>InfluxDB</title>", headers={**HTML, "X-Influxdb-Version": "2.6.1"})
+    old = answer("<title>InfluxDB</title> ", headers={**HTML, "X-Influxdb-Version": "1.8.10"})
+    ctx = Ctx(
+        {"/": page, "a.test/": page, "b.test/": influx, "c.test/": influx, "d.test/": old},
+        *("a.test", "b.test", "c.test", "d.test"),
+    )
+    first, second = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    # A name that shows what an earlier one showed costs one request.
+    assert [a for a in ctx.asked if a.startswith(("a.", "c."))] == ["a.test/", "c.test/"]
+    assert first.title == "InfluxDB 2.6.1 recognised" and first.discriminator == "influxdb"
+    assert "at b.test" in first.summary and "Host: b.test" in first.request
+    assert second.title == "InfluxDB 1.8.10 recognised"
+    assert second.discriminator == "influxdb@d.test"
+
+
+async def test_a_name_that_cannot_be_asked_does_not_cost_the_others() -> None:
+    site: dict[str, HttpResponse | Exception] = {
+        "/": ConnectionResetError(),
+        "a.test/": answer("<title>InfluxDB</title>"),
+    }
+    assert len(await PLUGIN.run(Ctx(site, "a.test"))) == 1  # type: ignore[arg-type]
+    site["a.test/"] = answer("<title>nothing</title>")
+    with pytest.raises(ConnectionError):  # a gap: the address may show a program
+        await PLUGIN.run(Ctx(site, "a.test"))  # type: ignore[arg-type]

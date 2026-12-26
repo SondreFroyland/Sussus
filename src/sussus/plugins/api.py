@@ -27,10 +27,12 @@ from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
 from sussus.recognition.pages import icon_path, redirect_path
-from sussus.recognition.products import Recognised, recognise
+from sussus.recognition.products import MAX_VERSION_PATHS, Recognised, recognise
+from sussus.recognition.version import read as read_version
 from sussus.web.urls import debug_endpoint, denied_name, request_refusal
 
 __all__ = [
+    "MAX_VERSION_PATHS",
     "AppliesTo",
     "Component",
     "Confidence",
@@ -51,6 +53,7 @@ __all__ = [
     "denied_name",
     "fingerprint",
     "icon_path",
+    "read_version",
     "recognise",
     "redact_pairs",
     "redirect_path",
@@ -164,13 +167,18 @@ class Component:
     # matched by release (matching/windows.py), not by CPE.
     ecosystem: Literal["npm", "cpe", "windows"]
     name: str
-    version: str
+    version: str  # "": the product was recognised, its version was not read
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
     # The CPE sw_edition when the check knows it ("community", "enterprise"); ""
     # when unknown. NVD lists some versions as affected for one edition only.
     edition: str = ""
     # How the report names the product ("Apache CouchDB"); "" uses the CPE product.
     display_name: str = ""
+
+    @property
+    def key(self) -> str:
+        """The product in the store and on its findings: "grafana:grafana", "npm:jquery"."""
+        return self.name if self.ecosystem == "cpe" else f"{self.ecosystem}:{self.name}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +253,11 @@ class ProbeContext(Protocol):
     def hostname(self) -> str | None: ...
 
     @property
+    def hostnames(self) -> tuple[str, ...]:
+        """Every name of this host that is listed in scope; ``hostname`` is the first."""
+        ...
+
+    @property
     def service(self) -> Service: ...
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
@@ -259,8 +272,12 @@ class ProbeContext(Protocol):
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        hostname: str | None = None,
     ) -> HttpResponse:
-        """One read-only request to the service (https when the service is TLS)."""
+        """One read-only request to the service (https when the service is TLS).
+
+        ``hostname``, one of ``hostnames``, asks for the site of that name (Host
+        header and SNI); the address contacted is the same."""
         ...
 
     async def tls(self) -> TlsResult:

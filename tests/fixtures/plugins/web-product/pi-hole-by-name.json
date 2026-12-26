@@ -1,0 +1,508 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.43",
+ "hostnames": [
+  "pi.hole"
+ ],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "lighttpd",
+  "version": "1.4.59",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 301 Moved Permanently Server: lighttpd/1.4.59",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:lighttpd:lighttpd:1.4.59:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.43/",
+    "status": 403,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pgo8IURPQ1RZUEUgaHRtbCBQVUJMSUMgIi0vL1czQy8vRFREIFhIVE1MIDEuMCBUcmFuc2l0aW9uYWwvL0VOIgogICAgICAgICAiaHR0cDovL3d3dy53My5vcmcvVFIveGh0bWwxL0RURC94aHRtbDEtdHJhbnNpdGlvbmFsLmR0ZCI+CjxodG1sIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hodG1sIiB4bWw6bGFuZz0iZW4iIGxhbmc9ImVuIj4KIDxoZWFkPgogIDx0aXRsZT40MDMgRm9yYmlkZGVuPC90aXRsZT4KIDwvaGVhZD4KIDxib2R5PgogIDxoMT40MDMgRm9yYmlkZGVuPC9oMT4KIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.43/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pgo8IURPQ1RZUEUgaHRtbCBQVUJMSUMgIi0vL1czQy8vRFREIFhIVE1MIDEuMCBUcmFuc2l0aW9uYWwvL0VOIgogICAgICAgICAiaHR0cDovL3d3dy53My5vcmcvVFIveGh0bWwxL0RURC94aHRtbDEtdHJhbnNpdGlvbmFsLmR0ZCI+CjxodG1sIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hodG1sIiB4bWw6bGFuZz0iZW4iIGxhbmc9ImVuIj4KIDxoZWFkPgogIDx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KIDwvaGVhZD4KIDxib2R5PgogIDxoMT40MDQgTm90IEZvdW5kPC9oMT4KIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/",
+    "status": 301,
+    "headers": [
+     [
+      "location",
+      "/admin/"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin/",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/admin/",
+    "status": 302,
+    "headers": [
+     [
+      "expires",
+      "Thu, 19 Nov 1981 08:52:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-store, no-cache, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "set-cookie",
+      "PHPSESSID=s0qqc2fioaa80apo3ds6094tn4; path=/; HttpOnly; SameSite=Strict"
+     ],
+     [
+      "location",
+      "login.php"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "x-pi-hole",
+      "The Pi-hole Web interface is working!"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self' 'unsafe-inline';"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin/login.php",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/admin/login.php",
+    "status": 200,
+    "headers": [
+     [
+      "expires",
+      "Thu, 19 Nov 1981 08:52:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-store, no-cache, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "set-cookie",
+      "PHPSESSID=npmiigl9bdkht4hqug60aln8fv; path=/; HttpOnly; SameSite=Strict"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "x-pi-hole",
+      "The Pi-hole Web interface is working!"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self' 'unsafe-inline';"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "content-length",
+      "7100"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:36 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjwhLS0KKiAgUGktaG9sZTogQSBibGFjayBob2xlIGZvciBJbnRlcm5ldCBhZHZlcnRpc2VtZW50cwoqICAoYykgMjAxNyBQaS1ob2xlLCBMTEMgKGh0dHBzOi8vcGktaG9sZS5uZXQpCiogIE5ldHdvcmstd2lkZSBhZCBibG9ja2luZyB2aWEgeW91ciBvd24gaGFyZHdhcmUuCioKKiAgVGhpcyBmaWxlIGlzIGNvcHlyaWdodCB1bmRlciB0aGUgbGF0ZXN0IHZlcnNpb24gb2YgdGhlIEVVUEwuCiogIFBsZWFzZSBzZWUgTElDRU5TRSBmaWxlIGZvciB5b3VyIHJpZ2h0cyB1bmRlciB0aGlzIGxpY2Vuc2UuCi0tPgo8aHRtbCBsYW5nPSJlbiI+CjxoZWFkPgogICAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgogICAgPG1ldGEgaHR0cC1lcXVpdj0iWC1VQS1Db21wYXRpYmxlIiBjb250ZW50PSJJRT1lZGdlIj4KICAgIDwhLS0gVXN1YWxseSBicm93c2VycyBwcm9hY3RpdmVseSBwZXJmb3JtIGRvbWFpbiBuYW1lIHJlc29sdXRpb24gb24gbGlua3MgdGhhdCB0aGUgdXNlciBtYXkgY2hvb3NlIHRvIGZvbGxvdy4gV2UgZGlzYWJsZSBETlMgcHJlZmV0Y2hpbmcgaGVyZSAtLT4KICAgIDxtZXRhIGh0dHAtZXF1aXY9IngtZG5zLXByZWZldGNoLWNvbnRyb2wiIGNvbnRlbnQ9Im9mZiI+CiAgICA8bWV0YSBodHRwLWVxdWl2PSJjYWNoZS1jb250cm9sIiBjb250ZW50PSJtYXgtYWdlPTYwLHByaXZhdGUiPgogICAgPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xIj4KCiAgICA8dGl0bGU+UGktaG9sZSAtIDcyZWM2OTlkOWM2MzwvdGl0bGU+CgogICAgPGxpbmsgcmVsPSJhcHBsZS10b3VjaC1pY29uIiBocmVmPSJpbWcvZmF2aWNvbnMvYXBwbGUtdG91Y2gtaWNvbi5wbmciIHNpemVzPSIxODB4MTgwIj4KICAgIDxsaW5rIHJlbD0iaWNvbiIgaHJlZj0iaW1nL2Zhdmljb25zL2Zhdmljb24tMzJ4MzIucG5nIiBzaXplcz0iMzJ4MzIiIHR5cGU9ImltYWdlL3BuZyI+CiAgICA8bGluayByZWw9Imljb24iIGhyZWY9ImltZy9mYXZpY29ucy9mYXZpY29uLTE2eDE2LnBuZyIgc2l6ZXM9IjE2eDE2IiB0eXBlPSJpbWFnZS9wbmciPgogICAgPGxpbmsgcmVsPSJtYW5pZmVzdCIgaHJlZj0iaW1nL2Zhdmljb25zL21hbmlmZXN0Lmpzb24iPgogICAgPGxpbmsgcmVsPSJtYXNrLWljb24iIGhyZWY9ImltZy9mYXZpY29ucy9zYWZhcmktcGlubmVkLXRhYi5zdmciIGNvbG9yPSIjMzY3ZmE5Ij4KICAgIDxsaW5rIHJlbD0ic2hvcnRjdXQgaWNvbiIgaHJlZj0iaW1nL2Zhdmljb25zL2Zhdmljb24uaWNvIj4KICAgIDxtZXRhIG5hbWU9Im1zYXBwbGljYXRpb24tVGlsZUNvbG9yIiBjb250ZW50PSIjMzY3ZmE5Ij4KICAgIDxtZXRhIG5hbWU9Im1zYXBwbGljYXRpb24tVGlsZUltYWdlIiBjb250ZW50PSJpbWcvZmF2aWNvbnMvbXN0aWxlLTE1MHgxNTAucG5nIj4KCiAgICA8IS0tIFRoZW1lIHN0eWxlcyAtLT4KICAgIDxtZXRhIG5hbWU9InRoZW1lLWNvbG9yIiBjb250ZW50PSIjMzY3ZmE5Ij4KCiAgICA8c3R5bGU+CiAgICAgICAgaHRtbCB7IGJhY2tncm91bmQtY29sb3I6ICMwMDA7IH0KICAgIDwvc3R5bGU+CgogICAgPCEtLSBUaGVtZSBmb250cyAtLT4KICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0ic3R5bGUvdmVuZG9yL1NvdXJjZVNhbnNQcm8vU291cmNlU2Fuc1Byby5jc3M/dj0xNjc5NzcxOTU4Ij4KCiAgICA8IS0tIENvbW1vbiBzdHlsZXMgLS0+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9InN0eWxlL3ZlbmRvci9ib290c3RyYXAvY3NzL2Jvb3RzdHJhcC5taW4uY3NzP3Y9MTY3OTc3MTk1OCI+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9InN0eWxlL3ZlbmRvci9BZG1pbkxURS5taW4uY3NzP3Y9MTY3OTc3MTk1OCI+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9InN0eWxlL3ZlbmRvci9zZWxlY3QyLm1pbi5jc3M/dj0xNjc5NzcxOTU4Ij4KCgogICAgPCEtLSBUaGVtZSBzdHlsZXMgLS0+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9InN0eWxlL3BpLWhvbGUuY3NzP3Y9MTY3OTc3MTk1OCI+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9InN0eWxlL3RoZW1lcy9kZWZhdWx0LWF1dG8uY3NzP3Y9MTY3OTc3MTk1OCI+CgogICAgPG5vc2NyaXB0PjxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0ic3R5bGUvdmVuZG9yL2pzLXdhcm4uY3NzP3Y9MTY3OTc3MTk1OCI+PC9ub3NjcmlwdD4KCiAgICA8IS0tIHNjcmlwdHMgLS0+CiAgICA8c2NyaXB0IHNyYz0ic2NyaXB0cy92ZW5kb3IvanF1ZXJ5Lm1pbi5qcz92PTE2Nzk3NzE5NTgiPjwvc2NyaXB0PgogICAgPHNjcmlwdCBzcmM9InN0eWxlL3ZlbmRvci9ib290c3RyYXAvanMvYm9vdHN0cmFwLm1pbi5qcz92PTE2Nzk3NzE5NTgiPjwvc2NyaXB0PgogICAgPHNjcmlwdCBzcmM9InNjcmlwdHMvdmVuZG9yL2FkbWlubHRlLm1pbi5qcz92PTE2Nzk3NzE5NTgiPjwvc2NyaXB0PgogICAgPHNjcmlwdCBzcmM9InNjcmlwdHMvdmVuZG9yL2Jvb3RzdHJhcC1ub3RpZnkubWluLmpzP3Y9MTY3OTc3MTk1OCI+PC9zY3JpcHQ+CiAgICA8c2NyaXB0IHNyYz0ic3R5bGUvdmVuZG9yL2ZvbnQtYXdlc29tZS9qcy9hbGwubWluLmpzP3Y9MTY3OTc3MTk1OCI+PC9zY3JpcHQ+CiAgICA8c2NyaXB0IHNyYz0ic2NyaXB0cy9waS1ob2xlL2pzL3V0aWxzLmpzP3Y9MTY3OTc3MTk1OCI+PC9zY3JpcHQ+CjwvaGVhZD4KPGJvZHkgY2xhc3M9ImhvbGQtdHJhbnNpdGlvbiBsYXlvdXQtYm94ZWQgbG9naW4tcGFnZSI+CjxkaXYgY2xhc3M9ImJveCBsb2dpbi1ib3giPgogICAgPHNlY3Rpb24gc3R5bGU9InBhZGRpbmc6IDE1cHg7Ij4KICAgICAgICA8ZGl2IGNsYXNzPSJsb2dpbi1sb2dvIj4KICAgICAgICAgICAgPGRpdiBjbGFzcz0idGV4dC1jZW50ZXIiPgogICAgICAgICAgICAgICAgPGltZyBzcmM9ImltZy9sb2dvLnN2ZyIgYWx0PSJQaS1ob2xlIGxvZ28iIGNsYXNzPSJsb2dpbnBhZ2UtbG9nbyI+CiAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICA8ZGl2IGNsYXNzPSJwYW5lbC10aXRsZSB0ZXh0LWNlbnRlciI+PHNwYW4gY2xhc3M9ImxvZ28tbGciIHN0eWxlPSJmb250LXNpemU6IDI1cHg7Ij5QaS08Yj5ob2xlPC9iPjwvc3Bhbj48L2Rpdj4KICAgICAgICA8L2Rpdj4KICAgICAgICA8IS0tIC8ubG9naW4tbG9nbyAtLT4KCiAgICAgICAgPGRpdiBjbGFzcz0iY2FyZCI+CiAgICAgICAgICAgIDxkaXYgY2xhc3M9ImNhcmQtYm9keSBsb2dpbi1jYXJkLWJvZHkiPgogICAgICAgICAgICAgICAgPGRpdiBpZD0iY29va2llSW5mbyIgY2xhc3M9InBhbmVsLXRpdGxlIHRleHQtY2VudGVyIHRleHQtcmVkIiBzdHlsZT0iZm9udC1zaXplOiAxNTAlIiBoaWRkZW4+VmVyaWZ5IHRoYXQgY29va2llcyBhcmUgYWxsb3dlZCBmb3IgPGNvZGU+cGkuaG9sZTwvY29kZT48L2Rpdj4KICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgPGZvcm0gYWN0aW9uPSIiIGlkPSJsb2dpbmZvcm0iIG1ldGhvZD0icG9zdCI+CiAgICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0iZm9ybS1ncm91cCBsb2dpbi1vcHRpb25zIGhhcy1mZWVkYmFjayI+CiAgICAgICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3M9InB3ZC1maWVsZCI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8IS0tIGhpZGRlbiB1c2VybmFtZSBpbnB1dCBmaWVsZCB0byBoZWxwIHBhc3N3b3JkIG1hbmFnZXJzIHRvIGF1dGZpbGwgdGhlIHBhc3N3b3JkIC0tPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPGlucHV0IHR5cGU9InRleHQiIGlkPSJ1c2VybmFtZSIgdmFsdWU9InBpLmhvbGUiIGF1dG9jb21wbGV0ZT0idXNlcm5hbWUiIGhpZGRlbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxpbnB1dCB0eXBlPSJwYXNzd29yZCIgaWQ9ImxvZ2lucHciIG5hbWU9InB3IiBjbGFzcz0iZm9ybS1jb250cm9sIiBwbGFjZWhvbGRlcj0iUGFzc3dvcmQiIHNwZWxsY2hlY2s9ImZhbHNlIiBhdXRvY29tcGxldGU9ImN1cnJlbnQtcGFzc3dvcmQiIGF1dG9mb2N1cz4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzPSJmYSBmYS1rZXkgZm9ybS1jb250cm9sLWZlZWRiYWNrIj48L3NwYW4+CiAgICAgICAgICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICAgICAgICAgICAgICA8ZGl2PgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPGlucHV0IHR5cGU9ImNoZWNrYm94IiBpZD0ibG9naW5jb29raWUiIG5hbWU9InBlcnNpc3RlbnRsb2dpbiI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bGFiZWwgZm9yPSJsb2dpbmNvb2tpZSI+UmVtZW1iZXIgbWUgZm9yIDcgZGF5czwvbGFiZWw+CiAgICAgICAgICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3M9ImZvcm0tZ3JvdXAiPgogICAgICAgICAgICAgICAgICAgICAgICA8YnV0dG9uIHR5cGU9InN1Ym1pdCIgY2xhc3M9ImJ0biBidG4tcHJpbWFyeSBmb3JtLWNvbnRyb2wiPjxpIGNsYXNzPSJmYXMgZmEtc2lnbi1pbi1hbHQiPjwvaT4mbmJzcDsmbmJzcDsmbmJzcDtMb2cgaW48L2J1dHRvbj4KICAgICAgICAgICAgICAgICAgICA8L2Rpdj4KICAgICAgICAgICAgICAgIDwvZm9ybT4KICAgICAgICAgICAgICAgIDxicj4KICAgICAgICAgICAgICAgIDxkaXYgY2xhc3M9InJvdyI+CiAgICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0iY29sLXhzLTEyIj4KICAgICAgICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0iYm94IGJveC1pbmZvIGNvbGxhcHNlZC1ib3giPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0iYm94LWhlYWRlciB3aXRoLWJvcmRlciBwb2ludGVyIG5vLXVzZXItc2VsZWN0IiBkYXRhLXdpZGdldD0iY29sbGFwc2UiPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxoMyBjbGFzcz0iYm94LXRpdGxlIj5Gb3Jnb3QgcGFzc3dvcmQ/PC9oMz4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzPSJib3gtdG9vbHMgcHVsbC1yaWdodCI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxidXR0b24gdHlwZT0iYnV0dG9uIiBjbGFzcz0iYnRuIGJ0bi1ib3gtdG9vbCI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8aSBjbGFzcz0iZmEgZmEtcGx1cyI+PC9pPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L2J1dHRvbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L2Rpdj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0iYm94LWJvZHkiPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxwPkFmdGVyIGluc3RhbGxpbmcgUGktaG9sZSBmb3IgdGhlIGZpcnN0IHRpbWUsIGEgcGFzc3dvcmQgaXMgZ2VuZXJhdGVkIGFuZCBkaXNwbGF5ZWQKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgdG8gdGhlIHVzZXIuIFRoZSBwYXNzd29yZCBjYW5ub3QgYmUgcmV0cmlldmVkIGxhdGVyIG9uLCBidXQgaXQgaXMgcG9zc2libGUgdG8gc2V0CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGEgbmV3IHBhc3N3b3JkIChvciBleHBsaWNpdGx5IGRpc2FibGUgdGhlIHBhc3N3b3JkIGJ5IHNldHRpbmcgYW4gZW1wdHkgcGFzc3dvcmQpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHVzaW5nIHRoZSBjb21tYW5kCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPC9wPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxwcmU+c3VkbyBwaWhvbGUgLWEgLXA8L3ByZT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICAgICAgICAgICAgICA8L2Rpdj4KICAgICAgICAgICAgICAgICAgICA8L2Rpdj4KICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICA8L2Rpdj4KICAgICAgICAgICAgPCEtLSAvLmxvZ2luLWNhcmQtYm9keSAtLT4KICAgICAgICAgICAgPGRpdiBjbGFzcz0ibG9naW4tZm9vdGVyIiBzdHlsZT0ibWFyZ2luLXRvcDogMTVweDsgZGlzcGxheTogZmxleDsganVzdGlmeS1jb250ZW50OiBzcGFjZS1iZXR3ZWVuOyI+CiAgICAgICAgICAgICAgICA8YSBjbGFzcz0iYnRuIGJ0bi1kZWZhdWx0IGJ0bi1zbSIgcm9sZT0iYnV0dG9uIiBocmVmPSJodHRwczovL2RvY3MucGktaG9sZS5uZXQvIiB0YXJnZXQ9Il9ibGFuayI+PGkgY2xhc3M9ImZhcyBmYS1xdWVzdGlvbi1jaXJjbGUiPjwvaT4gRG9jdW1lbnRhdGlvbjwvYT4KICAgICAgICAgICAgICAgIDxhIGNsYXNzPSJidG4gYnRuLWRlZmF1bHQgYnRuLXNtIiByb2xlPSJidXR0b24iIGhyZWY9Imh0dHBzOi8vZ2l0aHViLmNvbS9waS1ob2xlLyIgdGFyZ2V0PSJfYmxhbmsiPjxpIGNsYXNzPSJmYWIgZmEtZ2l0aHViIj48L2k+IEdpdGh1YjwvYT4KICAgICAgICAgICAgICAgIDxhIGNsYXNzPSJidG4gYnRuLWRlZmF1bHQgYnRuLXNtIiByb2xlPSJidXR0b24iIGhyZWY9Imh0dHBzOi8vZGlzY291cnNlLnBpLWhvbGUubmV0LyIgdGFyZ2V0PSJfYmxhbmsiPjxpIGNsYXNzPSJmYWIgZmEtZGlzY291cnNlIj48L2k+IFBpLWhvbGUgRGlzY291cnNlPC9hPgogICAgICAgICAgICA8L2Rpdj4KICAgICAgICA8L2Rpdj4KICAgIDwvc2VjdGlvbj4KPC9kaXY+Cgo8ZGl2IGNsYXNzPSJsb2dpbi1kb25hdGUiPgogICAgPGRpdiBjbGFzcz0idGV4dC1jZW50ZXIiIHN0eWxlPSJmb250LXNpemU6MTI1JSI+CiAgICAgICAgPHN0cm9uZz48YSBocmVmPSJodHRwczovL3BpLWhvbGUubmV0L2RvbmF0ZS8iIHJlbD0ibm9vcGVuZXIiIHRhcmdldD0iX2JsYW5rIj48aSBjbGFzcz0iZmEgZmEtaGVhcnQgdGV4dC1yZWQiPjwvaT4gRG9uYXRlPC9hPjwvc3Ryb25nPiBpZiB5b3UgZm91bmQgdGhpcyB1c2VmdWwuCiAgICA8L2Rpdj4KPC9kaXY+CjxzY3JpcHQgc3JjPSJzY3JpcHRzL3BpLWhvbGUvanMvZm9vdGVyLmpzP3Y9MTY3OTc3MTk1OCI+PC9zY3JpcHQ+CjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin/img/favicons/favicon-32x32.png",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/admin/img/favicons/favicon-32x32.png",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "etag",
+      "\"1901503069\""
+     ],
+     [
+      "last-modified",
+      "Sat, 25 Mar 2023 19:19:18 GMT"
+     ],
+     [
+      "content-length",
+      "1082"
+     ],
+     [
+      "x-pi-hole",
+      "The Pi-hole Web interface is working!"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self' 'unsafe-inline';"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:37 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEAUlEQVR4AWLABoQ2C5kJbhUEtFoPQLIccRzHf92Dt96NbTuF2HYKse2UEdt2nm3btm3zbN8tpvOrZCq1mZpcz6GqPg/T+H+Pu5WpGanK5JzkisTCxDfxpfHLYytjJqEz+T5kwFmHTTmsgAEqOTepGODEl8ULY6ti30TXRY8ldBbfhwxIMGCJG9DCgAwDVGx1zImuj06NbIqcSvg/IiskHAiCFhx/DPjeDcgxoJoBjQxQDFCRzZFh4e3hOMEFs8qMGLXGnbJJficyYigcXN2xgKmHXceAKvdLkGXAIQZU/h2wJdLCoc8SCFapdZJZaQ5gQAMDFAPScHBfRz8Ddmpmqje/CRUDFAPS/B7YwIACBqjwjvDc0K5Q3C60k1aJNcqsMBUDlBtQgBzOI2i0vpialTqbn4E1boBiQCMDJjNgLwNqGHA5A16yiq3MfwLSogcUTIKWbkNyXvKKxKLEGgYo93ugmAHfh3aG9of2hN62C+y5DFD/BjTKpaJFnEkIItCmxOLEWQzoyYAK95twKj/617vsDU22D9mVbkC9UWMMkw3yHEJQgTfGl8dtBlwR2RD92N4e6W/uDp+d3N7lvehee75Rbn2PRusWWWdECG2Bth7YcYoUBceISzImPm4MYVJ9BNMdgU9ywPnjAEEIro2bFSDoQdpNKl8zsH+TwJNHWJCEoAJvdIc/QiWk/BQAFQMlnn3TgCQEEWSTfririUZLVPzBiG4SkqCj2aAZ7pEFnEkC6k9G8OwzQSI6Z7grDTSPkmjoKqF4vjxAROvD0xxex+FVQK4BqHOARgU4pPyUAlt7SVTzvCJNhCZglcBDMwSKh/KifhLZQbx4tsCyemCUAg54QnI0e6JA364SubwAQgU9RSJwwDSBSwdK7OVlingJ/6Y/GdJdokclcKkC3qRe1I2eXS1wPvcsc4d6FdAVgQMGSHznHvRTw0E3EfLx+T3U1Mq5PwIFDJaI9JCY5zns9R7B4z3NmSUU1wbwUxzj34s1l31F8Hhfc2Yl704S8sH7gBsl9Wvlohw9Q/C4t7UvQQ+JwYMkDEI+/kEePHA31ZDy6iqxe6DEuQq4hJ6nV+n6lQIn/Skxrqt3P/WWqBsucT/BC34PedCij6nFe9kAiYEO8JMCysghRfU0/5DALzy/rsc/nwmnJ/eP4B1zBD47KGATvPiHP14Qps+pmZSrbo/AIgWkSfnIpIHSQqByl0CG97RUAF/ngEjb3xJSfkRXBgyWqGkEqt1hOi30NUXa/5YwL4IBLeMk0hkg2/bh+gBtxJ+MGCXR3NRJwz0Bej8wYiAjioDmzhruCdB710B4k8BHaaDOZ3g9fa4brgnQGyoRKgOeyQIrFdDsWk3PU5jQFn8Bf6+n95V5bEQAAAAASUVORK5CYII=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:37 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pgo8IURPQ1RZUEUgaHRtbCBQVUJMSUMgIi0vL1czQy8vRFREIFhIVE1MIDEuMCBUcmFuc2l0aW9uYWwvL0VOIgogICAgICAgICAiaHR0cDovL3d3dy53My5vcmcvVFIveGh0bWwxL0RURC94aHRtbDEtdHJhbnNpdGlvbmFsLmR0ZCI+CjxodG1sIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hodG1sIiB4bWw6bGFuZz0iZW4iIGxhbmc9ImVuIj4KIDxoZWFkPgogIDx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KIDwvaGVhZD4KIDxib2R5PgogIDxoMT40MDQgTm90IEZvdW5kPC9oMT4KIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin/api.php?versions",
+   "headers": {},
+   "follow_redirects": false,
+   "hostname": "pi.hole",
+   "response": {
+    "url": "http://pi.hole/admin/api.php?versions",
+    "status": 200,
+    "headers": [
+     [
+      "expires",
+      "Thu, 19 Nov 1981 08:52:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-store, no-cache, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "set-cookie",
+      "PHPSESSID=een3f0cq8on1tstigpubeb7otp; path=/; HttpOnly; SameSite=Strict"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "x-pi-hole",
+      "The Pi-hole Web interface is working!"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self' 'unsafe-inline';"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "content-length",
+      "244"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:37 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "eyJjb3JlX3VwZGF0ZSI6ZmFsc2UsIndlYl91cGRhdGUiOmZhbHNlLCJGVExfdXBkYXRlIjpmYWxzZSwiY29yZV9jdXJyZW50IjoidjUuMTYuMiIsIndlYl9jdXJyZW50IjoidjUuMTkiLCJGVExfY3VycmVudCI6InY1LjIyIiwiY29yZV9sYXRlc3QiOiIiLCJ3ZWJfbGF0ZXN0IjoiIiwiRlRMX2xhdGVzdCI6IiIsImNvcmVfYnJhbmNoIjoibWFzdGVyIiwid2ViX2JyYW5jaCI6Im1hc3RlciIsIkZUTF9icmFuY2giOiJtYXN0ZXIifQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Pi-hole 5.19",
+  "component": [
+   "pi-hole:web_interface",
+   "5.19",
+   "",
+   "/admin/api.php?versions (Host: pi.hole)"
+  ],
+  "note": "pihole/pihole:2023.03.1 with pi.hole listed in scope: 403 by address, its page by name"
+ }
+}

@@ -2,7 +2,7 @@
  "format": 1,
  "plugin": "web-product",
  "address": "172.30.77.42",
- "hostname": null,
+ "hostnames": [],
  "service": {
   "port": 8080,
   "proto": "tcp",
@@ -35,7 +35,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "content-length",
@@ -83,7 +83,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "connection",
@@ -123,7 +123,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "connection",
@@ -159,7 +159,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:04:58 GMT"
+      "Sat, 26 Dec 2026 15:58:36 GMT"
      ],
      [
       "content-length",
@@ -174,11 +174,49 @@
     "truncated": false,
     "blocked_redirect": null
    }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.42:8080/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json; charset=UTF-8"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:37 GMT"
+     ],
+     [
+      "content-length",
+      "83"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJWZXJzaW9uIjoiMi45LjYiLCJDb2RlbmFtZSI6ImJhbm9uIiwic3RhcnREYXRlIjoiMjAyNi0xMi0yNlQxNTo0Mzo1Mi44MDMxMDQ1OTFaIn0=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
   }
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Traefik, going by",
+  "contains": "Traefik 2.9.6",
+  "component": [
+   "traefik:traefik",
+   "2.9.6",
+   "",
+   "/api/version"
+  ],
   "note": "traefik:v2.9.6, the dashboard"
  }
 }

@@ -210,7 +210,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Syncthing, going by",
+  "contains": "Syncthing 1.23.4",
+  "component": [
+   "syncthing:syncthing",
+   "1.23.4",
+   "",
+   "/"
+  ],
   "note": "syncthing/syncthing:1.23.4"
  }
 }

@@ -178,7 +178,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Keycloak, going by",
+  "contains": "Keycloak",
+  "component": [
+   "redhat:keycloak",
+   "",
+   "",
+   "/"
+  ],
   "note": "quay.io/keycloak/keycloak:21.0.0"
  }
 }

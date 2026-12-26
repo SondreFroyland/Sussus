@@ -412,6 +412,7 @@ class GuardedHttpClient:
         max_redirects: int = 5,
         max_body: int = DEFAULT_MAX_BODY,
         check: str = "",
+        address: str | None = None,
     ) -> HttpResult:
         """Send one read request and follow in-scope redirects.
 
@@ -419,6 +420,11 @@ class GuardedHttpClient:
         to the scheme, host and port of ``url`` only: a redirect to another
         host or port, or between https and http, gets our own headers and
         nothing else.
+
+        ``address`` contacts that address instead of resolving the name in
+        ``url``, which goes into ``Host`` and SNI: one of several sites on a server
+        that was scanned by address. The name must be listed in scope and the
+        address allowed; nothing is resolved, and no redirect is followed.
 
         Raises ``ValueError`` (before any traffic) for a URL or header this
         client refuses. The message never repeats the URL.
@@ -428,6 +434,8 @@ class GuardedHttpClient:
             raise ForbiddenMethodError(f"{method} is not allowed: Sussus only sends read requests")
         if max_body < 0:
             raise ValueError("max_body must not be negative")
+        if address is not None and follow_redirects:
+            raise ValueError("a request to a given address follows no redirect")
         caller_headers = _checked_caller_headers(headers)
         try:
             current = httpx.URL(url)
@@ -448,7 +456,7 @@ class GuardedHttpClient:
             # named. The target decides where a redirect goes, we do not.
             same_origin = (current.scheme, endpoint.host, endpoint.port) == origin
             try:
-                ip = await self._resolve(endpoint)
+                ip = await self._resolve(endpoint, address)
                 result = await self._send(
                     method,
                     current,
@@ -539,8 +547,12 @@ class GuardedHttpClient:
         )
         return replace(last, blocked_redirect=BlockedRedirect(location, reason))
 
-    async def _resolve(self, endpoint: _Endpoint) -> IPAddress:
+    async def _resolve(self, endpoint: _Endpoint, address: str | None = None) -> IPAddress:
         """Pick the address to contact. Raises before queueing when out of scope."""
+        if address is not None:
+            # The rule for a name sent to a resolver: listed in scope, or not sent.
+            name = self._net.guard.authorize_lookup(endpoint.host)
+            return self._net.authorize(address, endpoint.port, hostname=name).ip
         if endpoint.literal is not None:
             return self._net.authorize(endpoint.literal, endpoint.port).ip
         permits = await self._net.authorize_hostname(endpoint.host, endpoint.port)

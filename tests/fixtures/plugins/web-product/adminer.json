@@ -174,7 +174,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Adminer, going by",
+  "contains": "Adminer 4.8.1",
+  "component": [
+   "adminer:adminer",
+   "4.8.1",
+   "",
+   "/"
+  ],
   "note": "adminer:4.8.1"
  }
 }

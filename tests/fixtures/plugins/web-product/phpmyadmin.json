@@ -188,7 +188,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is phpMyAdmin, going by",
+  "contains": "phpMyAdmin 5.2.0",
+  "component": [
+   "phpmyadmin:phpmyadmin",
+   "5.2.0",
+   "",
+   "/"
+  ],
   "note": "phpmyadmin:5.2.0"
  }
 }

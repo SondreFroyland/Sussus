@@ -162,7 +162,7 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Prowlarr, going by",
+  "contains": "Prowlarr",
   "note": "linuxserver/prowlarr"
  }
 }

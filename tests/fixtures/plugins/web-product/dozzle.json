@@ -150,7 +150,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Dozzle, going by",
+  "contains": "Dozzle 11.6.7",
+  "component": [
+   "amirraminfar:dozzle",
+   "11.6.7",
+   "",
+   "/"
+  ],
   "note": "amir20/dozzle"
  }
 }

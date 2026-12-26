@@ -166,7 +166,7 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Homer, going by",
+  "contains": "Homer",
   "note": "b4bz/homer, a page of links to other services"
  }
 }

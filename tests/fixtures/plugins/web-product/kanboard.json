@@ -290,7 +290,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Kanboard, going by",
+  "contains": "Kanboard",
+  "component": [
+   "kanboard:kanboard",
+   "",
+   "",
+   "/"
+  ],
   "note": "kanboard/kanboard"
  }
 }

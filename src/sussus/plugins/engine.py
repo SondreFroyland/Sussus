@@ -12,7 +12,15 @@ import structlog
 
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, CheckStatus, CvssMetric, Evidence, Finding, Reference
+from sussus.findings.models import (
+    CheckRun,
+    CheckStatus,
+    ComponentSeen,
+    CvssMetric,
+    Evidence,
+    Finding,
+    Reference,
+)
 from sussus.plugins.api import Component, NoResult, Observation, Plugin, ProbeContext, band
 from sussus.plugins.cvss import base_score
 from sussus.ratelimit.limiter import HostDegradedError
@@ -55,6 +63,7 @@ class HostResult:
     notes: list[str] = field(default_factory=list)
     runs: int = 0
     checks: list[CheckRun] = field(default_factory=list)
+    components: list[ComponentSeen] = field(default_factory=list)
     # The host stopped answering (circuit breaker): the checks after this
     # point did not run, and the ones before it are kept.
     degraded: bool = False
@@ -101,6 +110,7 @@ def to_finding(
         description=meta.description,
         remediation=meta.remediation,
         references=tuple(Reference(url=url) for url in meta.references),
+        component="" if obs.component is None else obs.component.key,
         first_seen=now,
         last_seen=now,
     )
@@ -243,7 +253,19 @@ class CheckEngine:
                         failed = True
                         continue
                     result.findings.append(finding)
-                    if obs.component is not None and self._on_component is not None:
+                    if obs.component is None:
+                        continue
+                    result.components.append(
+                        ComponentSeen(
+                            host=host.address,
+                            port=service.port,
+                            proto=service.proto,
+                            product=obs.component.key,
+                            version=obs.component.version,
+                            plugin_id=plugin.meta.id,
+                        )
+                    )
+                    if obs.component.version and self._on_component is not None:
                         via = {"via": plugin.meta.id}
                         result.findings += [
                             f.model_copy(update=via)

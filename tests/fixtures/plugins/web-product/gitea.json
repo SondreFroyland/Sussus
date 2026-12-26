@@ -142,7 +142,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Gitea, going by",
+  "contains": "Gitea 1.20.0",
+  "component": [
+   "gitea:gitea",
+   "1.20.0",
+   "",
+   "/"
+  ],
   "note": "gitea/gitea:1.20.0"
  }
 }

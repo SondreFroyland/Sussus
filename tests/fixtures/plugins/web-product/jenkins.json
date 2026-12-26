@@ -154,7 +154,13 @@
  ],
  "expect": {
   "observations": 1,
-  "contains": "The web service is Jenkins, going by",
+  "contains": "Jenkins 2.596",
+  "component": [
+   "jenkins:jenkins",
+   "2.596",
+   "community",
+   "/"
+  ],
   "note": "jenkins/jenkins"
  }
 }

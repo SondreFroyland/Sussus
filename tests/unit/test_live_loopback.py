@@ -178,7 +178,12 @@ def live_engine(
 
     def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
         return LiveProbeContext(
-            net, client, host.address, service, plugin.meta.id, hostname=hostname
+            net,
+            client,
+            host.address,
+            service,
+            plugin.meta.id,
+            hostnames=(hostname,) if hostname else (),
         )
 
     checks = CheckEngine(

@@ -131,7 +131,8 @@ WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     restart, for none of the finding's CVEs, or because the login reached another machine
     than the network's and the older login's
     -> not re-tested [``updates_not_judged``] with the reason; the newer login did not read
-    everything, and its finding for the same build names no other exploited CVE
+    everything, or that scan had no catalogue from CISA, and its finding for the same build
+    names no other exploited CVE
     (``matching/windows_gaps.py::says_no_more``) -> unchanged; the host still has a
     finding of the same kind -> closed [``replaced``]: another build or another set of
     exploited CVEs makes another finding, and the flaws may still be there; otherwise
@@ -151,11 +152,13 @@ that is new because the newer scan's login failed or did not read enough
 (``matching/windows_gaps.py::left_open_unread``), on a host where the older scan's
 login had answered it, stays new, with the reason [``answered_before``]; so does the
 network's ``windows-eol`` when the older login had judged the support. Neither when the
-network or the server's host key shows another machine.
+network or the server's host key shows another machine. A login's own ``windows-eol`` has that
+reason when only the older login saw the host's Extended Security Updates (``esu_not_read``).
 
 ``windows-openssh-outdated`` follows the rules above by its own check run. A finding of
 the same kind on the same port, with another version or other exploited CVEs, closes it
-as [``replaced``].
+as [``replaced``]. One that names no exploited CVE is the older finding of the same version,
+whatever its id: the id names those of Windows' own server.
 
 A host's Windows end-of-life finding comes from the network in one scan and from
 a login in another, with different ids. When the two builds can be one machine
@@ -193,7 +196,13 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows import other_parts, same_files
-from sussus.matching.windows_gaps import left_open_unread, older_data, says_no_more
+from sussus.matching.windows_gaps import (
+    esu_not_read,
+    left_open_unread,
+    older_data,
+    read_another,
+    says_no_more,
+)
 from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
@@ -337,7 +346,15 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
 
 
 def _read_less(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> Finding | None:
-    """The older scan's finding that ``f`` is a part of, when the newer login read less."""
+    """The older scan's finding that ``f`` is a part of, when the newer scan read less, or that
+    it repeats."""
+    if f.plugin_id == OPENSSH_PLUGIN_ID and not f.kev:
+        # The id names the exploited flaws of Windows' own server, also when ``f`` has none.
+        same = (f.host, f.port, f.proto, f.plugin_id, f.title)
+        return next(
+            (g for g in old.findings if (g.host, g.port, g.proto, g.plugin_id, g.title) == same),
+            None,
+        )
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return None
@@ -365,9 +382,9 @@ def _answers(f: Finding, scan: ScanSnapshot) -> list[str]:
 
 def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     """``answered_before``: only the missing login makes this network finding new."""
-    if f.via.startswith("ssh:"):
-        return ""
     before, now = old.ssh_hosts.get(f.host) or {}, new.ssh_hosts.get(f.host) or {}
+    if f.via.startswith("ssh:"):
+        return "answered_before" if esu_not_read(f, now, before) else ""
     if now.get("status") in _HOST_KEY_RESULTS:
         return ""  # another machine may have the address
     if not can_be_build(f, (before.get("windows") or {}).get("build")):
@@ -581,6 +598,23 @@ def _ssh_gone(
     if package is not None and package in (matching.get("unchecked_sources") or []):
         return not_retested("module_not_checked", package)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
+    """Whether the login of ``earlier``, which lacks ``f`` of ``scan``, showed that the host
+    did not have it then: the coverage rules for a login's findings, asked backwards."""
+    record, before = scan.ssh_hosts[f.host], earlier.ssh_hosts.get(f.host) or {}
+    if read_another(f, record, before):
+        return True
+    if any(says_no_more(g, before, f, record) for g in earlier.findings):
+        return False  # it had the finding, with less in it
+    # Another finding in its place proves nothing here: what it left undecided counts.
+    earlier = dataclasses.replace(earlier, findings=[])
+
+    def not_retested(reason: str, detail: str = "") -> DiffEntry:
+        return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
+
+    return _ssh_gone(f, scan, earlier, not_retested).change is Change.CLOSED
 
 
 def _windows_updates_gone(

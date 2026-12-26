@@ -20,8 +20,8 @@ from typing import Any
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Severity
-from sussus.matching.windows_gaps import could_tell, says_no_more
-from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.matching.windows_gaps import esu_not_read, says_no_more
+from sussus.report.diff import ScanSnapshot, diff_scans, shown_gone
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
 from sussus.schedule.model import Schedule, ScheduleError
@@ -308,16 +308,15 @@ def _seen_at_last_login(
     for scan_id in (old.scan.id, *reversed(earlier)):
         if not left:
             break
-        records = {str(r.get("host")): r for r in store.ssh_hosts(scan_id)}
-        findings = store.findings(scan_id)
+        earlier_scan = ScanSnapshot.from_store(store, scan_id)
         still = []
         for f in left:
-            record = records.get(f.host) or {}
-            if any(
-                f.id == g.id or says_no_more(f, new.ssh_hosts[f.host], g, record) for g in findings
+            record, before_it = new.ssh_hosts[f.host], earlier_scan.ssh_hosts.get(f.host) or {}
+            if esu_not_read(f, record, before_it) or any(
+                f.id == g.id or says_no_more(f, record, g, before_it) for g in earlier_scan.findings
             ):
                 seen.add(f.id)
-            elif not could_tell(record, f):
+            elif not shown_gone(f, new, earlier_scan):
                 still.append(f)
         left = still
     return seen

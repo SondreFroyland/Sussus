@@ -238,6 +238,9 @@ class HostMatch:
     answered: dict[str, str] | None = None
     # Windows: the build that the network showed, when it cannot be the login's machine.
     other_build: int | None = None
+    # Windows past its end of support: whether the host gets Extended Security Updates. None
+    # when nothing read shows it.
+    esu: bool | None = None
     # Not stored: support has ended, and the way on is "esu" or "upgrade".
     support_ended: str = ""
     notes: list[str] = field(default_factory=list)
@@ -249,6 +252,7 @@ class HostMatch:
             "dotnet": self.dotnet,
             "answered": self.answered,
             "other_build": self.other_build,
+            "esu": self.esu,
         }
         return {
             "release": self.release,

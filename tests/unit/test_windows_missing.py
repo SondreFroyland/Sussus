@@ -394,6 +394,7 @@ def test_windows_10_with_and_without_extended_updates(db: VulnDb) -> None:
 
     # October 2025, the last month of support: end of life, and updates only with ESU.
     matched = client(6456)
+    assert matched.record()["esu"] is False
     finding = found(matched)
     ended = found(matched, "windows-eol")
     assert ended is not None and finding is not None
@@ -402,12 +403,20 @@ def test_windows_10_with_and_without_extended_updates(db: VulnDb) -> None:
     # The first update after it comes only with ESU.
     matched = client(6575)
     assert found(matched, "windows-eol") is None and matched.eol_checked is True
+    assert matched.record()["esu"] is True
     assert matched.notes == [
         "Windows 10 version 22H2 Pro: support ended 2025-10-14. The host has a later monthly"
         " update, so it gets Extended Security Updates, which end 2028-10-10"
     ]
     finding = found(matched)
     assert finding is not None and "ESU" not in finding.remediation
+    # A login that did not read the revision cannot tell; after the last day nobody has them.
+    unread = login(19045, None, (), kind="Client", edition="Professional")
+    matched, _ = match(db, unread)
+    assert found(matched, "windows-eol") is not None and matched.esu is None
+    late = login(19045, 6575, kind="Client", edition="Professional")
+    matched, _ = windows_match(MsrcData(db), late, datetime(2028, 10, 11, tzinfo=UTC))
+    assert found(matched, "windows-eol") is not None and matched.esu is False
 
 
 @pytest.mark.parametrize(
@@ -495,6 +504,26 @@ def test_dotnet_with_a_restart_pending(db: VulnDb) -> None:
     finding = found(matched, DOTNET_PLUGIN_ID)
     assert finding is not None and EXPLOITED_DOTNET in finding.cve
     assert "The list also holds update 9310, and a restart is pending" in finding.evidence.summary
+
+
+@pytest.mark.parametrize("run", [None, CommandRun("win-restart", None, error="timeout")])
+def test_dotnet_when_nothing_answered_about_a_restart(db: VulnDb, run: CommandRun | None) -> None:
+    def host(run: CommandRun | None, *numbers: int) -> HostMatch:
+        packages = (ROLLUP.format("20348.6019"), *(DOTNET_481.format(n) for n in numbers))
+        result = login(packages=packages, dotnet_release=533325)
+        result.commands = [c for c in result.commands if c.id != "win-restart"]
+        result.commands += [run] if run else []
+        return match(db, result)[0]
+
+    matched = host(run, 9310, 9366)
+    assert matched.dotnet is not None and matched.dotnet["older_revision"] == 9310
+    assert EXPLOITED_DOTNET in {u["cve"] for u in matched.dotnet["undecided"]}
+    finding = found(host(run, 9310, 9347), DOTNET_PLUGIN_ID)
+    assert finding is not None and "and a restart may be pending" in finding.evidence.summary
+    # One update in the list, or an answer that no restart is pending: nothing is open.
+    for matched in (host(run, 9366), host(CommandRun("win-restart", 1), 9310, 9366)):
+        assert matched.dotnet is not None and matched.dotnet["older_revision"] is None
+        assert matched.dotnet["undecided"] == []
 
 
 @pytest.mark.parametrize(

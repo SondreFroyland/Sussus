@@ -238,6 +238,7 @@ def host_findings(
     extended = _date(cycle.eoes_from)
     sold = extended is not None and extended >= today
     esu = has_esu(line, cycle, info.revision) if sold and line and info.revision else None
+    match.esu = esu if sold else False
     if esu:
         match.notes.append(
             f"{name}: support ended {cycle.eol_from}. The host has a later monthly update, so it"

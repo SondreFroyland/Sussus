@@ -77,7 +77,9 @@ Commands:
   ("no complete SSH login on N host(s)"), with the host and the reason. What such a login brings back
   or hides is not news. A Windows guess that the login of the run before had answered is not counted
   as new. When the login works again, each of the host's SSH findings is compared with the last run
-  whose login could judge that kind of finding. The same holds for a host that was away. Its other
+  whose login could judge that kind of finding, by the rules a diff uses to call one closed. This holds
+  for Linux hosts too, though a login that broke off there is not a problem in the notice. The same
+  holds for a host that was away. Its other
   findings are new when it comes back, as for every check without a login.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs

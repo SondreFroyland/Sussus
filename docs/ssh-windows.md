@@ -210,9 +210,10 @@ installed. It also keeps old ones: Windows 11 24H2 and Server 2025 list the upda
 data is older than the host, its baseline is not known, and the kind of updates is "not known".
 
 In October 2025 a second ordinary update without a hotpatch came later in the month (20348.4297 and
-26100.6905, for WSUS), and hotpatched hosts got its fix as a separate update. Such an update is the
-host's baseline only when its own package is in the list; otherwise the month's main update is. When
-the package list was not read, a CVE is decided only if both baselines give the same answer.
+26100.6905, for WSUS), and hotpatched hosts got its fix as a separate update. Such an update is never
+the baseline of a host that runs a hotpatch. Microsoft's article for 26100.6905 (KB5070881) says that
+a host which installs it gets ordinary updates until the next baseline, and that some hosts only
+downloaded it. The same is assumed for 20348.4297, whose article says nothing of it.
 
 A hotpatch stands beside an ordinary update when more than half of that update's CVEs also name a
 hotpatch; it is the one that most of them name.
@@ -259,10 +260,12 @@ update that its rows call a hotpatch. Without the hotpatch rule there would be 1
 The rule was adjusted on these same rows, so this shows that it fits today's data, not next
 month's. The check took the kind of host and its baseline from the calendar, not from a package
 list. It left out 17 hotpatches for which the calendar has no baseline, and the 15 CVEs above. It
-cannot see an error in Microsoft's own rows. One is known: May 2026's rows for Windows 10 22H2 and
+cannot see an error in Microsoft's own rows. Two are known. May 2026's rows for Windows 10 22H2 and
 Windows 11 23H2 (x64) name June's update (`docs/data-sources.md`, "Wrong build"). A host that has
-May's update and nothing later is told that it has April's, with about 55 CVEs too many. A host with
-a later update is judged right.
+May's update and nothing later is told that it has April's, with about 55 CVEs too many. And no row
+names KB5034860 (20348.2277), Server 2022's hotpatch of February 2024. A host that has it and nothing
+later is told that it has January's update, with 40 CVEs too many, three of them exploited. In both
+cases a host with a later update is judged right.
 
 **Against Microsoft's update agent**, the one built into Windows. On the three machines neither
 finds a missing Windows or .NET update. For four older Server images (February 2025 to June 2026)
@@ -404,6 +407,9 @@ says so.
 - **Scheduled scans** report a login that failed or did not read everything as a problem; today they
   say nothing. Guesses that return because of it are not counted as new. The next run's findings are
   then compared with the last login that could judge them, so one that is really new still counts.
+  "Could judge" is the diff's own rules asked backwards (`shown_gone`), for Linux hosts too. A login
+  that read another build than the finding's shows that the host did not have it then, whatever else
+  that login left open.
 
 ## 7. The account
 
@@ -500,6 +506,8 @@ to find.
 - **An update without a build** takes the build that the same KB has in the release's other rows, when
   they agree. If none has one, the CVE is undecided. This is a guard: no row from May 2021 on lacks its
   build today, and the older ones follow section 4.
+- **When `win-restart` gave no answer** and the list has two updates of .NET Framework, either can be
+  the one that runs, as when a restart is pending.
 - **A resumed scan is matched again.** When the database has lost a source since the first round, or
   has older data, what the first round said stands.
 - **A document that disappears from Microsoft's list** is kept, unless a new document for the same

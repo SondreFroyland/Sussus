@@ -1367,7 +1367,7 @@ def test_an_end_of_life_that_a_login_had_answered() -> None:
 
 
 def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
-    old = finding("windows-openssh-outdated", port=22).model_copy(update={"id": "a"})
+    old = finding("windows-openssh-outdated", port=22).model_copy(update={"id": "a", "kev": True})
     new = old.model_copy(update={"id": "b"})
     ran = [run("windows-openssh-outdated", port=22)]
     before = snapshot("old", findings=[old], hosts=[host(22)])
@@ -1376,3 +1376,7 @@ def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
     assert (gone_.change, gone_.reason) == (Change.CLOSED, "replaced")
     entry = gone(before, snapshot("new", findings=[], hosts=[host(22)], runs=ran))
     assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    # The id names the exploited flaws of Windows' own server; one from GitHub names none.
+    plain = new.model_copy(update={"kev": False})
+    result = diff_scans(before, snapshot("new", findings=[plain], hosts=[host(22)], runs=ran))
+    assert [(e.change, e.finding.id) for e in result.entries] == [(Change.UNCHANGED, "b")]

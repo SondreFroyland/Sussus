@@ -3557,9 +3557,19 @@ One was a fault in Microsoft's rows (May 2026, two releases), and is documented 
 
 **Reviewed a third time**, the fixes of the second review, in the same way: all 16 findings held. The ones that gave a wrong answer, all fixed:
 
-- A hotpatched host of late 2025 was put on the month's extra update for WSUS, which it had not installed, so the exploited CVE-2025-59287 counted as fixed. Such an update is a baseline only when its own package is in the list.
+- A hotpatched host of late 2025 was put on the month's extra update for WSUS, which it had not installed, so the exploited CVE-2025-59287 counted as fixed.
 - When a login read less than the one before, the finding's id lost a CVE, and the diff and the schedule's notice called an old finding new. A finding that disappeared and came back was not told, though every login could see it.
 - On Server 2016 a login that did not read the version of .NET Framework was said to have checked all of Windows' updates, and an update to .NET Framework 4.8 closed the finding without a word about the .NET flaw in it.
 - A host without a login lost its OpenSSH flaws when a scan was matched again with older data.
+
+**Reviewed a fourth time**, the fixes of the third review, two reviewers and a verifier each: 10 of 11 findings held. Fixed:
+
+- The first fault above was only half gone: a hotpatched host that had downloaded the extra update for WSUS still counted CVE-2025-59287 as fixed. Microsoft says that a host which installs that update gets no hotpatches until the next baseline, so it is never the baseline of one.
+- Server 2025 on its first two hotpatches (November and December 2024) was told that the hotpatch's own CVEs are missing, because the rows know no baseline before them. They are undecided now.
+- When the login broke off before `win-restart`, a .NET Framework update that waits for a restart counted as installed.
+- **The notice of a scheduled scan** compared with the last login through a rule of its own, which knew Windows only. A Linux login that broke off for one night made all the host's old findings look new, and an update rolled back after an incomplete login was not told. It now asks the diff's rules backwards, and compares builds first.
+- Four rarer cases of old findings told as new: Extended Security Updates that a broken-off login did not see, older data for one night, no catalogue from CISA for one night, and a GitHub build of OpenSSH after CISA adds a flaw of Windows' own server.
+
+One is a gap in Microsoft's rows (the hotpatch of February 2024) and is documented: naming it in the code would leave the same 40 CVEs open on hosts that have the fix. One was not taken: judging a server's OpenSSH anew with older data would lose its newest flaws.
 
 **Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers, none wrong. Two of them differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy. @@W2RUN@@

@@ -123,12 +123,6 @@ def _months(month: str) -> int:
     return int(month[:4]) * 12 + int(month[5:7]) if month else 0
 
 
-def with_dotnet(release: str) -> bool:
-    """Whether .NET Framework up to 4.7.2 gets its fixes with Windows itself on a release, as
-    the host's record names it."""
-    return release.removeprefix("windows:") in _DOTNET_IN_WINDOWS
-
-
 @dataclass(frozen=True, slots=True)
 class DotnetFix:
     revision: int
@@ -570,13 +564,14 @@ class Dotnet:
     reason: str = ""
     version: str = ""
     revision: int = 0
-    # An older update of the same version in the list, when a restart is pending: which of
-    # the two runs is not known.
+    # An older update of the same version in the list, when a restart is pending or nothing
+    # asked for one: which of the two runs is not known.
     older: int = 0
 
 
-def dotnet_installed(info: WindowsInfo, release: Release) -> Dotnet:
-    """The one package that counts: the list can also hold a leftover of an older version."""
+def dotnet_installed(info: WindowsInfo, release: Release, asked: bool = True) -> Dotnet:
+    """The one package that counts: the list can also hold a leftover of an older version.
+    ``asked``: whether ``win-restart`` was run to its end."""
     if release.key in _DOTNET_IN_WINDOWS:
         if info.dotnet_release is None:
             return Dotnet("not_read")  # these releases always have a .NET Framework 4
@@ -594,7 +589,7 @@ def dotnet_installed(info: WindowsInfo, release: Release) -> Dotnet:
     revision = revisions[-1]
     version = dotnet_version(revision)
     before = [r for r in revisions[:-1] if dotnet_version(r) == version]
-    older = before[-1] if info.restart_pending and before else 0
+    older = before[-1] if (info.restart_pending or not asked) and before else 0
     if not version:
         return Dotnet("version_unknown", revision=revision)
     if info.dotnet_release is not None:
@@ -608,7 +603,9 @@ def _dotnet(
     data: MsrcData, result: SshHostResult, host: HostUpdates, match: HostMatch, now: datetime
 ) -> None:
     info = host.info
-    seen = dotnet_installed(info, host.release)
+    restart = result.command("win-restart")
+    asked = restart is not None and not restart.error
+    seen = dotnet_installed(info, host.release, asked)
     fixes = host.data.dotnet.get(seen.version, {})
     if not seen.reason and not fixes:
         seen = replace(seen, reason="release_not_covered")
@@ -672,8 +669,9 @@ def _dotnet(
                         else ""
                     )
                     + (
-                        f". The list also holds update {seen.older}, and a restart is pending:"
-                        " that older one may be running still"
+                        f". The list also holds update {seen.older}, and"
+                        + (" a restart is pending" if asked else " a restart may be pending")
+                        + ": that older one may be running still"
                         if seen.older
                         else ""
                     )

@@ -152,7 +152,7 @@ def test_only_a_hotpatch_has_a_row() -> None:
     assert judge(updates, "CVE-2026-0001", 300).answer == "fixed"
 
 
-def test_an_update_between_two_months_is_a_baseline_only_when_installed() -> None:
+def test_an_update_between_two_months_is_no_hotpatched_hosts_baseline() -> None:
     """As in October 2025: a second update without a hotpatch beside it fixes one more flaw,
     and hotpatched hosts got that fix as a separate update."""
     october, november = "2026-10", "2026-11"
@@ -174,12 +174,24 @@ def test_an_update_between_two_months_is_a_baseline_only_when_installed() -> Non
         verdict = judge_all(updates, 130, how)[late]
         return how.baseline, verdict.answer, verdict.why
 
-    # Downloaded and not installed: the newer update in the list leads to the month's main one.
-    assert judged(50, 100, 120) == (100, "undecided", "separate")
-    assert judged(50, 105, 120) == (105, "fixed", "")
+    # A host that installs it gets no hotpatches until the next baseline, so on this one it
+    # was downloaded only.
+    for rollups in ((50, 100), (50, 100, 120), (50, 100, 105), (50, 100, 105, 120), (105,)):
+        assert judged(*rollups) == (100, "undecided", "separate")
     # Which of the two the host is on is not known without the list.
     assert judge_all(updates, 130, Installed("unknown"))[late].why == "kind_unknown"
     assert judge_all(updates, 130, Installed("unknown"))["CVE-2026-0001"].answer == "fixed"
+
+
+def test_a_hotpatch_from_before_the_first_baseline_in_the_rows() -> None:
+    """Server 2025 in November and December 2024: its first baseline there is of January 2025."""
+    own, later = [fix(1, 90, "hotpatch"), fix(1, 95)], [fix(2, 100, month="2027-01")]
+    updates = update_line([*own, *later])
+    assert updates.baselines == (100,) and updates.baseline_under(90) == 0
+    for how in (installed(updates, 90, [HOTPATCH.format(90), ROLLUP.format(50)]), None):
+        found = judge_all(updates, 90, how or Installed("unknown"))
+        assert found["CVE-2026-0001"].why == "kind_unknown"  # its own hotpatch has the fix
+        assert found["CVE-2026-0002"].answer == "missing"
 
 
 def test_a_hotpatch_that_is_installed_beside_the_months_own() -> None:

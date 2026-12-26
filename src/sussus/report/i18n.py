@@ -413,8 +413,9 @@ _EN: dict[str, str] = {
         "does not show whether this host has it: {names}"
     ),
     "win_dotnet_restart": (
-        ".NET Framework {version}: update {revision} is in the package list and a restart is "
-        "pending. Restart the host and scan again. CVEs not decided: {n}{kev}"
+        ".NET Framework {version}: update {revision} is in the package list, and a restart "
+        "is pending or could not be ruled out. Restart the host and scan again. "
+        "CVEs not decided: {n}{kev}"
     ),
     "win_data_ends": (
         "Microsoft's data for this release and processor ends in {month}: later fixes are not known"
@@ -1070,7 +1071,8 @@ _NB: dict[str, str] = {
     ),
     "win_dotnet_restart": (
         ".NET Framework {version}: oppdatering {revision} står i pakkelisten, og en omstart "
-        "venter. Start maskinen på nytt og skann igjen. CVE-er ikke avgjort: {n}{kev}"
+        "venter eller kunne ikke utelukkes. Start maskinen på nytt og skann igjen. "
+        "CVE-er ikke avgjort: {n}{kev}"
     ),
     "win_data_ends": (
         "Microsofts data for denne versjonen og prosessoren slutter i {month}: senere rettelser "

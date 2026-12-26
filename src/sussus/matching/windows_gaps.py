@@ -13,7 +13,7 @@ from typing import Any, Literal
 from sussus.discovery.models import Host
 from sussus.findings.models import Finding
 from sussus.matching.windows import EOL_PLUGIN_ID
-from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID, with_dotnet
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import FIRST_UPDATED, server_version
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.ssh.inventory import LOGGED_IN
@@ -51,35 +51,40 @@ def _dotnet_unread(matching: Mapping[str, Any]) -> bool:
     return _dict(matching.get("dotnet")).get("reason") == "not_read"
 
 
-def could_tell(record: Mapping[str, Any], finding: Finding) -> bool:
-    """Whether the login could tell if the host has ``finding``, one that comes from a login:
-    then its absence says something."""
-    if record.get("status") != LOGGED_IN:
+def read_another(finding: Finding, record: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
+    """Whether the login of ``before`` read another build, or another .NET Framework update,
+    than the login of ``record`` that ``finding`` is from: the host did not have it then,
+    whatever else that login left open."""
+    if before.get("status") != LOGGED_IN:
         return False
-    matching = _dict(record.get("matching"))
     if finding.plugin_id == UPDATE_PLUGIN_ID:
-        updates = _dict(matching.get("updates"))
-        # On some releases .NET Framework's fixes are among them.
-        unread = _dotnet_unread(matching) and with_dotnet(str(matching.get("release") or ""))
-        return bool(updates.get("checked")) and not unread and not _kind_unknown(updates)
+        now, then = _dict(record.get("windows")), _dict(before.get("windows"))
+        seen = (then.get("build"), then.get("revision"))
+        return None not in seen and seen != (now.get("build"), now.get("revision"))
     if finding.plugin_id == DOTNET_PLUGIN_ID:
-        return bool(_dict(matching.get("dotnet")).get("checked"))
-    if finding.plugin_id == EOL_PLUGIN_ID:
-        return bool(matching.get("eol_checked"))
-    return whole_login(record)
+        was, judged = (_dict(_dict(r.get("matching")).get("dotnet")) for r in (before, record))
+        # With an older update beside it, either of the two can be the one that ran.
+        updates = (was.get("revision"), was.get("older_revision"))
+        return bool(was.get("checked")) and judged.get("revision") not in updates
+    return False
+
+
+def _kev_known(record: Mapping[str, Any], part: str) -> bool:
+    return _dict(_dict(record.get("matching")).get(part)).get("exploited") is not None
 
 
 def says_no_more(
     finding: Finding, record: Mapping[str, Any], known: Finding, before: Mapping[str, Any]
 ) -> bool:
-    """Whether ``finding``, of a login that did not read everything, says nothing that
-    ``known`` of an earlier scan did not: the same kind of finding for the same build. Its id
-    names the exploited CVEs, and such a login leaves some of them open."""
+    """Whether ``finding``, of a login that did not read everything or of a scan without CISA's
+    catalogue, says nothing that ``known`` of an earlier scan did not: the same kind of finding
+    for the same build. Its id names the exploited CVEs, and such a scan leaves some of them
+    open."""
     part = {UPDATE_PLUGIN_ID: "updates", DOTNET_PLUGIN_ID: "dotnet"}.get(finding.plugin_id)
     if (
         part is None
         or (finding.host, finding.plugin_id) != (known.host, known.plugin_id)
-        or whole_login(record)
+        or (whole_login(record) and _kev_known(record, part))
     ):
         return False
     builds, exploited = [], []
@@ -88,6 +93,15 @@ def says_no_more(
         builds.append((windows.get("build"), windows.get("revision"), judged.get("revision")))
         exploited.append(set(f.cve[: judged.get("exploited") or 0]))  # they come first
     return builds[0] == builds[1] and exploited[0] <= exploited[1]
+
+
+def esu_not_read(f: Finding, record: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
+    """Whether an end-of-life finding is there only because its login did not read enough to
+    see the Extended Security Updates that the login of ``before`` saw."""
+    if f.plugin_id != EOL_PLUGIN_ID or not f.via.startswith("ssh:"):
+        return False
+    then, now = (_dict(r.get("matching")) for r in (before, record))
+    return then.get("esu") is True and now.get("esu") is None
 
 
 def left_open_unread(record: Mapping[str, Any], cves: Iterable[str]) -> bool:

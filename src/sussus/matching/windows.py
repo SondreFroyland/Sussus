@@ -599,7 +599,8 @@ def eol_text(
             f"Security Updates, until {cycle.eoes_from}. "
         )
         description += (
-            "This host has no monthly update from after that date: no sign that it has them."
+            f"This host has no monthly update from after {cycle.eol_from}: no sign that it has"
+            " them."
             if no_esu_seen
             else "Sussus did not check whether this host has them."
         )

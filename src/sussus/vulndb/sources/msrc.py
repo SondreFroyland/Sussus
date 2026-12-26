@@ -33,12 +33,22 @@ LIST_URL = API + "updates"
 JSON = {"Accept": "application/json"}  # XML without it
 MAX_LIST = 8 * 1024 * 1024  # 56 kB in December 2026
 MAX_DOCUMENT = 256 * 1024 * 1024  # the largest is 33 MB
-# Monthly documents have only been added. Fewer than this share of the stored ones
-# is a truncated list.
-MAX_SHRINK = 0.05
+# Monthly documents have only been added. A list without half of the stored ones is not
+# the whole list. One without a few is read, and their rows stay.
+MAX_SHRINK = 0.5
+# A document that Microsoft changed keeps its rows. One that had this many and now has
+# less than half of them has another format.
+SOLID_DOCUMENT = 50
+# From this month on every row names a build (docs/data-sources.md, "FixedBuild").
+FIRST_BUILD_MONTH = "2021-05"
+# Which rows this file reads from a document: another number makes the next sync read
+# every document again.
+READER = "1"
+_READER = "reader"  # its key in the cursor, beside the documents
 
 _ID = re.compile(r"[A-Za-z0-9-]{1,32}")
-_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{1,20}Z?")
+# "2026-12-26T01:20:41Z" in the list, without the Z in the document.
+_DATE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{1,8})[0-9.]{0,10}Z?")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH_FIRST = re.compile(r"([A-Za-z]{3})-([0-9]{4})(?:-.*)?")  # Dec-2026
 _YEAR_FIRST = re.compile(r"([0-9]{4})-([A-Za-z]{3})(?:-.*)?")  # 2026-Dec, 2017-May-B, 2018-FEB
@@ -83,11 +93,29 @@ _CLIENT = re.compile(
     r"windows (10|11)(?: version ([0-9a-z]{4}))? for (x64|arm64|32-bit)(?:-based)? systems",
     re.IGNORECASE,
 )
+# Without a processor: .NET Framework's products since August 2026.
+_CLIENT_ANY = re.compile(r"windows (10|11) version ([0-9a-z]{4})", re.IGNORECASE)
 _ARCHES = {"x64": "x64", "arm64": "arm64", "32-bit": "x86"}
+# A name that starts as a release Sussus matches does and goes on in a way it does not
+# know. Two are known to be something else.
+_LIKE_RELEASE = re.compile(
+    r"windows (?:server (?:2016|2019|2022|2025)|(?P<client>1[01]) version (?P<version>\w{4}))"
+    r"\b(?!.* for hololens)(?!, 23h2 edition)",
+    re.IGNORECASE,
+)
 _DOTNET = re.compile(r"microsoft \.net framework (.{1,60}?) on (windows .+)", re.IGNORECASE)
-# One .NET Framework version of a FixedBuild that may name several, joined by "AND",
-# "and" or "&": "2.0.50727.9192 AND 4.8.4813.0", "4.8.1.09321.01", "4.7.4152.0".
-_DOTNET_BUILD = re.compile(r"(?<![0-9.])4\.([0-9]{1,2})(?:\.([0-9]))?\.0*([0-9]{1,5})\.[0-9]{1,3}")
+# A .NET Framework FixedBuild can name several versions, joined by "AND", "and" or "&":
+# "2.0.50727.9192 AND 4.8.4813.0", "4.8.1.09321.01", "10.0.04614.06", "04590.04".
+_NUMBER = re.compile(r"[0-9.]+")
+_NOT_DOTNET_4 = re.compile(r"[23]\.0\.")  # .NET Framework 2.0 and 3.0, the parts of 3.5
+_WINDOWS_BUILD = re.compile(r"10\.0\.[1-9][0-9]{4}\.")  # .NET inside Windows' own update
+_MISPRINT = re.compile(r"4\.8\.1(0[0-9]{4})\.")  # 4.8.109277.02 for 4.8.1.09277.02
+
+
+def _date(value: object) -> str:
+    """A CurrentReleaseDate, the same text from the list and from the document; "" without."""
+    found = _DATE.fullmatch(value) if isinstance(value, str) else None
+    return found[1] if found else ""
 
 
 def month_of(document: str) -> str:
@@ -101,20 +129,33 @@ def month_of(document: str) -> str:
     return f"{year}-{_MONTHS.index(name.lower()) + 1:02d}" if name.lower() in _MONTHS else ""
 
 
-def product_release(name: str) -> tuple[str, str] | None:
-    """(release key, processor) of a Windows product Sussus matches, or None.
+def product_releases(name: str) -> tuple[tuple[str, str], ...]:
+    """(release key, processor) of a Windows product Sussus matches: one, all of the
+    release's processors when the name has none, or nothing.
 
     Full and Server Core installation are one release: their rows differ only by what
     Microsoft forgot to list (July 2026 lacks most Server Core rows).
     """
     text = " ".join(name.split())
     if m := _SERVER.fullmatch(text):
-        return f"server-{m[1]}", ""
+        return ((f"server-{m[1]}", ""),)
+    arches: tuple[str, ...]
     if m := _CLIENT.fullmatch(text):
-        version = m[2] or {"10": "1507", "11": "21h2"}[m[1]]
-        key = f"{m[1]}-{version.lower()}"
-        return (key, _ARCHES[m[3].lower()]) if key in RELEASES else None
-    return None
+        version, arches = m[2] or {"10": "1507", "11": "21h2"}[m[1]], (_ARCHES[m[3].lower()],)
+    elif m := _CLIENT_ANY.fullmatch(text):
+        version, arches = m[2], ("x64", "arm64", "x86") if m[1] == "10" else ("x64", "arm64")
+    else:
+        return ()
+    key = f"{m[1]}-{version.lower()}"
+    return tuple((key, arch) for arch in arches) if key in RELEASES else ()
+
+
+def looks_like_release(name: str) -> bool:
+    """A product of a release Sussus matches, in a spelling ``product_releases`` misses."""
+    text = " ".join(name.split())
+    if (m := _LIKE_RELEASE.match(text)) is None or product_releases(text):
+        return False
+    return m["client"] is None or f"{m['client']}-{m['version'].lower()}" in RELEASES
 
 
 def dotnet_versions(fixed: str) -> list[tuple[str, int]]:
@@ -124,11 +165,27 @@ def dotnet_versions(fixed: str) -> list[tuple[str, int]]:
     sometimes takes from another product (docs/data-sources.md, ".NET Framework").
     """
     found = []
-    for _, _, revision in _DOTNET_BUILD.findall(fixed):
-        number = int(revision)
-        if version := dotnet_version(number):
-            found.append((version, number))
+    for text in _NUMBER.findall(fixed):
+        if _NOT_DOTNET_4.match(text) or _WINDOWS_BUILD.match(text):
+            continue
+        if m := _MISPRINT.match(text):
+            text = f"4.8.1.{m[1]}"
+        for part in text.split("."):
+            number = int(part) if 4 <= len(part) <= 5 else 0
+            if version := dotnet_version(number):
+                found.append((version, number))
+                break
     return found
+
+
+def _dotnet_kinds(fixed: str, dropped: dict[str, int]) -> list[tuple[str, int]]:
+    """A row's kinds: "dotnet" when no version of .NET Framework 4 can be compared."""
+    if found := dotnet_versions(fixed):
+        return [(f"dotnet-{version}", number) for version, number in found]
+    texts = _NUMBER.findall(fixed)
+    if not all(_NOT_DOTNET_4.match(t) or _WINDOWS_BUILD.match(t) for t in texts):
+        _drop(dropped, "unreadable .NET Framework version")
+    return [("dotnet", 0)]
 
 
 def dotnet_version(revision: int) -> str:
@@ -142,6 +199,7 @@ def dotnet_version(revision: int) -> str:
 
 @dataclass(slots=True)
 class Parsed:
+    changed: str = ""  # the document's own CurrentReleaseDate
     fixes: set[WindowsFix] = field(default_factory=set)
     dropped: dict[str, int] = field(default_factory=dict)  # reason -> rows
 
@@ -176,7 +234,11 @@ def _component(vulnerability: Mapping[str, Any]) -> str:
 
 
 def parse_document(document: str, body: bytes) -> Parsed:
-    """The rows of one monthly document that concern a Windows release Sussus matches."""
+    """The rows of one monthly document that concern a Windows release Sussus matches.
+
+    Raises SourceError for another document than the one asked for, and for one whose
+    format has changed: rows that are lost would read as updates a host does not lack.
+    """
     try:
         data = json.loads(body)
     except (ValueError, RecursionError) as exc:
@@ -184,23 +246,36 @@ def parse_document(document: str, body: bytes) -> Parsed:
     tree = data.get("ProductTree") if isinstance(data, dict) else None
     if not isinstance(tree, dict):
         raise SourceError(f"{document}: lacks ProductTree")
-    if "Vulnerability" not in data:
-        if tree.get("FullProductName"):
+    tracking = data.get("DocumentTracking")
+    tracking = tracking if isinstance(tracking, dict) else {}
+    identification = tracking.get("Identification")
+    own = _text(identification.get("ID") if isinstance(identification, dict) else None)
+    if own != document:
+        raise SourceError(f"{document}: the answer is another document ({own[:32]!r})")
+    changed = _date(tracking.get("CurrentReleaseDate"))
+    if not changed:
+        raise SourceError(f"{document}: no usable CurrentReleaseDate")
+    parsed = Parsed(changed)
+    vulnerabilities = data.get("Vulnerability")
+    if not isinstance(vulnerabilities, list) or not vulnerabilities:
+        if tree.get("FullProductName") or vulnerabilities:
             raise SourceError(f"{document}: names products but no vulnerability")
-        return Parsed()  # 2017-May-B is an empty document
+        return parsed  # 2017-May-B is an empty document
     month = month_of(document)
-    windows: dict[str, tuple[str, str]] = {}
-    dotnet: dict[str, tuple[str, str]] = {}
-    for product in _dicts(tree.get("FullProductName")):
-        product_id, name = product.get("ProductID"), _text(product.get("Value"))
+    windows: dict[str, tuple[tuple[str, str], ...]] = {}
+    dotnet: dict[str, tuple[tuple[str, str], ...]] = {}
+    unknown: set[str] = set()
+    for named in _dicts(tree.get("FullProductName")):
+        product_id, name = named.get("ProductID"), _text(named.get("Value"))
         if not isinstance(product_id, str):
             continue
-        if found := product_release(name):
-            windows[product_id] = found
-        elif (m := _DOTNET.fullmatch(" ".join(name.split()))) and (found := product_release(m[2])):
-            dotnet[product_id] = found
-    parsed = Parsed()
-    for vulnerability in _dicts(data["Vulnerability"]):
+        on = _DOTNET.fullmatch(" ".join(name.split()))
+        if found := product_releases(on[2] if on else name):
+            (dotnet if on else windows)[product_id] = found
+        elif looks_like_release(on[2] if on else name):
+            unknown.add(product_id)
+    rows = unbuilt = 0
+    for vulnerability in _dicts(vulnerabilities):
         cve = vulnerability.get("CVE")
         if not isinstance(cve, str) or not _CVE.fullmatch(cve):
             continue  # an advisory (ADV260001) names no CVE to match
@@ -215,18 +290,21 @@ def parse_document(document: str, body: bytes) -> Parsed:
                 if not isinstance(product_id, str):
                     continue
                 if product_id in windows:
-                    release, arch = windows[product_id]
-                    revision = _revision(release, fixed, parsed.dropped)
+                    releases = windows[product_id]
+                    revision = _revision(releases[0][0], fixed, parsed.dropped)
+                    rows, unbuilt = rows + 1, unbuilt + (revision == 0)
                     if revision is None or (kb is None and not revision):
                         continue  # no build and no KB: nothing to compare or to install
                     kinds = [(_kind(_text(fix.get("SubType"))), revision)]
                 elif product_id in dotnet:
-                    release, arch = dotnet[product_id]
-                    kinds = [(f"dotnet-{v}", number) for v, number in dotnet_versions(fixed)]
-                    kinds = kinds or [("dotnet", 0)]
+                    releases = dotnet[product_id]
+                    kinds = _dotnet_kinds(fixed, parsed.dropped)
                 else:
+                    if product_id in unknown:
+                        _drop(parsed.dropped, "a product name Sussus does not know")
                     continue
-                for kind, number in kinds:
+                pairs = [(r, k) for r in releases for k in kinds]
+                for (release, arch), (kind, number) in pairs:
                     parsed.fixes.add(
                         WindowsFix(
                             document=document,
@@ -240,6 +318,10 @@ def parse_document(document: str, body: bytes) -> Parsed:
                             component=component,
                         )
                     )
+    if month >= FIRST_BUILD_MONTH and unbuilt:
+        if unbuilt * 2 > rows:
+            raise SourceError(f"{document}: {unbuilt} of {rows} Windows rows have no build")
+        _drop(parsed.dropped, "no build", unbuilt)
     return parsed
 
 
@@ -278,12 +360,12 @@ def parse_list(body: bytes) -> dict[str, str]:
     documents = {}
     for item in items:
         entry = item if isinstance(item, dict) else {}
-        document, changed = entry.get("ID"), entry.get("CurrentReleaseDate")
+        document, changed = entry.get("ID"), _date(entry.get("CurrentReleaseDate"))
         if "mariner" in _text(entry.get("DocumentTitle")).lower():
             continue  # Microsoft's Linux
         if not isinstance(document, str) or not _ID.fullmatch(document) or not month_of(document):
             raise SourceError("the document list has an entry without a usable id")
-        if not isinstance(changed, str) or not _DATE.fullmatch(changed):
+        if not changed:
             raise SourceError(f"{document}: no usable CurrentReleaseDate in the list")
         documents[document] = changed
     return documents
@@ -291,8 +373,9 @@ def parse_list(body: bytes) -> dict[str, str]:
 
 def _clear(cache_dir: Path) -> None:
     """The downloaded documents: 371 MB that the database replaces."""
-    for path in cache_dir.glob("*.json"):
-        path.unlink(missing_ok=True)
+    for pattern in ("*.json", "*.part"):
+        for path in cache_dir.glob(pattern):
+            path.unlink(missing_ok=True)
 
 
 class MsrcSource:
@@ -319,14 +402,17 @@ class MsrcSource:
         if response.status != 200:
             raise SourceError(f"HTTP {response.status} for the list of documents")
         listed = parse_list(response.body)
-        stored = state.cursor
-        if len(listed) < len(stored) * (1 - MAX_SHRINK):
+        stored = dict(state.cursor)
+        same_reader = stored.pop(_READER, "") == READER
+        gone = set(stored) - set(listed)
+        if len(gone) > len(stored) * MAX_SHRINK:
             raise SourceError(
-                f"the list shrank from {len(stored)} to {len(listed)} documents; "
-                "refusing to replace the stored data"
+                f"the list lacks {len(gone)} of the {len(stored)} stored documents; "
+                "refusing to use it"
             )
-        changed = sorted(d for d, date in listed.items() if stored.get(d) != date)
-        removed = sorted(set(stored) - set(listed))
+        changed = sorted(
+            d for d, date in listed.items() if stored.get(d) != date or not same_reader
+        )
         parsed: dict[str, Parsed] = {}
         for number, document in enumerate(changed, 1):
             if number == 1 or number % 10 == 0:
@@ -338,29 +424,55 @@ class MsrcSource:
             except SourceError:
                 path.unlink(missing_ok=True)  # never read a broken copy twice
                 raise
+            before = db.count_windows_fixes(document)
+            if before >= SOLID_DOCUMENT and len(parsed[document].fixes) * 2 < before:
+                path.unlink(missing_ok=True)
+                raise SourceError(
+                    f"{document}: {len(parsed[document].fixes)} Windows rows, {before} before:"
+                    " the format has changed"
+                )
         written = sum(len(p.fixes) for p in parsed.values())
         if len(changed) == len(listed) and not written:
             _clear(cache_dir)
             raise SourceError("no Windows row in any document: the format has changed")
+        # The same month under a new id (2018-FEB) replaces the old document. Any other one
+        # that is missing from the list keeps its rows: without them its updates would look
+        # installed.
+        renamed = [
+            d
+            for d in sorted(gone)
+            if any(
+                new not in stored
+                and month_of(new) == month_of(d)
+                and len(read.fixes) * 2 >= db.count_windows_fixes(d)
+                for new, read in parsed.items()
+            )
+        ]
+        kept = gone.difference(renamed)
         with db.transaction():
-            for document in removed:
+            for document in renamed:
                 db.replace_windows_fixes(document, ())
             for document, result in parsed.items():
                 db.replace_windows_fixes(document, result.fixes)
             records = db.count_windows_fixes()
             newest = db.newest_windows_month()
-            detail = f"{len(listed)} documents, newest {newest}, {records} rows"
+            detail = f"{len(listed) + len(kept)} documents, newest {newest}, {records} rows"
+            if kept:
+                detail += f", {len(kept)} not in Microsoft's list any more and kept"
             dropped: dict[str, int] = {}
             for read in parsed.values():
                 for reason, count in read.dropped.items():
                     _drop(dropped, reason, count)
             if dropped:
-                detail += ", dropped in this sync: " + ", ".join(
+                detail += ", not used in this sync: " + ", ".join(
                     f"{count} with {reason}" for reason, count in sorted(dropped.items())
                 )
-            db.set_sync_state(self.name, cursor=listed, records=records, detail=detail)
+            # The document's own date: one that is older than the list's is read again.
+            cursor = {_READER: READER, **{d: stored[d] for d in kept}, **listed}
+            cursor |= {document: read.changed for document, read in parsed.items()}
+            db.set_sync_state(self.name, cursor=cursor, records=records, detail=detail)
         _clear(cache_dir)
-        return SyncResult(self.name, bool(changed or removed), written, detail)
+        return SyncResult(self.name, bool(changed or renamed), written, detail)
 
     def _document(self, client: SyncClient, path: Path, document: str) -> bytes:
         """One document, from the cache when an interrupted sync left it there."""

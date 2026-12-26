@@ -231,17 +231,25 @@ class HostMatch:
     eol_checked: bool | None = None
     # Windows (matching/windows_missing.py), None on other systems: what was judged of
     # Windows' own updates and of .NET Framework, or why it was not; and the CVEs of the
-    # network's guesses that the login answered ("fixed", "missing", "other_release").
+    # network's guesses that the login answered ("fixed", "missing", "other_release"; in a
+    # scan that was matched twice also "undecided").
     updates: dict[str, Any] | None = None
     dotnet: dict[str, Any] | None = None
     answered: dict[str, str] | None = None
+    # Windows: the build that the network showed, when it cannot be the login's machine.
+    other_build: int | None = None
     # Not stored: support has ended, and the way on is "esu" or "upgrade".
     support_ended: str = ""
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
     def record(self) -> dict[str, object]:
-        windows = {"updates": self.updates, "dotnet": self.dotnet, "answered": self.answered}
+        windows = {
+            "updates": self.updates,
+            "dotnet": self.dotnet,
+            "answered": self.answered,
+            "other_build": self.other_build,
+        }
         return {
             "release": self.release,
             "data": self.data,

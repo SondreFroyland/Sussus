@@ -38,6 +38,7 @@ from sussus.engagement.models import LoadedEngagement
 from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding
+from sussus.matching.distro import HostMatch
 from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -1025,17 +1026,32 @@ def _answer_guesses(
 ) -> None:
     """Drop the network's guesses that a login settled, and note in the host's record
     which those were: a diff must not call them fixed without it."""
+    earlier = {
+        str(r["host"]): (r.get("matching") or {}).get("answered") or {}
+        for r in store.ssh_hosts(scan_id)
+    }
     with VulnDb(vulndb_path, read_only=True) as db:
-        guesses = answer_guesses(db, updates, store.findings(scan_id))
+        guesses = answer_guesses(db, updates, store.findings(scan_id), earlier)
     store.delete_findings(scan_id, guesses.dropped)
     store.save_findings(scan_id, guesses.changed)
     for record in store.ssh_hosts(scan_id):
         host = str(record["host"])
         if host not in updates or not isinstance(record.get("matching"), dict):
             continue
-        matching = record["matching"]
-        answered = (matching.get("answered") or {}) | guesses.answered.get(host, {})
-        store.save_ssh_host(scan_id, host, record | {"matching": matching | {"answered": answered}})
+        matching = record["matching"] | {"answered": guesses.answered.get(host, {})}
+        store.save_ssh_host(scan_id, host, record | {"matching": matching})
+
+
+def _judged_more(earlier: dict[str, Any], match: HostMatch) -> bool:
+    """Whether an earlier round of the scan judged something of a Windows host that this
+    one could not, with a database that has lost a source."""
+    if earlier.get("eol_checked") and not match.eol_checked:
+        return True
+    now = {"updates": match.updates or {}, "dotnet": match.dotnet or {}}
+    return any(
+        (earlier.get(part) or {}).get("checked") and not judged.get("checked")
+        for part, judged in now.items()
+    )
 
 
 def finalize_findings(
@@ -1059,15 +1075,9 @@ def finalize_findings(
                     microsoft = MsrcData(db)
                     logins: dict[str, SshHostResult] = {}
                     # A resumed scan is matched again, perhaps against newer data: what an
-                    # earlier round said of a Windows host goes.
-                    store.delete_findings(
-                        scan_id,
-                        [
-                            f.id
-                            for f in network
-                            if f.plugin_id == OPENSSH_PLUGIN_ID or f.via.startswith("ssh:win-")
-                        ],
-                    )
+                    # earlier round said of a Windows host goes, once this one has judged it.
+                    dropped = [f.id for f in network if f.plugin_id == OPENSSH_PLUGIN_ID]
+                    ssh_matching: list[tuple[dict[str, Any], HostMatch]] = []
                     # Authenticated hosts: packages, kernel and OS end of life
                     # (docs/ssh-auth-scanning.md 6.1, 6.2; docs/ssh-windows.md 6.4). The
                     # host record keeps what matching did, for the report and the diff.
@@ -1078,24 +1088,33 @@ def finalize_findings(
                         if ssh_result.platform == "windows":
                             logins[ssh_result.host] = ssh_result
                             ssh_match, judged = windows_match(microsoft, ssh_result, now)
-                            # The guesses an earlier round answered are gone.
-                            earlier = (record.get("matching") or {}).get("answered")
-                            ssh_match.answered = earlier or {}
+                            earlier = record.get("matching") or {}
+                            if _judged_more(earlier, ssh_match):
+                                continue  # what the earlier round found stands
+                            # The guesses it answered are gone: _answer_guesses reads these.
+                            ssh_match.answered = earlier.get("answered") or {}
                             if judged is not None:
                                 updates[ssh_result.host] = judged
-                            replaced = replaced_by_login(network, ssh_result, ssh_match)
-                            store.delete_findings(scan_id, replaced)
+                            dropped += [
+                                f.id
+                                for f in network
+                                if f.host == ssh_result.host and f.via.startswith("ssh:win-")
+                            ]
+                            dropped += replaced_by_login(network, ssh_result, ssh_match)
                         else:
                             ssh_match = ssh_host_findings(db, ssh_result, now)
                         matched += ssh_match.findings
-                        store.save_ssh_host(
-                            scan_id, record["host"], record | {"matching": ssh_match.record()}
-                        )
+                        ssh_matching.append((record, ssh_match))
                     for h in summary.hosts:
                         matched += openssh_findings(
                             microsoft, h, logins.get(h.address), network, now
                         )
+                    store.delete_findings(scan_id, dropped)
                     store.save_findings(scan_id, matched)
+                    for record, ssh_match in ssh_matching:
+                        store.save_ssh_host(
+                            scan_id, record["host"], record | {"matching": ssh_match.record()}
+                        )
                     # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so
                     # that a confirmed flaw ranks with the exploited ones
                     # (findings/priority.py).

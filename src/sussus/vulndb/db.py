@@ -525,8 +525,11 @@ class VulnDb:
             ),
         )
 
-    def count_windows_fixes(self) -> int:
-        return int(self._db.execute("SELECT COUNT(*) FROM windows_fix").fetchone()[0])
+    def count_windows_fixes(self, document: str = "") -> int:
+        """The Windows rows of one of Microsoft's documents, or of them all."""
+        where, values = ("WHERE document = ?", (document,)) if document else ("", ())
+        query = f"SELECT COUNT(*) FROM windows_fix {where}"  # noqa: S608
+        return int(self._db.execute(query, values).fetchone()[0])
 
     # -- reads (used by the matcher) ----------------------------------------
 
@@ -540,6 +543,13 @@ class VulnDb:
             (release, arch),
         )
         return [WindowsFix(*r) for r in rows]
+
+    def windows_component_cves(self, component: str) -> set[str]:
+        """Every CVE of one part of Windows, on any release."""
+        if not self.has_windows:
+            return set()
+        query = "SELECT DISTINCT cve_id FROM windows_fix WHERE component = ?"
+        return {str(r[0]) for r in self._db.execute(query, (component,))}
 
     def newest_windows_month(self) -> str:
         """The newest month with a Windows row ("2026-12"), "" without any."""
@@ -787,6 +797,8 @@ class VulnDb:
             tables += ("distro_fix", "distro_open")
         if self.has_advisory_cves:
             tables += ("distro_advisory_cve",)
+        if self.has_windows:
+            tables += ("windows_fix",)
         return {
             table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in tables

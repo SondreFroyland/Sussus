@@ -28,11 +28,13 @@ from sussus.matching.windows_missing import (
     UPDATE_PLUGIN_ID,
     HostUpdates,
     MsrcData,
+    answer,
     answer_guesses,
     windows_match,
 )
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_findings, openssh_runs
+from sussus.matching.windows_update import Verdict
 from sussus.plugins.api import Component
 from sussus.scan.runner import ScanSummary
 from sussus.service.scan import finalize_findings
@@ -40,7 +42,7 @@ from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import KevEntry
+from sussus.vulndb.models import Affected, CveRecord, KevEntry
 from sussus.vulndb.sources.cvelist import parse_record
 from sussus.vulndb.sources.eol import parse_dump
 from sussus.vulndb.sources.kev import parse_catalog
@@ -135,7 +137,7 @@ def test_a_server_one_month_behind(db: VulnDb) -> None:
     finding = found(matched)
     assert finding is not None and matched.updates is not None
     assert finding.title == (
-        "Windows security updates after November 2026 are missing (build 20348.5870)"
+        "Windows security updates are missing (build 20348.5870, monthly update of November 2026)"
     )
     # Exploited ones first (by EPSS), then the rest by EPSS: a report shows the first.
     assert finding.cve[:3] == (EXPLOITED[1], EXPLOITED[0], HIGH_EPSS)
@@ -143,7 +145,7 @@ def test_a_server_one_month_behind(db: VulnDb) -> None:
     assert (finding.confidence, finding.port) == (Confidence.CONFIRMED, None)
     assert finding.via == "ssh:win-build"
     assert finding.description.startswith(
-        "Windows Server 2022 Datacenter has the updates up to November 2026. "
+        "Windows Server 2022 Datacenter has the monthly update of November 2026. "
         f"{len(finding.cve)} CVEs are fixed in later updates, 2 of them exploited in the wild"
         f" (CISA KEV): {EXPLOITED[1]}, {EXPLOITED[0]}."
     )
@@ -157,16 +159,29 @@ def test_a_server_one_month_behind(db: VulnDb) -> None:
         "checked": True,
         "reason": "",
         "data_month": "2026-12",
+        "data_ends": False,
         "kind": "ordinary",
         "baseline": None,
         "month": "2026-11",
         "missing": len(finding.cve),
         "exploited": 2,
         "undecided": [],
+        "undecided_exploited": 0,
         "waiting": None,
         "older_not_counted": False,
     }
     assert matched.data is True
+
+
+def test_a_server_without_the_second_update_of_the_month(db: VulnDb) -> None:
+    """December 2026 had an update on the 8th and another on the 10th."""
+    matched, _ = match(db, login(revision=6016))
+    finding = found(matched)
+    assert finding is not None and finding.cve == (EXPLOITED[0],)
+    assert "has the monthly update of December 2026. 1 CVE is fixed in later updates" in (
+        finding.description
+    )
+    assert "updates up to December" not in finding.description + finding.title
 
 
 def test_the_finding_is_another_one_when_more_of_it_is_exploited(db: VulnDb) -> None:
@@ -241,6 +256,71 @@ def test_hotpatched_hosts(db: VulnDb) -> None:
     )
     assert "(build 26100.33650), and restart; then the hotpatches" in finding.remediation
 
+    # Server 2022's hotpatches have ended: the ordinary update is what is left, and it is
+    # newer than the last baseline of a month.
+    packages = (HOTPATCH.format(20348, 5440), ROLLUP.format("20348.5386"))
+    finding = found(match(db, login(revision=5440, packages=packages))[0])
+    assert finding is not None and EXPLOITED[0] in finding.cve
+    assert finding.remediation == (
+        "Run Windows Update until it offers nothing more, and restart. At least KB5143584 (build"
+        " 20348.6019) is needed."
+    )
+
+
+def test_a_package_list_that_was_not_read(db: VulnDb) -> None:
+    host = login(26100, 33922)
+    assert host.windows is not None
+    host.windows.packages = None
+    matched, _ = match(db, host)
+    assert found(matched) is None and matched.updates is not None
+    undecided = matched.updates["undecided"]
+    assert {u["why"] for u in undecided} >= {"kind_unknown"}
+    # The exploited ones first, and counted.
+    assert matched.updates["undecided_exploited"] == 2
+    assert {u["cve"] for u in undecided[:2]} == set(EXPLOITED)
+    host = login(revision=5870)
+    assert host.windows is not None
+    host.windows.packages = None
+    finding = found(match(db, host)[0])
+    assert finding is not None and "its package list could not be read" in finding.evidence.summary
+
+
+def test_a_row_without_its_build_is_never_called_installed(db: VulnDb, tmp_path: Path) -> None:
+    """Microsoft's rows have named the build since May 2021: one that does not says nothing."""
+    data = json.loads((FIXTURES / "msrc" / "2026-Dec.json").read_bytes())
+    for vulnerability in data["Vulnerability"]:
+        for row in vulnerability["Remediations"]:
+            if vulnerability["CVE"] in EXPLOITED:
+                row.pop("FixedBuild", None)
+    body = json.dumps(data).encode()
+    with VulnDb(tmp_path / "v.sqlite") as database:
+        fill(database)
+        with database.transaction():
+            database.replace_windows_fixes("2026-Dec", parse_document("2026-Dec", body).fixes)
+        # Other rows name the build of the same update.
+        finding = found(match(database, login(revision=5870))[0])
+        assert finding is not None and EXPLOITED[1] in finding.cve
+        # No row names the build of this one: open, whatever the host has.
+        _, updates = match(database, login())
+        assert updates is not None
+        assert updates.verdicts[EXPLOITED[0]].why == "no_build"
+        assert updates.verdicts[EXPLOITED[0]].kbs == ("5143584",)
+
+
+def test_data_that_ends_before_the_support_does(db: VulnDb, tmp_path: Path) -> None:
+    with VulnDb(tmp_path / "v.sqlite") as database:
+        fill(database)
+        with database.transaction():
+            for document in ("2026-Nov", "2026-Dec"):
+                fixes = parse_document(
+                    document, (FIXTURES / "msrc" / f"{document}.json").read_bytes()
+                ).fixes
+                left = {f for f in fixes if f.release != "server-2022"}
+                database.replace_windows_fixes(document, left)
+        matched, _ = match(database, login())
+        assert matched.findings == [] and matched.updates is not None
+        assert matched.updates["data_month"] == "2026-10" and matched.updates["data_ends"]
+
 
 def _line(db: VulnDb) -> Any:
     data = MsrcData(db).release("server-2025", "")
@@ -272,7 +352,7 @@ def test_windows_10_with_and_without_extended_updates(db: VulnDb) -> None:
     finding = found(matched)
     ended = found(matched, "windows-eol")
     assert ended is not None and finding is not None
-    assert "This host has no monthly update from after that date" in ended.description
+    assert "This host has no monthly update from after 2025-10-14" in ended.description
     assert "Extended Security Updates (ESU). Enrol the host" in finding.remediation
     # The first update after it comes only with ESU.
     matched = client(6575)
@@ -341,19 +421,80 @@ def test_dotnet_is_judged_from_the_one_package_that_counts(db: VulnDb) -> None:
     # The registry did not say: the package alone.
     finding = found(host(DOTNET.format(4762), release=None), DOTNET_PLUGIN_ID)
     assert finding is not None and finding.confidence is Confidence.PROBABLE
-    # Two versions of one package: the newest, unless a restart is pending.
+    # Two versions of one package: the newest.
     both = (DOTNET_481.format(9310), DOTNET_481.format(9366))
     assert found(host(*both), DOTNET_PLUGIN_ID) is None
-    finding = found(host(*both, restart_pending=True), DOTNET_PLUGIN_ID)
-    assert finding is not None and "update 9310" in finding.title
     matched = host()
     assert matched.dotnet is not None and matched.dotnet["reason"] == "no_package"
 
 
-def test_dotnet_on_server_2016_is_not_checked(db: VulnDb) -> None:
-    matched, _ = match(db, login(14393, 9784, dotnet_release=528049))
+def test_dotnet_with_a_restart_pending(db: VulnDb) -> None:
+    """Either of the two updates in the list may be the one that runs."""
+
+    def host(*numbers: int) -> tuple[HostMatch, HostUpdates]:
+        packages = (ROLLUP.format("20348.6019"), *(DOTNET_481.format(n) for n in numbers))
+        result = login(packages=packages, dotnet_release=533325, restart_pending=True)
+        matched, updates = match(db, result)
+        assert updates is not None and matched.dotnet is not None
+        return matched, updates
+
+    matched, updates = host(9310, 9366)
+    assert found(matched, DOTNET_PLUGIN_ID) is None and matched.dotnet is not None
+    assert (matched.dotnet["revision"], matched.dotnet["older_revision"]) == (9366, 9310)
+    assert {"cve": EXPLOITED_DOTNET, "why": "restart", "kbs": ["5137284"]} in (
+        matched.dotnet["undecided"]
+    )
+    assert updates.dotnet[EXPLOITED_DOTNET] == "undecided"
+    # What even the newest one lacks is missing.
+    matched, _ = host(9310, 9347)
+    finding = found(matched, DOTNET_PLUGIN_ID)
+    assert finding is not None and EXPLOITED_DOTNET in finding.cve
+    assert "The list also holds update 9310, and a restart is pending" in finding.evidence.summary
+
+
+@pytest.mark.parametrize(
+    ("release", "reason"),
+    [(528049, "not_on_this_release"), (None, "not_on_this_release"), (461814, "in_windows")],
+)
+def test_dotnet_on_server_2016(db: VulnDb, release: int | None, reason: str) -> None:
+    matched, _ = match(db, login(14393, 9784, dotnet_release=release))
     assert matched.dotnet is not None
-    assert (matched.dotnet["checked"], matched.dotnet["reason"]) == (False, "not_on_this_release")
+    assert (matched.dotnet["checked"], matched.dotnet["reason"]) == (False, reason)
+
+
+def test_dotnet_products_without_a_processor(db: VulnDb) -> None:
+    """How Microsoft has named the client's products since August 2026."""
+
+    def client(build: int, revision: int, number: int, package: str) -> HostMatch:
+        packages = (ROLLUP.format(f"{build}.{revision}"), package.format(number))
+        release = 533325 if package == DOTNET_481 else 528449
+        result = login(build, revision, packages, kind="Client", edition="Enterprise",
+                       dotnet_release=release)  # fmt: skip
+        return match(db, result)[0]
+
+    for matched in (client(26200, 10253, 9347, DOTNET_481), client(19045, 7940, 4806, DOTNET)):
+        finding = found(matched, DOTNET_PLUGIN_ID)
+        assert finding is not None and EXPLOITED_DOTNET in finding.cve
+    matched = client(26200, 10253, 9366, DOTNET_481)
+    assert found(matched, DOTNET_PLUGIN_ID) is None
+    assert matched.dotnet is not None and matched.dotnet["checked"]
+
+
+def test_dotnet_without_rows_for_the_version_is_not_judged(db: VulnDb, tmp_path: Path) -> None:
+    with VulnDb(tmp_path / "v.sqlite") as database:
+        fill(database)
+        with database.transaction():
+            for path in sorted((FIXTURES / "msrc").glob("*-*.json")):
+                fixes = parse_document(path.stem, path.read_bytes()).fixes
+                left = {f for f in fixes if f.kind != "dotnet-4.8.1"}
+                database.replace_windows_fixes(path.stem, left)
+        packages = (ROLLUP.format("20348.6019"), DOTNET_481.format(9310))
+        matched, _ = match(database, login(packages=packages, dotnet_release=533325))
+        assert matched.dotnet is not None
+        assert (matched.dotnet["checked"], matched.dotnet["reason"]) == (
+            False,
+            "release_not_covered",
+        )
 
 
 # -- the network's guesses ---------------------------------------------------------------
@@ -403,6 +544,111 @@ def test_a_login_answers_the_guesses(db: VulnDb) -> None:
     assert finding is not None and "CVE-2025-59287" in finding.cve
     # Older than Microsoft's first build here: the login cannot say of the older flaws.
     assert "CVE-2020-1472" not in dropped
+
+
+def windows_10_ltsc() -> SshHostResult:
+    return login(19044, 7940, kind="Client", edition="EnterpriseS")
+
+
+def kev_guess(cve: str, build: str = "10.0.20348") -> Finding:
+    said = f"The SMB2 NTLM challenge on port 445 reports Windows {build} (Windows x);"
+    return Finding(
+        id=cve,
+        host=ADDRESS,
+        port=445,
+        plugin_id=KEV_PLUGIN_ID,
+        via="windows-version",
+        title=cve,
+        severity=Severity.HIGH,
+        severity_source="x",
+        cve=(cve,),
+        confidence=Confidence.POSSIBLE,
+        evidence=Evidence(summary=f"{said} the record lists it."),
+        remediation="Install the update.",
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+
+
+def test_what_the_login_says_is_said_once(db: VulnDb, tmp_path: Path) -> None:
+    """A scan that is matched again, against newer data, replaces what it wrote."""
+    guess = kev_guess("CVE-2021-34527")
+    _, updates = match(db, login())
+    assert updates is not None
+    updates.verdicts["CVE-2021-34527"] = Verdict("missing")
+    (before,) = answer_guesses(db, {ADDRESS: updates}, [guess]).changed
+    assert "From the login: the host lacks the update." in before.evidence.summary
+    assert before.remediation == guess.remediation
+    del updates.verdicts["CVE-2021-34527"]  # the cut copy has no row for it
+    said = answer_guesses(db, {ADDRESS: updates}, [before])
+    (first,) = said.changed
+    assert first.evidence.summary.count("From the login:") == 1
+    assert "From the login: the host has the update. Microsoft asks for more" in (
+        first.evidence.summary
+    )
+    # The host has the update: what is left to do is told instead.
+    assert "NoWarningNoElevationOnInstall" in first.remediation
+    assert answer_guesses(db, {ADDRESS: updates}, [first]).changed == []
+
+    host = login(26100, 33922)
+    assert host.windows is not None
+    host.windows.packages = None
+    _, said = answered(db, host, [kev_guess(EXPLOITED[0], "10.0.26100")])
+    (kept,) = said.changed
+    assert "look for KB5143580 or KB5143588 on the host" in kept.evidence.summary
+
+
+def test_the_summary_says_what_is_left_to_do(db: VulnDb) -> None:
+    text = "They matter once an attacker has an account on the host. CVE-2021-36934, CVE-2018-8120."
+    changes = {"plugin_id": KEV_OTHER_PLUGIN_ID, "cve": (), "description": text}
+    summary = kev_guess("CVE-2021-36934", "10.0.17763").model_copy(update=changes)
+    _, updates = match(db, login(14393, 9784))
+    assert updates is not None
+    updates.info.build = 17763
+    updates.verdicts |= {"CVE-2021-36934": Verdict("fixed"), "CVE-2018-8120": Verdict("fixed")}
+    said = answer_guesses(db, {ADDRESS: updates}, [summary])
+    (left,) = said.changed
+    assert other_parts(left.description).cves == ("CVE-2021-36934",)
+    assert "From the login: CVE-2021-36934: the host has the update." in left.evidence.summary
+    assert left.remediation.startswith("Delete the shadow copies made before the update")
+
+
+def test_the_settings_of_a_flaw_count_on_every_release_with_the_same_files(db: VulnDb) -> None:
+    """The network calls Windows 11 23H2 22621, which is 22H2, and the record names that."""
+    _, updates = match(db, login(26200, 10253, kind="Client", edition="Enterprise"))
+    assert updates is not None
+    affected = tuple(
+        Affected("cvelist", "a", "microsoft", "windows", raw_product=f"Windows {name}")
+        for name in ("11 Version 24H2",)
+    )
+    record = CveRecord(cve_id="CVE-2021-34527", published="2021-07-02", affected=affected)
+    assert answer(updates, record) == ""
+    # Any other flaw of 24H2 is not one of 25H2, for which Microsoft would have a row.
+    other = CveRecord(cve_id="CVE-2021-0001", published="2021-07-02", affected=affected)
+    assert answer(updates, other) == "other_release"
+
+
+def test_an_earlier_round_is_answered_again(db: VulnDb) -> None:
+    _, updates = match(db, login(revision=5870))
+    assert updates is not None
+    earlier = {EXPLOITED[0]: "fixed", "CVE-2021-34527": "fixed", "CVE-1999-0001": "other_release"}
+    said = answer_guesses(db, {ADDRESS: updates}, [], {ADDRESS: earlier, "192.0.2.11": earlier})
+    # The database has no record of the first one: without it nothing can be said again.
+    assert said.answered == {
+        ADDRESS: {
+            EXPLOITED[0]: "missing" if db.cve(EXPLOITED[0]) else "fixed",
+            "CVE-2021-34527": "undecided" if db.cve("CVE-2021-34527") else "fixed",
+            "CVE-1999-0001": "other_release",
+        }
+    }
+
+
+def test_a_flaw_of_the_openssh_server_is_not_answered_by_the_build(db: VulnDb) -> None:
+    """Windows adds the server at an older version than its own build."""
+    _, updates = match(db, login())
+    assert updates is not None and updates.verdicts[HIGH_EPSS].answer == "fixed"
+    record = CveRecord(cve_id=HIGH_EPSS, published="2026-12-08")
+    assert answer(updates, record) == ""
 
 
 def test_guesses_stay_when_the_login_is_another_machine(db: VulnDb) -> None:
@@ -491,6 +737,31 @@ def ssh_host(version: str = "for_Windows_8.1", product: str = "OpenSSH") -> Host
                                                    version=version), SMB))  # fmt: skip
 
 
+def test_openssh_where_windows_has_no_server_of_its_own(db: VulnDb) -> None:
+    old = login(14393, 9784, openssh_packages=())
+    for signed_in, network in ((None, "10.0.14393"), (None, "6.3.9600"), (old, "10.0.14393")):
+        (finding,) = openssh_findings(
+            MsrcData(db), ssh_host(), signed_in, seen_version(network), NOW
+        )
+        assert finding.cve == () and "github.com" in finding.remediation
+        assert "comes with Windows" not in finding.remediation
+        assert "Windows updates" not in finding.remediation
+        assert "October 2024" not in finding.description
+
+
+def test_openssh_on_releases_that_share_their_files(db: VulnDb) -> None:
+    """Windows 10 22H2 shows build 19041 over the network, and rows stop with the support."""
+    data = MsrcData(db)
+    (network,) = openssh_findings(data, ssh_host(), None, seen_version("10.0.19041"), NOW)
+    (signed_in,) = openssh_findings(data, ssh_host(), windows_10_ltsc(), [], NOW)
+    assert HIGH_EPSS in network.cve and set(network.cve) == set(signed_in.cve)
+    assert f"Microsoft lists {len(network.cve)} flaws fixed in its own server" in (
+        network.description
+    )
+    # The id is the same with and without a login, and whatever is exploited now is in it.
+    assert network.id == signed_in.id
+
+
 def seen_version(build: str) -> list[Finding]:
     return [
         Finding(
@@ -556,7 +827,14 @@ def test_other_ssh_servers(db: VulnDb, product: str, version: str) -> None:
     host = ssh_host(version, product)
     assert openssh_findings(MsrcData(db), host, None, [], NOW) == []
     (run,) = openssh_runs(host)
-    assert run.status == ("ran" if product else "no_result") and run.port == 22
+    # Many network devices have an SSH server that Nmap has no name for.
+    assert run.status == ("ran" if product else "not_run") and run.port == 22
+
+
+def test_a_server_without_a_product_whose_banner_was_read() -> None:
+    server = Service(port=22, name="ssh", banner="SSH-2.0-ROSSSH")
+    (run,) = openssh_runs(Host(address=ADDRESS, services=(server,)))
+    assert (run.status, run.detail) == ("ran", "")
 
 
 # -- through the stage after a scan ------------------------------------------------------
@@ -589,4 +867,32 @@ def test_a_scan_ends_with_the_login_and_the_network_agreeing(db: VulnDb, tmp_pat
     again = finalize_findings(summary, scan, path, db.path)
     assert {f.id for f in again.findings} == {f.id for f in outcome.findings}
     assert store.ssh_hosts(scan)[0]["matching"] == record["matching"]
+
+    # With a database that has lost Microsoft's data, the earlier round stands: its guesses
+    # are gone, and nothing else would name the flaws.
+    with VulnDb(tmp_path / "less.sqlite") as less:
+        fill(less, msrc=False)
+    poorer = finalize_findings(summary, scan, path, tmp_path / "less.sqlite")
+    assert poorer.error is None
+    assert UPDATE_PLUGIN_ID in {f.plugin_id for f in poorer.findings}
+    assert store.ssh_hosts(scan)[0]["matching"] == record["matching"]
+    store.close()
+
+
+def test_a_login_on_another_machine_is_said_so(db: VulnDb, tmp_path: Path) -> None:
+    path = tmp_path / "e.sqlite"
+    store = EngagementStore(path)
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    host = ssh_host("for_Windows_9.5")
+    store.save_host(scan, host)
+    seen = [*guesses(db, "10.0.14393", SERVER), *seen_version("10.0.14393")]
+    store.save_findings(scan, seen)
+    store.save_ssh_host(scan, ADDRESS, login().record())
+    summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[host])
+    outcome = finalize_findings(summary, scan, path, db.path)
+    assert {f.id for f in seen} <= {f.id for f in outcome.findings}
+    (record,) = store.ssh_hosts(scan)
+    assert record["matching"]["other_build"] == 14393
+    (note,) = [n for n in record["matching"]["notes"] if "another machine" in n]
+    assert "14393" in note
     store.close()

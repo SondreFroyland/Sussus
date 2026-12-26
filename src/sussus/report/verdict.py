@@ -6,12 +6,15 @@ show the same thing.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 from sussus.discovery.models import Host
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, assess
+from sussus.matching.windows_gaps import windows_gaps
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
 
 
@@ -60,12 +63,16 @@ def assess_hosts(
     runs: list[CheckRun],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
+    ssh_hosts: Iterable[dict[str, Any]] = (),
 ) -> list[HostVerdict]:
     counted = open_findings(findings, triage)
-    return [
-        HostVerdict(host, assess(host, counted, runs), overrides.get(host.address))
-        for host in hosts
-    ]
+    logins = {str(record.get("host")): record for record in ssh_hosts}
+    verdicts = []
+    for host in hosts:
+        untold = windows_gaps(host, logins.get(host.address))
+        suggested = assess(host, counted, runs, untold)
+        verdicts.append(HostVerdict(host, suggested, overrides.get(host.address)))
+    return verdicts
 
 
 def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[HostVerdict]:
@@ -76,4 +83,5 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
         store.check_runs(scan_id),
         store.active_triage(today),
         store.verdicts(scan_id),
+        store.ssh_hosts(scan_id),
     )

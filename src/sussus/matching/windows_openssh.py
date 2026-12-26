@@ -30,7 +30,13 @@ from sussus.findings.models import (
 from sussus.matching.distro import _rate
 from sussus.matching.windows import VIA_PLUGIN_ID, Release, releases_for
 from sussus.matching.windows_host import host_release
-from sussus.matching.windows_missing import MsrcData, _exploited, _ranked
+from sussus.matching.windows_missing import (
+    MsrcData,
+    _exploited,
+    _ranked,
+    build_number,
+    siblings,
+)
 from sussus.matching.windows_update import processor
 from sussus.ssh.inventory import SshHostResult
 
@@ -58,8 +64,8 @@ def openssh_runs(host: Host) -> list[CheckRun]:
             port=s.port,
             proto=s.proto,
             plugin_id=PLUGIN_ID,
-            status="ran" if s.product else "no_result",
-            detail="" if s.product else "the server's name was not read",
+            status="ran" if s.product or "SSH-" in s.banner else "not_run",
+            detail="" if s.product or "SSH-" in s.banner else "the server's name was not read",
         )
         for s in host.services
         if s.proto == "tcp" and s.state == "open" and s.name == "ssh"
@@ -98,11 +104,16 @@ def _seen_release(host: Host, findings: Iterable[Finding]) -> list[Release]:
 
 
 def _listed(data: MsrcData, releases: list[Release], arch: str) -> tuple[str, ...]:
-    """The flaws Microsoft names for its server on every release the host can be."""
+    """The flaws Microsoft names for its server on every release the host can be. Releases
+    that share their files have the same server: the rows of each are only as long as its
+    support, and the network shows the lowest build of them."""
     each = []
     for release in releases:
-        rows = data.release(release.key, arch if release.family == "client" else "")
-        each.append(frozenset(rows.openssh) if rows is not None else frozenset())
+        cves: frozenset[str] = frozenset()
+        for sibling in siblings(release):
+            rows = data.release(sibling.key, arch if sibling.family == "client" else "")
+            cves |= frozenset(rows.openssh if rows is not None else ())
+        each.append(cves)
     return tuple(sorted(frozenset.intersection(*each))) if each else ()
 
 
@@ -134,9 +145,11 @@ def _finding(
         "Install the current Windows updates and restart the sshd service: the server's version"
         " must then begin with 9.5 or higher (the file C:\\Windows\\System32\\OpenSSH\\sshd.exe)."
     )
+    # Windows Server 2016 has no OpenSSH server of its own (docs/data-sources.md).
+    none_in_windows = bool(releases) and all(build_number(r) <= 14393 for r in releases)
     replace = (
-        f"A server from {_GITHUB} is not updated by Windows Update: install its newest release,"
-        " or remove it and use the server that comes with Windows."
+        f"A server from {_GITHUB} is not updated by Windows Update: install its newest release"
+        + ("." if none_in_windows else ", or remove it and use the server that comes with Windows.")
     )
     cause = {
         (
@@ -149,11 +162,13 @@ def _finding(
         (False, True): "The host's package list holds Windows' own OpenSSH server.",
     }.get(
         (github, windows_own),
-        "It is either Windows' own server, which has then had no update since October 2024, or"
+        f"This release of Windows has no OpenSSH server of its own, so this one is from {_GITHUB}."
+        if none_in_windows
+        else "It is either Windows' own server, which has then had no update since October 2024, or"
         f" an old release of {_GITHUB}.",
     )
     flaws = (
-        f" Microsoft has fixed {len(cves)} flaws in Windows' own server since then"
+        f" For this Windows, Microsoft lists {len(cves)} flaws fixed in its own server since then"
         f"{_exploited(data, exploited)}."
         if cves
         else ""
@@ -164,7 +179,7 @@ def _finding(
             service.proto,
             service.port,
             PLUGIN_ID,
-            f"{shown}/{','.join(sorted(exploited))}",
+            f"{shown}/{','.join(data.openssh_exploited)}",
         ),
         host=host.address,
         hostname=host.hostnames[0] if host.hostnames else None,
@@ -187,10 +202,16 @@ def _finding(
             excerpt="\n".join(info.openssh_packages or ()) if info is not None else "",
         ),
         description=(
-            f"Windows adds the OpenSSH server at its original version, and only a later Windows"
+            cause
+            if none_in_windows
+            else "Windows adds the OpenSSH server at its original version, and only a later Windows"
             f" update brings it up to date. {cause}{flaws}"
         ),
-        remediation=replace if github else update if windows_own else f"{update} {replace}",
+        remediation=replace
+        if github or none_in_windows
+        else update
+        if windows_own
+        else f"{update} {replace}",
         references=(
             Reference(
                 url="https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-overview",

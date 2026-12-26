@@ -15,14 +15,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from sussus.vulndb.models import WindowsFix
+from sussus.vulndb.sources.msrc import FIRST_BUILD_MONTH
 
-# Microsoft put a build in nearly every row from this month on. A host at or above the
-# first build of its release since then has every older fix (docs/data-sources.md).
-FIRST_MONTH = "2021-05"
 # Updates of the recovery environment and of the Secure Boot list: their rows name a
 # build, but the host's revision does not tell whether they are installed.
 _NOT_THE_REVISION = frozenset({"5012170", "5042320", "5042322", "5046399", "5046400"})
@@ -33,7 +31,9 @@ type Answer = Literal["fixed", "missing", "undecided"]
 @dataclass(frozen=True, slots=True)
 class Verdict:
     answer: Answer
-    why: str = ""  # undecided: "separate", "not_in_hotpatch", "hotpatch_only", "elsewhere"
+    # undecided: "separate", "not_in_hotpatch", "hotpatch_only", "elsewhere", "no_build",
+    # "kind_unknown"
+    why: str = ""
     kbs: tuple[str, ...] = ()  # the updates to look for when undecided
 
 
@@ -48,6 +48,7 @@ class Fix:
     hotpatch: set[tuple[int, str]] = field(default_factory=set)
     separate: set[tuple[int, str]] = field(default_factory=set)
     elsewhere: set[str] = field(default_factory=set)  # KBs the host's revision says nothing of
+    unbuilt: set[str] = field(default_factory=set)  # KBs whose rows lack the build they should have
 
     def last(self, kind: Literal["ordinary", "hotpatch", "separate"]) -> int | None:
         """The revision from which the fix is in: a later row can complete an earlier fix."""
@@ -67,12 +68,14 @@ class Monthly:
 @dataclass(slots=True)
 class UpdateLine:
     fixes: dict[str, Fix]
-    older: frozenset[str]  # CVEs whose rows name a KB but no build
+    older: frozenset[str]  # CVEs whose rows, from before FIRST_BUILD_MONTH, name no build
     ordinary: tuple[Monthly, ...]  # by month
     hotpatches: tuple[Monthly, ...]
     baselines: tuple[int, ...]  # ordinary updates with no hotpatch beside them, ascending
     beside: dict[int, int]  # ordinary revision -> the hotpatch beside it
-    first: int | None  # the first revision listed since FIRST_MONTH
+    # The first revision listed since FIRST_BUILD_MONTH: a host at or above it has every
+    # older fix (docs/data-sources.md, "KB-only rows").
+    first: int | None
 
     @property
     def newest_month(self) -> str:
@@ -111,10 +114,13 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
     fixes: dict[str, Fix] = {}
     standalone: set[str] = set()
     older: set[str] = set()
-    rows = [r for r in rows if not r.kind.startswith("dotnet")]
+    rows = _with_builds([r for r in rows if not r.kind.startswith("dotnet")])
     for r in rows:
         if not r.revision:
-            older.add(r.cve_id)
+            if r.month < FIRST_BUILD_MONTH:
+                older.add(r.cve_id)
+            else:
+                fixes.setdefault(r.cve_id, Fix()).unbuilt.add(r.kb)
         elif r.kind == "servicing" or r.kb in _NOT_THE_REVISION:
             fixes.setdefault(r.cve_id, Fix()).elsewhere.add(r.kb)
         elif r.kind == "standalone":
@@ -132,12 +138,17 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
                     fixes.setdefault(cve, Fix()), "separate" if kb in separate else kind
                 )
                 updates.add((revision, kb))
+    for fix in fixes.values():  # the same update can have its build in another row
+        fix.unbuilt -= {kb for _, kb in fix.ordinary | fix.hotpatch | fix.separate}
     beside, baselines = _pairs(fixes.values())
     months = [r.revision for r in rows if r.kind == "ordinary" and r.revision]
     recent = [
         r.revision
         for r in rows
-        if r.kind == "ordinary" and r.revision and r.month >= FIRST_MONTH and r.kb not in separate
+        if r.kind == "ordinary"
+        and r.revision
+        and r.month >= FIRST_BUILD_MONTH
+        and r.kb not in separate
     ]
     return UpdateLine(
         fixes=fixes,
@@ -148,6 +159,22 @@ def update_line(rows: Iterable[WindowsFix]) -> UpdateLine:
         beside=beside,
         first=min(recent or months, default=None),
     )
+
+
+def _with_builds(rows: list[WindowsFix]) -> list[WindowsFix]:
+    """A row that lacks its build gets the one that the release's other rows name for the
+    same update, where they agree."""
+    builds: dict[str, set[tuple[str, int]]] = {}
+    for r in rows:
+        if r.revision:
+            builds.setdefault(r.kb, set()).add((r.kind, r.revision))
+    whole = []
+    for r in rows:
+        if not r.revision and r.month >= FIRST_BUILD_MONTH and len(builds.get(r.kb, ())) == 1:
+            ((kind, revision),) = builds[r.kb]
+            r = replace(r, kind=kind, revision=revision)
+        whole.append(r)
+    return whole
 
 
 def _separate(ordinary: dict[_Key, set[str]]) -> set[str]:
@@ -189,9 +216,16 @@ def _pairs(fixes: Iterable[Fix]) -> tuple[dict[int, int], tuple[int, ...]]:
 
 
 def _monthly(table: dict[_Key, set[str]], separate: set[str]) -> tuple[Monthly, ...]:
+    # A later document can list an update again, and a month without an update of its own
+    # would then take an old one for it. An update belongs to the month that names most
+    # CVEs for it.
+    home: dict[tuple[int, str], tuple[int, str]] = {}
+    for (month, revision, kb), cves in sorted(table.items()):
+        if len(cves) > home.get((revision, kb), (0, ""))[0]:
+            home[(revision, kb)] = (len(cves), month)
     best: dict[str, tuple[int, int, str]] = {}
     for (month, revision, kb), cves in table.items():
-        if kb not in separate:
+        if kb not in separate and home[(revision, kb)][1] == month:
             best[month] = max(best.get(month, (0, 0, "")), (len(cves), revision, kb))
     return tuple(Monthly(m, revision, kb) for m, (_, revision, kb) in sorted(best.items()))
 
@@ -202,9 +236,18 @@ def judge(line: UpdateLine, cve: str, revision: int, baseline: int | None = None
     ``revision`` is the host's. ``baseline`` is given for a hotpatched host only.
     """
     fix = line.fixes[cve]
+    verdict = _judge(line, fix, revision, baseline)
+    if fix.unbuilt and verdict.answer == "fixed":
+        return Verdict("undecided", "no_build", tuple(sorted(fix.unbuilt)))
+    return verdict
+
+
+def _judge(line: UpdateLine, fix: Fix, revision: int, baseline: int | None) -> Verdict:
     ordinary, hotpatch = fix.last("ordinary"), fix.last("hotpatch")
     separate = fix.last("separate")
     if ordinary is None and hotpatch is None and separate is None:
+        if fix.unbuilt:
+            return Verdict("undecided", "no_build", tuple(sorted(fix.unbuilt)))
         return Verdict("undecided", "elsewhere", tuple(sorted(fix.elsewhere)))
     if baseline is None:
         needed = ordinary if ordinary is not None else separate

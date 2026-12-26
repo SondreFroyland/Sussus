@@ -157,7 +157,7 @@ def housekeeping(
     no_login: Mapping[str, str] | None = None,
 ) -> None:
     """Problems worth a notice even when nothing changed. ``no_login``: hosts the scan was
-    set up to log in to and could not, with the result."""
+    set up to log in to and could not, with the result, or where the login broke off."""
     if status and status != "completed":
         notice.problems.append(f"the scan ended as '{status}'")
     if incomplete:
@@ -168,7 +168,7 @@ def housekeeping(
         hosts = [f"{host} ({why.replace('_', ' ')})" for host, why in sorted(no_login.items())]
         more = len(hosts) - 10
         notice.problems.append(
-            f"no SSH login on {len(hosts)} host(s): "
+            f"no complete SSH login on {len(hosts)} host(s): "
             + ", ".join(hosts[:10])
             + (f" and {more} more" if more > 0 else "")
         )

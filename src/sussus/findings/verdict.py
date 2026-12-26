@@ -15,7 +15,8 @@ The suggestion, first rule that applies:
    at any confidence, which takes in a critical version match that is only
    possible (the patch level is unknown); or a coverage gap: the host's scan
    stopped early, or a check reached a service but could not tell
-   (``no_result``) or failed (``error``). A host that could not be fully
+   (``no_result``) or failed (``error``), or the updates of a Windows host are
+   not known (``matching/windows_gaps.py``). A host that could not be fully
    checked is never called "most likely not vulnerable".
 3. **likely_not_vulnerable**: nothing above; only low and informational
    findings, or none, on a host checked to the end.
@@ -70,11 +71,14 @@ def _examples(findings: Iterable[Finding]) -> tuple[str, ...]:
     return tuple(titles[:MAX_EXAMPLES])
 
 
-def assess(host: Host, findings: Iterable[Finding], runs: Iterable[CheckRun]) -> Assessment:
+def assess(
+    host: Host, findings: Iterable[Finding], runs: Iterable[CheckRun], untold: Iterable[str] = ()
+) -> Assessment:
     """The suggested level for ``host``.
 
     ``findings`` are the scan's open findings (false positives already left
-    out); only those on ``host`` are read, and the same for ``runs``."""
+    out); only those on ``host`` are read, and the same for ``runs``. ``untold``: checks
+    of ``host`` without a check run that could not tell."""
     mine = [f for f in findings if f.host == host.address]
     serious_firm = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
     kev_firm = [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious_firm]
@@ -98,9 +102,10 @@ def assess(host: Host, findings: Iterable[Finding], runs: Iterable[CheckRun]) ->
         reasons.append(Reason("notable", len(notable), _examples(notable)))
     if not host.complete:
         reasons.append(Reason("host_incomplete", 1, (host.note,) if host.note else ()))
-    if gaps:
-        named = tuple(dict.fromkeys(f"{r.plugin_id} ({r.port})" for r in gaps))
-        reasons.append(Reason("check_gaps", len(gaps), named[:MAX_EXAMPLES]))
+    named = [f"{r.plugin_id} ({r.port})" for r in gaps] + list(untold)
+    if named:
+        examples = tuple(dict.fromkeys(named))[:MAX_EXAMPLES]
+        reasons.append(Reason("check_gaps", len(named), examples))
     if reasons:
         return Assessment("somewhat_vulnerable", tuple(reasons))
     return Assessment("likely_not_vulnerable")

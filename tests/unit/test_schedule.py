@@ -24,6 +24,7 @@ from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service.schedule import (
     ScheduleSetup,
+    _login_problems,
     _seen_at_last_login,
     add_schedule,
     remove_schedule,
@@ -441,13 +442,24 @@ def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> 
 
 
 def _ssh_run(
-    store: EngagementStore, status: str, findings: list[Finding], **matching: Any
+    store: EngagementStore,
+    status: str,
+    findings: list[Finding],
+    broken: str | None = None,
+    **matching: Any,
 ) -> ScanSnapshot:
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
     store.update_scan_info(scan, schedule="nightly")
     store.save_host(scan, Host(address=SSH_HOST, services=(Service(port=22, name="ssh"),)))
     store.save_findings(scan, findings)
-    record: dict[str, object] = {"host": SSH_HOST, "status": status, "matching": matching}
+    record: dict[str, object] = {
+        "host": SSH_HOST,
+        "status": status,
+        "platform": "windows",
+        "windows": {"build": 20348},
+        "commands": [{"id": "win-ubr", "error": broken}],
+        "matching": {"updates": {"checked": status == "ok" and not broken}} | matching,
+    }
     store.save_ssh_host(scan, SSH_HOST, record)
     return ScanSnapshot.from_store(store, scan)
 
@@ -467,7 +479,7 @@ def _ssh_finding(key: str, plugin_id: str, via: str, *cves: str) -> Finding:
         severity_source="x",
         cve=cves,
         confidence=Confidence.PROBABLE,
-        evidence=Evidence(summary="x."),
+        evidence=Evidence(summary="NTLM on port 445 reports Windows 10.0.20348 (Windows x)."),
         first_seen=local(1),
         last_seen=local(1),
     )
@@ -504,6 +516,22 @@ def test_a_failed_login_makes_nothing_look_new(tmp_path: Path) -> None:
     alone.close()
 
 
+def test_a_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    missing = _ssh_finding("missing", "windows-update-missing", "ssh:win-build", "CVE-2026-1")
+    guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
+    first = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
+    second = _ssh_run(store, "ok", [guess], "connection_lost")
+    assert _told(store, first, second) == []
+    assert _login_problems(first) == {}
+    assert _login_problems(second) == {SSH_HOST: "win-ubr: connection_lost"}
+    # Two in a row: the last whole login counts.
+    third = _ssh_run(store, "ok", [guess], "connection_lost")
+    fourth = _ssh_run(store, "ok", [missing], answered={"CVE-2026-2": "fixed"})
+    assert _told(store, third, fourth) == []
+    store.close()
+
+
 def test_a_failed_login_is_a_problem_worth_a_notice() -> None:
     item = notice.Notice(local(3), "E", "nightly")
     notice.housekeeping(
@@ -516,6 +544,7 @@ def test_a_failed_login_is_a_problem_worth_a_notice() -> None:
         no_login={"192.0.2.11": "host_key_mismatch", SSH_HOST: "auth_failed"},
     )
     assert item.problems == [
-        "no SSH login on 2 host(s): 192.0.2.10 (auth failed), 192.0.2.11 (host key mismatch)"
+        "no complete SSH login on 2 host(s): 192.0.2.10 (auth failed), 192.0.2.11 (host key"
+        " mismatch)"
     ]
     assert item.kind == "problem" and item.worth_telling

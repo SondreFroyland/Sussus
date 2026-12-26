@@ -175,7 +175,8 @@ def build_report(
 
     hosts = store.hosts(scan_id)
     runs = store.check_runs(scan_id)
-    verdicts = assess_hosts(hosts, findings, runs, decisions, store.verdicts(scan_id))
+    ssh_hosts = store.ssh_hosts(scan_id)
+    verdicts = assess_hosts(hosts, findings, runs, decisions, store.verdicts(scan_id), ssh_hosts)
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -194,6 +195,6 @@ def build_report(
         diff=diff,
         check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
         web_targets=store.web_targets(scan_id),
-        ssh_hosts=store.ssh_hosts(scan_id),
+        ssh_hosts=ssh_hosts,
         verdicts=verdicts,
     )

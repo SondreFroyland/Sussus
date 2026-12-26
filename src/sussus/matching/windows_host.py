@@ -22,6 +22,8 @@ from sussus.matching.eol import _date, _is_eol
 from sussus.matching.windows import (
     EOL_PLUGIN_ID,
     EOL_SEVERITY_SOURCE,
+    KEV_OTHER_PLUGIN_ID,
+    KEV_PLUGIN_ID,
     RELEASES,
     VIA_PLUGIN_ID,
     Release,
@@ -277,14 +279,17 @@ def host_findings(
     return match
 
 
+# The findings about the Windows that the network showed.
+_NAMES_A_BUILD = frozenset({VIA_PLUGIN_ID, EOL_PLUGIN_ID, KEV_PLUGIN_ID, KEV_OTHER_PLUGIN_ID})
 _FINDING_BUILD = re.compile(
-    r" reports Windows [0-9]+\.[0-9]+\.([0-9]+) \(|^The host's registry says build ([0-9]+)"
+    r" reports Windows (?:version )?[0-9]+\.[0-9]+\.([0-9]+)\b"
+    r"|^The host's registry says build ([0-9]+)"
 )
 
 
 def _finding_build(f: Finding) -> int | None:
-    """The Windows build an end-of-life finding was made from (20348), None when it does
-    not say: from the evidence the network check or the login wrote."""
+    """The Windows build a finding was made from (20348), None when it does not say: from
+    the evidence the network check or the login wrote."""
     found = _FINDING_BUILD.search(f.evidence.summary)
     return int(found[1] or found[2]) if found else None
 
@@ -309,19 +314,23 @@ def replaced_by_login(
 ) -> list[str]:
     """The ids of the host's end-of-life findings from the network that the login
     answers. They stay when the two show builds that cannot be one machine: the SSH
-    port then leads to another one, and ``match`` gets a note."""
-    if result.windows is None or not match.release:
+    port then leads to another one, and ``match`` gets the build and a note."""
+    if result.windows is None:
         return []
     dropped = []
     for f in network:
-        if (f.host, f.plugin_id, f.via) != (result.host, EOL_PLUGIN_ID, VIA_PLUGIN_ID):
+        if f.host != result.host or f.plugin_id not in _NAMES_A_BUILD or f.via.startswith("ssh:"):
             continue
         seen = _finding_build(f)
         if seen is not None and not same_files(seen, result.windows.build):
-            match.notes.append(
-                f"port {f.port} shows Windows build {seen}, the login build"
-                f" {result.windows.build}: the SSH port may lead to another machine"
-            )
+            if match.other_build is None:
+                match.other_build = seen
+                match.notes.append(
+                    f"port {f.port} shows Windows build {seen}, the login build"
+                    f" {result.windows.build}: the SSH port may lead to another machine"
+                )
+            continue
+        if f.plugin_id != EOL_PLUGIN_ID or not match.release:
             continue
         # The login knows which release it is. When it could not judge that release's
         # support, it still answers a finding about another one.

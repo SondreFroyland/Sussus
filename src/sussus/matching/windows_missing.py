@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import Literal
 
 from sussus.findings.models import Confidence, Evidence, Finding, Reference
 from sussus.matching.distro import HostMatch, _rate
@@ -25,9 +26,11 @@ from sussus.matching.windows import (
     DIRECT_TESTS,
     KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
+    RELEASES,
     Release,
     names_release,
     other_parts,
+    same_files,
     with_note,
     without_answered,
 )
@@ -69,14 +72,34 @@ _DOTNET_ROLLUP = re.compile(
     re.IGNORECASE,
 )
 # Microsoft asks for more than the update (docs/data-sources.md, "The update is not
-# enough"): a guess about one of these stays, whatever the host's build.
+# enough"): a guess about one of these stays, whatever the host's build. The texts say
+# what Microsoft's own notes on the CVE do.
+_RELAY = (
+    "Follow KB5005413, which protects Active Directory Certificate Services against relayed"
+    " NTLM logins."
+)
 NEEDS_MORE = {
-    "CVE-2021-34527": "two printer settings (Point and Print)",
-    "CVE-2021-36942": "the settings described in KB5005413",
-    "CVE-2022-26925": "the settings described in KB5005413",
-    "CVE-2021-36934": "that shadow copies made before the update are deleted",
-    "CVE-2013-3900": "a registry setting",
+    "CVE-2021-34527": (
+        "two printer settings (Point and Print)",
+        "Check that the values NoWarningNoElevationOnInstall and UpdatePromptSettings under"
+        r" HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint are 0"
+        " or not defined.",
+    ),
+    "CVE-2021-36942": ("the settings described in KB5005413", _RELAY),
+    "CVE-2022-26925": ("the settings described in KB5005413", _RELAY),
+    "CVE-2021-36934": (
+        "that shadow copies made before the update are deleted",
+        "Delete the shadow copies made before the update (KB5005357).",
+    ),
+    "CVE-2013-3900": (
+        "a registry setting",
+        "Set the registry value EnableCertPaddingCheck, as Microsoft's page on the CVE describes."
+        " No update turns it on.",
+    ),
 }
+# What the login says of a guess or a direct test is the last part of its evidence: a
+# scan that is matched again replaces it.
+_FROM_LOGIN = " From the login: "
 # Microsoft's rows name a build from this month on: an older flaw is fixed on a host
 # that is at or above the first of them, unless it is updated apart from Windows.
 _FIRST_DAY = "2021-05-01"
@@ -92,6 +115,10 @@ _MONTHS = (
 def month_name(month: str) -> str:
     """ "2026-11" as "November 2026"."""
     return f"{_MONTHS[int(month[5:7]) - 1]} {month[:4]}"
+
+
+def _months(month: str) -> int:
+    return int(month[:4]) * 12 + int(month[5:7]) if month else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +145,10 @@ class MsrcData:
         self.synced = bool(db.sync_state("msrc").last_success)
         self.kev_known = bool(db.sync_state("kev").last_success)
         self.month = db.newest_windows_month()
+        # On any release, so that a finding's id does not depend on what a login showed.
+        self.openssh_exploited = sorted(
+            c for c in db.windows_component_cves(OPENSSH_COMPONENT) if db.kev(c) is not None
+        )
         self._read: dict[tuple[str, str], ReleaseData | None] = {}
 
     def release(self, key: str, arch: str) -> ReleaseData | None:
@@ -128,7 +159,8 @@ class MsrcData:
 
     def _load(self, key: str, arch: str) -> ReleaseData | None:
         rows = self.db.windows_fixes(key, arch)
-        if not rows:
+        # A row of .NET Framework alone does not mean that the release is covered.
+        if all(r.kind.startswith("dotnet") for r in rows):
             return None
         dotnet: dict[str, dict[str, DotnetFix]] = {}
         for r in rows:
@@ -203,23 +235,29 @@ def _updates(
     host.verdicts = judge_all(line, info.revision, how)
     missing = _ranked(data.db, (c for c, v in host.verdicts.items() if v.answer == "missing"))
     exploited = [c for c in missing if data.db.kev(c) is not None]
-    undecided = [
-        {"cve": c, "why": v.why, "kbs": list(v.kbs)}
-        for c, v in sorted(host.verdicts.items())
-        if v.answer == "undecided"
-    ]
+    undecided = _ranked(data.db, (c for c, v in host.verdicts.items() if v.answer == "undecided"))
     waiting = how.waiting if info.restart_pending else None
+    month = line.newest_month
     before = line.first is not None and info.revision < line.first
     match.updates = {
         "checked": True,
         "reason": "",
-        "data_month": data.month,
+        "data_month": month,
+        # Microsoft's data for this release and processor stops early, though no end of
+        # support explains it: later fixes are not known.
+        "data_ends": not match.support_ended and _months(data.month) - _months(month) >= 2,
         "kind": how.kind,
         "baseline": how.baseline,
         "month": line.month_at(info.revision, hotpatched=how.kind == "hotpatch"),
         "missing": len(missing),
         "exploited": len(exploited) if data.kev_known else None,
-        "undecided": undecided,
+        "undecided": [
+            {"cve": c, "why": host.verdicts[c].why, "kbs": list(host.verdicts[c].kbs)}
+            for c in undecided
+        ],
+        "undecided_exploited": (
+            sum(data.db.kev(c) is not None for c in undecided) if data.kev_known else None
+        ),
         "waiting": waiting,
         "older_not_counted": before,
     }
@@ -256,22 +294,28 @@ def _exploited(data: MsrcData, exploited: list[str]) -> str:
     return ". CISA's catalogue of exploited vulnerabilities was not in the database"
 
 
-def _needed(line: UpdateLine, host: HostUpdates, how: Installed) -> tuple[int, bool]:
-    """The update a host needs at least: its revision, and whether it is a baseline that
-    a hotpatched host needs first."""
+type _Kind = Literal["ordinary", "hotpatch", "baseline"]
+
+
+def _needed(line: UpdateLine, host: HostUpdates, how: Installed) -> tuple[int, _Kind]:
+    """The update a host needs at least: its revision and what it is. A hotpatched host
+    needs the newest baseline before the hotpatches on top of it."""
     revision = host.info.revision or 0
     fixes = [line.fixes[c] for c, v in host.verdicts.items() if v.answer == "missing"]
-    if how.kind == "hotpatch":
+    newest = 0
+    if how.kind == "hotpatch" and how.baseline is not None:
         monthly = {m.revision for m in line.ordinary}
-        newest = max((b for b in line.baselines if b in monthly), default=0)
-        if how.baseline is not None and how.baseline < newest:
-            return newest, True
-        hotpatches = [f.last("hotpatch") or 0 for f in fixes]
-        if max(hotpatches, default=0) > revision:
-            return max(hotpatches), False
-    needed = max(f.last("ordinary") or f.last("separate") or 0 for f in fixes)
+        newest = max((b for b in line.baselines if b in monthly and b > how.baseline), default=0)
+        if newest and any(h.revision > newest for h in line.hotpatches):
+            return newest, "baseline"
+        hotpatches = max(f.last("hotpatch") or 0 for f in fixes)
+        if not newest and hotpatches > revision:
+            return hotpatches, "hotpatch"
+    needed = max(newest, *(f.last("ordinary") or f.last("separate") or 0 for f in fixes))
     # The cumulative update with that revision, or the next one: a separate one is in it.
-    return min((m.revision for m in line.ordinary if m.revision >= needed), default=needed), False
+    return min((m.revision for m in line.ordinary if m.revision >= needed), default=needed), (
+        "ordinary"
+    )
 
 
 def _update_finding(
@@ -287,12 +331,12 @@ def _update_finding(
     info, line = host.info, host.data.line
     name = edition_name(info)
     month = match.updates["month"] if match.updates else ""
-    needed, baseline = _needed(line, host, how)
-    kb = line.kb_of(needed)
+    needed, kind = _needed(line, host, how)
+    # For a release that gets no more updates, a row can name an update of its sibling.
+    kb = "" if match.support_ended == "upgrade" else line.kb_of(needed)
     update = f"KB{kb} (build {info.build}.{needed})"
-    description = (
-        f"{name} has the updates up to {month_name(month)}. " if month else f"{name}: "
-    ) + (
+    monthly = f"{'hotpatch' if how.kind == 'hotpatch' else 'monthly update'} of"
+    description = (f"{name} has the {monthly} {month_name(month)}. " if month else f"{name}: ") + (
         f"{_count(len(missing), 'CVE')} {'is' if len(missing) == 1 else 'are'} fixed in later"
         f" updates{_exploited(data, exploited)}."
     )
@@ -312,7 +356,11 @@ def _update_finding(
             "its package list holds the hotpatch with that number, on top of the baseline"
             f" {info.build}.{how.baseline}"
         ),
-        "unknown": "its package list does not hold an update with that number",
+        "unknown": (
+            "its package list could not be read"
+            if info.packages is None
+            else "its package list does not hold an update with that number"
+        ),
     }[how.kind]
     return _finding(
         data.db,
@@ -323,20 +371,20 @@ def _update_finding(
         now,
         missing,
         title=(
-            f"Windows security updates{f' after {month_name(month)}' if month else ''} are"
-            f" missing (build {info.version})"
+            f"Windows security updates are missing (build {info.version}"
+            + (f", {monthly} {month_name(month)})" if month else ")")
         ),
         confidence=Confidence.CONFIRMED if how.kind == "ordinary" else Confidence.PROBABLE,
         evidence=Evidence(
             summary=(
                 f"The host's registry says build {info.version}; {held}. Microsoft's Security"
-                f" Update Guide (data up to {month_name(data.month)}) names a later update as the"
-                f" fix for {_count(len(missing), 'CVE')}."
+                f" Update Guide (data up to {month_name(line.newest_month)}) names a later update"
+                f" as the fix for {_count(len(missing), 'CVE')}."
             ),
             excerpt="\n".join(packages[:MAX_NAMED]),
         ),
         description=description,
-        remediation=_update_advice(host, how, match, update, needed, baseline),
+        remediation=_update_advice(host, how, match, update, needed, kind),
         references=(_kb_page(kb),) if kb else (),
     )
 
@@ -347,7 +395,7 @@ def _update_advice(
     match: HostMatch,
     update: str,
     needed: int,
-    baseline: bool,
+    kind: _Kind,
 ) -> str:
     waiting = match.updates["waiting"] if match.updates else None
     parts = []
@@ -358,22 +406,23 @@ def _update_advice(
         )
         if waiting >= needed:
             return parts[0]
-    if match.support_ended:
+    if match.support_ended == "upgrade":
+        parts.append(
+            "Support for this Windows has ended: Windows Update no longer offers it updates."
+            " Upgrade it to a supported release."
+        )
+    elif match.support_ended:
         parts.append(
             "Support for this Windows has ended, and Windows Update offers it these updates only"
             " with Extended Security Updates (ESU). Enrol the host in ESU, or upgrade it to a"
-            " supported release."
-            if match.support_ended == "esu"
-            else "Support for this Windows has ended: Windows Update no longer offers it updates."
-            " Upgrade it to a supported release."
+            f" supported release. At least {update} is needed."
         )
-        parts.append(f"At least {update} is needed.")
-    elif baseline:
+    elif kind == "baseline":
         parts.append(
             f"The host takes hotpatches on top of build {host.info.build}.{how.baseline}. Install"
             f" the newest baseline, {update}, and restart; then the hotpatches after it."
         )
-    elif how.kind == "hotpatch" and needed not in {m.revision for m in host.data.line.ordinary}:
+    elif kind == "hotpatch":
         parts.append(
             "Run Windows Update until it offers nothing more. At least the hotpatch"
             f" {update} is needed."
@@ -444,12 +493,17 @@ class Dotnet:
     reason: str = ""
     version: str = ""
     revision: int = 0
+    # An older update of the same version in the list, when a restart is pending: which of
+    # the two runs is not known.
+    older: int = 0
 
 
 def dotnet_installed(info: WindowsInfo, release: Release) -> Dotnet:
     """The one package that counts: the list can also hold a leftover of an older version."""
     if release.key in _DOTNET_IN_WINDOWS:
-        return Dotnet("not_on_this_release")
+        apart = _DOTNET_RELEASES[1][0]  # 4.8 is updated apart from Windows here too
+        in_windows = info.dotnet_release is not None and info.dotnet_release < apart
+        return Dotnet("in_windows" if in_windows else "not_on_this_release")
     if info.packages is None:
         return Dotnet("not_read")
     found: dict[bool, set[int]] = {True: set(), False: set()}
@@ -460,17 +514,16 @@ def dotnet_installed(info: WindowsInfo, release: Release) -> Dotnet:
     if not revisions:
         return Dotnet("no_package")
     revision = revisions[-1]
-    if info.restart_pending and len(revisions) > 1:
-        same = [r for r in revisions[:-1] if dotnet_version(r) == dotnet_version(revision)]
-        revision = same[-1] if same else revision  # the newest one may wait for the restart
     version = dotnet_version(revision)
+    before = [r for r in revisions[:-1] if dotnet_version(r) == version]
+    older = before[-1] if info.restart_pending and before else 0
     if not version:
         return Dotnet("version_unknown", revision=revision)
     if info.dotnet_release is not None:
         running = next((v for least, v in _DOTNET_RELEASES if info.dotnet_release >= least), "")
         if running != version:
             return Dotnet("version_unknown", version, revision)
-    return Dotnet("", version, revision)
+    return Dotnet("", version, revision, older)
 
 
 def _dotnet(
@@ -478,25 +531,34 @@ def _dotnet(
 ) -> None:
     info = host.info
     seen = dotnet_installed(info, host.release)
+    fixes = host.data.dotnet.get(seen.version, {})
+    if not seen.reason and not fixes:
+        seen = replace(seen, reason="release_not_covered")
     match.dotnet = {
         "checked": not seen.reason,
         "reason": seen.reason,
         "version": seen.version,
         "revision": seen.revision or None,
+        "older_revision": seen.older or None,
         "missing": 0,
         "exploited": 0,
+        "undecided": [],
     }
     if seen.reason:
         return
-    fixes = host.data.dotnet.get(seen.version, {})
-    host.dotnet = {
-        cve: "fixed" if seen.revision >= fix.revision else "missing" for cve, fix in fixes.items()
-    }
+    for cve, fix in fixes.items():
+        if seen.revision < fix.revision:
+            host.dotnet[cve] = "missing"
+        else:
+            surely = (seen.older or seen.revision) >= fix.revision
+            host.dotnet[cve] = "fixed" if surely else "undecided"
+    waiting = _ranked(data.db, (c for c, answer in host.dotnet.items() if answer == "undecided"))
     missing = _ranked(data.db, (c for c, answer in host.dotnet.items() if answer == "missing"))
     exploited = [c for c in missing if data.db.kev(c) is not None]
     match.dotnet |= {
         "missing": len(missing),
         "exploited": len(exploited) if data.kev_known else None,
+        "undecided": [{"cve": c, "why": "restart", "kbs": [fixes[c].kb]} for c in waiting],
     }
     if not missing:
         return
@@ -521,6 +583,12 @@ def _dotnet(
                         f", and its registry says that version {seen.version} is installed"
                         f" (Release {info.dotnet_release})"
                         if agrees
+                        else ""
+                    )
+                    + (
+                        f". The list also holds update {seen.older}, and a restart is pending:"
+                        " that older one may be running still"
+                        if seen.older
                         else ""
                     )
                     + ". Microsoft's Security Update Guide (data up to"
@@ -552,7 +620,8 @@ def _dotnet(
 class Guesses:
     changed: list[Finding]
     dropped: list[str]
-    # Host -> CVE -> "fixed", "missing" (it is in the host's own finding) or "other_release"
+    # Host -> CVE -> "fixed", "missing" (it is in the host's own finding), "other_release",
+    # or "undecided" (only for an answer of an earlier round)
     answered: dict[str, dict[str, str]]
 
 
@@ -564,12 +633,16 @@ def answer(host: HostUpdates, record: CveRecord) -> str:
     if verdict is None and not dotnet:
         if _before_the_data(host, record):
             return "" if cve in NEEDS_MORE else "fixed"
-        if any(names_release(row, host.release) for row in record.affected):
+        # The settings that such a flaw also needs count on every release with the same files.
+        same = siblings(host.release) if cve in NEEDS_MORE else (host.release,)
+        if any(names_release(row, release) for row in record.affected for release in same):
             return ""
         # Older records name Windows releases in running text, and not always every one:
         # those of EternalBlue leave out Server 2016.
         return "other_release" if record.published >= _FIRST_DAY else ""
-    if cve in NEEDS_MORE:
+    # Windows adds its OpenSSH server at the original version: a later build of Windows
+    # does not show that the server has the fix (matching/windows_openssh.py).
+    if cve in NEEDS_MORE or (cve in host.data.openssh and verdict and verdict.answer == "fixed"):
         return ""
     answers = {verdict.answer} if verdict is not None else set()
     if dotnet:
@@ -577,6 +650,18 @@ def answer(host: HostUpdates, record: CveRecord) -> str:
     if "missing" in answers:
         return "missing"
     return "fixed" if answers == {"fixed"} else ""
+
+
+def siblings(release: Release) -> tuple[Release, ...]:
+    """The releases of the same family that share their system files with ``release``."""
+    build = build_number(release)
+    return tuple(
+        r for r in RELEASES if r.family == release.family and same_files(build_number(r), build)
+    )
+
+
+def build_number(release: Release) -> int:
+    return int(release.builds[0].rpartition(".")[2])
 
 
 def _before_the_data(host: HostUpdates, record: CveRecord) -> bool:
@@ -591,11 +676,21 @@ def _before_the_data(host: HostUpdates, record: CveRecord) -> bool:
 
 
 def answer_guesses(
-    db: VulnDb, hosts: Mapping[str, HostUpdates], findings: Iterable[Finding]
+    db: VulnDb,
+    hosts: Mapping[str, HostUpdates],
+    findings: Iterable[Finding],
+    earlier: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Guesses:
     """Remove the network's guesses that a login answered, and say so where a guess or a
-    direct test stands against what the login shows."""
+    direct test stands against what the login shows. ``earlier``: the answers of an earlier
+    round of the same scan. Their guesses are gone, so they are answered again here, with
+    "undecided" where the data has changed so that the login no longer tells."""
     guesses = Guesses([], [], {})
+    for address, answered in (earlier or {}).items():
+        if address in hosts:
+            guesses.answered[address] = {
+                cve: _answer(db, hosts[address], cve, was) for cve, was in answered.items()
+            }
     for f in findings:
         host = hosts.get(f.host)
         if host is None:
@@ -609,42 +704,89 @@ def answer_guesses(
         if not can_be_build(f, host.info.build):
             continue  # the SSH port may lead to another machine; the host's notes say so
         listed = f.cve if f.plugin_id == KEV_PLUGIN_ID else other_parts(f.description).cves
-        answers = {}
-        for cve in listed:
-            record = db.cve(cve)
-            if record is None:
-                continue
-            record = replace(record, affected=tuple(db.affected_for_cve(cve)))
-            if said := answer(host, record):
-                answers[cve] = said
+        told = {cve: _answer(db, host, cve) for cve in listed}
+        answers = {cve: said for cve, said in told.items() if said != "undecided"}
         guesses.answered.setdefault(f.host, {}).update(answers)
         if f.plugin_id == KEV_OTHER_PLUGIN_ID:
             left = without_answered(f, frozenset(answers))
             if left is None:
                 guesses.dropped.append(f.id)
-            elif left is not f:
+                continue
+            left = _summary_note(host, left) or left
+            if left != f:
                 guesses.changed.append(left)
         elif f.cve and f.cve[0] in answers:
             guesses.dropped.append(f.id)
-        elif f.cve and (changed := with_note(f, _stays(host, f.cve[0]))):
-            guesses.changed.append(changed)
+        elif f.cve:
+            note, advice = _stays(host, f.cve[0])
+            fields = {"remediation": advice} if advice else {}
+            if changed := _login_note(f, note, **fields):
+                guesses.changed.append(changed)
     return guesses
 
 
-def _stays(host: HostUpdates, cve: str) -> str:
-    """Why the login does not settle a guess."""
+def _answer(db: VulnDb, host: HostUpdates, cve: str, unknown: str = "undecided") -> str:
+    """``answer``, "undecided" when the login does not say, ``unknown`` without a record."""
+    record = db.cve(cve)
+    if record is None:
+        return unknown
+    record = replace(record, affected=tuple(db.affected_for_cve(cve)))
+    return answer(host, record) or "undecided"
+
+
+def _login_note(f: Finding, note: str, **changes: object) -> Finding | None:
+    """``with_note`` for what the login says, in place of what an earlier round wrote."""
+    before, mark, _ = f.evidence.summary.partition(_FROM_LOGIN)
+    evidence = f.evidence.model_copy(update={"summary": before}) if mark else f.evidence
+    changed = with_note(
+        f.model_copy(update={"evidence": evidence}), f"{_FROM_LOGIN.strip()} {note}", **changes
+    )
+    return None if changed == f else changed
+
+
+def _summary_note(host: HostUpdates, f: Finding) -> Finding | None:
+    """Why the login left CVEs in ``windows-kev-other``, and what remains to be done when
+    the host has the update for all of them."""
+    notes, advice = [], []
+    for cve in (left := other_parts(f.description).cves):
+        verdict = host.verdicts.get(cve)
+        if cve in NEEDS_MORE or (verdict is not None and verdict.answer == "undecided"):
+            why, step = _stays(host, cve)
+            notes.append(f"{cve}: {why}")
+            advice += [step] if step and step not in advice else []
+    if not notes:
+        return None
+    settled = all(_stays(host, cve)[1] for cve in left)
+    return _login_note(f, " ".join(notes), **({"remediation": " ".join(advice)} if settled else {}))
+
+
+def _stays(host: HostUpdates, cve: str) -> tuple[str, str]:
+    """Why the login does not settle a guess, and other advice than the guess's own."""
     verdict = host.verdicts.get(cve)
     if cve in NEEDS_MORE:
-        have = {"fixed": "has", "missing": "lacks"}.get(verdict.answer if verdict else "")
-        update = f"The login shows that the host {have} the update. " if have else ""
-        return f"{update}Microsoft asks for more than the update: {NEEDS_MORE[cve]}."
+        what, advice = NEEDS_MORE[cve]
+        first, revision = host.data.line.first, host.info.revision
+        # No row for the release: its first build in the data has the fix already.
+        past = verdict is None and None not in (first, revision) and (revision or 0) >= (first or 0)
+        told = verdict.answer if verdict is not None else "fixed" if past else ""
+        have = {"fixed": "has", "missing": "lacks"}.get(told)
+        update = f"the host {have} the update. " if have else ""
+        more = f"{update}Microsoft asks for more than the update: {what}."
+        return more, advice if have == "has" else ""
     if verdict is not None and verdict.answer == "undecided":
         kbs = " or ".join(f"KB{kb}" for kb in verdict.kbs)
         return (
-            f"The host's build ({host.info.version}) does not tell whether the fix is installed:"
+            f"the host's build ({host.info.version}) does not tell whether the fix is installed:"
             f" look for {kbs} on the host."
-        )
-    return "Microsoft's data has no fix for it on this release that the login could check."
+        ), ""
+    if verdict is not None and verdict.answer == "fixed" and cve in host.data.openssh:
+        return (
+            "the host's build has the fix, but Windows adds its OpenSSH server at an older version:"
+            r" see the version of C:\Windows\System32\OpenSSH\sshd.exe."
+        ), ""
+    if host.dotnet.get(cve) == "undecided":
+        return "the .NET Framework update with the fix may wait for a restart of the host.", ""
+    return "Microsoft's data has no fix for it on this release that the login could check.", ""
 
 
 def _contradicted(db: VulnDb, host: HostUpdates, f: Finding) -> Finding | None:
@@ -657,9 +799,9 @@ def _contradicted(db: VulnDb, host: HostUpdates, f: Finding) -> Finding | None:
             has_fix = record is not None and _before_the_data(host, record)
         if not has_fix:
             return None
-    return with_note(
+    return _login_note(
         f,
-        f"The login shows build {host.info.version}, which should have the fix. The check tested"
+        f"build {host.info.version}, which should have the fix. The check tested"
         " the host directly, so the finding stands: see whether the SSH port leads to another"
         " machine, or whether an update waits for a restart.",
     )

@@ -1136,7 +1136,10 @@ def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
         return gone_.change, gone_.reason, gone_.detail
 
     assert entry(updates_record()) == (Change.CLOSED, "check_ran", "")
-    for judged, detail in (({"checked": False, "reason": "no_data"}, "no_data"), (None, "")):
+    for judged, detail in (
+        ({"checked": False, "reason": "no_data"}, "no_data"),
+        (None, "not_judged"),
+    ):
         assert entry(updates_record(**{part: judged})) == (
             Change.NOT_RETESTED, "updates_not_judged", detail,
         )  # fmt: skip
@@ -1150,13 +1153,46 @@ def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
     assert entry(updates_record(**{part: unsure})) == (
         Change.CLOSED, "check_ran", "not decided: CVE-2026-1002",
     )  # fmt: skip
+    # All of them, or one because the kind of updates was not read: not re-tested.
+    for why, cves, reason in (
+        ("separate", ("CVE-2026-1001", "CVE-2026-1002"), "undecided"),
+        ("kind_unknown", ("CVE-2026-1001",), "kind_unknown"),
+    ):
+        judged = {"checked": True, "undecided": [{"cve": c, "why": why, "kbs": []} for c in cves]}
+        assert entry(updates_record(**{part: judged})) == (
+            Change.NOT_RETESTED, "updates_not_judged", reason,
+        )  # fmt: skip
+    # The login reached another machine than the network shows.
+    assert entry(updates_record(other_build=20348)) == (
+        Change.NOT_RETESTED, "updates_not_judged", "another_machine",
+    )  # fmt: skip
     # Another month's finding took over: not a sign that it is fixed.
     later = updates_finding(plugin_id, "CVE-2026-1002")
     assert entry(updates_record(), later) == (Change.CLOSED, "replaced", "")
 
 
+def test_older_data_does_not_close_a_windows_finding() -> None:
+    def judged(month: str) -> dict[str, Any]:
+        updates = {"checked": True, "undecided": [], "data_month": month}
+        return updates_record(updates=updates)
+
+    old = updates_finding("windows-update-missing", "CVE-2026-1001")
+    for before, now, expected in (
+        ("2026-12", "2026-11", (Change.NOT_RETESTED, "updates_not_judged", "older_data")),
+        ("2026-11", "2026-12", (Change.CLOSED, "check_ran", "")),
+    ):
+        entry = only(
+            diff_scans(
+                snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: judged(before)}),
+                snapshot("new", findings=[], hosts=[host()], ssh_hosts={HOST: judged(now)}),
+            ).entries
+        )
+        assert (entry.change, entry.reason, entry.detail) == expected
+
+
 def kev_guess(cve: str = "CVE-2026-1001") -> Finding:
-    return finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+    said = "The SMB2 NTLM challenge on port 445 reports Windows 6.3.9600 (Windows Server 2012 R2);"
+    return finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA, summary=said).model_copy(
         update={"cve": (cve,), "id": f"guess-{cve}"}
     )
 
@@ -1198,10 +1234,22 @@ def test_guesses_that_a_login_answered(
 ) -> None:
     before = snapshot("old", findings=[old], hosts=[host(445)])
     record = updates_record(answered=answered)
+    missing = [c for c, said in answered.items() if said == "missing"]
+    held = [updates_finding("windows-update-missing", *missing)] if missing else []
+    after = snapshot("new", findings=held, hosts=[host(445)], runs=[run("x", port=445)],
+                     ssh_hosts={HOST: record})  # fmt: skip
+    (entry,) = [e for e in diff_scans(before, after).entries if e.finding.id == old.id]
+    assert (entry.change, entry.reason) == expected
+
+
+@pytest.mark.parametrize("answer", ["undecided", "missing"])
+def test_an_answer_that_no_finding_carries_closes_nothing(answer: str) -> None:
+    before = snapshot("old", findings=[kev_guess()], hosts=[host(445)])
+    record = updates_record(answered={"CVE-2026-1001": answer})
     after = snapshot("new", findings=[], hosts=[host(445)], runs=[run("x", port=445)],
                      ssh_hosts={HOST: record})  # fmt: skip
     entry = only(diff_scans(before, after).entries)
-    assert (entry.change, entry.reason) == expected
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "updates_not_judged")
 
 
 def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
@@ -1210,6 +1258,10 @@ def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
     for record, reason in (
         (None, "answered_before"),
         (windows_record(status="timeout"), "answered_before"),
+        # Logged in, but the login broke off before the updates.
+        (updates_record(updates={"checked": False, "reason": "not_read"}), "answered_before"),
+        # Another machine may have the address.
+        (windows_record(status="host_key_mismatch"), ""),
         (updates_record(answered={}), ""),  # logged in, and it is open again
     ):
         hosts = {} if record is None else {HOST: record}
@@ -1217,7 +1269,25 @@ def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
         result = diff_scans(before, after)
         entry = only(result.entries)
         assert (entry.change, entry.reason) == (Change.NEW, reason)
-        assert ("this scan did not log in" in render_diff_text(result)) == bool(reason)
+        assert ("this scan's login did not" in render_diff_text(result)) == bool(reason)
+    # The old login was on another Windows than the one the network shows now.
+    answered["windows"]["build"] = 20348
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})
+    after = snapshot("new", findings=[kev_guess()], hosts=[host(445)])
+    assert only(diff_scans(before, after).entries).reason == ""
+
+
+def test_an_end_of_life_that_a_login_had_answered() -> None:
+    """Windows with Extended Security Updates, or an LTSC edition: only a login tells."""
+    settled = windows_record()
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: settled})
+    for status, reason in (("auth_failed", "answered_before"), ("host_key_unknown", "")):
+        after = snapshot(
+            "new", findings=[windows_eol(login=False)], hosts=[host(445)],
+            ssh_hosts={HOST: windows_record(status=status, matching={})},
+        )  # fmt: skip
+        entry = only(diff_scans(before, after).entries)
+        assert (entry.change, entry.reason) == (Change.NEW, reason)
 
 
 def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:

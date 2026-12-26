@@ -264,16 +264,38 @@ def _previous_scan(
     return found
 
 
+def _judged(record: dict[str, Any]) -> bool:
+    """Whether a login was whole. On Windows it can break off before the updates were read."""
+    if record.get("status") != LOGGED_IN:
+        return False
+    if record.get("platform") != "windows":
+        return True
+    updates = (record.get("matching") or {}).get("updates") or {}
+    return bool(updates.get("checked")) or updates.get("reason") == "release_not_covered"
+
+
+def _login_problems(snapshot: ScanSnapshot) -> dict[str, str]:
+    """Hosts the scan was set up to log in to and did not read to the end, with the reason."""
+    problems = {}
+    for host, record in snapshot.ssh_hosts.items():
+        status = str(record.get("status"))
+        broken = [c for c in record.get("commands") or [] if c.get("error")]
+        if status != LOGGED_IN:
+            problems[host] = status
+        elif record.get("platform") == "windows" and broken:
+            problems[host] = f"{broken[0].get('id')}: {broken[0].get('error')}"
+    return problems
+
+
 def _seen_at_last_login(
     store: EngagementStore, engagement_id: str, name: str, old: ScanSnapshot, new: ScanSnapshot
 ) -> set[str]:
-    """Ids of the SSH findings of the last run that logged in, for each host that the
-    previous run could not log in to and this one did: they are not new."""
+    """Ids of the SSH findings since the last run with a whole login, for each host where
+    the previous run had none and this one logged in: they are not new."""
     failed = {
         host
         for host, record in new.ssh_hosts.items()
-        if record.get("status") == LOGGED_IN
-        and (old.ssh_hosts.get(host) or {}).get("status") != LOGGED_IN
+        if record.get("status") == LOGGED_IN and not _judged(old.ssh_hosts.get(host) or {})
     }
     seen: set[str] = set()
     earlier = [
@@ -285,14 +307,13 @@ def _seen_at_last_login(
     for scan_id in reversed(earlier):
         if not failed:
             break
-        here = {
-            str(r.get("host")) for r in store.ssh_hosts(scan_id) if r.get("status") == LOGGED_IN
-        } & failed
+        records = {str(r.get("host")): r for r in store.ssh_hosts(scan_id)}
+        here = {h for h in failed if (records.get(h) or {}).get("status") == LOGGED_IN}
         if here:
             seen |= {
                 f.id for f in store.findings(scan_id) if f.host in here and f.via.startswith("ssh:")
             }
-            failed -= here
+            failed -= {h for h in here if _judged(records[h])}
     return seen
 
 
@@ -460,11 +481,7 @@ def _compare(
             else _seen_at_last_login(store, eng.info.id, schedule.name, old, new),
         )
         incomplete = [h.address for h in new.hosts if not h.complete]
-        no_login = {
-            host: str(record.get("status"))
-            for host, record in new.ssh_hosts.items()
-            if record.get("status") != LOGGED_IN
-        }
+        no_login = _login_problems(new)
         lang = eng.report.language
         plugins = {p.meta.id: p.meta for p in request.plugins or ()}
         try:

@@ -39,7 +39,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
-from sussus.report.diff import Change, DiffResult
+from sussus.report.diff import NOT_DECIDED, Change, DiffEntry, DiffResult
 from sussus.report.i18n import (
     change_label,
     confidence_label,
@@ -55,7 +55,7 @@ from sussus.report.i18n import (
 )
 from sussus.report.model import Lang, ReportData, ReportFinding
 from sussus.report.packages import keeps_article, package_summaries
-from sussus.report.windows import openssh_not_told, shown_cves, update_lines
+from sussus.report.windows import openssh_gaps, shown_cves, update_lines
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -189,6 +189,7 @@ def render_html(report: ReportData) -> str:
         "ssh_config_text": any(r["config"] and not r["windows"] for r in ssh_rows),
         "ssh_sudo_text": any(r["sudo"] and not r["windows"] for r in ssh_rows),
         "ssh_windows": any(r["windows_read"] for r in ssh_rows),
+        "ssh_windows_compared": any(r["windows_compared"] for r in ssh_rows),
         "ssh_windows_eol": any(r["windows_read"] and r["matched"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
@@ -428,7 +429,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     scan missed, so the check runs alone would call the coverage complete."""
     lang = report.lang
     hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
-    openssh = ", ".join(openssh_not_told(report))
+    openssh = openssh_gaps(report)
     if not report.check_runs:
         text = t(lang, "gaps_no_data")
         return {"text": text, "groups": [], "hosts": hosts, "openssh": openssh}
@@ -439,7 +440,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
             key = (run.plugin_id, run.status, run.detail)
             grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
     if not grouped:
-        text = "" if hosts else t(lang, "gaps_none")
+        text = "" if hosts or openssh else t(lang, "gaps_none")
         return {"text": text, "groups": [], "hosts": hosts, "openssh": openssh}
     groups = [
         {
@@ -770,9 +771,10 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "complete": bool(record.get("inventory_complete")),
                 "windows": record.get("platform") == "windows",
                 "windows_read": bool(record.get("windows")),
+                "windows_compared": bool(_dict(matching.get("updates")).get("checked")),
                 "windows_updates": (
-                    update_lines(lang, matching)
-                    if record.get("platform") == "windows" and record.get("windows")
+                    update_lines(lang, record, report)
+                    if record.get("platform") == "windows" and status == "ok"
                     else []
                 ),
                 "commands": ", ".join(
@@ -955,6 +957,14 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
     }
 
 
+def _detail(lang: Lang, entry: DiffEntry) -> str:
+    if entry.reason == "updates_not_judged":
+        return label(lang, "win_reason", entry.detail)
+    if entry.detail.startswith(NOT_DECIDED):
+        return t(lang, "not_decided", names=entry.detail.removeprefix(NOT_DECIDED))
+    return entry.detail
+
+
 def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
     lang = report.lang
     # The report's (localised) name: of this scan's finding, else of its check, else the title.
@@ -981,7 +991,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                     "priority": _priority_text(lang, priority(f)),
                     "was": was,
                     "reason": reason,
-                    "detail": entry.detail,
+                    "detail": _detail(lang, entry),
                     "suppressed": badge if f.id in report.triage else "",
                 }
             )

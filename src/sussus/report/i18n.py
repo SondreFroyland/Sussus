@@ -171,9 +171,15 @@ _EN: dict[str, str] = {
         "The checks below did not run or did not give an answer. A missing finding for these "
         "services does not mean that the weakness is absent."
     ),
-    "gaps_openssh": (
+    "gaps_openssh_no_login": (
         "These servers say OpenSSH for Windows 9.5 or higher, as every version since October 2024 "
-        "does. Without a login Sussus cannot tell whether they have the later security updates:"
+        "does. Without a login that read the host's updates, Sussus cannot tell whether they have "
+        "the later security updates:"
+    ),
+    "gaps_openssh_not_windows_own": (
+        "These servers say OpenSSH for Windows 9.5 or higher, and the login did not show that "
+        "they are the one that comes with Windows. Windows Update does not reach any other "
+        "server, and Sussus did not judge the version:"
     ),
     "gaps_none": "Every check that applied to a service ran and gave an answer.",
     "gaps_no_data": (
@@ -229,10 +235,10 @@ _EN: dict[str, str] = {
     ),
     "priority_text_2": (
         "Vulnerabilities in CISA's catalogue of known exploited vulnerabilities (KEV) score "
-        "95 + 5 × C when they are confirmed (a check saw the flaw, or the distribution's fixed "  # noqa: RUF001
-        "version is newer than the installed package) and 90 + 5 × C otherwise (a match on a "  # noqa: RUF001
-        "version seen over the network), and therefore always come first, the confirmed ones "
-        "before the guesses. "
+        "95 + 5 × C when they are confirmed (a check saw the flaw, or a login showed that the "  # noqa: RUF001
+        "host lacks the update that fixes it) and 90 + 5 × C otherwise (a match on a version "  # noqa: RUF001
+        "seen over the network, or a login that left some doubt), and therefore always come "
+        "first, the confirmed ones before the others. "
         "Other findings score 90 × (0.5 × E + 0.5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -363,24 +369,54 @@ _EN: dict[str, str] = {
         "On a Windows host Sussus read the build, the update revision, the installation type, the "
         "edition, the names of the update packages, the .NET Framework version, whether Windows' "
         "own SSH server is installed and the sign of a pending restart, all from the registry. "
-        "They were compared with the updates that Microsoft's Security Update Guide names as "
-        "fixes. "
-        "The guide names security updates only, and knows nothing of settings: a host with no "
-        "missing update is up to date with that data, not shown to be free of vulnerabilities. "
         "Other programs on the host were not checked."
     ),
+    "ssh_windows_compared": (
+        "The table says which hosts were compared with the updates that Microsoft's Security "
+        "Update Guide names as fixes. The guide names security updates only, and knows nothing of "
+        "settings: a host with no missing update is up to date with that data, not shown to be "
+        "free of vulnerabilities."
+    ),
+    "ssh_windows_not_compared": (
+        "Which security updates are missing was not checked on any of them: that there is no "
+        "finding does not mean that a host is up to date."
+    ),
     "win_no_database": "not checked: no vulnerability database",
+    "win_not_matched": "not checked: the scan was not compared with the vulnerability data",
     "win_not_checked": "not checked: {reason}",
-    "win_missing": "{n} CVEs lack their update{kev} (data up to {month})",
-    "win_exploited": ", {n} of them exploited",
-    "win_none_missing": "no missing update in Microsoft's data up to {month}",
+    "win_missing": "CVEs without their update: {n}{kev} (data up to {month})",
+    "win_exploited": ", exploited: {n}",
+    "win_none_missing": "no missing Windows update in Microsoft's data up to {month}",
+    "win_none_shown": (
+        "no Windows update shown to be missing (data up to {month}), but not every CVE could be "
+        "decided"
+    ),
+    "win_undecided_exploited": "exploited CVEs among those not decided: {n}",
+    "win_openssh_outdated": "the OpenSSH server lacks its updates: see the finding",
     "win_older": "older than the first build in the data: older fixes are not counted",
     "win_hotpatch": "hotpatches on top of build {build}",
     "win_kind_unknown": "the package list does not show which updates the host takes",
-    "win_waiting": "an installed update ({build}) waits for a restart",
-    "win_undecided": "{n} CVEs not decided, look for the update on the host: {names}",
+    "win_packages_not_read": "the package list could not be read",
+    "win_waiting": "an installed update (build {build}) waits for a restart",
+    "win_undecided": "CVEs not decided: {n}. Look for the update on the host: {names}",
+    "win_undecided_kind": (
+        "CVEs not decided, because the package list does not show the kind of updates ({n}): "
+        "{names}"
+    ),
+    "win_next_baseline": (
+        "CVEs whose fix is not in the hotpatch or not shown to be: {n}. It comes with the next "
+        "baseline: {names}"
+    ),
+    "win_dotnet_restart": (
+        ".NET Framework {version}: update {revision} is in the package list and a restart is "
+        "pending. Restart the host and scan again. CVEs not decided: {n}"
+    ),
+    "win_data_ends": (
+        "Microsoft's data for this release and processor ends in {month}: later fixes are not known"
+    ),
+    "win_dotnet_in_windows": ".NET Framework is updated with Windows on this host",
     "win_dotnet_missing": (
-        ".NET Framework {version} (update {revision}): {n} CVEs lack their update{kev}"
+        ".NET Framework {version} (update {revision}): CVEs without their update: {n}{kev}"
     ),
     "win_dotnet_none": ".NET Framework {version} (update {revision}): no missing update",
     "win_dotnet_not_checked": ".NET Framework not checked: {reason}",
@@ -392,6 +428,12 @@ _EN: dict[str, str] = {
     "win_reason_no_package": "no update package in the list",
     "win_reason_version_unknown": "the package list and the registry do not name one version",
     "win_reason_not_judged": "this scan was made before Sussus could judge it",
+    # why a diff calls an update finding "not re-tested"
+    "win_reason_kind_unknown": "the package list does not show which updates the host takes",
+    "win_reason_undecided": "the data does not decide it for the host's build",
+    "win_reason_older_data": "its data from Microsoft was older than the old scan's",
+    "win_reason_another_machine": "the SSH port may lead to another machine",
+    "not_decided": "not decided: {names}",
     "and_more": "and {n} more",
     "ssh_windows_eol": (
         "The end of support was judged for the edition; where that could not be done, the host's "
@@ -595,7 +637,7 @@ _EN: dict[str, str] = {
         "The login showed that the host has another Windows release than the flaw is in"
     ),
     "reason_answered_before": (
-        "The old scan's login had answered it; the new scan did not log in to the host"
+        "The old scan's login had answered it; the new scan's login did not"
     ),
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
     "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
@@ -774,10 +816,15 @@ _NB: dict[str, str] = {
         "Kontrollene nedenfor ble ikke kjørt eller ga ikke svar. At det mangler funn for disse "
         "tjenestene, betyr ikke at svakheten er fraværende."
     ),
-    "gaps_openssh": (
+    "gaps_openssh_no_login": (
         "Disse tjenerne oppgir OpenSSH for Windows 9.5 eller høyere, slik alle versjoner siden "
-        "oktober 2024 gjør. Uten innlogging kan ikke Sussus se om de har de senere "
-        "sikkerhetsoppdateringene:"
+        "oktober 2024 gjør. Uten en innlogging som leste maskinens oppdateringer, kan ikke Sussus "
+        "se om de har de senere sikkerhetsoppdateringene:"
+    ),
+    "gaps_openssh_not_windows_own": (
+        "Disse tjenerne oppgir OpenSSH for Windows 9.5 eller høyere, og innloggingen viste ikke "
+        "at de er den som følger med Windows. Windows Update oppdaterer ikke andre tjenere, og "
+        "Sussus vurderte ikke versjonen:"
     ),
     "gaps_none": "Alle kontroller som gjaldt en tjeneste, ble kjørt og ga svar.",
     "gaps_no_data": (
@@ -833,10 +880,10 @@ _NB: dict[str, str] = {
     ),
     "priority_text_2": (
         "Sårbarheter i CISAs katalog over kjent utnyttede sårbarheter (KEV) får "
-        "95 + 5 × C når de er bekreftet (en sjekk så feilen, eller distribusjonens rettede "  # noqa: RUF001
-        "versjon er nyere enn den installerte pakken) og 90 + 5 × C ellers (treff på en "  # noqa: RUF001
-        "versjon sett over nettet), og kommer derfor alltid først, de bekreftede foran "
-        "gjetningene. "
+        "95 + 5 × C når de er bekreftet (en sjekk så feilen, eller en innlogging viste at "  # noqa: RUF001
+        "maskinen mangler oppdateringen som retter den) og 90 + 5 × C ellers (treff på en "  # noqa: RUF001
+        "versjon sett over nettet, eller en innlogging som ga rom for tvil), og kommer derfor "
+        "alltid først, de bekreftede foran de andre. "
         "Andre funn får 90 × (0,5 × E + 0,5 × C)."  # noqa: RUF001
     ),
     "priority_text_3": (
@@ -970,25 +1017,54 @@ _NB: dict[str, str] = {
         "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
         "installasjonstypen, utgaven, navnene på oppdateringspakkene, .NET Framework-versjonen, "
         "om Windows' egen SSH-server er installert og tegnet på en ventende omstart, alt fra "
-        "registeret. Dette ble sammenlignet med oppdateringene Microsofts Security Update Guide "
-        "oppgir som rettelser. Den oppgir bare sikkerhetsoppdateringer og vet ikke noe om "
-        "innstillinger: en maskin uten manglende oppdateringer er oppdatert etter disse dataene, "
-        "men det er ikke vist at den er uten sårbarheter. Andre programmer på maskinen ble ikke "
-        "kontrollert."
+        "registeret. Andre programmer på maskinen ble ikke kontrollert."
+    ),
+    "ssh_windows_compared": (
+        "Tabellen viser hvilke maskiner som ble sammenlignet med oppdateringene Microsofts "
+        "Security Update Guide oppgir som rettelser. Den oppgir bare sikkerhetsoppdateringer og "
+        "vet ikke noe om innstillinger: en maskin uten manglende oppdateringer er oppdatert etter "
+        "disse dataene, men det er ikke vist at den er uten sårbarheter."
+    ),
+    "ssh_windows_not_compared": (
+        "Hvilke sikkerhetsoppdateringer som mangler, ble ikke kontrollert på noen av dem: at det "
+        "ikke er noe funn, betyr ikke at en maskin er oppdatert."
     ),
     "win_no_database": "ikke kontrollert: ingen sårbarhetsdatabase",
+    "win_not_matched": "ikke kontrollert: skanningen ble ikke sammenlignet med sårbarhetsdataene",
     "win_not_checked": "ikke kontrollert: {reason}",
-    "win_missing": "{n} CVE-er mangler oppdateringen sin{kev} (data til {month})",
-    "win_exploited": ", {n} av dem utnyttes",
-    "win_none_missing": "ingen manglende oppdatering i Microsofts data til {month}",
+    "win_missing": "CVE-er uten oppdatering: {n}{kev} (data til {month})",
+    "win_exploited": ", utnyttet: {n}",
+    "win_none_missing": "ingen manglende Windows-oppdatering i Microsofts data til {month}",
+    "win_none_shown": (
+        "ingen Windows-oppdatering er vist å mangle (data til {month}), men ikke alle CVE-er "
+        "lot seg avgjøre"
+    ),
+    "win_undecided_exploited": "utnyttede CVE-er blant dem som ikke er avgjort: {n}",
+    "win_openssh_outdated": "OpenSSH-tjeneren mangler oppdateringene sine: se funnet",
     "win_older": "eldre enn det første bygget i dataene: eldre rettelser er ikke talt med",
     "win_hotpatch": "hotpatcher oppå bygg {build}",
     "win_kind_unknown": "pakkelisten viser ikke hvilken type oppdateringer maskinen får",
-    "win_waiting": "en installert oppdatering ({build}) venter på omstart",
-    "win_undecided": "{n} CVE-er ikke avgjort, se etter oppdateringen på maskinen: {names}",
+    "win_packages_not_read": "pakkelisten kunne ikke leses",
+    "win_waiting": "en installert oppdatering (bygg {build}) venter på omstart",
+    "win_undecided": "CVE-er ikke avgjort: {n}. Se etter oppdateringen på maskinen: {names}",
+    "win_undecided_kind": (
+        "CVE-er ikke avgjort, fordi pakkelisten ikke viser typen oppdateringer ({n}): {names}"
+    ),
+    "win_next_baseline": (
+        "CVE-er der rettelsen ikke er i hotpatchen eller ikke er vist å være der: {n}. Den kommer "
+        "med neste baseline: {names}"
+    ),
+    "win_dotnet_restart": (
+        ".NET Framework {version}: oppdatering {revision} står i pakkelisten, og en omstart "
+        "venter. Start maskinen på nytt og skann igjen. CVE-er ikke avgjort: {n}"
+    ),
+    "win_data_ends": (
+        "Microsofts data for denne versjonen og prosessoren slutter i {month}: senere rettelser "
+        "er ikke kjent"
+    ),
+    "win_dotnet_in_windows": ".NET Framework oppdateres sammen med Windows på denne maskinen",
     "win_dotnet_missing": (
-        ".NET Framework {version} (oppdatering {revision}): {n} CVE-er mangler oppdateringen sin"
-        "{kev}"
+        ".NET Framework {version} (oppdatering {revision}): CVE-er uten oppdatering: {n}{kev}"
     ),
     "win_dotnet_none": (
         ".NET Framework {version} (oppdatering {revision}): ingen manglende oppdatering"
@@ -1002,6 +1078,11 @@ _NB: dict[str, str] = {
     "win_reason_no_package": "ingen oppdateringspakke i listen",
     "win_reason_version_unknown": "pakkelisten og registeret oppgir ikke én og samme versjon",
     "win_reason_not_judged": "skanningen er fra før Sussus kunne vurdere dette",
+    "win_reason_kind_unknown": "pakkelisten viser ikke hvilken type oppdateringer maskinen får",
+    "win_reason_undecided": "dataene avgjør det ikke for maskinens bygg",
+    "win_reason_older_data": "dataene fra Microsoft var eldre enn i den gamle skanningen",
+    "win_reason_another_machine": "SSH-porten kan lede til en annen maskin",
+    "not_decided": "ikke avgjort: {names}",
     "and_more": "og {n} til",
     "ssh_windows_eol": (
         "Slutt på støtte ble vurdert for utgaven; der det ikke lot seg gjøre, står årsaken i "
@@ -1206,7 +1287,8 @@ _NB: dict[str, str] = {
         "Innloggingen viste at verten har en annen Windows-versjon enn den svakheten gjelder"
     ),
     "reason_answered_before": (
-        "Innloggingen i den gamle skanningen hadde besvart det; den nye logget ikke inn på verten"
+        "Innloggingen i den gamle skanningen hadde besvart det; innloggingen i den nye gjorde "
+        "ikke det"
     ),
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
     "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",

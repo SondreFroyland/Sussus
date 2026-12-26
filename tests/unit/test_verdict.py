@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from sussus.cli.main import app
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.findings.verdict import assess
+from sussus.matching.windows_gaps import openssh_untold, windows_gaps
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import t
@@ -105,6 +107,69 @@ class TestSuggestion:
         assert result.level == "somewhat_vulnerable"
         assert result.reasons[0].key == "host_incomplete"
         assert result.reasons[0].examples == ("host timeout",)
+
+    @pytest.mark.parametrize(
+        ("updates", "dotnet", "gaps"),
+        [
+            ({}, {}, ()),
+            ({"checked": False, "reason": "no_data"}, {}, ("windows-update-missing",)),
+            ({"undecided": [{"why": "separate"}]}, {}, ()),
+            ({"undecided": [{"why": "separate"}], "undecided_exploited": 1}, {},
+             ("windows-update-missing",)),
+            ({"undecided": [{"why": "kind_unknown"}]}, {}, ("windows-update-missing",)),
+            ({"data_ends": True}, {}, ("windows-update-missing",)),
+            ({}, {"checked": False, "reason": "version_unknown"}, ("windows-dotnet-missing",)),
+            ({}, {"checked": False, "reason": "in_windows"}, ()),
+            ({}, {"undecided": [{"why": "restart"}]}, ("windows-dotnet-missing",)),
+        ],
+    )  # fmt: skip
+    def test_what_a_windows_login_could_not_tell_is_a_gap(
+        self, updates: dict[str, Any], dotnet: dict[str, Any], gaps: tuple[str, ...]
+    ) -> None:
+        judged = {"checked": True, "undecided": []}
+        record = {
+            "host": ADDRESS, "platform": "windows", "status": "ok",
+            "matching": {"updates": judged | updates, "dotnet": judged | dotnet},
+        }  # fmt: skip
+        assert windows_gaps(HOST, record) == gaps
+        (verdict,) = assess_hosts([HOST], [], [], {}, {}, [record])
+        level = "somewhat_vulnerable" if gaps else "likely_not_vulnerable"
+        assert verdict.level == level
+        assert [(r.key, r.examples) for r in verdict.suggested.reasons] == (
+            [("check_gaps", gaps)] if gaps else []
+        )
+        # Another host's login, and a login on Linux, say nothing here.
+        for other in ({"host": "10.20.0.6"}, {"platform": "posix"}):
+            assert windows_gaps(HOST, None if "host" in other else record | other) == ()
+
+    @pytest.mark.parametrize(
+        ("version", "packages", "checked", "gap"),
+        [
+            ("for_Windows_9.5", ["OpenSSH-Server"], True, None),
+            ("for_Windows_9.5", ["OpenSSH-Server"], False, "no_login"),
+            ("for_Windows_9.5", [], True, "not_windows_own"),
+            ("for_Windows_9.5", None, True, "not_windows_own"),
+            # Windows' own server has never said this: the OpenSSH project's.
+            ("for_Windows_9.8", ["OpenSSH-Server"], True, "not_windows_own"),
+            ("for_Windows_8.1", [], True, None),  # has a finding
+            ("9.6p1", [], True, None),
+        ],
+    )
+    def test_an_openssh_server_whose_updates_are_not_known(
+        self, version: str, packages: list[str] | None, checked: bool, gap: str | None
+    ) -> None:
+        server = Service(port=22, name="ssh", product="OpenSSH", version=version)
+        host = Host(address=ADDRESS, services=(server,))
+        judged = {"checked": checked, "undecided": []}
+        record = {
+            "host": ADDRESS, "platform": "windows", "status": "ok",
+            "windows": {"openssh_packages": packages},
+            "matching": {"updates": judged, "dotnet": judged},
+        }  # fmt: skip
+        assert openssh_untold(host, record) == ({22: gap} if gap else {})
+        alone = openssh_untold(host, None)
+        assert alone == ({22: "no_login"} if version.startswith("for_Windows_9") else {})
+        assert ("windows-openssh-outdated (22)" in windows_gaps(host, record)) == bool(gap)
 
     def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
         other = "10.20.0.6"

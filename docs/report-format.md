@@ -40,6 +40,11 @@ later (2026-12-26), the same way: readers must accept a reason key they do not
 know. `scan.ssh_not_run` and `scan.web_reduced` were added the same day, also without
 raising the version.
 
+Checks that ask a server by its own name (2026-12-27) added `site` and `moved_to` on each
+check run, `sites` on each finding (also the last CSV column) and `scan.sites_not_asked`,
+without raising the version. A reader that counts check runs per host and port now sees one
+more per check for each name asked.
+
 ### Top level
 
 | Key | Content |
@@ -102,6 +107,7 @@ are present, and `note` says why the rest is missing.
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
 | `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
 | `web_reduced` | set when the scan profile turned off or lowered the web application testing the engagement asks for: `{reason, level, scan_level, intrusive_off, targets}`. `reason` is `level_off_in_profile`, `level_lowered_in_profile` or, when only the intrusive probes were turned off, `intrusive_off_in_profile`; `level` is the engagement's and `scan_level` the one the scan ran at (`off`, `passive`, `active` or `full`); `intrusive_off` is true when the engagement allows intrusive probes and the scan ran without them, at any `reason`; `targets` holds the labels of the engagement's `web.targets` (may be empty). Null otherwise, also when the scan has no stored engagement copy, profile or web plan to tell from. The host assessment does not count it |
+| `sites_not_asked` | `[{host, port, url}]`: a port sent checks to a site by name (`url`, such as `https://www.example.org:443`) that this scan did not ask at this address. The scanned server chose the names. The host assessment does not count them |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.
@@ -134,7 +140,7 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
 `remediation`, `references`, `via`, `component`, `web_target`, `location`, `parameter`,
-`first_seen`, `last_seen`), plus:
+`sites`, `first_seen`, `last_seen`), plus:
 
 | Key | Content |
 |---|---|
@@ -152,11 +158,18 @@ the finding is about, with query values masked (`?id=<5>`). They are empty
 strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
 
+`sites` lists the names by which the service showed the finding, with an empty string for
+its address. It is empty when only the address did, as in scans an earlier version made.
+
 ### `check_runs` and `incomplete_tasks`
 
-`check_runs`: `{host, port, proto, plugin_id, status, detail}`, where `status`
-is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
-finding is evidence of absence.
+`check_runs`: `{host, port, proto, plugin_id, status, detail, site, moved_to}`, where
+`status` is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
+finding is evidence of absence. `site` is the name the service was asked by, and empty when
+it was asked by its address: a check that a redirect sent to a name of the host has one run
+for each. `moved_to` is where an answer sent the check, as `https://www.example.org:443`,
+and empty otherwise. Such a run says nothing about the site: the run with that name and port
+does, and if there is none, nobody asked.
 
 `incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
 status is not `done`. An empty list means the scan did all its work.
@@ -317,6 +330,7 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `parameter` | web probe findings: the query parameter probed; empty otherwise |
 | `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
 | `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
+| `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did |
 
 ### Formula guard
 

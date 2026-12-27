@@ -3623,9 +3623,9 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **The scope is not wider.** The guard's rules are unchanged: the name must be listed, the address must be private, and exclusions and the time window come first. The name counts for one address: in the HTTP client for the literal address in the caller's URL. A redirect to another address or name is judged on its own, also after a hop through a listed host.
 
-**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
+**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans. (Since 2026-12-27 the checks ask once more by a name that the server itself sends them to: "A server that sends everyone to its own name".)
 
-**Name-based virtual hosts, not built.** A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
+**Name-based virtual hosts.** Built on 2026-12-27 (`ask_as`, see that entry). A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
 
 **Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
 
@@ -3942,7 +3942,7 @@ Left as they are:
 - **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
 - **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
 
-**Reproduced, but not fixed.** Proposed for a pull request of its own: ask again by the name, when the site itself points to a name that is in scope and belongs to the same address.
+**Reproduced, but not fixed here.** It got a pull request of its own, the entry "A server that sends everyone to its own name":
 
 - **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
 
@@ -3964,3 +3964,37 @@ Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in I
 - **Another certificate for each name.** An expired, self-signed or weak certificate was "unchanged" also when the two names have one each. The excerpt tells them apart. Two certificates with one subject still look alike to `tls-cert-self-signed`.
 
 **A session in the evidence.** The lab job failed on this: `http-security-headers` now reads the page that `/` redirects to, and quoted its `Set-Cookie` with the value. It did so before too, for a cookie set at `/` itself. A YAML check that quotes headers now masks cookie values and cuts a redirect before its query and path parameters.
+
+### A server that sends everyone to its own name is asked by that name (2026-12-27)
+
+`http://10.0.0.5/` answers every request with a redirect to `https://www.example.org/`, the same server under its own name. The checks ask by address, so `/.git/HEAD` was "not there": a first scan reported nothing, and `diff` closed findings that the site still showed to every visitor. Reproduced with real nginx: five findings on port 80 "closed" while each file answered 200 under the name. Counting it as a gap would have given every healthy site of this kind one gap per check, so the owner chose to ask again.
+
+**The rule.** When an answer sends a check to a name of the host, every HTTP check runs once more with that name as `Host` and SNI, at the same address (`CheckEngine._ask_by_name`).
+
+- **Which names.** Only a name the server itself pointed to, or one that an earlier scan in the same store asked here. It must be in `scope.include`, and DNS must have led from it to this address. What is sent is Sussus's own copy of the name, never the text of the `Location`.
+- **Which ports.** The port the redirect names, and the port that sent it: `http://www...` can still serve the files that `http://10.0.0.5/` no longer does. One name can lead to the next (`example.org`, then `www.example.org`).
+- **Which checks.** Every one that applies, except those that send no HTTP and the TLS checks. That includes checks that were held back because the address was silent: a default server that refuses a handshake without a name (nginx `ssl_reject_handshake`) is common.
+- **Always, without comparing.** Two sites can have the same start page and the same 404 and still differ in one path.
+- **At most six per host** (`MAX_SITES`, a port asked by a name), since the redirect is the target's choice. A site that does not answer one `HEAD /` costs that request and one to the address, which keeps it from tripping the host's circuit breaker.
+
+**The scope is not wider.** `GuardedHttpClient.request(ask_as=...)` keeps the address in the URL and changes `Host` and SNI only, so the name cannot authorise anything. It must be listed, no name is looked up, and no redirect is followed. The transport, the last line of defence, now refuses a `Host` or SNI that is neither the permit's address nor a listed name. The audit log gets a `check_site` record before the first request (the name, what led to it, and the name that puts the address in scope), and `host` in each `http_request` record.
+
+**Excluded paths** (`exclude` on a web target) are not requested by name, on any port, although a check's fixed paths are requested by address as before: by name they reach the application the exclusion was written for. The check is a gap that names the path.
+
+**One run per name, not one per check.** `CheckRun.site` is the name asked, and `CheckRun.moved_to` where an answer sent the check. A first version merged the two answers into one run. A reviewer built it and `diff` said "closed" in seven setups where the weakness was still there: other code compares a run's detail as text, and one status cannot stand for two sites. `Finding.sites` lists the names that showed a finding, with "" for the address. Both are in store schema 7 (table `site_runs`; `check_runs` keeps the address's runs as before). Finding ids are unchanged, so a triage decision made for the address also holds for the name.
+
+- `diff` judges a finding by every name it was seen by, and follows `moved_to` to the run that asked there. When nobody did, it is "not re-tested". So a finding closes when the site has been asked and is clean, also when the address no longer answers anything itself.
+- What the address showed of a check that got only redirects is dropped when the site has answered: a missing HSTS header on the redirect says nothing about the site.
+- When both show a finding, the one with the higher CVSS score is kept, and the site's if they are equal.
+- Coverage gaps does not list the address's silence when the site was asked.
+
+**A name nobody asked** (not in scope, in scope at another address, on a port that was not scanned, over the limit): `diff` closes nothing on a check that was sent there, or that got 401 or 403 on such a port. Coverage gaps, and `scan.sites_not_asked` in the JSON report, name the site. The report does not advise listing it: the target chose the name. A redirect counts when it leads to the path asked for or to `/`, without a query of its own. A login service in front of the application gets another path or the way back in the query, and an application that moved behind one is a real fix. The host assessment does not count these.
+
+**Cost.** 46 requests per site with the built-in checks, about 9 seconds at 5 requests per second. A host with http and https and one name goes from about 100 requests to 200. The rate does not change. A host without a name in scope, or whose server points to none, gets the same requests as before.
+
+**Not covered.**
+
+- A site that its address does not mention: a default server that answers 404, or redirects to `https://$host/`. Nothing says that there is a site to ask for.
+- TLS checks still use the host's first name. A certificate shown only to another name is not looked at.
+- The web stage: it has `web.targets` for this.
+- Redirects by JavaScript or `<meta http-equiv="refresh">`.

@@ -137,6 +137,10 @@ brackets):
      ``http-insecure-cookie``, ``http-cors-misconfig``, ``web-js-libraries`` and
      the matches from its component) see less without it: the same when the name
      the older scan had is no longer the one;
+   - a finding is judged by every name of the host it was seen by (``Finding.sites``),
+     and a run whose answer was a redirect to a site by name (``CheckRun.moved_to``) by
+     the runs that asked there. A name nobody asked, for whatever reason -> not re-tested
+     [``name_not_checked``];
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];

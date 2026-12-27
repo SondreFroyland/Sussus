@@ -333,7 +333,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   HTTP 429, 502, 503 and 504 (`NOT_SERVED`). `tests/unit/test_plugins_silence.py` holds every check to
   it. MongoDB secondaries and binary-only Memcached are read; NFS asks rpcbind for mountd. Checked
   against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); lab job green on
-  `wsl-lab` (e75ed93: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
+  `wsl-lab` (359c18d: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
   name).
 - An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
   with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
@@ -342,8 +342,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   version depth, UDP only when scanned, and web findings only when the application itself answered
   (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME` or
   `_FOLLOWS_A_NAME`; one about a certificate also in `_CERTIFICATE_CHECKS`). Quoted answer headers never
-  show a cookie's value (`yaml_plugin._shown_header`). One reproduced case is left: a site that sends everyone to its own name (decision log
-  "More checks that called something else a no").
+  show a cookie's value (`yaml_plugin._shown_header`). Decision log "More checks
+  that called something else a no".
+- A server that sends everyone to its own name (2026-12-27, branch `claude/site-by-its-name`, on top of
+  the two entries above): every HTTP check runs again by a name the server points to
+  (`CheckEngine._ask_by_name`, `request(ask_as=)`, `ctx.site`; at most `MAX_SITES` per host), at the same
+  address. One `CheckRun` per name (`site`, `moved_to`), `Finding.sites`, store schema 7 (`site_runs`);
+  `diff` follows `moved_to`, `sites_not_asked` in the report. Checked with real nginx in network
+  namespaces, before and after; no lab host redirects to a name. TLS checks still use the first name
+  (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s

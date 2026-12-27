@@ -67,6 +67,11 @@ negotiable:
     refuses, the engagement's `exclude` included. In a YAML check:
     `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
     and host that were asked.
+  - **A check can run more than once on a port.** When the server sends it to a name of the
+    host, the engine runs every HTTP check again by that name: `ctx.site` is the name
+    (empty by address), `ctx.http` sends it as `Host` and SNI, and `ctx.address` is the
+    same. A check that compares an answer with its own address must accept `ctx.site` too.
+    A redirect to another name needs no handling: the engine reads it.
   - **A new check whose answer depends on the host's name** (SNI, a zone) goes in
     `_ABOUT_A_NAME` in `report/diff.py`, and one that only follows links to that name in
     `_FOLLOWS_A_NAME`. A test fails until it does.

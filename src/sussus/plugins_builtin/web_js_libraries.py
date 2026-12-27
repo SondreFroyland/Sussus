@@ -20,6 +20,7 @@ from sussus.plugins.api import (
     Component,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -139,13 +140,19 @@ class WebJsLibraries(Plugin):
         inline = from_banner(page.text)
         if inline:
             found[inline] = ("a licence banner in the page itself", Confidence.CONFIRMED)
-        fetched = 0
+        fetched, gap = 0, ""
         for src in dict.fromkeys(_SCRIPT_SRC.findall(page.text)):
             path = same_origin_path(src)
             if path is not None and not refused(path) and fetched < MAX_SCRIPTS:
                 fetched += 1
-                script = await ctx.http("GET", path, max_body=8192)
-                banner = from_banner(script.text) if script.status == 200 else None
+                try:
+                    script = await ctx.http("GET", path, max_body=8192)
+                except OSError as exc:
+                    # The page's own paths still name libraries; no more scripts are fetched.
+                    gap = f"no answer to GET {path} ({type(exc).__name__})"
+                    fetched = MAX_SCRIPTS
+                    script = None
+                banner = from_banner(script.text) if script and script.status == 200 else None
                 if banner:
                     found.setdefault(
                         banner, (f"the licence banner of {path}", Confidence.CONFIRMED)
@@ -154,7 +161,7 @@ class WebJsLibraries(Plugin):
             named = from_path(src)
             if named:
                 found.setdefault(named, (f"the script path {src}", Confidence.PROBABLE))
-        return [
+        observations = [
             Observation(
                 summary=f"The page at / loads {name} {version} (identified by {how}).",
                 excerpt=how,
@@ -166,6 +173,9 @@ class WebJsLibraries(Plugin):
             )
             for (name, version), (how, confidence) in sorted(found.items())
         ]
+        if gap:
+            raise NoResult(gap, observations)
+        return observations
 
 
 PLUGIN = WebJsLibraries()

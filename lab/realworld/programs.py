@@ -252,9 +252,9 @@ def same_version(read: str, own: str) -> bool:
     return re.search(rf"(?<![0-9A-Za-z.])v?{re.escape(read)}{more}", own) is not None
 
 
-def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[str], str]:
-    """(titles of the web-product findings, ids of the checks that found a weakness, the
-    last line of an unfinished scan)."""
+def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[str], str, str]:
+    """(titles of the web-product findings, ids of the checks that found a weakness, whether
+    the program stands open, the last line of an unfinished scan)."""
     scan_id = f"RW-{key}"
     engagement = work / f"{key}.yaml"
     made = subprocess.run(
@@ -271,7 +271,7 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[
         capture_output=True, text=True, timeout=300, check=False,
     )  # fmt: skip
     if "Result     : completed" not in out.stdout:
-        return [], set(), (out.stdout + out.stderr).strip()[-300:]
+        return [], set(), "", (out.stdout + out.stderr).strip()[-300:]
     report = work / f"report-{key}"
     subprocess.run(
         [str(SUSSUS), "report", str(engagement), *data, "--format", "json", "--lang", "en",
@@ -279,9 +279,11 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[
         capture_output=True, text=True, timeout=300, check=True,
     )  # fmt: skip
     newest = max(report.glob("*.json"), key=lambda path: path.stat().st_mtime)
-    findings = json.loads(newest.read_text(encoding="utf-8"))["findings"]
-    titles = [f["title"] for f in findings if f["plugin_id"] == "web-product"]
-    return titles, {f["plugin_id"] for f in findings} - {"web-product"}, ""
+    said = json.loads(newest.read_text(encoding="utf-8"))
+    titles = [f["title"] for f in said["findings"] if f["plugin_id"] == "web-product"]
+    weak = {f["plugin_id"] for f in said["findings"]} - {"web-product"}
+    access = {str(p["access"]) for p in said["programs"]}
+    return titles, weak, "cannot_tell" if "cannot_tell" in access else "", ""
 
 
 def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
@@ -296,15 +298,16 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     address = docker("inspect", "-f", _ADDRESS, container).strip()
     named = f"{program.name} recognised"
     titles: list[str] = []
-    failed, weak = "", set[str]()
+    failed, access, weak = "", "", set[str]()
     deadline = time.monotonic() + (WAIT_LIMIT if program.limit else WAIT)
     while time.monotonic() < deadline:
         if docker("inspect", "-f", "{{.State.Running}}", container).strip() != "true":
             log = docker("logs", "--tail", "5", container, check=False, errors=True)
             return False, "", "", f"the container stopped: {log.strip()[-300:]}"
-        titles, weak, failed = scan(work, key, address, program.port)
+        titles, weak, access, failed = scan(work, key, address, program.port)
         # A program that is starting has its name on the page before it answers in full.
-        if titles and (titles != [named] or program.limit) and weak == set(program.weak):
+        whole = weak == set(program.weak) and access != "cannot_tell"
+        if titles and (titles != [named] or program.limit) and whole:
             break
         time.sleep(PAUSE)
     said = "; ".join(titles)
@@ -319,6 +322,8 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     if weak != set(program.weak):
         found, wanted = (", ".join(sorted(ids)) or "none" for ids in (weak, program.weak))
         return False, own, said, f"weaknesses found: {found}; expected: {wanted}"
+    if access == "cannot_tell":  # its checks know neither the open nor the closed answer
+        return False, own, said, "a check cannot tell whether it is open"
     said += "".join(f"; {check}" for check in program.weak)
     if titles == [named]:
         return bool(program.limit), own, said, "no version"

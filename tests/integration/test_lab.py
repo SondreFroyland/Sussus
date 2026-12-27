@@ -325,6 +325,16 @@ def lab() -> Iterator[None]:
     for wave in (first, second, third):
         compose("up", "-d", "--build", "--wait", *wave)
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
+    # And a run that was killed can have left the programs with their logins on.
+    logins = {
+        "program-node-red": "ls /data/login",
+        "program-syncthing": "grep '<user>' /var/syncthing/config/config.xml",
+    }
+    if any(
+        compose("exec", "-T", service, "sh", "-c", f"{command} || true").stdout.strip()
+        for service, command in logins.items()
+    ):
+        _program_logins(on=False)
     STATE["before"] = lab_state()
     yield
     if os.environ.get("SUSSUS_LAB_KEEP") != "1":
@@ -441,10 +451,12 @@ def lab_state() -> dict[str, object]:
 
 # The programs family's own files. Left out is what a program writes for any visitor, the
 # health checks too: Nextcloud's form asks its own address whether data/.htaccess works
-# (the time in that file, two lines in the log), and Syncthing makes CSRF tokens.
+# (the time in that file, a test file for a moment, two lines in the log), and Syncthing
+# makes CSRF tokens.
 PROGRAM_FILES = {
     "program-nextcloud": (
         "/var/www/html/config /var/www/html/data ! -name .htaccess ! -name nextcloud.log"
+        " ! -name htaccesstest.txt"
     ),
     "program-node-red": "/data ! -path */node_modules/*",
     "program-syncthing": "/var/syncthing/config/config.xml /var/syncthing/config/cert.pem",
@@ -464,16 +476,13 @@ def program_state() -> dict[str, object]:
 
 # The products family's databases, and the tables the programs write by themselves or for
 # any visitor's first page: when Grafana last applied its alert settings and held a lock
-# (it deletes old login attempts and keeps its silences every fifteen minutes or so),
-# and Nextcloud's file cache (it assembles its CSS and JavaScript at the first visit).
+# (it deletes old login attempts and keeps its silences every fifteen minutes or so), the
+# open Grafana's count of its anonymous visitors, and Nextcloud's file cache (it assembles
+# its CSS and JavaScript at the first visit).
+GRAFANA_OWN = {"alert_configuration_history", "server_lock", "kv_store"}
 PRODUCT_DATABASES = {
-    **dict.fromkeys(
-        ("product-grafana", "program-grafana"),
-        (
-            "/var/lib/grafana/grafana.db",
-            {"alert_configuration_history", "server_lock", "kv_store"},
-        ),
-    ),
+    "product-grafana": ("/var/lib/grafana/grafana.db", GRAFANA_OWN),
+    "program-grafana": ("/var/lib/grafana/grafana.db", GRAFANA_OWN | {"cache_data"}),
     "product-gitea": ("/data/gitea/gitea.db", set[str]()),
     "product-vaultwarden": ("/data/db.sqlite3", set[str]()),
     "product-nextcloud": (
@@ -1141,7 +1150,9 @@ def test_checks_of_programs_find_the_weak_ones_and_close_when_they_get_a_login()
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     (LAB / "work" / "engagement-programs.yaml").write_text(engagement, encoding="utf-8")
-    before, files = canary_hits(), program_state()
+    before, files, lab_before = canary_hits(), program_state(), STATE["before"]
+    assert isinstance(lab_before, dict)
+    assert files == {key: lab_before[key] for key in files}, "an earlier scan changed a program"
 
     def scan_programs() -> tuple[str, dict[str, Any]]:
         out = scanner(
@@ -1173,8 +1184,10 @@ def test_checks_of_programs_find_the_weak_ones_and_close_when_they_get_a_login()
         host: (*row, "closed") for host, row in CLOSED_PROGRAMS.items()
     }
     assert program_state() == files, "a check changed a program's files"
+    # Sussus's own requests of this scan, by the engagement its User-Agent names: Nmap's
+    # version scripts have been here before it, and they also send POST.
     log = compose("logs", "--no-color", "program-nextcloud").stdout
-    sent = [line for line in log.splitlines() if any(f" {ip} - " in line for ip in SCANNER_IPS)]
+    sent = [line for line in log.splitlines() if PROGRAMS_ID in line]
     methods = {line.split('"')[1].split()[0] for line in sent}
     assert any('"GET /status.php ' in line for line in sent), log[-2000:]  # positive control
     assert methods <= {"GET", "HEAD", "OPTIONS"}, methods
@@ -1185,9 +1198,11 @@ def test_checks_of_programs_find_the_weak_ones_and_close_when_they_get_a_login()
     finally:
         _program_logins(on=False)
         # What this test changed is not what a scan changed.
-        before_state = STATE["before"]
-        assert isinstance(before_state, dict)
-        before_state |= _containers("program-node-red") | program_state()
+        now = program_state()
+        ours = {key for key in now if key.startswith(("program-node-red", "program-syncthing"))}
+        lab_before |= _containers("program-node-red") | {key: now[key] for key in ours}
+    others = files.keys() - ours
+    assert {key: now[key] for key in others} == {key: files[key] for key in others}
     left = {host: row for host, row in WEAK_PROGRAMS.items() if host not in GETS_A_LOGIN}
     assert weak(report) == {(host, row[4]) for host, row in left.items()}
     diff = _diff("/work/engagement-programs.yaml", first, second)

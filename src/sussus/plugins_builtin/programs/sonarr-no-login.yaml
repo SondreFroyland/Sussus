@@ -13,8 +13,9 @@ description: >-
 remediation: >-
   Under Settings, General, Security, set Authentication to Forms (Login Page) and Authentication
   Required to Enabled. Version 3 does not have that second setting, and stays open until it is
-  restarted. Then choose Reset API Key there, since others can have read the old one. If a proxy
-  asks for the login, let nothing but the proxy reach Sonarr's own port.
+  restarted. Then choose Reset API Key there, since others can have read the old one. Programs that
+  use the key need the new one. If a proxy asks for the login, let nothing but the proxy reach
+  Sonarr's own port.
 references:
   - https://wiki.servarr.com/sonarr/faq-v4#forced-authentication
 nb:
@@ -26,11 +27,11 @@ nb:
     Det ser likt ut når innlogging bare kreves på andre nettverk ("Disabled for Local
     Addresses"), eller når en proxy skulle ha bedt om den ("External") og er omgått.
   remediation: >-
-    Under Settings, General, Security: sett Authentication til Forms (Login Page) og
-    Authentication Required til Enabled. Versjon 3 har ikke den andre innstillingen, og står
-    åpen til den er startet på nytt. Velg deretter Reset API Key samme sted, for andre kan ha
-    lest den gamle nøkkelen. Hvis en proxy står for innloggingen, må bare proxyen nå porten til
-    Sonarr.
+    Under Settings, General, Security: sett Authentication til Forms (Login Page) og Authentication
+    Required til Enabled. Versjon 3 har ikke den andre innstillingen, og står åpen til den er
+    startet på nytt. Velg deretter Reset API Key samme sted, for andre kan ha lest den gamle
+    nøkkelen. Programmer som bruker nøkkelen, må få den nye. Hvis en proxy står for innloggingen, må
+    bare proxyen nå porten til Sonarr.
 access: open
 summary: Sonarr opened its own pages without a login.
 # The login page has another title. Older versions have window.Sonarr in a file of its own.

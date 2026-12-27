@@ -10,9 +10,10 @@ description: >-
   trusted_users may limit which users that is.
 remediation: >-
   Remove the trusted_networks provider from auth_providers in configuration.yaml, or keep only the
-  addresses that must have it, and restart. If a proxy stands in front of Home Assistant, add it to
-  the trusted proxies: a proxy on the list that Home Assistant does not know as one can let in
-  everyone behind it.
+  addresses that must have it, and restart. Keep "- type: homeassistant" in the list, or remove
+  auth_providers altogether: without it nobody can log in with a password. If a proxy stands in
+  front of Home Assistant, add it to the trusted proxies: a proxy on the list that Home Assistant
+  does not know as one can let in everyone behind it.
 references:
   - https://www.home-assistant.io/docs/authentication/providers/
 nb:
@@ -23,9 +24,10 @@ nb:
     Innstillingen trusted_users kan begrense hvilke brukere det gjelder.
   remediation: >-
     Fjern trusted_networks fra auth_providers i configuration.yaml, eller behold bare adressene som
-    må ha det, og start på nytt. Står det en proxy foran Home Assistant, må den legges til som
-    klarert proxy (trusted proxies): en proxy på listen som Home Assistant ikke kjenner som proxy,
-    kan slippe inn alle bak den.
+    må ha det, og start på nytt. La "- type: homeassistant" stå i listen, eller fjern hele
+    auth_providers: uten den kan ingen logge inn med passord. Står det en proxy foran Home
+    Assistant, må den legges til som klarert proxy (trusted proxies): en proxy på listen som Home
+    Assistant ikke kjenner som proxy, kan slippe inn alle bak den.
 access: open
 summary: Home Assistant offers the visitor a login without a password (trusted networks).
 ask: /auth/providers

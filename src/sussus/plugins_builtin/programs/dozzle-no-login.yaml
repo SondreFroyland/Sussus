@@ -9,7 +9,7 @@ description: >-
   Logs often hold tokens, passwords and private names. Dozzle is open like this unless a login is
   turned on.
 remediation: >-
-  Turn on a login (DOZZLE_AUTH_PROVIDER=simple, with a users.yml in /data; version 4 takes
+  Turn on a login (DOZZLE_AUTH_PROVIDER=simple, with a users.yml in /data; versions before 5.2 take
   DOZZLE_USERNAME and DOZZLE_PASSWORD instead), or put Dozzle behind a proxy that asks for one and
   let nothing else reach its port.
 references:
@@ -21,9 +21,9 @@ nb:
     Logger inneholder ofte tokener, passord og private navn. Dozzle står åpent slik med mindre
     innlogging er slått på.
   remediation: >-
-    Slå på innlogging (DOZZLE_AUTH_PROVIDER=simple, med en users.yml i /data; versjon 4 bruker
-    DOZZLE_USERNAME og DOZZLE_PASSWORD i stedet), eller sett Dozzle bak en proxy som ber om den, og
-    la ingenting annet nå porten.
+    Slå på innlogging (DOZZLE_AUTH_PROVIDER=simple, med en users.yml i /data; versjoner før 5.2
+    bruker DOZZLE_USERNAME og DOZZLE_PASSWORD i stedet), eller sett Dozzle bak en proxy som ber om
+    den, og la ingenting annet nå porten.
 access: open
 summary: Dozzle says that it asks for no login.
 weak:

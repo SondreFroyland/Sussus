@@ -16,8 +16,8 @@ nb:
   name: Home Assistant har ingen eier ennå
   description: >-
     Ingen har laget den første brukeren i denne Home Assistant. Den første som gjør det, blir eier
-    og får full kontroll over den og over alt som er koblet til. En ny en har ingenting i seg ennå;
-    en som var i bruk, kan havne her hvis den mister oppsettet sitt.
+    og får full kontroll over den og over alt som er koblet til. En ny installasjon har ingenting i
+    seg ennå. En som var i bruk, kan havne her hvis den mister oppsettet sitt.
   remediation: >-
     Åpne den og lag kontoen til eieren. Fjern den hvis den ikke er i bruk.
 access: setup

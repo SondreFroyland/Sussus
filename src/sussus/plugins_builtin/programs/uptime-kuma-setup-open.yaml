@@ -13,13 +13,13 @@ remediation: >-
   Sussus cannot see from the outside whether the administrator was made after the database was
   chosen, so check that yourself.
 references:
-  - https://github.com/louislam/uptime-kuma/wiki
+  - https://github.com/louislam/uptime-kuma/wiki/%F0%9F%94%A7-How-to-Install
 nb:
   name: Oppsettet av Uptime Kuma ble aldri startet
   description: >-
     Uptime Kuma spør fortsatt hvilken database det skal bruke. Den første besøkende kan svare,
-    gjerne med sin egen database, og deretter bli administrator. Et nytt et har ingenting i seg
-    ennå; et som var i bruk, kan havne her hvis det mister dataene sine.
+    gjerne med sin egen database, og deretter bli administrator. En ny installasjon har ingenting i
+    seg ennå. En som var i bruk, kan havne her hvis den mister dataene sine.
   remediation: >-
     Fullfør oppsettet og lag administratoren med en gang. Fjern Uptime Kuma hvis det ikke er i
     bruk. Sussus kan ikke se utenfra om administratoren ble laget etter at databasen var valgt, så

@@ -25,7 +25,7 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Sonarr | no login | `/` 200 with the title `Sonarr`, and `window.Sonarr` or `/initialize.js` | `/` redirects to `/login`, or 401 | 0 | Critical | open | |
 | Radarr | no login | the same with `Radarr` | the same | 0 | Critical | open | |
 | Prowlarr | no login | the same with `Prowlarr` | the same | 0 | Critical | open | |
-| SABnzbd | set-up not finished | `/` redirects to `/wizard` (4.0.3: `/sabnzbd/wizard/`; not followed) | `/` redirects to `/login`, or is the program | 0 | High | set-up | |
+| SABnzbd | set-up not finished | `/` redirects to `/wizard` (4.0.3: `/sabnzbd/wizard/`; not followed) | `/` redirects to `/login`, or is the program | 0 | High | set-up | S |
 | SABnzbd | asks for no password | `/` is the program | `/` redirects to `/login` | 0 | High | open after set-up | S |
 | qBittorrent | the scanner's network needs no login | `/` is the program (`id="desktop"`) | `/` is the login form (`id="loginform"`) | 0 | High | closed | S |
 | Transmission | no password | `/` redirects to `/web/`, or that page is Transmission's | 401 with its realm, or 403 with an address list | 0 | Critical | open (linuxserver) | |
@@ -34,10 +34,10 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Plex | the scanner's network needs no login | `/` 200, `myPlexSigninState` not `none` | `/` 401 | 0 | High | closed | C P S |
 | Home Assistant | no owner yet | `/api/onboarding`: step `user` not done | step `user` done, or 404 | 1 | Critical | set-up | |
 | Home Assistant | the scanner's network needs no password | `/auth/providers` lists `trusted_networks` | the list without it | 1 | High | closed | |
-| Pi-hole 6 | no password | `/api/auth`: `session.valid` true | 401, `session.valid` false | 1 | Critical | closed | V |
+| Pi-hole 6 | no password | `/api/auth`: `session.valid` true | 401, `session.valid` false | 1 | Critical | closed | L V |
 | Pi-hole 5 or older | no password | `/admin/` 200 with the link to its settings | redirect to `login.php`, or 200 with the link to log in | 0 by name, 1 by address | Critical | closed | L V |
 | AdGuard Home | no users, so no login | `/control/status` 200 with `protection_enabled` | 401 or 403, and `/` redirects to `/login.html` | 1 | Critical | closed | S |
-| Syncthing | no password | `/meta.js`: `authenticated` true (1.23: `/` 200) | 403 (1.23: 401 on `/`) | 1 | Critical | open | K S V |
+| Syncthing | no password | `/meta.js`: `authenticated` true, or in versions without that field the device's id | 403 with `Forbidden`, 401 with `Not Authorized` | 1 | Critical | open | K S V |
 | File Browser | login switched off | `/`: `NoAuth` true | `NoAuth` false, `LoginPage` true, and `AuthMethod` not `proxy` | 0 | Critical | closed | |
 | Portainer | no administrator yet | `/api/users/admin/check` 404 with its message, and `/api/settings/public` without `RequiresSetupToken` true | 204 | 2 | Critical | before 2.43.0: open for 5 minutes after every start | |
 | Portainer | set-up not finished, but locked, or a token is needed | `/api/users/admin/check` 303, or 404 with the token field true | 204, or open (the row above) | 1 or 2 | Info | the rest of the time, until set up | |
@@ -49,7 +49,7 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Nextcloud | set-up not finished | `/status.php`: `installed` false, and `/` loads the installer's script | `installed` true, or 400 with code 15 (asked by a name it does not know) | 0 | Critical | set-up | S |
 | Calibre-Web | set-up looks unfinished, default password likely in use | `/` redirects to `/admin/dbconfig`, and the page has no guest and no link to register | `/` redirects to `/login`, or is the library | 0 | High | set-up | P |
 | Dozzle | no login | `authProvider` `none` (5.0, 5.1 and 4: `authorizationNeeded` false) | another provider, `authorizationNeeded` true, or the redirect to its login page | 0 | High | open | S |
-| Dozzle | the same, with a shell or actions | no login, and `enableActions`, or `enableShell` where the shell is not refused, true | neither on, or a login | 0 | Critical | closed | S V |
+| Dozzle | the same, with a shell or actions | no login, and `enableActions`, or `enableShell` where the shell is not refused, true | neither on, or a login | 0 | Critical | closed | S |
 | Grafana | anyone can read | not signed in, and `orgRole` `Viewer` | redirect to `/login`, or `orgRole` empty | 0 | Medium | closed | S |
 | Grafana | anyone is administrator or editor | `orgRole` `Admin` or `Editor` | `Viewer`, `None` or empty, or the redirect | 0 | Critical | closed | S |
 | Traefik | dashboard and API can be read | `/api/version` 200 | 401 or 403 on `/api/version` | 0 | Medium | closed | |
@@ -109,12 +109,12 @@ Notes:
   versions have the field `userManagement.enabled` (0.225.0 has it; 1.0.0 and 3.7.6 do not). With it,
   `showSetupOnFirstLoad` false means "cannot tell".
 - **Pi-hole 6** does not give its version without the password. A Pi-hole whose version was not read is asked as
-  version 6, and only an answer with the field `session` decides. The row for version 5 applies when a version 5 was
-  read. How a version 5 answers `/api/auth` was not tried.
+  version 6, and only an answer with the field `session` decides. The row for version 5 applies when a version 5
+  was read.
 - **Syncthing 1.23** answers 401 on every path once it has a password, and is then no longer recognised: K holds for
   that version only. From 1.27 `/` is the same page with and without a password, and only `/meta.js` tells.
-- **Dozzle 4** has `authorizationNeeded` instead of `authProvider`, and neither shell nor actions: that row does not
-  apply.
+- **Dozzle 4** has `authorizationNeeded` instead of `authProvider`, and neither shell nor actions: that row says
+  safe.
 - **Gitea and Forgejo without a user** are `probable`: the count is also 0 when every user is private.
 - **File Browser behind a login proxy** (`AuthMethod` `proxy`) gives "cannot tell": whoever reaches the port past
   the proxy becomes administrator, and Sussus does not see whether that is possible.

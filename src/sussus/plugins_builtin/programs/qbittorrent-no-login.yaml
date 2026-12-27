@@ -13,7 +13,8 @@ remediation: >-
   Under Options, WebUI (Web UI in older versions), turn off "Bypass authentication for clients in
   whitelisted IP subnets", or keep only the addresses that must have it. If a proxy sits in front,
   its address on the list lets in everyone who comes through it. If the proxy runs on the same
-  machine, turn off "Bypass authentication for clients on localhost" as well.
+  machine, turn off "Bypass authentication for clients on localhost" as well. From version 5.2, also
+  replace or delete the API key there: a visitor can have made or read one.
 references:
   - https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
 nb:
@@ -26,8 +27,9 @@ nb:
   remediation: >-
     Under Options, WebUI (Web UI i eldre versjoner): slå av "Bypass authentication for clients in
     whitelisted IP subnets", eller behold bare adressene som må ha det. Står det en proxy foran,
-    slipper adressen dens på listen inn alle som kommer gjennom den. Kjører proxyen på samme
-    maskin, slår du også av "Bypass authentication for clients on localhost".
+    slipper adressen dens på listen inn alle som kommer gjennom den. Kjører proxyen på samme maskin,
+    slår du også av "Bypass authentication for clients on localhost". Fra versjon 5.2 bytter eller
+    sletter du også API-nøkkelen der: en besøkende kan ha laget eller lest en.
 access: open
 summary: qBittorrent opened its main page without a login.
 weak: [all, [status, 200], [has, title, qBittorrent], [has, body, 'id="desktop"']]

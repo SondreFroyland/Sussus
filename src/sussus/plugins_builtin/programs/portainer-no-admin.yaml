@@ -19,10 +19,10 @@ references:
 nb:
   name: Portainer har ingen administrator ennå
   description: >-
-    Ingen har laget administratoren i dette Portainer-et, og det ber ikke om noe token. Den første
-    besøkende som gjør det, styrer containerne på serveren, og det betyr normalt serveren selv.
-    Portainer står åpent slik i fem minutter etter hver oppstart. Et nytt et har ingenting eget i
-    seg ennå; et som var i bruk, kan havne her hvis det mister dataene sine.
+    Ingen har laget administratoren i Portainer, og det kreves ikke noe token. Den første besøkende
+    som gjør det, styrer containerne på serveren, og det betyr normalt serveren selv. Portainer står
+    åpent slik i fem minutter etter hver oppstart. En ny installasjon har ingenting eget i seg ennå.
+    En som var i bruk, kan havne her hvis den mister dataene sine.
   remediation: >-
     Lag administratoren nå, med et sterkt passord. Fjern Portainer hvis det ikke er i bruk. Fra
     versjon 2.43 ber et nytt Portainer om et token fra loggen sin; ikke start det med

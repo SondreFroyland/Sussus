@@ -18,11 +18,13 @@ from typing import Any
 
 import pytest
 
+from sussus.findings.models import Confidence
 from sussus.plugins.api import MAX_VERSION_PATHS, NoResult, Severity
 from sussus.plugins.loader import load_plugins
 from sussus.plugins.programs import (
     MAX_ASKED,
     PRODUCT_CHECK,
+    START,
     Judged,
     Outcome,
     ProgramCheck,
@@ -30,9 +32,10 @@ from sussus.plugins.programs import (
     run_checks,
 )
 from sussus.plugins.replay import ReplayContext
-from sussus.recognition.products import PRODUCTS
+from sussus.recognition.products import PRODUCTS, secrets_of
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "programs"
+ROWS = Path(__file__).parents[2] / "docs" / "web-weaknesses-rows.md"
 PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
 CHECKS = [plugin for plugin in PLUGINS.values() if isinstance(plugin, ProgramCheck)]
 RECORDINGS = sorted(FIXTURES.glob("*.json"))
@@ -100,12 +103,56 @@ def test_the_checks_are_of_programs_that_are_recognised_and_ask_for_little() -> 
 
 
 def test_the_severity_follows_the_scale_of_the_design_note() -> None:
-    # docs/web-weaknesses.md, section 5: Info has no score, and a set-up nobody finished is
+    # docs/web-weaknesses.md, section 3: Info has no score, and a set-up nobody finished is
     # not less than high.
     for check in CHECKS:
         assert (check.meta.score is None) == (check.meta.severity is Severity.INFO)
         if check.spec.access == "setup" and check.meta.severity is not Severity.INFO:
             assert check.meta.score is not None and check.meta.score >= 7.3
+
+
+def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
+    """The recordings do not show them: each one changes what is closed, promised or kept.
+    The letters are those of docs/web-weaknesses-rows.md."""
+
+    def reads_a_secret(check: ProgramCheck) -> bool:
+        reads = {place.removeprefix("HEAD ") for place in check.spec.ask} | {START}
+        return check.spec.secret or bool(reads & set(secrets_of(check.spec.program)))
+
+    marks = {
+        "K": {c.meta.id for c in CHECKS if c.spec.login_covers_all},
+        "L": {c.meta.id for c in CHECKS if c.spec.after_refusal},
+        "P": {c.meta.id for c in CHECKS if c.spec.confidence is Confidence.PROBABLE},
+        "S": {c.meta.id for c in CHECKS if reads_a_secret(c)},
+    }
+    assert marks == {
+        "K": {"syncthing-no-password"},
+        "L": {"pi-hole-5-no-password", "pi-hole-no-password"},
+        "P": {"calibre-web-setup-open", "plex-no-login"},
+        "S": {
+            "adguard-home-no-login",
+            "dozzle-no-login",
+            "dozzle-no-login-control",
+            "grafana-anonymous-admin",
+            "grafana-anonymous-read",
+            "nextcloud-setup-open",
+            "plex-no-login",
+            "plex-unclaimed",
+            "qbittorrent-no-login",
+            "sabnzbd-no-password",
+            "sabnzbd-setup-open",
+            "syncthing-no-password",
+            "traefik-rest-open",
+            "vaultwarden-admin-open",
+        },
+    }
+    table = ROWS.read_text("utf-8").partition("## P3a")[2].partition("\n## P3b")[0]
+    letters = [row.split("|")[-2].split() for row in table.splitlines() if row.startswith("| ")]
+    for letter, checks in marks.items():
+        assert sum(letter in row for row in letters) == len(checks), letter
+    (syncthing,) = (c for c in CHECKS if c.spec.login_covers_all)
+    covers = syncthing.spec.login_covers_all
+    assert covers is not None and covers.hold("1.23.4") and not covers.hold("1.26.0")
 
 
 def test_the_recordings_hold_no_keys() -> None:

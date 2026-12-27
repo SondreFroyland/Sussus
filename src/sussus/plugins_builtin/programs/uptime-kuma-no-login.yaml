@@ -9,11 +9,12 @@ description: >-
   administrator: they see what is monitored, passwords in the addresses included, and can change
   the settings.
 remediation: >-
-  Under Settings, Security, turn the login on again ("Enable Auth"). Change the passwords and
-  tokens that its monitors and notifications hold, since others can have read them. If a proxy asks
-  for the login, let nothing but the proxy reach Uptime Kuma's own port.
+  Under Settings, Security, turn the login on again ("Enable Auth"). Its administrator still has the
+  password from before; "npm run reset-password" on the server makes a new one. Change the passwords
+  and tokens that its monitors and notifications hold, since others can have read them. If a proxy
+  asks for the login, let nothing but the proxy reach Uptime Kuma's own port.
 references:
-  - https://github.com/louislam/uptime-kuma/wiki
+  - https://github.com/louislam/uptime-kuma/wiki/Reset-Password-via-CLI
 nb:
   name: Innloggingen i Uptime Kuma er slått av
   description: >-
@@ -21,9 +22,10 @@ nb:
     administrator: de ser hva som overvåkes, også passord som står i adressene, og kan endre
     innstillingene.
   remediation: >-
-    Slå på innloggingen igjen under Settings, Security ("Enable Auth"). Bytt passordene og tokenene
-    som ligger i overvåkningene og varslene, for andre kan ha lest dem. Hvis en proxy står for
-    innloggingen, må bare proxyen nå porten til Uptime Kuma.
+    Slå på innloggingen igjen under Settings, Security ("Enable Auth"). Administratoren har fortsatt
+    passordet fra før; "npm run reset-password" på serveren lager et nytt. Bytt passordene og
+    tokenene som ligger i overvåkningene og varslene, for andre kan ha lest dem. Hvis en proxy står
+    for innloggingen, må bare proxyen nå porten til Uptime Kuma.
 access: open
 summary: Uptime Kuma offers its measurements to a visitor who is not logged in.
 # HEAD: the body would list every monitor, with the passwords in their addresses.

@@ -14,7 +14,8 @@ remediation: >-
   Under Settings, General, Security, set Authentication to Forms (Login Page) and Authentication
   Required to Enabled. Older versions do not have that second setting, and version 3 stays open
   until it is restarted. Then choose Reset API Key there, since others can have read the old one.
-  If a proxy asks for the login, let nothing but the proxy reach Radarr's own port.
+  Programs that use the key need the new one. If a proxy asks for the login, let nothing but the
+  proxy reach Radarr's own port.
 references:
   - https://wiki.servarr.com/radarr/faq#forced-authentication
 nb:
@@ -26,11 +27,11 @@ nb:
     Det ser likt ut når innlogging bare kreves på andre nettverk ("Disabled for Local
     Addresses"), eller når en proxy skulle ha bedt om den ("External") og er omgått.
   remediation: >-
-    Under Settings, General, Security: sett Authentication til Forms (Login Page) og
-    Authentication Required til Enabled. Eldre versjoner har ikke den andre innstillingen, og
-    versjon 3 står åpen til den er startet på nytt. Velg deretter Reset API Key samme sted, for
-    andre kan ha lest den gamle nøkkelen. Hvis en proxy står for innloggingen, må bare proxyen
-    nå porten til Radarr.
+    Under Settings, General, Security: sett Authentication til Forms (Login Page) og Authentication
+    Required til Enabled. Eldre versjoner har ikke den andre innstillingen, og versjon 3 står åpen
+    til den er startet på nytt. Velg deretter Reset API Key samme sted, for andre kan ha lest den
+    gamle nøkkelen. Programmer som bruker nøkkelen, må få den nye. Hvis en proxy står for
+    innloggingen, må bare proxyen nå porten til Radarr.
 access: open
 summary: Radarr opened its own pages without a login.
 # The login page has another title. Older versions have window.Radarr in a file of its own.

@@ -492,17 +492,25 @@ def apply_update_split(cpe: Cpe) -> Cpe:
 # test has passed.
 #
 # A product lists more than one pair when NVD has named it under different
-# vendors over time (nginx: igor_sysoev, then nginx, now f5). All candidates
+# vendors over time (nginx: igor_sysoev, then nginx, then f5). All candidates
 # are returned, the name NVD uses for current entries first; the matcher
-# decides which ones exist in the database.
+# decides which ones exist in the database. NVD's names change: in a database
+# of 2026-12-26 "f5:nginx" had its newest CVE from February 2025, and the 39 CVEs
+# since then stand under "f5:nginx_open_source"; MySQL's stand under
+# "oracle:mysql_server" since 2025.
 _OPENSSH: Final = (("openbsd", "openssh"),)
 _APACHE_HTTPD: Final = (("apache", "http_server"),)
-_NGINX: Final = (("f5", "nginx"), ("nginx", "nginx"), ("igor_sysoev", "nginx"))
+_NGINX: Final = (
+    ("f5", "nginx_open_source"),
+    ("f5", "nginx"),
+    ("nginx", "nginx"),
+    ("igor_sysoev", "nginx"),
+)
 _VSFTPD: Final = (("vsftpd_project", "vsftpd"), ("beasts", "vsftpd"))
 _PROFTPD: Final = (("proftpd", "proftpd"),)
 _PURE_FTPD: Final = (("pureftpd", "pure-ftpd"),)
 _REDIS: Final = (("redis", "redis"), ("redislabs", "redis"))
-_MYSQL: Final = (("oracle", "mysql"), ("mysql", "mysql"))
+_MYSQL: Final = (("oracle", "mysql_server"), ("oracle", "mysql"), ("mysql", "mysql"))
 _MARIADB: Final = (("mariadb", "mariadb"),)
 _POSTGRESQL: Final = (("postgresql", "postgresql"),)
 _IIS: Final = (
@@ -608,8 +616,11 @@ NMAP_CPE_ALIASES: Final[Mapping[tuple[str, str], tuple[tuple[str, str], ...]]] =
 )
 
 # Web programs that NVD lists under several names, the one in recognition/products.py
-# first. One program and one line of version numbers each: Nextcloud's apps, the Red Hat
-# build of Keycloak and Pi-hole's core (which has its own version) are other products.
+# first. One program and one line of version numbers each: Nextcloud's apps and Pi-hole's
+# core (which has its own version) are other products. The Red Hat build of Keycloak has
+# Keycloak's own numbers, and NVD lists Keycloak's CVEs under it since 2026: of five CVEs
+# with versions both there and in Keycloak's own advisories, four had the same fix version
+# and one was a release apart (2026-12-27).
 # "pivotal_software:rabbitmq" is left out: it also names the Cloud Foundry tile, with a
 # CVE for all its versions (CVE-2018-1279).
 # Compared with the names in a synced database of 2026-12-26: "vmware:rabbitmq" had 6
@@ -645,7 +656,7 @@ WEB_PRODUCT_NAMES: Final[tuple[tuple[tuple[str, str], ...], ...]] = (
     (("netdata", "netdata"), ("my-netdata", "netdata")),
     (("owncloud", "owncloud_server"), ("owncloud", "owncloud")),
     (("pgadmin", "pgadmin_4"), ("pgadmin", "pgadmin")),
-    (("redhat", "keycloak"), ("keycloak", "keycloak")),
+    (("redhat", "keycloak"), ("redhat", "build_of_keycloak"), ("keycloak", "keycloak")),
     (
         ("roundcube", "webmail"),
         ("roundcube", "roundcube_webmail"),

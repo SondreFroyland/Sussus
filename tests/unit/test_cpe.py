@@ -540,7 +540,15 @@ def test_nmap_aliases_are_not_returned_by_the_table_lookup() -> None:
     [
         ("OpenSSH", (("openbsd", "openssh"),)),
         ("Apache httpd", (("apache", "http_server"),)),
-        ("nginx", (("f5", "nginx"), ("nginx", "nginx"), ("igor_sysoev", "nginx"))),
+        (
+            "nginx",
+            (
+                ("f5", "nginx_open_source"),
+                ("f5", "nginx"),
+                ("nginx", "nginx"),
+                ("igor_sysoev", "nginx"),
+            ),
+        ),
         ("Redis  key-value\tstore", (("redis", "redis"), ("redislabs", "redis"))),
         ("PostgreSQL DB", (("postgresql", "postgresql"),)),
         ("ISC BIND", (("isc", "bind"),)),
@@ -611,6 +619,7 @@ def test_table_is_used_when_nmap_cpes_are_invalid() -> None:
 
 def test_nginx_returns_every_vendor_from_the_table() -> None:
     assert service_cpes([], "nginx", "1.18.0") == (
+        fs("f5", "nginx_open_source", "1.18.0"),
         fs("f5", "nginx", "1.18.0"),
         fs("nginx", "nginx", "1.18.0"),
         fs("igor_sysoev", "nginx", "1.18.0"),
@@ -621,6 +630,7 @@ def test_nginx_returns_every_vendor_from_an_nmap_cpe() -> None:
     # Nmap's own name comes first, then the other names for the same product.
     assert service_cpes(["cpe:/a:igor_sysoev:nginx:1.18.0"], "nginx", "1.18.0") == (
         fs("igor_sysoev", "nginx", "1.18.0"),
+        fs("f5", "nginx_open_source", "1.18.0"),
         fs("f5", "nginx", "1.18.0"),
         fs("nginx", "nginx", "1.18.0"),
     )
@@ -817,7 +827,11 @@ def test_duplicates_are_removed_preserving_order() -> None:
         "MySQL",
         "8.0.30",
     )
-    assert result == (fs("mysql", "mysql", "8.0.30"), fs("oracle", "mysql", "8.0.30"))
+    assert result == (
+        fs("mysql", "mysql", "8.0.30"),
+        fs("oracle", "mysql_server", "8.0.30"),
+        fs("oracle", "mysql", "8.0.30"),
+    )
 
 
 @pytest.mark.parametrize("version", ["", "   ", "\t\n"])
@@ -851,7 +865,7 @@ def test_empty_version_gives_any(version: str) -> None:
         ("Apache httpd", "2.0.X", fs("apache", "http_server")),
         ("Microsoft IIS httpd", "3.X", fs("microsoft", "internet_information_services")),
         ("OpenLDAP", "2.4.X", fs("openldap", "openldap")),
-        ("MySQL", "5.x", fs("oracle", "mysql")),
+        ("MySQL", "5.x", fs("oracle", "mysql_server")),
         ("ProFTPD", "6.x|7.x", fs("proftpd", "proftpd")),
         ("ProFTPD", "1.x.3", fs("proftpd", "proftpd")),
         ("ProFTPD", "x.1", fs("proftpd", "proftpd")),

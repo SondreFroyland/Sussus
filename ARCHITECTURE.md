@@ -3194,6 +3194,11 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
 - Then on `wsl-lab` (4766ce4, before the merge with `main`): 30 passed, 4 skipped, pytest
   29 minutes, with the LDAP services at 256 MB and a 120 s start period. What PR #31 adds
   over `main` in the end is `PYTHONUNBUFFERED=1` and this entry.
+- **Cause found (2026-12-27).** `setup.sh` loaded the directory with `slapadd -q`, which makes
+  `data.mdb` as large as `olcDbMaxSize`: 1 GB, all of it on disk, for 8 entries. `slapd` opens
+  the file for writing, so overlayfs first copies the whole file into the container, and those
+  pages count against the container's memory limit. With a slow disk the limit is reached before
+  they are written out. `-q` is gone (see "The lab scans more hosts at a time").
 
 ### SSH logins: agent keys, and a login that hangs (2026-12-26)
 
@@ -3633,6 +3638,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 - `lab_state()` asks Docker for all containers in one call and reads the services' data eight at a time.
 - The scanner image installs the dependencies and Chromium before it copies `src/`, so a source change rebuilds seconds of it instead of all of it.
 - `lab.yml` run by hand can choose GitHub's runner.
+- The LDAP images are built without `slapadd -q`. The first lab job with this change, on GitHub's runner, stopped before any scan: `ldap-requirebind` was OOM-killed while it copied its 1 GB database file ("LDAP lab healthchecks on GitHub-hosted runners" has the cause). Each of the six images is now 203 MB instead of 1.28 GB; that job took a minute to export them. Old and new images hold the same entries and configuration (four of the six variants compared with `slapcat`, without UUIDs, timestamps and password hashes). A container is healthy in 0.15 seconds with a peak of 6 MB, before 0.8 to 1.2 seconds at its 256 MB limit.
 
 **Checked** in a cloud session with 38 of the lab's hosts on an IPv4-only network (4 CPUs, Nmap 7.94), old and new limits against the same containers:
 

@@ -197,9 +197,14 @@ class CheckEngine:
                     continue
                 ctx = self._make_context(host, service, plugin)
                 result.runs += 1
+                gap = ""  # what the check could not tell, next to what it found
                 try:
                     async with asyncio.timeout(self._timeout):
                         observations = await plugin.run(ctx)
+                    # A 503 is an answer, but not the application's (api.NOT_SERVED).
+                    gap = getattr(ctx, "http_gap", "")
+                    if gap:
+                        result.notes.append(f"{where}: no result ({gap})")
                 except _STOP:
                     raise
                 except HostDegradedError:
@@ -208,9 +213,8 @@ class CheckEngine:
                 except NoResult as exc:
                     # The port answered, but the check cannot vouch for "not found".
                     result.notes.append(f"{where}: no result ({exc.detail})")
-                    record(plugin, "no_result", exc.detail)
-                    silent = 0
-                    continue
+                    gap = exc.detail or "no result"
+                    observations = list(exc.observations)
                 except (OSError, TimeoutError) as exc:
                     # Refused, reset, timed out, TLS failed: the check got no answer.
                     result.notes.append(f"{where}: no result ({type(exc).__name__})")
@@ -229,7 +233,7 @@ class CheckEngine:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
                 silent = 0
-                if plugin.meta.per_host:
+                if plugin.meta.per_host and not gap:
                     answered[plugin.meta.id] = service.port
                 failed = False
                 for obs in observations[:MAX_OBSERVATIONS]:
@@ -251,4 +255,7 @@ class CheckEngine:
                         ]
                 # An observation that could not become a finding is a result lost:
                 # the check cannot vouch for "nothing found".
-                record(plugin, "error" if failed else "ran", "ValueError" if failed else "")
+                if failed:
+                    record(plugin, "error", "ValueError")
+                else:
+                    record(plugin, "no_result" if gap else "ran", gap)

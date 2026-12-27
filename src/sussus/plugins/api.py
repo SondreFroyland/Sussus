@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
@@ -29,6 +29,7 @@ from sussus.plugins.cvss import base_score
 from sussus.web.urls import debug_endpoint, denied_name, request_refusal
 
 __all__ = [
+    "NOT_SERVED",
     "AppliesTo",
     "Component",
     "Confidence",
@@ -43,6 +44,7 @@ __all__ = [
     "Session",
     "Severity",
     "TlsResult",
+    "answers_in_tls",
     "band",
     "debug_endpoint",
     "denied_name",
@@ -190,11 +192,15 @@ class NoResult(Exception):
     refused a step the check needs. The engine records the check as ``no_result``
     with ``detail``, so the report lists it as a coverage gap instead of "not found",
     and a per-host check is tried again on the host's next applicable port.
+
+    ``observations`` are what the check did find before it had to stop. They become
+    findings; the check stays a gap for what it did not get to.
     """
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
         self.detail = detail[:200]
+        self.observations = tuple(observations)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +226,13 @@ class HttpResponse:
 
 
 class Session(Protocol):
+    @property
+    def timed_out(self) -> bool:
+        """Whether the last read stopped because its time ran out. False when it got what
+        it asked for or the peer closed the connection. A peer that resets the connection
+        makes the read raise ``ConnectionResetError`` instead."""
+        ...
+
     async def send(self, data: bytes) -> None: ...
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes: ...
@@ -270,6 +283,17 @@ class ProbeContext(Protocol):
         ...
 
 
+# Answers given in the application's place: by a rate limit (RFC 6585 section 4), a proxy
+# that did not reach it, or a server that is overloaded or in maintenance (RFC 9110
+# section 15.6). They say nothing about what the check asked for. A 500 is not one of
+# them: there the application ran.
+NOT_SERVED = (429, 502, 503, 504)
+
+# Names that say nothing about which service answers. Nmap calls a port "tcpwrapped"
+# when it closes every connection at once.
+_UNRECOGNISED = ("", "unknown", "tcpwrapped", "ssl")
+
+
 class Plugin:
     """Base class of Python plugins. A plugin module defines ``PLUGIN = MyPlugin()``."""
 
@@ -281,6 +305,20 @@ class Plugin:
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         raise NotImplementedError
 
+    def no_answer(self, service: Service, detail: str) -> list[Observation]:
+        """What a check returns when the service gave it nothing to judge by: silence, a
+        connection closed too early, half an answer, "too many connections".
+
+        Raises :class:`NoResult`, because the weakness may well be there. The exception
+        is a port that discovery recognised, by an answer, as a service this check is not
+        for (HTTP on port 6379): the check came by the port number alone, and there is
+        nothing to find.
+        """
+        named = (*self.meta.applies_to.services, *_UNRECOGNISED)
+        if service.detection != "table" and service.name not in named:
+            return []
+        raise NoResult(detail)
+
 
 # Greedy value on a right-stripped line: a lazy "(.+?)\s*$" is quadratic in line length.
 _PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+)$")
@@ -289,6 +327,12 @@ _PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+)$")
 def fingerprint(data: bytes) -> str:
     """Short SHA-256 of sensitive evidence: proves what was seen without showing it."""
     return hashlib.sha256(data).hexdigest()[:16]
+
+
+def answers_in_tls(data: bytes) -> bool:
+    """Whether a service answered plain text with a TLS alert (RFC 5246 6.2.1 and 7.2):
+    it wants TLS, which a :class:`Session` does not speak, so the check saw nothing."""
+    return data[:2] == b"\x15\x03"
 
 
 def redact_pairs(text: str, *, max_lines: int = 40) -> str:

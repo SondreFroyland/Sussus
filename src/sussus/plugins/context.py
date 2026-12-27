@@ -18,7 +18,7 @@ from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
-from sussus.plugins.api import HttpResponse, Session
+from sussus.plugins.api import NOT_SERVED, HttpResponse, Session
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -112,6 +112,18 @@ class LiveProbeContext:
         self._service = service
         self._check = check
         self._hostname = hostname
+        self._statuses: list[int] = []
+
+    @property
+    def http_gap(self) -> str:
+        """Why the answers so far do not speak for the application; empty when they do."""
+        refused = [status for status in self._statuses if status in NOT_SERVED]
+        if not refused:
+            return ""
+        names = ", ".join(str(status) for status in sorted(set(refused)))
+        if len(refused) == len(self._statuses):
+            return f"HTTP {names} to every request"
+        return f"HTTP {names} to {len(refused)} of {len(self._statuses)} requests"
 
     @property
     def address(self) -> str:
@@ -159,6 +171,7 @@ class LiveProbeContext:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
             # port): the check got no usable answer, like a failed TCP session.
             raise ConnectionError(type(exc).__name__) from exc
+        self._statuses.append(result.status)
         return _response(result)
 
     async def tls(self) -> TlsResult:
@@ -179,6 +192,10 @@ class _RecordingSession:
         self._inner = inner
         self._steps = steps
 
+    @property
+    def timed_out(self) -> bool:
+        return self._inner.timed_out
+
     async def _record(self, step: dict[str, Any], call: Awaitable[bytes | None]) -> bytes | None:
         # A failure (reset, timeout) is recorded on the step it hit, so that
         # replay raises it at the same point.
@@ -190,6 +207,8 @@ class _RecordingSession:
             raise
         if data is not None:
             step["data"] = _b64(data)
+            if self._inner.timed_out:
+                step["timed_out"] = True
         return data
 
     async def send(self, data: bytes) -> None:
@@ -217,6 +236,10 @@ class RecordingContext:
     def __init__(self, inner: LiveProbeContext) -> None:
         self._inner = inner
         self.events: list[dict[str, Any]] = []
+
+    @property
+    def http_gap(self) -> str:
+        return self._inner.http_gap
 
     @property
     def address(self) -> str:

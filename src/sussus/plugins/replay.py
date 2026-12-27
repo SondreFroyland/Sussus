@@ -57,15 +57,25 @@ def _no_cookie_values(headers: list[list[str]]) -> list[list[str]]:
     return [[k, without(v) if k.lower() == "set-cookie" else v] for k, v in headers]
 
 
+def _is_html(response: Mapping[str, Any]) -> bool:
+    if any(k.lower() == "content-type" and "html" in v.lower() for k, v in response["headers"]):
+        return True
+    return base64.b64decode(response["body"])[:200].lstrip()[:1] == b"<"
+
+
 def without_answers(
     events: list[dict[str, Any]], secret: Collection[str] | None
 ) -> list[dict[str, Any]]:
     """``events`` with the HTTP answers that can hold a password or a key taken out: those
     from the paths in ``secret`` (None: every path), and the same page from any other path.
+    When the start page is one of them, that is every HTML page: a program can answer any path
+    with it, and write the path or a number of its own into it (Metabase does).
     The status stays. A cookie can be such a key on any path, so no cookie keeps its value."""
     answers = [e for e in events if e["type"] == "http" and "response" in e]
     paths = {e["path"] for e in answers if secret is None or e["path"].partition("?")[0] in secret}
     pages = {e["response"]["body"] for e in answers if e["path"] in paths} - {""}
+    if any(path.partition("?")[0] == "/" for path in paths):
+        pages |= {e["response"]["body"] for e in answers if _is_html(e["response"])}
     out = []
     for event in events:
         response = event.get("response") if event["type"] == "http" else None
@@ -232,7 +242,9 @@ class ReplayContext:
         if asked != recorded:
             raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")
         if "error" in event:
-            raise ReplayedError(event["error"])
+            # The two that ``ProbeContext.http`` raises: a check can go on after them.
+            live = {"ConnectionError": ConnectionError, "TimeoutError": TimeoutError}
+            raise live.get(event["error"], ReplayedError)(event["error"])
         r = event["response"]
         return HttpResponse(
             r["url"],

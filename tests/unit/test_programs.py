@@ -4,6 +4,7 @@ conditions, what is asked for, what is stored, and that silence is never "safe".
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -567,13 +568,20 @@ def test_a_transcript_leaves_out_answers_that_can_hold_a_secret() -> None:
     stopped = SiteSeen("b.test", [("/", answer("c"))])  # before its programs were known
     assert secret_paths(WebVisit(sites=[seen, stopped]), [check()]) is None
 
-    events = [event("/", "page"), event("/api/key", "KEY"), event("/other", "KEY")]
+    key = base64.b64encode(b"a key").decode()
+    events = [event("/", "PHA+"), event("/api/key", key), event("/other", key)]
     events.append({"type": "tcp", "steps": []})
     kept = without_answers(events, {"/api/key"})
-    assert kept[0] == events[0] and kept[3] == events[3] and "KEY" not in repr(kept)
+    assert kept[0] == events[0] and kept[3] == events[3] and key not in repr(kept)
     assert kept[1]["response"]["status"] == 200 and kept[1]["left_out"]
-    assert "KEY" in repr(events)  # the recording itself is not changed
+    assert key in repr(events)  # the recording itself is not changed
     assert all(e["left_out"] for e in without_answers(events, None)[:3])
+
+    # A program that answers every path with its start page, and writes the path into it.
+    pages = [event(p, base64.b64encode(f"<p>{p} a key</p>".encode()).decode()) for p in ("/", "/x")]
+    kept = without_answers([*pages, event("/version", key)], {"/"})
+    assert ["left_out" in e for e in kept] == [True, True, False]
+    assert not any("left_out" in e for e in without_answers(pages, ()))
 
 
 def test_a_transcript_keeps_no_cookie_and_no_token_of_a_redirect() -> None:

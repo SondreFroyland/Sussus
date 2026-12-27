@@ -270,6 +270,9 @@ cover, apart from the open findings.
 `sussus diff` does not change what it calls new, closed or unchanged because
 of a decision. The text marks each entry under a decision that holds, and
 `--json` gives each entry a `triage` key in the same shape (null when none).
+A `finding_id` can occur in two entries, once `new` and once `not_retested`: a
+certificate mismatch for another name than in the older scan. A decision on that
+id holds for both.
 
 ## CSV
 

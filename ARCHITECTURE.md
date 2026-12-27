@@ -3918,9 +3918,14 @@ Left as they are:
 - **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
 - **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
 
-**Reproduced, but not fixed.**
+**Reproduced, but not fixed.** Proposed for a pull request of its own: ask again by the name, when the site itself points to a name that is in scope and belongs to the same address.
 
 - **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
-- **IIS with its `Server` header removed** passes as another web server in `http-ms15-034`. The page text that would tell them apart needs a source first; a guess gives false alarms.
-- **A certificate mismatch for two names of one host shares one finding id.** An id with the name in it would call every existing finding closed after the upgrade.
+
+**Two more, on the owner's word.** Both were on that list until the owner chose:
+
+- **MS15-034 behind a hidden `Server` header.** `http-ms15-034` read the vulnerable answer without the header as another web server's, so `diff` closed the finding of a host that had only hidden it. It is `no_result` now. It is no finding: a proxy can hide the header of nginx too, whose answer has the same words (seen on nginx 1.24). The price is a gap on such a server. A patched HTTP.sys is recognised by its text, header or not.
+- **A certificate mismatch for another name.** The finding's id does not hold the name, so a mismatch for `b` after one for `a` was "unchanged". `diff` compares the names: the one for `b` is new, the one for `a` "not re-tested", under one id. The id stays as it is, because a name in it would call every such finding closed and new after the upgrade and drop the triage decisions on them. A decision on the id therefore still holds for both names.
+
+Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in IIS and a TLS server under two names, before and after: "closed" and "unchanged" became "not re-tested", and the patched answer still closes the finding.
 

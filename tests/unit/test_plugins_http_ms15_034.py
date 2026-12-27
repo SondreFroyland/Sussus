@@ -59,7 +59,15 @@ def test_the_range_starts_at_zero() -> None:
         ),
         # Apache answers 416 too: not HTTP.sys.
         (response(416, "Apache/2.4.62", "Requested Range Not Satisfiable"), "other server"),
-        (response(416, "", "Requested Range Not Satisfiable"), "other server"),
+        # Hidden, so it can be either.
+        (response(416, "", "Requested Range Not Satisfiable"), "unnamed server"),
+        (
+            HttpResponse("http://192.0.2.1/", 416, (), b"Requested Range Not Satisfiable"),
+            "unnamed server",
+        ),
+        (response(416, "", "range"), "other server"),
+        (response(200, "", "Requested Range Not Satisfiable"), "other server"),
+        (response(400, "", "The request has an invalid header name."), "patched"),
         (response(200, "Microsoft-IIS/10.0", "<html>welcome</html>"), "unknown"),
         (response(416, "Microsoft-IIS/10.0", "range"), "unknown"),
     ],

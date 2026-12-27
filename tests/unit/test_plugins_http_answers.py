@@ -353,6 +353,9 @@ async def test_a_clean_run_can_say_what_it_leaves_open() -> None:
         "not HTTP.sys: another web server answered",
         [],
     )
+    hidden = Site({"/": (416, {}, b"<h2>Requested Range Not Satisfiable</h2>")})
+    status, detail, findings = await ask("http-ms15-034", hidden, 80)
+    assert (status, findings) == ("no_result", []) and "no Server header" in detail
     welcome = {"couchdb": "Welcome", "version": "3.5.1"}
     closed = Site(
         {

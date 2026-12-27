@@ -1449,6 +1449,29 @@ class TestWindowsFindings:
             "name_not_checked", "no name; checked: a.lab.test",
         )  # fmt: skip
 
+    def test_a_certificate_mismatch_for_another_name_is_another_finding(self) -> None:
+        def scan(which: str, name: str | None, check: str) -> ScanSnapshot:
+            f = finding(check, port=443).model_copy(update={"hostname": name})
+            info = {"checks_enabled": True, "checked_names": {HOST: name}}
+            runs = [run(check, port=443)]
+            return snapshot(which, findings=[f], hosts=[host(443)], runs=runs, info=info)
+
+        def changes(before: str | None, after: str, check: str) -> list[tuple[Any, ...]]:
+            result = diff_scans(scan("old", before, check), scan("new", after, check))
+            return [(e.change, e.finding.hostname, e.reason, e.detail) for e in result.entries]
+
+        mismatch = "tls-cert-hostname-mismatch"
+        assert changes("a.lab.test", "b.lab.test", mismatch) == [
+            (Change.NEW, "b.lab.test", "", ""),
+            (Change.NOT_RETESTED, "a.lab.test", "name_not_checked",
+             "a.lab.test; checked: b.lab.test"),
+        ]  # fmt: skip
+        same = [(Change.UNCHANGED, "b.lab.test", "", "")]
+        assert changes("b.lab.test", "b.lab.test", mismatch) == same
+        assert changes(None, "b.lab.test", mismatch) == same
+        # An expired certificate is expired under both names.
+        assert changes("a.lab.test", "b.lab.test", "tls-cert-expired") == same
+
     @pytest.mark.parametrize("check", sorted(diff._FOLLOWS_A_NAME))
     def test_a_redirect_to_a_name_that_left_the_scope_is_not_followed(self, check: str) -> None:
         def scan(which: str, name: str | None, findings: list[Finding]) -> ScanSnapshot:

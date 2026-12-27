@@ -21,6 +21,8 @@ Verdict, as in Nmap's script:
 * a server that is not Microsoft's: no finding (Apache also answers 416). It says nothing
   about HTTP.sys on another port, so the run carries ``OTHER_SERVER`` and does not drop the
   host's CVE-2015-1635 guess (``matching/windows.py``);
+* the vulnerable answer without a ``Server`` header: ``no_result``. IIS can hide the
+  header, and a proxy can hide Apache's or nginx's, which answer much the same;
 * a Microsoft server that answers anything else: ``no_result``, since neither
   marker was seen (Nmap reports that as not vulnerable).
 
@@ -55,16 +57,17 @@ HTTP_SERVICES = ("http", "https", "http-alt", "https-alt", "ssl/http", "wsman", 
 
 
 def verdict(response: HttpResponse) -> str:
-    """ "vulnerable", "patched", "other server" or "unknown"."""
+    """ "vulnerable", "patched", "other server", "unnamed server" or "unknown"."""
     text = response.text
     if PATCHED in text:
         return "patched"
-    server = response.header("server") or ""
+    server = (response.header("server") or "").strip()
+    refused = response.status == 416 and VULNERABLE in text
+    if refused and not server:
+        return "unnamed server"
     if "microsoft" not in server.lower():
         return "other server"
-    if response.status == 416 and VULNERABLE in text:
-        return "vulnerable"
-    return "unknown"
+    return "vulnerable" if refused else "unknown"
 
 
 class HttpMs15034(Plugin):
@@ -124,6 +127,11 @@ class HttpMs15034(Plugin):
         found = verdict(response)
         if found == "unknown":
             raise NoResult(f"Microsoft server answered {response.status} without either marker")
+        if found == "unnamed server":
+            raise NoResult(
+                f"the server answered 416 {VULNERABLE}, as a vulnerable HTTP.sys does, but has "
+                "no Server header to tell it from Apache or nginx"
+            )
         if found == "other server":
             raise NothingFound(OTHER_SERVER)
         if found != "vulnerable":

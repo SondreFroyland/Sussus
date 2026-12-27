@@ -180,7 +180,10 @@ S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
 
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
-the newer scan are new.
+the newer scan are new. One finding can be both: ``tls-cert-hostname-mismatch``
+is about one name, and its id does not say which. When the two scans have it for
+different names, the newer one is new and the older one is not re-tested
+[``name_not_checked``].
 """
 
 from __future__ import annotations
@@ -346,6 +349,8 @@ _ABOUT_A_NAME = frozenset(
         "tls-weak-key",
     }
 )
+# The one whose finding is the name itself (its id does not say which).
+_NAME_MISMATCH = "tls-cert-hostname-mismatch"
 # Checks that ask the address, and follow a redirect or a script to the name as well.
 _FOLLOWS_A_NAME = frozenset(
     {"http-cors-misconfig", "http-insecure-cookie", "http-security-headers", "web-js-libraries"}
@@ -378,10 +383,16 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
 
     entries: list[DiffEntry] = []
     for fid, finding in new_by_id.items():
-        if fid in old_by_id:
-            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=old_by_id[fid]))
-        else:
+        before = old_by_id.get(fid)
+        if before is None:
             entries.append(DiffEntry(Change.NEW, finding))
+        elif names := _about_another_name(before, finding):
+            entries.append(DiffEntry(Change.NEW, finding))
+            entries.append(
+                DiffEntry(Change.NOT_RETESTED, before, reason="name_not_checked", detail=names)
+            )
+        else:
+            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=before))
     for fid, finding in old_by_id.items():
         if fid not in new_by_id:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
@@ -494,6 +505,16 @@ def _gone(
         if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
             return not_retested("check_not_run", less)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _about_another_name(before: Finding, after: Finding) -> str:
+    """The two names when both scans have a finding that is about a name, for different
+    ones; else empty. The id does not hold the name."""
+    if after.plugin_id != _NAME_MISMATCH or not before.hostname or not after.hostname:
+        return ""
+    if before.hostname == after.hostname:
+        return ""
+    return f"{before.hostname}; checked: {after.hostname}"
 
 
 def _on_another_port(f: Finding, new: ScanSnapshot) -> str | None:

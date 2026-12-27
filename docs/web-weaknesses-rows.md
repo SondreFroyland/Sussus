@@ -1,6 +1,6 @@
 # The rows for the weakness checks (P3)
 
-Status: **proposed, nothing built** (2026-12-27). The design, and the questions for the owner, are in
+Status: **approved 2026-12-27**; P3a is being built. The design, and the questions for the owner, are in
 [`web-weaknesses.md`](web-weaknesses.md). This file is for whoever builds the rows.
 
 *Extra* is requests beyond what `web-product` sends. *As shipped* is a program just started from its container

@@ -1,7 +1,7 @@
 # Weak settings in recognised web programs (design note, P3)
 
-Status: **proposed, not approved, nothing built** (2026-12-27). This is the note that
-[`web-products.md`](web-products.md) asked for before phase P3. The questions for the owner are in section 13.
+Status: **approved by the owner on 2026-12-27**, with every recommendation in section 13. This is the note that
+[`web-products.md`](web-products.md) asked for before phase P3. P3a is being built.
 
 **One fault to fix first, whatever you decide here.** A web crawl (`web:` in the engagement, also at level
 `passive`) can change data in some programs. It left an empty note in HedgeDoc (section 11). Until that is fixed, do

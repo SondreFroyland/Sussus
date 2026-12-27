@@ -333,8 +333,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   passed in a cloud scratch lab. Weekly job `programs` in `realworld.yml` compares the newest
   image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
   none wrong). Reviewed adversarially (section 12). P4 (new CVEs without a scan) needs its own note.
-- Web products, P3 (2026-12-27; design `docs/web-weaknesses.md`, **proposed, not approved, nothing
-  built**): weakness checks per recognised program, 71 rows in `docs/web-weaknesses-rows.md`. Found on the
+- Web products, P3 (2026-12-27; design `docs/web-weaknesses.md`, approved with every
+  recommendation; P3a being built): weakness checks per recognised program, 71 rows in `docs/web-weaknesses-rows.md`. Found on the
   way, not fixed: the web stage follows GET links that change data (HedgeDoc `/new`), also at `passive`.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about

@@ -429,7 +429,7 @@ The guide is `docs/ssh-scan-account-windows.md`. Its main points:
 4. The key in a file under `C:\ProgramData\ssh` that only administrators can change, with
    `restrict,from="<scanner>"`, chosen by a `Match User` block.
 5. **Log in once from the scanner at set-up.** The first login creates the account's profile: a
-   folder under `C:\Users` and registry entries (13 to 20 s). Apart from log entries that is all a
+   folder under `C:\Users` and registry entries (12 to 20 s). Apart from log entries that is all a
    login changes, and it should not happen during a scan (question 4). The profile stays loaded
    until the machine restarts, because the server never unloads it; removing the account has to.
 6. Tell those who watch the logs. A public detection rule matches four of the commands.
@@ -526,9 +526,13 @@ to find.
 - Domain accounts, domain controllers, and a password instead of a key. Some domain accounts
   cannot log in with a key since Microsoft's January 2026 updates (an open issue in their OpenSSH
   project).
-- A real host that lacks updates. GitHub's machines were up to date in December 2026, and Sussus and
-  Microsoft's own update agent agreed on that.
-- The version of Windows' own OpenSSH server after the restart that its update asks for.
+- A real host that lacks an update of Windows or .NET Framework. GitHub's machines had them all in
+  December 2026. Microsoft's own update agent agreed on Server 2025 and Windows 11. On Server 2022 it
+  offered the month's update again, because the OpenSSH server had been added after it (6.3).
+- What a login answers of the network's guesses, on a real machine: the CVE sources were not synced
+  there.
+- The version of Windows' own OpenSSH server after the restart that its update asks for, and a
+  pending restart on Server 2025.
 - A real login on Windows 10, Server 2016 and Server 2019. For the two servers the registry was
   read from container images.
 - Adding the OpenSSH server on a host that gets its updates from WSUS.

@@ -341,8 +341,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `windows-dotnet-missing` (`matching/windows_missing.py`) and `windows-openssh-outdated` (no login
   needed), guesses answered by the login (`matching.answered`), diff rule WU.
   A scheduled scan holds a finding back only where a login was due (`_login_due`). Run on the same three
-  machines 2026-12-27 with a real `db sync`: agreed with Microsoft's update agent, but none of them lacked
-  an update; not on a hotpatched host. An updated OpenSSH server needs a restart of the host.
+  machines 2026-12-27 with a real `db sync`: no update of Windows or .NET Framework was missing, and
+  Microsoft's update agent agreed on Server 2025 and Windows 11. On Server 2022 it offered the month's update
+  again, because OpenSSH had been added after it, and Sussus reported `windows-openssh-outdated`: an update
+  installed while that server runs needs a restart of the host. Not on a host that lacks updates, nor a
+  hotpatched one.
   Next: W3 (lab host .188, weekly check). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.

@@ -18,6 +18,7 @@ from sussus.findings.models import Severity
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import package_summaries
 from sussus.report.programs import program_rows
+from sussus.watch import text as watch_text
 
 FORMAT = "sussus-report"
 # Bumped on a breaking change (a key removed, renamed or given another type).
@@ -97,6 +98,27 @@ def _finding(rf: ReportFinding, lang: str) -> dict[str, Any]:
     }
 
 
+def _since(report: ReportData) -> dict[str, Any] | None:
+    since = report.since
+    if since is None:
+        return None
+    return {
+        "compared_at": since.compared_at.isoformat(),
+        "programs": [
+            {k: v for k, v in watch_text.program(line).items() if k != "vulnerabilities"}
+            | {
+                "found_at": min(since.days[key] for key in line.ids).isoformat(),
+                "vulnerabilities": [
+                    {k: v for k, v in one.items() if k != "new"}
+                    for one in watch_text.program(line)["vulnerabilities"]
+                ],
+            }
+            for line in watch_text.lines(since.found)
+        ],
+        "findings": [one.finding.model_dump(mode="json") for one in since.found],
+    }
+
+
 def report_to_dict(report: ReportData) -> dict[str, Any]:
     """The report as JSON-native values (str, int, float, bool, None, list, dict)."""
     findings = [rf.finding for rf in report.findings]
@@ -135,6 +157,8 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         # Each web program recognised, and each program with open version matches
         # (report/programs.py): the findings themselves are in ``findings``.
         "programs": [row.record() for row in program_rows(report)],
+        # What ``sussus watch`` found on the scan's data afterwards; null: never compared.
+        "since_scan": _since(report),
         "check_runs": [run.model_dump(mode="json") for run in report.check_runs],
         "web_targets": [
             target | {"finding_ids": [f.id for f in every if f.web_target == target["label"]]}

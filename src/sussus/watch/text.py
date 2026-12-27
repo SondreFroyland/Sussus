@@ -6,28 +6,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sussus.discovery.nmap_xml import sanitize_text
 from sussus.findings.models import Finding
 from sussus.matching.distro import finding_package
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
+from sussus.report.i18n import t
 from sussus.watch.compare import Comparison, Found, Told
 from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 
 RECENT = timedelta(days=7)  # an older reading gets its age beside the date
 _NAME, _PLACE = 30, 22
-_DOUBTS = {
-    Doubt.OTHER_PART: "listed only together with another component",
-    Doubt.EDITION: "listed for one edition only, and yours is not known",
-    Doubt.PACKAGED: "a distribution's package: its number does not show whether the fix is in",
-    Doubt.PATCH_LEVEL: "whether the update is installed cannot be seen from the network",
-    Doubt.VERSION_UNREAD: "the version was not read: check it by hand",
-    Doubt.REBUILD: "Red Hat has the fix, the host's distribution names none",
-    Doubt.SELF_UPDATING: "the machine installs updates by itself: probably done by now",
-    Doubt.NOT_SEEN: "a newer scan saw something else there",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +29,7 @@ class Line:
     name: str
     places: tuple[str, ...]
     told: tuple[Told, ...]
-    fix: str
+    fix: tuple[str, str]  # a text's key in ``report/i18n.py`` (``fix_...``), and its value
     read: datetime
     ids: tuple[str, ...]  # the findings, for ``sussus triage``
 
@@ -54,6 +45,14 @@ class Line:
     @property
     def urgent(self) -> bool:
         return any(one.urgent for one in self.told)
+
+    @property
+    def doubts(self) -> list[Doubt]:
+        return list(dict.fromkeys(d for one in self.told if (d := one.item.doubt) is not None))
+
+    def fix_text(self, lang: Literal["nb", "en"] = "en") -> str:
+        key, value = self.fix
+        return t(lang, f"fix_{key}", value=value) if key else ""
 
 
 def lines(found: Iterable[Found]) -> list[Line]:
@@ -110,20 +109,18 @@ def _place(f: Finding) -> str:
     return f"{host}:{f.port}" + ("" if f.proto == "tcp" else f"/{f.proto}")
 
 
-def _fix(f: Finding) -> str:
+def _fix(f: Finding) -> tuple[str, str]:
     if f.matched is not None:
         clean = f.matched.clean_version
         if clean.startswith("> "):
-            return f"update to a release later than {clean[2:]}"
-        return f"update to {clean} or later" if clean else "no fixed release is named"
+            return "later_than", clean[2:]
+        return ("at_least", clean) if clean else ("not_named", "")
     _, _, command = f.remediation.partition("for example: ")
     if command:
-        return command.partition(". If not,")[0].removesuffix(".")
+        return "command", command.partition(". If not,")[0].removesuffix(".")
     if f.plugin_id in END_OF_LIFE:
-        return f.remediation.partition(". ")[0].removesuffix(".")
-    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID:
-        return "check that its updates are installed"
-    return ""
+        return "supported", ""
+    return ("windows", "") if f.plugin_id == WINDOWS_KEV_PLUGIN_ID else ("", "")
 
 
 def day(moment: date) -> str:
@@ -161,8 +158,7 @@ def _line_text(line: Line, now: datetime, with_ids: bool) -> list[str]:
     seen = f"seen {day(line.read)}"
     if now - line.read > RECENT:
         seen += f", {age} days ago: may have been updated since"
-    doubts = dict.fromkeys(one.item.doubt for one in line.told if one.item.doubt is not None)
-    notes = [line.fix, *(_DOUBTS[doubt] for doubt in doubts)]
+    notes = [line.fix_text(), *(t("en", f"doubt_{doubt.value}") for doubt in line.doubts)]
     out.append(" " * 11 + "; ".join([seen, *(sanitize_text(note, 300) for note in notes if note)]))
     if with_ids:
         out += [" " * 11 + f"id {', '.join(line.ids)}"]
@@ -244,11 +240,13 @@ def _notes(c: Comparison) -> list[str]:
         notes.append(f"Not compared: {', '.join(sorted(old)[:10])}{more}.")
     for scan, start in c.unfinished.items():
         notes.append(f"Not used: scan {scan} of {day(start)} was not finished.")
-    if c.versions_unread or c.unrecognised:
-        notes.append(
-            f"Not covered: {c.versions_unread} program(s) without a version (only what enters KEV),"
-            f" {c.unrecognised} web page(s) that Sussus does not recognise."
-        )
+    uncovered = []
+    if c.versions_unread:
+        uncovered.append(f"{c.versions_unread} program(s) without a version (only what enters KEV)")
+    if c.unrecognised:
+        uncovered.append(f"{c.unrecognised} web page(s) that Sussus does not recognise")
+    if uncovered:
+        notes.append(f"Not covered: {', '.join(uncovered)}.")
     return ["", *notes] if notes else []
 
 
@@ -260,13 +258,36 @@ def rows(found: Iterable[Found]) -> list[dict[str, Any]]:
             "name": sanitize_text(line.name, 100),
             "places": list(line.places[:5]),
             "what": _what(line),
-            "fix": sanitize_text(line.fix, 300),
+            "fix": sanitize_text(line.fix_text(), 300),
             "seen": line.read.date().isoformat(),
             "reads_more": line.reads_more,
             "ids": list(line.ids),
         }
         for line in lines(found)
     ]
+
+
+def program(line: Line) -> dict[str, Any]:
+    """JSON-native, here and in the JSON report."""
+    return {
+        "step": line.step.name.lower(),
+        "name": line.name,
+        "places": list(line.places),
+        "read": line.read.isoformat(),
+        "fix": line.fix_text(),
+        "finding_ids": list(line.ids),
+        "vulnerabilities": [
+            {
+                "cve": one.item.cve,
+                "step": one.item.step.name.lower(),
+                "why": one.why,
+                "new": one.new,
+                "doubt": None if one.item.doubt is None else one.item.doubt.value,
+                "kev_since": one.in_kev_since.isoformat() if one.in_kev_since else None,
+            }
+            for one in line.told
+        ],
+    }
 
 
 def to_dict(comparison: Comparison) -> dict[str, Any]:
@@ -281,27 +302,7 @@ def to_dict(comparison: Comparison) -> dict[str, Any]:
         "scans": {key: start.isoformat() for key, (start, _) in c.scans.items()},
         "hosts": c.hosts,
         "programs": [
-            {
-                "step": line.step.name.lower(),
-                "name": line.name,
-                "places": list(line.places),
-                "new": line.new,
-                "reads_more": line.reads_more,
-                "read": line.read.isoformat(),
-                "fix": line.fix,
-                "finding_ids": list(line.ids),
-                "vulnerabilities": [
-                    {
-                        "cve": one.item.cve,
-                        "step": one.item.step.name.lower(),
-                        "why": one.why,
-                        "new": one.new,
-                        "doubt": None if one.item.doubt is None else one.item.doubt.value,
-                        "kev_since": one.in_kev_since.isoformat() if one.in_kev_since else None,
-                    }
-                    for one in line.told
-                ],
-            }
+            program(line) | {"new": line.new, "reads_more": line.reads_more}
             for line in lines(c.found)
         ],
         "first": {scan: len(found) for scan, found in c.first.items()},

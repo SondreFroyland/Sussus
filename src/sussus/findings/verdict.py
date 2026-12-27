@@ -66,6 +66,9 @@ class Reason:
         "web_incomplete",
         "ssh_no_login",
         "ssh_incomplete",
+        # Of the findings counted, those made after the scan (report/since.py), with the
+        # day of the newest comparison.
+        "since_scan",
     ]
     count: int
     examples: tuple[str, ...] = ()

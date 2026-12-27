@@ -66,6 +66,15 @@
 {% endif %}
 </div>
 
+{% if since %}
+<section class="panel" id="since">
+  <h2>{{ t("since") }}</h2>
+  <p class="help">{{ t("since_help", date=since.compared) }}</p>
+  {% if since.rows %}<ul class="small">
+  {% for r in since.rows %}<li>{{ r.step }}: {{ r.name }} <span class="mono">{{ r.places | join(", ") }}</span>: {{ r.what }}{% if r.fix %}; {{ r.fix }}{% endif %}</li>
+  {% endfor %}</ul>{% else %}<p class="muted">{{ t("since_none") }}</p>{% endif %}
+</section>
+{% endif %}
 {% if verdicts %}
 <section class="panel" id="verdicts">
   <h2>{{ t("verdicts") }}</h2>

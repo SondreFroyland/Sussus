@@ -722,6 +722,17 @@ class EngagementStore:
             return []
         return [WatchFinding(key, found, at, json.loads(data)) for key, found, at, data in rows]
 
+    def watch_told(self) -> dict[str, str]:
+        """When ``sussus watch`` first found each finding, on any scan."""
+        try:
+            return dict(
+                self._db.execute(
+                    "SELECT finding_id, MIN(found_at) FROM watch_findings GROUP BY finding_id"
+                ).fetchall()
+            )
+        except sqlite3.OperationalError:
+            return {}
+
     def watch_found(self, finding_id: str) -> bool:
         """Whether ``sussus watch`` found this one after a scan."""
         query = "SELECT 1 FROM watch_findings WHERE finding_id = ? LIMIT 1"

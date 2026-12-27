@@ -24,6 +24,7 @@ from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
+from sussus.report.since import SinceScan, since_scan
 from sussus.report.verdict import (
     HostVerdict,
     assess_hosts,
@@ -159,6 +160,8 @@ class ReportData:
     programs: list[ProgramSeen] = field(default_factory=list)
     # The products read on each service, which matching looked up when there was a database.
     components: list[ComponentSeen] = field(default_factory=list)
+    # What ``sussus watch`` found on this scan's data afterwards; None: never compared.
+    since: SinceScan | None = None
 
     def count(self, severity: Severity) -> int:
         """Open findings of this severity. Suppressed ones are counted apart."""
@@ -325,7 +328,8 @@ def build_report(
     stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
     overrides = store.verdicts(scan_id)
     counted = counted_runs(runs, info)
-    verdicts = assess_hosts(hosts, findings, counted, stages, gaps, decisions, overrides)
+    since = since_scan(store, scan_id, decisions)
+    verdicts = assess_hosts(hosts, findings, counted, stages, gaps, decisions, overrides, since)
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -352,4 +356,5 @@ def build_report(
         verdicts=verdicts,
         programs=[seen for seen in store.programs(scan_id) if seen.program],
         components=store.components(scan_id),
+        since=since,
     )

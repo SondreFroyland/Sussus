@@ -547,3 +547,28 @@ def as_data(found: Found) -> dict[str, Any]:
             for one in found.told
         ],
     }
+
+
+def from_data(scan_id: str, data: Mapping[str, Any]) -> Found:
+    """:func:`as_data` read back. What was known before is not stored, only that something
+    was: the steps say "listed" there."""
+    told = []
+    for row in data["items"]:
+        why = row["why"]
+        since = row["kev_since"]
+        told.append(
+            Told(
+                item=Item(
+                    row["cve"],
+                    Step[row["step"].upper()],
+                    None if row["doubt"] is None else Doubt(row["doubt"]),
+                ),
+                before=Step.LISTED if why in ("exploited", "rated") else Step.NONE,
+                new=False,
+                reads_more=why == "reads_more",
+                in_kev_since=None if since is None else date.fromisoformat(since),
+            )
+        )
+    read = when(data["read"])
+    assert read is not None  # as_data writes it
+    return Found(Finding.model_validate(data["finding"]), scan_id, read, tuple(told))

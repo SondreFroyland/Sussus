@@ -152,6 +152,12 @@ _EN: dict[str, str] = {
     "last_compared": "Scans last compared with newer vulnerability data",
     "last_compared_help": "sussus db sync --watch does it; sussus watch --install every day.",
     "last_seen": "seen",
+    "since": "Found after the scan",
+    "since_help": (
+        "What the scan read, compared with newer vulnerability data, last on {date}. The hosts "
+        "were not contacted again: a program may have been updated since."
+    ),
+    "since_none": "Nothing new.",
     "exploited_now": "exploited now",
     "new_vulnerabilities": "new vulnerabilities",
     "back_to_scan": "Back to the scan",

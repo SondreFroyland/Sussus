@@ -168,6 +168,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any
@@ -217,6 +218,8 @@ class DiffEntry:
     reason: str = ""
     detail: str = ""
     previous: Finding | None = None  # unchanged, or new at one more name: the older copy
+    # New, and told already: ``sussus watch`` found it between the scans.
+    told: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +241,8 @@ class ScanSnapshot:
     components: list[ComponentSeen] = field(default_factory=list)
     # What each web service showed under each name, and the checks of it (schema 8).
     programs: list[ProgramSeen] = field(default_factory=list)
+    # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
+    told: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -260,6 +265,7 @@ class ScanSnapshot:
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
             components=store.components(scan_id),
             programs=store.programs(scan_id),
+            told=store.watch_told(),
         )
 
 
@@ -292,6 +298,14 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
+def _told(finding: Finding, new: ScanSnapshot) -> datetime | None:
+    try:
+        told = datetime.fromisoformat(new.told[finding.id])
+        return told if told < datetime.fromisoformat(new.scan.started_at) else None
+    except (KeyError, TypeError, ValueError):  # not told, or a date that is none
+        return None
+
+
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     """Compare ``old`` with ``new`` by stable finding id. Entries are sorted by
     change (new, closed, not re-tested, unchanged), then by priority."""
@@ -312,7 +326,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
         eol = [f for f in left if _same_end_of_life(f, finding)]
         previous = old_by_id.get(fid) or next(iter(same or eol), None)
         if previous is None:
-            entries.append(DiffEntry(Change.NEW, finding))
+            entries.append(DiffEntry(Change.NEW, finding, told=_told(finding, new)))
             continue
         continued |= {previous.id, *(f.id for f in same)}
         before = {site for f in (previous, *same) for site in f.sites}
@@ -717,6 +731,8 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
                 f" (rated by {_clean(entry.previous.severity_source)} -> "
                 f"{_clean(f.severity_source)})"
             )
+    if entry.told is not None:
+        line += f"\n        found by sussus watch on {entry.told.date().isoformat()}"
     decision = decision_on(f, triage)
     if decision is not None:
         end = "no end date" if decision.until is None else f"through {decision.until}"
@@ -795,6 +811,7 @@ def diff_to_dict(
                 else None,
                 "reason": entry.reason,
                 "detail": entry.detail,
+                "told_at": None if entry.told is None else entry.told.isoformat(),
                 "triage": None
                 if (decision := decision_on(entry.finding, decisions)) is None
                 else decision.record(),

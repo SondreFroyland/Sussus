@@ -51,6 +51,7 @@ from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
 from sussus.report.i18n import t as report_t
 from sussus.report.i18n import verdict_reason_text
+from sussus.report.since import since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.profiles import (
     BUILTIN_IDS,
@@ -103,6 +104,7 @@ from sussus.ui.http import UiRequest, UiResponse, html, json_response, redirect
 from sussus.ui.i18n import Lang, t
 from sussus.ui.jobs import ScanJob, progress
 from sussus.ui.security import REPORT_CSP, Gate, harden
+from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 
 log = structlog.get_logger(__name__)
@@ -1167,6 +1169,7 @@ class UiApp:
         return self._render(
             "scan.html.j2",
             verdicts=[] if data["running"] else self._verdict_rows(engagement_id, scan_id),
+            since=None if data["running"] else self._since(engagement_id, scan_id),
             levels=[(level, report_t("en", f"level_{level}")) for level in LEVELS],
             report_language=self._settings().language,
             engagement_id=engagement_id,
@@ -1181,6 +1184,25 @@ class UiApp:
             web_session=self._session_view(resume_web, form) if resume_web else None,
             ssh=self._resume_ssh(engagement_id, scan_id, form, asked),
         )
+
+    def _since(self, engagement_id: str, scan_id: str) -> dict[str, Any] | None:
+        """What became known about the scan's hosts after it (``sussus watch``)."""
+        try:
+            store = EngagementStore.read_only(self._store_path(engagement_id))
+        except sqlite3.Error:
+            return None
+        try:
+            since = since_scan(store, scan_id, store.active_triage(datetime.now(UTC).date()))
+        except (sqlite3.Error, ValueError):
+            return None
+        finally:
+            store.close()
+        if since is None:
+            return None
+        return {
+            "compared": since.compared_at.date().isoformat(),
+            "rows": watch_text.rows(since.found),
+        }
 
     def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:
         """Each host's suggested level, its basis and the operator's level, for the page."""

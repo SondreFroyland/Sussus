@@ -14,7 +14,8 @@ from sussus.discovery.models import Host
 from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
-from sussus.findings.verdict import Assessment, Level, StageGap, assess
+from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess
+from sussus.report.since import SinceScan, since_scan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
@@ -191,12 +192,23 @@ def assess_hosts(
     ssh: list[SshGap],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
+    since: SinceScan | None = None,
 ) -> list[HostVerdict]:
+    """``since``: what became known after the scan. It counts, and its number and date stand
+    beside the other reasons (docs/new-cves.md section 6)."""
     counted = open_findings(findings, triage)
-    return [
-        HostVerdict(host, assess(host, counted, runs, stages, ssh), overrides.get(host.address))
-        for host in hosts
-    ]
+    if since is not None:
+        counted = since.counted(counted)
+    rows = []
+    for host in hosts:
+        assessment = assess(host, counted, runs, stages, ssh)
+        later = 0 if since is None else since.notable(host.address)
+        if since is not None and later:
+            day = since.compared_at.date().isoformat()
+            reason = Reason("since_scan", later, (day,))
+            assessment = Assessment(assessment.level, (*assessment.reasons, reason))
+        rows.append(HostVerdict(host, assessment, overrides.get(host.address)))
+    return rows
 
 
 def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[HostVerdict]:
@@ -205,12 +217,14 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
     hosts, tasks = store.hosts(scan_id), store.tasks(scan_id)
     info, ssh_hosts = store.scan_info(scan_id), store.ssh_hosts(scan_id)
     completed = scan is not None and scan.status == "completed"
+    decisions = store.active_triage(today)
     return assess_hosts(
         hosts,
         store.findings(scan_id),
         counted_runs(store.check_runs(scan_id), info),
         scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=completed),
         scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
-        store.active_triage(today),
+        decisions,
         store.verdicts(scan_id),
+        since_scan(store, scan_id, decisions),
     )

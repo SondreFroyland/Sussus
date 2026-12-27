@@ -397,7 +397,7 @@ def test_a_second_exploited_vulnerability_in_a_package_is_news(world: World) -> 
     result = world.look(2)
     assert news(result) == [("CVE-2026-1002", Step.EXPLOITED, "new", None)]
     (line,) = lines(result.found)
-    assert line.name == "openssl" and "--only-upgrade libssl3" in line.fix
+    assert line.name == "openssl" and "--only-upgrade libssl3" in line.fix_text()
     assert len(result.found[0].told) == 1  # the first one is not news, and not repeated
 
 

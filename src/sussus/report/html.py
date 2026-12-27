@@ -17,6 +17,7 @@ names are literals here, never derived from report data.
 
 from __future__ import annotations
 
+from datetime import date
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,6 +44,7 @@ from sussus.report.i18n import (
     change_label,
     confidence_label,
     format_count,
+    format_date,
     format_datetime,
     format_number,
     format_percent,
@@ -65,6 +67,8 @@ from sussus.ssh.checks import (
     WORLD_WRITABLE_PLUGIN_ID,
 )
 from sussus.store.db import TriageRecord, decision_on
+from sussus.watch import text as watch_text
+from sussus.watch.steps import Step
 from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
@@ -191,6 +195,10 @@ def render_html(report: ReportData) -> str:
         "ssh_windows_eol": any(r["windows_read"] and r["matched"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
+        "since": _since(report),
+        "verdict_since": ""
+        if report.since is None
+        else t(lang, "verdict_since", date=format_date(lang, report.since.compared_at.date())),
         "changes": None if report.diff is None else _changes(report, report.diff),
         "appendix": _appendix(report),
         "footer": t(
@@ -335,6 +343,10 @@ def _risk_statement(report: ReportData) -> list[str]:
         possible = sum(1 for f in findings if f.confidence is Confidence.POSSIBLE)
         if possible:
             sentences.append(t(lang, "risk_possible", n=possible))
+    later = [] if report.since is None else watch_text.lines(report.since.found)
+    if later:
+        exploited = sum(line.step is Step.EXPLOITED for line in later)
+        sentences.append(t(lang, "risk_since", n=len(later), exploited=exploited))
     if report.suppressed:
         sentences.append(
             t(
@@ -1072,6 +1084,53 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
     }
 
 
+_STEP_CSS = {Step.EXPLOITED: "sev-critical", Step.SERIOUS: "sev-high", Step.LISTED: "sev-unrated"}
+_SINCE_NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
+
+
+def _since(report: ReportData) -> dict[str, Any] | None:
+    """What became known after the scan: one row per program and host, worst first."""
+    lang, since = report.lang, report.since
+    if since is None or not since.found:
+        return None
+    rows = []
+    for line in watch_text.lines(since.found):
+        what = []
+        for one in line.told[:_SINCE_NAMED]:
+            if one.item.cve:
+                kev = one.in_kev_since
+                named = kev is not None and kev != date.min
+                what.append(
+                    f"{one.item.cve}, {t(lang, 'since_kev', date=format_date(lang, kev))}"
+                    if kev is not None and named
+                    else one.item.cve + (", KEV" if one.item.step is Step.EXPLOITED else "")
+                )
+            else:
+                listed = one.item.step is Step.LISTED
+                what.append(t(lang, "since_update" if listed else "since_end_of_life"))
+        if len(line.told) > _SINCE_NAMED:
+            what.append(t(lang, "since_more", n=len(line.told) - _SINCE_NAMED))
+        notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
+        if all(one.reads_more for one in line.told):
+            notes.append(t(lang, "since_reads_more"))
+        rows.append(
+            {
+                "step": t(lang, f"step_{line.step.name.lower()}"),
+                "css": _STEP_CSS[line.step],
+                "name": line.name,
+                "places": list(line.places),
+                "what": what,
+                "fix": line.fix_text(lang),
+                "notes": notes,
+                "found": format_date(lang, min(since.days[key] for key in line.ids).date()),
+            }
+        )
+    return {
+        "intro": t(lang, "since_intro", date=format_date(lang, since.compared_at.date())),
+        "rows": rows,
+    }
+
+
 def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
     lang = report.lang
     # The report's (localised) name: of this scan's finding, else of its check, else the title.
@@ -1100,6 +1159,9 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                     "was": was,
                     "reason": reason,
                     "detail": entry.detail,
+                    "told": t(lang, "diff_told", date=format_date(lang, entry.told.date()))
+                    if entry.told
+                    else "",
                     "suppressed": badge if decision_on(f, report.triage) else "",
                 }
             )

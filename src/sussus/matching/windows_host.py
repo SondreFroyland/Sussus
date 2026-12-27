@@ -288,7 +288,7 @@ _FINDING_BUILD = re.compile(
 )
 
 
-def _finding_build(f: Finding) -> int | None:
+def finding_build(f: Finding) -> int | None:
     """The Windows build a finding was made from (20348), None when it does not say: from
     the evidence the network check or the login wrote."""
     found = _FINDING_BUILD.search(f.evidence.summary)
@@ -298,7 +298,7 @@ def _finding_build(f: Finding) -> int | None:
 def same_windows(f: Finding, other: Finding) -> bool:
     """Whether two end-of-life findings of one address, one from the network and one from
     a login, can be about the same Windows."""
-    build, other_build = _finding_build(f), _finding_build(other)
+    build, other_build = finding_build(f), finding_build(other)
     if f.via == other.via or build is None or other_build is None:
         return False
     return same_files(build, other_build)
@@ -306,7 +306,7 @@ def same_windows(f: Finding, other: Finding) -> bool:
 
 def can_be_build(f: Finding, build: int | None) -> bool:
     """Whether an end-of-life finding can be about a machine whose registry says ``build``."""
-    seen = _finding_build(f)
+    seen = finding_build(f)
     return seen is not None and build is not None and same_files(seen, build)
 
 
@@ -322,7 +322,7 @@ def replaced_by_login(
     for f in network:
         if f.host != result.host or f.plugin_id not in _NAMES_A_BUILD or f.via.startswith("ssh:"):
             continue
-        seen = _finding_build(f)
+        seen = finding_build(f)
         if seen is not None and not same_files(seen, result.windows.build):
             if match.other_build is None:
                 match.other_build = seen

@@ -84,8 +84,8 @@ Commands:
   login is told by the next run that can log in, once. This holds for Linux hosts too. The same
   holds for a host that was away, and for `windows-openssh-outdated`, whose flaws a login tells. Its
   other findings are new when it comes back, as for every check without a login. Nothing is held
-  back for a host where no login was due, such as an address that its name no longer leads to: what
-  the network says of it is news, told once.
+  back for a host where no login was due, such as an address that its name no longer leads to
+  (wherever it leads now): what the network says of it is news, told once.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs
     `--confirm-production`, a human decision per run);

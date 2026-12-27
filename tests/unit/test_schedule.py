@@ -904,25 +904,34 @@ NAME = "win.lab.example"
 
 
 def _named_run(
-    store: EngagementStore, leads_to: str | None, *findings: Finding, listed: bool = True
+    store: EngagementStore,
+    leads_to: str | None,
+    *findings: Finding,
+    listed: bool = True,
+    judged: bool = True,
 ) -> ScanSnapshot:
-    """A scan of a network with two hosts, and of a login listed by name alone."""
+    """A scan of a network with two hosts, and of a login listed by name alone. DNS gives no
+    answer (None), an address out of scope ("") or one that may be down. ``judged``: the login
+    was compared with Microsoft's data."""
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
     store.update_scan_info(scan, schedule="nightly")
     if listed:
-        names = {} if leads_to is None else {NAME: [leads_to]}
+        names = {} if leads_to is None else {NAME: [leads_to] if leads_to else []}
         plan = {"targets": [{"hosts": [NAME.upper()]}]}
         store.update_scan_info(scan, ssh={"plan": plan}, resolved_names=names)
-    for address in (SSH_HOST, "192.0.2.20"):
+    hosts = (SSH_HOST, "192.0.2.20")
+    for address in hosts:
         store.save_host(scan, Host(address=address, services=(Service(port=445, name="smb"),)))
     store.save_findings(scan, list(findings))
-    if listed and leads_to is not None:
-        updates = {"checked": True, "source_month": "2026-12"}
-        matching = {"updates": updates, "answered": {"CVE-2026-2": "fixed"}, "eol_checked": True}
+    if listed and leads_to in hosts:
+        updates = {"checked": judged, "source_month": "2026-12"}
+        answered = {"CVE-2026-2": "fixed"} if judged else {}
+        matching = {"updates": updates, "answered": answered, "eol_checked": judged}
         record: dict[str, object] = {
             "host": leads_to,
             "status": "ok",
             "platform": "windows",
+            "inventory_complete": True,
             "matching": matching,
         }
         store.save_ssh_host(scan, leads_to, record | {"windows": {"build": 20348}})
@@ -933,18 +942,22 @@ def _named_run(
 def test_a_host_that_no_login_is_due_at_any_more_holds_nothing_back(
     tmp_path: Path, found: str
 ) -> None:
-    """The name leads to another address, or the engagement no longer lists it. What the network
-    says of the old address is news: no later login there would tell it."""
+    """The name leads to another address (a host that is up, one that is down, one out of scope),
+    or the engagement no longer lists it. What the network says of the old address is news: no
+    later login there would tell it."""
     guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
     seen = guess if found == "guess" else _seen_from_the_network("ended")
-    for moved in (True, False):
-        store = EngagementStore(tmp_path / f"{moved}.sqlite")
+    for i, (moved, to) in enumerate(
+        ((True, "192.0.2.20"), (True, "192.0.2.30"), (True, ""), (False, None))
+    ):
+        store = EngagementStore(tmp_path / f"{i}.sqlite")
         _named_run(store, SSH_HOST)
-        # DNS is silent for two nights: the login may come back.
-        for _ in range(2):
-            assert _told(store, _named_run(store, None, seen)) == []
+        # DNS is silent for two nights, then the login works without Microsoft's data: a later
+        # one may tell.
+        for leads_to in (None, None, SSH_HOST):
+            assert _told(store, _named_run(store, leads_to, seen, judged=False)) == []
         for told in ([found], [], []):
-            now = _named_run(store, "192.0.2.20", seen, listed=moved)
+            now = _named_run(store, to, seen, listed=moved)
             assert _login_problems(store, now).get(SSH_HOST) is None
             assert _told(store, now) == told
         store.close()

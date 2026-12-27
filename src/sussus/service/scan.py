@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,9 +43,9 @@ from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
-from sussus.matching.windows import correlate, windows_findings
+from sussus.matching.windows import KEV_PLUGIN_ID, correlate, windows_findings
 from sussus.matching.windows_gaps import older_data
-from sussus.matching.windows_host import replaced_by_login
+from sussus.matching.windows_host import finding_build, replaced_by_login
 from sussus.matching.windows_missing import HostUpdates, MsrcData, answer_guesses, windows_match
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_findings, openssh_runs
@@ -1031,11 +1031,11 @@ def _answer_guesses(
     scan_id: str,
     vulndb_path: Path,
     updates: dict[str, HostUpdates],
-    tested: list[Finding],
+    tested: list[tuple[str, int, str]],
 ) -> None:
     """Drop the network's guesses that a login settled, and note in the host's record
     which those were: a diff must not call them fixed without it. ``tested``: those that
-    ``correlate`` has dropped already."""
+    ``correlate`` has dropped already (``_tested_guesses``)."""
     earlier = {
         str(r["host"]): (r.get("matching") or {}).get("answered") or {}
         for r in store.ssh_hosts(scan_id)
@@ -1050,6 +1050,21 @@ def _answer_guesses(
             continue
         matching = record["matching"] | {"answered": guesses.answered.get(host, {})}
         store.save_ssh_host(scan_id, host, record | {"matching": matching})
+
+
+def _tested_guesses(
+    store: EngagementStore, scan_id: str, dropped: Iterable[Finding]
+) -> list[tuple[str, int, str]]:
+    """Host, build and CVE of every guess that the direct tests have removed in this scan. They
+    are stored: a scan that was stopped before its logins asks these when it is resumed."""
+    stored = store.scan_info(scan_id).get("tested_guesses") or []
+    tested = {(str(host), int(build), str(cve)) for host, build, cve in stored}
+    for f in dropped:
+        if f.plugin_id == KEV_PLUGIN_ID and (build := finding_build(f)) is not None:
+            tested |= {(f.host, build, cve) for cve in f.cve}
+    if len(tested) > len(stored):
+        store.update_scan_info(scan_id, tested_guesses=[list(t) for t in sorted(tested)])
+    return sorted(tested)
 
 
 def _judged_more(earlier: dict[str, Any], match: HostMatch) -> bool:
@@ -1185,8 +1200,10 @@ def finalize_findings(
             correlated = correlate(found, store.check_runs(scan_id), store.hosts(scan_id))
             store.delete_findings(scan_id, correlated.dropped)
             store.save_findings(scan_id, correlated.changed)
+            tested = _tested_guesses(
+                store, scan_id, (f for f in found if f.id in correlated.dropped)
+            )
             if updates:
-                tested = [f for f in found if f.id in correlated.dropped]
                 _answer_guesses(store, scan_id, vulndb_path, updates, tested)
             result.findings = store.findings(scan_id)
         finally:

@@ -763,14 +763,15 @@ def answer_guesses(
     hosts: Mapping[str, HostUpdates],
     findings: Iterable[Finding],
     earlier: Mapping[str, Mapping[str, str]] | None = None,
-    tested: Iterable[Finding] = (),
+    tested: Iterable[tuple[str, int, str]] = (),
 ) -> Guesses:
     """Remove the network's guesses that a login answered, and say so where a guess or a
     direct test stands against what the login shows. ``earlier``: the answers of an earlier
     round of the same scan. Their guesses are gone, so they are answered again here, with
-    "undecided" where the data has changed so that the login no longer tells. ``tested``: the
-    guesses that a direct test removed before the login was asked. Its answer counts in a later
-    scan where that test cannot tell and the login fails. A flaw a direct test found has none."""
+    "undecided" where the data has changed so that the login no longer tells. ``tested``: host,
+    build and CVE of the guesses that a direct test removed before the login was asked. Its
+    answer counts in a later scan where that test cannot tell and the login fails. A flaw a
+    direct test found has none."""
     findings = list(findings)
     guesses = Guesses([], [], {})
     for address, answered in (earlier or {}).items():
@@ -809,13 +810,12 @@ def answer_guesses(
             fields = {"remediation": advice} if advice else {}
             if changed := _login_note(f, note, **fields):
                 guesses.changed.append(changed)
-    for f in tested:
-        host = hosts.get(f.host)
-        if f.plugin_id != KEV_PLUGIN_ID or host is None or not can_be_build(f, host.info.build):
+    for address, build, cve in tested:
+        host = hosts.get(address)
+        if host is None or host.info.build is None or not same_files(build, host.info.build):
             continue
-        for cve in f.cve:
-            if (said := _answer(db, host, cve)) != "undecided":
-                guesses.answered.setdefault(f.host, {}).setdefault(cve, said)
+        if (said := _answer(db, host, cve)) != "undecided":
+            guesses.answered.setdefault(address, {}).setdefault(cve, said)
     for f in findings:
         if f.plugin_id in DIRECT_TESTS:
             for cve in f.cve:

@@ -791,18 +791,19 @@ def test_the_login_also_answers_what_a_direct_test_had_settled(db: VulnDb) -> No
     """The guess is gone by then; the answer counts on a night when that test cannot tell."""
     _, updates = match(db, login(14393, 9784))
     assert updates is not None
-    guess = kev_guess("CVE-2020-1472", "10.0.14393")
+    guess = (ADDRESS, 14393, "CVE-2020-1472")
     hosts = {ADDRESS: updates}
-    said = answer_guesses(db, hosts, [], tested=[guess])
+    # The login leaves the second one open, so it has no answer.
+    said = answer_guesses(db, hosts, [], tested=[guess, (ADDRESS, 14393, "CVE-2021-34527")])
     assert (said.answered, said.changed, said.dropped) == (
         {ADDRESS: {"CVE-2020-1472": "fixed"}},
         [],
         [],
     )
     # Not when the login may be another machine, or the test found the flaw.
-    elsewhere = kev_guess("CVE-2020-1472")
-    assert answer_guesses(db, hosts, [], tested=[elsewhere]).answered == {}
-    shown = guess.model_copy(update={"plugin_id": "smb-ms17-010"})
+    for elsewhere in ((ADDRESS, 20348, "CVE-2020-1472"), ("10.20.0.99", *guess[1:])):
+        assert answer_guesses(db, hosts, [], tested=[elsewhere]).answered == {}
+    shown = kev_guess("CVE-2020-1472").model_copy(update={"plugin_id": "smb-ms17-010"})
     assert answer_guesses(db, hosts, [shown], tested=[guess]).answered == {ADDRESS: {}}
     earlier = {ADDRESS: {"CVE-2020-1472": "fixed"}}
     assert answer_guesses(db, hosts, [shown], earlier).answered == {ADDRESS: {}}
@@ -976,20 +977,18 @@ def test_openssh_without_its_updates(db: VulnDb) -> None:
     assert finding.confidence is Confidence.PROBABLE and "github.com" not in finding.remediation
     assert finding.remediation.startswith("Install the current Windows updates, and restart the")
     # GitHub's Server 2022 machine, 2026-12-27: the update cannot replace a running server.
-    names = (
-        "-Wrapper~31bf3856ad364e35~amd64~~10.0.20348.6016",
-        "~31bf3856ad364e35~amd64~~10.0.1.1",
-    )
-    newer = tuple(f"OpenSSH-Server-Package{name}" for name in names)
-    for packages, pending, waits in (
-        (newer, True, True),
-        (newer, None, False),
-        (newer[1:], True, False),
+    # Not where the server is from GitHub, or may be (Server 2025 has the package always).
+    package = own.windows.openssh_packages if own.windows else None
+    for host, pending, waits in (
+        (login(openssh_packages=package, restart_pending=True), True, True),
+        (own, None, False),
+        (login(openssh_packages=(), restart_pending=True), True, False),
+        (login(26100, 34034, openssh_packages=package, restart_pending=True), True, False),
     ):
-        updated = login(openssh_packages=packages, restart_pending=pending)
-        (finding,) = openssh_findings(data, ssh_host(), updated, network, NOW)
-        said = finding.remediation.startswith("A newer OpenSSH package is installed on the host")
-        assert said is waits and "restart the host. The version of" in finding.remediation
+        assert host.windows is not None and host.windows.restart_pending is pending
+        (finding,) = openssh_findings(data, ssh_host(), host, network, NOW)
+        assert ("A restart is pending now" in finding.remediation) is waits
+        assert finding.remediation.startswith("Install the current") or not waits
     # No package: GitHub's build, for which Microsoft lists nothing.
     github = login(openssh_packages=())
     (finding,) = openssh_findings(data, ssh_host(), github, network, NOW)
@@ -1074,10 +1073,12 @@ def test_a_scan_ends_with_the_login_and_the_network_agreeing(db: VulnDb, tmp_pat
     store.close()
 
 
+@pytest.mark.parametrize("stopped", [False, True])
 @pytest.mark.parametrize("shown", [False, True])
 def test_a_scan_keeps_the_login_s_answer_beside_a_direct_test(
-    db: VulnDb, tmp_path: Path, shown: bool
+    db: VulnDb, tmp_path: Path, shown: bool, stopped: bool
 ) -> None:
+    """``stopped``: after the checks, and the login came when the scan was resumed."""
     path = tmp_path / "e.sqlite"
     store = EngagementStore(path)
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
@@ -1089,8 +1090,11 @@ def test_a_scan_keeps_the_login_s_answer_beside_a_direct_test(
     store.save_findings(scan, [guess, *seen, *([test] if shown else [])])
     ran = CheckRun(host=ADDRESS, port=445, plugin_id="smb-ms17-010", status="ran")
     store.save_check_runs(scan, [ran])
-    store.save_ssh_host(scan, ADDRESS, login(14393, 9784).record())
     summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[host])
+    if stopped:
+        for _ in range(2):
+            assert finalize_findings(summary, scan, path, db.path).error is None
+    store.save_ssh_host(scan, ADDRESS, login(14393, 9784).record())
     outcome = finalize_findings(summary, scan, path, db.path)
     assert outcome.error is None and guess.id not in {f.id for f in outcome.findings}
     (record,) = store.ssh_hosts(scan)

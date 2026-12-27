@@ -1309,8 +1309,8 @@ def test_guesses_that_a_login_answered(
 
 @pytest.mark.parametrize("answered", [{}, {"CVE-2017-0144": "fixed"}])
 def test_a_guess_that_a_direct_test_confirmed_is_not_called_gone(answered: dict[str, str]) -> None:
-    guess = kev_guess("CVE-2017-0144")
-    before = snapshot("old", findings=[guess], hosts=[host(445)])
+    guess, other = kev_guess("CVE-2017-0144"), kev_guess("CVE-2020-1472")
+    before = snapshot("old", findings=[guess, other], hosts=[host(445)])
     seen = finding(WINDOWS_VIA, port=445)
     shown = finding("smb-ms17-010", port=445).model_copy(
         update={"cve": ("CVE-2017-0143", "CVE-2017-0144")}
@@ -1320,6 +1320,7 @@ def test_a_guess_that_a_direct_test_confirmed_is_not_called_gone(answered: dict[
                      ssh_hosts={HOST: updates_record(answered=answered)})  # fmt: skip
     entries = {e.finding.id: (e.change, e.reason) for e in diff_scans(before, after).entries}
     assert entries[guess.id] == (Change.CLOSED, "replaced")
+    assert entries[other.id][1] != "replaced"  # the test says nothing of another flaw
     # The same flaw on another host says nothing of this one.
     there = snapshot("new", findings=[seen, shown.model_copy(update={"host": "10.20.0.99"})],
                      hosts=[host(445)], runs=runs)  # fmt: skip

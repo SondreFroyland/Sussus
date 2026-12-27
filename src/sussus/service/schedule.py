@@ -382,12 +382,16 @@ def _news(
 
 
 def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:
-    """Where the scan was to log in: the hosts with a login result, and the hosts and names
-    that the report names as gaps."""
+    """Where the scan was to log in: the hosts with a login result, and the hosts that the
+    report names as gaps. A name counts only when DNS gave no answer for it: another one is a gap
+    of the place it leads to, which may be a host that is down or an address out of scope."""
     gaps = scan_ssh_gaps(
         list(new.ssh_hosts.values()), store.tasks(new.scan.id), new.hosts, new.info
     )
-    return frozenset(new.ssh_hosts) | {normalize_hostname(gap.host) for gap in gaps}
+    answered: dict[str, list[str]] = new.info.get("resolved_names") or {}
+    return frozenset(new.ssh_hosts) | (
+        {normalize_hostname(gap.host) for gap in gaps} - answered.keys()
+    )
 
 
 def _login_due(host: str, run: ScanSnapshot, due: frozenset[str]) -> bool:

@@ -39,7 +39,6 @@ from sussus.matching.windows_missing import (
 )
 from sussus.matching.windows_update import processor
 from sussus.ssh.inventory import SshHostResult
-from sussus.ssh.windows import WindowsInfo
 
 PLUGIN_ID = "windows-openssh-outdated"
 SEVERITY_SOURCE = "outdated software (the server's version)"
@@ -50,8 +49,6 @@ _VERSION = re.compile(r"\bfor[_ ]Windows[_ ]([0-9]{1,3})\.([0-9]{1,3})", re.IGNO
 # The evidence of ``windows-version`` (plugins_builtin/windows_version.py).
 _NTLM_BUILD = re.compile(r"\bWindows version ([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{3,5})\b")
 _EXPLOITED = re.compile(r", ([0-9]+) of them exploited in the wild ")  # as _exploited() says
-# The last number of a package name: 1 for the server as Windows adds it.
-_REVISION = re.compile(r"~[0-9.]+\.([0-9]{1,6})$")
 _GITHUB = "the OpenSSH project's Windows port (github.com/PowerShell/Win32-OpenSSH)"
 
 
@@ -127,13 +124,6 @@ def _listed(data: MsrcData, releases: list[Release], arch: str) -> tuple[str, ..
     return tuple(sorted(frozenset.intersection(*each))) if each else ()
 
 
-def _newer_package(info: WindowsInfo) -> bool:
-    """Whether the package list holds the server at a later version than Windows adds it at
-    (revision 1)."""
-    revisions = (_REVISION.search(name) for name in info.openssh_packages or ())
-    return any(int(found[1]) > 1 for found in revisions if found)
-
-
 def _finding(
     data: MsrcData,
     host: Host,
@@ -160,16 +150,15 @@ def _finding(
     unrated = not cves or rating.severity is Severity.UNRATED
     # Windows cannot replace the file while the service runs (docs/data-sources.md, "Windows over
     # SSH"): the update then waits for a restart of the host, and one of the service is not enough.
-    waits = info is not None and info.restart_pending and _newer_package(info)
     update = (
-        "A newer OpenSSH package is installed on the host, and a restart is pending: restart the"
-        " host. "
-        if waits
-        else "Install the current Windows updates, and restart the host. "
-    ) + (
-        "The version of C:\\Windows\\System32\\OpenSSH\\sshd.exe must then begin with 9.5 or"
-        " higher."
+        "Install the current Windows updates, and restart the host. The version of"
+        " C:\\Windows\\System32\\OpenSSH\\sshd.exe must then begin with 9.5 or higher."
     )
+    if windows_own and info is not None and info.restart_pending:
+        update += (
+            " A restart is pending now, and an update of the server may already be installed and"
+            " wait for it: restart the host first, and look at the version."
+        )
     # Windows Server 2016 has no OpenSSH server of its own (docs/data-sources.md).
     none_in_windows = bool(releases) and all(build_number(r) <= 14393 for r in releases)
     replace = (

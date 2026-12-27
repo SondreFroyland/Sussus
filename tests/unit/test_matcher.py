@@ -871,6 +871,18 @@ class TestComponents:
         add(db, "CVE-2026-1002", nvd("apache", "http_server", version="2.4.49"))
         assert [f.component for f in findings(db, httpd())] == ["apache:http_server"]
 
+    def test_a_product_is_looked_up_under_all_its_names(self, db: VulnDb) -> None:
+        """RabbitMQ is vmware:rabbitmq in 6 CVEs and broadcom:rabbitmq_server in 80."""
+        add(db, "CVE-2023-46118", nvd("vmware", "rabbitmq", end_excl="4.5.0"))
+        add(db, "CVE-2026-67421", nvd("broadcom", "rabbitmq_server", end_excl="4.4.3"))
+        add(db, "CVE-2019-3800", nvd("anynines", "rabbitmq", end_excl="9"))  # another product
+        part = Component("cpe", "vmware:rabbitmq", "4.4.2", "/api/version", display_name="RabbitMQ")
+        found = component_findings(db, HOST, Service(port=15672), part, NOW)
+        assert [f.cve[0] for f in found] == ["CVE-2023-46118", "CVE-2026-67421"]
+        assert {f.component for f in found} == {"vmware:rabbitmq"}
+        assert {f.matched.clean_version for f in found if f.matched} == {"4.5.0"}
+        assert all("reports RabbitMQ 4.4.2" in f.evidence.summary for f in found)
+
 
 class TestCleanVersion:
     """The lowest version that none of a program's matches is listed for."""
@@ -1050,6 +1062,18 @@ class TestUnknownVersions:
         assert (changed.id, changed.severity) == ("f1", Severity.INFO)
         # A resumed scan runs this again.
         assert unknown_versions(db, [changed], []) == [changed]
+
+    def test_a_product_with_two_names_is_counted_under_both(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-21589", nvd("atlassian", "jira_data_center", end_excl="10.3.12"))
+        self._kev(db, "CVE-2026-21589")
+        jira = recognised().model_copy(update={"component": "atlassian:jira_server"})
+        (changed,) = unknown_versions(db, [jira], [])
+        assert "CVE-2026-21589" in changed.evidence.summary
+        # Nmap names it atlassian:jira, and read the version.
+        cpe = "cpe:2.3:a:atlassian:jira:9.0:*:*:*:*:*:*:*"
+        host = HOST.model_copy(update={"services": (Service(port=3000, cpe23=(cpe,)),)})
+        jira = jira.model_copy(update={"host": host.address, "port": 3000})
+        assert unknown_versions(db, [jira], [], [host]) == []
 
     def test_nothing_is_added_where_the_version_is_known(self, db: VulnDb) -> None:
         add(db, "CVE-2021-43798", nvd("grafana", "grafana", end_excl="8.3.1"))

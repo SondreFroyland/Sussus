@@ -135,10 +135,12 @@ running program without a login.
 | Nextcloud | `/status.php` | 26.0.1; 35.0.4 | must say `Nextcloud` |
 | ownCloud | `/status.php` | 10.12.0; 10.16.8 | must say `ownCloud`; the CPE is `owncloud_server` |
 | Vaultwarden | `/api/version` | 1.28.0, 1.38.0 | see below |
-| n8n | `/rest/settings` | 1.0.0 | 3.7.6 no longer gives it |
+| n8n | start page; `/rest/settings` | 3.7.6; 1.0.0 | on the start page in Base64 |
+| RabbitMQ | `/api/version` | 4.4.2 | from 4.x on |
+| Alertmanager | `/api/v2/status` | 0.35.1 (0.25.0 read by hand) | the same answer holds its configuration |
 | SonarQube | `/api/server/version` | 9.9.0; 26.12.0 | |
 | Traefik | `/api/version` | 2.9.6; 3.8.3 | only when its API is open |
-| Pi-hole | `/admin/api.php?versions` | 5.16.2 (core), 5.19 (web) | two products in NVD; 6 asks for its password |
+| Pi-hole | `/admin/api.php?versions` | 5.16.2 (core), 5.19 (web) | two products in NVD, both matched; 6 asks for its password |
 | Sonarr | `/initialize.json`, `/initialize.js` | 4.0.20; 3.0.10 | **the same answer holds the API key** |
 | Plex | `/identity` | 1.43.6 | |
 | Jupyter | `/api` | 2.7.0; 2.21.3 | this is Jupyter Server, not Notebook |
@@ -148,7 +150,7 @@ running program without a login.
 | TeamCity | start page | 2022.10.2; 2026.3.1 | both as first started, on its page for the first start |
 | Ollama | `/api/version` | 0.1.30; 0.40.26 | |
 
-**No version without a login:** Keycloak, Home Assistant, AdGuard Home, Uptime Kuma, RabbitMQ, Gogs
+**No version without a login:** Keycloak, Home Assistant, AdGuard Home, Uptime Kuma, Gogs
 and ActiveMQ. They are reported by name only.
 
 What follows from this:
@@ -352,8 +354,8 @@ where two sites show the program, the version of both.
 **Limits:**
 
 - **No version without a login:** Pi-hole 6. If any of the program's CVEs is in KEV, the finding says how many.
-- **n8n 3.7.6 is named without its version.** Its start page holds one, encoded in base64 in a `meta` tag, which
-  Sussus does not read yet.
+- **A flaw in a part of a program can be missed.** CVE-2023-49103 (KEV) is in ownCloud's app `graphapi`, which has its
+  own version, and ownCloud does not show it. Pi-hole's core is read, because Pi-hole tells its version.
 - **Vault 2.2.3 is "no result".** Its start page comes back empty to a client that does not take compressed
   answers, and Sussus asks for none.
 - **A program under a path** (`/grafana/`) gets no version from a fixed path: the paths are only asked for at the

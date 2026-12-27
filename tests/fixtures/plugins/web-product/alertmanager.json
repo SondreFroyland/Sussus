@@ -1,8 +1,8 @@
 {
  "format": 1,
  "plugin": "web-product",
- "address": "172.30.77.65",
- "hostname": null,
+ "address": "172.18.0.3",
+ "hostnames": [],
  "service": {
   "port": 9093,
   "proto": "tcp",
@@ -26,7 +26,7 @@
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.65:9093/",
+    "url": "http://172.18.0.3:9093/",
     "status": 200,
     "headers": [
      [
@@ -59,7 +59,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sun, 27 Dec 2026 07:31:16 GMT"
      ],
      [
       "connection",
@@ -78,7 +78,7 @@
    "headers": {},
    "follow_redirects": false,
    "response": {
-    "url": "http://172.30.77.65:9093/favicon.ico",
+    "url": "http://172.18.0.3:9093/favicon.ico",
     "status": 200,
     "headers": [
      [
@@ -111,7 +111,7 @@
      ],
      [
       "date",
-      "Sat, 26 Dec 2026 15:05:16 GMT"
+      "Sun, 27 Dec 2026 07:31:16 GMT"
      ],
      [
       "connection",
@@ -122,17 +122,53 @@
     "truncated": false,
     "blocked_redirect": null
    }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/v2/status",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.3:9093/api/v2/status",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 07:31:16 GMT"
+     ],
+     [
+      "content-length",
+      "1620"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJjbHVzdGVyIjp7Im5hbWUiOiIwMU1BVjZIQTNDMTQwMFEzNjU3UkU2SEoxWSIsInBlZXJzIjpbeyJhZGRyZXNzIjoiMTcyLjE4LjAuMzo5MDk0IiwibmFtZSI6IjAxTUFWNkhBM0MxNDAwUTM2NTdSRTZISjFZIn1dLCJzdGF0dXMiOiJyZWFkeSJ9LCJjb25maWciOnsib3JpZ2luYWwiOiJnbG9iYWw6XG4gIHJlc29sdmVfdGltZW91dDogNW1cbiAgaHR0cF9jb25maWc6XG4gICAgZm9sbG93X3JlZGlyZWN0czogdHJ1ZVxuICAgIGVuYWJsZV9odHRwMjogdHJ1ZVxuICBzbXRwX2hlbGxvOiBsb2NhbGhvc3RcbiAgc210cF9yZXF1aXJlX3RsczogdHJ1ZVxuICBzbXRwX3Rsc19jb25maWc6XG4gICAgaW5zZWN1cmVfc2tpcF92ZXJpZnk6IGZhbHNlXG4gIHNsYWNrX2FwcF91cmw6IGh0dHBzOi8vc2xhY2suY29tL2FwaS9jaGF0LnBvc3RNZXNzYWdlXG4gIHBhZ2VyZHV0eV91cmw6IGh0dHBzOi8vZXZlbnRzLnBhZ2VyZHV0eS5jb20vdjIvZW5xdWV1ZVxuICBvcHNnZW5pZV9hcGlfdXJsOiBodHRwczovL2FwaS5vcHNnZW5pZS5jb20vXG4gIHdlY2hhdF9hcGlfdXJsOiBodHRwczovL3F5YXBpLndlaXhpbi5xcS5jb20vY2dpLWJpbi9cbiAgdmljdG9yb3BzX2FwaV91cmw6IGh0dHBzOi8vYWxlcnQudmljdG9yb3BzLmNvbS9pbnRlZ3JhdGlvbnMvZ2VuZXJpYy8yMDEzMTExNC9hbGVydC9cbiAgdGVsZWdyYW1fYXBpX3VybDogaHR0cHM6Ly9hcGkudGVsZWdyYW0ub3JnXG4gIHdlYmV4X2FwaV91cmw6IGh0dHBzOi8vd2ViZXhhcGlzLmNvbS92MS9tZXNzYWdlc1xuICByb2NrZXRjaGF0X2FwaV91cmw6IGh0dHBzOi8vb3Blbi5yb2NrZXQuY2hhdC9cbnJvdXRlOlxuICByZWNlaXZlcjogd2ViLmhvb2tcbiAgZ3JvdXBfYnk6XG4gIC0gYWxlcnRuYW1lXG4gIGNvbnRpbnVlOiBmYWxzZVxuICBncm91cF93YWl0OiAzMHNcbiAgZ3JvdXBfaW50ZXJ2YWw6IDVtXG4gIHJlcGVhdF9pbnRlcnZhbDogMWhcbmluaGliaXRfcnVsZXM6XG4tIHNvdXJjZV9tYXRjaGVyczpcbiAgLSBzZXZlcml0eT1cImNyaXRpY2FsXCJcbiAgdGFyZ2V0X21hdGNoZXJzOlxuICAtIHNldmVyaXR5PVwid2FybmluZ1wiXG4gIGVxdWFsOlxuICAtIGFsZXJ0bmFtZVxuICAtIGRldlxuICAtIGluc3RhbmNlXG5yZWNlaXZlcnM6XG4tIG5hbWU6IHdlYi5ob29rXG4gIGxhYmVsczpcbiAgICBuYW1lOiB3ZWIuaG9va1xuICB3ZWJob29rX2NvbmZpZ3M6XG4gIC0gc2VuZF9yZXNvbHZlZDogdHJ1ZVxuICAgIGh0dHBfY29uZmlnOlxuICAgICAgZm9sbG93X3JlZGlyZWN0czogdHJ1ZVxuICAgICAgZW5hYmxlX2h0dHAyOiB0cnVlXG4gICAgdXJsOiA8c2VjcmV0PlxuICAgIHVybF9maWxlOiBcIlwiXG4gICAgbWF4X2FsZXJ0czogMFxuICAgIHRpbWVvdXQ6IDBzXG50ZW1wbGF0ZXM6IFtdXG4ifSwidXB0aW1lIjoiMjAyNi0xMi0yN1QwNzozMDo0MS45MDJaIiwidmVyc2lvbkluZm8iOnsiYnJhbmNoIjoiSEVBRCIsImJ1aWxkRGF0ZSI6IjIwMjYxMTI0LTIyOjI0OjU2IiwiYnVpbGRVc2VyIjoicm9vdEBhNTMyYTQ5ZDk5NTkiLCJnb1ZlcnNpb24iOiJnbzEuMjcuNCIsInJldmlzaW9uIjoiY2MyYTcwMmQzODMzZGNkYjExNTQ2NTgyN2IyODIwY2RlZjhhMGEzOCIsInZlcnNpb24iOiIwLjM1LjEifX0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
   }
  ],
  "expect": {
   "observations": 1,
-  "contains": "Alertmanager",
+  "contains": "Alertmanager 0.35.1",
   "component": [
    "prometheus:alertmanager",
+   "0.35.1",
    "",
-   "",
-   "/"
+   "/api/v2/status"
   ],
-  "note": "prom/alertmanager; it has the icon of Prometheus"
+  "note": "prom/alertmanager"
  }
 }

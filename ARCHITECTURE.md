@@ -3699,3 +3699,14 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **Accepted:** HedgeDoc stores its own help pages on first view.
 
 **Checked.** A passive crawl of HedgeDoc 1.12.3 leaves no empty note, and `/new` is in the audit log as skipped (`deny_list`). Not run: a crawl of TeamCity, Jellyfin, ActiveMQ, FreshRSS or n8n; their paths are unit tests.
+
+### Programs that NVD lists under several names (2026-12-27)
+
+**Why.** Sussus looked up one name per web program. RabbitMQ is `vmware:rabbitmq` in 6 CVEs and `broadcom:rabbitmq_server` in 80. CVE-2026-21589 (KEV) names only the Data Center editions of Confluence, Jira and Bitbucket.
+
+- **`WEB_PRODUCT_NAMES`** (`discovery/cpe.py`) lists the names of 18 programs, next to the ones for nginx and others. A match keeps the program's first name, so findings, triage and `diff` see one product. It holds for what Nmap names as well.
+- **Only one program with one line of versions.** Nextcloud's old name also covers its phone apps, and Pivotal's RabbitMQ also a Cloud Foundry tile with a CVE for "all versions". Both are left out.
+- **A part with its own version** (`Observation.parts`): Pi-hole's core is matched next to its web interface, which finds CVE-2020-8816 (KEV) in 4.3.2.
+- **Three versions more:** n8n 3 (Base64 on its start page), RabbitMQ 4 and Alertmanager.
+
+**Checked.** All names exist in a synced database (`test_vulndb_real.py`, run in a cloud session). The newest n8n, RabbitMQ, Alertmanager, Nexus, ownCloud, Roundcube, Traefik, File Browser and pgAdmin get no match under their new names. Still missed: CVE-2023-49103 (KEV), in an ownCloud app whose version ownCloud does not show.

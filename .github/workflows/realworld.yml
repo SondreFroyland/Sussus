@@ -166,7 +166,7 @@ jobs:
             programs: >-
               phpmyadmin roundcube nextcloud owncloud freshrss privatebin pihole
           - name: python-node
-            programs: n8n pgadmin sabnzbd sonarr jupyter plex jellyfin ollama
+            programs: alertmanager rabbitmq n8n pgadmin sabnzbd sonarr jupyter plex jellyfin ollama
           - name: java
             programs: tomcat jenkins metabase nexus sonarqube teamcity
     steps:

@@ -13,6 +13,7 @@ from sussus.discovery.cpe import (
     NMAP_CPE_ALIASES,
     PRODUCT_CPES,
     UPDATE_SPLIT_RULES,
+    WEB_PRODUCT_NAMES,
     Cpe,
     apply_update_split,
     cpe22_uri_to_23,
@@ -23,6 +24,7 @@ from sussus.discovery.cpe import (
     split_version_update,
 )
 from sussus.discovery.models import Service
+from sussus.recognition.products import PRODUCTS
 
 
 def fs(vendor: str, product: str, version: str = "*", update: str = "*", part: str = "a") -> str:
@@ -509,6 +511,18 @@ def test_nmap_aliases_are_well_formed() -> None:
         # no alias, and PRODUCT_CPES must stay limited to NVD names because
         # the phase-3 dictionary test iterates it.
         assert (vendor, product) not in table_pairs
+
+
+def test_the_names_of_web_products_start_with_the_one_that_is_recognised() -> None:
+    own = {product.cpe for product in PRODUCTS}
+    pairs = [pair for group in WEB_PRODUCT_NAMES for pair in group]
+    assert len(pairs) == len(set(pairs))
+    assert {":".join(group[0]) for group in WEB_PRODUCT_NAMES} <= own
+    assert not set(pairs) & {pair for group in PRODUCT_CPES.values() for pair in group}
+    # What Nmap calls a program gets all its names too.
+    names = service_cpes(("cpe:/a:atlassian:jira:9.0",), "", "")
+    assert names[0] == fs("atlassian", "jira", "9.0")
+    assert fs("atlassian", "jira_data_center", "9.0") in names
 
 
 def test_nmap_aliases_are_not_returned_by_the_table_lookup() -> None:

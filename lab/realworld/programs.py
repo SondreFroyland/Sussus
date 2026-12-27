@@ -100,7 +100,11 @@ PROGRAMS = {
     ),
     "n8n": Program(
         "n8n", "n8nio/n8n", 5678, ("n8n", "--version"),
-        ("-e", "N8N_LISTEN_ADDRESS=0.0.0.0"), limit="no version without a login",
+        ("-e", "N8N_LISTEN_ADDRESS=0.0.0.0"),
+    ),
+    "rabbitmq": Program("RabbitMQ", "rabbitmq:management", 15672, ("rabbitmqctl", "version")),
+    "alertmanager": Program(
+        "Alertmanager", "prom/alertmanager", 9093, ("alertmanager", "--version")
     ),
     "sonarqube": Program(
         "SonarQube", "sonarqube:community", 9000,

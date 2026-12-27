@@ -130,6 +130,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "body", "<title>Alertmanager</title>"],
         ("prometheus", "prometheustimeseriescollectionandprocessingserver"),
+        # The answer holds its configuration as well: only the version is kept.
+        (Version(rf'"revision":"[0-9a-f]{{1,64}}","version":"{NUMBER}"', path="/api/v2/status"),),
     ),
     # Library only.
     Product(  # library only
@@ -299,7 +301,14 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "n8n",
         "n8n:n8n",
-        versions=(Version(rf'"versionCli":"{NUMBER}', path="/rest/settings"),),
+        versions=(
+            # 3.x: {"dsn":"","environment":"development","release":"n8n@3.7.6"}
+            Version(
+                rf'"release":"n8n@{NUMBER}"',
+                encoded=r'<meta name="n8n:config:sentry" content="([\w+/=]{1,2000})"',
+            ),
+            Version(rf'"versionCli":"{NUMBER}', path="/rest/settings"),
+        ),
     ),
     Product(
         "Microsoft Exchange Server",
@@ -378,7 +387,16 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Pi-hole",
         "pi-hole:web_interface",
-        versions=(Version(rf'"web_current":"{NUMBER}', path="/admin/api.php?versions"),),
+        versions=(
+            Version(rf'"web_current":"{NUMBER}', path="/admin/api.php?versions"),
+            # Has its own numbers and its own name in NVD (CVE-2020-8816, KEV).
+            Version(
+                rf'"core_current":"{NUMBER}',
+                path="/admin/api.php?versions",
+                cpe="pi-hole:pi-hole",
+                part_name="Pi-hole core",
+            ),
+        ),
     ),
     Product(
         "Plex Media Server",
@@ -411,7 +429,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ("qbittorrentwebui",),
         ["has", "title", "qBittorrent WebUI"],
     ),
-    Product("RabbitMQ", "vmware:rabbitmq"),
+    Product(
+        "RabbitMQ",
+        "vmware:rabbitmq",
+        versions=(Version(rf'^"{NUMBER}"$', path="/api/version"),),  # from 4.x on
+    ),
     Product("Radarr", "", (), ["has", "body", "window.Radarr = {"]),
     Product("Redis Insight", "", (), ["has", "body", "<title>Redis Insight</title>"]),
     Product(

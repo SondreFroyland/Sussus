@@ -193,6 +193,7 @@ class Observation:
     title: str = ""  # overrides the plugin name when set
     redacted: bool = False
     component: Component | None = None  # also matched against known vulnerabilities
+    parts: tuple[Component, ...] = ()  # parts of it with their own versions, matched too
     # A CVSS 3.1 vector for this case when it differs from the plugin's
     # (an open Tomcat Manager is worse than a status page); severity follows it.
     cvss_v31: str = ""

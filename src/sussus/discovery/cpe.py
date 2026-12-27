@@ -32,6 +32,7 @@ __all__ = [
     "NMAP_CPE_ALIASES",
     "PRODUCT_CPES",
     "UPDATE_SPLIT_RULES",
+    "WEB_PRODUCT_NAMES",
     "Cpe",
     "UpdateSplitRule",
     "apply_update_split",
@@ -41,6 +42,7 @@ __all__ = [
     "quote_value",
     "service_cpes",
     "split_version_update",
+    "with_siblings",
 ]
 
 # The two logical values in their formatted-string spelling (6.2: a lone
@@ -605,6 +607,61 @@ NMAP_CPE_ALIASES: Final[Mapping[tuple[str, str], tuple[tuple[str, str], ...]]] =
     }
 )
 
+# Web programs that NVD lists under several names, the one in recognition/products.py
+# first. One program and one line of version numbers each: Nextcloud's apps, the Red Hat
+# build of Keycloak and Pi-hole's core (which has its own version) are other products.
+# "pivotal_software:rabbitmq" is left out: it also names the Cloud Foundry tile, with a
+# CVE for all its versions (CVE-2018-1279).
+# Compared with the names in a synced database of 2026-12-26: "vmware:rabbitmq" had 6
+# CVEs, "broadcom:rabbitmq_server" 80, and CVE-2026-21589 (KEV) names only the Data
+# Center editions of Confluence, Jira and Bitbucket.
+WEB_PRODUCT_NAMES: Final[tuple[tuple[tuple[str, str], ...], ...]] = (
+    (("adguard", "adguardhome"), ("adguard", "adguard_home")),
+    (
+        ("atlassian", "bamboo"),
+        ("atlassian", "bamboo_server"),
+        ("atlassian", "bamboo_data_center"),
+    ),
+    (
+        ("atlassian", "bitbucket"),
+        ("atlassian", "bitbucket_server"),
+        ("atlassian", "bitbucket_data_center"),
+    ),
+    (
+        ("atlassian", "confluence_server"),
+        ("atlassian", "confluence"),
+        ("atlassian", "confluence_data_center"),
+    ),
+    (
+        ("atlassian", "jira_server"),
+        ("atlassian", "jira"),
+        ("atlassian", "jira_data_center"),
+        ("atlassian", "jira_software_data_center"),
+        ("atlassian", "jira_server_and_data_center"),
+    ),
+    (("cacti", "cacti"), ("the_cacti_group", "cacti")),
+    (("filebrowser", "filebrowser"), ("filebrowser_project", "filebrowser")),
+    (("gogs", "gogs"), ("gogits", "gogs")),
+    (("netdata", "netdata"), ("my-netdata", "netdata")),
+    (("owncloud", "owncloud_server"), ("owncloud", "owncloud")),
+    (("pgadmin", "pgadmin_4"), ("pgadmin", "pgadmin")),
+    (("redhat", "keycloak"), ("keycloak", "keycloak")),
+    (
+        ("roundcube", "webmail"),
+        ("roundcube", "roundcube_webmail"),
+        ("roundcube", "roundcube"),
+    ),
+    (("sonatype", "nexus_repository_manager"), ("sonatype", "nexus")),
+    (("traefik", "traefik"), ("containous", "traefik")),
+    (("ui", "unifi_network_application"), ("ui", "unifi_controller")),
+    (
+        ("uptime-kuma_project", "uptime-kuma"),
+        ("uptime.kuma", "uptime_kuma"),
+        ("uptime_kuma_project", "uptime_kuma"),
+    ),
+    (("vmware", "rabbitmq"), ("broadcom", "rabbitmq_server")),
+)
+
 # vendor:product -> every NVD name the same product goes by. Nmap's own CPE
 # for nginx still uses the oldest vendor (igor_sysoev) while current NVD
 # entries use f5, so a converted Nmap CPE alone would miss them.
@@ -612,6 +669,7 @@ _SIBLINGS: Final[Mapping[tuple[str, str], tuple[tuple[str, str], ...]]] = Mappin
     {
         **NMAP_CPE_ALIASES,
         **{pair: group for group in PRODUCT_CPES.values() for pair in group},
+        **{pair: group for group in WEB_PRODUCT_NAMES for pair in group},
     }
 )
 
@@ -708,8 +766,8 @@ def _names_one_product(cpe: Cpe) -> bool:
     )
 
 
-def _with_siblings(cpe: Cpe) -> Iterator[Cpe]:
-    """The name itself, then the same product under its other known vendors."""
+def with_siblings(cpe: Cpe) -> Iterator[Cpe]:
+    """The name itself, then the same product under its other known names."""
     own = (cpe.vendor, cpe.product)
     yield apply_update_split(cpe)
     for vendor, product in _SIBLINGS.get(own, ()):
@@ -757,7 +815,7 @@ def service_cpes(nmap_cpes: Sequence[str], product: str, version: str) -> tuple[
         cpe = _unbind_uri(uri)
         if cpe is None or not _names_one_product(cpe):
             continue
-        found.extend(candidate.format() for candidate in _with_siblings(cpe))
+        found.extend(candidate.format() for candidate in with_siblings(cpe))
     if not found:
         version_value = _version_value(version)
         for vendor, name in lookup_product(product):

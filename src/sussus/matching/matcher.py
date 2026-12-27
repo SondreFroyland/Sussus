@@ -23,6 +23,7 @@ from sussus.discovery.cpe import (
     parse_cpe23,
     quote_value,
     same_product,
+    with_siblings,
 )
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
@@ -675,7 +676,7 @@ def component_findings(
         product=label,
         version=component.version,
         banner=banner[:500],
-        cpe23=(cpe.format(),),
+        cpe23=tuple(name.format() for name in with_siblings(cpe)),
         detection="banner",
     )
     findings = _match_findings(db, host, library, now, seen[:500])
@@ -700,10 +701,11 @@ def unknown_versions(
     """
     known = {(c.host, c.proto, c.port, c.product) for c in seen if c.version}
     known |= {
-        (host.address, service.proto, service.port, f"{cpe.vendor}:{cpe.product}")
+        (host.address, service.proto, service.port, f"{name.vendor}:{name.product}")
         for host in hosts
         for service in host.services
         for cpe in versioned_cpes(service)
+        for name in with_siblings(cpe)
     }
     changed = []
     for finding in findings:
@@ -713,8 +715,9 @@ def unknown_versions(
         vendor, _, product = finding.component.partition(":")
         cves = {
             cve
-            for cve, row in db.affected_for(vendor, product)
-            if row.status == "affected" and row.vendor == vendor and not row.conditional
+            for name in with_siblings(Cpe(part="a", vendor=vendor, product=product))
+            for cve, row in db.affected_for(name.vendor, name.product)
+            if row.status == "affected" and row.vendor == name.vendor and not row.conditional
         }
         exploited = sorted(
             (cve for cve in cves if _CVE_ID.fullmatch(cve) and db.kev(cve) is not None),

@@ -503,6 +503,13 @@
    "",
    "/admin/api.php?versions (Host: pi.hole)"
   ],
+  "parts": [
+   [
+    "pi-hole:pi-hole",
+    "5.16.2",
+    "Pi-hole core"
+   ]
+  ],
   "note": "pihole/pihole:2023.03.1 with pi.hole listed in scope: 403 by address, its page by name"
  }
 }

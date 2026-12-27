@@ -128,18 +128,20 @@ class Found:
     version: str = ""
     edition: str = ""
     cpe: str = ""
+    parts: tuple[tuple[str, str, str], ...] = ()  # name, CPE name and version
 
 
 async def find_version(site: Site, product: Recognised, pages: list[HttpResponse]) -> Found:
     """``product`` with its version: from the pages at hand, or from the one or two
     fixed paths its row names. Nothing else of an answer is kept."""
-    for version in product.versions:
+    own = [v for v in product.versions if not v.part_name]
+    for version in own:
         reading = None if version.path else read_version(version, pages)
         if reading is not None:
             cpe = version.cpe or product.cpe
             return Found(product, site.name, "/", pages[-1].status, *reading, cpe)
     asked, status = "", 0
-    for path in list(dict.fromkeys(v.path for v in product.versions if v.path))[:MAX_VERSION_PATHS]:
+    for path in list(dict.fromkeys(v.path for v in own if v.path))[:MAX_VERSION_PATHS]:
         if not site.service.version_paths:
             break
         asked = path
@@ -149,11 +151,16 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
             site.service.version_paths, status = False, 0
             break
         status = answer.status
-        for version in product.versions:
+        for version in own:
             reading = read_version(version, [answer]) if version.path == path else None
             if reading is not None:
                 cpe = version.cpe or product.cpe
-                return Found(product, site.name, path, status, *reading, cpe)
+                parts = tuple(
+                    (v.part_name, v.cpe, part.version)
+                    for v in product.versions
+                    if v.part_name and v.path == path and (part := read_version(v, [answer]))
+                )
+                return Found(product, site.name, path, status, *reading, cpe, parts)
     return Found(product, site.name, asked, status, cpe=product.cpe)
 
 
@@ -206,14 +213,10 @@ def observation(found: Found, discriminator: str) -> Observation:
         if asked:
             excerpt += f"\nversion: not in GET {found.asked} ({found.status or 'no answer'})"
     component = None
+    where = (found.asked or "/") + host
     if found.cpe:
         component = Component(
-            "cpe",
-            found.cpe,
-            found.version,
-            (found.asked or "/") + host,
-            edition=found.edition,
-            display_name=name,
+            "cpe", found.cpe, found.version, where, edition=found.edition, display_name=name
         )
     return Observation(
         summary=summary,
@@ -223,6 +226,10 @@ def observation(found: Found, discriminator: str) -> Observation:
         discriminator=discriminator,
         title=f"{title} recognised",
         component=component,
+        parts=tuple(
+            Component("cpe", cpe, version, where, display_name=part)
+            for part, cpe, version in found.parts
+        ),
     )
 
 

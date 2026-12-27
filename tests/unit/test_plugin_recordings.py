@@ -61,5 +61,7 @@ async def test_replay(path: Path) -> None:
     if "component" in expect:
         parts = [o.component for o in observations if o.component is not None]
         assert [[c.name, c.version, c.edition, c.seen_at] for c in parts] == [expect["component"]]
+    seen = [[c.name, c.version, c.display_name] for o in observations for c in o.parts]
+    assert seen == expect.get("parts", [])
     for observation in observations:
         assert observation.summary and observation.confidence

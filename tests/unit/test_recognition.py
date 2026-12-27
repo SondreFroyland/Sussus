@@ -474,7 +474,7 @@ def test_every_version_path_is_one_the_web_stage_may_request() -> None:
 
 
 def test_programs_whose_version_another_check_reads_have_no_version_here() -> None:
-    other = {"Prometheus", "RabbitMQ", "Keycloak"}
+    other = {"Prometheus", "Keycloak"}
     assert not any(p.versions for p in PRODUCTS if p.name in other)
 
 

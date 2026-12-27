@@ -159,6 +159,25 @@ class CheckEngine:
         # Without a probe, SILENT_PORT_LIMIT silent checks are taken as a silent port.
         self._port_answers = port_answers
 
+    def _component(
+        self, host: Host, service: Service, plugin: Plugin, part: Component, result: HostResult
+    ) -> None:
+        result.components.append(
+            ComponentSeen(
+                host=host.address,
+                port=service.port,
+                proto=service.proto,
+                product=part.key,
+                version=part.version,
+                plugin_id=plugin.meta.id,
+            )
+        )
+        if part.version and self._on_component is not None:
+            via = {"via": plugin.meta.id}
+            result.findings += [
+                f.model_copy(update=via) for f in self._on_component(host, service, part)
+            ]
+
     async def check_host(self, host: Host) -> HostResult:
         """Run every applicable plugin on every service, one at a time (gentle on the host).
 
@@ -253,24 +272,9 @@ class CheckEngine:
                         failed = True
                         continue
                     result.findings.append(finding)
-                    if obs.component is None:
-                        continue
-                    result.components.append(
-                        ComponentSeen(
-                            host=host.address,
-                            port=service.port,
-                            proto=service.proto,
-                            product=obs.component.key,
-                            version=obs.component.version,
-                            plugin_id=plugin.meta.id,
-                        )
-                    )
-                    if obs.component.version and self._on_component is not None:
-                        via = {"via": plugin.meta.id}
-                        result.findings += [
-                            f.model_copy(update=via)
-                            for f in self._on_component(host, service, obs.component)
-                        ]
+                    for part in (obs.component, *obs.parts):
+                        if part is not None:
+                            self._component(host, service, plugin, part, result)
                 # An observation that could not become a finding is a result lost:
                 # the check cannot vouch for "nothing found".
                 if failed:

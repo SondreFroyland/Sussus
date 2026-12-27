@@ -150,8 +150,8 @@ Run in a cloud session with the same script, not yet as a workflow.
 | Named, no version (2, known limit) | n8n 3.7.6, Pi-hole 6 |
 | Not recognised (1, known limit) | Vault 2.2.3 |
 
-Since 2026-12-27 an SABnzbd that is not set up is named without a version, a known limit: the version stands on
-its set-up page, which Sussus no longer opens.
+Since 2026-12-27 RabbitMQ and Alertmanager are compared as well, and n8n must give its version. An SABnzbd that is not
+set up is named without one, a known limit: the version stands on its set-up page, which Sussus no longer opens.
 
 Three of the thirty were wrong at first, and the rows were corrected: Traefik and TeamCity had
 changed their start pages, and Sonarr 4 had moved its version to `/initialize.json`. PrivateBin was

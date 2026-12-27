@@ -9,6 +9,7 @@ this module: the answer it was read from can hold secrets (Sonarr's holds its AP
 from __future__ import annotations
 
 import re
+from base64 import b64decode
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, NamedTuple
@@ -35,6 +36,11 @@ class Version:
     # ``path`` must have status 200.
     shows: str = ""
     cpe: str = ""  # when this version is of another product in NVD than the row's
+    # Not the program's version, but that of a part of it with its own (and its ``cpe``):
+    # this is the name of the part. Read from an answer that was asked for anyway.
+    part_name: str = ""
+    # The version is inside Base64 text: this finds that text, ``pattern`` is for what it says.
+    encoded: str = ""
     # (pattern, edition as in NVD's sw_edition): the first that is found in ``part``.
     editions: tuple[tuple[str, str], ...] = ()
 
@@ -52,12 +58,22 @@ def read(version: Version, answers: Sequence[Answer]) -> Reading | None:
             continue
         if version.path and not version.shows and answer.status != 200:
             continue
-        found = re.search(version.pattern, page.part(version.part), re.M)
+        text = page.part(version.part)
+        if version.encoded:
+            text = _decoded(re.search(version.encoded, text, re.M))
+        found = re.search(version.pattern, text, re.M)
         if found is None:
             continue
         groups = [group for group in found.groups() if group]
-        text = groups[0] if len(groups) == 1 else ".".join(str(int(g)) for g in groups)
-        if _SANE.fullmatch(text):
+        number = groups[0] if len(groups) == 1 else ".".join(str(int(g)) for g in groups)
+        if _SANE.fullmatch(number):
             said = (e for p, e in version.editions if re.search(p, page.part(version.part), re.M))
-            return Reading(text, next(said, ""))
+            return Reading(number, next(said, ""))
     return None
+
+
+def _decoded(found: re.Match[str] | None) -> str:
+    try:
+        return b64decode(found[1], validate=True).decode("utf-8", "replace") if found else ""
+    except ValueError:
+        return ""

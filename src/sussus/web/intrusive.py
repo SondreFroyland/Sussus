@@ -60,6 +60,7 @@ from sussus.web.probes import (
     ProbeFetcher,
     Prober,
     StopProbes,
+    Tally,
     _text,
     same_answer,
 )
@@ -294,7 +295,10 @@ class IntrusiveProber(Prober):
         )
         result.params = len(params)
         before = self.result.requests
-        gaps: set[str] = set()
+        # These steps build on what level 2 saw (was the value reflected, is it a path?), so
+        # a parameter level 2 could not finish is not finished here either.
+        gaps = {p.key for p in params} - set(self.result.probed)
+        tally = Tally(params)
         try:
             for param in params:
                 self._start(param)
@@ -310,7 +314,7 @@ class IntrusiveProber(Prober):
                 timed = await self._timing(param)
                 if self._gap or param.key in gaps:
                     result.unanswered += 1
-                elif timed:
+                elif timed and tally.done(param):
                     result.probed.append(param.key)
         except StopProbes as stop:
             result.stopped = stop.reason

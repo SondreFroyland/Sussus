@@ -641,6 +641,27 @@ def test_rsync_module_names() -> None:
     assert names(long_name + b"\tc\n@RSYNCD: EXIT\n") == [long_name.decode()]
 
 
+async def test_rsync_text_without_a_listing_is_a_gap() -> None:
+    """Names outside ASCII count, so a line of text with a TAB in it could be one."""
+
+    async def run(answer: str) -> list[Observation]:
+        greeting = b"@RSYNCD: 31.0\n"
+        steps = tcp(
+            ("read_until", b"\n", 1024, greeting),
+            ("send", greeting + b"\n"),
+            ("read_until", b"@RSYNCD: EXIT\n", 65536, answer.encode()),
+        )
+        ctx = transcript("rsync-modules-listed", "rsync", 873, [steps])
+        return await PLUGINS["rsync-modules-listed"].run(ctx)
+
+    end = "@RSYNCD: EXIT\n"
+    with pytest.raises(NoResult, match="does not read as a module list"):
+        await run("Velkommen til filtjeneren på Øya\t- kontakt drift\nlinje to\n" + end)
+    assert await run("Velkommen til filtjeneren på Øya\t- kontakt drift\n\n" + end) == []
+    [obs] = await run("Lønn           \tlønnsfiler\nØkonomi        \t\n" + end)
+    assert obs.excerpt == "Lønn\nØkonomi"
+
+
 def test_rsync_motd_is_not_a_module() -> None:
     """Regression: a motd line with a TAB was reported as a module.
 

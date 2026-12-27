@@ -112,6 +112,7 @@ class Visit(Protocol):
     status: int | None
     fetched: int
     refused: dict[str, int]
+    ran_on: list[int]  # the status of each document, script and script request; 0: none
     error: str
     inspected: Any
 
@@ -177,8 +178,11 @@ async def dom_xss(
     request_budget: int,
     max_visits: int = MAX_VISITS,
     settle: float = 1.0,
+    session: bool = False,
 ) -> DomResult:
+    """``session``: the requests carry a login, and a 401 means that it has ended."""
     result = DomResult()
+    unfinished: set[str] = set()  # masked URLs; two pages can share one (?id=<1>)
     found: set[str] = set()
     complete = True
 
@@ -198,7 +202,9 @@ async def dom_xss(
         visit = await browser.visit(url, settle=settle, inspect=INSPECT, budget=left, **kw)
         result.requests += visit.fetched
         inspected = _parsed(visit.inspected)
-        if visit.status in NOT_SERVED or visit.refused.get("budget"):
+        if visit.refused.get("budget") or any(s in (0, *NOT_SERVED) for s in visit.ran_on):
+            complete = False
+        if session and visit.status == 401:
             complete = False
         if visit.error or inspected is None:
             result.errors += 1
@@ -234,6 +240,8 @@ async def dom_xss(
             result.visited.append(page.url.masked)
         else:
             result.not_loaded += 1
+            unfinished.add(page.url.masked)
+    result.visited = [url for url in result.visited if url not in unfinished]
     return result
 
 

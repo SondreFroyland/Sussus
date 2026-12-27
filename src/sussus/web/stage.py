@@ -487,7 +487,8 @@ class WebStage:
                 )
             if not probed.stopped:
                 try:
-                    await confirm_stored(prober, params, answered, fetcher, poster, checks)
+                    await confirm_stored(prober, answered, fetcher, poster, checks)
+                    checks.stored_looked_for = True
                     if cookie:
                         await check_csrf(forms, poster, checks)
                 except WebBudgetError:
@@ -506,6 +507,7 @@ class WebStage:
                 "session": bool(cookie),
                 "stored_confirmed": checks.stored_confirmed,
                 "stored_unconfirmed": checks.unconfirmed,
+                "stored_looked_for": checks.stored_looked_for,
                 "csrf_tested": checks.csrf_tested,
                 "csrf_answered": checks.csrf_answered,
                 "submissions": [s.record() for s in poster.submissions],
@@ -571,6 +573,7 @@ class WebStage:
                     answered,
                     target,
                     request_budget=self._limits.active_requests_per_target,
+                    session=bool(self._session(target)),
                 )
         except Exception as exc:  # Chromium that will not start is a result, not a crash
             runs[DOM] = f"error: {type(exc).__name__}"[:200]
@@ -583,8 +586,9 @@ class WebStage:
         if result.not_loaded:
             notes.append(
                 f"{target.label}: {result.not_loaded} page(s) were not loaded in the browser "
-                "to the end (a time limit, the page's request budget or a 429, 502, 503 or "
-                "504); DOM-based XSS there was not ruled out"
+                "to the end (a time limit, the page's request budget, no answer or a 429, 502, "
+                "503 or 504 for the page or a script, or the session ended); DOM-based XSS "
+                "there was not ruled out"
             )
         if result.stopped:
             notes.append(

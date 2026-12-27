@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl
 
+import httpx
 import pytest
 
 from sussus.engagement.web import FormsConfig, WebTarget
@@ -20,7 +21,7 @@ from sussus.web.context import WebBudgetError, WebOriginError
 from sussus.web.crawl import CrawlTarget, _page
 from sussus.web.model import Page
 from sussus.web.postform import FormRequest
-from sussus.web.probes import STORED, Prober
+from sussus.web.probes import STORED, Prober, Stored
 from sussus.web.submit import (
     CSRF,
     FOREIGN_ORIGIN,
@@ -235,19 +236,22 @@ async def test_a_submission_that_failed_after_sending_is_still_listed() -> None:
 @dataclass
 class Guestbook:
     """Stores what the form sends and shows it on /app/list, raw. ``answers`` replaces the
-    answer to a request by its number; None leaves it."""
+    answer to a request by its number; ``None`` drops the connection."""
 
-    answers: dict[int, tuple[int, dict[str, str]]] = field(default_factory=dict)
+    answers: dict[int, tuple[int, dict[str, str]] | None] = field(default_factory=dict)
     check_token: bool = False
     entries: list[str] = field(default_factory=list)
     count: int = 0
 
     def _result(self, address: str, status: int, body: str) -> HttpResult:
         headers = {"content-type": "text/html"}
-        if self.count in self.answers:
-            status, more = self.answers[self.count]
-            headers, body = headers | more, "<h1>not the application</h1>"
         self.count += 1
+        if self.count - 1 in self.answers:
+            answer = self.answers[self.count - 1]
+            if answer is None:
+                raise httpx.ReadError("dropped")
+            status, more = answer
+            headers, body = headers | more, "<h1>not the application</h1>"
         return HttpResult(address, "10.0.0.5", status, tuple(headers.items()), body.encode(), False)
 
     def permit(self, spec: FormSpec) -> SubmissionPermit:
@@ -276,15 +280,19 @@ FIELDS = '<input name="text"><input type="hidden" name="csrf_token" value="t">'
 KEY = "POST /app/c?text -> /app/list"
 
 
-async def stored(book: Guestbook) -> FormChecks:
+async def stored(
+    book: Guestbook, shown: tuple[str, ...] = ("/app/list",), cookie: str | None = None
+) -> FormChecks:
+    """``shown``: the pages the marker was seen on; none: only in the answer to a POST."""
     pages = [page(form("/app/c", FIELDS)), page("<ul></ul>", "/app/list", 1)]
     posts, _ = post_forms(pages, TARGET, ALLOW)
-    poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20)
+    poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20, cookie=cookie)
     prober = Prober(book, TARGET, pages, transport_errors=(), budget_error=WebBudgetError)
     seen = Seen(KEY, "", "", "", Confidence.POSSIBLE)
     prober.result.seen[STORED] = [seen]
+    prober.stored[KEY] = Stored(form_params(posts)[0], [url(path) for path in shown])
     out = FormChecks()
-    await confirm_stored(prober, form_params(posts), pages, book, poster, out)
+    await confirm_stored(prober, pages, book, poster, out)
     return out
 
 
@@ -293,7 +301,7 @@ async def test_a_stored_marker_is_confirmed_or_named_as_unconfirmed() -> None:
     assert out.stored_confirmed == 1 and out.unconfirmed == []
     # The diff reads the page from this text (rule 0): the same page must be crawled again.
     shown = diff._SHOWN_ON.search(out.seen[STORED_XSS][0].summary)
-    assert shown is not None and shown[2] == "http://10.0.0.5/app/list"
+    assert shown is not None and shown[3] == "http://10.0.0.5/app/list"
     # The submission or the page behind it got a proxy's answer: nothing was learned.
     for number in (0, 1):
         for status in (429, 503):
@@ -303,12 +311,72 @@ async def test_a_stored_marker_is_confirmed_or_named_as_unconfirmed() -> None:
     assert out.unconfirmed == [KEY]
 
 
-async def csrf(book: Guestbook) -> FormChecks:
+async def test_a_session_that_ended_or_a_dropped_connection_confirms_nothing() -> None:
+    login = (302, {"location": "/login", "content-type": "text/html"})
+    for number in (0, 1):
+        for answer in (login, (401, {}), None):
+            out = await stored(Guestbook({number: answer}), cookie="sid=1")
+            assert out.seen == {} and out.unconfirmed == [KEY], (number, answer)
+    # The proof of the last step is lost, not what the step before it saw.
+    for number in (2, 3):
+        out = await stored(Guestbook({number: None}))
+        assert out.seen[STORED_XSS][0].confidence == Confidence.PROBABLE
+
+
+@dataclass
+class FrontController(Guestbook):
+    """Shows the entries on one page only, and every page has the same path."""
+
+    asked: list[str] = field(default_factory=list)
+
+    async def fetch(self, url: WebUrl, *, max_body: int = 0, check: str = "") -> HttpResult:
+        self.asked.append(url.query[0][1] if url.query else "")
+        if ("page", "guestbook") in url.query:
+            return await super().fetch(url)
+        return self._result(str(url), 200, "<p>Write to us</p>")
+
+
+async def test_a_stored_marker_is_confirmed_on_the_page_that_showed_it() -> None:
+    book = FrontController()
+    out = await stored(book, ("/app/list?page=contact", "/app/list?page=guestbook"))
+    assert out.stored_confirmed == 1 and "page=<9>" in out.seen[STORED_XSS][0].summary
+    assert out.seen[STORED_XSS][0].discriminator == KEY  # the id does not follow the page
+    # One submission per step, whatever the number of pages.
+    assert len(book.entries) == 2 and book.asked == ["contact", "guestbook", "guestbook"]
+    # One page gave no answer, and the others show nothing: not looked for to the end.
+    out = await stored(FrontController({2: (503, {})}), ("/app/list?page=a", "/app/list?page=b"))
+    assert out.seen == {} and out.unconfirmed == [KEY]
+    out = await stored(FrontController(), ("/app/list?page=a",))
+    assert out.seen == {} and out.unconfirmed == []
+
+
+async def test_a_marker_seen_only_in_the_answer_to_a_post_is_looked_for_at_its_path() -> None:
+    out = await stored(Guestbook(), ())
+    assert out.stored_confirmed == 1
+    book = Guestbook()
+    pages = [page(form("/app/c", FIELDS))]  # no page at the path
+    posts, _ = post_forms(pages, TARGET, ALLOW)
+    poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20)
+    prober = Prober(
+        book, TARGET, pages, transport_errors=(), budget_error=WebBudgetError, poster=poster
+    )
+    # The page after a submission lists the entries, the one before it among them.
+    [param] = form_params(posts)
+    first, second = prober._marker(param), prober._marker(param)
+    answer = HttpResult("http://10.0.0.5/app/c", "10.0.0.5", 200, (), first.encode(), False)
+    prober._look_for_stored(param.with_value(second), answer)
+    [seen] = prober.result.seen[STORED]
+    assert seen.discriminator == "POST /app/c?text -> /app/c"
+    assert seen.request == "POST http://10.0.0.5/app/c (text)"
+    assert seen.excerpt == "seen on: POST http://10.0.0.5/app/c"
+
+
+async def csrf(book: Guestbook, tested: int = 1) -> FormChecks:
     posts, _ = post_forms([page(form("/app/c", FIELDS))], TARGET, ALLOW)
     poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20, cookie="sid=1")
     out = FormChecks()
     await check_csrf(posts, poster, out)
-    assert out.csrf_tested == 1
+    assert out.csrf_tested == tested
     return out
 
 
@@ -318,17 +386,39 @@ async def test_a_csrf_test_counts_only_when_the_normal_submission_was_accepted()
     assert list(out.seen) == [CSRF] and out.csrf_answered == [action]
     out = await csrf(Guestbook(check_token=True))  # refused without the token: tested, and safe
     assert out.seen == {} and out.csrf_answered == [action]
-    unusable: tuple[dict[int, tuple[int, dict[str, str]]], ...] = (
+    login = (302, {"location": "/login"})
+    unusable: tuple[dict[int, tuple[int, dict[str, str]] | None], ...] = (
         {0: (429, {})},
         {0: (500, {})},
         {0: (403, {})},  # the token of the crawled page is spent
-        {0: (302, {"location": "/login"})},  # the session is over
+        {0: login},  # the session is over
+        {0: login, 1: login},  # and stays over: two answers alike are not two accepted forms
         {1: (429, {})},
         {1: (503, {})},
     )
     for answers in unusable:
         out = await csrf(Guestbook(answers))
         assert out.seen == {} and out.csrf_answered == [], answers
+    for number in (0, 1):  # a firewall that drops the foreign Origin
+        out = await csrf(Guestbook({number: None}), tested=0)
+        assert out.seen == {} and out.csrf_answered == []
+
+
+async def test_a_refusal_that_redirects_is_a_refusal() -> None:
+    """Both answers are redirects with an empty body; only the first leads to the page."""
+    for saved, refused, same in (
+        ("/app/list", "/app/error", False),
+        ("/app/list?saved=1", "/app/list?error=csrf", False),
+        ("/app/list", "/login", False),
+        ("/app/list", "/app/list", True),
+        ("/app/c/41", "/app/c/42", True),  # each submission has made its own entry
+        ("/app/c?id=41#new", "/app/c?id=42#new", True),
+    ):
+        out = await csrf(
+            Guestbook({0: (302, {"location": saved}), 1: (302, {"location": refused})})
+        )
+        assert (CSRF in out.seen) == same, (saved, refused)
+        assert out.csrf_answered == ["http://10.0.0.5/app/c"]
 
 
 def test_a_negative_budget_is_refused() -> None:

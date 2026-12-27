@@ -218,8 +218,8 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `other_origins` | hosts of links to other origins and how often (never requested) |
 | `checks` | page check id -> `ran`, `error: ...`, `not_run: ...` or, for `web-xss-dom`, `no_result: ...` when the browser loaded no page to the end |
 | `finding_ids` | ids of this target's findings |
-| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`, `not_refetched`, `unanswered`). `unanswered` counts parameters where a probe got no answer from the application (a lost connection, a 429, 502, 503 or 504, or the session ended); they are part of `not_probed`. `not_refetched` counts pages that could not be fetched again after the probes |
-| `dom` | the browser's visits (`visits`, `visited`, `not_loaded`, `requests`, `errors`, `stopped`); a page is in `visited` only when it loaded to the end |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`, `not_refetched`, `unanswered`, and in `probes` also `probed_on`: the page, values masked, on which each parameter was probed). `unanswered` counts parameters where a probe got no answer from the application (a lost connection, a 429, 502, 503 or 504, or the session ended); they are part of `not_probed`. `not_refetched` counts pages that could not be fetched again after the probes |
+| `dom` | the browser's visits (`visits`, `visited`, `not_loaded`, `requests`, `errors`, `stopped`); a page is in `visited` only when it loaded to the end, its scripts and what they asked for were served, and so was every other page with the same masked URL |
 | `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
 | `forms` | level `full` only: the form phase, below |
 
@@ -234,6 +234,7 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
 | `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
 | `stored_unconfirmed` | fields whose stored XSS confirmation got no usable answer |
+| `stored_looked_for` | true when that confirmation was made for every stored marker, also when the budget ran out in the CSRF test after it |
 | `csrf_answered` | the forms where the normal submission was accepted and the forged one answered, so that no finding means no CSRF |
 | `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
 

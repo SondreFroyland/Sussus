@@ -388,6 +388,21 @@ async def test_an_intrusive_probe_the_application_did_not_answer_is_not_probed()
         assert r.result.unanswered == 1 and len(r.result.probed) == r.result.params - 1
 
 
+async def test_a_gap_at_level_2_is_a_gap_here_too() -> None:
+    """Level 2 lost its first marker, so nobody saw that the value is reflected, no template
+    probe was sent, and the older scan's template injection was "closed"."""
+    clean = await run()
+    hello = next(
+        n
+        for n, u in enumerate(clean.app.sent)
+        if u.path == "/app/hello" and dict(u.query)["name"] != "you"
+    )
+    assert clean.by_key(SSTI) != {}
+    r = await run(one_answer=(hello, 429))
+    assert r.by_key(SSTI) == {} and "/app/hello?name" not in r.result.probed
+    assert r.result.unanswered == 1
+
+
 async def test_a_server_that_stays_down_stops_the_run() -> None:
     first = await run(hard=True)
     level2 = len(first.app.sent) - first.result.requests

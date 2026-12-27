@@ -25,7 +25,9 @@ brackets):
      inclusion (a file read, a remote include), "probed" means by the
      intrusive probes (``summary["intrusive"]["probed"]``), so a newer scan
      without them does not close it. "To the end" also means that the
-     application answered each probe (``web/probes.py``);
+     application answered each probe (``web/probes.py``). A query parameter is
+     probed on one page per path: when ``f`` is about another page that the
+     newer scan crawled too (``/index.php?page=...``), it was not probed there;
    - a remote include and ``web-ssrf`` were seen through a callback to the
      scanner, and one that does not come (a firewall, no listener) is no proof
      -> never closed [``callback_not_proof``];
@@ -34,10 +36,12 @@ brackets):
      every page fetched again after the probes, the run not cut short, and the
      confirmation answered -> else not re-tested [``check_not_run``];
    - ``web-csrf-verified``: the newer scan did not submit that form again, or the
-     normal submission was not accepted -> not re-tested [``check_not_run``];
+     normal submission was not accepted -> not re-tested [``check_not_run``]. An
+     id in the form's action may be longer now (``_form_answered``);
    - any other web finding: the page ``f.location`` was not crawled again
      -> not re-tested [``page_not_crawled``]. A page that answered 429, 502, 503
-     or 504, and the one on which the session ended, count as not crawled;
+     or 504, and the one on which the session ended, count as not crawled, and so
+     does every page with the same masked URL;
    - otherwise -> closed [``check_ran``].
 1. The newer scan has no check-run data (made before schema 2)
    -> not re-tested [``no_check_data``].
@@ -241,6 +245,9 @@ class ScanSnapshot:
     # masked URLs of the pages it crawled.
     web_targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The masked URLs of the pages that gave no usable answer, by label. ``web_pages`` never
+    # holds one of them: /item?id=1 and /item?id=2 are both /item?id=<1>.
+    web_unanswered: dict[str, frozenset[str]] = field(default_factory=dict)
     # The SSH stage's host records (with what matching did), by host address.
     ssh_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -249,21 +256,25 @@ class ScanSnapshot:
         scan = store.get_scan(scan_id)
         if scan is None:
             raise KeyError(scan_id)
+        targets = {str(t.get("label")): t for t in store.web_targets(scan_id)}
+        pages: dict[str, frozenset[str]] = {}
+        unanswered: dict[str, frozenset[str]] = {}
+        for label, target in targets.items():
+            ended = target.get("stopped") == "session_ended"
+            rows = store.web_pages(scan_id, label)
+            unanswered[label] = frozenset(
+                p["url"] for p in rows if not _answered(p["status"], ended)
+            )
+            pages[label] = frozenset(p["url"] for p in rows) - unanswered[label]
         return cls(
             scan=scan,
             info=store.scan_info(scan_id),
             hosts=store.hosts(scan_id),
             findings=store.findings(scan_id),
             check_runs=store.check_runs(scan_id),
-            web_targets={str(t.get("label")): t for t in store.web_targets(scan_id)},
-            web_pages={
-                str(t.get("label")): frozenset(
-                    p["url"]
-                    for p in store.web_pages(scan_id, str(t.get("label")))
-                    if _answered(p["status"], t.get("stopped") == "session_ended")
-                )
-                for t in store.web_targets(scan_id)
-            },
+            web_targets=targets,
+            web_pages=pages,
+            web_unanswered=unanswered,
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
         )
 
@@ -322,8 +333,9 @@ _FOLLOWS_A_NAME = frozenset(
 )
 # The sources each kind of version finding rests on (vulndb/sync.py, SOURCE_ORDER).
 _CVE_SOURCES = frozenset({"nvd", "cvelist", "osv"})
+_MASKED_VALUE = re.compile(r"<\d+>")  # a query value in a masked URL: its length
 # Where a stored marker was seen: the evidence of web/probes.py and web/submit.py.
-_SHOWN_ON = re.compile(r"^seen on: (\S+)|is stored and shown on (\S+) in ")
+_SHOWN_ON = re.compile(r"^seen on: (POST )?(\S+)|is stored and shown on (\S+) in ")
 # plugins_builtin/couchdb_no_auth.py has the same texts (pinned in test_report_diff.py).
 _COUCHDB = "couchdb-no-auth"
 _COUCHDB_OPEN_TITLES = (
@@ -598,10 +610,7 @@ def _web_gone(
         # firewall, the listener's limits) is not proof: never "closed".
         return not_retested("callback_not_proof", "")
     if f.plugin_id == CSRF:
-        forms = summary.get("forms")
-        answered = forms.get("csrf_answered") if isinstance(forms, dict) else None
-        action = f.evidence.request.removeprefix("POST ")
-        if not isinstance(answered, list) or action not in answered:
+        if not _form_answered(f, summary.get("forms"), new.web_pages.get(f.web_target, ())):
             return not_retested("check_not_run", "the form was not submitted and accepted again")
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.parameter:
@@ -620,6 +629,14 @@ def _web_gone(
         probed = probes.get("probed") if isinstance(probes, dict) else None
         if not isinstance(probes, dict) or not isinstance(probed, list) or key not in probed:
             return not_retested("parameter_not_probed", "")
+        on = _probed_on(summary, key) if posted is None else None
+        if on not in (None, f.location) and (
+            f.location in new.web_pages.get(f.web_target, frozenset())
+            or f.location in new.web_unanswered.get(f.web_target, frozenset())
+        ):
+            # A front controller: the parameter is probed on one page, and ``f`` is about
+            # another. A page that is not there at all may have a longer id now: that closes.
+            return not_retested("parameter_not_probed", f"probed on {on} only")
         if f.plugin_id in (STORED, STORED_XSS):
             why = _not_looked_for_again(f, key, probes, new.web_pages.get(f.web_target, ()))
             if why:
@@ -634,19 +651,50 @@ def _not_looked_for_again(
     f: Finding, key: str, probes: dict[str, Any], pages: Collection[str]
 ) -> str:
     """Why the newer scan did not look for the stored text to the end, else empty."""
-    if probes.get("stopped"):
+    if probes.get("stopped") and not probes.get("stored_looked_for"):
         return f"stopped before the pages were fetched again: {probes['stopped']}"
     if probes.get("not_refetched", 0) or "not_refetched" not in probes:
         return "not every page answered after the probes"
-    unconfirmed = probes.get("stored_unconfirmed")
-    if isinstance(unconfirmed, list) and any(u.startswith(f"{key} -> ") for u in unconfirmed):
-        return "the confirmation got no answer"
     # The excerpt of a confirmed finding is the page's own text: only the summary is Sussus's.
     shown = _SHOWN_ON.search(f.evidence.excerpt if f.plugin_id == STORED else f.evidence.summary)
-    crawled = {urlsplit(page).path for page in pages}
-    if shown is None or urlsplit(shown[1] or shown[2]).path not in crawled:
+    path = urlsplit(shown[2] or shown[3]).path if shown else ""
+    unconfirmed = probes.get("stored_unconfirmed")
+    if isinstance(unconfirmed, list) and f"{key} -> {path}" in unconfirmed:
+        return "the confirmation got no answer"
+    # Seen in the answer to a form: the form was sent again, or ``key`` was not probed.
+    looked_at = probes.get("forms") if shown and shown[1] else pages
+    if shown is None or path not in {urlsplit(page).path for page in looked_at or ()}:
         return "the page that showed the text was not crawled"
     return ""
+
+
+def _probed_on(summary: dict[str, Any], key: str) -> str | None:
+    """The page (masked) a GET parameter was probed on; None when the scan does not say."""
+    probes = summary.get("probes")
+    where = probes.get("probed_on") if isinstance(probes, dict) else None
+    page = where.get(key) if isinstance(where, dict) else None
+    return page if isinstance(page, str) else None
+
+
+def _form_answered(f: Finding, forms: object, pages: Collection[str]) -> bool:
+    """Whether the CSRF test got an answer for the form ``f`` is about: every form listed
+    with its action was accepted. An id in the action may have grown since (?post=<2> is now
+    <3>); then every form with that path and those parameter names must have been, and the
+    page the form was on read, or this could be another form of a front controller."""
+    listed = forms.get("forms") if isinstance(forms, dict) else None
+    answered = forms.get("csrf_answered") if isinstance(forms, dict) else None
+    if not isinstance(listed, list) or not isinstance(answered, list):
+        return False
+    action = f.evidence.request.removeprefix("POST ")
+    forms_like_it = {action}
+    if action not in listed:
+        if f.location not in pages:
+            return False
+        shape = _MASKED_VALUE.sub("<>", action)
+        forms_like_it = {u for u in listed if _MASKED_VALUE.sub("<>", str(u)) == shape}
+    return bool(forms_like_it) and all(
+        answered.count(url) >= max(1, listed.count(url)) for url in forms_like_it
+    )
 
 
 _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})

@@ -3778,13 +3778,13 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 - **The same name**, for all TLS checks as well as zone transfers. A server chooses certificate, protocols and ciphers by the name it is asked for. The name is stored when the checks run (`checked_names` in `scan_info`), because a resumed scan can have another scope.
 - **The same product.** `web-app-versions` reports several. When PHP hides its version and WordPress does not, the CVE for PHP was closed on the word of WordPress. Findings carry `component` now.
-- **The same sources.** A database without `eol`, `kev` or a CVE source that the older scan had closes nothing that rests on it.
+- **The same sources.** A database without `eol`, `kev` or a CVE source that the older scan had closes nothing that rests on it. Neither does an older copy of a source (`component_sources` in `scan_info`).
 - **As much of the version.** "Apache/2.4" after "Apache/2.4.48" matches no range.
 - **UDP only when UDP was scanned** (`udp_ports` per host). The port list names TCP ports.
 - **sshd files.** An unreadable file that sshd reads before the value can hold another one; sshd uses the first.
-- **Web applications.** A page or probe that got a 429, 502, 503 or 504, lost its connection or met the end of the session was not tested. A 403 is an answer. A page the browser did not load to the end was not visited. Stored XSS, CSRF and remote includes are closed only by their own test (rule 0).
+- **Web applications.** A page or probe that got a 429, 502, 503 or 504, lost its connection or met the end of the session was not tested. A 403 is an answer. A page the browser did not load to the end, or whose script was not served, was not visited. Stored XSS, CSRF and remote includes are closed only by their own test (rule 0). A finding on one page of a front controller (`/index.php?page=...`) is not closed by a probe of another.
 
-**Effect.** More rows say "not re-tested" and fewer say "closed". A few checks send more: the HTTP checks up to three GETs more to a service that redirects, `symfony-profiler-exposed` one, and `dns-zone-transfer` asks for both zones each time. The web stage sends exactly what it did. Scans from before this change can be compared as before, but a CSRF, stored XSS or DOM XSS finding is closed only by a scan made after it.
+**Effect.** More rows say "not re-tested" and fewer say "closed". A few checks send more: the HTTP checks up to three GETs more to a service that redirects, `symfony-profiler-exposed` one, and `dns-zone-transfer` asks for both zones each time. The web stage sends what it did, plus the original request of a parameter once more when the crawl got a 429, 502, 503 or 504 for it, and one GET for each further page (at most five) that showed a stored marker at the same path. Scans from before this change can be compared as before, but a CSRF, stored XSS or DOM XSS finding is closed only by a scan made after it.
 
 **Known limits.**
 
@@ -3793,7 +3793,22 @@ Then it lists the engagement's `web.targets`, when there are any.
 - A page that needs more than 15 s to load is never tested for DOM XSS. A note says how many.
 - `.env` and `web.config` in UTF-16 are not recognised.
 - Scripts under a site name that is not in scope are not fetched.
+- A query parameter is probed on one page per path. With a front controller, `q` on a second page is neither probed nor closed; `diff` names the page that was probed.
 - The shorter version is noticed on the service itself, not on a component (`PHP/8.1` after `PHP/8.1.2`).
+
+**Paths from an answer.** A check that asks for a path an answer chose (a redirect, a script, a prefix) puts it through `path_refusal`: the web stage's gate, the engagement's `exclude` for that service included (`WebConfig.excluded_at`). What a redirect carries is masked in evidence and gap texts (`shown_path`): it can be a session id or a one-time code.
+
+**Checked.** All unit and scope tests pass. Each verifier's script was run again against the real servers with the fixed code: every false "closed" is gone, and a finding that was really fixed still closes. 63 of the lab's hosts, in a scratch network in a cloud session, scanned with this code and with the code on `main`: 612 check runs, the same 133 findings, and three kinds of difference, all meant (15 zone transfer and certificate name checks are `not_run` without a name, and `http-ms15-034` says what it leaves open on three hosts). That comparison ran before the review below. Not verified: the lab job itself, a Windows server, and the lab families devops, debug, infra, ELMAH, web application and SSH.
+
+**Reviewed.** Three reviewers tried to break the result, one for `diff`, one for the checks and one for the web stage, and reproduced 19 defects. All are fixed, with a test for each, and the reviewers' own scripts were run again. The ones that matter most:
+
+- `nfs-exports` got a list cut at 16 KB, and the export at the cut, its clients gone, was "open to every host". The last export of a cut list is dropped, and the run is a gap.
+- `landing` followed a redirect into a path the engagement excludes.
+- One 429 for the crawl's request to a page made that answer the baseline: no comparison worked, and a critical SQL injection was "closed".
+- A page whose script got a 503 loaded "to the end", so its DOM XSS was "closed".
+- A session that ended after the probes confirmed nothing and closed a stored XSS, and gave a protected form a "verified" CSRF. While at it: two redirects with the same empty body no longer count as the same answer when they lead to different places.
+- The stored text was looked for on the last page with that path, not on the one that had shown it.
+- A dropped connection in the last form checks lost every finding of the form phase.
 
 **Reproduced, but not fixed.**
 

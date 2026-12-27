@@ -827,6 +827,11 @@ def test_a_page_the_application_did_not_answer_was_not_crawled(
     store.save_web_target(scan, WEB_TARGET, summary, [page])
     snap = ScanSnapshot.from_store(store, scan)
     assert snap.web_pages == {WEB_TARGET: frozenset({PAGE} if crawled else ())}
+    assert snap.web_unanswered == {WEB_TARGET: frozenset(() if crawled else {PAGE})}
+    # Another page with the same masked URL was answered: which of them had the finding?
+    both = [page | {"status": 200}, page]
+    store.save_web_target(scan, WEB_TARGET, summary, both)
+    assert (PAGE in ScanSnapshot.from_store(store, scan).web_pages[WEB_TARGET]) == crawled
 
 
 def _probe_entry(probed: list[str] | None, *, pages: tuple[str, ...] = ()) -> DiffEntry:
@@ -847,6 +852,32 @@ def test_probe_finding_closes_only_when_its_parameter_was_probed_again() -> None
     for probed in (["/shop/search?other"], [], None):
         entry = _probe_entry(probed, pages=("https://app.lab.test/shop/search?q=<5>",))
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
+
+
+def test_a_parameter_of_a_front_controller_closes_only_on_the_page_it_was_probed_on() -> None:
+    """/index.php?page=search&q= has the finding; the new scan met ?page=help&q= first."""
+    base = "https://app.lab.test/shop/index.php"
+    found, other = f"{base}?page=<6>&q=<1>", f"{base}?page=<4>&q=<1>"
+    longer = f"{base}?page=<6>&q=<2>"
+    probe = web_finding("web-xss-reflected").model_copy(
+        update={"location": found, "parameter": "q"}
+    )
+    key = "/shop/index.php?q"
+    for on, pages, unanswered, closed in (
+        (found, (found, other), (), True),
+        (other, (found, other), (), False),
+        (other, (other,), (found,), False),  # crawled, and a 503
+        (longer, (longer,), (), True),  # the page has another id now
+        (None, (found, other), (), True),  # a scan from before 2026-12-27 does not say
+    ):
+        new = web_scan("new", checks={"web-xss-reflected": "ran"}, pages=pages)
+        new = dataclasses.replace(new, web_unanswered={WEB_TARGET: frozenset(unanswered)})
+        new.web_targets[WEB_TARGET]["probes"] = {"probed": [key]}
+        if on is not None:
+            new.web_targets[WEB_TARGET]["probes"]["probed_on"] = {key: on}
+        (entry,) = diff_scans(web_scan("old", findings=[probe]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, (on, pages)
+        assert closed or entry.reason == "parameter_not_probed"
 
 
 def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again() -> None:
@@ -989,9 +1020,56 @@ def test_stored_script_is_closed_only_when_it_was_looked_for_to_the_end(check: s
         got = entry(section, pages)
         assert (got.change, got.reason) == (Change.NOT_RETESTED, "check_not_run"), section
         assert got.detail.startswith(why)
-    other = entry(done | {"stored_unconfirmed": ["POST /shop/comment?texts -> /shop/list"]})
-    assert other.change is Change.CLOSED
+    for other in ("POST /shop/comment?texts -> /shop/list", f"{key} -> /shop/comment"):
+        assert entry(done | {"stored_unconfirmed": [other]}).change is Change.CLOSED, other
+    # The budget ended in the CSRF check, after this one.
+    ended = done | {"stopped": "budget", "stored_looked_for": True}
+    assert entry(ended).change is Change.CLOSED
     assert entry(done | {"probed": []}).reason == "parameter_not_probed"
+
+
+def test_text_seen_in_the_answer_to_a_form_is_closed_when_the_form_was_sent_again() -> None:
+    action = "https://app.lab.test/shop/comment?post=<2>"
+    evidence = Evidence(
+        summary="A marker came back.",
+        excerpt=f"seen on: POST {action}",
+        request=f"POST {action} (t)",
+    )
+    found = web_finding(STORED).model_copy(update={"parameter": "t", "evidence": evidence})
+    done = {
+        "probed": ["POST /shop/comment?t"], "stopped": "", "not_refetched": 0,
+        "stored_unconfirmed": [], "stored_looked_for": True,
+    }  # fmt: skip
+    for forms, closed in (
+        ([action], True),
+        ([action.replace("<2>", "<3>")], True),
+        (["https://app.lab.test/shop/other"], False),
+    ):
+        new = web_scan("new", checks={STORED: "ran"})
+        new.web_targets[WEB_TARGET]["forms"] = done | {"forms": forms}
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, forms
+
+
+def test_a_csrf_finding_follows_an_action_whose_id_has_grown() -> None:
+    def action(post: int, page: int = 7) -> str:
+        return f"https://app.lab.test/shop/index.php?page=<{page}>&post=<{post}>"
+
+    evidence = Evidence(summary="accepted", request=f"POST {action(2)}")
+    found = web_finding(CSRF).model_copy(update={"evidence": evidence})
+    for forms, answered, pages, closed in (
+        ([action(2)], [action(2)], (), True),
+        ([action(3)], [action(3)], (PAGE,), True),
+        ([action(3)], [action(3)], (), False),  # the form's page was not read
+        ([action(3)], [], (PAGE,), False),
+        ([action(3), action(3, 9)], [action(3)], (PAGE,), False),  # which of the two is it?
+        ([action(2), action(2)], [action(2)], (), False),
+        ([f"{action(3)}&x=<1>"], [f"{action(3)}&x=<1>"], (PAGE,), False),
+    ):
+        new = web_scan("new", checks={CSRF: "ran"}, pages=pages)
+        new.web_targets[WEB_TARGET]["forms"] = {"forms": forms, "csrf_answered": answered}
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, (forms, answered)
 
 
 def test_a_csrf_finding_is_closed_only_when_its_form_was_submitted_again() -> None:
@@ -1008,7 +1086,7 @@ def test_a_csrf_finding_is_closed_only_when_its_form_was_submitted_again() -> No
     ):
         new = web_scan("new", checks={CSRF: "ran"})
         if forms is not None:
-            new.web_targets[WEB_TARGET]["forms"] = forms
+            new.web_targets[WEB_TARGET]["forms"] = {"forms": [action], **forms}
         (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
         assert (entry.change is Change.CLOSED) == closed, forms
         assert closed or entry.reason == "check_not_run"

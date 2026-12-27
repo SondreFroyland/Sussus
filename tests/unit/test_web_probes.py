@@ -7,6 +7,7 @@ found. No socket: the fetcher calls the app directly.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import posixpath
 from collections.abc import Callable
@@ -214,7 +215,7 @@ async def test_every_planted_case_is_found() -> None:
     assert by_key(result, STORED) == {"/app/search?q -> /app/": Confidence.POSSIBLE}
     [stored] = result.seen[STORED]
     shown = diff._SHOWN_ON.search(stored.excerpt)  # the diff reads the page from it (rule 0)
-    assert shown is not None and shown[1] == "http://app.lab.test/app/"
+    assert shown is not None and shown[2] == "http://app.lab.test/app/"
     assert result.stopped == "" and len(result.probed) == result.params == 12
     assert result.refetched == len(PATHS) - 1  # the redirect is not refetched
 
@@ -316,6 +317,54 @@ async def test_a_proxys_answer_does_not_count_as_a_probed_parameter(status: int)
     assert result.summary()["not_probed"] == 1
     # The pages themselves answered when they were fetched again.
     assert (result.refetched, result.not_refetched) == (2, 0)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "session"), [(429, {}, False), (503, {}, False), (401, {}, True)]
+)
+async def test_a_crawl_answer_that_was_no_answer_is_no_baseline(
+    status: int, headers: dict[str, str], session: bool
+) -> None:
+    """Only the crawl's request for the page got a 429, and nothing compared with it."""
+    paths = ("/app/view?file=intro.txt", "/app/item?id=7")
+    app = App()
+    pages = crawled(app, paths)
+    for i, bad in enumerate(pages):
+        busy = dataclasses.replace(bad.result, status=status, body=b"<h1>slow down</h1>")
+        pages[i] = _page(bad.url, 1, busy)
+
+    async def probed(app: App) -> tuple[Prober, ProbeResult]:
+        prober = Prober(
+            Fetcher(app),
+            TARGET,
+            pages,
+            transport_errors=(Transport,),
+            budget_error=Budget,
+            session=session,
+        )
+        return prober, await prober.run(collect_params(pages, TARGET))
+
+    _, result = await probed(app)
+    assert by_key(result, TRAVERSAL) == {"/app/view?file": Confidence.PROBABLE}
+    assert by_key(result, SQLI) == {"/app/item?id": Confidence.PROBABLE}
+    assert result.probed == ["/app/view?file", "/app/item?id"]
+    # It was asked for once more, and only once.
+    assert [str(u).split("/app/")[1] for u in app.sent].count("view?file=intro.txt") == 1
+
+    class Still(App):  # the original request is still refused: nothing to compare with
+        def answer(self, url: WebUrl) -> Answer:
+            original = dict(url.query) in ({"file": "intro.txt"}, {"id": "7"})
+            return (status, headers, "") if original else super().answer(url)
+
+    _, result = await probed(Still())
+    assert result.probed == [] and result.unanswered == 2
+
+
+async def test_a_front_controller_says_which_page_a_parameter_was_probed_on() -> None:
+    paths = ("/app/attr?page=help&v=1", "/app/attr?page=search&v=1")
+    result = await probe(App(), paths)
+    where = "http://app.lab.test/app/attr?page=<4>&v=<1>"
+    assert result.summary()["probed_on"] == {"/app/attr?page": where, "/app/attr?v": where}
 
 
 async def test_a_firewalls_403_is_an_answer() -> None:

@@ -641,7 +641,7 @@ def test_key_file_loading(tmp_path: Path) -> None:
     loaded = load_key_file("ops", plain, None)
     assert loaded.kind == "key" and loaded.label.startswith("ssh-ed25519 SHA256:")
     locked = tmp_path / "locked"
-    key.write_private_key(str(locked), passphrase="open sesame")
+    key.write_private_key(str(locked), passphrase="open sesame", rounds=16, ignore_few_rounds=True)
     with pytest.raises(ValueError, match="passphrase") as caught:
         load_key_file("ops", locked, None)
     assert getattr(caught.value, "needs_passphrase", False)

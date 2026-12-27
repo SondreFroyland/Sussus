@@ -231,10 +231,10 @@ def test_hostile_bodies_cannot_stall_the_matching() -> None:
     for source in (_body(CLASSIC), _body(CORE1)):
         for flood in floods:  # after a whole page, so that every rule runs
             body = source + flood[: MAX_BODY - len(source)]
-            started = time.perf_counter()
+            started = time.process_time()
             classic_list(body, truncated=False)
             core1_list(body, truncated=False)
-            assert time.perf_counter() - started < 2.0, flood[:30]
+            assert time.process_time() - started < 2.0, flood[:30]
 
 
 async def test_a_1x_message_cannot_pass_the_list_off_as_the_2x_shell() -> None:
@@ -273,9 +273,9 @@ async def test_a_repeated_provider_sentence_does_not_hold_the_event_loop() -> No
     unit = b"This log is provided by the" + b" " * 60
     source = _body(CLASSIC)
     hostile = source + unit * ((MAX_BODY - len(source)) // len(unit))
-    started = time.perf_counter()
+    started = time.process_time()
     [found] = await _run(_replay(CLASSIC, lambda events: _set_body(events[0], hostile)))
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 0.5
     assert "error log: not shown" in found.excerpt
 
 

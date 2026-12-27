@@ -147,6 +147,7 @@ class FakeSession:
     def __init__(self, stream: bytes) -> None:
         self.stream = stream
         self.sent: list[bytes] = []
+        self.timed_out = False
         self.taken = 0
         self.reset = False  # raise ConnectionResetError at the end of the stream
 

@@ -8,15 +8,18 @@ RUN apt-get update \
     && pip install --no-cache-dir uv
 
 WORKDIR /app
-COPY pyproject.toml uv.lock README.md ./
-COPY src ./src
 # The "browser" extra (Playwright) and its Chromium, for the web stage's DOM checks.
 # The browser runs in an empty network namespace: the compose file gives this
 # container a seccomp profile that allows unshare (scanner/seccomp.json).
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-RUN uv sync --locked --no-dev --extra browser \
+# Dependencies and Chromium before the source: a change in src/ keeps this layer.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --extra browser --no-install-project \
     && /app/.venv/bin/playwright install --with-deps --no-shell chromium \
     && rm -rf /var/lib/apt/lists/*
+COPY README.md ./
+COPY src ./src
+RUN uv sync --locked --no-dev --extra browser
 
 # Unprivileged by default, like a normal install: connect scans, no raw sockets.
 # Audit logs and scan data go to the user's home inside the container. /work is a

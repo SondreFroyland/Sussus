@@ -56,7 +56,28 @@ DENY_WORDS = frozenset(
     }
 )
 # Two-word forms written with a separator ("log-out", "sign_out").
-DENY_PAIRS = frozenset({("log", "out"), ("log", "off"), ("sign", "out"), ("sign", "off")})
+# A guest login is a login: TeamCity's /guestLogin.html?guest=1 (linked from its login
+# page) and /guestAuth/ give the visitor a guest session.
+DENY_PAIRS = frozenset(
+    {
+        ("log", "out"),
+        ("log", "off"),
+        ("sign", "out"),
+        ("sign", "off"),
+        ("guest", "login"),
+        ("guest", "auth"),
+    }
+)
+# Whole segments, one after the other, of GET requests that were seen to change something
+# or log in (docs/web-app-testing.md section 3.3). Compared in lower case, without an
+# extension, as written and as a lenient server reads the path.
+DENY_SEQUENCES: tuple[tuple[str, ...], ...] = (
+    ("startup", "user"),  # Jellyfin before its set-up: makes an administrator
+    ("startup", "firstuser"),  # the same handler
+    ("api", "message"),  # ActiveMQ: takes a message off the queue
+    ("rest", "login"),  # n8n before 2.x without an owner: hands out the owner's session
+    ("wizard",),  # a set-up wizard, like "install"; SABnzbd's stores a language on Windows
+)
 # Skip reasons that are audited one by one and listed in the report.
 AUDITED_SKIPS = frozenset({"deny_list", "excluded", "debug_endpoint"})
 # Parameters whose *value* names an action.
@@ -426,13 +447,34 @@ def debug_endpoint(path: str) -> bool:
     return False
 
 
-def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
+def _changes_by_get(path: str, query: Iterable[tuple[str, str]], base: str) -> bool:
+    """The known GET requests that change something and have no telling word in them."""
+    for candidate in (path, _lenient(path)):
+        # "/new" makes a note in HedgeDoc. Only directly below the application's own base:
+        # deeper ("/users/new") it is a form by convention, and worth crawling.
+        if candidate.rstrip("/").lower() == (base.rstrip("/") + "/new").lower():
+            return True
+        segments = [_names(unquote(s).lower()) for s in candidate.split("/") if s]
+        for sequence in DENY_SEQUENCES:
+            for start in range(len(segments) - len(sequence) + 1):
+                if all(w in segments[start + i] for i, w in enumerate(sequence)):
+                    return True
+        # FreshRSS's installer (/i/?step=5 removes what marks it as unfinished, for good).
+        at = segments[-2:] if segments and "index" in segments[-1] else segments[-1:]
+        if at and "i" in at[0] and any(key.lower() == "step" for key, _ in query):
+            return True
+    return False
+
+
+def deny_reason(url: WebUrl, exclude: Iterable[str] = (), base: str = "/") -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
 
     ``excluded``: under a path prefix the engagement excludes.
     ``debug_endpoint``: a debug or diagnostics endpoint (``debug_endpoint``).
     ``deny_list``: a path segment or parameter name names a state-changing
-    action, or an action parameter's value does.
+    action, an action parameter's value does, or the request is one that is known
+    to change something (``DENY_SEQUENCES``). ``base`` is the path the application
+    lives under.
     """
     lenient = _lenient(url.path)
     for prefix in exclude:
@@ -455,10 +497,10 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
             return "deny_list"
         if key.lower() in ACTION_PARAMS and _denied_words(value):
             return "deny_list"
-    return None
+    return "deny_list" if _changes_by_get(url.path, url.query, base) else None
 
 
-def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
+def request_refusal(raw: str, exclude: Iterable[str] = (), base: str = "/") -> str | None:
     """``deny_reason`` for a URL a page asks for in the contained browser.
 
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
@@ -471,7 +513,7 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
     url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
-    reason = deny_reason(url, exclude)
+    reason = deny_reason(url, exclude, base)
     if reason is not None:
         return reason
     try:
@@ -484,7 +526,7 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
         return "excluded"
     if any(_denied_words(unquote(segment)) for segment in written.split("/")):
         return "deny_list"
-    return None
+    return "deny_list" if _changes_by_get(written, url.query, base) else None
 
 
 def skipped_extension(url: WebUrl) -> bool:

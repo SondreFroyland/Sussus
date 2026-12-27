@@ -3688,3 +3688,14 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **CI's `quality` and `package` run on GitHub's runners again**, unless `CI_RUNNER` names another. They followed `LAB_RUNNER` while the repository was private and out of Actions minutes. On the one WSL runner they queued behind the lab, up to 45 minutes. Only the lab job uses `LAB_RUNNER` now.
 
 **Checked.** Two whole suites at the same time on four CPUs (16 processes) passed. A test that hangs still prints its stack with `faulthandler_timeout` under xdist. Eight processes were faster than 6, 12 and 16 on four CPUs. Not measured: `wsl-lab`, Windows.
+
+### GET requests that change something without saying so (2026-12-27)
+
+**Why.** The research for `docs/web-weaknesses.md` found GET requests that break rule 3 and that the deny list let through. A crawl at level `passive` followed HedgeDoc's `/new` link and left an empty note.
+
+- **Refused now:** `/new` directly below the application's own path, a guest login, and the requests of Jellyfin, ActiveMQ, FreshRSS and n8n that were seen to change something (`DENY_SEQUENCES` and `_changes_by_get` in `web/urls.py`, listed in `docs/web-app-testing.md` section 3.3). It holds for the crawler, the probes, the form submitter, the contained browser, `web-js-libraries` and the redirects `web-product` follows.
+- **Not every `new`.** `/users/new` shows an empty form in most applications, and refusing it would cost the forms on it. `/new` right below the base path is rare, and where it exists it often makes something.
+- **`wizard` is refused as a whole segment**, like `install`. On Windows, SABnzbd's set-up page stores the installer's language when it is opened (read in its source). The cost: `web-product` no longer reads the version of an SABnzbd that is not set up, because that page held it. It is still named, by its icon.
+- **Accepted:** HedgeDoc stores its own help pages on first view.
+
+**Checked.** A passive crawl of HedgeDoc 1.12.3 leaves no empty note, and `/new` is in the audit log as skipped (`deny_list`). Not run: a crawl of TeamCity, Jellyfin, ActiveMQ, FreshRSS or n8n; their paths are unit tests.

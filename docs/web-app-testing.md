@@ -169,7 +169,19 @@ A GET request can change state in a badly written application. The crawler never
   `send`; whole path segments or names only, case-insensitive, after percent-decoding, with
   `_`/`-` treated as word boundaries;
 - a URL whose query has a parameter named `action`, `cmd`, `do`, `op` or `method` with a
-  value that matches the list above.
+  value that matches the list above;
+- the GET requests that were seen to change something or log in without such a word (2026-12-27,
+  `docs/web-weaknesses.md` section 6): `/new` directly below the application's own path (HedgeDoc makes a note),
+  a guest login (TeamCity's `/guestLogin.html`, `/guestAuth/`), `/Startup/User` (Jellyfin), `/api/message`
+  (ActiveMQ), `/i/?step=` (FreshRSS's installer), `/rest/login` (n8n), and a path segment `wizard`.
+
+`/users/new` and other deeper `new` pages are still crawled: by convention they show an empty form, and the forms
+on them are worth testing. The cost of the rule is a page `/new` that only lists new things. What is not covered:
+a HedgeDoc below another path (`/pad/`) that Sussus finds by itself, because it does not know where that
+application begins. Name `/pad/` as the target's URL, or exclude `/pad/new`.
+
+HedgeDoc also copies four help pages (`/features` and so on) into its database the first time anyone opens them.
+They are ordinary pages with its own text, and the crawl does open them. That is accepted.
 
 Every skip leaves an audit record with the reason `deny_list` or `excluded`, and the report
 lists skipped paths (counts per prefix), so the operator sees what was not tested.

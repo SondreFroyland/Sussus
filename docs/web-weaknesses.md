@@ -313,8 +313,8 @@ made in our own lab with planted values, and read through before it is committed
 1. **The web crawl can change things, and may log in.** At level `passive` it followed HedgeDoc's `/new` link, which
    left an empty note. It also opened four help pages, which HedgeDoc copies into its database the first time anyone
    opens them (run). TeamCity's login page has a link of the same kind, which logs the visitor in as guest if that
-   is on. A crawl that starts at that page would follow it (not run). This breaks our own rule, and is fixed on its
-   own before P3.
+   is on. A crawl that starts at that page would follow it (not run). This breaks our own rule. **Fixed
+   2026-12-27**, before P3 ([`web-app-testing.md`](web-app-testing.md), section 3.3).
 2. **`web-product` opens SABnzbd's set-up page**, because the start page redirects there. On Windows that page sets
    the program's language from the installer (read). P3a reads the redirect without following it. The cost: the
    version stands on that page, so an SABnzbd that is not set up is named without a version, and gets no CVE matches

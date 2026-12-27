@@ -167,6 +167,7 @@ PROGRAMS = {
     "sabnzbd": Program(
         "SABnzbd", "linuxserver/sabnzbd", 8080,
         ("grep", "__version__", "/app/sabnzbd/sabnzbd/version.py"),
+        limit="not set up, it shows its version only on the set-up page, which is not opened",
     ),
 }  # fmt: skip
 

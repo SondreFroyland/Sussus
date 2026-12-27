@@ -157,6 +157,68 @@ def test_allowed_links(raw: str) -> None:
     assert deny_reason(url) is None
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/new",  # HedgeDoc: makes a note
+        "/new/",
+        "/guestLogin.html?guest=1",  # TeamCity: logs in as guest
+        "/tc/guestLogin.html?guest=1",
+        "/guestAuth/overview.html",
+        "/Startup/User",  # Jellyfin: makes an administrator
+        "/jellyfin/startup/firstuser",
+        "/api/message/orders?type=queue",  # ActiveMQ: takes a message off the queue
+        "/api/message",
+        "/i/?step=5",  # FreshRSS's installer
+        "/rss/i/index.php?step=1",
+        "/rest/login",  # n8n: hands out the owner's session
+        "/wizard/",  # SABnzbd
+        "/sabnzbd/wizard/one",
+        "/rest;x=1/login",  # as Tomcat reads it
+        "/a/%2e%2e/new",
+    ],
+)
+def test_get_requests_known_to_change_something_are_refused(raw: str) -> None:
+    url = normalize(raw, "https://app.lab.test/")
+    assert url is not None
+    assert deny_reason(url) == "deny_list"
+    assert request_refusal("https://app.lab.test" + raw) == "deny_list"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/users/new",  # a form by convention
+        "/new/shoes",  # a shop's new arrivals
+        "/news",
+        "/guests/login-help",
+        "/guest",
+        "/startup",
+        "/startup/users",
+        "/api/messages",
+        "/api/v1/message",
+        "/rest/logins",
+        "/rest/api/login",
+        "/survey?step=2",
+        "/i/?get=a",
+        "/wizards",
+        "/how-to/wizard-guide",
+    ],
+)
+def test_their_near_misses_are_still_crawled(raw: str) -> None:
+    url = normalize(raw, "https://app.lab.test/")
+    assert url is not None
+    assert deny_reason(url) is None
+
+
+def test_new_is_judged_below_the_applications_own_path() -> None:
+    url = normalize("https://app.lab.test/pad/new")
+    assert url is not None
+    assert deny_reason(url) is None
+    assert deny_reason(url, base="/pad/") == "deny_list"
+    assert request_refusal("https://app.lab.test/pad/new", base="/pad/") == "deny_list"
+
+
 def test_exclude_prefixes() -> None:
     url = normalize("/app/admin/users", BASE)
     assert url is not None

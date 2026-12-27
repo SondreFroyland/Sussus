@@ -552,7 +552,9 @@ class WebStage:
                 user_agent=self._user_agent,
                 init_scripts=(SINK_HOOKS,),
                 cookie=self._session(target),
-                refuse=functools.partial(request_refusal, exclude=target.exclude),
+                refuse=functools.partial(
+                    request_refusal, exclude=target.exclude, base=target.base_path
+                ),
             ) as session:
                 result = await dom_xss(
                     session,

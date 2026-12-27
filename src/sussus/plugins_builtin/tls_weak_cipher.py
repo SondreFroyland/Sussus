@@ -178,12 +178,20 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-async def read_part(session: Session, count: int, deadline: datetime) -> bytes | None:
-    """``count`` bytes, fewer at EOF or after READ_WAIT; None once the deadline has passed."""
+async def read_part(
+    session: Session, count: int, deadline: datetime, *, begun: bool
+) -> bytes | None:
+    """``count`` bytes, fewer at EOF or after READ_WAIT; None once the deadline has passed.
+    A reset inside an answer that has ``begun`` cuts it short as a close does."""
     remaining = (deadline - now()).total_seconds()
     if remaining <= 0:
         return None
-    data = await session.read_exactly(count, wait=max(MIN_WAIT, min(READ_WAIT, remaining)))
+    try:
+        data = await session.read_exactly(count, wait=max(MIN_WAIT, min(READ_WAIT, remaining)))
+    except ConnectionResetError:
+        if not begun:
+            raise
+        data = b""
     return None if len(data) < count and now() >= deadline else data
 
 
@@ -192,7 +200,7 @@ async def read_answer(session: Session, deadline: datetime) -> tuple[str, int, i
     malformed|timeout, 0, 0)."""
     handshake = b""
     for _ in range(MAX_RECORDS):
-        header = await read_part(session, 5, deadline)
+        header = await read_part(session, 5, deadline, begun=bool(handshake))
         if header is None:
             return ("timeout", 0, 0)
         if not header:
@@ -204,7 +212,7 @@ async def read_answer(session: Session, deadline: datetime) -> tuple[str, int, i
         length = int.from_bytes(header[3:5], "big")
         if len(header) < 5 or not 0 < length <= MAX_RECORD:
             return ("malformed", 0, 0)
-        fragment = await read_part(session, length, deadline)
+        fragment = await read_part(session, length, deadline, begun=True)
         if fragment is None:
             return ("timeout", 0, 0)
         if len(fragment) < length:
@@ -294,12 +302,14 @@ class TlsWeakCipher(Plugin):
             if now() >= deadline:
                 kind = "timeout"
                 break
+            asked = False  # a reset before the question is no answer to it
             try:
                 async with ctx.tcp() as session:
                     await session.send(client_hello(version, (*suites, SCSV), host))
+                    asked = True
                     kind, chosen, suite = await read_answer(session, deadline)
             except (ConnectionResetError, BrokenPipeError):
-                kind = "closed"
+                kind = "closed" if asked else "silent"
             except OSError:  # no connection this time
                 kind = "silent"
             if kind == "timeout":

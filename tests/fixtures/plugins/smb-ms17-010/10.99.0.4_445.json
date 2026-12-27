@@ -43,6 +43,7 @@
  ],
  "expect": {
   "observations": 0,
+  "leaves_open": "no SMBv1 server answered",
   "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), server min protocol = SMB2_02. The NT LM 0.12 negotiate is refused (word count 1, dialect index 0xFFFF): no SMBv1, nothing more is sent."
  }
 }

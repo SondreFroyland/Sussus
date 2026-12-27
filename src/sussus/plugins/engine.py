@@ -281,9 +281,6 @@ class CheckEngine:
                     if self._on_run is not None:
                         self._on_run(plugin, ctx)
                 silent = 0
-                if plugin.meta.per_host and not gap:
-                    answered[plugin.meta.id] = service.port
-                    _settle_earlier_ports(result, plugin, host, service.port)
                 failed = False
                 for obs in observations[:MAX_OBSERVATIONS]:
                     try:
@@ -306,5 +303,8 @@ class CheckEngine:
                 # the check cannot vouch for "nothing found".
                 if failed:
                     record(plugin, "error", "ValueError")
-                else:
-                    record(plugin, "no_result" if gap else "ran", gap or detail)
+                    continue
+                if plugin.meta.per_host and not gap:
+                    answered[plugin.meta.id] = service.port
+                    _settle_earlier_ports(result, plugin, host, service.port)
+                record(plugin, "no_result" if gap else "ran", gap or detail)

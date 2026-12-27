@@ -8,6 +8,7 @@ audit ``check`` field: the log shows which check sent what.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -18,7 +19,7 @@ from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
-from sussus.plugins.api import NOT_SERVED, HttpResponse, Session
+from sussus.plugins.api import HttpResponse, Session, http_gap
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -118,14 +119,7 @@ class LiveProbeContext:
 
     @property
     def http_gap(self) -> str:
-        """Why the answers so far do not speak for the application; empty when they do."""
-        refused = [status for status in self._statuses if status in NOT_SERVED]
-        if not refused:
-            return ""
-        names = ", ".join(str(status) for status in sorted(set(refused)))
-        if len(refused) == len(self._statuses):
-            return f"HTTP {names} to every request"
-        return f"HTTP {names} to {len(refused)} of {len(self._statuses)} requests"
+        return http_gap(self._statuses)
 
     @property
     def address(self) -> str:
@@ -189,6 +183,14 @@ class LiveProbeContext:
         )
 
 
+# The engine's time limit cancels the call it hits: live that is a TimeoutError.
+_FAILURES = (OSError, asyncio.CancelledError)
+
+
+def _failure_name(exc: BaseException) -> str:
+    return "TimeoutError" if isinstance(exc, asyncio.CancelledError) else type(exc).__name__
+
+
 class _RecordingSession:
     def __init__(self, inner: Session, steps: list[dict[str, Any]]) -> None:
         self._inner = inner
@@ -204,8 +206,8 @@ class _RecordingSession:
         self._steps.append(step)
         try:
             data = await call
-        except OSError as exc:
-            step["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            step["error"] = _failure_name(exc)
             raise
         if data is not None:
             step["data"] = _b64(data)
@@ -263,9 +265,9 @@ class RecordingContext:
         try:
             async with self._inner.tcp() as session:
                 yield _RecordingSession(session, event["steps"])
-        except OSError as exc:
+        except _FAILURES as exc:
             if not event["steps"]:
-                event["error"] = type(exc).__name__
+                event["error"] = _failure_name(exc)
             raise
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
@@ -292,8 +294,8 @@ class RecordingContext:
             response = await self._inner.http(
                 method, path, headers=headers, follow_redirects=follow_redirects, max_body=max_body
             )
-        except OSError as exc:
-            event["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            event["error"] = _failure_name(exc)
             raise
         event["response"] = {
             "url": response.url,
@@ -310,8 +312,8 @@ class RecordingContext:
         self.events.append(event)
         try:
             result = await self._inner.tls()
-        except OSError as exc:
-            event["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            event["error"] = _failure_name(exc)
             raise
         event["result"] = {
             "version": result.version,

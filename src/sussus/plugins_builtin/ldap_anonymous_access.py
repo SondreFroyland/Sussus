@@ -58,9 +58,9 @@ Plain LDAP only: LDAPS (636, 3269) and StartTLS need a TLS session the
 plugin API does not offer. When the check cannot tell, it raises
 ``NoResult``: the server wants a protected connection (confidentialityRequired,
 strongerAuthRequired), is busy or unavailable, did not finish a search, closed
-the connection or went silent before answering (except right after refusing
-the anonymous bind for another reason, which is a closed directory), or sent
-an answer the protocol does not allow.
+the connection or went silent before answering (except that it closes right
+after refusing the anonymous bind for another reason, which is a closed
+directory), or sent an answer the protocol does not allow.
 """
 
 from __future__ import annotations
@@ -328,7 +328,7 @@ class Reader:
 
     async def message(self) -> Message | None:
         """The next message, or None when the server closed the connection between two
-        (or went silent for ``WAIT`` seconds, which a session read cannot tell apart)."""
+        or went silent for ``WAIT`` seconds (``session.timed_out`` tells which)."""
         head = await self.exactly(2)
         if not head:
             return None
@@ -558,6 +558,10 @@ async def probe(session: Session) -> Probe | None:
         if reader.messages > 1:  # it had begun to answer the root DSE search after all
             raise NoResult(
                 f"the server {exc.why} during the root DSE search ({bound.text()})"
+            ) from None
+        if session.timed_out:  # slapd with "disallow bind_anon" may still answer searches
+            raise NoResult(
+                f"the server did not answer the root DSE search after the bind ({bound.text()})"
             ) from None
         return None  # it refused the anonymous bind and then closed: closed to anonymous
     found: Probe | None = None

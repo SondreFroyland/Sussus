@@ -600,6 +600,10 @@ DIRECT_TESTS: dict[str, frozenset[str]] = {
 # The detail of a clean ``http-ms15-034`` run against another web server than HTTP.sys
 # (plugins_builtin/http_ms15_034.py): no answer to the guess.
 OTHER_SERVER = "not HTTP.sys: another web server answered"
+# The detail of a clean ``smb-ms17-010`` run that ended at the negotiation
+# (plugins_builtin/smb_ms17_010.py): no answer to the guess when SMBV1_CHECK found SMBv1.
+NO_SMBV1 = "no SMBv1 server answered"
+SMBV1_CHECK = "smbv1-enabled"
 BLUEKEEP = "CVE-2019-0708"
 # CVEs whose published exploit relays the host's own authentication back to it over
 # SMB, which a host that requires SMB signing refuses (2026-12-07: Synacktiv, "NTLM
@@ -677,9 +681,16 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             if cve not in cves:
                 continue
             host_runs = by_host_check.get((f.host, check), [])
-            if any(r.status == "ran" and r.detail != OTHER_SERVER for r in host_runs):
+            has_smbv1 = (f.host, SMBV1_CHECK) in found
+            unasked = {OTHER_SERVER, NO_SMBV1} if has_smbv1 else {OTHER_SERVER}
+            if any(r.status == "ran" and r.detail not in unasked for r in host_runs):
                 dropped.append(f.id)
                 break
+            if has_smbv1 and any(r.detail == NO_SMBV1 for r in host_runs):
+                updated = _with_note(
+                    f,
+                    f"The direct test {check} got no SMBv1 answer, but {SMBV1_CHECK} found SMBv1.",
+                )
             gap = _gap(host_runs)
             if gap is not None:
                 updated = _with_note(f, f"The direct test {check} {gap}.")

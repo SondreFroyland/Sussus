@@ -303,6 +303,14 @@ async def test_a_bind_that_could_not_be_judged_then_a_close_is_no_result(
         await run(bind_ok(code))
 
 
+async def test_silence_after_a_refused_bind_is_a_gap() -> None:
+    """slapd with "disallow bind_anon" answers searches all the same (tested above)."""
+    ctx = FakeContext(bind_ok(48))
+    ctx.session.timed_out = True
+    with pytest.raises(NoResult, match=re.escape("root DSE search after the bind (resultCode 48")):
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+
+
 async def test_names_read_before_the_server_closed_still_count() -> None:
     """slapd 'disallow bind_anon': bind refused, entries below the base, then a close."""
     names = (BASE, b"ou=people," + BASE)

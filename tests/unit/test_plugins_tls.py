@@ -224,10 +224,16 @@ def test_parse_server_hello(mod: ModuleType) -> None:
             mod.parse_server_hello(bad)
 
 
+class Reset(bytes):
+    """What the server sends before it resets the connection."""
+
+
 class FakeSession:
-    """Serves a byte stream to read_exactly, like TcpSession: fewer bytes at EOF."""
+    """Serves a byte stream to read_exactly, like TcpSession: fewer bytes at EOF, and an
+    error for a reset with nothing before it."""
 
     def __init__(self, stream: bytes) -> None:
+        self.reset = isinstance(stream, Reset)
         self.stream = stream
         self.sent: list[bytes] = []
         self.timed_out = False
@@ -241,6 +247,8 @@ class FakeSession:
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
         assert 1 <= count <= 256 * 1024  # TcpSession refuses other sizes
         data, self.stream = self.stream[:count], self.stream[count:]
+        if self.reset and not data:
+            raise ConnectionResetError
         return data
 
     async def read_until(
@@ -381,12 +389,16 @@ async def test_stops_at_the_first_answer_that_is_not_tls(plugin_id: str) -> None
     ("first", "rest", "speaks_tls", "judged"),
     [
         # A reset or a close is a refusal once another answer shows a TLS server ...
-        (ConnectionResetError(), ALERT, None, True),
+        (Reset(), ALERT, None, True),
         (b"", ALERT, None, True),
         # ... or an ordinary handshake does (Windows resets old versions, no alert).
-        (ConnectionResetError(), ConnectionResetError(), True, True),
+        (Reset(), Reset(), True, True),
         (b"", b"", True, True),
-        (b"", ConnectionResetError(), False, False),
+        (b"", Reset(), False, False),
+        # ... but not one that came before the question, or inside the answer.
+        (ConnectionResetError(), ALERT, None, False),
+        (Reset(record(server_hello())[:5]), ALERT, None, False),
+        (Reset(record(server_hello()[:10])), ALERT, None, False),
         # Silence is no refusal, whatever the other probes say.
         (SILENT, ALERT, None, False),
         (SILENT, SILENT, None, False),

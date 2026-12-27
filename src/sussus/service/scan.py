@@ -954,7 +954,12 @@ class ScanSession:
                 port = ctx.service.port
                 safe = ctx.address.replace(":", "_")
                 data = transcript(
-                    plugin.meta.id, ctx.address, ctx.hostname, ctx.service, ctx.events
+                    plugin.meta.id,
+                    ctx.address,
+                    ctx.hostname,
+                    ctx.service,
+                    ctx.events,
+                    ctx.web_exclude,
                 )
                 (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
                     json.dumps(data, indent=1), encoding="utf-8"

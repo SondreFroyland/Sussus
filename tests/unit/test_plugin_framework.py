@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import ssl
 from collections.abc import AsyncIterator, Mapping
@@ -29,10 +30,11 @@ from sussus.plugins.api import (
     Session,
     redact_pairs,
 )
+from sussus.plugins.context import _RecordingSession
 from sussus.plugins.cvss import base_score
 from sussus.plugins.engine import NO_ANSWER_DETAIL, SILENT_PORT_LIMIT, CheckEngine
 from sussus.plugins.loader import BUILTIN_DIR, PluginError, load_dir, load_plugins
-from sussus.plugins.replay import ReplayContext, ReplayMismatch
+from sussus.plugins.replay import ReplayContext, ReplayMismatch, transcript
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec, safe_regex
 from sussus.ratelimit.limiter import HostDegradedError
@@ -594,6 +596,21 @@ async def test_a_per_host_check_that_cannot_tell_moves_on(why: Exception) -> Non
     assert len(result.notes) == 2
 
 
+async def test_a_per_host_answer_whose_finding_was_lost_settles_nothing() -> None:
+    smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
+
+    class Broken(Plugin):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port == 139:
+                raise NoResult("cannot tell")
+            return [Observation(summary="x", cvss_v31="CVSS:3.1/AV:X")]
+
+    result = await engine(Broken()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [(r.port, r.status) for r in result.checks] == [(139, "no_result"), (445, "error")]
+
+
 async def test_a_plugin_error_on_an_earlier_port_stays_visible() -> None:
     smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
 
@@ -725,6 +742,62 @@ async def test_replay_raises_an_error_recorded_mid_session() -> None:
     ctx = ReplayContext(data)
     with pytest.raises(OSError, match="ConnectionResetError"):
         await TranscriptPlugin(b"PING\r\n").run(ctx)
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError, BrokenPipeError, TimeoutError])
+async def test_replay_raises_the_error_a_check_reads_as_an_answer(error: type[OSError]) -> None:
+    data = recorded(b"PING\r\n")
+    data["events"] = [{"type": "tcp", "steps": [], "error": error.__name__}]
+    with pytest.raises(error):
+        await TranscriptPlugin(b"PING\r\n").run(ReplayContext(data))
+
+
+async def test_replay_does_not_keep_a_timeout_past_the_next_read() -> None:
+    wait = {"op": "read", "max": 10}
+    data = recorded(b"PING\r\n")
+    data["events"][0]["steps"] = [
+        {**wait, "data": "", "timed_out": True},
+        {**wait, "error": "ConnectionResetError"},
+    ]
+    async with ReplayContext(data).tcp() as session:
+        assert await session.read(10) == b"" and session.timed_out
+        with pytest.raises(ConnectionResetError):
+            await session.read(10)
+        assert not session.timed_out
+
+
+async def test_a_replay_gives_the_same_verdict_on_answers_in_the_applications_place() -> None:
+    def answer(status: int) -> dict[str, Any]:
+        response = {"url": "http://10.20.0.30/", "status": status, "headers": [], "body": "",
+                    "truncated": False, "blocked_redirect": None}  # fmt: skip
+        return {"type": "http", "method": "GET", "path": "/", "headers": {},
+                "follow_redirects": False, "response": response}  # fmt: skip
+
+    data = recorded(b"") | {"events": [answer(200), answer(503)], "web_exclude": ["/admin"]}
+    ctx = ReplayContext(data)
+    await ctx.http("GET", "/")
+    assert ctx.http_gap == ""
+    await ctx.http("GET", "/")
+    assert ctx.http_gap == "HTTP 503 to 1 of 2 requests"
+    assert ctx.web_exclude == ("/admin",)
+    kept = transcript("x", "10.20.0.30", None, REDIS, [], ("/admin",))
+    assert ReplayContext(kept).web_exclude == ("/admin",)
+    assert "web_exclude" not in transcript("x", "10.20.0.30", None, REDIS, [])
+
+
+async def test_a_call_cut_by_the_time_limit_is_recorded_as_a_timeout() -> None:
+    class Hangs:
+        timed_out = False
+
+        async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+            await asyncio.sleep(60)
+            return b""
+
+    steps: list[dict[str, Any]] = []
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await _RecordingSession(Hangs(), steps).read(10)  # type: ignore[arg-type]
+    assert steps == [{"op": "read", "max": 10, "error": "TimeoutError"}]
 
 
 async def test_a_port_that_never_answers_stops_getting_checks() -> None:

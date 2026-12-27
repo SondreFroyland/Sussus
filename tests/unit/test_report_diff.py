@@ -16,6 +16,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
+from sussus.matching.windows import NO_SMBV1
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
 from sussus.plugins_builtin import couchdb_no_auth
 from sussus.report import diff
@@ -1470,6 +1471,59 @@ class TestWindowsFindings:
                 assert gone(scan("old", name, [f]), scan("new", "a.lab.test", [])).reason == (
                     "check_ran"
                 )
+
+    @pytest.mark.parametrize("check", sorted(diff._PER_HOST))
+    def test_a_per_host_finding_is_not_gone_with_one_port(self, check: str) -> None:
+        """139 was closed; the same check could not tell on 445, or still reports there."""
+        old = snapshot("old", findings=[finding(check, port=139)], hosts=[host(139, 445)])
+
+        def new(status: CheckStatus, *findings: Finding) -> ScanSnapshot:
+            runs = [run(check, status, port=445, detail="no answer")]
+            info = {"checks_enabled": True, "ports": "139,445"}
+            return snapshot("new", findings=list(findings), hosts=[host(445)], runs=runs, info=info)
+
+        entry = gone(old, new("no_result"))
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "check_not_run",
+            f"port closed; {check} on port 445: no_result: no answer",
+        )  # fmt: skip
+        entry = gone(old, new("ran", finding(check, port=445)))
+        assert (entry.reason, entry.detail) == (
+            "check_not_run", "port closed; still reported on port 445",
+        )  # fmt: skip
+        assert gone(old, new("ran")).reason == "port_closed"
+
+    def test_eternalblue_is_not_closed_while_smbv1_is_still_found(self) -> None:
+        old = snapshot("old", findings=[finding("smb-ms17-010", port=445)], hosts=[host(445)])
+        runs = [run("smb-ms17-010", port=445, detail=NO_SMBV1), run("smbv1-enabled", port=445)]
+        found = [finding("smbv1-enabled", port=445)]
+        entry = gone(old, snapshot("new", findings=found, hosts=[host(445)], runs=runs))
+        assert (entry.reason, entry.detail) == (
+            "check_not_run", "no SMBv1 server answered, but smbv1-enabled found SMBv1",
+        )  # fmt: skip
+        assert gone(old, snapshot("new", hosts=[host(445)], runs=runs)).reason == "check_ran"
+
+    @pytest.mark.parametrize("ports", [(445,), (139,)], ids=["same-port", "port-closed"])
+    def test_a_guess_that_was_confirmed_is_not_closed(self, ports: tuple[int, ...]) -> None:
+        guess = finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+            update={"cve": ("CVE-2017-0144",)}
+        )
+        old = snapshot("old", findings=[guess], hosts=[host(445)])
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        seen = [finding(WINDOWS_VIA, port=ports[0])]
+        direct = finding("smb-ms17-010", port=ports[0], title="EternalBlue")
+        info = {"checks_enabled": True, "ports": "139,445"}
+
+        def new(*findings: Finding) -> ScanSnapshot:
+            return snapshot("new", findings=list(findings), hosts=[host(*ports)], runs=runs,
+                            info=info)  # fmt: skip
+
+        entry = gone(old, new(*seen, direct))
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "found_directly", "EternalBlue",
+        )  # fmt: skip
+        # The spooler guess has no direct test that names its CVE.
+        assert gone(old, new(*seen)).reason != "found_directly"
 
     def test_a_guess_set_aside_is_not_closed(self) -> None:
         """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the

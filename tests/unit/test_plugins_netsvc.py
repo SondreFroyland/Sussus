@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import NoResult, NotRun, Plugin
+from sussus.plugins.api import NoResult, NothingFound, NotRun, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -77,6 +77,12 @@ async def test_replay(path: Path) -> None:
             await plugin.run(ctx)
         ctx.finish()
         assert raised.value.detail == expect["no_result"], expect.get("note", "")
+        return
+    if "leaves_open" in expect:
+        with pytest.raises(NothingFound) as clean:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert expect["observations"] == 0 and clean.value.detail == expect["leaves_open"]
         return
     observations = await plugin.run(ctx)
     ctx.finish()

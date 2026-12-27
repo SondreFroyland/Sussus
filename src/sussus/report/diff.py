@@ -50,6 +50,9 @@ brackets):
    host that was not reached.
 3. The host's scan was incomplete (``Host.complete`` is False)
    -> not re-tested [``host_incomplete``].
+   A ``windows-kev`` guess that a direct test (``matching/windows.py``,
+   ``DIRECT_TESTS``) confirmed in the newer scan is gone because that finding took
+   its place -> not re-tested [``found_directly``], the finding's title as detail.
 4. ``f.port`` is set and no longer among the host's services:
    - the newer scan certainly probed that port -> closed [``port_closed``].
      It did when its port list is explicit and contains the port, or when both
@@ -58,7 +61,9 @@ brackets):
      the one recorded per host: a resumed scan can switch engines. A port list
      names TCP ports only: a UDP port was probed when the host's record lists it
      (``Host.udp_ports``, empty for a scan without root, under WSL, with the
-     connect engine or from before 2026-12-27);
+     connect engine or from before 2026-12-27). A finding of a per-host check (SMB)
+     is about the host: when that check could not tell on another port of it, or
+     reported the same there -> not re-tested [``check_not_run``];
    - otherwise -> not re-tested [``port_not_in_scan``].
 5. ``f.port`` is set and the two scans disagree on whether the service speaks
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
@@ -71,6 +76,8 @@ brackets):
    - a per-host check (SMB) that answered on another port of the host only
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
+   - ``smb-ms17-010`` got no further than the SMBv1 negotiation (a reset, say) in a
+     scan whose ``smbv1-enabled`` found that the host speaks SMBv1;
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE), and as much of it as
      the older one did: "2.4" where the older scan read "2.4.48" (a shorter
@@ -201,6 +208,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.versions import release_numbers
+from sussus.matching.windows import DIRECT_TESTS, NO_SMBV1, SMBV1_CHECK
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -305,6 +313,17 @@ type _RunKey = tuple[str, str, int | None, str]
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})
+# Checks about the host and not one port (``PluginMeta.per_host``); a test holds the set to
+# the built-in checks.
+_PER_HOST = frozenset(
+    {
+        "print-spooler-running",
+        "smb-ms17-010",
+        "smb-signing-not-required",
+        "smbv1-enabled",
+        "windows-version",
+    }
+)
 # Findings derived from the Windows version (matching/windows.py) carry this
 # via and have no check run of their own.
 _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
@@ -395,8 +414,14 @@ def _gone(
         return not_retested("host_not_scanned")
     if not host.complete:
         return not_retested("host_incomplete")
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
+        for g in new.findings:
+            if g.host == f.host and f.cve[0] in DIRECT_TESTS.get(g.plugin_id, ()):
+                return not_retested("found_directly", g.title)
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
         if _certainly_probed(f, old, new, host):
+            if (elsewhere := _on_another_port(f, new)) is not None:
+                return not_retested("check_not_run", elsewhere)
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
         return not_retested("port_not_in_scan")
     if f.port is not None:
@@ -433,6 +458,10 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
+        if any(
+            (r.host, r.plugin_id, r.detail) == (f.host, plugin_id, NO_SMBV1) for r in new.check_runs
+        ) and any((g.host, g.plugin_id) == (f.host, SMBV1_CHECK) for g in new.findings):
+            return not_retested("check_not_run", f"{NO_SMBV1}, but {SMBV1_CHECK} found SMBv1")
         if (
             plugin_id == _COUCHDB
             and f.title in _COUCHDB_OPEN_TITLES
@@ -465,6 +494,22 @@ def _gone(
         if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
             return not_retested("check_not_run", less)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _on_another_port(f: Finding, new: ScanSnapshot) -> str | None:
+    """Why a per-host finding is not gone with its port: the newer scan has it on another
+    port of the host, or its check could not tell there. Else None."""
+    check = f.via if f.via in _PER_HOST else f.plugin_id
+    if check not in _PER_HOST:
+        return None
+    for g in new.findings:
+        if (g.host, g.plugin_id, g.cve) == (f.host, f.plugin_id, f.cve):
+            return f"port closed; still reported on port {g.port}"
+    for run in new.check_runs:
+        if (run.host, run.plugin_id) == (f.host, check) and run.status != "ran":
+            why = f"{run.status}: {run.detail}" if run.detail else run.status
+            return f"port closed; {check} on port {run.port}: {why}"
+    return None
 
 
 def _other_name(f: Finding, host: Host, old: ScanSnapshot, new: ScanSnapshot) -> str:
@@ -821,6 +866,7 @@ _REASONS = {
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
     "set_aside": "set aside into the summary finding, not fixed",
+    "found_directly": "a guess; the newer scan confirmed it with a direct test",
     "name_not_checked": "another name, or none, was checked",
     "no_database": "the newer scan's database lacked the data",
     "callback_not_proof": "no callback is not proof",

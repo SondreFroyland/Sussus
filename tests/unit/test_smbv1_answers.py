@@ -17,18 +17,18 @@ import socket
 import struct
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 
 import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
-from sussus.matching.windows import KEV_PLUGIN_ID, correlate
+from sussus.matching.windows import KEV_PLUGIN_ID, NO_SMBV1, correlate
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.session import TcpSession
-from sussus.plugins.api import NoResult, Plugin, ProbeContext, Session
+from sussus.plugins.api import NoResult, NothingFound, Plugin, ProbeContext, Session
 from sussus.plugins.context import LiveProbeContext, RecordingContext
 from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.replay import ReplayContext, transcript
@@ -218,9 +218,12 @@ async def test_a_refusal_or_a_closed_connection_is_no_finding(
     async with server(behave) as (port, seen):
         result, replay = await scan(port, monkeypatch, *case)
     [run] = result.checks
-    assert (run.status, run.detail, result.findings) == ("ran", "", [])
+    # The EternalBlue check says that it never got to its question.
+    detail = NO_SMBV1 if case[0] is MS17 else ""
+    assert (run.status, run.detail, result.findings) == ("ran", detail, [])
     assert seen == [REQUEST]
-    assert await case[0].run(replay) == []
+    with pytest.raises(NothingFound) if detail else nullcontext():
+        assert await case[0].run(replay) == []
     replay.finish()
 
 

@@ -3862,7 +3862,7 @@ The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its
 | `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` times (`plugins.api.landing`) |
 | `web-js-libraries` | missed a script written with the site's full URL, without quotes, or far down the page | reads all three |
 
-**A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Two checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), and `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open).
+**A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Three checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open), and `smb-ms17-010` when the server ended the negotiation (worth nothing when `smbv1-enabled` found SMBv1 in the same scan).
 
 **What `diff` asks before it writes "closed".** The rules are in the docstring of `report/diff.py`; new are:
 
@@ -3901,6 +3901,22 @@ The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its
 - A dropped connection in the last form checks lost every finding of the form phase.
 
 Running the lab's web application afterwards showed one more, in this change itself: a page that writes the value into a header with its line break answers with something that is not HTTP, and the intrusive probes called that no answer, on every scan. It is an answer to the value (`net.http.unreadable_header`), as long as the value had a line break; anything else that cannot be read is still a gap.
+
+**Reviewed again after the merge of `main`** (the entry on silent SMB servers above). Two reviewers looked for what the two changes do to each other, and two others tried to refute them. The merge itself broke nothing, but twelve older defects in the same code came up. Eight are fixed, each with a test that fails without the fix, and the reviewers' scripts and scans (Nmap against stand-in SMB servers in a network namespace) were run again:
+
+- `smb-ms17-010` read a reset as "no SMBv1", also when `smbv1-enabled` had just found SMBv1 on the same host: EternalBlue was "closed" and its KEV guesses dropped. Now the finding is "not re-tested" and the guesses stay, with a note.
+- A guess that the newer scan confirmed was "closed". It is "not re-tested", with the confirmed finding named (`found_directly`).
+- A finding of a check that asks once per host was "closed" with its port (139), although the check could not tell on 445, or still reported there.
+- A check whose finding was lost to an error on 445 still answered for 139.
+- `ldap-anonymous-access` read silence after a refused bind as a closed directory. Only a close is one now.
+- `tls-legacy-protocol` and `tls-weak-cipher` read a reset inside a ServerHello, or before the question was sent, as "refused".
+- A recording did not replay as the scan had gone: a reset at connect, a read cut by the time limit, a 503, the paths the engagement excludes. This touches recordings and tests only.
+
+Left as they are:
+
+- **A server on 445 that ends every connection, SMB2 too,** closes the SMBv1 findings (known since the entry on silent SMB servers).
+- **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
+- **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
 
 **Reproduced, but not fixed.**
 

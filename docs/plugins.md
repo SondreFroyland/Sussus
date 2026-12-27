@@ -38,7 +38,9 @@ negotiable:
     answer and "too many connections" say nothing about the weakness: return
     `self.no_answer(ctx.service, "why")`. It raises `NoResult`, except on a port
     where discovery recognised another service by its answer: there the check came
-    by the port number alone, and there is nothing to find. `session.timed_out`
+    by the port number alone, and there is nothing to find. A `per_host` check raises
+    `NoResult` itself: another service on 445 must not answer for the host.
+    `session.timed_out`
     tells a read that ran out of time from one the server ended.
     `answers_in_tls(data)` tells a TLS alert, which many servers send when they are
     spoken to in plain text.

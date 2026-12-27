@@ -277,5 +277,6 @@ def test_the_diff_knows_every_check_that_uses_the_hosts_name() -> None:
         text = path.read_text(encoding="utf-8")
         if "follow_same_origin: true" in text:
             follows |= set(re.findall(r"^\s*id: ([a-z0-9-]+)", text, re.MULTILINE))
+    assert {p.meta.id for p in PLUGINS.values() if p.meta.per_host} == diff._PER_HOST
     assert asks == diff._ABOUT_A_NAME
     assert follows == diff._FOLLOWS_A_NAME

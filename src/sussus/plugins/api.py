@@ -334,6 +334,18 @@ class ProbeContext(Protocol):
 # them: there the application ran.
 NOT_SERVED = (429, 502, 503, 504)
 
+
+def http_gap(statuses: Sequence[int]) -> str:
+    """Why the answers with ``statuses`` do not speak for the application; empty when they do."""
+    refused = [status for status in statuses if status in NOT_SERVED]
+    if not refused:
+        return ""
+    names = ", ".join(str(status) for status in sorted(set(refused)))
+    if len(refused) == len(statuses):
+        return f"HTTP {names} to every request"
+    return f"HTTP {names} to {len(refused)} of {len(statuses)} requests"
+
+
 # Names that say nothing about which service answers. Nmap calls a port "tcpwrapped"
 # when it closes every connection at once.
 _UNRECOGNISED = ("", "unknown", "tcpwrapped", "ssl")

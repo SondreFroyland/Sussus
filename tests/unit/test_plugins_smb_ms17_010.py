@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import NoResult, Plugin
+from sussus.plugins.api import NoResult, NothingFound, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -218,7 +218,8 @@ async def test_guest_mapping_is_named() -> None:
 )
 async def test_no_smbv1_means_no_finding_and_nothing_more_sent(reply: bytes) -> None:
     ctx = ctx_with([{"op": "send", "data": b64(M.negotiate_request())}, *reply_steps(reply)])
-    assert await PLUGIN.run(ctx) == []
+    with pytest.raises(NothingFound, match=M.NO_SMBV1):
+        await PLUGIN.run(ctx)
     ctx.finish()  # nothing after the negotiate
 
 

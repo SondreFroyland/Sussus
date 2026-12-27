@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from sussus.discovery.models import Service
 from sussus.net.session import MAX_READ, TlsResult
-from sussus.plugins.api import HttpResponse, NoResult, Session
+from sussus.plugins.api import HttpResponse, NoResult, Session, http_gap
 
 TRANSCRIPT_FORMAT = 1
 
@@ -31,12 +31,22 @@ class ReplayedError(OSError):
     """The recorded run failed here with an OSError (e.g. connection refused)."""
 
 
+# As live: a check may read one of these as the peer's answer.
+_AS_RECORDED = {e.__name__: e for e in (ConnectionResetError, BrokenPipeError, TimeoutError)}
+
+
+def _failure(name: str) -> OSError:
+    return _AS_RECORDED.get(name, ReplayedError)(name)
+
+
 def _unb64(text: str) -> bytes:
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
 def transcript(plugin_id: str, address: str, hostname: str | None, service: Service,
-               events: list[dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
+               events: list[dict[str, Any]],
+               web_exclude: tuple[str, ...] = ()) -> dict[str, Any]:  # fmt: skip
+    excluded = {"web_exclude": list(web_exclude)} if web_exclude else {}
     return {
         "format": TRANSCRIPT_FORMAT,
         "plugin": plugin_id,
@@ -44,6 +54,7 @@ def transcript(plugin_id: str, address: str, hostname: str | None, service: Serv
         "hostname": hostname,
         "service": service.model_dump(mode="json"),
         "events": events,
+        **excluded,
     }
 
 
@@ -58,11 +69,9 @@ class _ReplaySession:
         step = self._steps.pop(0)
         if step["op"] != op or any(step.get(k) != v for k, v in expected.items()):
             raise ReplayMismatch(f"plugin did {op} {expected}, recording has {step}")
-        if step.get("error") == "ConnectionResetError":
-            # As live: a check may read a reset as the peer's answer.
-            raise ConnectionResetError(step["error"])
+        self.timed_out = False
         if "error" in step:
-            raise ReplayedError(step["error"])
+            raise _failure(step["error"])
         return step
 
     def _read(self, op: str, **expected: object) -> bytes:
@@ -107,6 +116,8 @@ class ReplayContext:
         self._hostname: str | None = data.get("hostname")
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
+        self.web_exclude: tuple[str, ...] = tuple(data.get("web_exclude", ()))
+        self._statuses: list[int] = []
 
     @classmethod
     def load(cls, path: Path) -> ReplayContext:
@@ -123,6 +134,10 @@ class ReplayContext:
     @property
     def service(self) -> Service:
         return self._service
+
+    @property
+    def http_gap(self) -> str:
+        return http_gap(self._statuses)
 
     def _next(self, kind: str) -> dict[str, Any]:
         if not self._events:
@@ -141,7 +156,7 @@ class ReplayContext:
     async def _session(self) -> AsyncIterator[Session]:
         event = self._next("tcp")
         if "error" in event:
-            raise ReplayedError(event["error"])
+            raise _failure(event["error"])
         session = _ReplaySession(event["steps"])
         try:
             yield session
@@ -168,8 +183,9 @@ class ReplayContext:
         if asked != recorded:
             raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")
         if "error" in event:
-            raise ReplayedError(event["error"])
+            raise _failure(event["error"])
         r = event["response"]
+        self._statuses.append(r["status"])
         return HttpResponse(
             r["url"],
             r["status"],
@@ -182,7 +198,7 @@ class ReplayContext:
     async def tls(self) -> TlsResult:
         event = self._next("tls")
         if "error" in event:
-            raise ReplayedError(event["error"])
+            raise _failure(event["error"])
         r = event["result"]
         der = _unb64(r["cert_der"]) if r["cert_der"] else None
         return TlsResult(r["version"], r["cipher"], r["bits"], der)

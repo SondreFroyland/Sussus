@@ -314,6 +314,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- No answer is not "nothing found" (2026-12-27, branch `claude/cool-hopper-ho0b08`): a check returns
+  `[]` only on an answer that says no; silence, half an answer or a full server is `no_result`
+  (`Plugin.no_answer`, `NoResult(why, found)` keeps what was found), and the engine does the same for
+  HTTP 429, 502, 503 and 504 (`NOT_SERVED`). `tests/unit/test_plugins_silence.py` holds every check to
+  it. MongoDB secondaries and binary-only Memcached are read; NFS asks rpcbind for mountd. Checked
+  against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); the lab job
+  has not run (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended). Built: only the first step of phase W1. A server named `OpenSSH_for_Windows_` is left
   before the login (`windows_not_supported`, `net/ssh.py::_Client.begin_auth`); a Windows `uname`

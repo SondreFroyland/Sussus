@@ -30,8 +30,28 @@ negotiable:
 - **Say when you cannot tell.** A check that reached the service but cannot
   decide (its tool printed nothing readable, the service refused a step the
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
-  there"; the report then calls the coverage complete. `NoResult` is a coverage
-  gap, and a `per_host` check is tried again on the host's next port.
+  there"; the report then calls the coverage complete, and `sussus diff` closes an
+  earlier finding. `NoResult` is a coverage gap, and a `per_host` check is tried
+  again on the host's next port.
+  - **Silence is not "no".** An empty read, a connection closed too early, half an
+    answer and "too many connections" say nothing about the weakness: return
+    `self.no_answer(ctx.service, "why")`. It raises `NoResult`, except on a port
+    where discovery recognised another service by its answer: there the check came
+    by the port number alone, and there is nothing to find. `session.timed_out`
+    tells a read that ran out of time from one the server ended.
+    `answers_in_tls(data)` tells a TLS alert, which many servers send when they are
+    spoken to in plain text.
+  - **Return `[]` only on an answer that says no**: a refusal (`-NOAUTH`, Unauthorized,
+    `530`), or another protocol.
+  - **Keep what you found.** When a later step gets no answer:
+    `raise NoResult("why", found)`. The observations become findings, and the check
+    is still a gap for the rest.
+  - **HTTP 429, 502, 503 and 504** (`NOT_SERVED`) come from a rate limit, a proxy or a
+    server in maintenance, not from the application. The engine records the check as
+    `no_result` by itself when one of its requests was answered with one of them.
+    A 500 is the application's own answer.
+  - `tests/unit/test_plugins_silence.py` runs every built-in check, new ones included,
+    against services that never answer.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.

@@ -1600,9 +1600,9 @@ Versions matched against known vulnerabilities:
   page that answers 200 (in up to eight same-origin scripts it may fetch): when it ran and
   reported nothing, the library is normally gone and its matches close (final review:
   otherwise removing jQuery 1.x would never close its CVEs). A start page that no longer
-  answers 200 (a login redirect, a 503 during maintenance), or a library moved to a ninth or
-  refused script, closes them too: the check cannot yet report "no result" without an
-  exception; accepted. A via finding
+  answers 200 (a login redirect; not a 503 during maintenance since 2026-12-27, see "No
+  answer is not nothing found"), or a library moved to a ninth or
+  refused script, closes them too: accepted. A via finding
   without a component (version unreadable this time) still closes the match: accepted,
   rare, and visible in the newer scan's evidence.
 
@@ -3644,3 +3644,41 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
+### No answer is not "nothing found" (2026-12-27)
+
+**Why.** A check that returns nothing is recorded as `ran`, which means "looked, not there". The assessment reads it that way, and `sussus diff` closes an earlier finding on it. On 2026-12-26 this was fixed for RDP, SMBv1 and MS17-010, one check at a time. All 56 checks were then run against stand-ins that never give a usable answer: 16 more recorded `ran` for silence, and all 29 checks that use HTTP did so for a 429, 502, 503 or 504. Reproduced with `sussus scan` against real servers in a network namespace: Redis and vsftpd stopped with SIGSTOP and nginx answering 503 gave "Closed (5)" in the diff, an open Redis (critical) and an exposed Git repository (high) among them. Nothing had been fixed.
+
+**The rule.** `[]` is for an answer that says no: a refusal, or another protocol. Everything else is `no_result` with the reason. Three things in the plugin API carry it:
+
+- **`Plugin.no_answer`** raises `NoResult`. On a port where Nmap recognised another service by its answer it returns `[]` instead: the check came by the port number alone (HTTP on 6379), and a gap there would be noise.
+- **`NoResult` takes observations.** What a check found before it had to stop becomes a finding, and the check is still a gap for the rest. The five checks that ask for several paths lost what they had found when a later path was not answered.
+- **429, 502, 503 and 504** come from a rate limit, a proxy or a server in maintenance. The engine records the check as `no_result` when one of its requests got such an answer, so new checks and YAML checks follow without doing anything. A 500 is the application's own answer and still counts. This ends the exception that a 503 on the start page closed the matches of `web-js-libraries`.
+
+**What counts as an answer, per check.**
+
+- **Redis:** the known refusals. A TLS alert, "max number of clients" and a renamed `INFO` are gaps.
+- **Memcached:** with `-S` (SASL, which the check's own remediation recommends) or `-B binary` a server says nothing to the text protocol. Silence is now followed by the same read-only question in the binary protocol. "Auth failure." is the refusal, and an open binary-only server, which was never found before, is a finding.
+- **MongoDB:** code 13 (Unauthorized) is the refusal. A secondary answers 13435 to a client that did not say it may read there, so the check asks once more with `$readPreference: secondaryPreferred`. Before, an open secondary was never found.
+- **FTP:** a 5xx to the login, unless the text asks for TLS or says that the server is full (ProFTPD's `MaxClients` uses 530). Any other answer but 230, and a login reply that never came, is a gap. A login reply that comes only after `QUIT` was sent is read as the login reply.
+- **VNC, rsync, SSH, DNS:** half a greeting or none, "Exceeded MaxStartups" and an unreadable DNS message are gaps. Unbound refuses a client with a bare header, without the question; that is a refusal.
+- **Telnet:** silence is a gap. So is a greeting without option negotiation from a server that Nmap knew as Telnet by that greeting ("Another telnet session is in progress"). Negotiation after some text now counts there too.
+- **TLS versions and ciphers:** an alert is a refusal. A closed or reset connection is one only on a port that speaks TLS, shown by another answer or by one ordinary handshake that is made only then. Two alerts may be about the host name (`unrecognized_name`, `internal_error`) and need the same handshake. A warning alert is skipped, as a TLS client does: OpenSSL can send one about the name and then complete the handshake, and TLS 1.0 was missed behind it. Silence is a gap. One silent probe now costs the check its `ran`; the findings of the others stay.
+- **NFS:** Nmap's script prints nothing both without NFS and when mountd hangs. The check then asks rpcbind for its list of programs, as the script itself does first. No mountd in the list is an answer, so a host that only runs rpcbind gets no gap. The check no longer applies to mountd's own port: the script crashes there (Nmap 7.94) and never gave a result.
+- **A reset after some data:** what came before it is the answer (`net/session.py`). Redis in protected mode writes `-DENIED` and closes with the command unread, so its refusal was lost about every other time.
+- **YAML checks:** a TCP check that read nothing is a gap.
+
+**The contract.** `tests/unit/test_plugins_silence.py` runs every built-in check, on every service name and port it applies to, against a service that is silent, closes or resets, and every HTTP check against the four statuses. A check that is added later fails there until it tells the two apart. `rdp-no-nla`, `smbv1-enabled` and `smb-ms17-010` are marked as expected failures until pull requests #47 and #49 are merged.
+
+**Effect.** More gaps, all of them questions that got no answer. A host with one is at least "somewhat vulnerable". A web port that always answers 503 (a load balancer without a backend) gets a gap for each web check. A scan made before this change keeps its `ran` records.
+
+**Known limits.**
+
+- `dns-zone-transfer` and `tls-cert-hostname-mismatch` need a name in scope. Without one they send nothing and still record `ran`.
+- A mountd behind a filter and one that hangs look the same, so both are gaps.
+- A telnet server that only ever sends text gets a gap in every scan.
+- `https-hsts-missing` judges the page it gets, a 401 or 404 included. nginx leaves the header out of those unless `add_header` says `always`.
+
+**Checked.** Unit and scope tests. The two scans above, repeated: the healthy host has the same nine findings and no gap in its 27 check runs, and after the servers hang the diff says "Closed: 0, Not re-tested: 9". Old and new code against real servers, through the engine: vsftpd (full, TLS only, anonymous off), Redis (password, TLS, full, `INFO` renamed), Memcached (password, SASL, full, binary only), a MongoDB 7.0 replica set, Unbound, rpcbind with and without mountd, and for TLS nginx (TLS 1.3 only, 1.2 and 1.3, client certificates, unknown names rejected), Go, Java, Node and OpenSSL. Every healthy or refusing server gives the same result as before, or the one described above. 63 of the lab's hosts (.10-.114 and LDAP), built from the lab's files in a scratch network and scanned with both versions: the same 612 check runs with the same status and detail, and the same 133 findings. Not verified: the lab job itself, the lab's other families, Windows servers.
+
+**Reviewed** by a second reader, who ran the change against stand-ins and real servers. Ten findings, each reproduced and fixed. Four were new: Unbound's refusal, mountd's own port and Memcached with SASL gave gaps on healthy servers, and MongoDB's error code went unfiltered into the reason, so a server could write control characters to the operator's terminal (`NoResult` now removes them for every check). Six were older cases of the same fault: the warning alert, telnet greetings, ProFTPD's 530, the lost data before a reset, `web-js-libraries` and YAML checks.

@@ -29,7 +29,7 @@ nb:
     har datakildene alle kan lese.
 access: open
 summary: Grafana gives a visitor who is not logged in the role Viewer.
-weak: [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"Viewer"']]
+weak: [all, [has, body, '"isSignedIn":'], [has, body, '"orgRole":"Viewer"']]
 safe:
   - any
   - [redirect, '/login(\?|$)']

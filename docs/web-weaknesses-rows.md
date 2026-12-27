@@ -34,7 +34,7 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Plex | the scanner's network needs no login | `/` 200, `myPlexSigninState` not `none` | `/` 401 | 0 | High | closed | C P S |
 | Home Assistant | no owner yet | `/api/onboarding`: step `user` not done | step `user` done, or 404 | 1 | Critical | set-up | |
 | Home Assistant | the scanner's network needs no password | `/auth/providers` lists `trusted_networks` under `providers` (from 2024.2) | the list without it, in any version | 1 | High | closed | |
-| Pi-hole 6 | no password | `/api/auth`: `session.valid` true | 401, `session.valid` false | 1 | Critical | closed | L V |
+| Pi-hole 6 | no password | `/api/auth`: `session.valid` true, or "no password set" | 401, `session.valid` false, and not that text | 1 | Critical | closed | L V |
 | Pi-hole 5 or older | no password | `/admin/` 200 with the link to its settings | redirect to `login.php`, or 200 with the link to log in | 0 by name, 1 by address | Critical | closed | L V |
 | AdGuard Home | no users, so no login | `/control/status` 200 with `protection_enabled` | 401 or 403, and `/` redirects to `/login.html` | 1 | Critical | closed | S |
 | Syncthing | no password | `/meta.js`: `authenticated` true, or in versions without that field the device's id | 403 with `Forbidden`, 401 with `Not Authorized` | 1 | Critical | open | K S V |
@@ -42,15 +42,15 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Portainer | no administrator yet | `/api/users/admin/check` 404 with its message, and `/api/settings/public` without `RequiresSetupToken` true | 204 | 2 | Critical | before 2.43.0: open for 5 minutes after every start | |
 | Portainer | set-up not finished, but locked, or a token is needed | `/api/users/admin/check` 303, or 404 with the token field true | 204, or open (the row above) | 1 or 2 | Info | the rest of the time, until set up | |
 | Uptime Kuma 2 | set-up not started | `/` redirects to `/setup-database` | redirect to `/dashboard` (says nothing of an administrator), or a status page | 0 | Critical | set-up | |
-| Uptime Kuma | login switched off | HEAD `/metrics` 200, `text/plain; version=0.0.4` | 401 with `WWW-Authenticate: Basic`, and a start page from 1.17 or later | 1 | Critical | closed | |
-| Node-RED | no login | `/settings` 200 without the field `user`, or anonymous with a permission to write (`*`, `write`, `flows.write`) | 401, or anonymous with permissions `read` | 0 | Critical | open | |
+| Uptime Kuma | login switched off | HEAD `/metrics` 200, `text/plain; version=0.0.4`, with `X-Frame-Options` | 401 with `WWW-Authenticate: Basic`, and a start page from 1.17 or later | 1 | Critical | closed | |
+| Node-RED | no login | `/settings` 200 without the field `user`, or anonymous with a permission to write (`*`, `write`, `flows.write`) | 401 with `Bearer realm="Users"`, or anonymous with permissions `read` | 0 | Critical | open | |
 | Heimdall | administrator without a password | `/settings` 200 with the link to Users, which only the administrator's page has | redirect to `/login`, and that link on the start page or the login page | 1 | High | open | |
 | Vaultwarden | admin page without a token | `/admin` has `id="config-block"` | the token form, or "The admin panel is disabled, please configure ..." | 1 | Critical | closed | S |
 | Nextcloud | set-up not finished | `/status.php`: `installed` false, and `/` loads the installer's script | `installed` true, or 400 with code 15 (asked by a name it does not know) | 0 | Critical | set-up | S |
 | Calibre-Web | set-up looks unfinished, default password likely in use | `/` redirects to `/admin/dbconfig` (before 0.6.13: `/basicconfig`), and the page has no guest and no link to register | `/` redirects to `/login`, or is the library | 0 | High | set-up | P |
 | Dozzle | no login | `authProvider` `none` (5.0, 5.1 and 4: `authorizationNeeded` false) | another provider, `authorizationNeeded` true, or the redirect to its login page | 0 | High | open | S |
 | Dozzle | the same, with a shell or actions | no login, and `enableActions`, or `enableShell` where the shell is not refused, true | neither on, or a login | 0 | Critical | closed | S |
-| Grafana | anyone can read | not signed in, and `orgRole` `Viewer` | redirect to `/login`, or `orgRole` empty | 0 | Medium | closed | S |
+| Grafana | anyone can read | `orgRole` `Viewer` | redirect to `/login`, or `orgRole` empty | 0 | Medium | closed | S |
 | Grafana | anyone is administrator or editor | `orgRole` `Admin` or `Editor` | `Viewer`, `None` or empty, or the redirect | 0 | Critical | closed | S |
 | Traefik | dashboard and API can be read | `/api/version` 200 | 401 or 403 on `/api/version` | 0 | Medium | closed | |
 | Traefik, from 2.1 | anyone can add routes | `/api/http/services/rest@internal`: `usedBy` has `rest@internal` | 404 "service not found", or nothing in `usedBy` | 1 | High | closed | S V |
@@ -142,6 +142,12 @@ Seen while P3a was built:
   fooled by it.
 - **Home Assistant** up to 2023.11 lists `trusted_networks` to every visitor, and from 2023.12 only to those it lets
   in. Until 2024.2 the list has the same form, so an older one that has it gives "cannot tell".
+- **Pi-hole 6** refuses a visitor who uses a name that is not its own (401), and says in the same answer when it has
+  no password. By address, or with its own name in the request, that visitor gets in. So the answer counts as open.
+- **Uptime Kuma behind Traefik:** Traefik can show its own measurements at `/metrics` of every name. They look like
+  Uptime Kuma's, but lack the header `X-Frame-Options`.
+- **Grafana behind a proxy that signs everyone in** says that the visitor is signed in. Sussus sends no login, so that
+  counts as open too.
 - **qBittorrent's** login page has its title in the program's language. The form, not the title, says that it asks
   for a login.
 - **SABnzbd** can ask with HTTP Basic (`html_login` off; seen in 4.0.3). That is a safe answer for both rows.

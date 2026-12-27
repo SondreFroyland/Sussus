@@ -28,14 +28,15 @@ nb:
     må bare proxyen nå porten til Grafana.
 access: open
 summary: Grafana gives a visitor who is not logged in the role Admin or Editor.
+# Signed in or not: Sussus never logs in, so a proxy that signs everyone in counts too.
 weak:
   - all
-  - [has, body, '"isSignedIn":false']
+  - [has, body, '"isSignedIn":']
   - [any, [has, body, '"orgRole":"Admin"'], [has, body, '"orgRole":"Editor"']]
 safe:
   - any
   - [redirect, '/login(\?|$)']
   - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":""']]
-  - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"Viewer"']]
+  - [all, [has, body, '"isSignedIn":'], [has, body, '"orgRole":"Viewer"']]
   - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"None"']]
 secret: true

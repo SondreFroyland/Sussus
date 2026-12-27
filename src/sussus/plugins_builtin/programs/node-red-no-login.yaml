@@ -39,7 +39,8 @@ weak:
       - - any
         - [json, user.permissions, "*"]
         - [item, user.permissions, [json, "", "*", write, "*.write", flows.write]]
+# Its own 401, not that of a proxy in front of it.
 safe:
   - any
-  - [status, 401]
+  - [all, [status, 401], [has, www-authenticate, 'Bearer realm="Users"']]
   - [all, [json, user.anonymous, true], [json, user.permissions, read, [read]]]

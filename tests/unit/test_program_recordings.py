@@ -79,6 +79,14 @@ async def test_replay(path: Path) -> None:
         assert found.summary.startswith(check.spec.summary) and found.excerpt.count("\n") >= 1
 
 
+async def test_one_program_with_three_names_is_one_finding() -> None:
+    # Heimdall writes the name asked and a new token into each page.
+    _, judged = await replay(DATA[FIXTURES / "heimdall-open-three-names.json"])
+    ((check, sites, found),) = observations(judged)
+    assert check.meta.id == "heimdall-no-password"
+    assert set(sites) == {"", "one.p3a.test", "two.p3a.test"} and found.discriminator == ""
+
+
 def test_every_check_has_a_recording_of_the_weak_and_of_the_closed_state() -> None:
     recorded, missing = said(), []
     for check in CHECKS:

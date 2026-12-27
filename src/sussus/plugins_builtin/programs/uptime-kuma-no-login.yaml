@@ -30,8 +30,13 @@ access: open
 summary: Uptime Kuma offers its measurements to a visitor who is not logged in.
 # HEAD: the body would list every monitor, with the passwords in their addresses.
 ask: HEAD /metrics
-# Before its set-up it answers every path with a page of its own, so the type counts.
-weak: [all, [status, 200], [has, content-type, 'text/plain; version=0.0.4']]
+# Before its set-up it answers every path with a page of its own, so the type counts. A proxy
+# can show its own measurements at this path (Traefik does): Uptime Kuma's have this header.
+weak:
+  - all
+  - [status, 200]
+  - [has, content-type, 'text/plain; version=0.0.4']
+  - [has, header, 'X-Frame-Options:']
 # Before 1.13 /metrics asks for a login also when the login is turned off. No page gives the
 # version, but the start page of 1.17 and later has one of the two texts. A "Basic" with a realm
 # comes from a proxy in front of it.

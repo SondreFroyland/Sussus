@@ -432,10 +432,10 @@ async def test_an_empty_message_is_unreadable(head: bytes) -> None:
 def test_name_folding_is_linear() -> None:
     """A server chooses the names: a long run of spaces must not hold the event loop."""
     hostile = b"a" + b" " * 60000 + b"b"
-    started = time.perf_counter()
+    started = time.process_time()
     for _ in range(10):
         M._normal(hostile)
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
     assert M._normal(hostile) == "a" + " " * 60000 + "b"
 
 
@@ -443,9 +443,9 @@ async def test_a_hostile_base_name_is_handled_quickly() -> None:
     base = b"a" + b" " * 60000 + b"b"
     stream = bind_ok() + root(base=base) + entries(M.SEARCH_ID, b"cn=x", b"cn=y")
     stream += done(M.SEARCH_ID)
-    started = time.perf_counter()
+    started = time.process_time()
     [summary], _ = await run(stream)
-    assert time.perf_counter() - started < 2.0
+    assert time.process_time() - started < 2.0
     assert "listed 2 entries" in summary
 
 

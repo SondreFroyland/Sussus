@@ -451,10 +451,10 @@ async def test_hostile_cut_off_listings_stay_linear() -> None:
     kv = b'["' + b'\\"' * 131_071
     data = _case((200, agent), catalog, kv, policy="deny", kv_extra={"truncated": True})
     data["events"][1]["response"]["truncated"] = True
-    start = time.perf_counter()
+    start = time.process_time()
     async with asyncio.timeout(5):
         [observation] = await _run(data)
-    assert time.perf_counter() - start < 2
+    assert time.process_time() - start < 2
     assert "0 or more services" in observation.excerpt
 
 

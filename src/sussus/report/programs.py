@@ -125,6 +125,9 @@ class ProgramRow:
     version: str  # "": not read
     summary: ProgramSummary | None  # None: no known vulnerabilities match it
     access: Access | None = None  # None: not known (no check named it, or an older scan)
+    # Its version was looked up in the scan's vulnerability database. If not, no known
+    # vulnerability in ``summary`` says nothing.
+    compared: bool = True
     # Where it was seen, and where ``access`` holds: names, "" by address.
     sites: tuple[str, ...] = ()
     access_sites: tuple[str, ...] = ()
@@ -136,6 +139,9 @@ class ProgramRow:
         )
         return summary.record() | {
             "product": summary.product or None,
+            "matches": summary.matches if self.compared else None,
+            "kev": summary.kev if self.compared else None,
+            "epss_at_least_0_1": summary.epss_high if self.compared else None,
             "version": self.version or None,
             "access": self.access,
             "sites": list(self.sites),
@@ -152,6 +158,13 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
     for one in report.programs:
         here = (one.host, one.proto, one.port, one.program, one.version)
         seen.setdefault(here, []).append(one)
+    # A scan without a database, a version that was not read, or a program without a name in
+    # NVD: nothing was looked up.
+    looked_up = {
+        (c.host, c.proto, c.port, c.version)
+        for c in report.components
+        if c.version and report.info.get("vulndb")
+    }
     rows = []
     for key in dict.fromkeys([*matched, *seen]):
         places = seen.get(key, [])
@@ -171,6 +184,7 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
                 *key,
                 summary=matched.get(key),
                 access=shown,
+                compared=key in matched or (*key[:3], key[4]) in looked_up,
                 sites=tuple(place.site for place in places),
                 access_sites=tuple(
                     p.site for p, word in zip(places, words, strict=True) if word == shown

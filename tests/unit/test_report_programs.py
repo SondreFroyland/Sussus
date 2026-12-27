@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from sussus.findings.models import (
+    ComponentSeen,
     Confidence,
     Evidence,
     Finding,
@@ -236,9 +237,9 @@ def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
         "product": None,
         "name": "Portainer",
         "version": None,
-        "matches": 0,
-        "kev": 0,
-        "epss_at_least_0_1": 0,
+        "matches": None,  # nothing was looked up
+        "kev": None,
+        "epss_at_least_0_1": None,
         "highest_severity": None,
         "clean_version": None,
         "top_finding_ids": [],
@@ -255,6 +256,38 @@ def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
     assert "not checked" in table
     # The count is about the version matches alone.
     assert "15 are known vulnerabilities in 2 program(s)" in page
+
+
+@pytest.mark.parametrize(
+    ("vulndb", "version", "product", "matches"),
+    [
+        ([{"source": "nvd"}], "2.45.6", "portainer:portainer", 0),
+        (None, "2.45.6", "portainer:portainer", None),  # the scan had no database
+        ([{"source": "nvd"}], "", "portainer:portainer", None),  # no version read
+        ([{"source": "nvd"}], "2.45.6", "", None),  # the program has no name in NVD
+    ],
+)
+def test_no_known_vulnerabilities_is_said_only_when_they_were_looked_up(
+    tmp_path: Path,
+    vulndb: list[dict[str, str]] | None,
+    version: str,
+    product: str,
+    matches: int | None,
+) -> None:
+    store, scan = _store(tmp_path)
+    store.update_scan_info(scan, vulndb=vulndb)
+    store.save_programs(scan, [seen(port=9000, program="Portainer", version=version)])
+    if product:
+        part = {"host": HOST, "port": 9000, "product": product, "version": version}
+        store.save_components(
+            scan, [ComponentSeen.model_validate(part | {"plugin_id": "web-product"})]
+        )
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    (portainer,) = report_to_dict(report)["programs"]
+    assert portainer["matches"] == matches
+    page = render_html(report)
+    row = page[page.index('<h3 id="programs">') :].split("<tr>")[2]
+    assert f'<td class="num">{"\u2013" if matches is None else 0}</td>' in row
 
 
 def test_the_checks_of_programs_are_listed_when_the_program_was_found(tmp_path: Path) -> None:

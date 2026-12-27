@@ -42,8 +42,8 @@ raising the version.
 
 The summary per program added `programs`, and `component` and `matched` on each finding,
 also without raising the version. Since 2026-12-27 `programs` holds every recognised web
-program, also one without a match or without a version, so its `product` and `version` can be
-null and `matches` 0; `access`, `sites`, `access_sites` and `weakness_finding_ids` were added.
+program, also one without a match or without a version, so its `product`, `version`, `matches`,
+`kev` and `epss_at_least_0_1` can be null; `access`, `sites`, `access_sites` and `weakness_finding_ids` were added.
 
 ### Top level
 
@@ -171,9 +171,12 @@ for both versions is one finding, and counts for one of them.
 
 | Key | Content |
 |---|---|
-| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings |
-| `name`, `version` | the name for people and the version that was compared |
-| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1 |
+| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings; null when it has no matches |
+| `name`, `version` | the name for people and the version that was read; null when it was not |
+| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database) |
+| `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address |
+| `weakness_finding_ids` | the findings behind `open` or `setup` |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
 | `top_finding_ids` | the five highest-ranked matches |

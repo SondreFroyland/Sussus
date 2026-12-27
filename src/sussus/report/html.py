@@ -700,6 +700,7 @@ def _program_views(report: ReportData) -> dict[str, Any]:
             "access_sites": ", ".join(only) if len(only) < len(names) else "",
             "weak": [{"anchor": f"f-{i.finding.id}", "name": i.name} for i in r.weak],
             "matches": 0,
+            "compared": r.compared,
         }
         if (s := r.summary) is not None:
             summaries.append(s)

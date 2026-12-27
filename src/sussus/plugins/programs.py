@@ -215,6 +215,8 @@ def _said(c: Condition) -> str:
         return f"{c[1] or 'the answer'} is a list"
     if op == "item":
         return f"an item of {c[1] or 'the list'} where {_said(c[2])}"
+    if op == "re":
+        return f"the {c[1]} matches {c[2]}"
     return f"the {c[1]} has {c[2]!r}"
 
 

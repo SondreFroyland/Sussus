@@ -19,7 +19,7 @@ from sussus.discovery.models import Host
 from sussus.engagement.models import Engagement, EngagementError, parse_engagement
 from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import LEVELS, WebLevel, level_rank
-from sussus.findings.models import CheckRun, Finding, ProgramSeen, Severity
+from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
@@ -151,6 +151,8 @@ class ReportData:
     verdicts: list[HostVerdict] = field(default_factory=list)
     # The web programs recognised, at each name asked, and what their checks answered.
     programs: list[ProgramSeen] = field(default_factory=list)
+    # The products read on each service, which matching looked up when there was a database.
+    components: list[ComponentSeen] = field(default_factory=list)
 
     def count(self, severity: Severity) -> int:
         """Open findings of this severity. Suppressed ones are counted apart."""
@@ -342,4 +344,5 @@ def build_report(
         web_reduced=_web_reduced(engagement, info),
         verdicts=verdicts,
         programs=[seen for seen in store.programs(scan_id) if seen.program],
+        components=store.components(scan_id),
     )

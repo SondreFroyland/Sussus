@@ -287,7 +287,7 @@ twins on an isolated network, plus two canary hosts that log every packet they
 receive. See [lab/README.md](lab/README.md).
 
 ```sh
-SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 26 minutes on 4 CPUs
+SUSSUS_LAB=1 uv run pytest tests/integration   # needs Docker; about 15 minutes
 ```
 
 ## Safety properties

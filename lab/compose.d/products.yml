@@ -3,7 +3,9 @@
 # the family was written, so known vulnerabilities match it (docs/web-products.md).
 #
 #   .200 product-grafana      Grafana 9.5.2 (3000): version on the start page
-#   .201 product-gitea        Gitea 1.20.0, installed, SQLite (3000): version on the start page
+#   .201 product-gitea        Gitea 1.20.0, installed, SQLite (3000): version on the start page.
+#                             It has a user (labadmin): in a Gitea without one the first
+#                             visitor to register becomes its administrator
 #   .202 product-vaultwarden  Vaultwarden 1.28.0 (80): version from /api/version; its pages
 #                             also say Bitwarden, and /api/config names a Bitwarden version
 #   .203 product-nextcloud    Nextcloud 26.0.1, installed, SQLite (80): version from /status.php
@@ -39,9 +41,12 @@ services:
       GITEA__database__DB_TYPE: sqlite3
       GITEA__security__INSTALL_LOCK: "true"
       GITEA__cron_0x2E_update_checker__ENABLED: "false"
+    volumes:
+      - ./products/gitea-user.sh:/lab/gitea-user.sh:ro
     mem_limit: 384m
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/healthz"]
+      # Healthy when it answers and has its user.
+      test: ["CMD", "sh", "/lab/gitea-user.sh"]
       interval: 3s
       retries: 40
     networks:

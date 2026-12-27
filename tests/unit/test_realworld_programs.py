@@ -11,6 +11,8 @@ from types import ModuleType
 import pytest
 import yaml
 
+from sussus.plugins.loader import load_plugins
+from sussus.plugins.programs import ProgramCheck
 from sussus.recognition.products import PRODUCTS
 
 REPO = Path(__file__).parents[2]
@@ -28,6 +30,9 @@ NOT_STARTED = {
     "MikroTik RouterOS",
     "UniFi Network",
 }
+# Programs with checks of their own that it does not start: it takes a configuration file
+# before AdGuard Home says who it is, and Dozzle needs the Docker socket.
+CHECKED_ELSEWHERE = {"AdGuard Home", "Dozzle"}
 
 
 def _programs() -> ModuleType:
@@ -47,10 +52,28 @@ def test_only_a_program_with_a_known_limit_may_go_unrecognised() -> None:
 
 
 def test_every_row_with_a_version_is_compared_or_listed_as_left_out() -> None:
-    compared = {program.name for program in _programs().PROGRAMS.values()}
+    module = _programs()
+    started = {program.name: program for program in module.PROGRAMS.values()}
     rows = {row.name for row in PRODUCTS if row.versions}
-    assert compared == rows - NOT_STARTED
+    assert set(started) >= rows - NOT_STARTED
     assert rows >= NOT_STARTED
+    # The others are there for their checks.
+    assert {name for name in started if started[name].limit == module.NOT_READ} == set(
+        started
+    ) - rows
+
+
+def test_every_program_with_checks_is_started_or_listed_as_left_out() -> None:
+    checks = {
+        plugin.meta.id: plugin.spec.program
+        for plugin in load_plugins()
+        if isinstance(plugin, ProgramCheck)
+    }
+    started = {program.name: program for program in _programs().PROGRAMS.values()}
+    assert set(checks.values()) - set(started) == CHECKED_ELSEWHERE
+    for name, program in started.items():
+        # A finding is expected of the program's own checks only.
+        assert {checks[check] for check in program.weak} <= {name}
 
 
 def test_the_workflow_starts_each_program_once() -> None:
@@ -87,3 +110,11 @@ def test_a_version_is_the_same_only_when_the_program_gives_it_whole(
     read: str, own: str, same: bool
 ) -> None:
     assert _programs().same_version(read, own) is same
+
+
+def test_the_profile_runs_every_check_of_a_program() -> None:
+    profile = yaml.safe_load(
+        (REPO / "lab" / "realworld" / "profiles" / "programs.yaml").read_text(encoding="utf-8")
+    )
+    checks = {p.meta.id for p in load_plugins() if isinstance(p, ProgramCheck)}
+    assert set(profile["checks"]["include"]) == checks | {"web-product"}

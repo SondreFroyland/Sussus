@@ -136,6 +136,44 @@ report:
 
 Each matching path gives one finding (the path is part of its id).
 
+## Checks of one recognised web program
+
+A weak setting in one program (no login, a set-up never finished) is a row of data in
+`src/sussus/plugins_builtin/programs/<id>.yaml`. It runs where `web-product` recognised its
+program, once for each address or name the program was seen at. The design is in
+[`web-weaknesses.md`](web-weaknesses.md), the engine and the whole condition language in
+`src/sussus/plugins/programs.py`. Only the package has such rows: a `--plugin-dir` takes the
+YAML and Python plugins above and below.
+
+```yaml
+id: syncthing-no-password
+program: Syncthing            # the name in src/sussus/recognition/products.py
+# name, severity, cvss_v31, cwe, description, remediation, references, nb: as in any check
+access: open                  # or setup: what the report calls the program
+summary: Syncthing treats a visitor without a password as logged in.
+ask: /meta.js                 # at most two paths besides "/"; "HEAD /path" for a HEAD
+weak: [all, [status, 200], [re, body, '...']]
+safe: [status, 401, 403]      # null when the program has no closed state
+unless: [other-check]         # does not apply where that check found the program weak
+versions: {below: "6"}        # with unread: true also where the version was not read
+login_covers_all: {below: "1.26"}  # a 401 on "/" means that it now has a login
+secret: true                  # an answer can hold a password, a key or private names
+```
+
+- **`weak` and `safe` are both needed.** An answer that fits neither, or both, is a coverage
+  gap ("cannot tell"). So `safe` names a sign of the closed state, never "not weak".
+- **Name the program first.** The row runs only where `web-product` gave the name, also in the
+  closed state. If the login page does not name the program, add that to its row in
+  `recognition/products.py`.
+- **Nothing of an answer is kept**, only which conditions held, with path and status. With
+  `secret: true`, `--record-dir` leaves the answer out too (`--record-secrets` keeps it, for a
+  lab of your own).
+- **Find out what the requests change.** Compare the program's data before and after them.
+
+Each row needs a recording of the weak state and one of the closed state in
+`tests/fixtures/programs/`, made from the real program
+(`tests/unit/test_program_recordings.py`). Take keys and cookies out before committing.
+
 ## Python plugins
 
 For anything with a conversation or binary parsing. A module defines

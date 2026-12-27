@@ -41,7 +41,9 @@ know. `scan.ssh_not_run` and `scan.web_reduced` were added the same day, also wi
 raising the version.
 
 The summary per program added `programs`, and `component` and `matched` on each finding,
-also without raising the version.
+also without raising the version. Since 2026-12-27 `programs` holds every recognised web
+program, also one without a match or without a version, so its `product` and `version` can be
+null and `matches` 0; `access`, `sites`, `access_sites` and `weakness_finding_ids` were added.
 
 ### Top level
 
@@ -56,7 +58,7 @@ also without raising the version.
 | `hosts` | every host the scan recorded |
 | `findings` | every open finding, highest priority first |
 | `suppressed` | findings a triage decision held on when the report was made, same shape as `findings`, highest priority first |
-| `programs` | one object per program whose version matches known vulnerabilities, see below |
+| `programs` | one object per recognised web program, and per other program whose version matches known vulnerabilities, see below |
 | `check_runs` | every check against every service and its outcome |
 | `incomplete_tasks` | scan tasks that did not finish |
 | `web_targets` | one object per web application the scan crawled, see below |
@@ -161,8 +163,9 @@ the query parameter that was probed (`id`).
 
 ### `programs`
 
-One object per program on a service with open version matches (`report/programs.py`), the one
-with the highest-ranked match first. The matches themselves are in `findings`. The same program in
+One object per program that `web-product` recognised on a service, and per other program with
+open version matches (`report/programs.py`): first the weak ones, then by their highest-ranked
+match. The matches themselves are in `findings`. The same program in
 two versions on one port (two sites, two copies of a library) is two objects; a CVE that is listed
 for both versions is one finding, and counts for one of them.
 

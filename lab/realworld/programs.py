@@ -1,12 +1,13 @@
-"""Compare the versions web-product reads with what the programs say about themselves.
+"""Compare what Sussus says of web programs with what the programs say about themselves.
 
 usage: programs.py WORK_DIR PROGRAM... [--summary FILE] [--keep-images]
        programs.py --list
 
 Starts the newest image of each program on a Docker network without a route out, scans it
-with ``sussus scan`` (check web-product only) and asks the program inside the container for
-its version. Exit 1 when a program did not start, was not recognised, or was given a wrong
-version or none (docs/realworld-check.md, "Programs").
+with ``sussus scan`` (web-product and the checks of recognised programs) and asks the
+program inside the container for its version. Exit 1 when a program did not start, was not
+recognised, was given a wrong version or none, or when the checks found another weakness
+than the program has as it is started here (docs/realworld-check.md, "Programs").
 """
 
 from __future__ import annotations
@@ -37,11 +38,15 @@ class Program:
     own: tuple[str, ...]  # command in the container that prints its version
     run: tuple[str, ...] = ()  # options for docker run; {address} is its own address
     args: tuple[str, ...] = ()  # the container's command
+    # The checks of the program that must give a finding, as it is started here; no other may.
+    weak: tuple[str, ...] = ()
     # A known limit (docs/web-products.md): no version is accepted, a wrong one is not.
     limit: str = ""
     unnamed: bool = False  # with ``limit``: not being recognised is accepted as well
     network: str = NETWORK
 
+
+NOT_READ = "its version is not read"
 
 PROGRAMS = {
     "grafana": Program("Grafana", "grafana/grafana", 3000, ("grafana", "--version")),
@@ -73,15 +78,18 @@ PROGRAMS = {
     "syncthing": Program(
         "Syncthing", "syncthing/syncthing", 8384, ("syncthing", "--version"),
         ("-e", "STGUIADDRESS=0.0.0.0:8384"),
+        weak=("syncthing-no-password",),
     ),
     "portainer": Program(
-        "Portainer", "portainer/portainer-ce", 9000, ("/portainer", "--version")
+        "Portainer", "portainer/portainer-ce", 9000, ("/portainer", "--version"),
+        weak=("portainer-setup-locked",),
     ),
     "jellyfin": Program(
         "Jellyfin",
         "jellyfin/jellyfin",
         8096,
         ("sh", "-c", "/jellyfin/jellyfin --version || true"),  # prints it, then exits 1
+        weak=("jellyfin-setup-open",),
     ),
     "nextcloud": Program(
         "Nextcloud", "nextcloud", 80, ("printenv", "NEXTCLOUD_VERSION"),
@@ -114,6 +122,7 @@ PROGRAMS = {
     "traefik": Program(
         "Traefik", "traefik", 8080, ("traefik", "version"),
         args=("--api.insecure=true", "--entrypoints.web.address=:80"),
+        weak=("traefik-api-open",),
     ),
     "pihole": Program(
         "Pi-hole", "pihole/pihole", 80, ("pihole", "version"), limit="no version without a login",
@@ -123,15 +132,20 @@ PROGRAMS = {
         "Sonarr", "linuxserver/sonarr", 8989,
         ("sh", "-c", "cat /app/sonarr/package_info; ls /app/sonarr/bin/*.deps.json; "
          "grep -ao 'Sonarr.Common/[0-9.]*' /app/sonarr/bin/Sonarr.deps.json"),
+        weak=("sonarr-no-login",),
     ),
-    "plex": Program("Plex Media Server", "plexinc/pms-docker", 32400, ("cat", "/version.txt")),
+    "plex": Program(
+        "Plex Media Server", "plexinc/pms-docker", 32400, ("cat", "/version.txt"),
+        weak=("plex-unclaimed",),
+    ),
     "jupyter": Program(
         "Jupyter", "quay.io/jupyter/base-notebook", 8888,
         ("jupyter", "server", "--version"),
     ),
     "influxdb": Program("InfluxDB", "influxdb:2", 8086, ("influxd", "version")),
     "node-red": Program(
-        "Node-RED", "nodered/node-red", 1880, ("printenv", "NODE_RED_VERSION")
+        "Node-RED", "nodered/node-red", 1880, ("printenv", "NODE_RED_VERSION"),
+        weak=("node-red-no-login",),
     ),
     "vault": Program(
         # Not "vault version": this one fails when the server does not answer.
@@ -146,7 +160,9 @@ PROGRAMS = {
         # It stays on its page for the first start, which names the version.
         ("grep", "-m1", "TeamCity version", "/opt/teamcity/logs/teamcity-server.log"),
     ),
-    "ollama": Program("Ollama", "ollama/ollama", 11434, ("ollama", "--version")),
+    "ollama": Program(
+        "Ollama", "ollama/ollama", 11434, ("ollama", "--version"), weak=("ollama-no-login",)
+    ),
     "tomcat": Program("Apache Tomcat", "tomcat", 8080, ("printenv", "TOMCAT_VERSION")),
     "jenkins": Program("Jenkins", "jenkins/jenkins", 8080, ("printenv", "JENKINS_VERSION")),
     "mailpit": Program(
@@ -171,7 +187,44 @@ PROGRAMS = {
     "sabnzbd": Program(
         "SABnzbd", "linuxserver/sabnzbd", 8080,
         ("grep", "__version__", "/app/sabnzbd/sabnzbd/version.py"),
+        weak=("sabnzbd-setup-open",),
         limit="not set up, it shows its version only on the set-up page, which is not opened",
+    ),
+    "radarr": Program(
+        "Radarr", "linuxserver/radarr", 7878, ("cat", "/app/radarr/package_info"),
+        weak=("radarr-no-login",), limit=NOT_READ,
+    ),
+    "prowlarr": Program(
+        "Prowlarr", "linuxserver/prowlarr", 9696, ("cat", "/app/prowlarr/package_info"),
+        weak=("prowlarr-no-login",), limit=NOT_READ,
+    ),
+    "qbittorrent": Program(
+        "qBittorrent", "linuxserver/qbittorrent", 8080, ("qbittorrent-nox", "--version"),
+        limit="its version is on the page behind the login",
+    ),
+    "transmission": Program(
+        "Transmission", "linuxserver/transmission", 9091,
+        ("transmission-daemon", "--version"),
+        weak=("transmission-no-password",), limit=NOT_READ,
+    ),
+    "home-assistant": Program(
+        "Home Assistant", "ghcr.io/home-assistant/home-assistant:stable", 8123,
+        ("python3", "-m", "homeassistant", "--version"),
+        weak=("home-assistant-no-owner",), limit=NOT_READ,
+    ),
+    "uptime-kuma": Program(
+        "Uptime Kuma", "louislam/uptime-kuma:2", 3001,
+        ("grep", "-m1", '"version"', "/app/package.json"),
+        weak=("uptime-kuma-setup-open",), limit=NOT_READ,
+    ),
+    "heimdall": Program(
+        "Heimdall", "linuxserver/heimdall", 80, ("grep", "'version'", "/app/www/config/app.php"),
+        weak=("heimdall-no-password",), limit=NOT_READ,
+    ),
+    "calibre-web": Program(
+        "Calibre-Web", "linuxserver/calibre-web", 8083,
+        ("grep", "-m1", "STABLE_VERSION", "/app/calibre-web/cps/constants.py"),
+        weak=("calibre-web-setup-open",), limit=NOT_READ,
     ),
 }  # fmt: skip
 
@@ -199,8 +252,9 @@ def same_version(read: str, own: str) -> bool:
     return re.search(rf"(?<![0-9A-Za-z.])v?{re.escape(read)}{more}", own) is not None
 
 
-def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], str]:
-    """(titles of the web-product findings, the last line of an unfinished scan)."""
+def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[str], str]:
+    """(titles of the web-product findings, ids of the checks that found a weakness, the
+    last line of an unfinished scan)."""
     scan_id = f"RW-{key}"
     engagement = work / f"{key}.yaml"
     made = subprocess.run(
@@ -217,7 +271,7 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], str]
         capture_output=True, text=True, timeout=300, check=False,
     )  # fmt: skip
     if "Result     : completed" not in out.stdout:
-        return [], (out.stdout + out.stderr).strip()[-300:]
+        return [], set(), (out.stdout + out.stderr).strip()[-300:]
     report = work / f"report-{key}"
     subprocess.run(
         [str(SUSSUS), "report", str(engagement), *data, "--format", "json", "--lang", "en",
@@ -226,7 +280,8 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], str]
     )  # fmt: skip
     newest = max(report.glob("*.json"), key=lambda path: path.stat().st_mtime)
     findings = json.loads(newest.read_text(encoding="utf-8"))["findings"]
-    return [f["title"] for f in findings if f["plugin_id"] == "web-product"], ""
+    titles = [f["title"] for f in findings if f["plugin_id"] == "web-product"]
+    return titles, {f["plugin_id"] for f in findings} - {"web-product"}, ""
 
 
 def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
@@ -241,15 +296,15 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     address = docker("inspect", "-f", _ADDRESS, container).strip()
     named = f"{program.name} recognised"
     titles: list[str] = []
-    failed = ""
+    failed, weak = "", set[str]()
     deadline = time.monotonic() + (WAIT_LIMIT if program.limit else WAIT)
     while time.monotonic() < deadline:
         if docker("inspect", "-f", "{{.State.Running}}", container).strip() != "true":
             log = docker("logs", "--tail", "5", container, check=False, errors=True)
             return False, "", "", f"the container stopped: {log.strip()[-300:]}"
-        titles, failed = scan(work, key, address, program.port)
+        titles, weak, failed = scan(work, key, address, program.port)
         # A program that is starting has its name on the page before it answers in full.
-        if titles and (titles != [named] or program.limit):
+        if titles and (titles != [named] or program.limit) and weak == set(program.weak):
             break
         time.sleep(PAUSE)
     said = "; ".join(titles)
@@ -261,9 +316,13 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
         return False, "", said, f"it did not give its own version: {exc}"
     if not titles:
         return program.unnamed and not failed, own, said, failed or "not recognised"
+    if weak != set(program.weak):
+        found, wanted = (", ".join(sorted(ids)) or "none" for ids in (weak, program.weak))
+        return False, own, said, f"weaknesses found: {found}; expected: {wanted}"
+    said += "".join(f"; {check}" for check in program.weak)
     if titles == [named]:
         return bool(program.limit), own, said, "no version"
-    version = re.fullmatch(rf"{re.escape(program.name)} (\S+) recognised", said)
+    version = re.fullmatch(rf"{re.escape(program.name)} (\S+) recognised", "; ".join(titles))
     if version is None:
         return False, own, said, "another name"
     right = same_version(version[1], own)

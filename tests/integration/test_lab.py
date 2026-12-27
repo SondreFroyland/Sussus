@@ -99,6 +99,9 @@ PLANTED = {
     ("172.28.0.193", "ldap-anonymous-access"),  # bind refused, searches answered
     ("172.28.0.194", "ldap-anonymous-access"),  # olcRequires bind, anonymous bind
     ("172.28.0.198", "ldap-anonymous-access"),  # closed first database, open second
+    # The others of compose.d/programs.yml are not on these ports: see
+    # test_checks_of_programs_find_the_weak_ones_and_close_when_they_get_a_login.
+    ("172.28.0.207", "nextcloud-setup-open"),
 }
 NMAP_ONLY = {
     ("172.28.0.100", "smbv1-enabled"),
@@ -166,6 +169,8 @@ PRODUCT_NAMES = {
     "172.28.0.202": "Vaultwarden 1.28.0 recognised",
     "172.28.0.203": "Nextcloud 26.0.1 recognised",
     "172.28.0.204": "Vaultwarden 1.28.0 recognised",
+    "172.28.0.207": "Nextcloud 26.0.1 recognised",  # never installed
+    "172.28.0.210": "File Browser 2.63.23 recognised",
 }
 
 pytestmark = pytest.mark.skipif(
@@ -302,12 +307,13 @@ def lab() -> Iterator[None]:
     # ever started on the 24-CPU wsl-lab runner; on GitHub's 4-CPU runner (2026-12-09)
     # MariaDB missed its 30 seconds on one run and ldap-disallow its 60 on another with
     # them in the first wave. They start in a third wave, after the second, with the
-    # programs of the products family (Nextcloud installs itself at its first start).
+    # programs of the products and programs families (Nextcloud installs itself at its
+    # first start).
     services = compose("config", "--services").stdout.split()
     later = ("infra-", "elmah-", "sshauth-")
     last = (
         "ldap-", "netsvc-smb-anon", "netsvc-spooler", "netsvc-dc", "netsvc-win-replay",
-        "product-",
+        "product-", "program-",
     )  # fmt: skip
     # Each wave names its own services only: a last `up --build` of every service built
     # all 107 images again, and on GitHub's runner one of those rebuilds failed ("[ftp]
@@ -327,11 +333,10 @@ def lab() -> Iterator[None]:
 STATE: dict[str, object] = {}
 
 
-def lab_state() -> dict[str, object]:
-    """What every scan must leave unchanged: no container restarted or crashed, and
-    the data in the planted services as it was. Check families add their services."""
+def _containers(*services: str) -> dict[str, object]:
+    """When each container started, and how often; every one but the scanner by default."""
     state: dict[str, object] = {}
-    for container in compose("ps", "-q").stdout.split():
+    for container in compose("ps", "-q", *services).stdout.split():
         inspect = subprocess.run(
             ["docker", "inspect", container], capture_output=True, text=True, check=True
         )
@@ -343,6 +348,14 @@ def lab_state() -> dict[str, object]:
             info["State"]["StartedAt"],
             info["RestartCount"],
         )
+    return state
+
+
+def lab_state() -> dict[str, object]:
+    """What every scan must leave unchanged: no container restarted or crashed, and
+    the data in the planted services as it was. Check families add their services."""
+    state: dict[str, object] = {}
+    state |= _containers()
     state["redis DBSIZE"] = compose("exec", "-T", "redis", "redis-cli", "DBSIZE").stdout.strip()
     # Data and configuration the check families planted (each script only reads).
     for family, shell in (("services", "bash"), ("web", "sh")):
@@ -415,7 +428,30 @@ def lab_state() -> dict[str, object]:
         *((service, SSHAUTH_STATE) for service in SSHAUTH_SERVICES.values()),
     ):
         state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
-    return state | product_state()
+    return state | product_state() | program_state()
+
+
+# The programs family's own files. Left out is what a program writes for any visitor, the
+# health checks too: Nextcloud's form asks its own address whether data/.htaccess works
+# (the time in that file, two lines in the log), and Syncthing makes CSRF tokens.
+PROGRAM_FILES = {
+    "program-nextcloud": (
+        "/var/www/html/config /var/www/html/data ! -name .htaccess ! -name nextcloud.log"
+    ),
+    "program-node-red": "/data ! -path */node_modules/*",
+    "program-syncthing": "/var/syncthing/config/config.xml /var/syncthing/config/cert.pem",
+    "program-filebrowser": "/database /config",
+}
+
+
+def program_state() -> dict[str, object]:
+    return {
+        f"{service} files": compose(
+            "exec", "-T", service, "sh", "-c",
+            f"set -f; find {where} -type f -exec sha256sum {{}} + | sort -k2",
+        ).stdout
+        for service, where in PROGRAM_FILES.items()
+    }  # fmt: skip
 
 
 # The products family's databases, and the tables the programs write by themselves or for
@@ -423,9 +459,12 @@ def lab_state() -> dict[str, object]:
 # (it deletes old login attempts and keeps its silences every fifteen minutes or so),
 # and Nextcloud's file cache (it assembles its CSS and JavaScript at the first visit).
 PRODUCT_DATABASES = {
-    "product-grafana": (
-        "/var/lib/grafana/grafana.db",
-        {"alert_configuration_history", "server_lock", "kv_store"},
+    **dict.fromkeys(
+        ("product-grafana", "program-grafana"),
+        (
+            "/var/lib/grafana/grafana.db",
+            {"alert_configuration_history", "server_lock", "kv_store"},
+        ),
     ),
     "product-gitea": ("/data/gitea/gitea.db", set[str]()),
     "product-vaultwarden": ("/data/db.sqlite3", set[str]()),
@@ -1025,7 +1064,9 @@ def test_program_versions_their_vulnerabilities_and_a_hidden_version() -> None:
     finally:
         compose("exec", "-T", "product-twin", "sh", "/state", "a")
     assert names(report)[TWIN] == ["Vaultwarden recognised"]
-    assert TWIN not in {p["host"] for p in report["programs"]}
+    # Still in the report's table of programs, without a version and what follows from one.
+    twin = next(p for p in report["programs"] if p["host"] == TWIN)
+    assert (twin["name"], twin["version"], twin["matches"]) == ("Vaultwarden", None, 0)
     diff = _diff("/work/engagement-products.yaml", first, second)
     changes = {
         (e["host"], e["finding_id"]): (e["change"], e["reason"], e["detail"])
@@ -1047,6 +1088,112 @@ def test_program_versions_their_vulnerabilities_and_a_hidden_version() -> None:
 
 RESUME_ID = "LAB-RESUME-001"
 RESUME_RANGE = "172.28.0.10-172.28.0.40"
+
+
+PROGRAMS_ID = "LAB-PROGRAMS-001"
+# host: (port, program, version, access in the report, its finding)
+WEAK_PROGRAMS = {
+    "172.28.0.206": (3000, "Grafana", "9.5.2", "open", "grafana-anonymous-admin"),
+    "172.28.0.207": (80, "Nextcloud", "26.0.1", "setup", "nextcloud-setup-open"),
+    "172.28.0.208": (1880, "Node-RED", "3.0.2", "open", "node-red-no-login"),
+    "172.28.0.209": (8384, "Syncthing", "1.23.4", "open", "syncthing-no-password"),
+}
+CLOSED_PROGRAMS = {
+    "172.28.0.200": (3000, "Grafana", "9.5.2"),
+    "172.28.0.202": (80, "Vaultwarden", "1.28.0"),
+    "172.28.0.203": (80, "Nextcloud", "26.0.1"),
+    "172.28.0.210": (80, "File Browser", "2.63.23"),
+}
+
+
+# The reason its finding closes with, once it asks for a login.
+GETS_A_LOGIN = {"172.28.0.208": "check_ran", "172.28.0.209": "login_required"}
+
+
+def _program_logins(on: bool) -> None:
+    """Turn the login of Node-RED and Syncthing on or off (compose.d/programs.yml)."""
+    compose("exec", "-T", "program-node-red", *(("touch",) if on else ("rm", "-f")), "/data/login")
+    compose("restart", "-t", "5", "program-node-red")
+    compose("exec", "-T", "program-syncthing", "sh", "/syncthing.sh", "login" if on else "logout")
+    compose("up", "-d", "--no-recreate", "--wait", "program-node-red", "program-syncthing")
+
+
+def test_checks_of_programs_find_the_weak_ones_and_close_when_they_get_a_login() -> None:
+    """Each weak program gives its one finding, the closed ones none. With a login, Node-RED
+    closes by its check's own safe answer. Syncthing 1.23 then answers 401 to everything and
+    is no longer recognised: its finding closes by that answer."""
+    from sussus.plugins.loader import load_plugins
+    from sussus.plugins.programs import ProgramCheck
+
+    checks = {plugin.meta.id for plugin in load_plugins() if isinstance(plugin, ProgramCheck)}
+    hosts = sorted(WEAK_PROGRAMS | CLOSED_PROGRAMS)
+    engagement = subprocess.run(
+        [sys.executable, str(LAB / "make_engagement.py"), "--id", PROGRAMS_ID,
+         *(part for host in hosts for part in ("--include", host))],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    (LAB / "work" / "engagement-programs.yaml").write_text(engagement, encoding="utf-8")
+    before, files = canary_hits(), program_state()
+
+    def scan_programs() -> tuple[str, dict[str, Any]]:
+        out = scanner(
+            "sussus", "scan", "/work/engagement-programs.yaml", "--ports", "80,1880,3000,8384",
+            "--confirm-authorization", PROGRAMS_ID, "--engine", "connect",
+        ).stdout  # fmt: skip
+        assert "Result     : completed" in out, out
+        scan_id = _scan_id(out)
+        scanner(
+            "sussus", "report", "/work/engagement-programs.yaml", "--scan", scan_id,
+            "--lang", "nb", "--out", "/home/sussus/reports",
+        )  # fmt: skip
+        report = scanner("cat", f"/home/sussus/reports/{PROGRAMS_ID}-{scan_id}-nb.json").stdout
+        return scan_id, dict(json.loads(report))
+
+    def weak(report: dict[str, Any]) -> set[tuple[str, str]]:
+        return {(f["host"], f["plugin_id"]) for f in report["findings"]} & {
+            (host, check) for host in hosts for check in checks
+        }
+
+    def seen(report: dict[str, Any]) -> dict[str, tuple[int, str, str, str]]:
+        return {
+            p["host"]: (p["port"], p["name"], p["version"], p["access"]) for p in report["programs"]
+        }
+
+    first, report = scan_programs()
+    assert weak(report) == {(host, row[4]) for host, row in WEAK_PROGRAMS.items()}
+    assert seen(report) == {host: row[:4] for host, row in WEAK_PROGRAMS.items()} | {
+        host: (*row, "closed") for host, row in CLOSED_PROGRAMS.items()
+    }
+    assert program_state() == files, "a check changed a program's files"
+    log = compose("logs", "--no-color", "program-nextcloud").stdout
+    sent = [line for line in log.splitlines() if any(f" {ip} - " in line for ip in SCANNER_IPS)]
+    methods = {line.split('"')[1].split()[0] for line in sent}
+    assert any('"GET /status.php ' in line for line in sent), log[-2000:]  # positive control
+    assert methods <= {"GET", "HEAD", "OPTIONS"}, methods
+
+    try:
+        _program_logins(on=True)
+        second, report = scan_programs()
+    finally:
+        _program_logins(on=False)
+        # What this test changed is not what a scan changed.
+        before_state = STATE["before"]
+        assert isinstance(before_state, dict)
+        before_state |= _containers("program-node-red") | program_state()
+    left = {host: row for host, row in WEAK_PROGRAMS.items() if host not in GETS_A_LOGIN}
+    assert weak(report) == {(host, row[4]) for host, row in left.items()}
+    diff = _diff("/work/engagement-programs.yaml", first, second)
+    changes = {
+        e["host"]: (e["plugin_id"], e["change"], e["reason"])
+        for e in diff["entries"]
+        if e["plugin_id"] in checks
+    }
+    unchanged = ("unchanged", "")
+    assert changes == {
+        host: (row[4], *(("closed", GETS_A_LOGIN[host]) if host in GETS_A_LOGIN else unchanged))
+        for host, row in WEAK_PROGRAMS.items()
+    }
+    assert canary_hits() == before
 
 
 def test_ctrl_c_mid_scan_then_resume_finishes_the_work() -> None:

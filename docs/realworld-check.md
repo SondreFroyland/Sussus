@@ -113,17 +113,22 @@ The "only Sussus" entries are listed by the package manager too, under another s
   - Alpine, which has no security-only list in apk.
   - Module streams: no image enables one.
   - The owner's WSL runner: the jobs need KVM on GitHub's runners.
-- **Programs.** Four more jobs of 5 to 15 minutes, estimated from the times below.
+- **Programs.** Five more jobs of 5 to 15 minutes, estimated from the times below.
 - **Scheduled runs use `main`.** GitHub runs a scheduled workflow from the default branch only, so a change to the check takes effect once it is merged.
 
 ## Programs
 
 `web-product` reads the version of a program from its start page or from a fixed path
 (`docs/web-products.md`, section 4). Programs move their versions, and the recordings in the
-repository cannot show it. So four jobs (`programs`) start the newest image of each of
-33 programs, scan it, and compare the version Sussus names with the one the program
+repository cannot show it. So five jobs (`programs`) start the newest image of each of
+43 programs, scan it, and compare the version Sussus names with the one the program
 gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
 without a route out, except Pi-hole, which does not start without DNS.
+
+The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 16 of the
+programs are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
+has set up. The script lists the finding each must give (`weak`); no other may appear. That
+shows when a new version changes its weak answer. The closed answers are held by the recordings.
 
 By hand, on a machine with Docker:
 
@@ -133,8 +138,9 @@ uv run python lab/realworld/programs.py work grafana gitea
 
 The images are removed again afterwards; `--keep-images` keeps them.
 
-**It fails** when a program did not start, was not recognised, got a wrong version, or got none, and
-when the program did not give its own version. A known limit is marked in the script: with `limit`
+**It fails** when a program did not start, was not recognised, got a wrong version, or got none,
+when the checks found another weakness than the listed one, and when the program did not give its
+own version. A known limit is marked in the script: with `limit`
 no version is accepted, with `unnamed` (Vault only) not being recognised as well, a wrong version
 never. Rows for programs that need a licence, a database, the Docker socket or a
 device are listed in `tests/unit/test_realworld_programs.py`, which also holds the workflow to

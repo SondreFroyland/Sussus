@@ -303,6 +303,16 @@ def ftp_login(greeting: list[bytes], login: list[bytes]) -> ReplayContext:
             b"",
             "USER anonymous was answered with '421 Too many users'",
         ),
+        # ProFTPD's MaxClients: 530 like a refused login, but only for now.
+        (
+            b"530 Sorry, the maximum number of allowed clients (10) are already connected.\r\n",
+            b"",
+            "USER anonymous was answered with '530 Sorry, the maximum number of allowed clients "
+            "(10) are already connected.'",
+        ),
+        (b"421 Login incorrect.\r\n", b"", 0),
+        (b"430 Invalid username or password\r\n", b"221 bye\r\n", 0),
+        (b"530 Login incorrect (auth failure).\r\n", b"221 bye\r\n", 0),
         # The login reply comes only after QUIT was sent: still the login reply.
         (b"", b"230 in\r\n", 1),
         (b"", b"530 no\r\n", 0),
@@ -355,6 +365,41 @@ async def test_memcached_refusals_and_gaps(answer: bytes, refused: bool) -> None
     else:
         with pytest.raises(NoResult):
             await PLUGINS["memcached-no-auth"].run(ctx)
+
+
+def stat(key: bytes, value: bytes, status: int = 0) -> bytes:
+    m = module("memcached-no-auth")
+    size = len(key) + len(value)
+    header: bytes = m.HEADER.pack(0x81, 0x10, len(key), 0, 0, status, size, 0, 0)
+    return header + key + value
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        (stat(b"", b"Auth failure.", 0x20), 0),
+        (stat(b"pid", b"1") + stat(b"version", b"1.6.24") + stat(b"", b""), 1),
+        (stat(b"pid", b"1") + stat(b"version", b"1.6.24"), None),  # no end
+        (stat(b"pid", b"1") + stat(b"", b""), None),
+        (stat(b"", b"Unknown command", 0x81), None),
+        (stat(b"version", b"1.6.24")[:28], None),
+        (b"ERROR\r\n" * 9, None),
+        (stat(b"version", b"x" * 5000), None),
+        (b"", None),
+    ],
+)
+async def test_memcached_binary_protocol(answer: bytes, outcome: int | None) -> None:
+    class Binary(OneAnswer):
+        async def send(self, data: bytes) -> None:
+            self.answer = answer if data[:1] == b"\x80" else b""
+
+    service = Service(port=11211, proto="tcp", state="open", name="memcached")
+    ctx: Any = Binary(service, b"")
+    if outcome is None:
+        with pytest.raises(NoResult):
+            await PLUGINS["memcached-no-auth"].run(ctx)
+    else:
+        assert len(await PLUGINS["memcached-no-auth"].run(ctx)) == outcome
 
 
 @pytest.mark.parametrize("extra", [5, 9, 40])
@@ -456,6 +501,7 @@ async def test_mongodb_hostile_lengths() -> None:
         ({"ok": 0.0, "code": 13435}, {"ok": 0.0, "code": 13}, 0),
         ({"ok": 0.0, "code": 13435}, {"ok": 0.0, "code": 13436}, "code 13436"),  # recovering
         ({"ok": 0.0, "code": 11600}, None, "code 11600"),  # shutting down
+        ({"ok": 0.0, "code": "\x1b[2J plugin error"}, None, r"\(code unknown\)"),
         (None, None, "listDatabases: "),
     ],
 )
@@ -734,6 +780,31 @@ def test_telnet_parsing() -> None:
     assert m.negotiations(b"\xff\xfd\xc8") == ["DO option 200"]
     assert m.printable(b"\xff\xfd\x01login: \x1b[0m\xff\xf1") == "login: [0m"
     assert len(m.negotiations(b"\xff\xfb\x01" * 100)) == 20
+
+
+@pytest.mark.parametrize(
+    ("opening", "detection", "found"),
+    [
+        (b"\xff\xfd\x18", "table", 1),
+        (b"\xff\xfd\x18", "probed", 1),
+        # Some servers write first and negotiate after (Nmap knows them by the text).
+        (b"\r\nUser Access Verification\r\n\xff\xfb\x01Username: ", "probed", 1),
+        (b"\r\nUser Access Verification\r\n\xff\xfb\x01Username: ", "table", 0),
+        (b"\r\nUser Access Verification\r\n\r\nUsername: ", "probed", None),
+        (b"Another telnet session is in progress.\r\n", "probed", None),
+        (b"Another telnet session is in progress.\r\n", "table", 0),  # any text service
+        (b"\xff", "table", None),  # the first byte of a command
+        (b"\xff\xff\xff\xff", "table", 0),
+    ],
+)
+async def test_telnet_greetings(opening: bytes, detection: str, found: int | None) -> None:
+    ctx = first_answer("telnet", 23, opening)
+    ctx.service = ctx.service.model_copy(update={"detection": detection})
+    if found is None:
+        with pytest.raises(NoResult):
+            await PLUGINS["telnet-cleartext"].run(ctx)
+    else:
+        assert len(await PLUGINS["telnet-cleartext"].run(ctx)) == found
 
 
 async def test_telnet_requires_a_leading_command() -> None:

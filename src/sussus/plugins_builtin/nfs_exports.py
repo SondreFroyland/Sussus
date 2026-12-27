@@ -2,7 +2,8 @@
 
 Runs the safe NSE script ``nfs-showmount``, which asks rpcbind for mountd and
 reads its export list (MOUNT EXPORT). Its port rule is port 111 or a service
-named rpcbind/mountd, so the check applies there and not to 2049. Nmap's
+named rpcbind/mountd. The check applies to rpcbind only: without version detection in
+the same run, as here, the script crashes on mountd's own port (Nmap 7.94). Nmap's
 output reaches the plugin as one line ("/path host host /path2 *"): a token
 starting with "/" opens an export, the tokens after it are the clients
 allowed to mount it. "*" (exports(5): all clients) or no client at all means
@@ -132,7 +133,7 @@ class NfsExports(Plugin):
             "https://nmap.org/nsedoc/scripts/nfs-showmount.html",
             "https://man7.org/linux/man-pages/man5/exports.5.html",
         ),
-        applies_to=AppliesTo(services=("rpcbind", "mountd"), ports=(111,)),
+        applies_to=AppliesTo(services=("rpcbind",), ports=(111,)),
         requires=("nmap",),
         translations={
             "nb": LocalizedText(
@@ -177,16 +178,13 @@ class NfsExports(Plugin):
 
     async def without_a_list(self, ctx: ProbeContext) -> list[Observation]:
         """The script failed: because there is no mountd, or because it got no answer?"""
-        unlisted = "mountd gave no export list (it hangs, or its port is filtered)"
-        if ctx.service.name == "mountd":
-            raise NoResult(unlisted)
         async with ctx.tcp() as session:
             await session.send(struct.pack("!I", 0x80000000 | len(DUMP_CALL)) + DUMP_CALL)
             programs = registered_programs(await read_record(session))
         if programs is None:
             return self.no_answer(ctx.service, "rpcbind did not list its programs")
         if MOUNTD in programs:
-            raise NoResult(unlisted)
+            raise NoResult("mountd gave no export list (it hangs, or its port is filtered)")
         return []
 
 

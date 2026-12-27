@@ -191,6 +191,10 @@ async def test_another_service_found_by_its_answer_is_no_gap() -> None:
     # there, "nothing came back" says that it is not Redis; a name from the port table,
     # or none, says nothing.
     redis = PLUGINS["redis-no-auth"]
+    # The exception: Nmap calls MongoDB "http" when it goes by its answer to a browser.
+    service = Service(port=27017, name="http", detection="probed")
+    result = await check(PLUGINS["mongodb-no-auth"], service, Net("silent"), Http(None))
+    assert verdict(result) == ("no_result", 0)
     for name, detection, status in (
         ("ssh", "probed", "ran"),
         ("redis", "probed", "no_result"),

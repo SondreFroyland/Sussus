@@ -20,6 +20,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -224,13 +225,18 @@ class MongoDbNoAuth(Plugin):
                     listing = await command(session, LIST_DBS_SECONDARY, 3)
         except NoReplyError as exc:
             # MongoDB before 3.6 does not know OP_MSG and closes the connection.
+            if ctx.service.name == "http":
+                # What Nmap calls MongoDB when it goes by the text that a browser gets
+                # there (4.4 in the lab), so the name does not speak against MongoDB.
+                raise NoResult(f"{asked}: {exc}") from exc
             return self.no_answer(ctx.service, f"{asked}: {exc}")
         databases = listing.get("databases") if listing is not None else None
         if listing is None or listing.get("ok") != 1 or not isinstance(databases, list):
             code = listing.get("code") if listing is not None else None
             if code == UNAUTHORIZED:
                 return []  # access control is on
-            return self.no_answer(ctx.service, f"listDatabases failed (code {code})")
+            shown = code if isinstance(code, int) else "unknown"
+            return self.no_answer(ctx.service, f"listDatabases failed (code {shown})")
         names = sorted(str(d.get("name", "")) for d in databases if isinstance(d, dict))
         version = info.get("version") if info.get("ok") == 1 else None
         shown = version if isinstance(version, str) and version.isprintable() else "unknown"

@@ -42,8 +42,13 @@ _LINE = re.compile(rb"^([1-5][0-9]{2})([ -])(.*)$")
 # vsftpd's "530 Non-anonymous sessions must use encryption." does: "anonymous" is treated
 # as any other user there.
 _WANTS_TLS = re.compile(
-    r"(?<!non-anonymous sessions must use )\b(?:tls|ssl|auth|encryption)\b", re.I
+    r"(?<!non-anonymous sessions must use )\b(?:tls|ssl|(?-i:AUTH)|encryption)\b", re.I
 )
+# ProFTPD sends "530 Sorry, the maximum number of allowed clients (10) are already
+# connected.": a refusal of the moment, not of the account.
+_FULL = re.compile(r"\b(?:maximum|too many)\b", re.I)
+# Some servers use 421 or 430 for a wrong password.
+_WRONG = re.compile(r"\b(?:incorrect|invalid)\b", re.I)
 
 
 def parse_reply(data: bytes) -> tuple[int, list[str], int] | bool | None:
@@ -174,7 +179,9 @@ class FtpAnonymous(Plugin):
         if reply is None:
             return self.no_answer(ctx.service, f"no answer after {sent[-1]}")
         if reply[0] != 230:
-            if 500 <= reply[0] <= 599 and not _WANTS_TLS.search(" ".join(reply[1])):
+            text = " ".join(reply[1])
+            refused = 500 <= reply[0] <= 599 or (reply[0] in (421, 430) and _WRONG.search(text))
+            if refused and not _WANTS_TLS.search(text) and not _FULL.search(text):
                 return []  # the anonymous login was refused
             return self.no_answer(ctx.service, f"{sent[0]} was answered with {shown(reply)}")
         excerpt = "\n".join(greeting[1][:5] + reply[1][:10])

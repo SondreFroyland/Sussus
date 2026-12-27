@@ -1,0 +1,41 @@
+id: netdata-no-login
+program: Netdata
+name: Netdata asks for no login
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Netdata shows its measurements to everyone. They tell which programs, users, disks and containers
+  the machine has, and when it is busy, which helps someone who looks for a way in. Netdata is open
+  like this from the first start.
+remediation: >-
+  In netdata.conf, under [web], set "bind to" to 127.0.0.1, or "allow dashboard from" to the
+  addresses that need it. In newer versions "bearer token protection = yes" asks for a login with
+  Netdata Cloud instead. The machine must then be connected to Netdata Cloud.
+references:
+  - https://learn.netdata.cloud/docs/netdata-agent/configuration/securing-agents
+nb:
+  name: Netdata ber ikke om innlogging
+  description: >-
+    Netdata viser målingene sine til alle. De forteller hvilke programmer, brukere, disker og
+    containere maskinen har, og når den er travel, og det hjelper den som leter etter en vei inn.
+    Netdata er åpen slik fra første start.
+  remediation: >-
+    I netdata.conf, under [web]: sett "bind to" til 127.0.0.1, eller "allow dashboard from" til
+    adressene som trenger det. I nyere versjoner ber "bearer token protection = yes" om innlogging
+    med Netdata Cloud i stedet. Da må maskinen være koblet til Netdata Cloud.
+access: open
+summary: Netdata gave its description of the machine to a visitor who is not logged in.
+ask: /api/v1/info
+weak: [all, [status, 200], [list, mirrored_hosts]]
+# 412: only for those who are logged in. 451, or 403 in older versions: not from this address.
+safe:
+  - any
+  - [all, [status, 412, 451], [has, body, You need to be authorized to access this resource]]
+  - - at
+    - /
+    - - all
+      - [status, 403]
+      - [has, server, Netdata Embedded HTTP Server]
+      - [has, body, You are not allowed to access this resource]
+secret: true

@@ -1,0 +1,54 @@
+id: wordpress-setup-open
+program: WordPress
+name: WordPress' set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  WordPress still sends visitors to its installation page. The first one to go through it becomes
+  the administrator, and an administrator can put programs of their own on the server as a plugin.
+  Without the file wp-config.php that visitor also chooses the database, and it can be their own. In
+  a test in 2022 a new site on the internet was taken over like this four minutes after it got its
+  certificate. A new site holds nothing yet. One that was in use also ends up here if it loses
+  wp-config.php or its database is emptied.
+remediation: >-
+  Finish the installation and choose a strong password. If wp-config.php names a database that you
+  do not know, someone else chose it: start again with new files. If the site was in use, restore
+  wp-config.php and the database instead. If it is not in use, remove it.
+references:
+  - https://developer.wordpress.org/advanced-administration/before-install/howto-install/
+  - https://smitka.me/2022/07/01/wordpress-installer-attack-race/
+nb:
+  name: Oppsettet av WordPress ble aldri fullført
+  description: >-
+    WordPress sender fortsatt besøkende til installasjonssiden. Den første som går gjennom den, blir
+    administrator, og en administrator kan legge egne programmer på serveren som et tillegg. Uten
+    filen wp-config.php velger den besøkende også databasen, og det kan være en egen. I en test i
+    2022 ble et nytt nettsted på internett overtatt slik fire minutter etter at det fikk
+    sertifikatet sitt. Et nytt nettsted har ingenting i seg ennå. Et som var i bruk, havner også her
+    hvis det mister wp-config.php eller databasen blir tømt.
+  remediation: >-
+    Fullfør installasjonen og velg et sterkt passord. Hvis wp-config.php viser til en database du
+    ikke kjenner, har noen andre valgt den: begynn på nytt med nye filer. Var nettstedet i bruk,
+    gjenoppretter du wp-config.php og databasen i stedet. Fjern det hvis det ikke er i bruk.
+access: setup
+summary: WordPress sent the visitor to its installation page.
+# A proxy with a login in front of /wp-admin/ closes the installer too. The start page does not
+# show it, and the installer itself is not asked for.
+ask: /wp-admin/
+weak:
+  - all
+  - [at, /, [redirect, '/wp-admin/(setup-config|install)\.php(\?|$)']]
+  - [not, [status, 401, 403]]
+# All of these come from a WordPress that has found its tables. The last is its own address: asked
+# by another name it sends the visitor there.
+safe:
+  - at
+  - /
+  - - any
+    - [has, header, 'rel="https://api.w.org/"']
+    - [all, [status, 200], [re, generator, '(?m)^WordPress( \d|$)']]
+    - [redirect, '/wp-login\.php(\?|$)']
+    - - all
+      - [has, header, "X-Redirect-By: WordPress"]
+      - [not, [re, location, '/wp-admin/(setup-config|install)\.php']]

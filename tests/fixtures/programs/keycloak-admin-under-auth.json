@@ -1,0 +1,243 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.11",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:8080/",
+    "status": 302,
+    "headers": [
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ],
+     [
+      "location",
+      "/auth"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "0"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/auth",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:8080/auth",
+    "status": 303,
+    "headers": [
+     [
+      "location",
+      "http://172.18.0.11:8080/auth/"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "0"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/auth/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:8080/auth/",
+    "status": 302,
+    "headers": [
+     [
+      "location",
+      "http://172.18.0.11:8080/auth/admin/"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "0"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/auth/admin/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:8080/auth/admin/",
+    "status": 302,
+    "headers": [
+     [
+      "location",
+      "http://172.18.0.11:8080/auth/admin/master/console/"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "0"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "53"
+     ]
+    ],
+    "body": "PGh0bWw+PGJvZHk+PGgxPlJlc291cmNlIG5vdCBmb3VuZDwvaDE+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Keycloak",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "keycloak-no-admin": "safe"
+   }
+  },
+  "note": "Keycloak 26.8 under /auth with an administrator"
+ }
+}

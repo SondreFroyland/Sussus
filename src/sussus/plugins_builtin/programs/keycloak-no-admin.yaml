@@ -1,0 +1,47 @@
+id: keycloak-no-admin
+program: Keycloak
+name: Keycloak lets strangers create its first administrator
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Keycloak has no administrator, and shows the form that makes one. The first visitor to fill it in
+  controls the service that other programs use for logging in. Keycloak means to show the form only
+  to a visitor on the machine itself. Something there, such as a proxy that does not pass on the
+  visitor's address, makes others look like one.
+remediation: >-
+  Create the administrator now, in the form or, since version 26, with "kc.sh bootstrap-admin user"
+  while Keycloak is stopped. The variable KC_BOOTSTRAP_ADMIN_USERNAME helps only the first time that
+  Keycloak starts. Let the proxy send X-Forwarded-For. If the server is not in use, remove it.
+references:
+  - https://www.keycloak.org/server/bootstrap-admin-recovery
+  - https://www.keycloak.org/server/reverseproxy
+nb:
+  name: Keycloak lar fremmede opprette den første administratoren
+  description: >-
+    Keycloak har ingen administrator, og viser skjemaet som oppretter en. Den første besøkende som
+    fyller det ut, styrer tjenesten som andre programmer bruker til innlogging. Det er meningen at
+    Keycloak bare viser skjemaet til en besøkende på maskinen selv. Noe på den, for eksempel en
+    proxy som ikke sender med adressen til den besøkende, får andre til å se slik ut.
+  remediation: >-
+    Opprett administratoren nå, i skjemaet eller, fra versjon 26, med "kc.sh bootstrap-admin user"
+    mens Keycloak er stoppet. Variabelen KC_BOOTSTRAP_ADMIN_USERNAME hjelper bare første gang
+    Keycloak starter. La proxyen sende X-Forwarded-For. Fjern serveren hvis den ikke er i bruk.
+access: setup
+summary: Keycloak shows the form that creates its first administrator.
+weak:
+  - all
+  - [status, 200]
+  - [has, body, 'name="stateChecker"']
+  - [has, body, 'name="passwordConfirmation"']
+# Without an administrator, but not for this visitor, is safe too.
+safe:
+  - any
+  - [redirect, '^(/auth)?/admin/$']  # 24 and later, with an administrator
+  - [all, [status, 200], [has, body, Local access required]]  # and without
+  # Before 24: the welcome page, with a link to the console and, if it is to be made, the form.
+  - - all
+    - [status, 200]
+    - [has, body, '<div class="welcome-primary-link">']
+    - [not, [has, body, 'name="stateChecker"']]
+secret: true

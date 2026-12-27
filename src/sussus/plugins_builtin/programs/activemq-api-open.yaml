@@ -1,0 +1,32 @@
+id: activemq-api-open
+program: Apache ActiveMQ
+name: ActiveMQ's message API asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:L
+cwe: [CWE-306, CWE-1188]
+description: >-
+  ActiveMQ's web interface for messages, under /api/, answers without a login although the console
+  asks for one. Anyone can read, send and delete messages through it, and empty whole queues through
+  Jolokia, which is there too. Versions 6.0.0 to 6.1.1 are shipped like this (CVE-2024-32114).
+remediation: >-
+  Upgrade to ActiveMQ 6.1.2 or later. If you keep an old conf/jetty.xml, let the login cover every
+  path: in the bean securityConstraintMapping, set pathSpec to "/", and restart.
+references:
+  - https://activemq.apache.org/security-advisories.data/CVE-2024-32114-announcement.txt
+nb:
+  name: Meldingsgrensesnittet til ActiveMQ ber ikke om innlogging
+  description: >-
+    Webgrensesnittet for meldinger i ActiveMQ, under /api/, svarer uten innlogging selv om konsollen
+    ber om det. Hvem som helst kan lese, sende og slette meldinger gjennom det, og tømme hele køer
+    gjennom Jolokia, som også ligger der. Versjon 6.0.0 til 6.1.1 leveres slik (CVE-2024-32114).
+  remediation: >-
+    Oppgrader til ActiveMQ 6.1.2 eller nyere. Beholder du en gammel conf/jetty.xml, må innloggingen
+    dekke alle stier: sett pathSpec til "/" i securityConstraintMapping, og start på nytt.
+access: open
+summary: ActiveMQ listed its message interface without a login.
+# Only the list of what is there. A GET further in takes a message off its queue.
+ask: /api/
+weak: [all, [status, 200], [has, title, "Directory: /api/"]]
+safe: [all, [status, 401], [hasi, www-authenticate, 'realm="activemqrealm"']]
+unless: [activemq-console-open]
+after_refusal: true

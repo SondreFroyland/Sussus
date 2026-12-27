@@ -1,0 +1,151 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.9",
+ "hostnames": [],
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:3000/",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install"
+     ],
+     [
+      "set-cookie",
+      "lang=removed; Path=/; Max-Age=2147483647"
+     ],
+     [
+      "set-cookie",
+      "i_like_gogs=removed; Path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "_csrf=removed; Path=/; Domain=localhost; Expires=Mon, 28 Dec 2026 12:10:22 GMT; HttpOnly"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:10:22 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwiPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:3000/favicon.ico",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install"
+     ],
+     [
+      "set-cookie",
+      "lang=removed; Path=/; Max-Age=2147483647"
+     ],
+     [
+      "set-cookie",
+      "i_like_gogs=removed; Path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "_csrf=removed; Path=/; Domain=localhost; Expires=Mon, 28 Dec 2026 12:10:22 GMT; HttpOnly"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:10:22 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwiPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Gogs",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "gogs-setup-open": "setup"
+   }
+  },
+  "note": "Gogs 0.14.4, installation page never submitted"
+ }
+}

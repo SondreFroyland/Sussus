@@ -1,0 +1,34 @@
+id: influxdb-1-no-login
+program: InfluxDB
+name: InfluxDB 1 asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  InfluxDB takes queries without a login. Anyone who reaches it can read, change and delete every
+  database, or make themselves administrator. InfluxDB 1 is open like this until a login is turned
+  on, and also with a login turned on for as long as no administrator exists.
+remediation: >-
+  Create an administrator (CREATE USER ... WITH ALL PRIVILEGES), set auth-enabled = true under
+  [http] in influxdb.conf and restart. Give every program that uses the database a user of its own.
+  Where only the machine itself needs it, set bind-address to 127.0.0.1:8086.
+references:
+  - https://docs.influxdata.com/influxdb/v1/administration/authentication_and_authorization/
+nb:
+  name: InfluxDB 1 ber ikke om innlogging
+  description: >-
+    InfluxDB tar imot spørringer uten innlogging. Den som når den, kan lese, endre og slette alle
+    databaser, eller gjøre seg selv til administrator. InfluxDB 1 er åpen slik til innlogging er
+    slått på, og også med innlogging slått på så lenge det ikke finnes noen administrator.
+  remediation: >-
+    Opprett en administrator (CREATE USER ... WITH ALL PRIVILEGES), sett auth-enabled = true under
+    [http] i influxdb.conf og start på nytt. Gi hvert program som bruker databasen, en egen bruker.
+    Der bare maskinen selv trenger den, setter du bind-address til 127.0.0.1:8086.
+access: open
+summary: InfluxDB answered a request to its query address without asking for a login.
+# Without a query: it says that the query is missing, or that a login is.
+ask: /query
+weak: [all, [status, 400], [json, error, 'missing required parameter "q"']]
+# Its own 401 names its version, also when "realm" was changed. That of a proxy does not.
+safe: [all, [status, 401], [has, header, "X-Influxdb-Version:"], [field, error]]
+versions: {below: "2"}

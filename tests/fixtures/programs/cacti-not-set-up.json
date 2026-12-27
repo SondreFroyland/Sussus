@@ -1,0 +1,169 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.4",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.72",
+  "extra_info": "",
+  "os_hint": "Debian",
+  "banner": "HTTP/1.1 302 Found Server: Apache/2.4.72 (Debian)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.72:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4/",
+    "status": 302,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:31:19 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "last-modified",
+      "Sun, 27 Dec 2026 12:31:19 GMT"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' ; style-src 'self' 'unsafe-inline' ; img-src 'self' data: blob: ; font-src 'self' ; connect-src 'self' ; frame-src 'self' ; frame-ancestors 'self'; worker-src 'self' ; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self';"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "cross-origin-resource-policy",
+      "same-origin"
+     ],
+     [
+      "p3p",
+      "CP=\"CAO PSA OUR\""
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "referrer-policy",
+      "strict-origin-when-cross-origin"
+     ],
+     [
+      "permissions-policy",
+      "camera=(), geolocation=(), interest-cohort=(), microphone=(), payment=(), usb=()"
+     ],
+     [
+      "cache-control",
+      "no-store, no-cache, must-revalidate"
+     ],
+     [
+      "set-cookie",
+      "Cacti=removed; path=/; HttpOnly; SameSite=Strict"
+     ],
+     [
+      "expires",
+      "Thu, 19 Nov 1981 08:52:00 GMT"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "location",
+      "/install/"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:31:19 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "content-length",
+      "312"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiAiaHR0cDovL3d3dy53My5vcmcvVFIvaHRtbDQvc3RyaWN0LmR0ZCI+CjxodG1sPjxoZWFkPgo8dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+CjwvaGVhZD48Ym9keT4KPGgxPk5vdCBGb3VuZDwvaDE+CjxwPlRoZSByZXF1ZXN0ZWQgVVJMIHdhcyBub3QgZm91bmQgb24gdGhpcyBzZXJ2ZXIuPC9wPgo8aHI+CjxhZGRyZXNzPkFwYWNoZS8yLjQuNzIgKERlYmlhbikgU2VydmVyIGF0IDE3Mi4xOC4wLjQgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Cacti",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "cacti-setup-open": "setup"
+   }
+  },
+  "note": "Cacti 1.2.31 from its own archive, at /, just started: never set up"
+ }
+}

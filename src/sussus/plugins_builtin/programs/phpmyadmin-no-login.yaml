@@ -1,0 +1,37 @@
+id: phpmyadmin-no-login
+program: phpMyAdmin
+name: phpMyAdmin logs everyone in to the database
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  phpMyAdmin has a database login in its own settings and uses it for every visitor. Anyone who
+  opens the page can read, change and delete whatever that database user can. If that is root, it is
+  every database on the server.
+remediation: >-
+  Set auth_type to "cookie" in config.inc.php and remove user and password from it. With the
+  container image, remove PMA_USER and PMA_PASSWORD instead. Then change that database password, and
+  look for database users you did not create.
+references:
+  - https://docs.phpmyadmin.net/en/latest/setup.html#config-authentication-mode
+nb:
+  name: phpMyAdmin logger alle inn i databasen
+  description: >-
+    phpMyAdmin har en databaseinnlogging i sine egne innstillinger og bruker den for alle besøkende.
+    Den som åpner siden, kan lese, endre og slette alt som den databasebrukeren har tilgang til. Er
+    det root, gjelder det alle databasene på serveren.
+  remediation: >-
+    Sett auth_type til "cookie" i config.inc.php, og fjern bruker og passord derfra. Med
+    container-imaget fjerner du PMA_USER og PMA_PASSWORD i stedet. Bytt deretter det
+    databasepassordet, og se etter databasebrukere du ikke har laget selv.
+access: open
+summary: phpMyAdmin says that a visitor who gave no password is logged in.
+weak: [all, [status, 200], [has, body, "logged_in:true,is_https:"]]
+# With a login in its settings that the database refuses it also says false: that is no answer.
+safe:
+  - all
+  - [has, body, "logged_in:false,is_https:"]
+  - - any
+    - [all, [status, 200], [has, body, 'name="pma_username"']]
+    - [all, [status, 401], [has, body, 'auth_type:"http"']]
+secret: true

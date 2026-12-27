@@ -1,0 +1,40 @@
+id: drupal-setup-open
+program: Drupal
+name: Drupal's set-up looks unfinished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Drupal sends visitors to its installer. The first one to go through it becomes the administrator.
+  They need no access to your database: the installer also takes one on another machine, or keeps
+  everything in a file (SQLite). A new site holds nothing yet. One that was in use also ends up here
+  if its database is emptied or it loses the file settings.php.
+remediation: >-
+  Finish the installation and choose a strong password. If the site was in use, restore settings.php
+  and the database instead. If it is not in use, remove it.
+references:
+  - https://www.drupal.org/docs/getting-started/installing-drupal
+nb:
+  name: Oppsettet av Drupal ser ikke ut til å være fullført
+  description: >-
+    Drupal sender besøkende til installasjonsprogrammet. Den første som går gjennom det, blir
+    administrator. Vedkommende trenger ikke tilgang til databasen din: installasjonsprogrammet
+    godtar også en på en annen maskin, eller legger alt i en fil (SQLite). Et nytt nettsted har
+    ingenting i seg ennå. Et som var i bruk, havner også her hvis databasen blir tømt eller det
+    mister filen settings.php.
+  remediation: >-
+    Fullfør installasjonen og velg et sterkt passord. Var nettstedet i bruk, gjenoppretter du
+    settings.php og databasen i stedet. Fjern det hvis det ikke er i bruk.
+access: setup
+summary: Drupal sent the visitor to its installer.
+weak: [redirect, '/core/install\.php(\?|$)']
+# With an empty database Drupal names itself in the redirect to its installer too.
+safe:
+  - all
+  - [not, [redirect, '/core/install\.php']]
+  - [not, [re, location, '/core/install\.php']]
+  - - any
+    - [has, generator, Drupal]
+    - [re, header, "(?m)^X-Generator: Drupal"]
+    - [re, header, "(?m)^X-Drupal-(Dynamic-)?Cache:"]
+confidence: probable

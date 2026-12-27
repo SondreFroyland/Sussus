@@ -1,0 +1,34 @@
+id: freshrss-no-login
+program: FreshRSS
+name: FreshRSS' login is switched off
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:L
+cwe: [CWE-306]
+description: >-
+  FreshRSS runs without a login, so every visitor is its administrator. They can read and change the
+  feeds, the users and the settings. If a login page stands in front of FreshRSS, the scan got past
+  it.
+remediation: >-
+  Open Administration, Authentication, choose "Web form" and save. If your user has no password, set
+  one first with "./cli/update-user.php --user NAME --password PASSWORD" in the folder of FreshRSS.
+  If a proxy handles the login, choose "HTTP" there instead, and let nothing else reach FreshRSS.
+references:
+  - https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html
+nb:
+  name: Innloggingen i FreshRSS er slått av
+  description: >-
+    FreshRSS kjører uten innlogging, så alle besøkende er administrator. De kan lese og endre
+    strømmene, brukerne og innstillingene. Står det en innloggingsside foran FreshRSS, kom
+    skanningen forbi den.
+  remediation: >-
+    Åpne Administration, Authentication, velg "Web form" og lagre. Har brukeren din ikke noe
+    passord, setter du ett først med "./cli/update-user.php --user NAVN --password PASSORD" i mappen
+    til FreshRSS. Håndterer en proxy innloggingen, velger du "HTTP" der i stedet, og sørger for at
+    ingenting annet når FreshRSS.
+access: open
+summary: FreshRSS says that it uses no login.
+weak: [all, [status, 200], [has, body, '"auth_type":"none"']]
+# With "form", the owner may still let everyone read the articles: then there is no login page.
+safe: [all, [has, body, '"auth_type":"form"'], [has, body, '<body class="formLogin"']]
+unless: [freshrss-setup-open]
+secret: true

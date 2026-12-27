@@ -1,0 +1,173 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.21",
+ "hostnames": [],
+ "service": {
+  "port": 8200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.21:8200/",
+    "status": 307,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/ui/"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:08:54 GMT"
+     ],
+     [
+      "content-length",
+      "40"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL3VpLyI+VGVtcG9yYXJ5IFJlZGlyZWN0PC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/ui/",
+   "headers": {},
+   "follow_redirects": false,
+   "error": "ConnectionError"
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/sys/health",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.21:8200/v1/sys/health",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:08:54 GMT"
+     ],
+     [
+      "content-length",
+      "390"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJpbml0aWFsaXplZCI6dHJ1ZSwic2VhbGVkIjpmYWxzZSwic3RhbmRieSI6ZmFsc2UsInBlcmZvcm1hbmNlX3N0YW5kYnkiOmZhbHNlLCJyZXBsaWNhdGlvbl9wZXJmb3JtYW5jZV9tb2RlIjoiZGlzYWJsZWQiLCJyZXBsaWNhdGlvbl9kcl9tb2RlIjoiZGlzYWJsZWQiLCJzZXJ2ZXJfdGltZV91dGMiOjE3OTgzNzMzMzQsInZlcnNpb24iOiIyLjIuMyIsImVudGVycHJpc2UiOmZhbHNlLCJjbHVzdGVyX25hbWUiOiJ2YXVsdC1jbHVzdGVyLTgyNjRhMGQxIiwiY2x1c3Rlcl9pZCI6IjlkNDk5NTc5LWU4YjgtZTJkOS0xNjUxLWU2ZjY4MDA5YzU5ZCIsImVjaG9fZHVyYXRpb25fbXMiOjAsImNsb2NrX3NrZXdfbXMiOjAsInJlcGxpY2F0aW9uX3ByaW1hcnlfY2FuYXJ5X2FnZV9tcyI6MH0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/sys/seal-status",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "vault-dev-mode",
+   "response": {
+    "url": "http://172.18.0.21:8200/v1/sys/seal-status",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:08:54 GMT"
+     ],
+     [
+      "content-length",
+      "297"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ0eXBlIjoic2hhbWlyIiwiaW5pdGlhbGl6ZWQiOnRydWUsInNlYWxlZCI6ZmFsc2UsInQiOjEsIm4iOjEsInByb2dyZXNzIjowLCJub25jZSI6IiIsInZlcnNpb24iOiIyLjIuMyIsImJ1aWxkX2RhdGUiOiIyMDI2LTEyLTIxVDEyOjQzOjU2WiIsIm1pZ3JhdGlvbiI6ZmFsc2UsImNsdXN0ZXJfbmFtZSI6InZhdWx0LWNsdXN0ZXItODI2NGEwZDEiLCJjbHVzdGVyX2lkIjoiOWQ0OTk1NzktZThiOC1lMmQ5LTE2NTEtZTZmNjgwMDljNTlkIiwicmVjb3Zlcnlfc2VhbCI6ZmFsc2UsInN0b3JhZ2VfdHlwZSI6ImlubWVtIn0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "HashiCorp Vault",
+     "2.2.3"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "vault-not-initialised": "safe",
+    "vault-dev-mode": "open"
+   }
+  },
+  "note": "Vault 2.2.3, newest image as shipped: development mode"
+ }
+}

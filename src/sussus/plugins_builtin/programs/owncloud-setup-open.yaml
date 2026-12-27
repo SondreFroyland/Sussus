@@ -1,0 +1,40 @@
+id: owncloud-setup-open
+program: ownCloud
+name: ownCloud's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  ownCloud still shows its installation page. The first visitor to submit it becomes the
+  administrator. A new server holds nothing yet. One that was in use also ends up here if it loses
+  the file config.php.
+remediation: >-
+  Finish the installation and choose a strong password for the administrator. If the server was in
+  use, restore config/config.php instead. If it is not in use, remove it.
+references:
+  - https://doc.owncloud.com/server/10.16/admin_manual/installation/installation_wizard.html
+nb:
+  name: Oppsettet av ownCloud ble aldri fullført
+  description: >-
+    ownCloud viser fortsatt installasjonssiden. Den første som sender den inn, blir administrator.
+    En ny server har ingenting i seg ennå. En som var i bruk, havner også her hvis den mister filen
+    config.php.
+  remediation: >-
+    Fullfør installasjonen og velg et sterkt passord for administratoren. Var serveren i bruk,
+    gjenoppretter du config/config.php i stedet. Fjern den hvis den ikke er i bruk.
+access: setup
+summary: ownCloud still shows its installation page.
+ask: /status.php
+weak:
+  - at
+  - /
+  - - all
+    - [status, 200]
+    - [has, body, 'name="install" value="true"']
+    - [has, body, 'name="adminlogin"']
+# It refuses names it does not trust only once it is installed: its page links to this help.
+safe:
+  - any
+  - [at, /, [has, body, '<form method="post" name="login"']]
+  - [at, /, [all, [status, 400], [has, body, "go.php?to=admin-untrusted-domain"]]]
+  - [all, [status, 200], [json, installed, true], [field, versionstring]]

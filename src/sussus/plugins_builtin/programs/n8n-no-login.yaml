@@ -1,0 +1,43 @@
+id: n8n-no-login
+program: n8n
+name: n8n asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  This old n8n asks for no login: its user management is switched off, or it is so old that it has
+  none. Every visitor has the owner's rights: every workflow, every stored login, and programs on
+  the server through a workflow. If a login page stands in front of n8n, the scan came past it.
+remediation: >-
+  Upgrade n8n, and create the owner account when it asks for one. From n8n 1.0 the login can no
+  longer be switched off. Until then let no one else reach it. If N8N_USER_MANAGEMENT_DISABLED is
+  set, you can also remove it, restart, and create the owner account.
+references:
+  - https://docs.n8n.io/deploy/host-n8n/configure-n8n/user-management
+nb:
+  name: n8n ber ikke om innlogging
+  description: >-
+    Denne gamle n8n-en ber ikke om innlogging: brukerhåndteringen er slått av, eller versjonen er så
+    gammel at den ikke har noen. Alle besøkende har eierens rettigheter: alle arbeidsflyter, alle
+    lagrede innlogginger, og programmer på serveren gjennom en arbeidsflyt. Står det en
+    innloggingsside foran n8n, kom skanningen forbi den.
+  remediation: >-
+    Oppgrader n8n, og opprett eierkontoen når programmet ber om det. Fra og med n8n 1.0 kan
+    innloggingen ikke lenger slås av. Sørg for at ingen andre når serveren inntil da. Er
+    N8N_USER_MANAGEMENT_DISABLED satt, kan du også fjerne den, starte på nytt og opprette
+    eierkontoen.
+access: open
+summary: n8n answered a visitor without a login, and says that it has none.
+ask: /rest/settings
+weak:
+  - any
+  - [json, data.userManagement.enabled, false]
+  # Versions from before there were users. With a login of its own (basic auth), or that of a
+  # proxy, this path is refused.
+  - - all
+    - [field, data.versionCli]
+    - [field, data.endpointWebhook]
+    - [not, [field, data.userManagement]]
+# With it on, a skipped set-up is open too and looks the same as a finished one.
+safe: null
+versions: {below: "1.0"}

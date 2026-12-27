@@ -1,7 +1,7 @@
 # The rows for the weakness checks (P3)
 
-Status: **approved 2026-12-27**. P3a is built, and its table says what the checks do now; the exact conditions are
-in `src/sussus/plugins_builtin/programs/`. P3b is still the plan. The design, and the questions for the owner, are
+Status: **approved 2026-12-27**. P3a and P3b are built, and their tables say what the checks do now; the exact conditions are
+in `src/sussus/plugins_builtin/programs/`. The design, and the questions for the owner, are
 in [`web-weaknesses.md`](web-weaknesses.md).
 
 *Extra* is requests beyond what `web-product` sends. *As shipped* is a program just started from its container
@@ -10,7 +10,6 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 
 | Mark | Meaning |
 |---|---|
-| C | not compared before and after, or only in part: must be done before the row is written |
 | K | its login covers every path, so a 401 on `/` closes the finding |
 | L | asked also when another path of the program answered 401 |
 | N | no safe answer exists or is known |
@@ -61,43 +60,43 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | Program | Weak when | Weak answer | Safe answer | Extra | Severity | As shipped | Marks |
 |---|---|---|---|---|---|---|---|
 | Gitea | set-up not finished | `/`: `page-content install` and `name="db_passwd"` | the ordinary start page | 0 | Critical | set-up | S |
-| Gitea | no user yet: the first to register is administrator | `/user/sign_up` has `name="retype"`, and `/api/v1/users/search?limit=1&page=100000` has `X-Total-Count: 0` | `/user/sign_up` without `name="retype"`, or a count of 1 or more | 2 | Critical | closed | P |
+| Gitea | no user yet: the first to register is administrator | `/user/sign_up` has `name="retype"`, and `/api/v1/users/search?limit=1&page=100000` has `X-Total-Count: 0` | `/user/sign_up` without `name="retype"` and without a link to `/user/oauth2/`, or a count of 1 or more | 2 | Critical | set-up, when `INSTALL_LOCK` skips the installer | P S |
 | Forgejo | set-up not finished | as Gitea | as Gitea | 0 | Critical | set-up | S |
-| Forgejo | no user yet | as Gitea | as Gitea | 2 | Critical | closed | C P |
+| Forgejo | no user yet | as Gitea | as Gitea | 2 | Critical | as Gitea | P S |
 | Gogs | set-up not finished | `/` redirects to `/install`, with Gogs's cookie | `/` 200 with that cookie | 0 | Critical | set-up | |
 | TeamCity | first start not finished, or no administrator | `/`: `FIRST_START_SCREEN`, or "no administrator account" | 401 "Authentication required" | 0 | Critical | set-up | |
 | TeamCity | guest login on | `/login.html` links to `/guestLogin.html` (never asked for) | `/login.html` without the link | 1 | High | closed | L |
-| n8n | no owner yet | `/rest/settings`: `showSetupOnFirstLoad` true | false, and no field `userManagement.enabled` | 0 | Critical | set-up | |
-| n8n before 1.0 | user management switched off | `userManagement.enabled` false | none known | 0 | Critical | closed | C N V |
+| n8n | no owner yet | `/rest/settings`: `showSetupOnFirstLoad` true | false, without the field `userManagement.enabled`, and `previewMode` not true | 0 | Critical | set-up | |
+| n8n before 1.0 | asks for no login | `userManagement.enabled` false, or no `userManagement` (before n8n had users) | none known | 0 | Critical | open in 0.150 | N V |
 | Metabase | set-up not finished | `/`: `has-user-setup` false | true | 0 | Critical | set-up | S |
-| Superset | visitors are administrators | the login page: role `Admin` (2.1.0: `common.menu_data.menu` has `Security`) | role `Public` only (2.1.0: that menu is empty) | 0 | Critical | closed | S |
-| SonarQube | login not required | `/api/authentication/validate`: `valid` true | `valid` false | 1 | High | closed | |
-| SonarQube | anyone can create projects | `/api/users/current`: not logged in, with global permissions | an empty list, or 401 | 1 | High | closed | |
-| Nexus | anonymous reading | `/service/rest/internal/ui/user`: `anonymous`, and `/service/rest/v1/repositories` not empty | 401 or 403 on the first | 2 | Medium | open in 3.50, closed in 3.99 | C S |
-| Jupyter | no token or password | `/api/status` 200 | 403 | 1 | Critical | closed | |
-| Redis Insight | reachable (it has no login), with databases saved | `/api/databases` 200, a list that is not empty | none | 1 | Critical | closed | N S |
-| Redis Insight | reachable, nothing saved in it | the same with an empty list | none | 1 (shared) | Medium | open | N |
-| Netdata | no login | `/api/v1/info` 200 | 412 or 451 | 1 | Medium | open | C S |
-| Alertmanager | no login: alarms can be silenced | `/api/v2/status` 200 | 401 | 1 | Medium | open | C K S |
-| InfluxDB 1 | no login, or no administrator yet | `/query` without a query: 400 | 401 | 1 | Critical | open | V |
+| Superset | visitors are administrators | the login page: role `Admin` with rights, the right `can_add` on users, or `List Users` in the menu | role `Public` without rights, or an empty menu on a page that names no roles | 0 | Critical | closed | S |
+| SonarQube | anyone can create projects | `/api/authentication/validate`: `valid` true, and `/api/users/current` has global permissions | `valid` false, or an empty list | 1 or 2 | High | open before 8.6 | |
+| SonarQube | login not required | `/api/authentication/validate`: `valid` true | `valid` false | 1 (shared) | High | closed; stays open when upgraded from before 8.6 | |
+| Nexus | anonymous reading | `/service/rest/internal/ui/user` 200 without a login, and `/service/rest/v1/repositories` not empty | 401 or 403 with `X-Siesta-FaultId` on the first | 2 | Medium | open in 3.50 and 3.75, closed in 3.99 | S |
+| Jupyter | no token or password | `/api/status` 200 | 403 with `message` and `reason` | 1 | Critical | closed | |
+| Redis Insight | reachable (it has no login), with databases saved | `/api/databases` (version 1: `/api/instance/`) 200, a list that is not empty | the same with an empty list | 1 or 2 | Critical | closed | S |
+| Redis Insight | reachable, nothing saved in it | the same with an empty list | none | shared | Medium | open | N |
+| Netdata | no login | `/api/v1/info` 200 | 412 or 451, or its own 403 on `/` (1.38) | 1 | Medium | open | S |
+| Alertmanager | no login: alarms can be silenced | `/api/v2/status` 200 | none: with its login it is not recognised | 1 | Medium | open | K N S |
+| InfluxDB 1 | no login, or no administrator yet | `/query` without a query: 400 | 401 with `X-Influxdb-Version` and a JSON error | 1 | Critical | open | V |
 | InfluxDB 2 | set-up not finished | `/api/v2/setup`: `allowed` true | false | 1 | Critical | set-up | V |
-| Vault | not initialised | `/v1/sys/health`: `initialized` false | true | 0 | Critical | set-up, with a configuration of its own | C |
-| Vault | development mode | `/v1/sys/seal-status`: `storage_type` `inmem` | another storage | 1 | Medium | open | C P |
+| Vault | not initialised | `/v1/sys/health`: `initialized` false | true | 0 | Critical | set-up, with a configuration of its own | |
+| Vault | development mode | `/v1/sys/seal-status`: `storage_type` `inmem` or one of its kinds | another storage, and more than one key | 1 | Medium | open | P |
 | ActiveMQ | console without a login | `/admin/index.jsp` 200 with the console's title | 401 | 1 | Critical | closed | L S |
-| ActiveMQ | message API without a login (CVE-2024-32114) | `/api/` 200 | 401 | 1 | Critical | open in 6.0.0 to 6.1.1 | C L |
-| Mailpit | no login | `/` 200 | 401 | 0 | Medium | open | K |
-| Keycloak | no administrator, and strangers see the form | `/` has the form with `id="password"` | `/` redirects to `/admin/`, or says local access is required | 0 | Critical | closed | S |
-| ownCloud | set-up not finished | `/` has `name="install"` | `/status.php`: `installed` true | 0 | Critical | installs itself | |
-| phpMyAdmin | logs in to the database by itself | `/`: `logged_in` true | the login form | 0 | Critical | closed | S |
-| pgAdmin 4 | desktop mode, no login | `/` redirects to `/browser/`, which answers 200 | redirect to `/login`, or `/` is the login page (8.1 with login by the web server) | 0 | Critical | closed | |
+| ActiveMQ | message API without a login (CVE-2024-32114) | `/api/` 200 | 401 | 1 | Critical | open in 6.0.0 to 6.1.1 | L |
+| Mailpit | no login | `/api/v1/webui` 200 with `MessageRelay.Enabled` | none: with its login it is not recognised | 1 | Medium | open | K N S |
+| Keycloak | no administrator, and strangers see the form | `/` has `name="stateChecker"` and `name="passwordConfirmation"` | `/` redirects to `/admin/`, says local access is required, or (before 24) links to the console without the form | 0 | Critical | closed | S |
+| ownCloud | set-up not finished | `/` has `name="install"` with the value `true`, and `adminlogin` | the login form, its 400 for a name it does not trust, or `/status.php`: `installed` true | 0 | Critical | installs itself | |
+| phpMyAdmin | logs in to the database by itself | `/`: `logged_in:true` | `logged_in:false` with the login form, or its own 401 (`auth_type:"http"`) | 0 | Critical | closed | S |
+| pgAdmin 4 | desktop mode, no login | `/` redirects to `/browser/`, which answers 200 | redirect to `/login` | 0 | Critical | closed | |
 | Roundcube | installer left on: it shows the passwords | the login page has `id="login-addon"` with the warning | the login page without it | 0 | High | closed | P |
-| FreshRSS | set-up not finished | `/i/`: title `Installation`, and no `auth_type` | `/i/` has `auth_type` | 0 | Critical | set-up | |
-| FreshRSS | login switched off | `/i/`: `auth_type` `none` | `form` | 0 | High | closed | S |
-| Cacti | set-up not finished, default password likely in use | `/` redirects to `/install/` (not followed) | title "Login to Cacti" | 0 | High | set-up | P |
-| WordPress | set-up not finished | `/` redirects to `/wp-admin/setup-config.php` or `install.php` (not followed) | `/` 200 with WordPress's generator | 0 | Critical | set-up | |
-| Drupal | set-up not finished | `/` redirects to `/core/install.php` (not followed) | a page with Drupal's generator | 0 | Critical | set-up | P |
-| Joomla | set-up not finished | `/` redirects to `/installation/index.php` (not followed) | a page with Joomla's generator | 0 | High | set-up | P |
-| GLPI | set-up not finished | a link to `install/install.php` | a form to `/front/login.php` | 0 | Critical | set-up | P |
+| FreshRSS | set-up not finished | `/i/`: the installer's list of steps, and no `auth_type` | `/i/` has `auth_type` | 0 | Critical | set-up | S |
+| FreshRSS | login switched off | `/i/`: `auth_type` `none` | `form`, and the page is the login form | 0 | High | closed | S |
+| Cacti | set-up not finished, default password likely in use | `/` redirects to `/install/` (not followed) | the login form (`loginBody`, `login_username`) | 0 | High | set-up | P |
+| WordPress | set-up not finished | `/` redirects to `/wp-admin/setup-config.php` or `install.php`, and `/wp-admin/` is not 401 or 403 | its generator tag, `Link` header or `X-Redirect-By`, or a redirect to `wp-login.php` | 1, only when weak | Critical | set-up | |
+| Drupal | set-up not finished | `/` redirects to `/core/install.php` (not followed) | a page with Drupal's generator or its cache headers | 0 | Critical | set-up | P |
+| Joomla | set-up not finished | `/` redirects to `/installation/index.php`, whose title is that of the installer | a page with Joomla's generator, or 403 with the installer's title | 0 | Critical | set-up | P |
+| GLPI | set-up not finished | a link to `install/install.php`; in 9.5 and 10.0 a redirect to it, and `/status.php` says that GLPI is not configured | a form to `/front/login.php` | 0 or 1 | Critical | set-up | P |
 
 Notes:
 
@@ -129,7 +128,32 @@ Notes:
   tells.
 - **Titles and texts** were seen in English only. Where a page has a sign that is not text for people, the row uses
   that.
-- **Not run yet, and needed before the row is written:** Keycloak 20 with an administrator.
+
+Seen while P3b was built (every program run in its newest version and an older one, open and closed):
+
+- **Joomla** is Critical, not High as in the plan: its container images switch off the proof of access that a
+  Joomla installed from the files asks for, and nothing tells the two apart. In 3.10 and 4.4 anyone can go through
+  the installer again as long as the folder `installation` is there; 5.4 and 6.2 refuse (403).
+- **A 401 on one path alone is a proxy's**, unless the answer carries a sign of the program. That is why Alertmanager,
+  Mailpit and Redis Insight have no safe answer, and Jupyter, InfluxDB 1 and Nexus need one.
+- **Gitea and Forgejo:** the first user is administrator also when they log in through GitHub or another service.
+  Version 1.20 does not show such a login on a closed sign-up page, and is then called safe although nobody has
+  registered.
+- **n8n** 3.7.6 with `N8N_PREVIEW_MODE=true` says that it needs no set-up although it has no owner.
+- **SonarQube** answers 401 on `/api/users/current` when it asks for a login, so the path that never does is asked
+  first: a 401 stops what else is asked of a program.
+- **TeamCity** whose first start was left at the page for the database or the licence is open to a visitor, but gives
+  "cannot tell": the licence page also comes in an upgrade, where a token is asked for. A restart brings it back to
+  the page that is reported.
+- **Vault** without its web page (`ui` is false unless the configuration says otherwise) names itself nowhere on `/`,
+  so nothing is said of it. A server that was set up with a single key gives "cannot tell" for development mode.
+- **Roundcube** with the installer on and no configuration answers "Internal Error" on `/`, and nothing names it. With
+  a login on `/installer/` alone the warning is still on its login page, and is still reported.
+- **Drupal and GLPI** behind a proxy that guards only `/core` or `/install` are reported although a visitor cannot
+  finish the set-up. No page that Sussus may ask for shows it.
+- **Superset** 2.1 in another language than English has its menu past the 128 KB that Sussus reads: "cannot tell".
+- **In a sub folder** (`/jupyter/`, `/git/`) only what `/` leads to is seen. A row that asks for a path of its own asks
+  at the root, and says "cannot tell". The same goes for the rows of P3a.
 
 Seen while P3a was built:
 
@@ -165,13 +189,17 @@ Seen while P3a was built:
 Done in P3a: Sonarr, Radarr and Prowlarr when they ask for a login and in older versions, AdGuard Home 1.0's login,
 the start page of Pi-hole 4 and 5 by address, Transmission and Plex when they refuse the visitor, Uptime Kuma behind
 a status page, Traefik 1.7, qBittorrent 4.1 and with VueTorrent, SABnzbd when it refuses the name or the network,
-and the ports 9696, 19999 and 5540. Left for P3b:
+and the ports 9696, 19999 and 5540. Done in P3b:
 
 - **Before they are set up:** WordPress, Drupal and Joomla. The redirect from `/` names them.
 - **After they are set up:** WordPress and Joomla, by their generator tag, as `web-app-versions` reads it today.
-  Without this the safe answer is never seen, and a finding never closes.
-- **Redis Insight 2.42.0** has another title (`RedisInsight`).
-- **Vault 2.2.3** sends an empty page to a client that does not take compressed answers.
+  Without this the safe answer is never seen, and a finding never closes. Keycloak from 24 with an administrator, by
+  the redirect to its console, for the same reason.
+- **Redis Insight 2.42.0** has another title (`RedisInsight`); **GLPI** 9.5 and 10.0 before the set-up, and a FreshRSS
+  whose owner gave it another name.
+- **Vault 2.2.3** sends an empty page to a client that does not take compressed answers. It is named by where `/`
+  leads and two headers.
+- **Versions:** Netdata, TeamCity in use, Forgejo, and Nexus behind a proxy.
 
 ## Cannot be told with a GET that Sussus may send
 

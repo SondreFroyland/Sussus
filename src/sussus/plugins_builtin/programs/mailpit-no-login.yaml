@@ -1,0 +1,35 @@
+id: mailpit-no-login
+program: Mailpit
+name: Mailpit asks for no login
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Mailpit opens without a login. Anyone who reaches it can read and delete all the mail it has
+  caught. It is made for test mail, but links that reset a password and real addresses can end up
+  there. Mailpit is open like this from the first start.
+remediation: >-
+  Turn on a login with MP_UI_AUTH_FILE, or publish the port on 127.0.0.1 only. If it is not in use,
+  remove it.
+references:
+  - https://mailpit.axllent.org/docs/configuration/http/
+nb:
+  name: Mailpit ber ikke om innlogging
+  description: >-
+    Mailpit åpner uten innlogging. Den som når den, kan lese og slette all e-post den har fanget
+    opp. Den er laget for test-e-post, men lenker som nullstiller passord, og ekte adresser kan
+    havne der. Mailpit er åpen slik fra første start.
+  remediation: >-
+    Slå på innlogging med MP_UI_AUTH_FILE, eller publiser porten bare på 127.0.0.1. Fjern den hvis
+    den ikke er i bruk.
+access: open
+summary: Mailpit gave its settings to a visitor who is not logged in.
+# What its page asks for first: nothing of the mail. It names the mail server that Mailpit passes
+# mail on to, if one is set. (/api/v1/info makes Mailpit look for a new version on the internet.)
+ask: /api/v1/webui
+weak: [all, [status, 200], [field, MessageRelay.Enabled]]
+# With its login on, the start page answers 401 too, and nothing names Mailpit any more. A 401 on
+# this path alone is that of a proxy.
+safe: null
+login_covers_all: {since: "0", unread: true}
+secret: true

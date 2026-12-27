@@ -133,35 +133,78 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
     marks = {
         "K": {c.meta.id for c in CHECKS if c.spec.login_covers_all},
         "L": {c.meta.id for c in CHECKS if c.spec.after_refusal},
+        "N": {c.meta.id for c in CHECKS if c.spec.safe is None},
         "P": {c.meta.id for c in CHECKS if c.spec.confidence is Confidence.PROBABLE},
         "S": {c.meta.id for c in CHECKS if reads_a_secret(c)},
     }
     assert marks == {
-        "K": {"syncthing-no-password"},
-        "L": {"pi-hole-5-no-password", "pi-hole-no-password"},
-        "P": {"calibre-web-setup-open", "plex-no-login"},
+        "K": {"alertmanager-no-login", "mailpit-no-login", "syncthing-no-password"},
+        "L": {
+            "activemq-api-open",
+            "activemq-console-open",
+            "pi-hole-5-no-password",
+            "pi-hole-no-password",
+            "teamcity-guest-login",
+        },
+        "N": {
+            "alertmanager-no-login",
+            "mailpit-no-login",
+            "n8n-no-login",
+            "ollama-no-login",
+            "redis-insight-no-login",
+        },
+        "P": {
+            "cacti-setup-open",
+            "calibre-web-setup-open",
+            "drupal-setup-open",
+            "forgejo-no-user",
+            "gitea-no-user",
+            "glpi-setup-open",
+            "joomla-setup-open",
+            "plex-no-login",
+            "roundcube-installer-open",
+            "vault-dev-mode",
+        },
         "S": {
+            "activemq-console-open",
             "adguard-home-no-login",
+            "alertmanager-no-login",
             "dozzle-no-login",
             "dozzle-no-login-control",
+            "forgejo-no-user",
+            "forgejo-setup-open",
+            "freshrss-no-login",
+            "freshrss-setup-open",
+            "gitea-no-user",
+            "gitea-setup-open",
             "grafana-anonymous-admin",
             "grafana-anonymous-read",
+            "keycloak-no-admin",
+            "mailpit-no-login",
+            "metabase-setup-open",
+            "netdata-no-login",
+            "nexus-anonymous-read",
             "nextcloud-setup-open",
+            "phpmyadmin-no-login",
             "plex-no-login",
             "plex-unclaimed",
             "qbittorrent-no-login",
+            "redis-insight-databases",
             "sabnzbd-no-password",
             "sabnzbd-setup-open",
+            "superset-public-admin",
             "syncthing-no-password",
             "traefik-rest-open",
             "vaultwarden-admin-open",
         },
     }
-    table = ROWS.read_text("utf-8").partition("## P3a")[2].partition("\n## P3b")[0]
-    letters = [row.split("|")[-2].split() for row in table.splitlines() if row.startswith("| ")]
+    tables = ROWS.read_text("utf-8").partition("## P3a")[2].partition("\n## Recognition")[0]
+    rows = [row for row in tables.splitlines() if row.startswith("| ")]
+    letters = [row.split("|")[-2].split() for row in rows if not row.startswith("| Program ")]
+    assert len(letters) == len(CHECKS)
     for letter, checks in marks.items():
         assert sum(letter in row for row in letters) == len(checks), letter
-    (syncthing,) = (c for c in CHECKS if c.spec.login_covers_all)
+    (syncthing,) = (c for c in CHECKS if c.meta.id == "syncthing-no-password")
     covers = syncthing.spec.login_covers_all
     assert covers is not None and covers.hold("1.23.4") and not covers.hold("1.26.0")
 

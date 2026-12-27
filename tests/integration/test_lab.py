@@ -160,8 +160,8 @@ TRUE_OF_TWINS = {
 # What web-product must call these hosts; a host that is not listed may have a name
 # (it is printed), but none of these.
 PRODUCT_NAMES = {
-    "172.28.0.74": "Tomcat recognised",
-    "172.28.0.76": "Tomcat recognised",
+    "172.28.0.74": "Apache Tomcat 9.0.97 recognised",
+    "172.28.0.76": "Apache Tomcat 9.0.97 recognised",
     "172.28.0.150": "Apache CouchDB recognised",
     "172.28.0.151": "Apache CouchDB recognised",
     "172.28.0.152": "Apache CouchDB recognised",

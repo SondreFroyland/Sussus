@@ -33,6 +33,9 @@ CLASS_IN = 1
 FLAG_QR, FLAG_AA, FLAG_RD, FLAG_RA = 0x8000, 0x0400, 0x0100, 0x0080
 MAX_POINTERS = 16
 MAX_ANSWERS = 10
+# FORMERR, NOTIMP, REFUSED: Unbound refuses a client with a bare header, without the
+# question (seen with 1.19).
+NO_QUESTION = (1, 4, 5)
 QUESTION = b"\x07example\x03com\x00" + struct.pack("!2H", TYPE_A, CLASS_IN)
 
 
@@ -77,6 +80,8 @@ def parse_response(msg: bytes) -> tuple[int, int, list[str]]:
     ident, flags, qdcount, ancount, _, _ = struct.unpack("!6H", msg[:12])
     if ident != QUERY_ID or not flags & FLAG_QR or (flags >> 11) & 0xF != 0:
         raise Malformed("not a response to this query")
+    if qdcount == ancount == 0 and flags & 0xF in NO_QUESTION:
+        return flags, 0, []
     # The question must be echoed exactly (names compare case-insensitively).
     end = 12 + len(QUESTION)
     if qdcount != 1 or msg[12:end].lower() != QUESTION:

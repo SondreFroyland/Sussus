@@ -246,6 +246,11 @@ ANSWERS = [
     (record(server_hello()), ("hello", 0x0301, 0xC013)),
     (record(b"\x02\x28", ctype=21), ("alert", 0, 40)),
     (record(b"\x02", ctype=21), ("alert", 0, 0)),
+    # A warning (OpenSSL sends unrecognized_name so) is followed by the real answer ...
+    (record(b"\x01\x70", ctype=21) + record(server_hello()), ("hello", 0x0301, 0xC013)),
+    (record(b"\x01\x70", ctype=21) + record(b"\x02\x28", ctype=21), ("alert", 0, 40)),
+    (record(b"\x01\x70", ctype=21), ("closed", 0, 0)),
+    (record(b"\x01\x00", ctype=21), ("alert", 0, 0)),  # ... except close_notify
     (b"", ("closed", 0, 0)),
     (b"HTTP/1.1 400 Bad Request\r\n\r\n", ("not-tls", 0, 0)),
     (b"SSH-2.0-OpenSSH_9.2\r\n", ("not-tls", 0, 0)),

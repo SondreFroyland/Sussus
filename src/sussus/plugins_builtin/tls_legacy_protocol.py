@@ -179,6 +179,8 @@ async def read_answer(session: Session, deadline: datetime) -> tuple[str, int, i
             return ("timeout", 0, 0)
         if len(fragment) < length:
             return ("malformed", 0, 0)
+        if header[0] == ALERT and length == 2 and fragment[0] == 1 and fragment[1] != 0:
+            continue  # a warning, not a close: some servers send one about the name, then go on
         if header[0] == ALERT:
             return ("alert", 0, fragment[1] if length >= 2 else 0)
         handshake += fragment

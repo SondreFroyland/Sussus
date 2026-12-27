@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "plugin": "dns-open-resolver",
+ "address": "10.77.0.2",
+ "hostname": null,
+ "service": {
+  "port": 53,
+  "proto": "tcp",
+  "state": "open",
+  "name": "domain",
+  "product": "",
+  "version": "",
+  "extra_info": "generic dns response: REFUSED",
+  "os_hint": "",
+  "banner": "(generic dns response: REFUSED)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AB1TcwEAAAEAAAAAAAAHZXhhbXBsZQNjb20AAAEAAQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "AAw="
+    },
+    {
+     "op": "read_exactly",
+     "max": 12,
+     "data": "U3OBBQAAAAAAAAAA"
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Recorded in a network namespace (not the lab): Unbound 1.19.2 with its default access control answers a client it does not serve with a bare header, REFUSED and no question."
+ }
+}

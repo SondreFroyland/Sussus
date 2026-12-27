@@ -707,10 +707,24 @@ async def test_resolver_flags(
         b"",
     ],
 )
-async def test_resolver_hostile_answers(reply: bytes) -> None:
+async def test_resolver_unreadable_answers(reply: bytes) -> None:
     # No finding, and no "not an open resolver" either.
     with pytest.raises(NoResult, match="answer to the query"):
         await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply))
+
+
+@pytest.mark.parametrize(
+    ("rcode", "refused"),
+    [(1, True), (4, True), (5, True), (0, False), (2, False), (3, False)],
+)
+async def test_a_refusal_may_leave_out_the_question(rcode: int, refused: bool) -> None:
+    # Unbound answers a client it does not serve with the header alone.
+    ctx = resolver_ctx(message(RESOLVER.QUERY_ID, 0x8180 | rcode, b"", []))
+    if refused:
+        assert await PLUGINS["dns-open-resolver"].run(ctx) == []
+    else:
+        with pytest.raises(NoResult):
+            await PLUGINS["dns-open-resolver"].run(ctx)
 
 
 def test_resolver_question_is_case_insensitive() -> None:

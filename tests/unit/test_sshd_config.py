@@ -118,8 +118,13 @@ def test_a_file_that_was_not_read_before_the_value_is_named() -> None:
     # The directory itself, the drop-in command that did not run, and another Include.
     assert unread(set_here, DropIns([], [D]))["permitrootlogin"] == D
     assert unread(set_here, None)["permitrootlogin"] == f"{D}/*.conf"
-    crypto = "PermitRootLogin no\nInclude /etc/crypto-policies/x.config\n"
-    assert unread(crypto, DropIns()).keys() == {"passwordauthentication", "permitemptypasswords"}
+    other = "PermitRootLogin no\nInclude /etc/ssh/x.config\n"
+    assert unread(other, DropIns()).keys() == {"passwordauthentication", "permitemptypasswords"}
+    # Red Hat's stock drop-in includes algorithm lists only, before the main file's values.
+    crypto = "Include /etc/crypto-policies/back-ends/opensshserver.config\n"
+    stock = DropIns([(f"{D}/50-redhat.conf", crypto)])
+    assert unread(set_here, stock) == {}
+    assert unread("Include /etc/crypto-policies/../ssh/x.config\n", DropIns()) != {}
     # An Include inside a Match block for some users does not decide the general value.
     assert unread("Match User x\nInclude /etc/ssh/other.conf\n", DropIns()) == {}
     assert unread(set_here, DropIns()) == {}

@@ -46,6 +46,7 @@ def finding(
     via: str = "",
     title: str = "A finding",
     epss: float | None = None,
+    component: str = "",
 ) -> Finding:
     return Finding(
         id=Finding.new_id(host, proto, port, plugin_id),
@@ -59,6 +60,7 @@ def finding(
         confidence=Confidence.CONFIRMED,
         evidence=Evidence(summary="seen"),
         via=via,
+        component=component,
         epss=epss,
         first_seen=NOW,
         last_seen=NOW,
@@ -82,6 +84,12 @@ def host(*ports: int | Service, complete: bool = True, engine: str = "nmap") -> 
         complete=complete,
         engine=engine,
     )
+
+
+def web_service(name: str, *products: str) -> Service:
+    """A web server that shows ``products`` ("vendor:product:version") as CPEs."""
+    cpes = tuple(f"cpe:2.3:a:{product}:*:*:*:*:*:*:*" for product in products)
+    return Service(port=80, name="http", product=name, cpe23=cpes)
 
 
 def snapshot(
@@ -383,7 +391,7 @@ class TestCoverageRules:
     def test_a_component_match_needs_the_same_product_reported_again(self) -> None:
         """PHP hidden with expose_php=Off, WordPress still in the generator tag: the check
         reported a version, and not PHP's."""
-        php, wordpress = "cpe:php:php", "cpe:wordpress:wordpress"
+        php, wordpress = "php:php", "wordpress:wordpress"
         runs = [run(MATCH_PLUGIN_ID, port=80), run("web-app-versions", port=80)]
         old_match = finding(MATCH_PLUGIN_ID, port=80, via="web-app-versions")
         for seen, was, reason, detail in (
@@ -413,8 +421,7 @@ class TestCoverageRules:
         """``ServerTokens Minor``: "Apache/2.4" is in no range NVD lists."""
 
         def httpd(version: str, product: str = "apache:http_server") -> Host:
-            cpe = f"cpe:2.3:a:{product}:{version}:*:*:*:*:*:*:*"
-            return host(Service(port=80, name="http", version=version, cpe23=(cpe,)))
+            return host(web_service(product, f"{product}:{version}"))
 
         f = finding(MATCH_PLUGIN_ID, port=80)
         runs = [run(MATCH_PLUGIN_ID, port=80)]
@@ -423,6 +430,45 @@ class TestCoverageRules:
         assert (entry.reason, entry.detail) == (reason, detail)
         other = snapshot("new", hosts=[httpd("2", "f5:nginx")], runs=runs)
         assert gone(old, other).reason == "check_ran"  # another product took the port
+
+    @pytest.mark.parametrize(
+        ("about", "after", "reason", "detail"),
+        [
+            # What Nmap 7.94 reports for "Apache", "Apache/2.4" and nothing, with
+            # "X-Powered-By: PHP/8.2.7" as before.
+            ("apache:http_server", "httpd php:php:8.2.7", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", "httpd php:php:2.4", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", " php:php:8.2.7", "check_not_run", "no version of {} seen"),
+            ("", "httpd php:php:8.2.7", "check_not_run", "no version of apache:http_server seen"),
+            ("php:php", "httpd php:php:8.2.9", "check_ran", ""),
+            ("php:php", "httpd php:php:9", "check_ran", ""),
+            (
+                "php:php",
+                "httpd php:php:2.4",  # Apache's version in PHP's place
+                "check_not_run",
+                "less of the version seen: 8.2.7 -> 2.4",
+            ),
+            # The header is gone, or PHP is: Sussus cannot tell.
+            (
+                "php:php",
+                "httpd apache:http_server:2.4.62",
+                "check_not_run",
+                "no version of {} seen",
+            ),
+            ("php:php", "nginx f5:nginx:1.27.5", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", "nginx f5:nginx:1.27.5", "check_ran", ""),
+        ],
+    )
+    def test_one_product_of_a_service_does_not_speak_for_another(
+        self, about: str, after: str, reason: str, detail: str
+    ) -> None:
+        f = finding(MATCH_PLUGIN_ID, port=80, component=about)
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        before = web_service("httpd", "apache:http_server:2.4.49", "php:php:8.2.7")
+        old = snapshot("old", findings=[f], hosts=[host(before)])
+        name, _, cpe = after.partition(" ")
+        entry = gone(old, snapshot("new", hosts=[host(web_service(name, cpe))], runs=runs))
+        assert (entry.reason, entry.detail) == (reason, detail.format(about))
 
     @pytest.mark.parametrize(
         ("check", "had", "has", "missing"),
@@ -463,6 +509,50 @@ class TestCoverageRules:
         [entry] = [e for e in diff_scans(old, new).entries if e.change is not Change.NEW]
         assert entry.reason == ("no_database" if missing else "check_ran")
         assert entry.detail == missing
+
+    def test_an_older_copy_of_the_database_closes_nothing(self) -> None:
+        def info(**synced: str) -> dict[str, Any]:
+            states = [
+                {"source": s, "last_success": f"{at}T00:00:00+00:00"} for s, at in synced.items()
+            ]
+            return {"checks_enabled": True, "ports": "top-1000", "vulndb": states}
+
+        f = finding(MATCH_PLUGIN_ID, port=80)
+        hosts = [host(web_service("httpd", "apache:http_server:2.4.62"))]
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        old = snapshot("old", findings=[f], info=info(nvd="2026-12-01", eol="2026-12-01"))
+        for new, reason, detail in (
+            (
+                info(nvd="2026-06-01"),
+                "no_database",
+                "nvd from 2026-06-01, the older scan's from 2026-12-01",
+            ),
+            (info(nvd="2026-12-01", eol="2026-06-01"), "check_ran", ""),  # eol is not its source
+            (info(nvd="2026-12-20"), "check_ran", ""),
+        ):
+            entry = gone(old, snapshot("new", hosts=hosts, runs=runs, info=new))
+            assert (entry.reason, entry.detail) == (reason, detail)
+
+    def test_a_component_is_judged_by_the_database_its_check_had(self) -> None:
+        """An interrupted scan without a database, then ``db sync`` and a resume."""
+        when = "2026-12-01T00:00:00+00:00"
+        base: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+        base["vulndb"] = [{"source": "eol", "last_success": when}]
+        check, php = "web-app-versions", "php:php"
+        f = finding(EOL_PLUGIN_ID, port=80, via=check, component=php)
+        hosts = [host(web_service("httpd", "apache:http_server:2.4.62"))]
+        runs = [run(p, port=80) for p in (EOL_PLUGIN_ID, check)]
+        seen = [finding(check, port=80, component=php)]
+        old = snapshot("old", findings=[f], info=base)
+        for during, reason in (
+            ({}, "no_database"),
+            ({"eol": when}, "check_ran"),
+            (None, "check_ran"),
+        ):
+            info = base if during is None else base | {"component_sources": during}
+            new = snapshot("new", findings=seen, hosts=hosts, runs=runs, info=info)
+            [entry] = [e for e in diff_scans(old, new).entries if e.change is not Change.NEW]
+            assert entry.reason == reason, during
 
     def test_a_closed_database_list_does_not_close_an_open_couchdb_database(self) -> None:
         assert couchdb_no_auth.OPEN_TITLES == diff._COUCHDB_OPEN_TITLES
@@ -1015,6 +1105,29 @@ def test_ssh_rules() -> None:
     assert entry.change is Change.CLOSED
     # A kernel finding closes once the newer scan matched the running kernel.
     assert ssh_gone(ssh_finding(package="linux"), ssh_record()).change is Change.CLOSED
+
+
+def test_ssh_findings_need_advisories_as_new_as_the_older_scans() -> None:
+    def info(**synced: str) -> dict[str, Any]:
+        return {"vulndb": [{"source": s, "last_success": at} for s, at in synced.items()]}
+
+    upstream = finding("ssh-package-upstream-fix", port=None, via="ssh:rpm")
+    cases = [
+        (ssh_finding(), info(debian="2026-06-01"), "no_database"),
+        (ssh_finding("kernel-reboot-pending"), info(debian="2026-06-01"), "no_database"),
+        (ssh_finding(), info(debian="2026-12-02", eol="2026-06-01"), "check_ran"),
+        (ssh_finding("os-eol"), info(debian="2026-06-01", eol="2026-12-01"), "check_ran"),
+        (ssh_finding("os-eol"), info(debian="2026-12-01"), "no_database"),
+        (upstream, info(redhat="2026-06-01"), "no_database"),
+    ]
+    was = info(debian="2026-12-01", eol="2026-12-01", redhat="2026-12-01")
+    for old_finding, now, reason in cases:
+        commands = [*ssh_record()["commands"], {"id": "rpm", "exit_status": 0}]
+        matching = ssh_record()["matching"] | {"upstream_fixes": []}
+        record = ssh_record(commands=commands, matching=matching)
+        new = dataclasses.replace(snapshot("new", info=now), ssh_hosts={HOST: record})
+        entry = gone(snapshot("old", findings=[old_finding], info=was), new)
+        assert entry.reason == reason, (old_finding.plugin_id, now)
 
 
 def test_red_hat_fallback_rule_su() -> None:

@@ -31,6 +31,9 @@ from typing import Any
 
 STOCK_DROPINS = "/etc/ssh/sshd_config.d/*.conf"
 MAIN_FILE = "/etc/ssh/sshd_config"
+# Red Hat's family includes a file from here. ``update-crypto-policies`` writes it, and it
+# holds algorithms only, so it cannot decide a keyword Sussus looks at.
+CRYPTO_POLICIES = "/etc/crypto-policies/"
 MAX_LINES = 50_000
 MAX_KEPT = 200
 MAX_TEXT = 160
@@ -225,6 +228,8 @@ class _Reader:
 
     def _not_read(self, path: str, match: str) -> None:
         """``path`` stands here in the configuration and was not read."""
+        if path.startswith(CRYPTO_POLICIES) and ".." not in path.split("/"):
+            return
         if match in ("", "all"):
             for keyword in DEFAULTS.keys() - self._decided:
                 self.config.unread_before.setdefault(keyword, _clean(path))

@@ -23,7 +23,14 @@ from sussus.findings.models import (
     Reference,
     Severity,
 )
-from sussus.matching.eol import eol_finding, observed, packaged_by, plain, versioned_cpes
+from sussus.matching.eol import (
+    eol_finding,
+    observed,
+    packaged_by,
+    plain,
+    product_key,
+    versioned_cpes,
+)
 from sussus.matching.versions import compare, in_range
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
@@ -438,6 +445,7 @@ def _cve_finding(
         epss=epss[0] if epss is not None and 0 <= epss[0] <= 1 else None,
         confidence=Confidence.POSSIBLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
+        component=product_key(cpe),
         description=description,
         remediation=(
             f"Upgrade {product} to a release in which {match.cve_id} is fixed, or install the"

@@ -9,6 +9,8 @@ import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 import yaml
@@ -20,7 +22,9 @@ from sussus.discovery.models import Host
 from sussus.engagement.web import WebLevel
 from sussus.report.html import render_html
 from sussus.report.model import WebReduced, build_report
+from sussus.service.scan import ScanSession
 from sussus.store.db import EngagementStore
+from sussus.vulndb.db import VulnDb
 from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 runner = CliRunner()
@@ -280,21 +284,29 @@ def test_ctrl_c_then_resume_through_the_cli(
 
     store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
     pending = [(t.target, t.stage) for t in store.tasks(scan_id, "pending")]
+    assert store.scan_info(scan_id)["component_sources"] == {}  # there is no database
     store.close()
     assert pending == [("127.0.0.1", "checks")]
 
     monkeypatch.setattr(main, "_print_host", shown)
     log = tmp_path / "audit" / f"{ENGAGEMENT_ID}.jsonl"
     before = len(log.read_text(encoding="utf-8").splitlines())
-    resumed = runner.invoke(
-        app, scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--resume", scan_id)
-    )
+    synced = tmp_path / "vulndb.sqlite"
+    with VulnDb(synced) as db, db.transaction():
+        db.set_sync_state("eol", cursor={}, records=1)
+    again = (*common, ENGAGEMENT_ID, "--resume", scan_id, "--db", str(synced))
+    resumed = runner.invoke(app, scan_args(tmp_path, file, *again))
     assert resumed.exit_code == 0, resumed.output
     assert "Result     : completed" in resumed.output
 
     store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
     tasks = [(t.target, t.stage, t.status) for t in store.tasks(scan_id)]
+    info = store.scan_info(scan_id)
     store.close()
+    # Versions were matched at the end, with the database; components while the checks
+    # ran, and those of the first part had none.
+    assert [s["source"] for s in info["vulndb"]] == ["eol"]
+    assert info["component_sources"] == {}
     assert sorted(tasks) == [
         ("127.0.0.1", "checks", "done"),
         ("127.0.0.1", "discovery", "done"),
@@ -310,6 +322,41 @@ def test_ctrl_c_then_resume_through_the_cli(
     count, last = int(head[0]), head[-1]  # "N record(s), last hash HEX"
     assert verify_audit_log(log, expect_records=count, expect_hash=last).ok
     assert not verify_audit_log(log, expect_records=count + 1, expect_hash=last).ok
+
+
+def test_the_oldest_database_of_a_resumed_scan_stands(tmp_path: Path) -> None:
+    """What the checks matched components against, over every part of the scan."""
+    path = tmp_path / "vulndb.sqlite"
+    with VulnDb(path) as db, db.transaction():
+        for source in ("eol", "kev", "nvd"):
+            db.set_sync_state(source, cursor={}, records=1)
+    with VulnDb(path, read_only=True) as db:
+        now = {s.source: s.last_success for s in db.all_sync_states()}
+    (tmp_path / "broken.sqlite").write_bytes(b"not a database, but a file of some length")
+    old, new = "2026-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00"
+    store = EngagementStore(tmp_path / "engagement.sqlite")
+
+    def recorded(db: str, before: object, resume: bool) -> object:
+        scan_id = store.create_scan(
+            engagement_id="ACME-1", engagement_sha256="0" * 64, operator="T", engine="connect"
+        )
+        if before is not None:
+            store.update_scan_info(scan_id, component_sources=before)
+        request = SimpleNamespace(resume=scan_id if resume else None)
+        session = SimpleNamespace(request=request, scan_id=scan_id, _store=store)
+        ScanSession._record_component_sources(cast(ScanSession, session), tmp_path / db)
+        return store.scan_info(scan_id).get("component_sources")
+
+    assert recorded("vulndb.sqlite", None, resume=False) == now
+    assert recorded("none.sqlite", None, resume=False) == {}
+    assert recorded("broken.sqlite", None, resume=False) == {}
+    first = {"eol": old, "kev": new}  # synced in between, restored from a backup, added
+    merged = {"eol": old, "kev": now["kev"]}
+    assert recorded("vulndb.sqlite", first, resume=True) == merged
+    assert recorded("none.sqlite", first, resume=True) == {}
+    # The first part ran before this was recorded: the diff uses ``vulndb`` as before.
+    assert recorded("vulndb.sqlite", None, resume=True) is None
+    store.close()
 
 
 def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:

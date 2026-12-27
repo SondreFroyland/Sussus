@@ -70,12 +70,19 @@ brackets):
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE), and as much of it as
      the older one did: "2.4" where the older scan read "2.4.48" (a shorter
-     banner) matches no range, and proves nothing;
+     banner) matches no range, and proves nothing. The version is that of the
+     product the finding is about (``Finding.component``; any of the service's for
+     a finding from before 2026-12-27): Nmap still names PHP when Apache hides its
+     own version. Closed when another program answers on the port, but only for
+     the one that did before, not for a module of it;
    - version matching and end-of-life, also of a component or of Windows, rest on
-     the local database: a source they need that the newer scan's database lacked
-     (``scan_info["vulndb"]``) -> not re-tested [``no_database``]. End of life
-     needs ``eol``, a Windows KEV guess ``kev``, and both CVE findings every CVE
-     source (``nvd``, ``cvelist``, ``osv``) the older scan had;
+     the local database: a source they need that the newer scan's database lacked,
+     or had from an earlier sync than the older scan -> not re-tested
+     [``no_database``]. End of life needs ``eol``, a Windows KEV guess ``kev``, and
+     both CVE findings every CVE source (``nvd``, ``cvelist``, ``osv``) the older
+     scan had. The sources are those of ``scan_info["vulndb"]``, read when the scan
+     ended, and for a component ``scan_info["component_sources"]``, read when it
+     (and each resume of it) began;
    - version matching and end-of-life on a component (``via`` set) only looked
      when check ``f.via`` reported that component (``Finding.component``: the
      product, whatever the version) on that service in the newer scan; findings
@@ -143,7 +150,8 @@ S2. The command the finding rests on (``f.via`` minus ``ssh:``: ``dpkg``,
     package list is incomplete -> not re-tested [``command_failed``].
 S3. Matching did not run on the host (no vulnerability database), or, for
     package and reboot findings, the database had no advisories for the
-    host's release -> not re-tested [``no_database``].
+    host's release, or older ones than the older scan had -> not re-tested
+    [``no_database``].
 S4. A kernel finding (a kernel source package, or ``kernel-reboot-pending``)
     and the newer scan found no installed package for the running kernel
     -> not re-tested [``kernel_not_matched``].
@@ -178,6 +186,7 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
+    ADVISORY_SOURCES,
     OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
@@ -185,8 +194,9 @@ from sussus.matching.distro import (
     finding_package,
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
-from sussus.matching.eol import plain, versioned_cpes
+from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.versions import release_numbers
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -365,7 +375,7 @@ def _gone(
     if f.web_target:
         return _web_gone(f, new, not_retested)
     if f.via.startswith("ssh:"):
-        return _ssh_gone(f, new, not_retested)
+        return _ssh_gone(f, old, new, not_retested)
     if no_check_data:
         return not_retested("no_check_data")
     host = hosts.get(f.host)
@@ -434,14 +444,14 @@ def _gone(
                 and g.component == f.component
                 for g in new.findings
             ):
-                product = f.component.partition(":")[2]
-                return not_retested("check_not_run", f"{f.via}: no version of {product} reported")
+                missing = f"{f.via}: no version of {f.component} reported"
+                return not_retested("check_not_run", missing)
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
-        if (less := _less_of_the_version(_service(old.hosts, f), service)) is not None:
-            return not_retested("check_not_run", f"less of the version seen: {less}")
+        if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
+            return not_retested("check_not_run", less)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
@@ -463,46 +473,91 @@ def _other_name(f: Finding, host: Host, old: ScanSnapshot, new: ScanSnapshot) ->
     return f"{before or 'no name'}; checked: {asked or 'no name'}"
 
 
-def _sources(info: dict[str, Any]) -> frozenset[str] | None:
-    """The database sources a scan had data from; None when it did not record them."""
+def _synced(info: dict[str, Any], f: Finding) -> dict[str, str] | None:
+    """The database sources ``f`` was looked up in, and when each was synced; None when the
+    scan did not record them. A check's component is looked up while the checks run."""
+    if f.via and not f.via.startswith("ssh:"):
+        during = info.get("component_sources")
+        if isinstance(during, dict):
+            return {str(source): str(at) for source, at in during.items() if at}
     states = info.get("vulndb")
     if not isinstance(states, list):
         return None
-    return frozenset(
-        str(s.get("source")) for s in states if isinstance(s, dict) and s.get("last_success")
-    )
+    return {
+        str(s.get("source")): str(s["last_success"])
+        for s in states
+        if isinstance(s, dict) and s.get("last_success")
+    }
 
 
 def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | None:
-    """A source the finding rests on that the newer scan's database lacked."""
-    had = _sources(new.info)
-    if had is None:
+    """A source the finding rests on that the newer scan's database lacked, or had only as
+    it was before the older scan (two databases, or one restored from a backup)."""
+    has = _synced(new.info, f)
+    if has is None:
         return None
+    had = _synced(old.info, f) or {}
+    advisories: set[str] = set()
     if f.plugin_id in (EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID):
-        needed = frozenset({"eol"})
+        needed = {"eol"}
     elif f.plugin_id in (MATCH_PLUGIN_ID, WINDOWS_KEV_PLUGIN_ID, WINDOWS_KEV_OTHER_PLUGIN_ID):
         # Which source named the CVE is not stored, so every one the older scan had.
-        needed = _CVE_SOURCES & (_sources(old.info) or frozenset())
+        needed = {s for s in _CVE_SOURCES if s in had}
         if f.plugin_id != MATCH_PLUGIN_ID:
             needed |= {"kev"}
+    elif f.plugin_id == UPSTREAM_PLUGIN_ID:
+        needed, advisories = set(), {"redhat"}
+    elif f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID):
+        needed, advisories = set(), {_advisory_source(f, new)}
     else:
         return None
-    return ", ".join(sorted(needed - had)) or None
+    gone = [s for s in sorted(needed) if s not in has]
+    # Rules S3 and SU tell whether the host's release had advisories at all.
+    gone += [
+        f"{s} from {has[s][:10]}, the older scan's from {had[s][:10]}"
+        for s in sorted(needed | advisories)
+        if s in has and s in had and has[s] < had[s]
+    ]
+    return ", ".join(gone) or None
 
 
-def _less_of_the_version(before: Service | None, after: Service) -> str | None:
-    """ "2.4.48 -> 2.4" when the newer scan read only the start of a product's version."""
+def _advisory_source(f: Finding, new: ScanSnapshot) -> str:
+    matching = (new.ssh_hosts.get(f.host) or {}).get("matching")
+    release = matching.get("release") if isinstance(matching, dict) else None
+    return ADVISORY_SOURCES.get(str(release or "").partition(":")[0], "")
+
+
+def _less_of_the_version(f: Finding, before: Service | None, after: Service) -> str | None:
+    """Why the newer scan did not read the version ``f`` rests on again, else None."""
     if before is None:
         return None
-    seen: dict[tuple[str, str, str], set[str]] = {}
+    seen: dict[str, set[str]] = {}
     for cpe in versioned_cpes(after):
-        seen.setdefault((cpe.part, cpe.vendor, cpe.product), set()).add(plain(cpe.version))
+        seen.setdefault(product_key(cpe), set()).add(plain(cpe.version))
+    replaced = after.product not in ("", before.product)
+    main = next((product_key(cpe) for cpe in versioned_cpes(before)), "")
     for cpe in versioned_cpes(before):
-        was = plain(cpe.version)
-        now = seen.get((cpe.part, cpe.vendor, cpe.product), set())
-        if now and all(was.startswith(f"{version}.") for version in now):
-            return f"{was} -> {', '.join(sorted(now))}"
+        product = product_key(cpe)
+        if f.component not in ("", product):  # "": from before 2026-12-27, so any of them
+            continue
+        was, now = plain(cpe.version), seen.get(product, set())
+        if now and all(_shorter(was, version) for version in now):
+            return f"less of the version seen: {was} -> {', '.join(sorted(now))}"
+        if not now and not (replaced and product == main):
+            # Nmap names no product it saw without a version when it saw another with one.
+            return f"no version of {product} seen"
     return None
+
+
+def _shorter(was: str, now: str) -> bool:
+    """Whether ``now`` is a shorter spelling of ``was``, and not a newer version."""
+    if was.startswith(f"{now}."):
+        return True
+    before, after = release_numbers(was), release_numbers(now)
+    if before is None or after is None or len(after) >= len(before):
+        return False
+    # Nmap 7.94 reads "Apache/2.4" with PHP 8.2.7 as PHP 2.4.
+    return after < before[: len(after)]
 
 
 def _asked_name(host: Host, info: dict[str, Any]) -> str | None:
@@ -598,7 +653,10 @@ _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 
 
 def _ssh_gone(
-    f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
+    f: Finding,
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+    not_retested: Callable[[str, str], DiffEntry],
 ) -> DiffEntry:
     """Rules S1-S5, SC, SM and SU of the module docstring."""
     record = new.ssh_hosts.get(f.host)
@@ -623,7 +681,7 @@ def _ssh_gone(
     matching = record.get("matching")
     if not isinstance(matching, dict):
         return not_retested("no_database", "")
-    if (missing := _missing_source(f, new, new)) is not None:
+    if (missing := _missing_source(f, old, new)) is not None:
         return not_retested("no_database", missing)
     if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))

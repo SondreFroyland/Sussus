@@ -26,6 +26,11 @@ def plain(value: str) -> str:
     return value.replace("\\", "")
 
 
+def product_key(cpe: Cpe) -> str:
+    """``Finding.component`` for a product seen as a CPE: "php:php"."""
+    return f"{plain(cpe.vendor)}:{plain(cpe.product)}"[:200]
+
+
 def versioned_cpes(service: Service) -> Iterator[Cpe]:
     """The service's CPEs that carry a version. Without one nothing is matched."""
     for text in service.cpe23:
@@ -177,6 +182,7 @@ def _finding(
         severity_source=SEVERITY_SOURCE,
         confidence=Confidence.POSSIBLE if hint else Confidence.PROBABLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
+        component=product_key(cpe),
         description=description,
         remediation=remediation + ".",
         references=(Reference(url=link, title=f"endoflife.date: {label}"),) if link else (),

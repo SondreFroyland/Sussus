@@ -975,6 +975,8 @@ class ScanSession:
                 port_answers=lambda host, service: port_answers(net, http, host, service),
             )
 
+            self._record_component_sources(vulndb_path)
+
         stop = asyncio.Event()
         self._stop = stop
         self._loop = asyncio.get_running_loop()
@@ -1002,6 +1004,27 @@ class ScanSession:
             await http.aclose()
             self._loop = None
             self._stop = None
+
+    def _record_component_sources(self, vulndb_path: Path) -> None:
+        """Which data the checks match components against, for the diff.
+
+        That happens during the scan, not at its end as for ``vulndb``: an interrupted
+        scan may have checked hosts before there was a database. On a resume the oldest
+        state of each source stands, and a source one part lacked is left out.
+        """
+        now: dict[str, str] = {}
+        if vulndb_path.is_file():
+            try:
+                with VulnDb(vulndb_path, read_only=True) as db:
+                    now = {s.source: s.last_success for s in db.all_sync_states()}
+            except (sqlite3.Error, OSError, ValueError):
+                now = {}  # unreadable: the scan says so when it matches versions
+        if self.request.resume is not None:
+            before = self._store.scan_info(self.scan_id).get("component_sources")
+            if not isinstance(before, dict):
+                return  # the first part ran before this was recorded
+            now = {s: min(at, before[s]) for s, at in now.items() if s in before}
+        self._store.update_scan_info(self.scan_id, component_sources=now)
 
 
 # -- after the scan: version matching (local database only) ------------------------

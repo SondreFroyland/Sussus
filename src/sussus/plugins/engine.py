@@ -71,7 +71,10 @@ class HostResult:
 
 def component_key(component: Component | None) -> str:
     """``Finding.component``: which product, whatever the version."""
-    return "" if component is None else f"{component.ecosystem}:{component.name}"[:200]
+    if component is None:
+        return ""
+    name = component.name
+    return (name if component.ecosystem == "cpe" else f"{component.ecosystem}:{name}")[:200]
 
 
 def to_finding(

@@ -27,10 +27,29 @@
    "result": {
     "nfs-showmount": "ERROR: Mount.Export: Failed to connect to mountd"
    }
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "gAAAKFNVU1MAAAAAAAAAAgABhqAAAAACAAAABAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "gAAA0A=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 208,
+     "data": "U1VTUwAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAQABhqAAAAAEAAAABgAAAG8AAAABAAGGoAAAAAMAAAAGAAAAbwAAAAEAAYagAAAAAgAAAAYAAABvAAAAAQABhqAAAAAEAAAAEQAAAG8AAAABAAGGoAAAAAMAAAARAAAAbwAAAAEAAYagAAAAAgAAABEAAABvAAAAAQABhqUAAAABAAAABgAAib8AAAABAAGGpQAAAAIAAAAGAACW0QAAAAEAAYalAAAAAwAAAAYAAMolAAAAAA=="
+    }
+   ]
   }
  ],
  "expect": {
-  "observations": 0,
-  "note": "SYNTHETIC, built by hand from the nfs-showmount script source and @output example (nmap.org/nsedoc/scripts/nfs-showmount.html); no NFS server in the lab (needs kernel support and privileges). An illustrative error string in the shape stdnse.format_output(false, ...) produces (ERROR: ...); the exact message is invented."
+  "no_result": "mountd gave no export list (it hangs, or its port is filtered)",
+  "note": "SYNTHETIC, built by hand from the nfs-showmount script source and @output example (nmap.org/nsedoc/scripts/nfs-showmount.html); no NFS server in the lab (needs kernel support and privileges). An illustrative error string in the shape stdnse.format_output(false, ...) produces (ERROR: ...); the exact message is invented. The rpcbind answer after it is from 10.77.0.2_111_mountd_hung.json."
  }
 }

@@ -112,12 +112,17 @@ class RsyncModulesListed(Plugin):
             greeting = await session.read_until(b"\n", 1024, wait=GREETING_WAIT)
             match = _SERVER.match(greeting)
             if match is None:
+                if not greeting:
+                    return self.no_answer(ctx.service, "no rsync greeting")
                 return []  # not an rsync daemon
             await session.send(GREETING + LIST)
             reply = await session.read_until(b"@RSYNCD: EXIT\n", 65536, wait=LIST_WAIT)
         # The greeting read may already hold the motd, or even the listing.
-        names = module_names(greeting.partition(b"\n")[2] + reply)
+        answer = greeting.partition(b"\n")[2] + reply
+        names = module_names(answer)
         if not names:
+            if names is not None and b"@RSYNCD: EXIT" not in answer:
+                return self.no_answer(ctx.service, "the module list was not answered to its end")
             return []
         version = match.group(1).decode()
         return [

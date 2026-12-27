@@ -86,6 +86,8 @@ class TelnetCleartext(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         async with ctx.tcp() as session:
             opening = await session.read(1024, wait=3.0)
+        if not opening:
+            return self.no_answer(ctx.service, "the server sent nothing")
         # A Telnet server opens with a command; random binary data rarely does.
         found = negotiations(opening) if opening[:1] == bytes([IAC]) else []
         if not found:

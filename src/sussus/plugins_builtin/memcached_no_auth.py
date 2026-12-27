@@ -17,9 +17,11 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    answers_in_tls,
 )
 
 REQUEST = b"stats\r\n"
+TOO_MANY = b"ERROR Too many open connections"  # the connection limit (-c) is reached
 SHOWN = ("version", "uptime", "curr_items", "total_items", "threads")
 
 
@@ -86,6 +88,13 @@ class MemcachedNoAuth(Plugin):
             reply = await session.read_until(b"END\r\n", 65536, wait=3.0)
         stats = parse_stats(reply)
         if stats is None:
+            if not reply:
+                # Also a server that speaks the binary protocol only.
+                return self.no_answer(ctx.service, "no answer to the stats command")
+            if answers_in_tls(reply):
+                return self.no_answer(ctx.service, "the port wants TLS; asked without it")
+            if reply.startswith((b"STAT ", b"SERVER_ERROR", TOO_MANY)):
+                return self.no_answer(ctx.service, "the stats command got no complete answer")
             return []  # CLIENT_ERROR (authentication on), or not memcached
         version = stats["version"]
         return [

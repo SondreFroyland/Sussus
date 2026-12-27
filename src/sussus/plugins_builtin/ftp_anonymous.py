@@ -5,6 +5,10 @@ asks for a password (331), ``PASS sussus@scan.invalid`` (RFC 1635: the
 anonymous account takes an e-mail address; ``.invalid`` never resolves).
 Then ``QUIT``. Never lists or downloads anything. Anonymous FTP is a
 published account, not a guessed credential: the owner approved this check.
+
+Only a refusal of the login itself (530 and other 5xx) means "no anonymous
+account". A server that is full (421), that wants TLS before it talks about
+accounts, or that stops answering has not said: ``NoResult``.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from sussus.plugins.api import (
     ProbeContext,
     Session,
     Severity,
+    answers_in_tls,
 )
 
 USER = b"USER anonymous\r\n"
@@ -32,6 +37,13 @@ MAX_BUFFER = 16384
 # logins for a PAM delay, so those reads wait longer.
 GREETING_WAIT, REPLY_WAIT, LOGIN_WAIT = 10.0, 5.0, 8.0
 _LINE = re.compile(rb"^([1-5][0-9]{2})([ -])(.*)$")
+# "534 Policy requires SSL.", "503 Use AUTH first.", "530 Anonymous sessions must use
+# encryption.": asked in clear text, the server says nothing about the account itself.
+# vsftpd's "530 Non-anonymous sessions must use encryption." does: "anonymous" is treated
+# as any other user there.
+_WANTS_TLS = re.compile(
+    r"(?<!non-anonymous sessions must use )\b(?:tls|ssl|auth|encryption)\b", re.I
+)
 
 
 def parse_reply(data: bytes) -> tuple[int, list[str], int] | bool | None:
@@ -82,6 +94,10 @@ async def read_reply(
         if not chunk:
             return None
         buf += chunk
+
+
+def shown(reply: tuple[int, list[str]]) -> str:
+    return repr("".join(c for c in reply[1][-1] if c.isprintable())[:80])
 
 
 class FtpAnonymous(Plugin):
@@ -136,18 +152,31 @@ class FtpAnonymous(Plugin):
         sent = ["USER anonymous"]
         async with ctx.tcp() as session:
             greeting = await read_reply(session, buf, GREETING_WAIT)
-            if greeting is None or greeting[0] != 220:
-                return []  # not an FTP server, or one that refuses service
+            if greeting is None:
+                if not buf or parse_reply(bytes(buf)) is True or answers_in_tls(bytes(buf)):
+                    return self.no_answer(ctx.service, "no complete FTP greeting")
+                return []  # not an FTP server
+            if greeting[0] != 220:
+                return self.no_answer(ctx.service, f"no service: greeted with {shown(greeting)}")
             await session.send(USER)
             reply = await read_reply(session, buf)
             if reply is not None and reply[0] in (331, 332):
                 await session.send(PASS)
                 sent.append("PASS sussus@scan.invalid")
                 reply = await read_reply(session, buf, LOGIN_WAIT)
-            await session.send(QUIT)
-            await read_reply(session, buf)
-        if reply is None or reply[0] != 230:
-            return []
+            try:
+                await session.send(QUIT)
+                late = await read_reply(session, buf)
+            except OSError:
+                late = None  # the server left first
+        if reply is None and late is not None and late[0] != 221:
+            reply = late  # a slow login reply, ahead of the goodbye
+        if reply is None:
+            return self.no_answer(ctx.service, f"no answer after {sent[-1]}")
+        if reply[0] != 230:
+            if 500 <= reply[0] <= 599 and not _WANTS_TLS.search(" ".join(reply[1])):
+                return []  # the anonymous login was refused
+            return self.no_answer(ctx.service, f"{sent[0]} was answered with {shown(reply)}")
         excerpt = "\n".join(greeting[1][:5] + reply[1][:10])
         return [
             Observation(

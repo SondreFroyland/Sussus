@@ -7,24 +7,42 @@ output reaches the plugin as one line ("/path host host /path2 *"): a token
 starting with "/" opens an export, the tokens after it are the clients
 allowed to mount it. "*" (exports(5): all clients) or no client at all means
 everyone.
+
+The script prints nothing at all when it fails, which is what it does both where
+there is no NFS (rpcbind alone is common) and where mountd hangs or is filtered
+(seen with Nmap 7.94 against rpcbind and a stopped rpc.mountd). So an empty answer
+is followed by one question to rpcbind itself, the one the script starts with: the
+list of registered programs (PMAPPROC_DUMP, RFC 1833 section 3.2). No mountd in it
+means no exports; anything else is a gap, not "nothing found".
 """
 
 from __future__ import annotations
+
+import struct
 
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
+    Session,
     Severity,
 )
 
 SCRIPT = "nfs-showmount"
 EVERYONE = frozenset({"*", "(everyone)", "0.0.0.0/0", "0.0.0.0/0.0.0.0", "::/0"})
 MAX_EXPORTS = 50
+PORTMAP, MOUNTD = 100000, 100005  # program numbers
+XID = 0x53555353
+MAX_REPLY = 65536
+MAX_FRAGMENTS = 16
+# A call (RFC 5531 section 9): xid, CALL, RPC version 2, program, version 2,
+# PMAPPROC_DUMP, then empty credentials and an empty verifier (AUTH_NONE).
+DUMP_CALL = struct.pack("!10I", XID, 0, 2, PORTMAP, 2, 4, 0, 0, 0, 0)
 
 
 def parse_exports(output: str) -> dict[str, list[str]]:
@@ -48,6 +66,45 @@ def parse_exports(output: str) -> dict[str, list[str]]:
 
 def open_to_everyone(clients: list[str]) -> bool:
     return not clients or any(c in EVERYONE for c in clients)
+
+
+async def read_record(session: Session) -> bytes:
+    """One RPC message over TCP (record marking, RFC 5531 section 11); empty when cut short."""
+    message = b""
+    for _ in range(MAX_FRAGMENTS):
+        header = await session.read_exactly(4, wait=5.0)
+        if len(header) < 4:
+            return b""
+        (mark,) = struct.unpack("!I", header)
+        size = mark & 0x7FFFFFFF
+        if len(message) + size > MAX_REPLY:
+            return b""
+        fragment = await session.read_exactly(size, wait=5.0) if size else b""
+        if len(fragment) < size:
+            return b""
+        message += fragment
+        if mark & 0x80000000:
+            return message
+    return b""
+
+
+def registered_programs(reply: bytes) -> set[int] | None:
+    """The program numbers in the answer to :data:`DUMP_CALL`; None if it is not one."""
+    words = struct.unpack(f"!{len(reply) // 4}I", reply[: len(reply) // 4 * 4])
+    # xid, REPLY, MSG_ACCEPTED, the verifier's flavour and length, SUCCESS
+    if len(words) < 7 or words[:3] != (XID, 1, 0) or words[4] % 4 or words[4] > 400:
+        return None
+    pos = 5 + words[4] // 4
+    if words[pos : pos + 1] != (0,):
+        return None
+    programs: set[int] = set()
+    pos += 1
+    while words[pos : pos + 1] == (1,) and pos + 5 <= len(
+        words
+    ):  # program, version, protocol, port
+        programs.add(words[pos + 1])
+        pos += 5
+    return programs if words[pos : pos + 1] == (0,) else None  # the list has an end
 
 
 class NfsExports(Plugin):
@@ -97,9 +154,12 @@ class NfsExports(Plugin):
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         outputs = await ctx.nse((SCRIPT,))
-        exports = parse_exports(outputs.get(SCRIPT, ""))
+        output = outputs.get(SCRIPT, "").strip()
+        exports = parse_exports(output)
         if not exports:
-            return []
+            if output and not output.startswith("ERROR"):
+                return []  # "No NFS mounts available"
+            return await self.without_a_list(ctx)
         world = [path for path, clients in exports.items() if open_to_everyone(clients)]
         lines = [f"{p} {' '.join(c[:10]) or '(everyone)'}" for p, c in exports.items()]
         summary = f"The NFS server listed {len(exports)} exports to an unauthenticated client"
@@ -114,6 +174,20 @@ class NfsExports(Plugin):
                 title="NFS export open to every host" if world else "",
             )
         ]
+
+    async def without_a_list(self, ctx: ProbeContext) -> list[Observation]:
+        """The script failed: because there is no mountd, or because it got no answer?"""
+        unlisted = "mountd gave no export list (it hangs, or its port is filtered)"
+        if ctx.service.name == "mountd":
+            raise NoResult(unlisted)
+        async with ctx.tcp() as session:
+            await session.send(struct.pack("!I", 0x80000000 | len(DUMP_CALL)) + DUMP_CALL)
+            programs = registered_programs(await read_record(session))
+        if programs is None:
+            return self.no_answer(ctx.service, "rpcbind did not list its programs")
+        if MOUNTD in programs:
+            raise NoResult(unlisted)
+        return []
 
 
 PLUGIN = NfsExports()

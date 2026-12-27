@@ -4,7 +4,9 @@ RFB handshake (RFC 6143 7.1): the server sends ``RFB xxx.yyy\\n``, the client
 answers with a version no higher than the server's, and the server lists its
 security types (3.7 and later) or decides one itself (3.3, a U32). Type 1 is
 "None": no authentication. The check reads the list and closes; it never
-selects a type, so no session is opened.
+selects a type, so no session is opened. A server that refuses the connection
+before that (no types, only a reason: "Too many authentication failures") has
+not said whether it wants a password: ``NoResult``.
 """
 
 from __future__ import annotations
@@ -83,20 +85,22 @@ class VncNoAuth(Plugin):
             server = await session.read_exactly(12, wait=3.0)
             answer = client_version(server)
             if answer is None:
+                if not server or (len(server) < 12 and server.startswith(b"RFB")):
+                    return self.no_answer(ctx.service, "no RFB greeting")
                 return []  # not RFB
             await session.send(answer)
+            wanted = 1
             if answer == b"RFB 003.003\n":
                 raw = await session.read_exactly(4, wait=3.0)
                 types = list(struct.unpack(">I", raw)) if len(raw) == 4 else []
             else:
                 count = await session.read_exactly(1, wait=3.0)
-                types = (
-                    list(await session.read_exactly(count[0], wait=3.0))
-                    if count and count[0]
-                    else []
-                )
+                wanted = count[0] if count else 0
+                types = list(await session.read_exactly(wanted, wait=3.0)) if wanted else []
+        if not types or 0 in types or (len(types) < wanted and 1 not in types):
+            return self.no_answer(ctx.service, "the server did not name its security types")
         if 1 not in types:
-            return []  # authentication required, or the connection was refused
+            return []  # authentication required
         offered = ", ".join(type_name(t) for t in types)
         version = server.decode("ascii").strip()
         return [

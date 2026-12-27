@@ -50,8 +50,11 @@ negotiable:
     server in maintenance, not from the application. The engine records the check as
     `no_result` by itself when one of its requests was answered with one of them.
     A 500 is the application's own answer.
+  - **Nothing to ask with is not "no" either.** A check that lacks something on Sussus's
+    side, such as a name for the host in scope, raises `NotRun("needs ...")` before it
+    sends anything. The report lists it as not run, and `diff` closes nothing on it.
   - `tests/unit/test_plugins_silence.py` runs every built-in check, new ones included,
-    against services that never answer.
+    against services that never answer, and with and without a name for the host.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.

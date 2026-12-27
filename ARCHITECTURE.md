@@ -3674,7 +3674,7 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Known limits.**
 
-- `dns-zone-transfer` and `tls-cert-hostname-mismatch` need a name in scope. Without one they send nothing and still record `ran`.
+- `dns-zone-transfer` and `tls-cert-hostname-mismatch` need a name in scope. Without one they sent nothing and still recorded `ran`; the next entry fixes this.
 - A mountd behind a filter and one that hangs look the same, so both are gaps.
 - A telnet server that only ever sends text gets a gap in every scan.
 - `https-hsts-missing` judges the page it gets, a 401 or 404 included. nginx leaves the header out of those unless `add_header` says `always`.
@@ -3682,3 +3682,25 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit and scope tests. The two scans above, repeated: the healthy host has the same nine findings and no gap in its 27 check runs, and after the servers hang the diff says "Closed: 0, Not re-tested: 9". Old and new code against real servers, through the engine: vsftpd (full, TLS only, anonymous off), Redis (password, TLS, full, `INFO` renamed), Memcached (password, SASL, full, binary only), a MongoDB 7.0 replica set, Unbound, rpcbind with and without mountd, and for TLS nginx (TLS 1.3 only, 1.2 and 1.3, client certificates, unknown names rejected), Go, Java, Node and OpenSSL. Every healthy or refusing server gives the same result as before, or the one described above. 63 of the lab's hosts (.10-.114 and LDAP), built from the lab's files in a scratch network and scanned with both versions: the same 612 check runs with the same status and detail, and the same 133 findings. Not verified: the lab job itself, the lab's other families, Windows servers.
 
 **Reviewed** by a second reader, who ran the change against stand-ins and real servers. Ten findings, each reproduced and fixed. Four were new: Unbound's refusal, mountd's own port and Memcached with SASL gave gaps on healthy servers, and MongoDB's error code went unfiltered into the reason, so a server could write control characters to the operator's terminal (`NoResult` now removes them for every check). Six were older cases of the same fault: the warning alert, telnet greetings, ProFTPD's 530, the lost data before a reset, `web-js-libraries` and YAML checks.
+
+### A check without a name to ask about did not run (2026-12-27)
+
+**Why.** `dns-zone-transfer` asks for the zone that the host's name lies in, and `tls-cert-hostname-mismatch` compares the certificate with that name. Two things made the diff close findings that were still open, both seen with BIND and nginx:
+
+- **No name in scope.** Both checks sent nothing and recorded `ran`. A scan of the same host by address alone "closed" an open zone transfer.
+- **Another name.** Both ask about the first of the host's names, which is the one listed last in `scope.include`. Adding a name for the same address changed the question, so the finding about the old name was "closed" by an answer about the new one.
+
+**What was built.**
+
+- **`NotRun`** in the plugin API, for a check that lacks something on Sussus's side. It is raised before anything is sent. The engine records `not_run` with the reason, as it does for "needs Nmap". Nothing was sent, so it does not count as a check that ran, nor for or against the port being silent.
+- **`name_not_checked`** in the diff, for these two checks: a finding is closed only when the newer scan asked about the same name. The name comes from the host's names and the scan's `resolved_names`, which are stored already. The rule also covers scans made before this change, which recorded `ran` without a name.
+
+**`not_run`, not `no_result`.** The report lists both under Coverage gaps, and the diff closes nothing on either. The difference is the assessment: `no_result` makes a host at least "somewhat vulnerable". Most scans list addresses only, and there every TLS port would do that because of how the scope is written, not because of the host.
+
+**Effect.** In a scan by address, Coverage gaps has one row per check with the TLS and DNS ports it did not run on, and the count in the summary includes them. No line per port is written to the terminal.
+
+**Known limits.**
+
+- Only the first name is checked, also when the host has several.
+- `ns1.example.org` and `ns2.example.org` lead to the same zone. When the scope goes from one to the other, a zone transfer that was fixed is "not re-tested" and not "closed".
+

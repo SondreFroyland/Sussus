@@ -1,0 +1,223 @@
+"""Every built-in check against a service that gives no usable answer.
+
+"The check ran and found nothing" is a claim about the host: ``sussus diff`` closes a
+finding on it, and the assessment may call the host "most likely not vulnerable". So a
+check that got no answer must say ``no_result``. This holds for every check, the ones
+added later included: a new check that fails here must tell silence apart from "no"
+(``Plugin.no_answer``, ``NoResult``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+import pytest
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import CheckRun
+from sussus.net.http import HttpResult
+from sussus.plugins.api import NOT_SERVED, Plugin
+from sussus.plugins.context import LiveProbeContext
+from sussus.plugins.engine import CheckEngine, HostResult
+from sussus.plugins.loader import load_plugins
+from tests.helpers import NOW
+
+ADDRESS = "192.0.2.10"
+PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
+# A server without SMBv1 closes the connection when it is offered nothing else, so for
+# these two a close is the answer "no". Silence is not.
+A_CLOSE_IS_NO = {"smb-ms17-010", "smbv1-enabled"}
+# Fixed in pull requests of their own (#47, #49). Take them out once those are merged.
+PENDING = {"rdp-no-nla", "smb-ms17-010", "smbv1-enabled"}
+
+
+class Session:
+    """Takes everything and answers nothing, or ``answer`` once."""
+
+    def __init__(self, error: OSError | None, *, timed_out: bool, answer: bytes = b"") -> None:
+        self.error = error
+        self.answer = answer
+        self.timed_out = timed_out
+
+    async def _answer(self) -> bytes:
+        if self.error is not None:
+            raise self.error
+        answer, self.answer = self.answer, b""
+        return answer
+
+    async def send(self, data: bytes) -> None:
+        pass
+
+    async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+        return await self._answer()
+
+    async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+        return await self._answer()
+
+    async def read_until(
+        self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
+    ) -> bytes:
+        return await self._answer()
+
+
+class Net:
+    """A connection opens; ``how`` it then stays without an answer."""
+
+    def __init__(self, how: str, answer: bytes = b"") -> None:
+        self.how = how
+        self.answer = answer
+
+    @asynccontextmanager
+    async def tcp_session(self, *args: Any, **kwargs: Any) -> AsyncIterator[Session]:
+        error = ConnectionResetError() if self.how == "resets" else None
+        yield Session(error, timed_out=self.how == "silent", answer=self.answer)
+
+    async def tls_handshake(self, *args: Any, **kwargs: Any) -> Any:
+        raise TimeoutError if self.how == "silent" else ConnectionResetError
+
+
+class Http:
+    """Answers every request with one status, or not at all (``None``)."""
+
+    def __init__(self, status: int | None) -> None:
+        self.status = status
+        self.requests = 0
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> HttpResult:
+        self.requests += 1
+        if self.status is None:
+            raise httpx.ReadTimeout("no answer")
+        headers = (("content-type", "text/html"),)
+        body = b"<html><title>Error</title></html>"
+        return HttpResult(url, ADDRESS, self.status, headers, body, False)
+
+
+async def no_script_output(*args: Any) -> dict[str, str]:
+    return {}
+
+
+def services(plugin: Plugin) -> Iterator[Service]:
+    """Every name and port the check is made for, with and without TLS."""
+    applies = plugin.meta.applies_to
+    ports = applies.ports or (8000,)
+    named = [(ports[0], name) for name in applies.services]
+    for port, name in named + [(port, "unknown") for port in applies.ports]:
+        for tls in (False, True):
+            service = Service(port=port, proto="tcp", state="open", name=name, tls=tls)
+            if plugin.applies(service):
+                yield service
+
+
+async def check(plugin: Plugin, service: Service, net: Net, http: Http) -> HostResult:
+    def context(host: Host, service: Service, plugin: Plugin) -> LiveProbeContext:
+        return LiveProbeContext(
+            net,  # type: ignore[arg-type]
+            http,  # type: ignore[arg-type]
+            host.address,
+            service,
+            plugin.meta.id,
+            hostname="ns1.example.test",
+            nse=no_script_output,
+        )
+
+    engine = CheckEngine([plugin], context, nmap_available=True, clock=lambda: NOW)
+    return await engine.check_host(Host(address=ADDRESS, services=(service,)))
+
+
+def verdict(result: HostResult) -> tuple[str, int]:
+    run: CheckRun = result.checks[-1]
+    return run.status, len(result.findings)
+
+
+def unanswered() -> Iterator[Any]:
+    for plugin in PLUGINS.values():
+        for how in ("silent", "closes", "resets"):
+            if how != "silent" and plugin.meta.id in A_CLOSE_IS_NO:
+                continue
+            pending = pytest.mark.xfail(reason="pull requests #47 and #49")
+            marks = [pending] if plugin.meta.id in PENDING else []
+            yield pytest.param(plugin, how, id=f"{plugin.meta.id}-{how}", marks=marks)
+
+
+@pytest.mark.parametrize(("plugin", "how"), list(unanswered()))
+async def test_no_answer_is_never_nothing_found(plugin: Plugin, how: str) -> None:
+    tried = list(services(plugin))
+    assert tried, "no service to try the check on"
+    for service in tried:
+        result = await check(plugin, service, Net(how), Http(None))
+        assert verdict(result) == ("no_result", 0), service
+        assert result.checks[-1].detail
+
+
+@pytest.mark.parametrize("plugin", PLUGINS.values(), ids=lambda p: p.meta.id)
+async def test_an_answer_in_the_applications_place_is_never_nothing_found(plugin: Plugin) -> None:
+    service = next(services(plugin))
+    http = Http(404)
+    found = await check(plugin, service, Net("closes"), http)
+    if not http.requests:
+        pytest.skip("asks nothing over HTTP")
+    assert verdict(found)[0] == "ran"  # the control: "not here" is an answer
+    for status in NOT_SERVED:
+        result = await check(plugin, service, Net("closes"), Http(status))
+        assert verdict(result) == ("no_result", 0), status
+        assert result.checks[-1].detail == f"HTTP {status} to every request"
+
+
+async def test_what_a_check_found_stays_when_a_later_path_is_not_answered() -> None:
+    class Breaks(Http):
+        async def request(self, method: str, url: str, **kwargs: Any) -> HttpResult:
+            self.requests += 1
+            if self.requests == 1:
+                return HttpResult(url, ADDRESS, 200, (), b"ref: refs/heads/main\n", False)
+            if self.status is None:
+                raise httpx.ReadTimeout("no answer")
+            return HttpResult(url, ADDRESS, self.status, (), b"", False)
+
+    service = Service(port=80, proto="tcp", state="open", name="http")
+    git = PLUGINS["http-exposed-git"]
+    silent = await check(git, service, Net("closes"), Breaks(None))
+    assert verdict(silent) == ("no_result", 1)
+    assert silent.checks[-1].detail == "no answer to GET /.git/config (ConnectionError)"
+    limited = await check(git, service, Net("closes"), Breaks(429))
+    assert verdict(limited) == ("no_result", 1)
+    assert limited.checks[-1].detail == "HTTP 429 to 1 of 2 requests"
+
+
+async def test_another_service_found_by_its_answer_is_no_gap() -> None:
+    # Port 6379 is asked whatever Nmap calls it. Once Nmap has recognised another service
+    # there, "nothing came back" says that it is not Redis; a name from the port table,
+    # or none, says nothing.
+    redis = PLUGINS["redis-no-auth"]
+    for name, detection, status in (
+        ("ssh", "probed", "ran"),
+        ("redis", "probed", "no_result"),
+        ("tcpwrapped", "probed", "no_result"),
+        ("unknown", "probed", "no_result"),
+        ("ssh", "table", "no_result"),
+    ):
+        service = Service(port=6379, name=name, detection=detection)
+        result = await check(redis, service, Net("silent"), Http(None))
+        assert verdict(result) == (status, 0), (name, detection)
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (b"-NOAUTH Authentication required.\r\n", True),
+        (b"-NOPERM this user has no permissions to run the 'info' command\r\n", True),
+        (b"-DENIED Redis is running in protected mode because ...\r\n", True),
+        (b"-ERR operation not permitted\r\n", True),  # before Redis 2.6
+        (b"-ERR max number of clients reached\r\n", False),
+        (b"-ERR unknown command 'INFO'\r\n", False),  # renamed: the data may be open
+        (b"-LOADING Redis is loading the dataset in memory\r\n", False),
+        (bytes.fromhex("15030100020246"), False),
+        (b"", False),
+    ],
+)
+async def test_redis_refusals_and_gaps(answer: bytes, refused: bool) -> None:
+    service = Service(port=6379, proto="tcp", state="open", name="redis")
+    result = await check(PLUGINS["redis-no-auth"], service, Net("closes", answer), Http(None))
+    assert verdict(result) == ("ran" if refused else "no_result", 0)

@@ -32,7 +32,7 @@
   }
  ],
  "expect": {
-  "observations": 0,
-  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), SMB2_02 minimum: only 2:0:2 ... 3:1:1 listed."
+  "no_result": "smb-protocols lists no SMBv1, which does not tell a refusal from no answer",
+  "note": "Live: Samba 4.19.5 (Ubuntu 24.04 package) in a scratch network namespace of a cloud session, 2026-12-07; Nmap 7.94SVN (Debian package), SMB2_02 minimum: only 2:0:2 ... 3:1:1 listed. On port 139 the check has no request of its own, so the list alone does not settle it."
  }
 }

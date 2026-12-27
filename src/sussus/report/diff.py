@@ -301,7 +301,7 @@ _ORDER = {Change.NEW: 0, Change.CLOSED: 1, Change.NOT_RETESTED: 2, Change.UNCHAN
 type _RunKey = tuple[str, str, int | None, str]
 
 # The detail ``CheckEngine.check_host`` (plugins/engine.py) records for a
-# per-host plugin on the ports after the one it answered on; the text is
+# per-host plugin on the ports other than the one it answered on; the text is
 # pinned in tests/unit/test_plugin_framework.py.
 _ANSWERED_ON = re.compile(r"answered for the host on port (\d+)")
 _VERSION_PLUGINS = frozenset({MATCH_PLUGIN_ID, EOL_PLUGIN_ID})

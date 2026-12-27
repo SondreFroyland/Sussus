@@ -35,8 +35,8 @@ PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
 # A server without SMBv1 closes the connection when it is offered nothing else, so for
 # these two a close is the answer "no". Silence is not.
 A_CLOSE_IS_NO = {"smb-ms17-010", "smbv1-enabled"}
-# Fixed in pull requests of their own (#47, #49). Take them out once those are merged.
-PENDING = {"rdp-no-nla", "smb-ms17-010", "smbv1-enabled"}
+# Fixed in a pull request of its own (#47). Take it out once that is merged.
+PENDING = {"rdp-no-nla"}
 
 
 class Session:
@@ -153,7 +153,7 @@ def unanswered() -> Iterator[Any]:
         for how in ("silent", "closes", "resets"):
             if how != "silent" and plugin.meta.id in A_CLOSE_IS_NO:
                 continue
-            pending = pytest.mark.xfail(reason="pull requests #47 and #49")
+            pending = pytest.mark.xfail(reason="pull request #47")
             marks = [pending] if plugin.meta.id in PENDING else []
             yield pytest.param(plugin, how, id=f"{plugin.meta.id}-{how}", marks=marks)
 

@@ -283,21 +283,26 @@ class TestCoverageRules:
         entry = gone(snapshot("old", findings=[f]), snapshot("new", runs=runs))
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
 
-    def test_per_host_check_still_reporting_on_another_port_is_not_closed(self) -> None:
-        # 139 opened: the SMB check now answers there and only records "ran" on 445.
-        old = snapshot("old", findings=[finding("smbv1-enabled", port=445)], hosts=[host(445)])
+    @pytest.mark.parametrize(("before", "after"), [(445, 139), (139, 445)])
+    def test_per_host_check_still_reporting_on_another_port_is_not_closed(
+        self, before: int, after: int
+    ) -> None:
+        # The SMB check now answers on another port, and only records "ran" on the first.
+        old = snapshot(
+            "old", findings=[finding("smbv1-enabled", port=before)], hosts=[host(before)]
+        )
         runs = [
-            run("smbv1-enabled", port=139),
-            run("smbv1-enabled", port=445, detail="answered for the host on port 139"),
+            run("smbv1-enabled", port=after),
+            run("smbv1-enabled", port=before, detail=f"answered for the host on port {after}"),
         ]
-        moved = finding("smbv1-enabled", port=139)
+        moved = finding("smbv1-enabled", port=after)
         new = snapshot("new", findings=[moved], hosts=[host(139, 445)], runs=runs)
         result = diff_scans(old, new)
         assert only(result.of(Change.NEW)).finding is moved
         entry = only(result.of(Change.NOT_RETESTED))
         assert (entry.reason, entry.detail) == (
             "check_not_run",
-            "answered for the host on port 139, still reported there",
+            f"answered for the host on port {after}, still reported there",
         )
         assert result.of(Change.CLOSED) == []
 

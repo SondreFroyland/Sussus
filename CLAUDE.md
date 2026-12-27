@@ -256,6 +256,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
   `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
   not finish are a coverage gap").
+- Silent SMB (2026-12-26): `smbv1-enabled` sends its own request on 445 whenever Nmap's list does not
+  show SMBv1, and gives no finding only for a refusal or a connection the server ended (a reset too:
+  that is how Windows does it); silence and unreadable answers are `no_result`. `Session.timed_out`
+  tells a timed-out read from a closed connection. A per-host check's answer also settles the ports
+  before it (139 when 445 answered). `smb-ms17-010` judges the reply to its first request the same
+  way, so silence no longer removes the MS17-010 guesses. Scanned in network namespaces; lab job
+  green on `wsl-lab` (75de5e9), but no lab host is silent (decision log "A silent SMB server has not
+  refused SMBv1").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys
@@ -324,8 +332,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`Plugin.no_answer`, `NoResult(why, found)` keeps what was found), and the engine does the same for
   HTTP 429, 502, 503 and 504 (`NOT_SERVED`). `tests/unit/test_plugins_silence.py` holds every check to
   it. MongoDB secondaries and binary-only Memcached are read; NFS asks rpcbind for mountd. Checked
-  against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); the lab job
-  has not run (decision log entry of that name).
+  against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); lab job green on
+  `wsl-lab` (e75ed93: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
+  name).
 - An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
   with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
   the same service), `path_refusal` before asking for a path an answer chose (it knows the

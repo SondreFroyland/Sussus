@@ -32,7 +32,8 @@ negotiable:
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
   there"; the report then calls the coverage complete, and `sussus diff` closes an
   earlier finding. `NoResult` is a coverage gap, and a `per_host` check is tried
-  again on the host's next port.
+  again on the host's next port. An answer there stands for the whole host, so the
+  first port is then no gap.
   - **Silence is not "no".** An empty read, a connection closed too early, half an
     answer and "too many connections" say nothing about the weakness: return
     `self.no_answer(ctx.service, "why")`. It raises `NoResult`, except on a port
@@ -198,6 +199,13 @@ severity then follows that vector instead of the metadata's.
 
 `ctx.nse` runs Nmap against the one port with only the requested scripts and no
 version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
+
+A read that comes back short or empty has two causes: the server closed the
+connection, or it went silent and the time ran out. `session.timed_out` tells which
+(`True` after a timeout). Silence never shows that a weakness is absent, since a
+filter in between looks the same: raise `NoResult("...")` then, and the report lists
+a coverage gap. A server that resets the connection before it sent anything makes the
+read raise `ConnectionResetError`; what arrived before a reset is returned.
 
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than

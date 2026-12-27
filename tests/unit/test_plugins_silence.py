@@ -28,7 +28,7 @@ from sussus.plugins.context import LiveProbeContext
 from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.loader import load_plugins
 from sussus.report import diff
-from tests.helpers import NOW
+from tests.helpers import NOW, make_guard
 
 ADDRESS = "192.0.2.10"
 PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
@@ -81,6 +81,8 @@ class Net:
         self.contacts += 1
         error = ConnectionResetError() if self.how == "resets" else None
         yield Session(error, timed_out=self.how == "silent", answer=self.answer)
+
+    guard = make_guard(["10.20.0.0/24"])
 
     async def script_output(self, *args: Any) -> dict[str, str]:
         self.contacts += 1

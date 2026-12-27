@@ -82,6 +82,20 @@ _URL_IGNORED = str.maketrans("", "", "\t\r\n")
 type _HeaderList = tuple[tuple[str, str], ...]
 
 
+def redirect_target(url: str, location: str) -> tuple[bool, str, int, str, str] | None:
+    """Where a redirect from ``url`` leads: https or not, the host (as DNS and ``Host`` write
+    it), the port, the path and the query. None for what is not a web address."""
+    try:
+        target = httpx.URL(url).join(location.strip())
+        host = target.raw_host.decode("ascii").lower().rstrip(".")
+    except (httpx.InvalidURL, ValueError):
+        return None
+    if target.scheme not in ("http", "https") or not host:
+        return None
+    path, _, query = target.raw_path.decode("ascii").partition("?")
+    return target.scheme == "https", host, _effective_port(target), path, query
+
+
 class ForbiddenMethodError(ValueError):
     """An HTTP method outside the read-only allow-list was requested."""
 
@@ -162,17 +176,19 @@ class _Endpoint:
     always the name that is requested.
 
     ``scope_name`` is the in-scope name an address literal was resolved from. It
-    only authorises the address and is never sent.
+    only authorises the address and is never sent. ``ask_as`` is the reverse: the
+    name an address literal is asked by (``Host`` and SNI), which authorises nothing.
     """
 
     host: str
     port: int
     literal: IPAddress | None
     scope_name: str | None = None
+    ask_as: str | None = None
 
     @property
     def hostname(self) -> str | None:
-        return None if self.literal is not None else self.host
+        return self.ask_as if self.literal is not None else self.host
 
     @property
     def authorised_by(self) -> str | None:
@@ -339,6 +355,19 @@ def _check_submission(request: httpx.Request, net: GuardedNet) -> None:
         raise PermitError("form POST must be application/x-www-form-urlencoded")
 
 
+def _check_name(request: httpx.Request, permit: Permit, net: GuardedNet) -> None:
+    """The name a request is asked by (``Host``, SNI) is its address or a name in scope."""
+    asked = httpx.URL(f"http://{request.headers.get('host', '')}").raw_host.decode("ascii")
+    sni = request.extensions.get("sni_hostname")
+    try:
+        named = normalize_ip(asked) != permit.ip or sni is not None
+    except InvalidAddressError:
+        secure = request.url.scheme == "https"
+        named = net.guard.listed_name((asked,)) is None or sni != (asked if secure else None)
+    if named:
+        raise PermitError("HTTP request is asked by a name that is not in scope")
+
+
 class _PermitTransport(httpx.AsyncBaseTransport):
     """Last line of defence: refuses any request whose destination does not
     match a valid permit, even if a bug higher up built the wrong URL."""
@@ -358,6 +387,7 @@ class _PermitTransport(httpx.AsyncBaseTransport):
             raise PermitError("HTTP request must target an IP literal") from exc
         if destination != permit.ip or _effective_port(request.url) != permit.port:
             raise PermitError("HTTP request destination does not match its permit")
+        _check_name(request, permit, self._net)
         if request.url.userinfo or "authorization" in request.headers:
             raise PermitError("HTTP request must not carry credentials")
         if request.method not in ALLOWED_METHODS:
@@ -429,6 +459,7 @@ class GuardedHttpClient:
         max_body: int = DEFAULT_MAX_BODY,
         check: str = "",
         scope_name: str | None = None,
+        ask_as: str | None = None,
     ) -> HttpResult:
         """Send one read request and follow in-scope redirects.
 
@@ -442,6 +473,10 @@ class GuardedHttpClient:
         for that address alone, so a redirect cannot carry it to another one,
         and it changes neither ``Host`` nor SNI.
 
+        ``ask_as``: a name in ``scope.include`` to ask the address in ``url`` by, as
+        ``Host`` and SNI: the site of that name on that server. Nothing is looked up,
+        the name does not authorise the address, and no redirect is followed.
+
         Raises ``ValueError`` (before any traffic) for a URL or header this
         client refuses. The message never repeats the URL.
         """
@@ -453,12 +488,17 @@ class GuardedHttpClient:
         caller_headers = _checked_caller_headers(headers)
         try:
             current = httpx.URL(url)
-            endpoint = replace(_endpoint(current), scope_name=scope_name)
+            endpoint = replace(_endpoint(current), scope_name=scope_name, ask_as=ask_as)
         except _UrlRejectedError as exc:
             raise ValueError(exc.text) from None
         except (httpx.InvalidURL, ValueError):
             # "from None" and a fixed text: the URL may hold credentials.
             raise ValueError("not a valid URL") from None
+        if ask_as is not None:
+            if endpoint.literal is None or follow_redirects:
+                raise ValueError("ask_as needs an address in the URL and follows no redirects")
+            if self._net.guard.listed_name((ask_as,)) is None:
+                raise ValueError("ask_as must be a name in scope.include")
         named_address = endpoint.literal
         # The scheme is part of the origin: the target must not be able to
         # move a cookie that was given for https onto a clear-text connection.
@@ -589,9 +629,10 @@ class GuardedHttpClient:
         )
         # Not built with the client's build_request: that would merge httpx's
         # default headers (keep-alive, its own User-Agent) and the cookie jar.
+        asked = url if endpoint.ask_as is None else url.copy_with(host=endpoint.ask_as)
         headers = httpx.Headers(
             [
-                ("Host", url.netloc.decode("ascii")),
+                ("Host", asked.netloc.decode("ascii")),
                 ("User-Agent", self._user_agent),
                 ("Accept", "*/*"),
                 ("Accept-Encoding", "identity"),
@@ -640,6 +681,8 @@ class GuardedHttpClient:
                 "port": endpoint.port,
                 "check": check,
             }
+            if endpoint.ask_as is not None:
+                record["host"] = endpoint.ask_as
             # From here the request is in the transport's hands, so every way
             # out (also cancellation) writes exactly one audit record.
             try:

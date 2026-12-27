@@ -15,6 +15,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -941,7 +942,30 @@ class ScanSession:
 
                 nse = run_scripts
 
-            def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
+            def own_names(host: Host) -> frozenset[str]:
+                return frozenset(n for n in host.hostnames if guard.listed_name((n,)))
+
+            def asked_before(host: Host) -> list[tuple[int, str]]:
+                names = own_names(host)
+                return [(p, n) for p, n in self._store.asked_sites(host.address) if n in names]
+
+            def on_site(host: Host, service: Service, name: str, why: str, skipped: str) -> None:
+                # The requests' own records hold the address; this one tells why the name.
+                audit.write(
+                    "check_site",
+                    {
+                        "ip": host.address,
+                        "port": service.port,
+                        "name": name,
+                        "because": why,
+                        "in_scope_as": guard.listed_name(host.hostnames),
+                        "not_asked": skipped,
+                    },
+                )
+
+            def context(
+                host: Host, service: Service, plugin: Plugin, site: str = ""
+            ) -> ProbeContext:
                 live = LiveProbeContext(
                     net,
                     http,
@@ -950,7 +974,11 @@ class ScanSession:
                     plugin.meta.id,
                     hostname=guard.listed_name(host.hostnames),
                     nse=nse,
-                    web_exclude=eng.web.excluded_at({host.address, *host.hostnames}, service.port),
+                    web_exclude=eng.web.excluded_at(
+                        {host.address, *host.hostnames}, service.port, site
+                    ),
+                    names=own_names(host),
+                    site=site,
                 )
                 return live if record_dir is None else RecordingContext(live)
 
@@ -960,6 +988,7 @@ class ScanSession:
                 record_dir.mkdir(parents=True, exist_ok=True)
                 port = ctx.service.port
                 safe = ctx.address.replace(":", "_")
+                site = f"_{ctx.site}" if ctx.site else ""
                 data = transcript(
                     plugin.meta.id,
                     ctx.address,
@@ -967,8 +996,9 @@ class ScanSession:
                     ctx.service,
                     ctx.events,
                     ctx.web_exclude,
+                    ctx.site,
                 )
-                (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
+                (record_dir / f"{plugin.meta.id}__{safe}_{port}{site}.json").write_text(
                     json.dumps(data, indent=1), encoding="utf-8"
                 )
 
@@ -990,7 +1020,9 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
-                port_answers=lambda host, service: port_answers(net, http, host, service),
+                port_answers=partial(port_answers, net, http),
+                known_sites=asked_before,
+                on_site=on_site,
             )
 
             self._record_component_sources(vulndb_path)

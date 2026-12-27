@@ -277,10 +277,15 @@ class WebConfig(_Model):
     targets: tuple[WebTarget, ...] = Field(default=(), max_length=50)
     limits: WebLimits = WebLimits()
 
-    def excluded_at(self, hosts: Collection[str], port: int) -> tuple[str, ...]:
+    def excluded_at(self, hosts: Collection[str], port: int, site: str = "") -> tuple[str, ...]:
         """The paths never to be requested from the service on ``port`` of a host that is
-        known as ``hosts`` (its address and its names)."""
-        there = [t for t in self.targets if t.origin.port == port and t.origin.host in hosts]
+        known as ``hosts`` (its address and its names). Asked by one name, ``site``, those of
+        every application of that name count: it answers on http and https alike."""
+        there = [
+            t
+            for t in self.targets
+            if t.origin.host == site or (t.origin.port == port and t.origin.host in hosts)
+        ]
         return tuple(dict.fromkeys(path for t in there for path in t.exclude))
 
     @model_validator(mode="after")

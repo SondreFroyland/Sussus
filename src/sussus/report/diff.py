@@ -205,7 +205,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -325,6 +325,7 @@ class DiffResult:
 
 _ORDER = {Change.NEW: 0, Change.CLOSED: 1, Change.NOT_RETESTED: 2, Change.UNCHANGED: 3}
 
+type _Runs = dict[tuple[str, str, int | None, str, str], CheckRun]  # with the site asked
 type _RunKey = tuple[str, str, int | None, str]
 
 # The detail ``CheckEngine.check_host`` (plugins/engine.py) records for a
@@ -394,9 +395,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     change (new, closed, not re-tested, unchanged), then by priority."""
     old_by_id = {f.id: f for f in old.findings}
     new_by_id = {f.id: f for f in new.findings}
-    runs: dict[_RunKey, CheckRun] = {
-        (r.host, r.proto, r.port, r.plugin_id): r for r in new.check_runs
-    }
+    runs = _by_key(new.check_runs)
     hosts = {h.address: h for h in new.hosts}
     found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
@@ -441,7 +440,7 @@ def _gone(
     old: ScanSnapshot,
     new: ScanSnapshot,
     hosts: dict[str, Host],
-    runs: dict[_RunKey, CheckRun],
+    runs: _Runs,
     found: set[_RunKey],
     no_check_data: bool,
 ) -> DiffEntry:
@@ -501,8 +500,24 @@ def _gone(
         checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
     else:
         checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
+    sites = f.sites or ("",)
+    asked_again: list[tuple[str, CheckRun | None]] = []
     for plugin_id in checked:
-        run = runs.get((f.host, f.proto, f.port, plugin_id))
+        prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
+        for site in sites:
+            # The database lookup of an address's service is not asked by any name.
+            by = "" if plugin_id in _VERSION_PLUGINS else site
+            run = runs.get((f.host, f.proto, f.port, plugin_id, by))
+            if run is None and by:
+                return not_retested("name_not_checked", f"{prefix}{_not_asked(by, f, new)}")
+            if run is None or not run.moved_to:
+                asked_again.append((plugin_id, run))
+                continue
+            there = _follow(run, runs)
+            if isinstance(there, str):
+                return not_retested("name_not_checked", f"{prefix}sent to {there}, not asked there")
+            asked_again += [(plugin_id, r) for r in there]
+    for plugin_id, run in asked_again:
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
             return not_retested("check_not_run", prefix + "no run recorded")
@@ -524,7 +539,7 @@ def _gone(
             and run.detail == _COUCHDB_LIST_CLOSED
         ):
             return not_retested("check_not_run", run.detail)
-    names = _other_name(f, host, old, new)
+    names = _other_name(f, host, old, new) if "" in sites else ""
     if names:
         return not_retested("name_not_checked", names)
     if (missing := _missing_source(f, old, new)) is not None:
@@ -536,10 +551,14 @@ def _gone(
         if f.via not in _SILENCE_MEANS_GONE:
             if (f.host, f.proto, f.port, f.via) not in found:
                 return not_retested("check_not_run", f"{f.via}: no version reported")
-            if f.component and not any(
-                (g.host, g.proto, g.port, g.plugin_id) == (f.host, f.proto, f.port, f.via)
-                and g.component == f.component
-                for g in new.findings
+            if f.component and not all(
+                any(
+                    (g.host, g.proto, g.port, g.plugin_id) == (f.host, f.proto, f.port, f.via)
+                    and g.component == f.component
+                    and (site in g.sites or not site)
+                    for g in new.findings
+                )
+                for site in sites
             ):
                 missing = f"{f.via}: no version of {f.component} reported"
                 return not_retested("check_not_run", missing)
@@ -550,6 +569,59 @@ def _gone(
         if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
             return not_retested("check_not_run", less)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _by_key(runs: Iterable[CheckRun]) -> _Runs:
+    return {(r.host, r.proto, r.port, r.plugin_id, r.site): r for r in runs}
+
+
+def gaps_of(runs: list[CheckRun]) -> list[CheckRun]:
+    """The runs without an answer, less those whose site was asked by its name instead: the
+    run for that name has its own answer, or is a gap itself."""
+    by_key = _by_key(runs)
+    return [
+        r
+        for r in runs
+        if r.status != "ran" and not (r.moved_to and isinstance(_follow(r, by_key), list))
+    ]
+
+
+def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
+    """(host, port, URL) for each site that a port sent the checks to and nobody asked."""
+    by_key = _by_key(runs)
+    found = {
+        (r.host, r.port, there)
+        for r in runs
+        if r.moved_to and r.port and isinstance(there := _follow(r, by_key), str)
+    }
+    return sorted(found)
+
+
+def _follow(run: CheckRun, runs: _Runs) -> list[CheckRun] | str:
+    """The runs that answered where ``run`` was sent: for the name on the port the redirect
+    named, and on the port that sent it. The URL when nobody asked there."""
+    out: list[CheckRun] = []
+    seen, todo = {(run.port, run.site)}, [run]
+    while todo:
+        here = todo.pop()
+        name, _, port = here.moved_to.partition("://")[2].rpartition(":")
+        key = (run.host, run.proto, int(port), run.plugin_id, name)
+        if key not in runs:
+            return here.moved_to
+        for there in (runs[key], runs.get((run.host, run.proto, here.port, run.plugin_id, name))):
+            if there is None or (there.port, there.site) in seen:
+                continue
+            seen.add((there.port, there.site))
+            if there.moved_to:
+                todo.append(there)
+            else:
+                out.append(there)
+    return out or run.moved_to  # a loop of redirects answers nothing
+
+
+def _not_asked(site: str, f: Finding, new: ScanSnapshot) -> str:
+    asked = sorted({r.site for r in new.check_runs if (r.host, r.port) == (f.host, f.port)})
+    return f"{site}; checked: {', '.join(name or f.host for name in asked) or 'no name'}"
 
 
 def about_another_name(before: Finding, after: Finding) -> str:
@@ -981,6 +1053,8 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     if len(title) > _TITLE_CHARS:
         title = title[: _TITLE_CHARS - 3] + "..."
     line = f"  {rank} {f.severity.value:<8} {_where(f)}  {_clean(f.plugin_id)}  {title}"
+    if f.sites:
+        line += f" (as {_clean(f.shown_as)})"
     if entry.change is Change.NEW and entry.detail:
         line += f" ({_clean(entry.detail)})"
     if entry.change in (Change.CLOSED, Change.NOT_RETESTED):

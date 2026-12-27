@@ -227,6 +227,7 @@ class TestJson:
             "scope_changed_on_resume",
             "ssh_not_run",
             "web_reduced",
+            "sites_not_asked",
         ]
         assert set(data["summary"]) == {
             "findings",
@@ -255,6 +256,8 @@ class TestJson:
             "plugin_id",
             "status",
             "detail",
+            "site",
+            "moved_to",
         }
         assert data["incomplete_tasks"] == [
             {

@@ -67,6 +67,12 @@ class CheckRun(_Model):
     plugin_id: str
     status: CheckStatus
     detail: str = ""
+    # The name the service was asked by; empty: its address (``plugins/engine.py``).
+    site: str = ""
+    # Where the answer sent the check instead, when the site itself is there
+    # ("https://www.example.org:443"); empty: nowhere. The run for that name and port, if
+    # there is one, tells what this one could not.
+    moved_to: str = ""
 
 
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
@@ -106,6 +112,9 @@ class Finding(_Model):
     # ("php:php"). On a check's own finding, on those derived from it and on those from a
     # service's version. Empty when there is none, and on findings from before 2026-12-27.
     component: str = ""
+    # The names of the host by which the service showed this, "" among them when its
+    # address did too. Empty: at the address only.
+    sites: tuple[str, ...] = ()
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""
@@ -114,6 +123,11 @@ class Finding(_Model):
     parameter: str = ""
     first_seen: AwareDatetime
     last_seen: AwareDatetime
+
+    @property
+    def shown_as(self) -> str:
+        """``sites`` for a report, with the address itself for ""; empty: at the address."""
+        return ", ".join(name or self.host for name in self.sites)
 
     @classmethod
     def new_id(

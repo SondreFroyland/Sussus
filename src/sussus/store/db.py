@@ -34,7 +34,7 @@ from sussus.findings.verdict import LEVELS, Level
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -97,6 +97,21 @@ CREATE TABLE IF NOT EXISTS check_runs (
     status TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
+);
+
+-- Schema 7. A check asked by a name of the host (``site``), and where an answer sent a
+-- check (``moved_to``; ``site`` is empty for one asked by address, which is in
+-- ``check_runs`` as well).
+CREATE TABLE IF NOT EXISTS site_runs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    plugin_id TEXT NOT NULL,
+    site TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    moved_to TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (scan_id, host, port, plugin_id, site)
 );
 
 -- Schema 3. One row per web target of a scan (listed, or a web service found):
@@ -391,15 +406,38 @@ class EngagementStore:
 
     def save_check_runs(self, scan_id: str, runs: Iterable[CheckRun]) -> None:
         """Record check runs. A repeated run (a resumed scan) replaces the earlier one."""
+        runs = list(runs)
         self._db.executemany(
             "INSERT OR REPLACE INTO check_runs"
             "(scan_id, host, proto, port, plugin_id, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (scan_id, r.host, r.proto, r.port or 0, r.plugin_id, r.status, r.detail)
                 for r in runs
+                if not r.site
+            ],
+        )
+        self._db.executemany(
+            "DELETE FROM site_runs WHERE scan_id = ? AND host = ? AND port = ? AND plugin_id = ?",
+            {(scan_id, r.host, r.port or 0, r.plugin_id) for r in runs if r.proto == "tcp"},
+        )
+        self._db.executemany(
+            "INSERT OR REPLACE INTO site_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, r.host, r.port or 0, r.plugin_id, r.site, r.status, r.detail, r.moved_to)
+                for r in runs
+                if r.site or r.moved_to
             ],
         )
         self._db.commit()
+
+    def asked_sites(self, host: str) -> list[tuple[int, str]]:
+        """The (port, name) pairs by which any scan of this store asked ``host``."""
+        rows = self._db.execute(
+            "SELECT DISTINCT port, site FROM site_runs WHERE host = ? AND site != '' "
+            "ORDER BY port, site",
+            (host,),
+        )
+        return [(int(port), str(site)) for port, site in rows]
 
     def check_runs(self, scan_id: str) -> list[CheckRun]:
         rows = self._db.execute(
@@ -407,9 +445,27 @@ class EngagementStore:
             "WHERE scan_id = ? ORDER BY host, proto, port, plugin_id",
             (scan_id,),
         ).fetchall()
+        named = self._db.execute(
+            "SELECT host, port, plugin_id, site, status, detail, moved_to FROM site_runs "
+            "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
+            (scan_id,),
+        ).fetchall()
+        moved = {(h, port, i): to for h, port, i, site, _, _, to in named if not site}
         return [
-            CheckRun(host=h, proto=p, port=port or None, plugin_id=i, status=s, detail=d)
+            CheckRun(
+                host=h,
+                proto=p,
+                port=port or None,
+                plugin_id=i,
+                status=s,
+                detail=d,
+                moved_to=moved.get((h, port, i), "") if p == "tcp" else "",
+            )
             for h, p, port, i, s, d in rows
+        ] + [
+            CheckRun(host=h, port=port, plugin_id=i, site=site, status=s, detail=d, moved_to=to)
+            for h, port, i, site, s, d, to in named
+            if site
         ]
 
     def first_seen(

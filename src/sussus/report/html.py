@@ -38,7 +38,7 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
-from sussus.report.diff import Change, DiffResult
+from sussus.report.diff import Change, DiffResult, gaps_of
 from sussus.report.i18n import (
     change_label,
     confidence_label,
@@ -94,6 +94,7 @@ _KIND_LABEL = {
     WINDOWS_KEV_OTHER_PLUGIN_ID: "label_windows_kev",
     WINDOWS_EOL_PLUGIN_ID: "label_windows_eol",
 }
+MAX_SITES_SHOWN = 3  # per port: a target can name a new one in every answer
 _LIMITS = (
     "global_rps",
     "per_host_rps",
@@ -212,6 +213,11 @@ def _text(value: object) -> str:
 def _target(host: str, port: int | None, proto: str) -> str:
     shown = f"[{host}]" if ":" in host and port is not None else host
     return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
+
+
+def _run_target(run: CheckRun) -> str:
+    target = _target(run.host, run.port, run.proto)
+    return f"{target} ({run.site})" if run.site else target
 
 
 def _priority_text(lang: Lang, score: float | None) -> str:
@@ -341,7 +347,7 @@ def _risk_statement(report: ReportData) -> list[str]:
                 serious=_suppressed_serious(report),
             )
         )
-    gaps = sum(1 for run in report.check_runs if run.status != "ran")
+    gaps = len(gaps_of(report.check_runs))
     if gaps:
         sentences.append(t(lang, "risk_gaps", n=gaps))
     incomplete = sum(1 for host in report.hosts if not host.complete)
@@ -449,6 +455,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         "checks": checks,
         "web": web,
         "by_profile": [*_web_reduced(report), *_ssh_not_run(report)],
+        "sites": _sites_not_asked(report),
         "ssh": ssh,
     }
     if not report.check_runs:
@@ -457,10 +464,9 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         return {"text": text, "groups": [], **rows}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
-    for run in report.check_runs:
-        if run.status != "ran":
-            key = (run.plugin_id, run.status, run.detail)
-            grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
+    for run in gaps_of(report.check_runs):
+        key = (run.plugin_id, run.status, run.detail)
+        grouped.setdefault(key, []).append(_run_target(run))
     if not grouped:
         return {"text": "" if any(rows.values()) else t(lang, "gaps_none"), "groups": [], **rows}
     groups = [
@@ -474,6 +480,25 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
+
+
+def _sites_not_asked(report: ReportData) -> list[str]:
+    """The sites that ports send visitors to and nobody asked. The target chose the names, so
+    the advice is to look at the agreement, not to list them."""
+    lang = report.lang
+    named: dict[tuple[str, int], list[str]] = {}
+    for host, port, url in report.sites_not_asked:
+        named.setdefault((host, port), []).append(url)
+    lines = []
+    for (host, port), urls in named.items():
+        more = len(urls) - MAX_SITES_SHOWN
+        shown = ", ".join(urls[:MAX_SITES_SHOWN])
+        if more > 0:
+            shown = t(lang, "gaps_site_more", urls=shown, n=more)
+        lines.append(t(lang, "gaps_site", target=_target(host, port, "tcp"), urls=shown))
+    if lines:
+        lines.append(t(lang, "gaps_site_scope"))
+    return lines
 
 
 def _web_reduced(report: ReportData) -> list[str]:
@@ -604,6 +629,7 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
         "cwe": ", ".join(f.cwe),
         "target": _where(f),
         "hostname": f.hostname or "",
+        "shown_as": f.shown_as,
         "first_seen": format_datetime(lang, item.first_seen),
         "check": f.plugin_id if not f.via else f"{f.plugin_id} ({f.via})",
         "evidence": {
@@ -1049,7 +1075,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
 
 def _check_run_row(lang: Lang, names: dict[str, str], run: CheckRun) -> dict[str, str]:
     return {
-        "target": _target(run.host, run.port, run.proto),
+        "target": _run_target(run),
         "check": _check_label(names, run.plugin_id),
         "status": status_label(lang, "check", run.status),
         "detail": run.detail,

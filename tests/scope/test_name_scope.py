@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from sussus.audit.log import AuditLog
 from sussus.cli.main import app
 from sussus.discovery.base import ScanTarget
 from sussus.discovery.models import Host, Service
@@ -22,14 +24,16 @@ from sussus.discovery.nmap_scanner import NmapScanner
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.net.backend import NmapCommand, ProcessResult
 from sussus.net.guarded import GuardedNet
-from sussus.net.http import GuardedHttpClient
+from sussus.net.http import GuardedHttpClient, _PermitTransport
 from sussus.net.nmap import NmapInfo
 from sussus.plugins.context import LiveProbeContext, port_answers
 from sussus.scan.plan import parse_ports
 from sussus.scope.addresses import normalize_ip
-from sussus.scope.guard import OutOfScopeError, Reason
+from sussus.scope.guard import OutOfScopeError, PermitError, Reason
+from sussus.store.db import EngagementStore
 from sussus.web.stage import WebStage
 from tests.helpers import FakeBackend, engagement_dict, fast_limiter, make_guard
+from tests.scope.test_dry_run import audit_records
 from tests.scope.test_nmap_scope import (
     LIMITS,
     everything_is_up,
@@ -148,6 +152,80 @@ async def test_the_name_does_not_come_back_through_a_listed_address() -> None:
     assert result.blocked_redirect.reason == "DENIED_NOT_IN_SCOPE"
 
 
+SITE = "www.lab.test"
+UNLISTED = "shop.example.com"
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+async def test_a_site_is_asked_for_by_name_at_the_scanned_address(
+    scheme: str, tmp_path: Path
+) -> None:
+    backend = FakeBackend(dns={SITE: [NEIGHBOUR]})
+    with AuditLog(tmp_path / "audit.jsonl") as audit:
+        net = GuardedNet(make_guard([NAME, SITE]), fast_limiter(), backend, audit)
+        http = GuardedHttpClient(net, UA)
+
+        async def ask(address: str, scope_name: str | None, ask_as: str = SITE) -> None:
+            await http.request(
+                "GET",
+                f"{scheme}://{address}:8443/.git/HEAD",
+                follow_redirects=False,
+                scope_name=scope_name,
+                ask_as=ask_as,
+            )
+
+        await ask(ADDRESS, NAME)
+        (request,) = backend.http_requests
+        assert (request.url.host, request.url.port) == (ADDRESS, 8443)
+        assert request.headers["host"] == f"{SITE}:8443"
+        assert request.extensions.get("sni_hostname") == (SITE if scheme == "https" else None)
+        # The site's own name authorises no address: only the name the scan resolved does.
+        for address, name in ((ADDRESS, None), (NEIGHBOUR, None), (ADDRESS, "other.lab.test")):
+            with pytest.raises(OutOfScopeError):
+                await ask(address, name)
+        with pytest.raises(ValueError, match=r"scope\.include"):
+            await ask(ADDRESS, NAME, UNLISTED)
+        with pytest.raises(ValueError, match="needs an address"):
+            await ask(SITE, NAME)
+        with pytest.raises(ValueError, match="follows no redirects"):
+            await http.request("GET", f"{scheme}://{ADDRESS}/", scope_name=NAME, ask_as=SITE)
+    assert len(backend.http_requests) == 1
+    assert backend.lookups == []
+    (sent,) = [r for r in audit_records(tmp_path / "audit.jsonl") if r["event"] == "http_request"]
+    assert (sent["data"]["ip"], sent["data"]["host"]) == (ADDRESS, SITE)
+
+
+@pytest.mark.parametrize(
+    ("scheme", "host", "sni"),
+    [
+        ("http", UNLISTED, None),
+        ("https", UNLISTED, UNLISTED),
+        ("https", SITE, None),
+        ("https", SITE, NAME),
+        ("http", SITE, SITE),
+        ("https", ADDRESS, SITE),
+        ("http", NEIGHBOUR, None),
+        ("http", "", None),
+    ],
+)
+async def test_the_transport_refuses_a_name_out_of_scope(
+    scheme: str, host: str, sni: str | None
+) -> None:
+    """The last line of defence, whatever built the request."""
+    backend = FakeBackend()
+    net = GuardedNet(make_guard([NAME, SITE]), fast_limiter(), backend)
+    permit = net.authorize(ADDRESS, 443 if scheme == "https" else 80, hostname=NAME)
+    extensions: dict[str, object] = {"sussus_permit": permit}
+    if sni is not None:
+        extensions["sni_hostname"] = sni
+    request = httpx.Request(
+        "GET", f"{scheme}://{ADDRESS}/", headers={"Host": host}, extensions=extensions
+    )
+    with pytest.raises(PermitError):
+        await _PermitTransport(net.http_transport(), net).handle_async_request(request)
+    assert backend.http_requests == []
+
+
 WEB = Service(port=80, name="http")
 SSH = Service(port=22, name="ssh")
 HOST = Host(address=ADDRESS, hostnames=("seen.elsewhere.test", NAME), services=(WEB, SSH))
@@ -235,7 +313,11 @@ async def test_a_web_service_found_on_the_host_is_crawled() -> None:
 
 
 def whole_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: FakeBackend
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: FakeBackend,
+    include: tuple[str, ...] = (NAME,),
+    options: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
     """``sussus scan`` of the name alone, through the composition root: Nmap, checks over
     HTTP and over NSE, and the web stage. Returns the audit records."""
@@ -258,7 +340,7 @@ def whole_scan(
     backend.nmap_handler = nmap
     monkeypatch.setattr("sussus.service.scan.LiveBackend", lambda guard: backend)
     monkeypatch.setattr("sussus.service.scan.find_nmap", found)
-    data = engagement_dict([NAME], [EXCLUDED], web={"level": "passive"})
+    data = engagement_dict(list(include), [EXCLUDED], web={"level": "passive"})
     now = datetime.now(UTC)
     data["limits"] = {"per_host_rps": 100, "global_rps": 1000}
     data["engagement"]["window"] = {
@@ -273,6 +355,7 @@ def whole_scan(
             *("scan", str(engagement), "--ports", "80,3389", "--operator", "t"),
             *("--confirm-authorization", "LAB-2026-001", "--db", str(tmp_path / "none.sqlite")),
             *("--data-dir", str(tmp_path / "data"), "--audit-dir", str(tmp_path / "audit")),
+            *options,
         ],
     )
     assert result.exit_code == 0, result.output
@@ -325,3 +408,50 @@ def test_a_whole_scan_of_a_name_that_leads_only_to_an_excluded_address_sends_not
     records = whole_scan(tmp_path, monkeypatch, backend)
     assert backend.lookups == [NAME]
     assert backend.contacted_hosts == set() and senders(records) == set()
+
+
+def test_a_whole_scan_asks_the_site_that_the_address_sends_everyone_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both names lead to one address, which sends everyone to one of them."""
+    redirects = True
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"].split(":")[0] == SITE:
+            head = request.url.path == "/.git/HEAD"
+            return httpx.Response(200 if head else 404, text="ref: refs/heads/main\n")
+        if not redirects:
+            return httpx.Response(404)
+        return httpx.Response(301, headers={"Location": f"http://{SITE}{request.url.path}"})
+
+    backend = FakeBackend(dns={NAME: [ADDRESS], SITE: [ADDRESS]}, handler=server)
+    recordings = tmp_path / "recordings"
+    options = ("--record-dir", str(recordings))
+    records = whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME), options)
+    assert not [r for r in records if r["event"] == "scope_denied"]
+    assert backend.contacted_hosts == {ADDRESS}
+    (told,) = [r["data"] for r in records if r["event"] == "check_site"]
+    assert told == {
+        "ip": ADDRESS,
+        "port": 80,
+        "name": SITE,
+        "because": f"port 80 -> http://{SITE}:80",
+        "in_scope_as": NAME,
+        "not_asked": "",
+    }
+    sent = [r["data"] for r in records if r["event"] == "http_request"]
+    assert {r.get("host") for r in sent if r["check"] == "http-exposed-git"} == {None, SITE}
+    by_name = f"http-exposed-git__{ADDRESS}_80_{SITE}.json"
+    assert json.loads((recordings / by_name).read_text("utf-8"))["site"] == SITE
+    assert (recordings / f"http-exposed-git__{ADDRESS}_80.json").is_file()
+
+    # The redirect goes away. The site is still there, so the next scan asks it all the same.
+    redirects = False
+    whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME))
+    (database,) = (tmp_path / "data").rglob("engagement.sqlite")
+    with closing(EngagementStore(database)) as store:
+        scans = [s.id for s in store.scans()]
+        assert len(scans) == 2
+        for scan_id in scans:
+            (found,) = [f for f in store.findings(scan_id) if f.plugin_id == "http-exposed-git"]
+            assert (found.sites, found.hostname) == ((SITE,), SITE)

@@ -121,6 +121,8 @@ def changes(
         if not at_least(finding.severity, floor):
             continue
         where = finding.location or f"{finding.host}:{finding.port}"
+        if finding.sites:
+            where += f" as {finding.shown_as}"
         notice.new_findings.append(
             {
                 "id": finding.id,

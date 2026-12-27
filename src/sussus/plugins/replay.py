@@ -45,8 +45,11 @@ def _unb64(text: str) -> bytes:
 
 def transcript(plugin_id: str, address: str, hostname: str | None, service: Service,
                events: list[dict[str, Any]],
-               web_exclude: tuple[str, ...] = ()) -> dict[str, Any]:  # fmt: skip
-    excluded = {"web_exclude": list(web_exclude)} if web_exclude else {}
+               web_exclude: tuple[str, ...] = (),
+               site: str = "") -> dict[str, Any]:  # fmt: skip
+    extra: dict[str, Any] = {"web_exclude": list(web_exclude)} if web_exclude else {}
+    if site:
+        extra["site"] = site
     return {
         "format": TRANSCRIPT_FORMAT,
         "plugin": plugin_id,
@@ -54,7 +57,7 @@ def transcript(plugin_id: str, address: str, hostname: str | None, service: Serv
         "hostname": hostname,
         "service": service.model_dump(mode="json"),
         "events": events,
-        **excluded,
+        **extra,
     }
 
 
@@ -117,6 +120,7 @@ class ReplayContext:
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
         self.web_exclude: tuple[str, ...] = tuple(data.get("web_exclude", ()))
+        self.site: str = data.get("site", "")
         self._statuses: list[int] = []
 
     @classmethod

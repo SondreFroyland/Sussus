@@ -297,6 +297,11 @@ class ProbeContext(Protocol):
     def hostname(self) -> str | None: ...
 
     @property
+    def site(self) -> str:
+        """The name of the host that :meth:`http` asks by; empty: its address."""
+        ...
+
+    @property
     def service(self) -> Service: ...
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
@@ -382,16 +387,20 @@ MAX_HOPS = 3
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
+def own_path(
+    ctx: ProbeContext, reference: str, base: str = "/", *, other_names: bool = True
+) -> str | None:
     """The request path of a URL found in an answer, when it leads to the service itself.
 
     ``reference`` is a ``Location`` or a ``src`` in a page at ``base``. The service is the
-    same scheme and port, under the address asked or its name in scope. None for every
-    other URL, and for one that cannot be read or requested. The path is the page's choice,
-    not the check's: put it through :func:`path_refusal` before asking for it.
+    same scheme and port, under the address or the name in scope that ``ctx`` has; without
+    ``other_names`` only under the one it asks by. None for every other URL, and for one
+    that cannot be read or requested. The path is the page's choice, not the check's: put
+    it through :func:`path_refusal` before asking for it.
     """
     scheme = "https" if ctx.service.tls else "http"
-    authority = f"[{ctx.address}]" if ":" in ctx.address else ctx.address
+    asked = ctx.site or ctx.address
+    authority = f"[{asked}]" if ":" in asked else asked
     try:
         url = urlsplit(
             urljoin(f"{scheme}://{authority}:{ctx.service.port}{base}", reference.strip())
@@ -399,10 +408,10 @@ def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
         host, port = url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)
     except ValueError:
         return None
-    hosts = {ctx.address.lower(), (ctx.hostname or ctx.address).lower().rstrip(".")}
+    hosts = {asked, *((ctx.address, ctx.hostname or asked) if other_names else ())}
     if (url.scheme, port) != (scheme, ctx.service.port) or "@" in url.netloc:
         return None
-    if (host or "").rstrip(".") not in hosts:
+    if (host or "").rstrip(".") not in {h.lower().rstrip(".") for h in hosts}:
         return None
     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
     readable = path.isascii() and path.isprintable() and " " not in path and len(path) <= 512
@@ -441,7 +450,9 @@ async def landing(
 
     An application whose ``/`` sends everyone to ``/login`` answers there. A redirect to
     another service (https, another port or host) ends the list: that page is not this
-    service's. The paths are for the report (:func:`shown_path`).
+    service's. So does one from the address to a name of the host, or between two names:
+    the engine asks for that site by itself. The paths are for the report
+    (:func:`shown_path`).
     """
     answers: list[tuple[str, HttpResponse]] = []
     asked, shown = [path], path
@@ -456,7 +467,7 @@ async def landing(
         location = response.header("location")
         if response.status not in REDIRECTS or not location:
             return answers, ""
-        target = own_path(ctx, location, path)
+        target = own_path(ctx, location, path, other_names=False)
         if target is None:
             return answers, ""
         there = shown_path(target)

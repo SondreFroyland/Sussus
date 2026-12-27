@@ -76,6 +76,9 @@ def _scan(report: ReportData) -> dict[str, Any]:
         **{key: info.get(key) for key in _SCAN_INFO_KEYS},
         "ssh_not_run": None if report.ssh_not_run is None else report.ssh_not_run.record(),
         "web_reduced": None if report.web_reduced is None else report.web_reduced.record(),
+        "sites_not_asked": [
+            {"host": host, "port": port, "url": url} for host, port, url in report.sites_not_asked
+        ],
     }
 
 
@@ -184,6 +187,7 @@ CSV_HEADER = (
     # the end: a work list that silently dropped rows would hide scan data.
     "triage",
     "triage_reason",
+    "sites",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -251,6 +255,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         else f"{rf.triage.reason} ({rf.triage.operator}"
         + (f", through {rf.triage.until}" if rf.triage.until else "")
         + ")",
+        f.shown_as,
     ]
     return [guard_cell(cell) for cell in cells]
 

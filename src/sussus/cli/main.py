@@ -580,6 +580,8 @@ def _report_findings(
         marks = " KEV" if finding.kev else ""
         marks += f" EPSS {finding.epss:.2f}" if finding.epss is not None else ""
         where = finding.location or f"{finding.host}:{finding.port}"
+        if finding.sites:
+            where += f" as {finding.shown_as}"
         typer.echo(
             f"  {'  n/a' if score is None else f'{score:5.1f}'} {finding.severity.value:<8} "
             f"{finding.confidence.value:<9} {where} "

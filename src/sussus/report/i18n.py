@@ -230,6 +230,15 @@ _EN: dict[str, str] = {
         "server-side request forgery (SSRF), may have been missed."
     ),
     "gaps_web_targets": "Web applications listed in the engagement: {targets}.",
+    "gaps_site": (
+        "{target} sends visitors to {urls}, which the checks of this scan did not ask at this "
+        "address. The website there may have weaknesses that this report does not show."
+    ),
+    "gaps_site_more": "{urls} and {n} more",
+    "gaps_site_scope": (
+        "The scanned server chose these names. Add one to scope.include only if it is part of "
+        "what you are authorised to test."
+    ),
     "gaps_ssh_off": (
         "The engagement asks for authenticated SSH scanning (level {level}), but the scan "
         "profile {profile} turns SSH login off, so Sussus did not log in to any host. Missing "
@@ -326,6 +335,7 @@ _EN: dict[str, str] = {
     "f_cwe": "CWE",
     "f_target": "Target",
     "f_hostname": "Host name",
+    "f_shown_as": "Seen when asked as",
     "f_first_seen": "First seen",
     "f_id": "Finding id",
     "f_check": "Check",
@@ -862,6 +872,15 @@ _NB: dict[str, str] = {
         "kommandoinjeksjon og forfalskede forespørsler fra serveren (SSRF), kan ha blitt oversett."
     ),
     "gaps_web_targets": "Webapplikasjoner som er oppført i oppdraget: {targets}.",
+    "gaps_site": (
+        "{target} sender besøkende til {urls}, som kontrollene i denne skanningen ikke spurte "
+        "på denne adressen. Nettstedet der kan ha svakheter som ikke står i rapporten."
+    ),
+    "gaps_site_more": "{urls} og {n} til",
+    "gaps_site_scope": (
+        "Den skannede serveren valgte disse navnene. Før opp et navn i scope.include bare hvis "
+        "det er en del av det du har fullmakt til å teste."
+    ),
     "gaps_ssh_off": (
         "Oppdraget ber om autentisert SSH-skanning (nivå {level}), men skannmalen {profile} slår "
         "av SSH-innlogging, så Sussus logget ikke inn på noen vert. Manglende "
@@ -956,6 +975,7 @@ _NB: dict[str, str] = {
     "f_cwe": "CWE",
     "f_target": "Mål",
     "f_hostname": "Vertsnavn",
+    "f_shown_as": "Sett ved spørring som",
     "f_first_seen": "Først observert",
     "f_id": "Funn-ID",
     "f_check": "Kontroll",

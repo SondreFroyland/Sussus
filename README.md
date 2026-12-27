@@ -194,7 +194,7 @@ distributions back-port fixes without changing the version. Sources:
 
 Nmap names servers such as nginx, but not the program behind them. The check
 `web-product` recognises programs from their start page (Grafana, Nextcloud, a
-router's login page) with a library of about 3,500 recognisers and, for 43 of
+router's login page) with a library of about 3,500 recognisers and, for 46 of
 them, reads the version that the program gives to anyone;
 [docs/web-products.md](docs/web-products.md).
 

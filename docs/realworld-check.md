@@ -128,7 +128,9 @@ without a route out, except Pi-hole, which does not start without DNS.
 The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 16 of the
 programs are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
 has set up. The script lists the finding each must give (`weak`); no other may appear. That
-shows when a new version changes its weak answer. The closed answers are held by the recordings.
+shows when a new version changes its weak answer. A program that is closed as it is started must
+be read as closed: "cannot tell" fails the job, since its closed answer has then changed. The closed
+answers of the programs that are weak here are held by the recordings only.
 
 By hand, on a machine with Docker:
 
@@ -139,7 +141,7 @@ uv run python lab/realworld/programs.py work grafana gitea
 The images are removed again afterwards; `--keep-images` keeps them.
 
 **It fails** when a program did not start, was not recognised, got a wrong version, or got none,
-when the checks found another weakness than the listed one, and when the program did not give its
+when the checks found another weakness than the listed one or could not tell, and when the program did not give its
 own version. A known limit is marked in the script: with `limit`
 no version is accepted, with `unnamed` (Vault only) not being recognised as well, a wrong version
 never. Rows for programs that need a licence, a database, the Docker socket or a
@@ -161,7 +163,8 @@ set up is named without one, a known limit: the version stands on its set-up pag
 
 Three of the thirty were wrong at first, and the rows were corrected: Traefik and TeamCity had
 changed their start pages, and Sonarr 4 had moved its version to `/initialize.json`. PrivateBin was
-scanned by hand: its image needs IPv6, which that machine does not have.
+scanned by hand: its image needs IPv6, which that machine does not have. The same holds for
+Heimdall's image, which joined on 2026-12-27 and has not been run by this script yet.
 
 A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
 so did Ollama's download.

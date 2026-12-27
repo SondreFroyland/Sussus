@@ -130,7 +130,8 @@ match:                       # all given conditions must hold
   regex: '^\[core\]'          # length <= 200, no nested quantifiers or alternation in a repeated group
 report:
   summary: "{request} answered {status}"   # also {path}, {missing}
-  excerpt: headers            # none, headers, body, redacted
+  excerpt: headers            # none, headers, body, redacted (headers: names, and values of
+                              # those named under match; never a cookie's)
   confidence: confirmed
 ```
 
@@ -142,8 +143,8 @@ A weak setting in one program (no login, a set-up never finished) is a row of da
 `src/sussus/plugins_builtin/programs/<id>.yaml`. It runs where `web-product` recognised its
 program, once for each address or name the program was seen at. The design is in
 [`web-weaknesses.md`](web-weaknesses.md), the engine and the whole condition language in
-`src/sussus/plugins/programs.py`. Only the package has such rows: a `--plugin-dir` takes the
-YAML and Python plugins above and below.
+`src/sussus/plugins/programs.py`. A `--plugin-dir` can hold such rows too, for a program that has
+a row in `src/sussus/recognition/products.py`.
 
 ```yaml
 id: syncthing-no-password
@@ -153,7 +154,7 @@ access: open                  # or setup: what the report calls the program
 summary: Syncthing treats a visitor without a password as logged in.
 ask: /meta.js                 # at most two paths besides "/"; "HEAD /path" for a HEAD
 weak: [all, [status, 200], [re, body, '...']]
-safe: [status, 401, 403]      # null when the program has no closed state
+safe: [all, [status, 401, 403], [re, body, '...']]  # null when it has no closed state
 unless: [other-check]         # does not apply where that check found the program weak
 versions: {below: "6"}        # with unread: true also where the version was not read
 login_covers_all: {below: "1.26"}  # a 401 on "/" means that it now has a login

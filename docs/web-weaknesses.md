@@ -144,8 +144,10 @@ FreshRSS, Cacti, WordPress, Drupal, Joomla and GLPI.
 | read private content, or change a part of the program | High (7.3 to 8.6) |
 | read or change a little | Medium (5.3 to 6.5) |
 
-Heimdall, and FreshRSS with its login off, are High although a stranger becomes administrator: they hold little.
-SABnzbd is High because it refuses public addresses as shipped.
+Heimdall, and FreshRSS with its login off, are High although a stranger becomes administrator: they control little
+themselves. Heimdall also shows the API keys saved for the programs on it. SABnzbd is High because it refuses public
+addresses as shipped. An open Grafana with the role Editor is Critical together with Admin, although an Editor only
+changes a part of it: one setting gives both, and one check reports both.
 
 **Confidence** is `confirmed` when the check saw the weak state itself, and `probable` when a part is assumed. For
 Calibre-Web that is whether the default password still works.
@@ -215,11 +217,13 @@ The deny list lets all of them through. So a path is accepted in a row only afte
 3. **What does the answer hold?** A path that gives less is preferred. `GET /query` without a query shows whether
    InfluxDB asks for a login, and names no database.
 
-**Three small effects are known.** When qBittorrent lets the scanner in without a login, every request makes a
+**Five small effects are known.** When qBittorrent lets the scanner in without a login, every request makes a
 session, and after about 20 an administrator who is logged in is logged out. Syncthing keeps 25 tokens, and every
-new visitor uses one. Transmission can lock everyone out after 100 failed logins (off by default), and counts a
-visit without the password as one. An ordinary scan already sends requests like these. P3 adds none for qBittorrent
-and Transmission, and one for Syncthing.
+new visitor uses one. Transmission can lock everyone out after 100 failed logins, and counts a visit without the
+password as one; later versions have this off until it is chosen, 3.00 always has it on (read in its source). An open
+Grafana writes one row for each new anonymous visitor. An open Plex adds the scan to its traffic statistics. An
+ordinary scan already sends requests like these. P3 adds none for qBittorrent, Transmission and Grafana, and one for
+Syncthing.
 
 **Some answers hold secrets.** 25 of the 71 checks read an answer that can hold a password, a key or private names.
 For 16 of them it is a page Sussus fetches already. 9 ask for something new, because no lighter path was found:
@@ -229,9 +233,9 @@ password. Sussus must read such an answer to see that it is open. It stores the 
 fitted, never the answer. The full list marks these rows. Tests plant secrets in the answers, and look for them in
 the store, the report and the audit log. This is question 6.
 
-`--record-dir` is an exception today: it saves whole answers for making tests, in files that others on the machine
-can read. P3 makes the files private, says so when it is used, and leaves out the answers of the marked rows, also
-where `web-product` fetched them. A separate switch keeps them, for our own lab.
+`--record-dir` was an exception: it saves whole answers for making tests, in files that others on the machine could
+read. P3 makes the files private, says so when it is used, and leaves out the answers of the marked rows, also where
+`web-product` or another check fetched them. A separate switch keeps them, for our own lab.
 
 ## 7. Report, triage and diff
 
@@ -380,8 +384,13 @@ web program". What each asks for, and what was found while recording it, is in
 
 **Different from the plan:**
 
-- **Ids.** A finding's id holds the name asked, as planned. Names that show the same start page and give the same
-  weak answer share one finding, so one open program with three names is reported once.
+- **Ids.** A finding's id holds the name asked, as planned. Names that show the same start page share one finding, so
+  one open program with three names is reported once. The id holds the first of all those names, also when only some
+  of them are open. The finding lists the names that are.
+- **Closing a finding of several names** takes a safe answer at every one of them. A weakness that moves to another
+  of the names is the same finding still.
+- **Not asked is a gap.** A check that sends nothing because the program refused an earlier path says "cannot tell".
+  It said nothing before.
 - **Access** in the report has a dash when a program is known from a version match only.
 - **Known vulnerabilities** in the same table has a dash when nothing was looked up. It said 0 before.
 - **`--record-dir`** makes its files readable by the user only and leaves out the marked answers;
@@ -405,6 +414,21 @@ that has a safe answer. Keys, tokens and cookies are taken out of them.
 | Vaultwarden behind a proxy that answers 404 on `/admin` | closed | nothing can be told |
 | Plex without an account, asked from another network | closed | it refuses other networks, account or not |
 | Transmission without a password, behind a proxy | cannot tell | open: the `Server` header is the proxy's, so the row looks at the page and the redirect too |
+
+**Reviewed.** Seven reviewers tried to break it: the engine, the store and the diff, what is kept of an answer, the
+lab, and the rows behind proxies, by their conditions and by their texts. Everything they reproduced was fixed, or is
+listed under "Limits". The worst:
+
+- A finding with several names could be closed by a safe answer at one of them, and got a new id when the first name
+  was closed.
+- The check `http-security-headers` kept the session cookies of open programs in its evidence. It now lists the
+  names of the headers, and values only of those it asks about.
+- `--record-dir` kept a program's keys when another check than its own had fetched the page, or when the scan
+  stopped before the program was known.
+- The advice left a stranger's way in: a key, a user or an administrator token that a visitor had made or read still
+  worked after the login was on (Syncthing, Vaultwarden, qBittorrent, Grafana, Pi-hole 6, File Browser). It also
+  locked the owner out of File Browser. The texts now say what to replace or remove.
+- The weekly job said "ok" for a program whose closed state its check no longer understood.
 
 **What a scan leaves behind.** Before and after ten rounds of requests, the files and tables of the programs marked C
 were the same, but for these: Heimdall makes a session file for each request, and logs it. A Nextcloud that was

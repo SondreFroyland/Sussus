@@ -43,7 +43,8 @@ raising the version.
 The summary per program added `programs`, and `component` and `matched` on each finding,
 also without raising the version. Since 2026-12-27 `programs` holds every recognised web
 program, also one without a match or without a version, so its `product`, `version`, `matches`,
-`kev` and `epss_at_least_0_1` can be null; `access`, `sites`, `access_sites` and `weakness_finding_ids` were added.
+`kev` and `epss_at_least_0_1` can be null; `access`, `access_suppressed`, `sites`, `access_sites`,
+`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added, and `sites` on each finding.
 
 ### Top level
 
@@ -137,7 +138,7 @@ one used for SNI and Host, and the `hostname` of findings. Scans an earlier vers
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `component`, `matched`, `web_target`, `location`, `parameter`,
+`remediation`, `references`, `via`, `component`, `matched`, `sites`, `web_target`, `location`, `parameter`,
 `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -155,6 +156,9 @@ empty for a finding about something else, and in scans made before 2026-12-26. `
 null except on version matches (`cve-version-match`): `{name, version, clean_version}`, the same
 on every match of one program (`clean_version` as in `programs`, but "" when none is named).
 
+`sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
+weakness was seen under, "" for by address. It is an empty list for every other finding.
+
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
@@ -171,12 +175,15 @@ for both versions is one finding, and counts for one of them.
 
 | Key | Content |
 |---|---|
-| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings; null when it has no matches |
+| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings; null when the program has no name in the vulnerability data |
 | `name`, `version` | the name for people and the version that was read; null when it was not |
-| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database) |
+| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database), and for a version next to another one of the same program on the port that has matches |
+| `matches_at_least` | true when another version of the program on the port has matches too: `matches` then does not count those that are listed for both |
+| `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
 | `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
-| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address |
-| `weakness_finding_ids` | the findings behind `open` or `setup` |
+| `access_suppressed` | true when a triage decision holds on every finding behind `access` |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
+| `weakness_finding_ids` | the findings behind `open` or `setup`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
 | `top_finding_ids` | the five highest-ranked matches |

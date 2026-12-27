@@ -133,6 +133,9 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
   records each file's SHA-256.
 - `tests/unit/test_plugin_recordings.py`: every built-in check has a positive
   and a negative lab recording, replayed offline.
+- `tests/unit/test_program_recordings.py`: the same for the 33 checks of one web
+  program, weak and closed, recorded from the programs (`ollama-no-login` has no
+  closed state, so no such recording).
 
 ## Tests, Ruff and mypy are green in CI
 

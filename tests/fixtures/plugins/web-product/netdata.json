@@ -141,7 +141,7 @@
   "contains": "Netdata",
   "component": [
    "netdata:netdata",
-   "",
+   "2.13.0",
    "",
    "/"
   ],

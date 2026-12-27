@@ -253,7 +253,7 @@ async def test_icons_that_several_programs_have(monkeypatch: pytest.MonkeyPatch)
     assert await named(450899026) == []  # Jupyter's and Laravel Horizon's
     assert await named(2019488876) == []  # Dahua's, also on cameras sold as others
     joomla = '<meta name="generator" content="Joomla! - Open Source Content Management" />'
-    assert await named(-1950415971, joomla) == ["Joomla!"]
+    assert await named(-1950415971, joomla) == ["Joomla"]
     fortigate = '<script>top.location="/remote/login";</script>'
     assert await named(945408572, fortigate) == await named(945408572) == ["FortiGate"]
     assert await named(1768726119) == ["Microsoft Exchange Server"]
@@ -296,7 +296,8 @@ async def test_an_own_row_wins_over_the_library() -> None:
 
 async def test_the_start_pages_of_the_other_checks_get_no_wrong_name() -> None:
     fixtures = Path(__file__).parents[1] / "fixtures" / "plugins"
-    right = {"172.28.0.74": {"Apache Tomcat"}}  # lab hosts, see lab/README.md
+    # Lab hosts, see lab/README.md.
+    right = {"172.28.0.74": {"Apache Tomcat"}, "172.28.0.13": {"WordPress"}}
     right |= {f"172.28.0.{n}": {"Apache CouchDB"} for n in (150, 151, 152)}
     pages = 0
     for path in sorted(fixtures.glob("*/*.json")):
@@ -319,7 +320,9 @@ def test_every_own_row_has_one_name_and_a_cpe_that_can_be_looked_up() -> None:
     names = [p.name.lower() for p in PRODUCTS]
     assert len(set(names)) == len(names)
     for product in PRODUCTS:
-        assert product.cpe == "" or re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_.-]+", product.cpe)
+        assert product.cpe == "" or re.fullmatch(
+            r"[a-z0-9_.-]+:[a-z0-9_.-]+(\\!)?", product.cpe
+        )
 
 
 # --- what may be fetched -----------------------------------------------------------------

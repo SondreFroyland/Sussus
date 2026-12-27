@@ -158,7 +158,10 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(  # library only
         "Cacti",
         "cacti:cacti",
-        versions=(Version(rf"<div class='versionInfo'>Version {NUMBER}"),),
+        versions=(
+            Version(rf"<div class='versionInfo'>Version {NUMBER}"),
+            Version(rf"var cactiVersion='{NUMBER}'"),  # in every language
+        ),
         default_password=True,
     ),
     Product(
@@ -177,6 +180,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         secret=("/",),  # names of containers and users
     ),
     Product(
+        "Drupal",
+        "drupal:drupal",
+        when=["re", "location", r"/core/install\.php$"],  # before it is set up
+    ),
+    Product(
         "File Browser",
         "filebrowser:filebrowser",
         versions=(Version(rf'"Version": ?"v?{NUMBER}"'),),  # the space: before 2.17
@@ -187,6 +195,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "body", "Powered by Forgejo"],
         ("gitea",),  # its cookie is still Gitea's
+        versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
         secret=("/",),  # as for Gitea
     ),
     Product(
@@ -197,7 +206,14 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "FreshRSS",
         "freshrss:freshrss",
+        # Its own words in the page's script, whatever its owner calls it; its installer.
+        when=[
+            "any",
+            ["has", "body", r'"help":"https:\/\/freshrss.github.io\/FreshRSS\/'],
+            ["has", "body", 'name="apple-mobile-web-app-title" content="FreshRSS"'],
+        ],
         versions=(
+            Version(rf'"version":"{NUMBER}"\}},"shortcuts":'),
             Version(rf'Version</label>\s{{0,40}}<div class="group-controls">\s{{0,40}}{NUMBER}'),
         ),
         secret=("/",),
@@ -208,7 +224,12 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
         secret=("/",),  # its set-up form can hold the password of the database
     ),
-    Product("GLPI", "glpi-project:glpi", default_password=True),  # library only
+    Product(
+        "GLPI",
+        "glpi-project:glpi",
+        when=["re", "location", r"^install/install\.php$"],  # 10.0 before it is set up
+        default_password=True,
+    ),
     Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
     Product(
         "Grafana",
@@ -230,6 +251,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "HashiCorp Vault",
         "hashicorp:vault",
         ("vault",),
+        # Where its page leads: 2.2.3 sends no page to a client that does not take compressed
+        # answers. Nomad leads there too, without the two headers.
+        [
+            "all",
+            ["status", 307],
+            ["re", "location", "^/ui/$"],
+            ["has", "header", "Cache-Control: no-store"],
+            ["has", "header", "Strict-Transport-Security: max-age=31536000; includeSubDomains"],
+        ],
         versions=(
             Version(
                 rf'"version":"{NUMBER}',
@@ -290,6 +320,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ),
     ),
     Product(
+        "Joomla",
+        "joomla:joomla\\!",
+        when=["any", ["has", "generator", "Joomla!"], ["has", "title", "Joomla Installer"]],
+    ),
+    Product(
         "Jupyter",
         "jupyter:jupyter_server",
         ("jupyternotebook", "jupyterlab"),
@@ -300,7 +335,29 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             Version(rf'^\{{"version": "(?=[0-3]\.){NUMBER}"\}}', path="/api"),
         ),
     ),
-    Product("Keycloak", "redhat:keycloak", ("keycloakadmin",), secret=("/",)),
+    Product(
+        "Keycloak",
+        "redhat:keycloak",
+        ("keycloakadmin",),
+        [
+            "any",
+            # The way to its console, where "/" leads since 24 once it has an administrator.
+            ["re", "location", r"/admin/master/console/$"],
+            [
+                "all",
+                ["status", 200],
+                ["has", "title", "Keycloak Administration Console"],
+            ],
+            # Before 17 "/" is a page that sends the browser to /auth/.
+            [
+                "all",
+                ["status", 200],
+                ["has", "body", "Red Hat, Inc."],
+                ["has", "body", '<meta http-equiv="refresh" content="0; url=/auth/" />'],
+            ],
+        ],
+        secret=("/",),
+    ),
     Product(
         "Mailpit",
         "axllent:mailpit",
@@ -320,7 +377,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 editions=(('"tag":"v?0[.]', "community"), ('"tag":"v?1[.]', "enterprise")),
             ),
         ),
-        secret=("/",),  # the token of a set-up that is not finished
+        # The token of a set-up that is not finished. It answers every path with that page.
+        secret=("/", "/favicon.ico"),
     ),
     # Library only.
     Product(  # library only
@@ -350,7 +408,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "Netdata",
         "netdata:netdata",
         ("netdatadashboard",),
-        ["has", "server", "Netdata Embedded HTTP Server"],
+        [
+            "any",
+            ["has", "server", "Netdata Embedded HTTP Server"],
+            # Behind a proxy that writes its own name there.
+            ["all", ["has", "body", "<title>Netdata</title>"], ["has", "body", "netdata-splash"]],
+        ],
+        versions=(Version(rf"^Netdata Embedded HTTP Server {NUMBER}", part="server"),),
     ),
     Product(
         "Nextcloud",
@@ -377,7 +441,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             "sonatypenexusrepositorymanager",
         ),
         versions=(
-            Version(rf"favicon\.ico\?_v={NUMBER}"),
+            # Every file of its start page has it. A proxy puts its own name in Server.
+            Version(rf"static/rapture/resources/[\w.-]{{1,60}}\?_v={NUMBER}"),
             Version(rf"^Server: Nexus/{NUMBER}", part="header"),
         ),
     ),
@@ -392,6 +457,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ("ollamallm",),
         ["all", ["has", "content-type", "text/plain"], ["has", "body", "Ollama is running"]],
         versions=(Version(rf'^\{{"version":"{NUMBER}"\}}', path="/api/version"),),
+    ),
+    # Vault under another name, with the same page around another program.
+    Product(
+        "OpenBao",
+        "",
+        ("openbaowebui",),
+        ["has", "title", "OpenBao"],
+        instead_of=("hashicorpvault", "vault"),
+        versions=(Version(rf'"version":"{NUMBER}', path="/v1/sys/health", shows='"sealed"'),),
     ),
     Product(
         "ownCloud",
@@ -415,7 +489,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "phpMyAdmin",
         "phpmyadmin:phpmyadmin",
-        versions=(Version(rf'\bversion:"{NUMBER}'),),
+        versions=(Version(rf'\b(?:PMA_VERSION|version):"{NUMBER}'),),  # the first in 4.x
         secret=("/",),
     ),
     Product(
@@ -525,7 +599,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             ["hasi", "www-authenticate", 'realm="radarr"'],
         ],
     ),
-    Product("Redis Insight", "", (), ["has", "body", "<title>Redis Insight</title>"]),
+    Product(
+        "Redis Insight",
+        "",
+        (),
+        ["re", "body", "<title>Redis ?Insight</title>"],  # one word in 2.42
+        versions=(Version(rf'window\.appInfo = \{{"version":"{NUMBER}"'),),
+    ),
     Product(
         "Roundcube",
         "roundcube:webmail",
@@ -592,9 +672,18 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "TeamCity",
         "jetbrains:teamcity",
         ("jetbrainsteamcity",),
-        # On every answer, the maintenance page of a server that is not set up included.
-        ["has", "header", "Teamcity-Node-Id:"],
-        versions=(Version(rf">\s{{0,40}}TeamCity {NUMBER}"),),
+        # On every answer, the maintenance page of a server that is not set up included. A
+        # proxy can leave it out; the start page's 401 has the name as well.
+        [
+            "any",
+            ["has", "header", "Teamcity-Node-Id:"],
+            ["has", "www-authenticate", 'Basic realm="TeamCity"'],
+        ],
+        versions=(
+            Version(rf">\s{{0,40}}TeamCity {NUMBER}"),
+            # Once it is set up, its start page only says that a login is needed.
+            Version(rf'class="vWord">Version</span> {NUMBER}', path="/login.html"),
+        ),
     ),
     Product(
         "Traefik",
@@ -648,6 +737,18 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         versions=(  # Not /api/config, whose version is Bitwarden's.
             Version(rf'\A"{NUMBER}"\s?\Z', path="/api/version"),
         ),
+    ),
+    # Its version, Drupal's and Joomla's are read by web-app-versions.
+    Product(
+        "WordPress",
+        "wordpress:wordpress",
+        when=[
+            "any",
+            ["re", "generator", r"(?m)^WordPress(?: \d|$)"],
+            ["has", "header", 'rel="https://api.w.org/"'],
+            ["has", "header", "X-Redirect-By: WordPress"],
+            ["re", "location", r"/wp-admin/(?:setup-config|install)\.php"],  # not set up
+        ],
     ),
 )
 
@@ -707,6 +808,7 @@ async def recognise(
     rows = [Recogniser(_key(p.name), p.name, p.cpe, p.when) for p in PRODUCTS if p.when]
     own = {_ROWS[r.id].name for r in search(pages, hashes, rows)}
     wrong = {name for row in PRODUCTS if row.name in own for name in row.instead_of}
+    own = {name for name in own if _key(name) not in wrong}
 
     found: dict[str, list[Recogniser]] = {}
     on_page = set(own)

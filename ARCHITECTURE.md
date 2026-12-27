@@ -3584,9 +3584,11 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
 
+**Name-based virtual hosts, not built.** A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
+
 **Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
 
-**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.
+**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). Whole scans there also cover a name that leads to an excluded address, alone or beside one in scope whose site links and redirects to it: the excluded address gets nothing. In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.
 
 ### SSH turned off by the scan profile is stated in the report (2026-12-26)
 

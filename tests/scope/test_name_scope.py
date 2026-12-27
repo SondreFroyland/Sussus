@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -42,13 +43,14 @@ UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@
 NAME = "db.lab.test"
 ADDRESS = "10.30.0.5"  # in scope only because db.lab.test is
 NEIGHBOUR = "10.30.0.6"  # not in scope
+EXCLUDED = "10.30.0.66"  # in scope.exclude, whatever name resolves to it
 LISTED = "10.20.0.5"  # in scope by address
 NMAP = NmapInfo("/usr/bin/nmap", (7, 95), "7.95", privileged=False)
 COMMAND = NmapCommand("nmap", ("-n",))
 
 
 def net_for(backend: FakeBackend) -> GuardedNet:
-    return GuardedNet(make_guard([NAME, LISTED], ["10.30.0.66"]), fast_limiter(), backend)
+    return GuardedNet(make_guard([NAME, LISTED], [EXCLUDED]), fast_limiter(), backend)
 
 
 def nmap_backend() -> FakeBackend:
@@ -83,7 +85,7 @@ async def test_a_name_authorises_only_its_own_address_for_nmap() -> None:
         (ADDRESS, None),
         (ADDRESS, {ADDRESS: "other.lab.test"}),  # not listed in scope
         (NEIGHBOUR, names),
-        ("10.30.0.66", {"10.30.0.66": NAME}),  # excluded
+        (EXCLUDED, {EXCLUDED: NAME}),
         ("203.0.113.7", {"203.0.113.7": NAME}),  # public
     ]
     for address, given in refused:
@@ -192,6 +194,27 @@ async def test_the_port_probe_reaches_the_host() -> None:
         assert refused.value.decision.reason is Reason.DENIED_NOT_IN_SCOPE
 
 
+@pytest.mark.parametrize("service", [WEB, WEB.model_copy(update={"port": 443, "tls": True}), SSH])
+async def test_a_check_sends_nothing_to_an_excluded_address_behind_the_name(
+    service: Service,
+) -> None:
+    backend = FakeBackend(dns={NAME: [EXCLUDED]})
+    net = net_for(backend)
+    http = GuardedHttpClient(net, UA)
+    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostname=NAME)
+    attempts: list[Callable[[], Awaitable[object]]] = [
+        lambda: ctx.http("GET", "/"),
+        ctx.tls,
+        ctx.tcp().__aenter__,
+        lambda: port_answers(net, http, HOST.model_copy(update={"address": EXCLUDED}), service),
+    ]
+    for attempt in attempts:
+        with pytest.raises(OutOfScopeError) as refused:
+            await attempt()
+        assert refused.value.decision.reason is Reason.DENIED_EXCLUDED
+    assert backend.contacted_hosts == set()
+
+
 async def test_a_web_service_found_on_the_host_is_crawled() -> None:
     backend = FakeBackend(
         handler=lambda r: httpx.Response(
@@ -213,10 +236,11 @@ async def test_a_web_service_found_on_the_host_is_crawled() -> None:
     assert backend.contacted_hosts == {ADDRESS}
 
 
-def test_a_whole_scan_covers_a_host_in_scope_only_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The composition root: Nmap, checks over HTTP and over NSE, and the web stage."""
+def whole_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: FakeBackend
+) -> list[dict[str, Any]]:
+    """``sussus scan`` of the name alone, through the composition root: Nmap, checks over
+    HTTP and over NSE, and the web stage. Returns the audit records."""
 
     def nmap(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
         if "-sn" in command.options:
@@ -233,11 +257,10 @@ def test_a_whole_scan_covers_a_host_in_scope_only_by_name(
     async def found() -> NmapInfo:
         return replace(NMAP, script_db=script_db)
 
-    backend = FakeBackend(dns={NAME: [ADDRESS]})
     backend.nmap_handler = nmap
     monkeypatch.setattr("sussus.service.scan.LiveBackend", lambda guard: backend)
     monkeypatch.setattr("sussus.service.scan.find_nmap", found)
-    data = engagement_dict([NAME], web={"level": "passive"})
+    data = engagement_dict([NAME], [EXCLUDED], web={"level": "passive"})
     now = datetime.now(UTC)
     data["limits"] = {"per_host_rps": 100, "global_rps": 1000}
     data["engagement"]["window"] = {
@@ -255,12 +278,52 @@ def test_a_whole_scan_covers_a_host_in_scope_only_by_name(
         ],
     )
     assert result.exit_code == 0, result.output
-
     (log,) = (tmp_path / "audit").rglob("*.jsonl")
-    records = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
-    assert not [r for r in records if r["event"] == "scope_denied"]
+    return [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+
+
+def senders(records: list[dict[str, Any]]) -> set[str]:
+    """What sent traffic: the check ids and the Nmap purposes in the audit log."""
     sent = [r["data"] for r in records if r["event"] in ("nmap_start", "http_request")]
-    by = {str(r.get("purpose") or r["check"]) for r in sent}
-    assert {"check rdp-no-nla", "http-security-headers", "web-crawl"} <= by
+    return {str(r.get("purpose") or r["check"]) for r in sent}
+
+
+def test_a_whole_scan_covers_a_host_in_scope_only_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = FakeBackend(dns={NAME: [ADDRESS]})
+    records = whole_scan(tmp_path, monkeypatch, backend)
+    assert not [r for r in records if r["event"] == "scope_denied"]
+    assert {"check rdp-no-nla", "http-security-headers", "web-crawl"} <= senders(records)
     assert backend.contacted_hosts == {ADDRESS}
     assert backend.lookups and set(backend.lookups) == {NAME}
+
+
+def test_a_whole_scan_leaves_an_excluded_address_behind_the_name_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name leads to two machines, one of them excluded, and the other one's site
+    points at the excluded one in every way a page can."""
+
+    def site(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/":
+            return httpx.Response(302, headers={"location": f"http://{EXCLUDED}/"})
+        page = f'<a href="http://{EXCLUDED}/a">a</a><script src="http://{EXCLUDED}/s.js"></script>'
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    backend = FakeBackend(dns={NAME: [EXCLUDED, ADDRESS]}, handler=site)
+    records = whole_scan(tmp_path, monkeypatch, backend)
+    # The checks did run, on the machine that is in scope.
+    assert {"check rdp-no-nla", "http-security-headers", "web-crawl"} <= senders(records)
+    assert backend.contacted_hosts == {ADDRESS}
+    denied = [r["data"] for r in records if r["event"] == "scope_denied"]
+    assert {(d["ip"], d["reason"]) for d in denied} == {(EXCLUDED, "DENIED_EXCLUDED")}
+
+
+def test_a_whole_scan_of_a_name_that_leads_only_to_an_excluded_address_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = FakeBackend(dns={NAME: [EXCLUDED]})
+    records = whole_scan(tmp_path, monkeypatch, backend)
+    assert backend.lookups == [NAME]
+    assert backend.contacted_hosts == set() and senders(records) == set()

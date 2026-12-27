@@ -348,7 +348,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   page or a fixed path in the program's row, asked by address and by each name in scope, CVE
   matches (`possible`), store schema 7 (`components`), diff rule "no version read", report
   table per program (`report/programs.py`). Lab .200-.205 (`lab/compose.d/products.yml`):
-  passed in a cloud scratch lab. Weekly job `programs` in `realworld.yml` compares the newest
+  passed in a cloud scratch lab and in the lab job. Weekly job `programs` in `realworld.yml` compares the newest
   image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
   none wrong). Reviewed adversarially (section 12). P4 (new CVEs without a scan) needs its own note.
 - Web products, P3a (2026-12-27, same branch; design `docs/web-weaknesses.md`, approved with every
@@ -357,7 +357,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   after `web-product`; recordings in `tests/fixtures/programs/`; store schema 8 (`web_programs`),
   access per program in the report, diff rule `login_covers_all`, `--record-secrets`. A triage decision
   on such a finding holds for the names it had (`triage_sites`, `decision_on`); a new name is new in `diff`. Lab .206-.210
-  (`lab/compose.d/programs.yml`): passed in a cloud scratch lab. The weekly job runs the checks too
+  (`lab/compose.d/programs.yml`): passed in the lab job on GitHub's runner (62ea259: 33 passed, 4
+  skipped, pytest 35 minutes). The weekly job runs the checks too
   (43 programs, 16 weak). P3b (38 rows) and P3c (open registration) are not built; rows in
   `docs/web-weaknesses-rows.md`. Fixed first: the web stage followed GET links that change data
   (HedgeDoc `/new`), also at `passive` (`DENY_SEQUENCES`, `_changes_by_get` in `web/urls.py`).

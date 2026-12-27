@@ -22,12 +22,14 @@ if [ "$VARIANT" = seconddb ]; then
   sed -e "s#olcDbDirectory: /var/lib/ldap-open#olcDbDirectory: $DB2#" "$LAB/second-db.ldif" >> "$LAB/init.ldif"
 fi
 slapadd -n0 -F "$CONF" -l "$LAB/init.ldif"
-slapadd -n1 -F "$CONF" -q -l "$LAB/tree.ldif"
+# Not with -q: that makes data.mdb as large as olcDbMaxSize, 1 GB on disk. slapd opening it
+# copied all of it into the container, and was OOM-killed or late on GitHub's runner.
+slapadd -n1 -F "$CONF" -l "$LAB/tree.ldif"
 case $VARIANT in
   open) ;;
   acl|authc|disallow|requirebind) slapmodify -n0 -F "$CONF" -l "$LAB/variant-$VARIANT.ldif" ;;
   seconddb)
-    slapadd -n2 -F "$CONF" -q -l "$LAB/second-tree.ldif"
+    slapadd -n2 -F "$CONF" -l "$LAB/second-tree.ldif"
     slapmodify -n0 -F "$CONF" -l "$LAB/variant-acl.ldif" ;;
   *) echo "unknown VARIANT $VARIANT" >&2; exit 1 ;;
 esac

@@ -3789,3 +3789,65 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **`http://` from a page over HTTPS is the same service** when name and port fit (`recognition/pages.py`): programs behind a proxy that ends HTTPS answer that way, and their login page was never seen.
 - **Reviewed adversarially** in two rounds of four and three reviewers; what they found and what is left: `docs/web-weaknesses.md`, section 14.
 
+### A silent SMB server has not refused SMBv1 (2026-12-26)
+
+**Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.
+
+Nmap's list has the same hole. The script leaves a dialect out when the server refused it and also when the server never answered, so a filter that drops only SMBv1 gives the same list as a server without SMBv1. The check took such a list as "not accepted" without asking.
+
+**When the check asks.** On port 445 it now sends its own request whenever Nmap's output does not show SMBv1, with or without a dialect list (the owner's choice, 2026-12-26). That is one more connection to each such host, with the request that `smb-ms17-010` already sends there. A list that shows SMBv1 is evidence enough and gets no request.
+
+**What counts as an answer.** "No finding" now means that the server said no to that request. Two answers do:
+
+- a refusal: a negotiate response with dialect index 0xFFFF, or an SMB2 message;
+- a connection that the server ended without an answer, by an orderly close or a reset.
+
+Everything else raises `NoResult` with the reason: silence for 10 seconds, an answer that stops halfway, an SMB error status, a dialect that was not offered, and bytes that are not SMB. The request itself is unchanged.
+
+**A reset counts as a closed connection.** [MS-SMB2] 3.3.5.3.2 says that a server without SMB1 "MUST disconnect the connection [...] without sending a response", and Microsoft's "SMB is Dead, Long Live SMB!" shows Windows doing it with a TCP reset (both read 2026-12-26). Before, a reset was `no_result`, so the answer of the servers the rule is about did not count. A reset after the answer has begun is still `no_result`.
+
+**Telling silence from a closed connection.** `read`, `read_exactly` and `read_until` return the same short answer for both. They still do, so the other checks are untouched, but the session now has `timed_out`: whether the last read stopped because its time ran out. A recording keeps it on the step (`"timed_out": true`) only when it is set, so older recordings stay valid; in those, silence replays as a closed connection. Replay raises a recorded `ConnectionResetError` as one, as the live session does. `rdp-no-nla` does not need the difference: it treats both as `no_result`.
+
+**`smb-ms17-010`** opens with the same request and had the same fault, with a worse effect: its `ran` also takes the `windows-kev` guesses for MS17-010 off the host (`DIRECT_TESTS` in `matching/windows.py`), so a filter that drops SMBv1 made an unpatched Windows look tested. It now judges the reply to that first request by the same rules. A server without SMBv1 that resets the connection was `no_result` and is now `ran`, which removes the guesses there, as it should. The steps after the first reply are unchanged; they already gave `no_result`. Built-in checks do not share code, so the rules are written out in both files, and the same tests run against both.
+
+**Port 139.** `smbv1-enabled` has no request of its own there (it would need a NetBIOS session first), so a list without SMBv1 is `no_result` and the engine goes on to 445. Before, 139 came first and settled the matter for the whole host, so 445 was never asked.
+
+**A per-host check that answers on a later port.** The engine recorded "answered for the host on port N" only on the ports after N; a port before it that could not tell stayed a coverage gap. With the change above, every Windows host with both ports open would have had one. An answer now stands for the host's earlier ports too: the `no_result` becomes `ran` with the same detail, and its note goes away. A plugin error stays. This holds for `smb-signing-not-required` as well, the only other per-host check with more than one port.
+
+**Known limits.**
+
+- A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
+- A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
+
+**Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
+
+| Port 445 of the target | Old | New |
+|---|---|---|
+| Samba 4.19.5, SMBv1 on | found | found |
+| Samba 4.19.5, SMBv1 off | `ran` | `ran` |
+| Never answers | `ran` | `no_result` |
+| Samba 4.19.5, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Resets after the request | `no_result` | `ran` |
+| Closes after the request | `ran` | `ran` |
+| Samba 4.19.5, SMBv1 on, behind a filter that drops only SMBv1 | `ran` | `no_result` |
+
+The fourth row is a server that refuses the scanner's address with a NetBIOS message and never looks at the request. A second run had ports 139 and 445 open on each target:
+
+| Target | 139 old | 445 old | 139 new | 445 new |
+|---|---|---|---|---|
+| Samba, SMBv1 off | `ran` | `ran` (answered on 139) | `ran` (answered on 445) | `ran` |
+| Samba, SMBv1 on, behind the filter | `ran` | `ran` (answered on 139) | `no_result` | `no_result` |
+| Samba, SMBv1 off, only 139 open | `ran` | | `no_result` | |
+
+The report lists the last two as coverage gaps and the first as none.
+
+A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_vulndb`):
+
+| Target | `smb-ms17-010` old | New |
+|---|---|---|
+| The lab's SYNTHETIC unpatched Windows | found | found |
+| The same behind a filter that drops only SMBv1 | `ran`, both MS17-010 guesses removed | `no_result`, both kept with the reason |
+| Samba, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Samba, SMBv1 off | `ran` | `ran` |
+
+The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.

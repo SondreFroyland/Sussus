@@ -31,7 +31,8 @@ negotiable:
   decide (its tool printed nothing readable, the service refused a step the
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
   there"; the report then calls the coverage complete. `NoResult` is a coverage
-  gap, and a `per_host` check is tried again on the host's next port.
+  gap, and a `per_host` check is tried again on the host's next port. An answer
+  there stands for the whole host, so the first port is then no gap.
   `NoResult("why", observations)` also reports what the check found before it had
   to stop; it stays a gap for the rest.
 - **Confirm the protocol before reporting.** The connect engine names services
@@ -214,6 +215,13 @@ severity then follows that vector instead of the metadata's.
 
 `ctx.nse` runs Nmap against the one port with only the requested scripts and no
 version detection; host scripts (`hostrule`, e.g. `smb-protocols`) are included.
+
+A read that comes back short or empty has two causes: the server closed the
+connection, or it went silent and the time ran out. `session.timed_out` tells which
+(`True` after a timeout). Silence never shows that a weakness is absent, since a
+filter in between looks the same: raise `NoResult("...")` then, and the report lists
+a coverage gap. A server that resets the connection makes the read raise
+`ConnectionResetError`.
 
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than

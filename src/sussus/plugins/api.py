@@ -135,7 +135,8 @@ class PluginMeta(BaseModel):
     program: Annotated[str, StringConstraints(max_length=80)] = ""
     requires: tuple[Literal["nmap"], ...] = ()
     # The check is about the host, not one port (e.g. SMB over 139 and 445):
-    # the engine runs it on the first applicable service that gives an answer.
+    # the engine runs it on the first applicable service that gives an answer, and
+    # that answer stands for the host's other applicable ports, before and after.
     per_host: bool = False
     # Report text in other languages, keyed by language ("nb"). English (the
     # fields above) is the fallback for anything not given.
@@ -211,7 +212,8 @@ class NoResult(Exception):
     is there: the tool it relies on printed nothing it can read, or the service
     refused a step the check needs. The engine records the check as ``no_result``
     with ``detail``, so the report lists it as a coverage gap instead of "not found",
-    and a per-host check is tried again on the host's next applicable port.
+    and a per-host check is tried again on the host's next applicable port. If it
+    answers there, that answer stands for the host and the gap is gone.
 
     ``observations`` are what the check did find before it had to stop. They become
     findings; the check stays a gap for what it did not get to.
@@ -311,6 +313,13 @@ class WebVisit:
 
 
 class Session(Protocol):
+    @property
+    def timed_out(self) -> bool:
+        """Whether the last read stopped because its time ran out. False when it got what
+        it asked for or the peer closed the connection. A peer that resets the connection
+        makes the read raise ``ConnectionResetError`` instead."""
+        ...
+
     async def send(self, data: bytes) -> None: ...
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes: ...

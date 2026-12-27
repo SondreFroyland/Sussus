@@ -440,7 +440,7 @@ async def test_a_failed_second_lookup_keeps_the_first_finding() -> None:
     steps = exchange((rprn(), found))
     steps += [send(par()), {"op": "read_exactly", "max": 16, "error": "ConnectionResetError"}]
     [obs] = await run(steps)
-    assert "ReplayedError during the lookup for MS-PAR" in obs.summary
+    assert "ConnectionResetError during the lookup for MS-PAR" in obs.summary
 
 
 async def test_a_failed_first_lookup_is_a_gap_and_stops() -> None:

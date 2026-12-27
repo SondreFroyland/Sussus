@@ -156,6 +156,25 @@ def _record(
     )
 
 
+def _answered_on(port: int) -> str:
+    """The detail of a per-host check on the ports it did not need (``report.diff`` reads it)."""
+    return f"answered for the host on port {port}"
+
+
+def _settle_earlier_ports(result: HostResult, plugin: Plugin, host: Host, port: int) -> None:
+    """A per-host check that answers on ``port`` answers for the host, so the ports where it
+    could not tell before are no gap either, just like the ports after. An ``error`` stays:
+    it is a bug to look at, not a missing answer."""
+    for i, run in enumerate(result.checks):
+        if run.plugin_id == plugin.meta.id and run.status == "no_result":
+            settled = {"status": "ran", "detail": _answered_on(port)}
+            result.checks[i] = run.model_copy(update=settled)
+    start = f"{plugin.meta.id} on {host.address}:"
+    result.notes[:] = [
+        n for n in result.notes if not (n.startswith(start) and ": no result (" in n)
+    ]
+
+
 class CheckEngine:
     def __init__(
         self,
@@ -236,7 +255,7 @@ class CheckEngine:
     ) -> None:
         record = partial(_record, result.checks, host, service)
         if plugin.meta.id in answered:
-            record(plugin, "ran", f"answered for the host on port {answered[plugin.meta.id]}")
+            record(plugin, "ran", _answered_on(answered[plugin.meta.id]))
             return
         where = f"{plugin.meta.id} on {host.address}:{service.port}"
         if "nmap" in plugin.meta.requires and not self._nmap:
@@ -305,6 +324,7 @@ class CheckEngine:
         port.silent = 0
         if plugin.meta.per_host and not gap:
             answered[plugin.meta.id] = service.port
+            _settle_earlier_ports(result, plugin, host, service.port)
         failed = False
         for obs in observations[:MAX_OBSERVATIONS]:
             try:

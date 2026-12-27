@@ -49,6 +49,7 @@ class _Capture:
     def __init__(self, steps: list[dict[str, Any]]) -> None:
         self._steps = list(steps)
         self.pairs: list[list[bytes]] = []
+        self.timed_out = False
 
     def _next(self, op: str) -> dict[str, Any]:
         if not self._steps or self._steps[0]["op"] != op:

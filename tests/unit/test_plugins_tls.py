@@ -223,6 +223,7 @@ class FakeSession:
     def __init__(self, stream: bytes) -> None:
         self.stream = stream
         self.sent: list[bytes] = []
+        self.timed_out = False
 
     async def send(self, data: bytes) -> None:
         self.sent.append(data)

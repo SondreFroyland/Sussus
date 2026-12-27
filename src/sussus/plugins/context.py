@@ -205,6 +205,10 @@ class _RecordingSession:
         self._inner = inner
         self._steps = steps
 
+    @property
+    def timed_out(self) -> bool:
+        return self._inner.timed_out
+
     async def _record(self, step: dict[str, Any], call: Awaitable[bytes | None]) -> bytes | None:
         # A failure (reset, timeout) is recorded on the step it hit, so that
         # replay raises it at the same point.
@@ -216,6 +220,8 @@ class _RecordingSession:
             raise
         if data is not None:
             step["data"] = _b64(data)
+            if self._inner.timed_out:
+                step["timed_out"] = True
         return data
 
     async def send(self, data: bytes) -> None:

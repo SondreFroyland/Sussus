@@ -8,8 +8,9 @@ are in the store, so nothing is sent to a target. Nothing is written here either
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -62,6 +63,9 @@ MATCHED_PLUGIN_IDS = frozenset(
 )
 
 type ServiceKey = tuple[str, str, int]  # host, proto, port
+# What was matched before with the same database at the same time: ninety daily scans of a
+# host show the same service ninety times.
+type Memo = dict[object, Any]
 
 
 @dataclass(slots=True)
@@ -72,6 +76,9 @@ class Derived:
     # Guesses that a direct test or a login answered.
     dropped: list[str] = field(default_factory=list)
     ssh: dict[str, HostMatch] = field(default_factory=dict)  # by host, those logged in to
+    logins: dict[str, SshHostResult] = field(default_factory=dict)  # the same hosts
+    # Not findings of a scan: exploited vulnerabilities that no update fixes yet.
+    no_update: list[Finding] = field(default_factory=list)
 
 
 def component_of(seen: ComponentSeen) -> Component:
@@ -96,6 +103,7 @@ def derive(
     runs: list[CheckRun],
     ssh_records: Iterable[dict[str, Any]],
     services: Collection[ServiceKey] | None = None,
+    memo: Memo | None = None,
 ) -> Derived:
     """Match the services, the package lists and the checks' own CVEs.
 
@@ -107,27 +115,33 @@ def derive(
     def put(changed: Iterable[Finding]) -> None:
         current.update({f.id: f for f in changed})
 
+    memo = {} if memo is None else memo
     for host in hosts:
-        chosen = host
-        if services is not None:
-            kept = tuple(s for s in host.services if (host.address, s.proto, s.port) in services)
-            chosen = host.model_copy(update={"services": kept})
-        put(findings_for_host(db, chosen, now))
+        for service in host.services:
+            if services is None or (host.address, service.proto, service.port) in services:
+                key = ("service", host.address, host.hostnames, service)
+                if key not in memo:
+                    alone = host.model_copy(update={"services": (service,)})
+                    memo[key] = findings_for_host(db, alone, now)
+                put(memo[key])
     # Authenticated hosts: packages, kernel and OS end of life
     # (docs/ssh-auth-scanning.md 6.1, 6.2; docs/ssh-windows.md 6.4).
     for record in ssh_records:
         login = SshHostResult.load(record)
         if not login.logged_in:
             continue  # nothing to match: the record's status says why
-        if login.platform == "windows":
-            match = windows_host.host_findings(db, login, now)
+        same = ("login", json.dumps({**record, "matching": None}, sort_keys=True, default=str))
+        windows = login.platform == "windows"
+        if same not in memo:
+            memo[same] = (windows_host.host_findings if windows else host_findings)(db, login, now)
+        match = replace(memo[same], notes=list(memo[same].notes))
+        if windows:
             result.dropped += windows_host.replaced_by_login(current.values(), login, match)
-        else:
-            match = host_findings(db, login, now)
-        result.ssh[login.host] = match
+        result.ssh[login.host], result.logins[login.host] = match, login
+        result.no_update += match.no_update
         put(match.findings)
-    for key in result.dropped:
-        current.pop(key, None)
+    for answered in result.dropped:
+        current.pop(answered, None)
     # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so that a confirmed flaw
     # ranks with the exploited ones (findings/priority.py).
     put(exploit_data(db, list(current.values())))
@@ -146,6 +160,7 @@ def match_components(
     hosts: Sequence[Host],
     components: Iterable[ComponentSeen],
     scanned: frozenset[int] | None,
+    memo: Memo | None = None,
 ) -> list[Finding]:
     """What the scan matched while it ran: the versions its checks read. ``scanned`` as in
     ``windows_findings``."""
@@ -153,16 +168,22 @@ def match_components(
         (h.address, s.proto, s.port): (h, s) for h in hosts for s in h.services
     }
     out: list[Finding] = []
+    memo = {} if memo is None else memo
     for seen in components:
         place = places.get((seen.host, seen.proto, seen.port or 0))
         if place is None or not seen.version:
             continue
+        host, service = place
         part = component_of(seen)
-        if part.ecosystem == "windows":
-            found = windows_findings(db, *place, part, now, scanned)
-        else:
-            found = component_findings(db, *place, part, now)
-        out += [f.model_copy(update={"via": seen.plugin_id}) for f in found]
+        windows = part.ecosystem == "windows"
+        around = (host.services, scanned) if windows else ()
+        key = ("component", host.address, host.hostnames, service, part, around)
+        if key not in memo:
+            if windows:
+                memo[key] = windows_findings(db, host, service, part, now, scanned)
+            else:
+                memo[key] = component_findings(db, host, service, part, now)
+        out += [f.model_copy(update={"via": seen.plugin_id}) for f in memo[key]]
     return out
 
 

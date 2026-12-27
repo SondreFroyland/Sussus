@@ -140,7 +140,11 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
             target | {"finding_ids": [f.id for f in every if f.web_target == target["label"]]}
             for target in report.web_targets
         ],
-        "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
+        "incomplete_tasks": [
+            {k: v for k, v in dataclasses.asdict(task).items() if k != "updated_at"}
+            for task in report.tasks
+            if task.status != "done"
+        ],
         # Each SSH host with open package findings gets its summary
         # (docs/report-package-summary.md); the findings themselves are above.
         "ssh_hosts": [

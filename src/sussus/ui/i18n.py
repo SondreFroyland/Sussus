@@ -149,6 +149,8 @@ _EN: dict[str, str] = {
     "schedule_last_run": "Last run",
     "never": "never",
     "notices": "Notices from scheduled runs",
+    "exploited_now": "exploited now",
+    "new_vulnerabilities": "new vulnerabilities",
     "back_to_scan": "Back to the scan",
     "back_to_engagement": "Back to the engagement",
     "download": "Download",

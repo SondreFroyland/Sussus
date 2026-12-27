@@ -139,7 +139,7 @@ the scan was resumed is listed there instead. Scans an earlier version made kept
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `component`, `matched`, `sites`, `web_target`, `location`, `parameter`,
+`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`, `sites`, `web_target`, `location`, `parameter`,
 `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -156,6 +156,12 @@ every scan. `first_seen`/`last_seen` describe this scan's record of it.
 empty for a finding about something else, and in scans made before 2026-12-26. `matched` is
 null except on version matches (`cve-version-match`): `{name, version, clean_version}`, the same
 on every match of one program (`clean_version` as in `programs`, but "" when none is named).
+
+`condition` is set on a version match that every source lists on a condition Sussus could not
+check: `platform` (only together with another component) or `edition` (one edition of the
+product, and which one runs is not known); "" otherwise. `exploited_versions` names the
+vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
+program. Both were added on 2026-12-27; an older scan has "" and an empty list.
 
 `sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
 weakness was seen under, "" for by address. It is an empty list for every other finding.

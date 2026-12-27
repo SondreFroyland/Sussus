@@ -69,6 +69,9 @@ class CheckRun(_Model):
     detail: str = ""
 
 
+type Condition = Literal["", "platform", "edition"]
+
+
 class Matched(_Model):
     """What a version match compared: the same on every match of one product on a service."""
 
@@ -150,6 +153,11 @@ class Finding(_Model):
     # matches up per product.
     component: str = ""
     matched: Matched | None = None  # version matches only
+    # Version matches only: no source says it without a condition that nobody saw met.
+    # "platform": together with another component; "edition": for another edition only.
+    condition: Condition = ""
+    # A program whose version nobody read: its vulnerabilities in CISA's KEV.
+    exploited_versions: tuple[str, ...] = ()
     # A weakness of a recognised web program only (``plugins/programs.py``): the names it was
     # seen at, "" for the address. One port can show another program under each name.
     sites: tuple[str, ...] = ()

@@ -28,6 +28,7 @@ from sussus.discovery.cpe import (
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
     ComponentSeen,
+    Condition,
     Confidence,
     CvssMetric,
     Evidence,
@@ -67,6 +68,7 @@ class CveMatch:
     criteria: tuple[str, ...]  # what each source lists, same order as ``sources``
     conditional: bool  # some source lists the product only together with another component
     notes: tuple[str, ...]
+    condition: Condition = ""  # as in ``Finding.condition``
 
 
 def _trust(source: str) -> tuple[int, str]:
@@ -361,10 +363,18 @@ def match_service(
                 sources=sources,
                 criteria=tuple(by_source[s].criterion for s in sources),
                 conditional=any(by_source[s].conditional for s in sources),
+                condition=_condition([by_source[s] for s in sources]),
                 notes=tuple(notes),
             )
         )
     return matches
+
+
+def _condition(listings: list[_Listed]) -> Condition:
+    """Empty as soon as one source lists the version without a condition."""
+    if any(not one.conditional for one in listings):
+        return ""
+    return "platform" if any(one.platform for one in listings) else "edition"
 
 
 def _usable(metrics: tuple[Metric, ...]) -> list[Metric]:
@@ -466,6 +476,7 @@ def _cve_finding(
         evidence=Evidence(summary=summary, excerpt=service.banner),
         component=product,
         matched=matched,
+        condition=match.condition,
         description=description,
         remediation=(
             f"Upgrade {matched.name} to a release in which {match.cve_id} is fixed, or install the"
@@ -734,7 +745,8 @@ def unknown_versions(
             f" CISA's list of exploited ones (KEV): {names}. Check the version by hand."
         )
         evidence = finding.evidence.model_copy(update={"summary": summary[:1000]})
-        changed.append(finding.model_copy(update={"evidence": evidence}))
+        unread = {"evidence": evidence, "exploited_versions": tuple(exploited)}
+        changed.append(finding.model_copy(update=unread))
     return changed
 
 

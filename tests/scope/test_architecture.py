@@ -636,6 +636,22 @@ def test_the_scan_covers_the_package_and_the_composition_roots_exist() -> None:
     assert scanned >= COMPOSITION_ROOTS
 
 
+def test_comparing_stored_scans_names_nothing_from_net() -> None:
+    """``sussus watch`` reads two local databases (docs/new-cves.md section 8): it has no
+    scope guard and no confirmation, so it may not even name what could contact a host."""
+    files = [n for n in _scanned_files() if n.startswith("watch/") or n == "service/watch.py"]
+    assert len(files) >= 5
+    for name in files:
+        tree = ast.parse((PACKAGE_ROOT / name).read_text(encoding="utf-8"))
+        modules = {
+            alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import | ast.ImportFrom)
+            for alias in node.names
+        }
+        assert not any(_is_net(module) for module in modules), name
+
+
 def _offered_net_names() -> list[tuple[str, str]]:
     return sorted(
         (module, name)

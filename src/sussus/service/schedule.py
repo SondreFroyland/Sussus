@@ -44,6 +44,7 @@ from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.watch.compare import told_before, told_by
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -414,6 +415,11 @@ def _compare(
         new = ScanSnapshot.from_store(store, scan_id)
         old = None if previous is None else ScanSnapshot.from_store(store, previous)
         comparison = None if old is None else diff_scans(old, new)
+        urgency = None
+        if previous is not None:
+            told, compared = told_before(store, eng.info.id, previous, scan_id)
+            kept = "matching" in store.scan_info(previous)
+            urgency = notice.Urgency(told, told_by(store, scan_id), compared, kept)
         result.notice.previous_scan = previous
         notice.changes(
             result.notice,
@@ -422,6 +428,7 @@ def _compare(
             new.hosts,
             store.active_triage(started.date()),
             schedule.notify.min_severity,
+            urgency,
         )
         incomplete = [h.address for h in new.hosts if not h.complete]
         lang = eng.report.language

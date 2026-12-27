@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +20,7 @@ from sussus.findings.models import Severity
 from sussus.report.diff import Change, DiffResult
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord, decision_on
+from sussus.watch.steps import Step
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -30,6 +31,25 @@ _RANK = {
     Severity.UNRATED: 0,
 }
 MAX_LISTED = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Urgency:
+    """The steps (``watch/steps.py``) that were told before a scan, and by it."""
+
+    before: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
+    now: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
+    compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
+    kept: bool = False  # the previous scan kept its steps (store schema 9)
+
+    def worse(self, finding_id: str) -> dict[str, Step]:
+        """The vulnerabilities that nobody told about, or only at a lower step."""
+        told = self.before.get(finding_id, {})
+        return {
+            cve: step
+            for cve, step in self.now.get(finding_id, {}).items()
+            if step > told.get(cve, Step.NONE)
+        }
 
 
 def at_least(severity: Severity, floor: Severity) -> bool:
@@ -52,6 +72,9 @@ class Notice:
     previous_scan: str | None = None
     status: str = ""
     new_findings: list[dict[str, Any]] = field(default_factory=list)
+    # Known findings that are more urgent than they were: a vulnerability that is exploited
+    # now, or a package that got another one (docs/new-cves.md section 5).
+    worse_findings: list[dict[str, Any]] = field(default_factory=list)
     new_services: list[str] = field(default_factory=list)
     new_hosts: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -60,7 +83,13 @@ class Notice:
 
     @property
     def worth_telling(self) -> bool:
-        return bool(self.new_findings or self.new_services or self.new_hosts or self.problems)
+        return bool(
+            self.new_findings
+            or self.worse_findings
+            or self.new_services
+            or self.new_hosts
+            or self.problems
+        )
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -75,6 +104,8 @@ class Notice:
             counts = self.counts()
             by = ", ".join(f"{counts[s.value]} {s.value}" for s in Severity if counts.get(s.value))
             parts.append(f"{len(self.new_findings)} new finding(s) ({by})")
+        if self.worse_findings:
+            parts.append(f"{len(self.worse_findings)} known finding(s) more urgent")
         if self.new_hosts:
             parts.append(f"{len(self.new_hosts)} new host(s)")
         if self.new_services:
@@ -94,6 +125,7 @@ class Notice:
             "status": self.status,
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
+            "worse_findings": self.worse_findings[:MAX_LISTED],
             "new_hosts": self.new_hosts[:MAX_LISTED],
             "new_services": self.new_services[:MAX_LISTED],
             "problems": self.problems,
@@ -109,25 +141,39 @@ def changes(
     new_hosts: Iterable[Host],
     triage: Mapping[str, TriageRecord],
     floor: Severity,
+    urgency: Urgency | None = None,
 ) -> None:
     """Fill the notice from the diff against the previous run of the same schedule.
     The first run of a schedule has no previous run: nothing is "new" yet."""
     if diff is None:
         return
+    urgency = urgency or Urgency()
     for entry in diff.entries:
         finding = entry.finding
-        if entry.change != Change.NEW or decision_on(finding, triage):
+        if entry.change not in (Change.NEW, Change.UNCHANGED):
             continue
-        if not at_least(finding.severity, floor):
-            continue
-        notice.new_findings.append(
-            {
-                "id": finding.id,
-                "severity": finding.severity.value,
-                "title": finding.title,
-                "where": finding.location or f"{finding.host}:{finding.port}",
-            }
-        )
+        worse = urgency.worse(finding.id)
+        decision = decision_on(finding, triage)
+        if decision is not None:
+            # What was accepted is exploited now (docs/new-cves.md section 3).
+            worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
+            if decision.state != "accepted_risk" or not worse:
+                continue
+        row = {
+            "id": finding.id,
+            "severity": finding.severity.value,
+            "title": finding.title,
+            "where": finding.location or f"{finding.host}:{finding.port}",
+        }
+        if entry.change is Change.NEW and decision is None:
+            told = finding.id in urgency.compared and not worse
+            if at_least(finding.severity, floor) and not told:
+                notice.new_findings.append(row)
+        elif worse and urgency.kept:
+            exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
+            if exploited or at_least(finding.severity, floor):
+                cves = exploited or [cve for cve in worse if cve]
+                notice.worse_findings.append(row | {"exploited": bool(exploited), "cves": cves})
     before = {h.address: {(s.proto, s.port) for s in h.services} for h in old_hosts}
     for host in new_hosts:
         if host.address not in before:

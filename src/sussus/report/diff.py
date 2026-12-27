@@ -177,6 +177,7 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding, ProgramSeen
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
+    NO_UPDATE_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
     UPSTREAM_PLUGIN_ID,
@@ -377,7 +378,7 @@ def _gone(
         if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
             return not_retested("support_not_judged", release)
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
-        if _certainly_probed(f, old, new, host):
+        if certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
         return not_retested("port_not_in_scan")
     if f.port is not None:
@@ -555,7 +556,8 @@ def _ssh_gone(
     matching = record.get("matching")
     if not isinstance(matching, dict):
         return not_retested("no_database", "")
-    if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
+    of_packages = (PACKAGE_PLUGIN_ID, NO_UPDATE_PLUGIN_ID, REBOOT_PLUGIN_ID)
+    if f.plugin_id in of_packages and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
     if windows:
         info = record.get("windows")
@@ -568,7 +570,7 @@ def _ssh_gone(
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
         return _upstream_gone(f, new, matching, not_retested)
-    package = finding_package(f.title) if f.plugin_id == PACKAGE_PLUGIN_ID else None
+    package = finding_package(f.title) if f.plugin_id != REBOOT_PLUGIN_ID else None
     kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
     if kernel and not matching.get("kernel"):
         return not_retested("kernel_not_matched", "")
@@ -635,7 +637,8 @@ def _numbers(text: str) -> tuple[int, ...]:
         return ()
 
 
-def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+def certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+    """Whether the newer scan asked the port of ``f``, so that its silence means closed."""
     old_raw, new_raw = old.info.get("ports"), new.info.get("ports")
     if not isinstance(old_raw, str) or not isinstance(new_raw, str):
         return False

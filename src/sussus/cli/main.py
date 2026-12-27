@@ -90,6 +90,8 @@ from sussus.service.schedule import (
     remove_schedule,
     run_schedule,
 )
+from sussus.service.watch import WatchError
+from sussus.service.watch import watch as watch_engagement
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -102,6 +104,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS
 
@@ -1291,6 +1294,33 @@ def diff(
         typer.echo(render_diff_text(result, decisions))
 
 
+@app.command()
+def watch(
+    file: EngagementArg,
+    everything: Annotated[
+        bool, typer.Option("--all", help="Also what is less urgent, with the finding ids.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    db_path: DbOption = DEFAULT_VULNDB,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """What has become known about the scanned hosts since they were scanned.
+
+    Compares the stored scans with the local vulnerability database. Contacts nothing;
+    run "sussus db sync" first for today's data.
+    """
+    loaded = _load(file)
+    store_path = store_path_for(data_dir, loaded.engagement.info.id)
+    try:
+        result = watch_engagement(loaded, store_path, db_path, _utc_now())
+    except WatchError as exc:
+        _fail(str(exc))
+    if as_json:
+        typer.echo(json.dumps(watch_text.to_dict(result), indent=2, ensure_ascii=False))
+    else:
+        typer.echo(watch_text.render(result, everything=everything), nl=False)
+
+
 # -- triage -------------------------------------------------------------------
 #
 # A decision belongs to the engagement, not to a scan: it is keyed by finding
@@ -1367,7 +1397,7 @@ def _decide(
     expiry = _until_or_fail(until, now.date())
     loaded, store = _triage_store(file, data_dir)
     try:
-        if not store.first_seen([finding_id]):
+        if not store.first_seen([finding_id]) and not store.watch_found(finding_id):
             eid = loaded.engagement.info.id
             _fail(f"no finding {finding_id!r} in the scans of engagement {eid}")
         record = TriageRecord(
@@ -1919,6 +1949,10 @@ def notices(
         for finding in item.get("new_findings") or []:
             typer.echo(f"    new {finding.get('severity')}: {finding.get('where')} "
                        f"{finding.get('title')}")  # fmt: skip
+        for finding in item.get("worse_findings") or []:
+            why = "exploited now" if finding.get("exploited") else "new vulnerabilities"
+            typer.echo(f"    {why}: {finding.get('where')} {finding.get('title')}"
+                       f" ({', '.join(finding.get('cves') or [])})")  # fmt: skip
         for service in item.get("new_services") or []:
             typer.echo(f"    new open port: {service}")
         for host in item.get("new_hosts") or []:

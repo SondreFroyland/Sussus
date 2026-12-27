@@ -76,6 +76,8 @@ from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.watch.compare import SCAN
+from sussus.watch.steps import steps_of
 from sussus.web.session import SessionCookie
 from sussus.web.stage import WebStage
 
@@ -1071,6 +1073,7 @@ def finalize_findings(
                         runs=runs,
                         ssh_records=ssh_records,
                     )
+                    steps = steps_of(db, summary.hosts, derived)
                 # The host record keeps what matching did, for the report and the diff.
                 for record in ssh_records:
                     match = derived.ssh.get(record["host"])
@@ -1079,6 +1082,8 @@ def finalize_findings(
                         store.save_ssh_host(scan_id, record["host"], kept)
                 store.delete_findings(scan_id, derived.dropped)
                 store.save_findings(scan_id, derived.findings)
+                # What this scan tells is not news to ``sussus watch`` later.
+                store.save_steps(scan_id, SCAN, now.isoformat(), steps)
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(
                     scan_id,

@@ -548,9 +548,9 @@ class TestRedactionNeverRaisesAndStaysCheap:
         # milliseconds. The bound is deliberately loose for slow CI machines.
         text = unit * (400_000 // len(unit))
         secrets = frozenset({LOG_KEY, "my secret pass phrase"})
-        started = time.perf_counter()
+        started = time.process_time()
         redact({"event": text, "nested": [text]}, secrets)
-        assert time.perf_counter() - started < 10
+        assert time.process_time() - started < 10
 
 
 class TestRedactingRenderer:

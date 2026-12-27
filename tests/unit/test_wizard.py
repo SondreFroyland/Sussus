@@ -17,6 +17,7 @@ from sussus.cli.main import app
 from sussus.engagement.builder import OperatorSettings
 from sussus.engagement.models import load_engagement
 from sussus.store.db import EngagementStore
+from tests.helpers import SERVER_POLL_S
 
 runner = CliRunner()
 
@@ -36,7 +37,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def http_port() -> Iterator[int]:
     _Handler.connections = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
@@ -254,7 +255,7 @@ class _OtherHandler(_CookieHandler):
 
 def _serve(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[int]:
     server = http.server.HTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()

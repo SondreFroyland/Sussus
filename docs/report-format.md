@@ -101,7 +101,7 @@ are present, and `note` says why the rest is missing.
 | `ports` | the port specification as given, such as `"top-1000"` or `"22,80"` |
 | `scan_sussus_version` | version of Sussus that ran the scan |
 | `checks_enabled` | whether active checks ran |
-| `checks` | `[{id, name}]` of the checks that were enabled |
+| `checks` | `[{id, name}]` of the checks that were enabled. A check of one web program also has `program`, and `note_only: true` when its finding is only a note: what it could not tell is listed as a gap, but does not count in `suggested` |
 | `profile` | the scan profile as recorded (`{id, name, ports, checks, ...}`), or null for scans made before profiles existed |
 | `vulndb` | `[{source, last_success, records}]`, or null when there was no vulnerability database |
 | `vulndb_stale` | names of the sources that were out of date |
@@ -181,10 +181,10 @@ for both versions is one finding, and counts for one of them.
 | `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database), and for a version next to another one of the same program on the port that has matches |
 | `matches_at_least` | true when another version of the program on the port has matches too: `matches` then does not count those that are listed for both |
 | `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
-| `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
+| `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `sign_up` (a visitor can make an account, or ask for one), `public` (a part of it can be read or used without a login), `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
 | `access_suppressed` | true when a triage decision holds on every finding behind `access` |
 | `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
-| `weakness_finding_ids` | the findings behind `open` or `setup`, suppressed ones too |
+| `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
 | `top_finding_ids` | the five highest-ranked matches |

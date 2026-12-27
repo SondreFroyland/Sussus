@@ -80,6 +80,8 @@ class Outcome(StrEnum):
 
     OPEN = "open"  # weak: whoever reaches it needs no login, or gets more than they should
     SETUP = "setup"  # weak: its set-up was never finished
+    SIGN_UP = "sign_up"  # weak: a stranger can make an account, or ask for one
+    PUBLIC = "public"  # weak: a part of it needs no login, which is often meant that way
     SAFE = "safe"
     UNCLEAR = "cannot_tell"
     NOT_ASKED = "not_asked"  # another path of the program asked for a login: cannot tell
@@ -88,7 +90,7 @@ class Outcome(StrEnum):
 
     @property
     def weak(self) -> bool:
-        return self in (Outcome.OPEN, Outcome.SETUP)
+        return self in (Outcome.OPEN, Outcome.SETUP, Outcome.SIGN_UP, Outcome.PUBLIC)
 
 
 # -- conditions ---------------------------------------------------------------------
@@ -319,7 +321,7 @@ class ProgramSpec(BaseModel):
     references: tuple[Url, ...] = ()
     nb: LocalizedText
     # What the report calls the program when this check finds it weak.
-    access: Literal["open", "setup"]
+    access: Literal["open", "setup", "sign_up", "public"]
     # One sentence for the finding. "Seen from where the scan ran" and the names follow it.
     summary: Annotated[str, StringConstraints(min_length=10, max_length=300)]
     # What is asked for besides the start page, the first being what the conditions are

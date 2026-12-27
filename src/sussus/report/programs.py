@@ -97,12 +97,15 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
     return summaries
 
 
-type Access = Literal["open", "setup", "cannot_tell", "closed", "not_checked"]
-# The first one that holds for any of its checks, at any of its names, is shown.
+type Access = Literal["open", "setup", "cannot_tell", "sign_up", "public", "closed", "not_checked"]
+# The first one that holds for any of its checks, at any of its names, is shown. What cannot
+# be told may be worse than a sign-up page, whose finding is named beside it anyway.
 _ACCESS: Final[tuple[tuple[Access, frozenset[str]], ...]] = (
     ("open", frozenset({Outcome.OPEN})),
     ("setup", frozenset({Outcome.SETUP})),
     ("cannot_tell", frozenset({Outcome.UNCLEAR, Outcome.NOT_ASKED, Outcome.ERROR})),
+    ("sign_up", frozenset({Outcome.SIGN_UP})),
+    ("public", frozenset({Outcome.PUBLIC})),
     ("closed", frozenset({Outcome.SAFE})),
 )
 _ORDER: Final[tuple[Access, ...]] = (*(word for word, _ in _ACCESS), "not_checked")
@@ -206,6 +209,12 @@ def _version(one: ProgramSeen, report: ReportData) -> str:
 def program_rows(report: ReportData) -> list[ProgramRow]:
     """Every program that was recognised or whose version matched: the open ones first, then
     those with known vulnerabilities, the highest-ranked first."""
+
+    def stands_open(row: ProgramRow) -> bool:
+        """It can be used as it stands, or a finding about who gets in is more than a note."""
+        rated = any(item.finding.severity is not Severity.INFO for item in row.weak)
+        return (row.access in ("open", "setup") or rated) and not row.accepted
+
     matched: dict[_Key, ProgramSummary] = {
         (s.host, s.proto, s.port, s.product or s.name, s.version): s
         for s in program_summaries(report)
@@ -277,6 +286,4 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
                 weak=tuple(weak),
             )
         )
-    return sorted(
-        rows, key=lambda r: (r.access not in ("open", "setup") or r.accepted, r.summary is None)
-    )
+    return sorted(rows, key=lambda r: (not stands_open(r), r.summary is None))

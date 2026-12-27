@@ -57,7 +57,10 @@ async def replay(data: dict[str, Any]) -> tuple[ReplayContext, list[Judged]]:
     ctx, judged = ReplayContext(data), list[Judged]()
     with contextlib.suppress(NoResult):  # what it saw before it gave up counts
         await PLUGINS[PRODUCT_CHECK].run(ctx)
-    await run_checks(CHECKS, ctx.visit, ctx.for_check, judged)
+    # A check that is newer than the recording may ask for what it does not hold.
+    then = {check for checks in data["expect"]["checks"].values() for check in checks}
+    checks = [c for c in CHECKS if c.meta.id in then] if then else CHECKS
+    await run_checks(checks, ctx.visit, ctx.for_check, judged)
     ctx.finish()
     return ctx, judged
 

@@ -151,7 +151,7 @@ a row in `src/sussus/recognition/products.py`.
 id: syncthing-no-password
 program: Syncthing            # the name in src/sussus/recognition/products.py
 # name, severity, cvss_v31, cwe, description, remediation, references, nb: as in any check
-access: open                  # or setup: what the report calls the program
+access: open                  # or setup, sign_up, public: what the report calls the program
 summary: Syncthing treats a visitor without a password as logged in.
 ask: /meta.js                 # at most two paths besides "/"; "HEAD /path" for a HEAD
 weak: [all, [status, 200], [re, body, '...']]

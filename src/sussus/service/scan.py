@@ -37,7 +37,7 @@ from sussus.engagement.confirm import (
 from sussus.engagement.models import LoadedEngagement
 from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -673,6 +673,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             checks=[
                 {"id": p.meta.id, "name": p.meta.name}
                 | ({"program": p.meta.program} if p.meta.program else {})
+                | ({"note_only": True} if _note_only(p) else {})
                 for p in request.plugins or ()
             ],
             profile=None if request.profile is None else request.profile.record(),
@@ -684,6 +685,12 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
         # The scan opens its own connection: it may run in another thread.
         store.close()
     return ScanSession(request, scan_id, info, confirmed_by)
+
+
+def _note_only(plugin: Plugin) -> bool:
+    """A check of one program whose finding is a note, such as open registration. That it
+    could not tell says no more about the host than the finding would."""
+    return isinstance(plugin, ProgramCheck) and plugin.meta.severity is Severity.INFO
 
 
 def start_scan(

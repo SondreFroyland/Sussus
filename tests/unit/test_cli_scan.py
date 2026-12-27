@@ -333,6 +333,10 @@ def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:
     assert info["profile"]["id"] == "web"
     assert {c["id"] for c in info["checks"]} >= {"http-exposed-git", "tls-weak-key"}
     assert not any(c["id"].startswith("ssh-") for c in info["checks"])
+    # Checks of one program whose finding is a note: a gap of theirs is no reason for a level.
+    notes = {c["id"] for c in info["checks"] if c.get("note_only")}
+    assert "portainer-setup-locked" in notes and "portainer-no-admin" not in notes
+    assert "web-product" not in notes  # informational too, but the others depend on it
 
     other = runner.invoke(
         app,

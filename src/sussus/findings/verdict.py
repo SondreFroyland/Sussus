@@ -25,7 +25,9 @@ The suggestion, first rule that applies:
    findings, or none, on a host checked to the end.
 
 Checks that did not run because they do not apply (``not_run``: needs Nmap,
-no web stage) are not gaps here: the report's coverage section lists them.
+no web stage) are not gaps here: the report's coverage section lists them. The same
+goes for a check of one web program whose finding is a note, such as open
+registration, when it could not tell (``report.verdict.counted_runs``).
 """
 
 from __future__ import annotations

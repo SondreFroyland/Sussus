@@ -218,6 +218,11 @@ def weakness(site: str) -> Finding:
         ({"a": "error"}, "cannot_tell"),
         ({"a": "safe", "b": "not_applicable"}, "closed"),
         ({"a": "safe", "b": "not_asked"}, "cannot_tell"),
+        ({"a": "safe", "b": "sign_up", "c": "public"}, "sign_up"),
+        ({"a": "safe", "b": "public"}, "public"),
+        ({"a": "open", "b": "sign_up"}, "open"),
+        # What cannot be told may be worse than a page to sign up on.
+        ({"a": "cannot_tell", "b": "sign_up"}, "cannot_tell"),
         ({}, "not_checked"),
     ],
 )
@@ -343,6 +348,17 @@ def test_a_version_next_to_one_with_matches_is_not_said_to_have_none(tmp_path: P
     }
     hidden = table[table.index("TeamCity 2022.10.1") :]
     assert '<td class="num">\u2013</td>' in hidden and '<td class="num">0' not in hidden
+
+
+def test_a_page_to_sign_up_on_comes_first_only_when_it_is_rated(tmp_path: Path) -> None:
+    for severity, first in ((Severity.INFO, 9000), (Severity.HIGH, 8111)):
+        found = weakness("").model_copy(update={"severity": severity})
+        (work := tmp_path / severity.value).mkdir()
+        store, scan = _store(work, found, match(1, port=9000))
+        store.save_programs(scan, [seen(checks={"teamcity-guest": "sign_up"})])
+        programs, table = _rows(store, scan)
+        assert (programs[0]["port"], len(programs)) == (first, 2), severity
+        assert "anyone can sign up" in table
 
 
 def test_what_a_decision_holds_on_is_not_a_bare_nothing(tmp_path: Path) -> None:

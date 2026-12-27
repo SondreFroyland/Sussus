@@ -24,7 +24,13 @@ from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
-from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
+from sussus.report.verdict import (
+    HostVerdict,
+    assess_hosts,
+    counted_runs,
+    scan_ssh_gaps,
+    scan_stage_gaps,
+)
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord, decision_on
@@ -318,7 +324,8 @@ def build_report(
     gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
     stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
     overrides = store.verdicts(scan_id)
-    verdicts = assess_hosts(hosts, findings, runs, stages, gaps, decisions, overrides)
+    counted = counted_runs(runs, info)
+    verdicts = assess_hosts(hosts, findings, counted, stages, gaps, decisions, overrides)
     return ReportData(
         lang=lang,
         generated_at=now,

@@ -176,6 +176,13 @@ def scan_ssh_gaps(
     return ssh_gaps(records, listed, missing)
 
 
+def counted_runs(runs: list[CheckRun], info: dict[str, Any]) -> list[CheckRun]:
+    """The check runs that say how well a host was looked at: not those of checks whose
+    finding is a note and never decides the level. The report lists their gaps as well."""
+    notes = {check["id"] for check in info.get("checks") or () if check.get("note_only")}
+    return [run for run in runs if run.plugin_id not in notes]
+
+
 def assess_hosts(
     hosts: list[Host],
     findings: list[Finding],
@@ -201,7 +208,7 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
     return assess_hosts(
         hosts,
         store.findings(scan_id),
-        store.check_runs(scan_id),
+        counted_runs(store.check_runs(scan_id), info),
         scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=completed),
         scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
         store.active_triage(today),

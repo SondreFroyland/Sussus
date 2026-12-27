@@ -45,12 +45,22 @@ scope:
   allow_public: false
 
 limits:
-  global_rps: 50
+  global_rps: {global_rps}
   per_host_rps: 10
   per_host_concurrency: 2
-  max_hosts_parallel: 10
-  port_scan_pps: 500
+  max_hosts_parallel: {max_hosts_parallel}
+  port_scan_pps: {port_scan_pps}
 """
+
+# How many hosts are scanned at a time. With ten, a scan of the whole lab mostly waited:
+# for empty addresses, and for the few services that never answer Nmap's probes. A host
+# sees the same request rate and concurrency in both, but its port sweep goes faster with
+# "lab": port_scan_pps is shared by the hosts scanned at once. "normal" is what an
+# engagement would use.
+LIMITS = {
+    "lab": {"global_rps": 400, "max_hosts_parallel": 64, "port_scan_pps": 5000},
+    "normal": {"global_rps": 50, "max_hosts_parallel": 10, "port_scan_pps": 500},
+}
 
 
 KEYS = Path(__file__).with_name("sshauth") / "keys"
@@ -86,6 +96,9 @@ def main() -> None:
     parser.add_argument("--id", default="LAB-LOCAL-001")
     parser.add_argument("--include", action="append", help="scope entry (repeatable)")
     parser.add_argument(
+        "--limits", choices=tuple(LIMITS), default="lab", help="how many hosts at a time"
+    )
+    parser.add_argument(
         "--ssh", choices=("inventory", "config"), help="add the sshauth targets at this level"
     )
     parser.add_argument(
@@ -102,6 +115,7 @@ def main() -> None:
             start=(now - timedelta(minutes=5)).isoformat(),
             end=(now + timedelta(hours=4)).isoformat(),
             include="\n".join(f"    - {entry}" for entry in entries),
+            **LIMITS[args.limits],
         )
         + (ssh_section(args.ssh, args.ssh_sudo) if args.ssh else ""),
         end="",

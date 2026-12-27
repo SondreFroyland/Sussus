@@ -3644,3 +3644,17 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
+### The unit and scope tests run in parallel (2026-12-26)
+
+**Why.** The suite took 162 s on four CPUs and used 61 s of CPU; the rest was waiting, one test at a time. On `wsl-lab` the Tests step takes about 173 s, twice per run (Python 3.12 and 3.13).
+
+**What was built.** `pytest -n 8 --dist worksteal` (pytest-xdist) in CI and in the documented commands: 23 s on the same machine. The same 6305 tests are collected, and as many pass (6259) and skip (46) as before.
+
+- **Not in `addopts`.** `tests/integration` starts one Docker lab per module and compares its state before and after, so it must stay in one process.
+- **Waiting that tested nothing is gone.** Loopback servers are polled every 10 ms, because `shutdown()` waits for the next poll (`SERVER_POLL_S`). Loopback scans that are not about pacing run with `LOOPBACK_LIMITS`. `test_live_scan_end_to_end` and `test_start_scan_progress_and_report` keep the default limits.
+- **CPU that tested nothing is gone.** Encrypted test keys use 16 bcrypt rounds in place of 128. The deeply nested YAML file has a bracket per line; it still ends in the same `RecursionError`.
+- **Bounds on time measure CPU time.** The tests that a parser is linear on hostile input used the wall clock, which other processes on the same CPUs stretch. They use `time.process_time()` now. A quadratic version of the LDAP name folding still fails its test.
+- **CI's `quality` and `package` run on GitHub's runners again**, unless `CI_RUNNER` names another. They followed `LAB_RUNNER` while the repository was private and out of Actions minutes. On the one WSL runner they queued behind the lab, up to 45 minutes. Only the lab job uses `LAB_RUNNER` now.
+
+**Checked.** Two whole suites at the same time on four CPUs (16 processes) passed. A test that hangs still prints its stack with `faulthandler_timeout` under xdist. Eight processes were faster than 6, 12 and 16 on four CPUs. Not measured: `wsl-lab`, Windows.

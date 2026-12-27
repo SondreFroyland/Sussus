@@ -3649,6 +3649,8 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 Severity, confidence, services and versions were the same too. nginx's log showed at most 10 requests from Sussus in a second. The old and new `lab_state()` returned the same state from the same calls (with Docker stubbed), and a target that is down still fails it. The scanner image took 82 seconds from nothing and 4 seconds after a change in `src/`.
 
+**The whole lab** passed on GitHub's 4-CPU runner (37afa1b: 30 passed, 4 skipped, pytest 26 minutes, job 28). The last timed run there took pytest 54 minutes (2026-12-09). Against the run on `wsl-lab` the same evening with the old limits (a88c0d9, pytest 28 minutes, 24 CPUs), the Nmap scan took 232 seconds instead of 437 and the connect scan 81 instead of 363; starting the lab took 459 seconds instead of 164, because GitHub's runner builds every image. Not timed on `wsl-lab` with the new limits.
+
 **Not changed.** The Nmap scan cannot be shorter than its slowest host. The three start-up waves stay: GitHub's 4-CPU runner needs them.
 
 ### Web testing turned off or lowered by the scan profile is stated in the report (2026-12-26)

@@ -1,7 +1,7 @@
 name: Lab
 
-# Integration tests against the Docker lab: the most expensive job (35-50
-# minutes), so it runs only on pull requests that touch what it tests, or by
+# Integration tests against the Docker lab: the most expensive job (28
+# minutes on GitHub's runner, 2026-12-27), so it runs only on pull requests that touch what it tests, or by
 # hand (Actions -> Lab -> Run workflow). It already ran on the pull request,
 # so a merge to main does not start it again.
 #

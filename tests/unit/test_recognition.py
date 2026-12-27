@@ -501,6 +501,21 @@ def test_versions_as_the_library_writes_them(name: str, page: str, version: str)
 
 
 @pytest.mark.parametrize(
+    ("tag", "reading"),
+    [
+        ("v0.66.3.4", ("0.66.3.4", "community")),
+        ("v1.66.3.4", ("1.66.3.4", "enterprise")),
+        ("v10.1", ("10.1", "")),
+    ],
+)
+def test_the_first_number_of_metabase_is_its_edition(tag: str, reading: tuple[str, str]) -> None:
+    # Without it, 0.66 counts as older than every Enterprise release NVD lists (1.43 ...).
+    (row,) = [p for p in PRODUCTS if p.name == "Metabase"]
+    page = answer(f'{{"version":{{"date":"2026-12-01","tag":"{tag}","hash":"abc"}}}}')
+    assert read(row.versions[0], [page]) == reading
+
+
+@pytest.mark.parametrize(
     ("text", "version"),
     [
         ("v=1.2.3;", "1.2.3"),

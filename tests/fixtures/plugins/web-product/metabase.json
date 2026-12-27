@@ -237,7 +237,7 @@
   "component": [
    "metabase:metabase",
    "0.46.0",
-   "",
+   "community",
    "/"
   ],
   "note": "metabase/metabase:v0.46.0"

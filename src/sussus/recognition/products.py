@@ -279,7 +279,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Metabase",
         "metabase:metabase",
-        versions=(Version(rf'"version":\{{[^{{}}]{{0,200}}"tag":"{NUMBER}'),),
+        versions=(
+            Version(
+                rf'"version":\{{[^{{}}]{{0,200}}"tag":"{NUMBER}',
+                # The first number is the licence, not a release: 0.66 is the open-source
+                # edition, not an old version of the Enterprise one, which NVD lists as 1.x
+                # (metabase.com/docs/latest/developers-guide/versioning).
+                editions=(('"tag":"v?0[.]', "community"), ('"tag":"v?1[.]', "enterprise")),
+            ),
+        ),
     ),
     # Library only.
     Product(  # library only

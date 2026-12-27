@@ -351,8 +351,9 @@ where two sites show the program, the version of both.
 
 **Limits:**
 
-- **No version without a login:** the newest n8n (3.7.6) and Pi-hole 6. If any of the program's CVEs is in KEV,
-  the finding says how many.
+- **No version without a login:** Pi-hole 6. If any of the program's CVEs is in KEV, the finding says how many.
+- **n8n 3.7.6 is named without its version.** Its start page holds one, encoded in base64 in a `meta` tag, which
+  Sussus does not read yet.
 - **Vault 2.2.3 is "no result".** Its start page comes back empty to a client that does not take compressed
   answers, and Sussus asks for none.
 - **A program under a path** (`/grafana/`) gets no version from a fixed path: the paths are only asked for at the

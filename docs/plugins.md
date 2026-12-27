@@ -164,7 +164,7 @@ match:                       # all given conditions must hold
   regex: '^\[core\]'          # length <= 200, no nested quantifiers or alternation in a repeated group
 report:
   summary: "{request} answered {status}"   # also {path}, {missing}
-  excerpt: headers            # none, headers, body, redacted
+  excerpt: headers            # none, headers, body, redacted (headers: cookie values masked)
   confidence: confirmed
 ```
 

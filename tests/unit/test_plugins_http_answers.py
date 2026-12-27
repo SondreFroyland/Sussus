@@ -121,6 +121,20 @@ LOGIN = {
 START_PAGE_CHECKS = ("http-security-headers", "http-insecure-cookie", "http-cors-misconfig")
 
 
+async def test_quoted_headers_do_not_give_away_the_session() -> None:
+    secret = "4b1d0c9e2f7a"
+    cookies = {"Set-Cookie": f"sid={secret}; Path=/app/", "set-cookie": secret}
+    for headers, shown in (
+        (cookies, ["Set-Cookie: sid=<12 chars masked>; Path=/app/", "<12 chars masked>"]),
+        ({"Location": f"https://sso.test/in;jsessionid={secret}?t={secret}"}, ["https://sso.test/in"]),
+        ({"Refresh": f"0; url=/in?t={secret}"}, ["Refresh: "]),
+    ):  # fmt: skip
+        page = Site({"/": (200, HTML | headers, b"")})
+        _, _, [finding] = await ask("http-security-headers", page)
+        assert secret not in finding.model_dump_json()
+        assert all(text in finding.evidence.excerpt for text in shown)
+
+
 @pytest.mark.parametrize("plugin_id", START_PAGE_CHECKS)
 async def test_a_start_page_that_sends_everyone_to_the_login(plugin_id: str) -> None:
     site = Site(LOGIN)

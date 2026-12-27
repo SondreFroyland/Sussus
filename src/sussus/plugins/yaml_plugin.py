@@ -34,6 +34,7 @@ from sussus.plugins.api import (
     redact_pairs,
 )
 from sussus.plugins.context import check_path
+from sussus.web.urls import masked_location
 
 MAX_PATHS = 25
 MAX_EXCERPT = 1500
@@ -124,6 +125,20 @@ class YamlSpec(_Model):
         return value
 
 
+def _shown_header(name: str, value: str) -> str:
+    """A header of the answer as evidence. The server hands out session ids in two of them:
+    a cookie's value is masked, and a redirect ends before its query and path parameters."""
+    if name.lower() == "set-cookie":
+        pair, sep, attributes = value.partition(";")
+        cookie, equals, secret = pair.partition("=")
+        if not equals:
+            cookie, secret = "", pair
+        value = f"{cookie}{equals}<{len(secret.strip())} chars masked>{sep}{attributes}"
+    elif name.lower() in ("location", "content-location", "refresh"):
+        value = masked_location(value).split(";", 1)[0]
+    return f"{name}: {value}"
+
+
 def _excerpt(kind: str, headers: str, body: bytes) -> tuple[str, bool]:
     if kind == "none":
         return "", False
@@ -192,7 +207,7 @@ class YamlPlugin(Plugin):
                     f"{probe.http.method} {p}" for p in asked[: asked.index(where) + 1]
                 )
                 header_text = f"HTTP {response.status}\n" + "\n".join(
-                    f"{k}: {v}" for k, v in response.headers
+                    _shown_header(k, v) for k, v in response.headers
                 )
                 excerpt, redacted = _excerpt(report.excerpt, header_text, response.body)
                 found.append(

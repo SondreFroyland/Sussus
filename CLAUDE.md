@@ -341,7 +341,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   engagement's `exclude`). `diff` closes a finding only for the same name, product, database sources and
   version depth, UDP only when scanned, and web findings only when the application itself answered
   (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME` or
-  `_FOLLOWS_A_NAME`). One reproduced case is left: a site that sends everyone to its own name (decision log
+  `_FOLLOWS_A_NAME`; one about a certificate also in `_CERTIFICATE_CHECKS`). Quoted answer headers never
+  show a cookie's value (`yaml_plugin._shown_header`). One reproduced case is left: a site that sends everyone to its own name (decision log
   "More checks that called something else a no").
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended). Built: only the first step of phase W1. A server named `OpenSSH_for_Windows_` is left

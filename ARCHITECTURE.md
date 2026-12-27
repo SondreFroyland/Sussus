@@ -3929,3 +3929,14 @@ Left as they are:
 
 Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in IIS and a TLS server under two names, before and after: "closed" and "unchanged" became "not re-tested", and the patched answer still closes the finding.
 
+**What two reviewers and a verifier found in those two.** All seven confirmed by reproduction, and fixed:
+
+- **A nameless server that gives any other answer** (200, a redirect, 404) still counted as "another web server", and `diff` closed the finding. The run is clean, so there is no gap on every server that sends no `Server` header, but it carries `UNNAMED_SERVER`: `diff` closes nothing on it, and the KEV guess stays. The patched answer closes as before.
+- **Two `Server` headers.** Only the first was read, so `edge` before `Microsoft-IIS/8.5` was another web server. All are read. Seen from a stand-in only: HAProxy and nginx put their own header last.
+- **Port 8080.** Nmap names it `http-proxy` when it does not know the server, and `http-ms15-034` did not ask such a port. It does, unless Nmap names another product.
+- **Apache does not answer 416** to this range: 2.4.49 and 2.4.62 send the whole page with 200. The texts name nginx only.
+- **Which name a new certificate finding is for** was in no text. It is the entry's detail in `diff`, the report and a schedule's notice.
+- **"New", first seen last month.** The report took the date from the id, so from the other name's finding. Such a finding no longer counts for the date.
+- **Another certificate for each name.** An expired, self-signed or weak certificate was "unchanged" also when the two names have one each. The excerpt tells them apart. Two certificates with one subject still look alike to `tls-cert-self-signed`.
+
+**A session in the evidence.** The lab job failed on this: `http-security-headers` now reads the page that `/` redirects to, and quoted its `Set-Cookie` with the value. It did so before too, for a cookie set at `/` itself. A YAML check that quotes headers now masks cookie values and cuts a redirect before its query and path parameters.

@@ -396,9 +396,9 @@ def test_job_count_is_linear_on_a_hostile_config_body() -> None:
         _response(CONFIG, 200, body),
         _response(CONFIG, 200, body[:-3], truncated=True),
     ):
-        start = time.perf_counter()
+        start = time.process_time()
         config = loaded_config(response)
-        elapsed = time.perf_counter() - start
+        elapsed = time.process_time() - start
         assert config is not None and config.jobs == 0
         assert elapsed < 1.0, elapsed
     # The same jobs are still counted, with or without a list dash.

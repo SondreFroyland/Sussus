@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 
 from sussus.cli.main import app
 from sussus.store.db import EngagementStore
-from tests.helpers import engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 runner = CliRunner()
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -50,7 +50,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def port() -> Iterator[int]:
     _Handler.requests = []
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
@@ -139,6 +139,7 @@ def _write(tmp_path: Path, port: int) -> tuple[Path, Path]:
         PYTHON_PLUGIN.format(port=port, marker=MARKER), encoding="utf-8"
     )
     data = engagement_dict(["127.0.0.1"])
+    data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     data["engagement"]["window"] = {
         "start": (now - timedelta(hours=1)).isoformat(),

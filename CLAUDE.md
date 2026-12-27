@@ -334,8 +334,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide
   `docs/self-hosted-runner.md`; runner `wsl-lab` set up 2026-12-07 on the owner's laptop, WSL Ubuntu 26.04 with
-  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-07 `ci.yml`'s
-  `quality` and `package` follow `CI_RUNNER`, else `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
+  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-26 `ci.yml`'s
+  `quality` and `package` run on GitHub's runners unless `CI_RUNNER` names another; before, they followed `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
   quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, timeout 90 minutes since 2026-12-09, before 60; 37 minutes
   at 77b4786, after 50 at 320ee0a and 40 at 788f469; run times vary between runs; the infra, ELMAH and sshauth families start in a second wave, LDAP and the Windows hosts .105-.109 in a third), job `package` (wheel installed outside the checkout).
@@ -348,7 +348,7 @@ Windows (uv is a Python module here):
 
 ```sh
 python -m uv sync
-python -m uv run pytest
+python -m uv run pytest -n 8 --dist worksteal  # never -n for tests/integration: one shared lab
 python -m uv run ruff check . && python -m uv run ruff format --check .
 python -m uv run mypy
 python -m uv run sussus scan examples/engagement.example.yaml --dry-run
@@ -361,7 +361,7 @@ Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/m
 ```sh
 wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
-  cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -p no:cacheprovider'
+  cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -n 8 --dist worksteal -p no:cacheprovider'
 # lab + integration tests (about 10 minutes before the infra family, not timed since);
 # SUSSUS_LAB_KEEP=1 leaves the lab running
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider

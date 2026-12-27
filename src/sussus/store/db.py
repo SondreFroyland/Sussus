@@ -33,9 +33,9 @@ from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen
 from sussus.findings.verdict import LEVELS, Level
 
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
-# older database opens and is upgraded in place. Scans made before an upgrade lack
-# the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 8
+# older database opens and is upgraded in place (``_NEW_COLUMNS`` for a table that grew).
+# Scans made before an upgrade lack the new data; reports say so instead of guessing.
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS components (
     product TEXT NOT NULL,  -- CPE vendor:product, or npm:<package>
     version TEXT NOT NULL,
     plugin_id TEXT NOT NULL,
+    -- Schema 9, for matching the scan again later.
+    label TEXT NOT NULL DEFAULT '',
+    edition TEXT NOT NULL DEFAULT '',
+    seen_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
 );
 
@@ -197,6 +201,9 @@ CREATE TABLE IF NOT EXISTS web_programs (
     PRIMARY KEY (scan_id, host, proto, port, site, program)
 );
 """
+
+# Columns a table got after its first version; all of them text, empty when unknown.
+_NEW_COLUMNS = {"components": ("label", "edition", "seen_at")}
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
 type TaskStatus = Literal["pending", "done", "skipped", "failed"]
@@ -321,6 +328,13 @@ class EngagementStore:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
+        for table, columns in _NEW_COLUMNS.items():
+            held = {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}
+            for name in columns:
+                if name not in held:
+                    self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"
+                    )
         self._db.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -468,10 +482,13 @@ class EngagementStore:
     def save_components(self, scan_id: str, seen: Iterable[ComponentSeen]) -> None:
         self._db.executemany(
             "INSERT OR REPLACE INTO components"
-            "(scan_id, host, proto, port, product, version, plugin_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id)
+                (
+                    *(scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id),
+                    *(c.label, c.edition, c.seen_at),
+                )
                 for c in seen
             ],
         )
@@ -479,18 +496,19 @@ class EngagementStore:
 
     def components(self, scan_id: str) -> list[ComponentSeen]:
         """The products recognised; none for a scan made before schema 7."""
-        try:
-            rows = self._db.execute(
-                "SELECT host, proto, port, product, version, plugin_id FROM components "
-                "WHERE scan_id = ? ORDER BY host, proto, port, product, version, plugin_id",
-                (scan_id,),
-            ).fetchall()
-        except sqlite3.OperationalError:
-            return []  # opened read-only, before schema 7
-        return [
-            ComponentSeen(host=h, proto=p, port=port or None, product=n, version=v, plugin_id=i)
-            for h, p, port, n, v, i in rows
-        ]
+        columns = ["host", "proto", "port", "product", "version", "plugin_id"]
+        # A store opened read-only can be from before schema 7 (no table) or 9 (fewer columns).
+        held = {row[1] for row in self._db.execute("PRAGMA table_info(components)")}
+        columns += [name for name in _NEW_COLUMNS["components"] if name in held]
+        if not held:
+            return []
+        rows = self._db.execute(
+            f"SELECT {', '.join(columns)} FROM components WHERE scan_id = ? "  # noqa: S608
+            "ORDER BY host, proto, port, product, version, plugin_id",
+            (scan_id,),
+        )
+        seen = (dict(zip(columns, row, strict=True)) for row in rows.fetchall())
+        return [ComponentSeen.model_validate({**s, "port": s["port"] or None}) for s in seen]
 
     def save_programs(self, scan_id: str, seen: Iterable[ProgramSeen]) -> None:
         self._db.executemany(

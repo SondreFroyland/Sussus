@@ -88,6 +88,10 @@ class ComponentSeen(_Model):
     product: str  # "grafana:grafana" (CPE vendor:product), "npm:jquery"
     version: str  # "": recognised, version not read
     plugin_id: str
+    # What matching used beside them, so that it can be done again (matching/stored.py).
+    label: str = ""  # the product for people, "" when the check gave none
+    edition: str = ""  # its CPE sw_edition, when the check knew it
+    seen_at: str = ""  # where the version stood
 
 
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:

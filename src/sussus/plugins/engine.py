@@ -212,6 +212,9 @@ class CheckEngine:
                 product=part.key,
                 version=part.version,
                 plugin_id=plugin.meta.id,
+                label=part.display_name,
+                edition=part.edition,
+                seen_at=part.seen_at,
             )
         )
         if part.version and self._on_component is not None:

@@ -38,15 +38,10 @@ from sussus.engagement.models import LoadedEngagement
 from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
 from sussus.findings.models import CheckRun, Finding, Severity
-from sussus.matching.distro import host_findings as ssh_host_findings
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.matcher import (
-    component_findings,
-    exploit_data,
-    findings_for_host,
-    unknown_versions,
-)
+from sussus.matching.matcher import component_findings
+from sussus.matching.stored import derive, fingerprint
 from sussus.matching.windows import correlate, windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
@@ -77,7 +72,6 @@ from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.service.report import write_private
 from sussus.ssh.credentials import Credentials
-from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -1057,38 +1051,29 @@ def finalize_findings(
         store = EngagementStore(store_path)
         try:
             store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
+            runs = store.check_runs(scan_id)
             if vulndb_path.is_file():
                 ssh_records = store.ssh_hosts(scan_id)
                 with VulnDb(vulndb_path, read_only=True) as db:
                     result.stale = stale_sources(db, now)
                     states = db.all_sync_states()
-                    matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
-                    # Authenticated hosts: packages, kernel and OS end of life
-                    # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
-                    # what matching did, for the report and the diff.
-                    for record in ssh_records:
-                        ssh_result = SshHostResult.load(record)
-                        if not ssh_result.logged_in:
-                            continue  # nothing to match: the record's status says why
-                        ssh_match = ssh_host_findings(db, ssh_result, now)
-                        matched += ssh_match.findings
-                        store.save_ssh_host(
-                            scan_id, record["host"], record | {"matching": ssh_match.record()}
-                        )
-                    store.save_findings(scan_id, matched)
-                    # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so
-                    # that a confirmed flaw ranks with the exploited ones
-                    # (findings/priority.py).
-                    store.save_findings(scan_id, exploit_data(db, store.findings(scan_id)))
-                    store.save_findings(
-                        scan_id,
-                        unknown_versions(
-                            db,
-                            store.findings(scan_id),
-                            store.components(scan_id),
-                            summary.hosts,
-                        ),
+                    derived = derive(
+                        db,
+                        now,
+                        hosts=summary.hosts,
+                        findings=store.findings(scan_id),
+                        components=store.components(scan_id),
+                        runs=runs,
+                        ssh_records=ssh_records,
                     )
+                # The host record keeps what matching did, for the report and the diff.
+                for record in ssh_records:
+                    match = derived.ssh.get(record["host"])
+                    if match is not None:
+                        kept = record | {"matching": match.record()}
+                        store.save_ssh_host(scan_id, record["host"], kept)
+                store.delete_findings(scan_id, derived.dropped)
+                store.save_findings(scan_id, derived.findings)
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(
                     scan_id,
@@ -1108,16 +1093,15 @@ def finalize_findings(
                         for s in states
                     ],
                     vulndb_stale=result.stale,
+                    matching=fingerprint(),
                 )
             else:
                 store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
                 result.vulndb_missing = True
-            # Direct tests replace version guesses about the same Windows flaw.
-            correlated = correlate(
-                store.findings(scan_id), store.check_runs(scan_id), store.hosts(scan_id)
-            )
-            store.delete_findings(scan_id, correlated.dropped)
-            store.save_findings(scan_id, correlated.changed)
+                # Direct tests replace version guesses about the same Windows flaw.
+                correlated = correlate(store.findings(scan_id), runs, store.hosts(scan_id))
+                store.delete_findings(scan_id, correlated.dropped)
+                store.save_findings(scan_id, correlated.changed)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

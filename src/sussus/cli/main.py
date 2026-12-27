@@ -693,7 +693,8 @@ def ssh_fingerprints_command(
         typer.echo(f"{where}  {row.key_line}  {row.fingerprint}  ({state})")
     typer.echo(
         "Compare each fingerprint with the server's own before pinning it: "
-        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub "
+        "(on Windows C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub)"
     )
 
 

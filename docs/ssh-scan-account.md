@@ -1,5 +1,8 @@
 # Setting up a scan account for authenticated SSH scanning
 
+**For a Windows host** the administrator follows `docs/ssh-scan-account-windows.md` instead; the
+operator's steps below (2, 5, 6 and 7) are the same.
+
 This is a how-to for the administrator of a target host and for the Sussus operator. The design
 and its rules are in `docs/ssh-auth-scanning.md` (levels, credentials, host keys) and
 `docs/ssh-sudo.md` (`ssh.sudo`). Read those first if you are deciding *whether* to log in.

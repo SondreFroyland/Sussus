@@ -63,9 +63,8 @@ Non-goals (at every level):
   metadata, no file uploads, no SFTP, no port forwarding, no agent forwarding, no PTY.
 - Commands built from anything the target or the operator says. Every command is a
   constant string in a reviewed table (section 5.2).
-- Windows hosts (WinRM, SMB with credentials; their own OpenSSH server is designed in
-  `docs/ssh-windows.md`, and until that is built Sussus stops before the login with the
-  result `windows_not_supported`), network devices (Cisco IOS and similar have no POSIX
+- Windows hosts by any other way than their OpenSSH server (`docs/ssh-windows.md`): no WinRM, no
+  WMI, no SMB with credentials. Network devices (Cisco IOS and similar have no POSIX
   shell), databases. Linux first; the BSDs and macOS are possible later but
   not designed here.
 - Compliance benchmarks (CIS). The config checks are a few high-value items, not an audit.
@@ -119,8 +118,9 @@ hand-written files get the same rules:
 - `level: inventory` or `config` needs at least one target; every target needs `user`,
   `credential`, and either `host_keys` or a top-level `known_hosts`.
 - `user` matches `^[a-z_][a-z0-9_.-]{0,31}$` (POSIX portable user names plus `.`), and is
-  never `root` unless `allow_root_login: true` is set on that target: a scan account should
-  not be root, and the authoriser has to say so if it is.
+  never `root`, or `administrator` (Windows' own; the file does not say which hosts are
+  Windows), unless `allow_root_login: true` is set on that target: a scan account should
+  be neither, and the authoriser has to say so if it is.
 - `credential` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 - `host_keys` entries are OpenSSH public-key lines (`<type> <base64>`, a comment is
   dropped), not fingerprints: the client checks the key during key exchange, before any
@@ -138,6 +138,7 @@ engagement id:
 ```
 SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 10.20.0.16/29, db1.acme.example
            commands: os-release, uname, dpkg-query | rpm -qa | apk (read-only; listed in the report)
+           a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
 ```
 
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,
@@ -632,7 +633,8 @@ Findings use the existing `findings` table.
   reason: any `status` but `ok` (the list is in `docs/report-format.md`, `ssh_hosts`). So is a
   host where the run did not finish: a command failed and the rest were skipped, the package
   list or the module streams were not read whole, or there is no record (also when the scan
-  died before its SSH stage). Such a host is never assessed as "most likely not vulnerable"
+  died before its SSH stage). So is a Windows host after a whole login, because Sussus does not
+  check yet which updates are missing. Such a host is never assessed as "most likely not vulnerable"
   (`ssh.inventory.ssh_gaps`). A listed name or single address that none of the scan's hosts
   has is a gap too.
 - `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from sussus.findings.models import (
+    CheckRun,
     ComponentSeen,
     Confidence,
     Evidence,
@@ -16,11 +19,15 @@ from sussus.findings.models import (
     ProgramSeen,
     Severity,
 )
+from sussus.plugins.loader import load_plugins
+from sussus.recognition.library import DATA_FILE
+from sussus.recognition.products import PRODUCTS
 from sussus.report.exports import report_to_dict, to_csv
 from sussus.report.html import render_html
 from sussus.report.model import Lang, build_report
+from sussus.report.programs import PORT_CHECKS
 from sussus.report.programs import access as access_of
-from sussus.store.db import EngagementStore
+from sussus.store.db import EngagementStore, TriageRecord
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 HOST = "10.20.0.7"
@@ -127,12 +134,15 @@ def test_json_has_the_programs_and_every_finding(tmp_path: Path) -> None:
         "name": "TeamCity",
         "version": "2022.10.2",
         "matches": 14,
+        "matches_at_least": False,
+        "suppressed_matches": 0,
         "kev": 1,
         "epss_at_least_0_1": 1,
         "highest_severity": "critical",
         "clean_version": "2026.2.3",
         # The scan did not say which web programs it saw.
         "access": None,
+        "access_suppressed": False,
         "sites": [],
         "access_sites": [],
         "weakness_finding_ids": [],
@@ -160,6 +170,9 @@ def test_two_versions_on_one_port_are_two(tmp_path: Path) -> None:
         ("2022.10.2", 1, "2026.2.3"),
         ("2026.1", 2, "2026.4"),
     }
+    # A vulnerability of both is one finding, stored for one of them.
+    assert all(p["matches_at_least"] for p in data["programs"])
+    assert "at least 2" in render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
 
 
 def test_matches_of_an_older_scan_keep_their_articles(tmp_path: Path) -> None:
@@ -183,11 +196,13 @@ def test_hostile_text_is_escaped(tmp_path: Path) -> None:
 
 def seen(site: str = "", port: int = 8111, **changes: object) -> ProgramSeen:
     row = {"host": HOST, "port": port, "site": site, "program": "TeamCity", "status": 200}
+    if "program" not in changes:
+        row["product"] = "jetbrains:teamcity"
     return ProgramSeen.model_validate(row | changes)
 
 
 def weakness(site: str) -> Finding:
-    found = match(90, plugin_id="teamcity-guest", cve=(), severity=Severity.HIGH, site=site)
+    found = match(90, plugin_id="teamcity-guest", cve=(), severity=Severity.HIGH, sites=(site,))
     changes = {"component": "", "matched": None, "title": "TeamCity lets guests in"}
     return found.model_copy(
         update=changes | {"id": Finding.new_id(HOST, "tcp", 8111, "teamcity-guest", site)}
@@ -202,8 +217,7 @@ def weakness(site: str) -> Finding:
         ({"a": "safe", "b": "cannot_tell"}, "cannot_tell"),
         ({"a": "error"}, "cannot_tell"),
         ({"a": "safe", "b": "not_applicable"}, "closed"),
-        ({"a": "safe", "b": "not_asked"}, "closed"),
-        ({"a": "not_asked"}, "not_checked"),
+        ({"a": "safe", "b": "not_asked"}, "cannot_tell"),
         ({}, "not_checked"),
     ],
 )
@@ -238,12 +252,15 @@ def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
         "name": "Portainer",
         "version": None,
         "matches": None,  # nothing was looked up
+        "matches_at_least": False,
+        "suppressed_matches": 0,
         "kev": None,
         "epss_at_least_0_1": None,
         "highest_severity": None,
         "clean_version": None,
         "top_finding_ids": [],
         "access": "not_checked",
+        "access_suppressed": False,
         "sites": [""],
         "access_sites": [""],
         "weakness_finding_ids": [],
@@ -258,25 +275,34 @@ def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
     assert "15 are known vulnerabilities in 2 program(s)" in page
 
 
+def synced(source: str, when: str | None = "2026-12-26", records: int = 9) -> dict[str, object]:
+    return {"source": source, "last_success": when, "records": records}
+
+
 @pytest.mark.parametrize(
     ("vulndb", "version", "product", "matches"),
     [
-        ([{"source": "nvd"}], "2.45.6", "portainer:portainer", 0),
+        ([synced("nvd")], "2.45.6", "portainer:portainer", 0),
+        ([synced("kev"), synced("cvelist")], "2.45.6", "portainer:portainer", 0),
         (None, "2.45.6", "portainer:portainer", None),  # the scan had no database
-        ([{"source": "nvd"}], "", "portainer:portainer", None),  # no version read
-        ([{"source": "nvd"}], "2.45.6", "", None),  # the program has no name in NVD
+        ([synced("kev"), synced("epss")], "2.45.6", "portainer:portainer", None),  # no ranges
+        ([synced("nvd", None)], "2.45.6", "portainer:portainer", None),  # never fetched
+        ([synced("nvd", records=0)], "2.45.6", "portainer:portainer", None),
+        ([synced("nvd")], "", "portainer:portainer", None),  # no version read
+        ([synced("nvd")], "2.45.6", "", None),  # the program has no name in NVD
     ],
 )
 def test_no_known_vulnerabilities_is_said_only_when_they_were_looked_up(
     tmp_path: Path,
-    vulndb: list[dict[str, str]] | None,
+    vulndb: list[dict[str, object]] | None,
     version: str,
     product: str,
     matches: int | None,
 ) -> None:
     store, scan = _store(tmp_path)
     store.update_scan_info(scan, vulndb=vulndb)
-    store.save_programs(scan, [seen(port=9000, program="Portainer", version=version)])
+    program = seen(port=9000, program="Portainer", version=version, product=product)
+    store.save_programs(scan, [program])
     if product:
         part = {"host": HOST, "port": 9000, "product": product, "version": version}
         store.save_components(
@@ -288,6 +314,88 @@ def test_no_known_vulnerabilities_is_said_only_when_they_were_looked_up(
     page = render_html(report)
     row = page[page.index('<h3 id="programs">') :].split("<tr>")[2]
     assert f'<td class="num">{"\u2013" if matches is None else 0}</td>' in row
+
+
+def _rows(store: EngagementStore, scan: str) -> tuple[list[dict[str, Any]], str]:
+    """The programs in the JSON report, and their table in the HTML report."""
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    page = render_html(report)
+    table = page[page.index('<h3 id="programs">') :]
+    return report_to_dict(report)["programs"], table[: table.index("</table>")]
+
+
+def _component(version: str, plugin_id: str = "web-product", **changes: object) -> ComponentSeen:
+    row = {"host": HOST, "port": 8111, "product": "jetbrains:teamcity", "version": version}
+    return ComponentSeen.model_validate(row | {"plugin_id": plugin_id} | changes)
+
+
+def test_a_version_next_to_one_with_matches_is_not_said_to_have_none(tmp_path: Path) -> None:
+    """A vulnerability of both versions on one port is one finding, stored for one of them."""
+    store, scan = _store(tmp_path, match(1), match(2))
+    store.update_scan_info(scan, vulndb=[synced("nvd")])
+    versions = {"": "2022.10.2", "b.test": "2022.10.1"}
+    store.save_programs(scan, [seen(n, version=v) for n, v in versions.items()])
+    store.save_components(scan, [_component(v) for v in versions.values()])
+    programs, table = _rows(store, scan)
+    assert {(p["version"], p["matches"], p["matches_at_least"]) for p in programs} == {
+        ("2022.10.2", 2, False),
+        ("2022.10.1", None, False),
+    }
+    hidden = table[table.index("TeamCity 2022.10.1") :]
+    assert '<td class="num">\u2013</td>' in hidden and '<td class="num">0' not in hidden
+
+
+def test_what_a_decision_holds_on_is_not_a_bare_nothing(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path, match(1), match(2), weakness(""))
+    store.save_programs(scan, [seen(version="2022.10.2", checks={"teamcity-guest": "open"})])
+    for finding in store.findings(scan):
+        store.set_triage(
+            TriageRecord(finding.id, "accepted_risk", "known", None, "o", NOW.isoformat())
+        )
+    (program,), table = _rows(store, scan)
+    assert (program["matches"], program["suppressed_matches"]) == (0, 2)
+    assert (program["access"], program["access_suppressed"]) == ("open", True)
+    assert program["weakness_finding_ids"] == [weakness("").id]
+    assert "2 suppressed" in table and "[Suppressed]" in table
+    assert f'href="#f-{weakness("").id}"' in table
+
+
+@pytest.mark.parametrize(
+    ("status", "found", "access"),
+    [
+        ("ran", True, "open"),
+        ("ran", False, "closed"),
+        ("no_result", False, "cannot_tell"),
+        ("not_run", False, "not_checked"),
+        (None, False, "not_checked"),
+    ],
+)
+def test_a_program_that_an_older_check_tells_of(
+    tmp_path: Path, status: str | None, found: bool, access: str
+) -> None:
+    """The check of the whole port says whether Prometheus is open, and in which version."""
+    finding = match(1, port=9090, plugin_id="prometheus-no-auth", cve=(), matched=None)
+    store, scan = _store(tmp_path, *[finding] * found)
+    store.save_programs(
+        scan, [seen(port=9090, program="Prometheus", product="prometheus:prometheus")]
+    )
+    if status is not None:
+        run = {"host": HOST, "port": 9090, "plugin_id": "prometheus-no-auth", "status": status}
+        store.save_check_runs(scan, [CheckRun.model_validate(run)])
+        changes = {"port": 9090, "product": "prometheus:prometheus"}
+        store.save_components(scan, [_component("2.53.0", "prometheus-no-auth", **changes)])
+    (program,), _ = _rows(store, scan)
+    assert (program["access"], program["access_sites"]) == (access, [])
+    assert program["version"] == (None if status is None else "2.53.0")
+    assert program["weakness_finding_ids"] == [finding.id] * found
+
+
+def test_the_older_checks_are_there() -> None:
+    known = {plugin.meta.id for plugin in load_plugins()}
+    lines = DATA_FILE.read_text("utf-8").splitlines()[1:]  # the first is about the file
+    named = {json.loads(line)["name"] for line in lines}
+    named |= {product.name for product in PRODUCTS}
+    assert set(PORT_CHECKS.values()) <= known and set(PORT_CHECKS) <= named
 
 
 def test_the_checks_of_programs_are_listed_when_the_program_was_found(tmp_path: Path) -> None:

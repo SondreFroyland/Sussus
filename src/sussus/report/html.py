@@ -698,14 +698,16 @@ def _program_views(report: ReportData) -> dict[str, Any]:
             "sites": ", ".join(names) if any(r.sites) else "",
             "access": t(lang, f"access_{r.access}") if r.access else "",
             "access_sites": ", ".join(only) if len(only) < len(names) else "",
+            "accepted": r.accepted,
             "weak": [{"anchor": f"f-{i.finding.id}", "name": i.name} for i in r.weak],
             "matches": 0,
             "compared": r.compared,
+            "suppressed": t(lang, "prog_suppressed", n=r.suppressed) if r.suppressed else "",
         }
         if (s := r.summary) is not None:
             summaries.append(s)
             row |= {
-                "matches": s.matches,
+                "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
                 "kev": s.kev,
                 "epss_high": s.epss_high,
                 "highest": severity_label(lang, s.highest or Severity.UNRATED),
@@ -1045,7 +1047,7 @@ def _web_location(f: Finding) -> str:
 
 
 def _where(f: Finding) -> str:
-    return _web_location(f) or _target(f.host, f.port, f.proto)
+    return _web_location(f) or _target(f.host, f.port, f.proto) + f.only_at
 
 
 def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:

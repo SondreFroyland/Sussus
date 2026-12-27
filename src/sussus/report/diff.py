@@ -46,18 +46,23 @@ brackets):
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
    spoke another protocol to the port (the connect engine recognises TLS only
    on conventional HTTP and HTTPS ports), so their silence proves nothing.
-P. ``f.site`` is set: a weakness of a recognised web program at one address or name
-   (docs/web-weaknesses.md, section 7). What the newer scan saw there decides, and
-   nothing else (``ScanSnapshot.programs``):
-   - the same check gave its safe answer -> closed [``check_ran``];
+P. ``f.sites`` is set: a weakness of a recognised web program at the address or the names
+   it lists (docs/web-weaknesses.md, section 7). A finding of the newer scan by the same
+   check, on the same port and at one of those names, is the same weakness, whatever its id
+   -> unchanged. Otherwise what the newer scan saw at each of the names decides, and nothing
+   else (``ScanSnapshot.programs``). It is closed only when every one of them says so:
+   - the same check gave its safe answer [``check_ran``]; or
    - the program's login covers every path (``ProgramSeen.login_covers_all`` of the
-     older scan), and the start page now answers 401 -> closed [``login_required``]:
-     nothing names the program any more, but that is what turning the login on does;
-   - the service was not asked by that name -> not re-tested [``site_not_asked``];
-   - the program was not recognised there -> not re-tested [``program_not_seen``]:
+     older scan), and the start page now answers 401 [``login_required``]:
+     nothing names the program any more, but that is what turning the login on does.
+   The first name that does not is why it is not re-tested:
+   - ``web-product``, which looks at the names, did not run to its end or got no answer
+     -> [``check_not_run``];
+   - the service was not asked by that name -> [``site_not_asked``];
+   - the program was not recognised there -> [``program_not_seen``]:
      another program, or a proxy that guards the pages and may leave the API open;
    - the check could not tell, or does not apply now (another version, or another
-     check reports it) -> not re-tested [``check_not_run``].
+     check reports it) -> [``check_not_run``].
 6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
    ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
@@ -167,7 +172,7 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
-from sussus.plugins.programs import Outcome
+from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -279,16 +284,28 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
 
     entries: list[DiffEntry] = []
+    continued = set(old_by_id) & set(new_by_id)
     for fid, finding in new_by_id.items():
-        if fid in old_by_id:
-            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=old_by_id[fid]))
-        else:
+        previous = old_by_id.get(fid) or next(
+            (f for f in old.findings if f.id not in continued and _same_weakness(f, finding)), None
+        )
+        if previous is None:
             entries.append(DiffEntry(Change.NEW, finding))
+        else:
+            continued.add(previous.id)
+            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
-        if fid not in new_by_id:
+        if fid not in continued:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _same_weakness(f: Finding, g: Finding) -> bool:
+    """One weakness of a web program that two scans tell by different names of the host."""
+    return (f.host, f.proto, f.port, f.plugin_id) == (
+        *(g.host, g.proto, g.port, g.plugin_id),
+    ) and bool(set(f.sites) & set(g.sites))
 
 
 def _gone(
@@ -326,8 +343,8 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
-    if f.site is not None:
-        return _program_gone(f, old, new, not_retested)
+    if f.sites:
+        return _program_gone(f, old, new, runs, not_retested)
     if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
         summary = next(
             (
@@ -382,30 +399,43 @@ def _gone(
 
 
 def _program_gone(
-    f: Finding, old: ScanSnapshot, new: ScanSnapshot, not_retested: Callable[..., DiffEntry]
+    f: Finding,
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+    runs: dict[_RunKey, CheckRun],
+    not_retested: Callable[..., DiffEntry],
 ) -> DiffEntry:
-    """Rule P: a weakness of a recognised web program at one name of a service."""
+    """Rule P: a weakness of a recognised web program at one or more names of a service."""
 
-    def at(snapshot: ScanSnapshot) -> list[ProgramSeen]:
-        place = (f.host, f.proto, f.port, f.site)
+    def at(snapshot: ScanSnapshot, site: str) -> list[ProgramSeen]:
+        place = (f.host, f.proto, f.port, site)
         return [p for p in snapshot.programs if (p.host, p.proto, p.port, p.site) == place]
 
-    now = at(new)
-    said = next((p.checks[f.plugin_id] for p in now if f.plugin_id in p.checks), None)
-    if said == Outcome.SAFE:
-        return DiffEntry(Change.CLOSED, f, reason="check_ran")
-    if said is not None:
-        return not_retested("check_not_run", said)
-    if not now:
-        return not_retested("site_not_asked", f.site or "by address")
-    covers = {check for p in at(old) for check in p.login_covers_all}
-    if f.plugin_id in covers and all(p.status == 401 and not p.program for p in now):
-        return DiffEntry(Change.CLOSED, f, reason="login_required")
-    program = next((p.program for p in at(old) if f.plugin_id in p.checks), "")
-    if any(p.program == program for p in now):
-        return not_retested("check_not_run", "the check was not part of the new scan")
-    shows = ", ".join(p.program for p in now if p.program) or f"status {now[0].status}"
-    return not_retested("program_not_seen", f"the start page now shows: {shows}")
+    looked = runs.get((f.host, f.proto, f.port, PRODUCT_CHECK))
+    reason = "check_ran"
+    for site in f.sites:
+        where = site or "by address"
+        before, now = at(old, site), at(new, site)
+        said = next((p.checks[f.plugin_id] for p in now if f.plugin_id in p.checks), None)
+        if said == Outcome.SAFE:
+            continue
+        if said is not None:
+            return not_retested("check_not_run", f"{where}: {said}")
+        if not now and (looked is None or looked.status != "ran"):
+            why = ("no run recorded",) if looked is None else (looked.status, looked.detail)
+            return not_retested("check_not_run", ": ".join(filter(None, (PRODUCT_CHECK, *why))))
+        if not now:
+            return not_retested("site_not_asked", where)
+        covers = {check for p in before for check in p.login_covers_all}
+        if f.plugin_id in covers and all(p.status == 401 and not p.program for p in now):
+            reason = "login_required"
+            continue
+        program = next((p.program for p in before if f.plugin_id in p.checks), "")
+        if any(p.program == program for p in now):
+            return not_retested("check_not_run", f"{where}: the check was not part of the new scan")
+        shows = ", ".join(p.program for p in now if p.program) or f"status {now[0].status}"
+        return not_retested("program_not_seen", f"{where}: the start page now shows {shows}")
+    return DiffEntry(Change.CLOSED, f, reason=reason)
 
 
 def _web_gone(
@@ -564,7 +594,10 @@ _REASONS = {
     "port_not_in_scan": "port not certainly probed",
     "service_differs": "service seen differently",
     "check_ran": "check ran, no finding",
-    "check_not_run": "check did not run",
+    "check_not_run": "check did not run or could not tell",
+    "login_required": "the start page now asks for a login",
+    "site_not_asked": "web service not asked by that name",
+    "program_not_seen": "program no longer seen on the start page",
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
@@ -587,7 +620,7 @@ def _where(f: Finding) -> str:
     if f.port is None:
         return host
     host = f"[{host}]" if ":" in host else host
-    return f"{host}:{f.port}/{f.proto}"
+    return f"{host}:{f.port}/{f.proto}{_clean(f.only_at)}"
 
 
 def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
@@ -679,6 +712,7 @@ def diff_to_dict(
                 "host": entry.finding.host,
                 "port": entry.finding.port,
                 "proto": entry.finding.proto,
+                "sites": list(entry.finding.sites),
                 "plugin_id": entry.finding.plugin_id,
                 "title": entry.finding.title,
                 "severity": entry.finding.severity.value,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
+from sussus.report import diff
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -34,6 +37,7 @@ from sussus.report.diff import (
     diff_to_dict,
     render_diff_text,
 )
+from sussus.report.i18n import reason_label
 from sussus.store.db import EngagementStore, ScanRecord
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
@@ -531,7 +535,7 @@ class TestOutput:
         assert "engine nmap" in text
         assert "New:           1" in text
         assert "Not re-tested: 1" in text
-        assert "check did not run (not_run: needs [31mNmap)" in text
+        assert "check did not run or could not tell (not_run: needs [31mNmap)" in text
         assert "severity changed: medium -> high\n" in text  # same source: no rating line
         title_line = next(line for line in text.splitlines() if " evil " in line)
         assert title_line.endswith("...")
@@ -572,6 +576,7 @@ class TestOutput:
             "host",
             "port",
             "proto",
+            "sites",
             "plugin_id",
             "title",
             "severity",
@@ -1033,13 +1038,29 @@ def seen(site: str = "", program: str = "Syncthing", **changes: Any) -> ProgramS
 def program_entry(
     before: ProgramSeen, *now: ProgramSeen, hosts: list[Host] | None = None
 ) -> DiffEntry:
-    found = finding(CHECK, port=8384, via="web-product").model_copy(update={"site": before.site})
+    return programs_entry([before], *now, hosts=hosts)
+
+
+def weak_at(*sites: str, id_from: str = "") -> Finding:
+    """The finding of ``CHECK`` at the names ``sites``."""
+    found = finding(CHECK, port=8384, via="web-product")
+    fid = Finding.new_id(HOST, "tcp", 8384, CHECK, id_from)
+    return found.model_copy(update={"id": fid, "sites": sites})
+
+
+def programs_entry(
+    before: list[ProgramSeen],
+    *now: ProgramSeen,
+    hosts: list[Host] | None = None,
+    product: CheckRun | None = None,
+) -> DiffEntry:
+    found = weak_at(*(one.site for one in before))
     old = snapshot("old", findings=[found], hosts=[host(8384)])
     # Both checks ran on the port in either scan: for a web program that settles nothing.
-    runs = [run(check, port=8384) for check in (CHECK, "web-product")]
+    runs = [run(CHECK, port=8384), product or run("web-product", port=8384)]
     new = snapshot("new", hosts=hosts or [host(8384)], runs=runs)
     return gone(
-        dataclasses.replace(old, programs=[before]), dataclasses.replace(new, programs=list(now))
+        dataclasses.replace(old, programs=before), dataclasses.replace(new, programs=list(now))
     )
 
 
@@ -1079,6 +1100,77 @@ def test_a_login_that_covers_every_path_closes_by_a_401(
     before = seen(version="1.23.1", checks={CHECK: "open"}, login_covers_all=(CHECK,))
     entry = program_entry(before, seen(program=program, status=status))
     assert (entry.change, entry.reason) == (change, reason)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "change", "reason", "detail"),
+    [
+        ("safe", "safe", Change.CLOSED, "check_ran", ""),
+        ("safe", "login", Change.CLOSED, "login_required", ""),
+        ("login", "safe", Change.CLOSED, "login_required", ""),
+        ("safe", "cannot_tell", Change.NOT_RETESTED, "check_not_run", "b.test: cannot_tell"),
+        ("cannot_tell", "safe", Change.NOT_RETESTED, "check_not_run", "a.test: cannot_tell"),
+        ("safe", None, Change.NOT_RETESTED, "site_not_asked", "b.test"),
+        ("safe", "gone", Change.NOT_RETESTED, "program_not_seen", "b.test: the start page now"),
+    ],
+)
+def test_a_weakness_at_two_names_closes_when_both_say_so(
+    a: str, b: str | None, change: Change, reason: str, detail: str
+) -> None:
+    before = [
+        seen(site, checks={CHECK: "open"}, login_covers_all=(CHECK,))
+        for site in ("a.test", "b.test")
+    ]
+    now = []
+    for site, said in (("a.test", a), ("b.test", b)):
+        if said in ("login", "gone"):
+            now.append(seen(site, program="", status=401 if said == "login" else 502))
+        elif said is not None:
+            now.append(seen(site, checks={CHECK: said}))
+    entry = programs_entry(before, *now)
+    assert (entry.change, entry.reason) == (change, reason)
+    assert entry.detail.startswith(detail)
+
+
+def test_a_weakness_told_by_another_name_is_the_same_one() -> None:
+    # By address it now shows another page, so the finding is named after a.test.
+    was, now = weak_at("", "a.test"), weak_at("a.test", id_from="a.test")
+    other = weak_at("b.test", id_from="b.test")
+    new = snapshot("new", findings=[now, other], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=[was], hosts=[host(8384)]), new)
+    assert [(e.change, e.finding, e.previous) for e in result.entries] == [
+        (Change.NEW, other, None),
+        (Change.UNCHANGED, now, was),
+    ]
+    assert f"{HOST}:8384/tcp (b.test)" in render_diff_text(result)
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "said"),
+    [
+        ("no_result", "TimeoutError", "web-product: no_result: TimeoutError"),
+        ("not_run", "", "web-product: not_run"),
+        (None, "", "web-product: no run recorded"),
+    ],
+)
+def test_a_name_that_was_not_looked_at_says_why(status: Any, detail: str, said: str) -> None:
+    before = seen(checks={CHECK: "open"})
+    elsewhere = run("web-product", port=1)
+    product = elsewhere if status is None else run("web-product", status, port=8384, detail=detail)
+    entry = programs_entry([before], product=product)
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED,
+        "check_not_run",
+        said,
+    )
+
+
+def test_every_reason_has_words() -> None:
+    source = inspect.getsource(diff)
+    codes = set(re.findall(r'(?:not_retested\(\s*|reason ?= ?)"(\w+)"', source))
+    assert {"check_ran", "login_required", "program_not_seen", "ssh_not_run"} <= codes
+    for code in codes:
+        assert reason_label("nb", code) != code != reason_label("en", code)
 
 
 def test_a_closed_port_closes_a_program_weakness() -> None:

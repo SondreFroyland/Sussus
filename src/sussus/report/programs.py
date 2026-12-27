@@ -14,9 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from sussus.findings.models import Finding, ProgramSeen, Severity
+from sussus.findings.models import CheckRun, Finding, ProgramSeen, Severity
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.plugins.programs import Outcome
+from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import EPSS_OPEN, LISTED, RATED
 
@@ -102,9 +102,21 @@ type Access = Literal["open", "setup", "cannot_tell", "closed", "not_checked"]
 _ACCESS: Final[tuple[tuple[Access, frozenset[str]], ...]] = (
     ("open", frozenset({Outcome.OPEN})),
     ("setup", frozenset({Outcome.SETUP})),
-    ("cannot_tell", frozenset({Outcome.UNCLEAR, Outcome.ERROR})),
+    ("cannot_tell", frozenset({Outcome.UNCLEAR, Outcome.NOT_ASKED, Outcome.ERROR})),
     ("closed", frozenset({Outcome.SAFE})),
 )
+_ORDER: Final[tuple[Access, ...]] = (*(word for word, _ in _ACCESS), "not_checked")
+# Programs that a check of the whole port tells of, older than those in plugins/programs.py.
+PORT_CHECKS: Final = {
+    "Apache CouchDB": "couchdb-no-auth",
+    "Apache Solr": "solr-no-auth",
+    "CouchDB": "couchdb-no-auth",
+    "HashiCorp Consul Web UI": "consul-anonymous-access",
+    "Jenkins": "jenkins-anonymous-read",
+    "Prometheus": "prometheus-no-auth",
+}
+# The sources that say which versions of a product a vulnerability is in.
+_RANGES: Final = ("cvelist", "nvd")
 
 
 def access(seen: ProgramSeen) -> Access:
@@ -114,6 +126,14 @@ def access(seen: ProgramSeen) -> Access:
     return next((word for word, outcomes in _ACCESS if said & outcomes), "not_checked")
 
 
+def _port_access(run: CheckRun | None, found: bool) -> Access:
+    if found:
+        return "open"
+    if run is None or run.status == "not_run":
+        return "not_checked"
+    return "closed" if run.status == "ran" else "cannot_tell"
+
+
 @dataclass(frozen=True, slots=True)
 class ProgramRow:
     """One program, in one version, on one service."""
@@ -121,75 +141,142 @@ class ProgramRow:
     host: str
     proto: str
     port: int | None
+    product: str  # "": it has no CPE name
     name: str
     version: str  # "": not read
-    summary: ProgramSummary | None  # None: no known vulnerabilities match it
+    summary: ProgramSummary | None  # None: no open known vulnerabilities match it
     access: Access | None = None  # None: not known (no check named it, or an older scan)
     # Its version was looked up in the scan's vulnerability database. If not, no known
     # vulnerability in ``summary`` says nothing.
     compared: bool = True
+    # Another version of it on the port has known vulnerabilities, which can be this one's too.
+    at_least: bool = False
+    suppressed: int = 0  # known vulnerabilities that a triage decision holds on
     # Where it was seen, and where ``access`` holds: names, "" by address.
     sites: tuple[str, ...] = ()
     access_sites: tuple[str, ...] = ()
-    weak: tuple[ReportFinding, ...] = ()  # the findings that say so
+    weak: tuple[ReportFinding, ...] = ()  # the findings that say so, suppressed ones too
+
+    @property
+    def accepted(self) -> bool:
+        """A triage decision holds on every finding that says it is open."""
+        return bool(self.weak) and all(item.triage is not None for item in self.weak)
 
     def record(self) -> dict[str, Any]:
         summary = self.summary or ProgramSummary(
-            self.host, self.proto, self.port, "", self.name, self.version, 0, 0, 0, None, "", ()
+            *(self.host, self.proto, self.port, self.product, self.name, self.version),
+            *(0, 0, 0, None, "", ()),
         )
         return summary.record() | {
-            "product": summary.product or None,
+            "product": self.product or None,
+            "name": self.name,
             "matches": summary.matches if self.compared else None,
             "kev": summary.kev if self.compared else None,
             "epss_at_least_0_1": summary.epss_high if self.compared else None,
+            "matches_at_least": self.at_least and self.compared,
+            "suppressed_matches": self.suppressed,
             "version": self.version or None,
             "access": self.access,
+            "access_suppressed": self.accepted,
             "sites": list(self.sites),
             "access_sites": list(self.access_sites),
             "weakness_finding_ids": [item.finding.id for item in self.weak],
         }
 
 
+# Host, proto, port, product (its name when it has no CPE name) and version.
+type _Key = tuple[str, str, int | None, str, str]
+
+
+def _version(one: ProgramSeen, report: ReportData) -> str:
+    """The version of the program at one name. Where ``web-product`` read none on the port,
+    the one that another check read there."""
+    if one.version or not one.product:
+        return one.version
+    here = [
+        c
+        for c in report.components
+        if (c.host, c.proto, c.port, c.product) == (one.host, one.proto, one.port, one.product)
+    ]
+    read = {c.version for c in here if c.version}
+    by_us = any(c.version for c in here if c.plugin_id == PRODUCT_CHECK)
+    return read.pop() if len(read) == 1 and not by_us else ""
+
+
 def program_rows(report: ReportData) -> list[ProgramRow]:
     """Every program that was recognised or whose version matched: the open ones first, then
     those with known vulnerabilities, the highest-ranked first."""
-    matched = {(s.host, s.proto, s.port, s.name, s.version): s for s in program_summaries(report)}
-    seen: dict[tuple[str, str, int | None, str, str], list[ProgramSeen]] = {}
+    matched: dict[_Key, ProgramSummary] = {
+        (s.host, s.proto, s.port, s.product or s.name, s.version): s
+        for s in program_summaries(report)
+    }
+    key: _Key
+    names = {key: s.name for key, s in matched.items()}
+    suppressed: dict[_Key, int] = {}
+    for item in report.suppressed:
+        f = item.finding
+        if place(f) is not None and f.matched is not None:
+            key = (f.host, f.proto, f.port, f.component or f.matched.name, f.matched.version)
+            suppressed[key] = suppressed.get(key, 0) + 1
+            names.setdefault(key, f.matched.name)
+    seen: dict[_Key, list[ProgramSeen]] = {}
     for one in report.programs:
-        here = (one.host, one.proto, one.port, one.program, one.version)
-        seen.setdefault(here, []).append(one)
-    # A scan without a database, a version that was not read, or a program without a name in
+        if one.program:
+            version = _version(one, report)
+            key = (one.host, one.proto, one.port, one.product or one.program, version)
+            seen.setdefault(key, []).append(one)
+    # A scan without the data, a version that was not read, or a program without a name in
     # NVD: nothing was looked up.
+    data = report.info.get("vulndb") or []
+    ranges = any(s["source"] in _RANGES and s["last_success"] and s["records"] for s in data)
     looked_up = {
-        (c.host, c.proto, c.port, c.version)
+        (c.host, c.proto, c.port, c.product, c.version)
         for c in report.components
-        if c.version and report.info.get("vulndb")
+        if c.version and ranges
+    }
+    runs: dict[tuple[str, str, int | None, str], CheckRun] = {
+        (r.host, r.proto, r.port, r.plugin_id): r for r in report.check_runs
     }
     rows = []
-    for key in dict.fromkeys([*matched, *seen]):
+    for key in dict.fromkeys([*matched, *suppressed, *seen]):
         places = seen.get(key, [])
-        order: tuple[Access, ...] = (*(word for word, _ in _ACCESS), "not_checked")
-        words = [access(place) for place in places]
-        shown = min(words, key=order.index) if words else None
+        name = places[0].program if places else names[key]
+        words = [access(one) for one in places]
+        shown = min(words, key=_ORDER.index) if words else None
+        port_check = PORT_CHECKS.get(name) if places else None
         weak = [
             item
-            for item in report.findings
-            for place in places
+            for item in report.all_findings()
             if (item.finding.host, item.finding.proto, item.finding.port) == key[:3]
-            and item.finding.site == place.site
-            and item.finding.plugin_id in place.checks
+            and (
+                item.finding.plugin_id == port_check
+                or any(
+                    one.site in item.finding.sites and item.finding.plugin_id in one.checks
+                    for one in places
+                )
+            )
         ]
+        access_sites = tuple(p.site for p, word in zip(places, words, strict=True) if word == shown)
+        if port_check is not None:  # it does not tell the names of the host apart
+            shown, access_sites = _port_access(runs.get((*key[:3], port_check)), bool(weak)), ()
+        # A vulnerability of two versions on one port is one finding, counted for one of them.
+        shared = any(other[:4] == key[:4] and other != key for other in (*matched, *suppressed))
         rows.append(
             ProgramRow(
-                *key,
+                *key[:3],
+                product=places[0].product if places else key[3] if ":" in key[3] else "",
+                name=name,
+                version=key[4],
                 summary=matched.get(key),
                 access=shown,
-                compared=key in matched or (*key[:3], key[4]) in looked_up,
-                sites=tuple(place.site for place in places),
-                access_sites=tuple(
-                    p.site for p, word in zip(places, words, strict=True) if word == shown
-                ),
+                compared=key in matched or key in suppressed or (key in looked_up and not shared),
+                at_least=shared,
+                suppressed=suppressed.get(key, 0),
+                sites=tuple(one.site for one in places),
+                access_sites=access_sites,
                 weak=tuple(weak),
             )
         )
-    return sorted(rows, key=lambda r: (r.access not in ("open", "setup"), r.summary is None))
+    return sorted(
+        rows, key=lambda r: (r.access not in ("open", "setup") or r.accepted, r.summary is None)
+    )

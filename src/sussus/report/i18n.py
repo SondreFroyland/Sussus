@@ -416,10 +416,11 @@ _EN: dict[str, str] = {
     "prog_intro": (
         "Access says what the scan saw from where it ran: whether the program can be used "
         'without a login, or was never set up. "Nothing open found" does not promise that '
-        "there is a login. For a program that told its version, the table counts the known "
-        "vulnerabilities that are listed for that version. A dash means that nothing was looked "
-        "up: the version was not read, the program has no entry in the vulnerability data, or "
-        "the scan had no such data. One upgrade answers all of them. The "
+        'there is a login, and "not checked" means that Sussus has no check for the program, or '
+        "that the scan left it out. For a program that told its version, the table counts the "
+        "known vulnerabilities that are listed for that version. A dash means that nothing was "
+        "looked up: the version was not read, the program has no entry in the vulnerability data, "
+        "or the scan had no such data. One upgrade answers all of them. The "
         "version in the table is the lowest that none of them is listed for: a newer release "
         "can have vulnerabilities of its own, so install the newest one that is still "
         "supported. A distribution may have fixed some of them without changing the version."
@@ -437,6 +438,8 @@ _EN: dict[str, str] = {
     "prog_col_highest": "Highest rating",
     "prog_col_clean": "Lowest version without them",
     "prog_after": "later than {version}",
+    "prog_at_least": "at least {n}",
+    "prog_suppressed": "{n} suppressed",
     "prog_no_clean": "none is named",
     "prog_folded": "{n} more known vulnerabilities in {name} on {where}",
     "prog_count_note": (
@@ -1056,8 +1059,9 @@ _NB: dict[str, str] = {
     "prog_intro": (
         "Tilgang sier hva skanningen så derfra den kjørte: om programmet kan brukes uten "
         "innlogging, eller aldri ble satt opp. «Ikke funnet åpent» lover ikke at det har "
-        "innlogging. For et program som oppga versjonen sin, teller tabellen de kjente "
-        "sårbarhetene som gjelder den versjonen. En strek betyr at ingenting ble slått opp: "
+        "innlogging, og «ikke sjekket» betyr at Sussus ikke har noen sjekk for programmet, eller "
+        "at skanningen utelot den. For et program som oppga versjonen sin, teller tabellen de "
+        "kjente sårbarhetene som gjelder den versjonen. En strek betyr at ingenting ble slått opp: "
         "versjonen ble ikke lest, programmet står ikke i sårbarhetsdataene, eller skanningen "
         "hadde ingen slike data. Én oppgradering svarer på alle sammen. "
         "Versjonen i tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha "
@@ -1077,6 +1081,8 @@ _NB: dict[str, str] = {
     "prog_col_highest": "Høyeste alvorlighetsgrad",
     "prog_col_clean": "Laveste versjon uten dem",
     "prog_after": "nyere enn {version}",
+    "prog_at_least": "minst {n}",
+    "prog_suppressed": "{n} undertrykt",
     "prog_no_clean": "ingen er oppgitt",
     "prog_folded": "{n} flere kjente sårbarheter i {name} på {where}",
     "prog_count_note": (

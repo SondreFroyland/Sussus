@@ -26,10 +26,9 @@
 x-ldap: &ldap
   # start_period: on GitHub's runner (2026-12-09) ldap-acl and ldap-disallow stayed
   # unhealthy for the 60 seconds of their retries in the third wave, which starts nothing
-  # else heavy; here they are healthy within 4 seconds. Cause unknown: the lab now logs
-  # unhealthy containers too (_logs_of_stopped).
-  # 128m was enough on wsl-lab and here (33 MiB once healthy), but on GitHub's runner,
-  # with the host short of memory, ldap-open was OOM-killed at it (2026-12-09).
+  # else heavy, and ldap-open was OOM-killed at 128m. The cause, found 2026-12-27, was a
+  # 1 GB database file in the image (ldap/setup.sh); without it slapd is healthy within a
+  # second and uses 6 MB. Both limits are kept as a margin.
   mem_limit: 256m
   # slapd sizes per-descriptor tables from the open-file limit (CLAUDE.md gotchas).
   ulimits:

@@ -23,6 +23,7 @@ import sys
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -310,11 +311,11 @@ def lab_state() -> dict[str, object]:
     """What every scan must leave unchanged: no container restarted or crashed, and
     the data in the planted services as it was. Check families add their services."""
     state: dict[str, object] = {}
-    for container in compose("ps", "-q").stdout.split():
-        inspect = subprocess.run(
-            ["docker", "inspect", container], capture_output=True, text=True, check=True
-        )
-        info = json.loads(inspect.stdout)[0]
+    inspect = subprocess.run(
+        ["docker", "inspect", *compose("ps", "-q").stdout.split()],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    for info in json.loads(inspect.stdout):
         if "scanner" in info["Name"]:
             continue
         state[info["Name"]] = (
@@ -336,7 +337,7 @@ def lab_state() -> dict[str, object]:
                 f"{result.stderr[-3000:]}\n{status}"
             )
         state[f"{family} snapshot"] = result.stdout
-    for service, command in (
+    commands = (
         ("netsvc-smb-weak", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
         ("netsvc-smb-hardened", "find /var/lib/samba -type f -exec sha256sum {} + | sort -k2"),
         # The Windows family (docs/lab-windows.md). The AD DC (.108) is left out: it
@@ -392,8 +393,15 @@ def lab_state() -> dict[str, object]:
         # The SSH login targets: system files, package databases and the scan account's
         # home (logs, under /var/log, are left out: a login writes them).
         *((service, SSHAUTH_STATE) for service in SSHAUTH_SERVICES.values()),
-    ):
-        state[service] = compose("exec", "-T", service, "sh", "-c", command).stdout
+    )
+
+    def read(item: tuple[str, str]) -> tuple[str, str]:
+        service, command = item
+        return service, compose("exec", "-T", service, "sh", "-c", command).stdout
+
+    # Only reads, each in its own container: eight at a time.
+    with ThreadPoolExecutor(8) as pool:
+        state.update(pool.map(read, commands))
     return state
 
 
@@ -802,10 +810,11 @@ RESUME_RANGE = "172.28.0.10-172.28.0.40"
 def test_ctrl_c_mid_scan_then_resume_finishes_the_work() -> None:
     """A real SIGINT to the scanner process once two hosts are scanned: it stops
     cleanly with exit 5, --resume finishes the scan, the planted weaknesses in
-    the range are found, and the audit log ends at the head the resume printed."""
+    the range are found, and the audit log ends at the head the resume printed. With
+    the limits of a normal engagement: hosts are left to scan when the signal comes."""
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", RESUME_ID,
-         "--include", RESUME_RANGE],
+         "--include", RESUME_RANGE, "--limits", "normal"],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     (LAB / "work" / "engagement-resume.yaml").write_text(engagement, encoding="utf-8")

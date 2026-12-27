@@ -1,0 +1,291 @@
+"""HTTP checks against answers that used to read as "not there".
+
+Each test is a false "nothing found" that was reproduced against a running server or a
+stand-in (decision log, "More checks that called something else a no", 2026-12-27).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from sussus.discovery.models import Service
+from sussus.net.http import HttpResult
+from sussus.plugins.loader import load_plugins
+from tests.unit.test_plugins_silence import ADDRESS, Net, check
+
+PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
+type Page = tuple[int, dict[str, str], bytes]
+HTML = {"content-type": "text/html"}
+
+
+class Site:
+    """Answers each path with one page; 404 for the rest, silence for ``None``."""
+
+    def __init__(self, pages: dict[str, Page | None], missing: Page = (404, HTML, b"")) -> None:
+        self.pages = pages
+        self.missing = missing
+        self.asked: list[str] = []
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> HttpResult:
+        path = "/" + url.split("/", 3)[3]
+        self.asked.append(path)
+        page = self.pages.get(path, self.missing)
+        if page is None:
+            raise httpx.ReadTimeout("no answer")
+        status, headers, body = page
+        size = kwargs["max_body"]
+        return HttpResult(
+            url, ADDRESS, status, tuple(headers.items()), body[:size], len(body) > size
+        )
+
+
+async def ask(
+    plugin_id: str, site: Site, port: int = 8080, name: str | None = None
+) -> tuple[str, str, list[Any]]:
+    service = Service(port=port, proto="tcp", state="open", name="http", detection="probed")
+    result = await check(PLUGINS[plugin_id], service, Net("silent"), site, name)  # type: ignore[arg-type]
+    return result.checks[-1].status, result.checks[-1].detail, result.findings
+
+
+def pod_list(count: int, kind: str = "PodList") -> bytes:
+    items = [
+        {"metadata": {"namespace": "shop", "name": f"web-{i}"}, "spec": "x" * 3200}
+        for i in range(count)
+    ]
+    return json.dumps({"kind": kind, "apiVersion": "v1", "items": items}).encode()
+
+
+async def test_kubelet_with_more_than_a_few_pods() -> None:
+    status, _, [finding] = await ask(
+        "kubernetes-anonymous-access", Site({"/pods": (200, {}, pod_list(110))}), 10250
+    )
+    assert status == "ran" and "PodList of 110 objects" in finding.evidence.summary
+    assert finding.severity == "critical"
+
+
+async def test_kubelet_list_longer_than_the_check_reads() -> None:
+    site = Site({"/pods": (200, {}, pod_list(1500))})
+    status, _, [finding] = await ask("kubernetes-anonymous-access", site, 10255)
+    assert status == "ran" and "more than 4 MB" in finding.evidence.summary
+    # JSON of the same length that names no pod list, and a page that is not JSON.
+    other = Site({"/pods": (200, {}, json.dumps({"x": "y" * 5_000_000}).encode())})
+    assert (await ask("kubernetes-anonymous-access", other, 10255))[:1] == ("ran",)
+    unknown = await check(
+        PLUGINS["kubernetes-anonymous-access"],
+        Service(port=10255, proto="tcp", state="open", name="unknown"),
+        Net("silent"),
+        other,  # type: ignore[arg-type]
+        None,
+    )
+    assert unknown.checks[-1].detail == "the answer to GET /pods was too long to read"
+    page = Site({"/pods": (200, HTML, b"<html>" + b"x" * 5_000_000)})
+    assert (await ask("kubernetes-anonymous-access", page, 10255))[0::2] == ("ran", [])
+
+
+async def test_jenkins_with_many_jobs() -> None:
+    def root(count: int) -> Page:
+        jobs = [{"name": f"job-{i}", "url": "x" * 120} for i in range(count)]
+        body = json.dumps({"_class": "hudson.model.Hudson", "jobs": jobs, "useSecurity": False})
+        return 200, {"X-Jenkins": "2.580.3"}, body.encode()
+
+    status, _, [finding] = await ask("jenkins-anonymous-read", Site({"/api/json": root(900)}))
+    assert status == "ran" and finding.severity == "critical"
+    status, detail, findings = await ask("jenkins-anonymous-read", Site({"/api/json": root(40000)}))
+    assert (status, findings) == ("no_result", []) and "too many to read" in detail
+
+
+LOGIN = {
+    "/": (302, {"location": "/login"}, b""),
+    "/login": (
+        200,
+        HTML
+        | {
+            "Set-Cookie": "SID=abc123; Path=/",
+            "Access-Control-Allow-Origin": "https://sussus-cors-check.invalid",
+            "Access-Control-Allow-Credentials": "true",
+        },
+        b"<form>",
+    ),
+}
+START_PAGE_CHECKS = ("http-security-headers", "http-insecure-cookie", "http-cors-misconfig")
+
+
+@pytest.mark.parametrize("plugin_id", START_PAGE_CHECKS)
+async def test_a_start_page_that_sends_everyone_to_the_login(plugin_id: str) -> None:
+    site = Site(LOGIN)
+    status, _, [finding] = await ask(plugin_id, site)
+    assert status == "ran" and site.asked == ["/", "/login"]
+    assert "GET /login" in finding.evidence.summary
+    assert finding.evidence.request.startswith("GET / ; GET /login")
+    # The same finding as when / was the page itself.
+    direct = Site({"/": LOGIN["/login"]})
+    assert (await ask(plugin_id, direct))[2][0].id == finding.id
+
+
+@pytest.mark.parametrize("plugin_id", START_PAGE_CHECKS)
+@pytest.mark.parametrize(
+    ("location", "why"),
+    [
+        ("/logout", "GET / redirects to /logout, which a check does not request"),
+        ("/trace.axd?clear=1", "which a check does not request"),
+        ("/", "GET / redirects back to /"),
+        ("/slow", "no answer to GET /slow (ConnectionError)"),
+    ],
+)
+async def test_a_redirect_the_check_cannot_follow_is_a_gap(
+    plugin_id: str, location: str, why: str
+) -> None:
+    site = Site({"/": (302, {"location": location}, b""), "/slow": None})
+    status, detail, findings = await ask(plugin_id, site)
+    assert (status, findings) == ("no_result", []) and why in detail
+    assert "/logout" not in site.asked and "/trace.axd?clear=1" not in site.asked
+
+
+@pytest.mark.parametrize("plugin_id", START_PAGE_CHECKS)
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://192.0.2.10/",
+        "http://192.0.2.10/",  # port 80, not the 8080 asked
+        "http://other.example.test:8080/",
+        "//evil.example/",
+        "http://192.0.2.10:8080//evil",
+        "http://[::1/",
+        "mailto:x@example.test",
+    ],
+)
+async def test_a_redirect_to_another_service_is_not_followed(plugin_id: str, location: str) -> None:
+    site = Site({"/": (302, {"location": location}, b"")})
+    assert (await ask(plugin_id, site))[0::2] == ("ran", []) and site.asked == ["/"]
+
+
+async def test_a_cookie_on_the_redirect_itself_still_counts() -> None:
+    site = Site(LOGIN | {"/": (302, {"location": "/login", "Set-Cookie": "J=1; Path=/"}, b"")})
+    _, _, [finding] = await ask("http-insecure-cookie", site)
+    assert "GET / answered 302, GET /login answered 200 and set 2 cookie(s)" in (
+        finding.evidence.summary
+    )
+    refused = Site({"/": (302, {"location": "/logout", "Set-Cookie": "J=1; Path=/"}, b"")})
+    status, _, findings = await ask("http-insecure-cookie", refused)
+    assert status == "no_result" and len(findings) == 1
+
+
+async def test_redirects_are_followed_three_times_at_most() -> None:
+    site = Site({f"/{'x' * i}": (302, {"location": f"/{'x' * (i + 1)}"}, b"") for i in range(9)})
+    status, detail, _ = await ask("http-security-headers", site)
+    assert status == "no_result" and detail == "more than 3 redirects from GET /"
+    assert site.asked == ["/", "/x", "/xx", "/xxx"]
+
+
+async def test_the_worst_cors_answer_is_reported() -> None:
+    lax = {"location": "/login", "Access-Control-Allow-Origin": "https://sussus-cors-check.invalid"}
+    _, _, [finding] = await ask("http-cors-misconfig", Site(LOGIN | {"/": (302, lax, b"")}))
+    assert finding.severity == "medium" and "allows credentials" in finding.evidence.summary
+
+
+ENV = b"APP_ENV=prod\n# passord byttet p\xe5 nytt\nDB_HOST=db\nDB_PASSWORD=hunter2\n"
+
+
+async def test_env_file_with_a_comment_in_windows_1252() -> None:
+    status, _, [finding] = await ask("http-exposed-env", Site({"/.env": (200, {}, ENV)}))
+    assert status == "ran" and "hunter2" not in finding.model_dump_json()
+
+
+async def test_web_config_with_a_comment_before_the_root_element() -> None:
+    config = (
+        b'<?xml version="1.0"?>\n<!--\n  For more information on how to configure your ASP.NET\n'
+        b"  application, please visit ...\n  -->\n<!-- two --><configuration>\n"
+    )
+    pages: dict[str, Page | None] = {"/web.config.bak": (200, {}, config)}
+    _, _, [finding] = await ask("http-exposed-backup", Site(pages))
+    assert "/web.config.bak" in finding.evidence.summary
+    for body in (b"<!-- never closed <configuration>", b"<!-- x --><html><configuration>"):
+        pages["/web.config.bak"] = (200, {}, body)
+        assert (await ask("http-exposed-backup", Site(pages)))[2] == []
+
+
+TOKEN = {"X-Debug-Token": "a1b2c3"}
+
+
+def link(prefix: str) -> dict[str, str]:
+    return TOKEN | {"X-Debug-Token-Link": f"http://192.0.2.10:8080{prefix}/a1b2c3"}
+
+
+async def test_symfony_behind_a_server_that_answers_the_start_page() -> None:
+    home = {"location": "/admin/_profiler/empty/search/results?limit=10"}
+    site = Site(
+        {
+            "/": (200, HTML, b"static"),
+            "/_profiler/": (404, link("/admin/_profiler"), b""),
+            "/admin/_profiler/": (302, home, b""),
+        }
+    )
+    status, _, [finding] = await ask("symfony-profiler-exposed", site)
+    assert status == "ran" and finding.severity == "high"
+    assert finding.evidence.request == "GET / ; GET /_profiler/ ; GET /admin/_profiler/"
+    assert "GET /_profiler/ carried a profiler token" in finding.evidence.summary
+    assert "a1b2c3" not in finding.model_dump_json()
+    # The same finding as when / names the prefix itself.
+    direct = Site(site.pages | {"/": (200, link("/admin/_profiler"), b"")})
+    assert (await ask("symfony-profiler-exposed", direct))[2][0].id == finding.id
+    # A token and no profiler pages: debug mode.
+    bare = Site({"/": (200, HTML, b"static"), "/_profiler/": (404, TOKEN, b"")})
+    _, _, [finding] = await ask("symfony-profiler-exposed", bare)
+    assert finding.severity == "medium"
+    assert "GET /_profiler/ carried an X-Debug-Token" in finding.evidence.summary
+
+
+JQUERY = (200, {}, b"/*! jQuery v1.12.4 | (c) jQuery Foundation */")
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        b'<script src="http://www.example.test:8080/js/jquery.min.js?ver=1.12.4">',
+        b'<script src="//www.example.test:8080/js/jquery.min.js?ver=1.12.4">',
+        b"<script src=/js/jquery.min.js?ver=1.12.4>",
+        b"<script defer src=/js/jquery.min.js?ver=1.12.4 async>",
+        b"x" * 300_000 + b'<script src="/js/jquery.min.js?ver=1.12.4">',
+    ],
+)
+async def test_js_library_however_the_page_names_the_script(tag: bytes) -> None:
+    site = Site({"/": (200, HTML, tag), "/js/jquery.min.js?ver=1.12.4": JQUERY})
+    status, _, [finding] = await ask("web-js-libraries", site, name="www.example.test")
+    assert status == "ran" and finding.title == "JavaScript library jquery 1.12.4"
+
+
+async def test_js_libraries_of_a_page_that_was_cut_off() -> None:
+    body = b'<script src="/js/jquery.min.js"></script>' + b"x" * 2_000_000
+    site = Site({"/": (200, HTML, body), "/js/jquery.min.js": JQUERY})
+    status, detail, findings = await ask("web-js-libraries", site)
+    assert status == "no_result" and detail == "GET / is longer than the 1 MB read"
+    assert len(findings) == 1
+
+
+async def test_a_clean_run_can_say_what_it_leaves_open() -> None:
+    kestrel = Site({"/": (404, {"server": "Kestrel"}, b"")})
+    assert await ask("http-ms15-034", kestrel, 5985) == (
+        "ran",
+        "not HTTP.sys: another web server answered",
+        [],
+    )
+    welcome = {"couchdb": "Welcome", "version": "3.5.1"}
+    closed = Site(
+        {
+            "/": (200, {"server": "CouchDB/3.5.1"}, json.dumps(welcome).encode()),
+            "/_session": (200, {}, b'{"ok":true,"userCtx":{"name":null,"roles":[]}}'),
+            "/_all_dbs?limit=100": (401, {}, b'{"error":"unauthorized"}'),
+        }
+    )
+    assert await ask("couchdb-no-auth", closed, 5984) == (
+        "ran",
+        "the database list is closed, so no database was asked for",
+        [],
+    )
+    # A proxy that did not reach CouchDB is still a gap.
+    closed.pages["/_all_dbs?limit=100"] = (503, {}, b"")
+    assert (await ask("couchdb-no-auth", closed, 5984))[0] == "no_result"

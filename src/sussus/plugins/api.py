@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
+from urllib.parse import urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -37,6 +38,7 @@ __all__ = [
     "LocalizedText",
     "NoResult",
     "NotRun",
+    "NothingFound",
     "Observation",
     "Plugin",
     "PluginMeta",
@@ -50,6 +52,8 @@ __all__ = [
     "debug_endpoint",
     "denied_name",
     "fingerprint",
+    "landing",
+    "own_path",
     "redact_pairs",
     "request_refusal",
 ]
@@ -224,6 +228,21 @@ class NotRun(Exception):
         self.detail = _printable(detail)
 
 
+class NothingFound(Exception):
+    """Raised by a plugin that got its answer and found nothing, when the answer is worth
+    less than usual: ``detail`` says what it leaves open. The engine records the check as
+    ``ran`` with ``detail``, so this is no coverage gap.
+
+    It is for the code that reads check runs afterwards: ``sussus diff`` does not close a
+    finding the newer run did not look for, and the Windows guesses are not dropped on an
+    answer from another web server. A plugin with nothing to add returns ``[]``.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = _printable(detail)
+
+
 @dataclass(frozen=True, slots=True)
 class HttpResponse:
     url: str
@@ -339,6 +358,71 @@ class Plugin:
         if service.detection != "table" and service.name not in named:
             return []
         raise NoResult(detail)
+
+
+REDIRECTS = (301, 302, 303, 307, 308)
+MAX_HOPS = 3
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
+    """The request path of a URL found in an answer, when it leads to the service itself.
+
+    ``reference`` is a ``Location`` or a ``src`` in a page at ``base``. The service is the
+    same scheme and port, under the address asked or its name in scope. None for every
+    other URL, and for one that cannot be read or requested. The path is the page's choice,
+    not the check's: put it through :func:`request_refusal` before asking for it.
+    """
+    scheme = "https" if ctx.service.tls else "http"
+    authority = f"[{ctx.address}]" if ":" in ctx.address else ctx.address
+    try:
+        url = urlsplit(
+            urljoin(f"{scheme}://{authority}:{ctx.service.port}{base}", reference.strip())
+        )
+        host, port = url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)
+    except ValueError:
+        return None
+    hosts = {ctx.address.lower(), (ctx.hostname or ctx.address).lower().rstrip(".")}
+    if (url.scheme, port) != (scheme, ctx.service.port) or "@" in url.netloc:
+        return None
+    if (host or "").rstrip(".") not in hosts:
+        return None
+    path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+    readable = path.isascii() and path.isprintable() and " " not in path and len(path) <= 512
+    return path if readable and path.startswith("/") and not path.startswith("//") else None
+
+
+async def landing(
+    ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
+) -> tuple[list[tuple[str, HttpResponse]], str]:
+    """``GET path`` and the pages of the same service it redirects to (at most
+    ``MAX_HOPS``), and why the last one was not reached (empty when it was).
+
+    An application whose ``/`` sends everyone to ``/login`` answers there. A redirect to
+    another service (https, another port or host) ends the list: that page is not this
+    service's.
+    """
+    answers: list[tuple[str, HttpResponse]] = []
+    for _ in range(MAX_HOPS + 1):
+        try:
+            response = await ctx.http("GET", path, headers=headers)
+        except OSError as exc:
+            if not answers:
+                raise
+            return answers, f"no answer to GET {path} ({type(exc).__name__})"
+        answers.append((path, response))
+        location = response.header("location")
+        if response.status not in REDIRECTS or not location:
+            return answers, ""
+        target = own_path(ctx, location, path)
+        if target is None:
+            return answers, ""
+        if request_refusal("http://redirect.invalid" + target) is not None:
+            return answers, f"GET {path} redirects to {target}, which a check does not request"
+        if any(target == asked for asked, _ in answers):
+            return answers, f"GET {path} redirects back to {target}"
+        path = target
+    return answers, f"more than {MAX_HOPS} redirects from GET {answers[0][0]}"
 
 
 # Greedy value on a right-stripped line: a lazy "(.+?)\s*$" is quadratic in line length.

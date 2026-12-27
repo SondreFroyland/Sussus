@@ -13,7 +13,16 @@ import structlog
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, CvssMetric, Evidence, Finding, Reference
-from sussus.plugins.api import Component, NoResult, NotRun, Observation, Plugin, ProbeContext, band
+from sussus.plugins.api import (
+    Component,
+    NoResult,
+    NothingFound,
+    NotRun,
+    Observation,
+    Plugin,
+    ProbeContext,
+    band,
+)
 from sussus.plugins.cvss import base_score
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
@@ -198,6 +207,7 @@ class CheckEngine:
                 ctx = self._make_context(host, service, plugin)
                 result.runs += 1
                 gap = ""  # what the check could not tell, next to what it found
+                detail = ""  # what a clean run leaves open
                 try:
                     async with asyncio.timeout(self._timeout):
                         observations = await plugin.run(ctx)
@@ -216,6 +226,12 @@ class CheckEngine:
                     result.runs -= 1
                     record(plugin, "not_run", exc.detail)
                     continue
+                except NothingFound as exc:
+                    # An answer, and no finding; what the answer leaves open is for the
+                    # diff and the correlation, not a gap.
+                    if gap := getattr(ctx, "http_gap", ""):
+                        result.notes.append(f"{where}: no result ({gap})")
+                    observations, detail = [], exc.detail
                 except NoResult as exc:
                     # The port answered, but the check cannot vouch for "not found".
                     result.notes.append(f"{where}: no result ({exc.detail})")
@@ -264,4 +280,4 @@ class CheckEngine:
                 if failed:
                     record(plugin, "error", "ValueError")
                 else:
-                    record(plugin, "no_result" if gap else "ran", gap)
+                    record(plugin, "no_result" if gap else "ran", gap or detail)

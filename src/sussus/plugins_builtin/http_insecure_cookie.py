@@ -1,6 +1,7 @@
 """Cookies set without the HttpOnly, Secure or SameSite protections.
 
-Reads the ``Set-Cookie`` headers of ``GET /`` (RFC 6265 section 4.1) and
+Reads the ``Set-Cookie`` headers of ``GET /``, and of the page of the same service
+it redirects to (``/login``), on every answer on the way (RFC 6265 section 4.1), and
 reports, per cookie: no ``HttpOnly``; no ``Secure`` when the service is TLS
 (on plain HTTP the attribute cannot help); ``SameSite=None`` without
 ``Secure``, which browsers reject. Cookies that only delete a cookie
@@ -18,11 +19,13 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     Severity,
+    landing,
 )
 
 MAX_COOKIES = 20
@@ -169,31 +172,38 @@ class InsecureCookie(Plugin):
         return found
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        response = await ctx.http("GET", "/")
+        answers, gap = await landing(ctx)
         tls = ctx.service.tls
-        lines: list[str] = []
-        for header in response.header_values("set-cookie")[:MAX_COOKIES]:
-            cookie = self.parse(header)
-            if cookie is None or cookie.deletes:
-                continue
-            issues = self.problems(cookie, tls)
-            if issues:
-                flags = ", ".join(sorted(cookie.attributes & KNOWN)) or "none"
-                lines.append(f"{cookie.name}: {'; '.join(issues)} (attributes: {flags})")
-        if not lines:
-            return []
-        names = ", ".join(line.split(":", 1)[0] for line in lines)
-        return [
-            Observation(
-                summary=(
-                    f"GET / answered {response.status} and set {len(lines)} cookie(s) without "
-                    f"protective attributes: {names[:300]}."
-                ),
-                excerpt="\n".join(lines),
-                request="GET /",
-                confidence=Confidence.CONFIRMED,
+        lines: dict[str, str] = {}  # one line per cookie name, from where it was set first
+        places: list[str] = []
+        for path, response in answers:
+            before = len(lines)
+            for header in response.header_values("set-cookie")[:MAX_COOKIES]:
+                cookie = self.parse(header)
+                if cookie is None or cookie.deletes or cookie.name in lines:
+                    continue
+                issues = self.problems(cookie, tls)
+                if issues:
+                    flags = ", ".join(sorted(cookie.attributes & KNOWN)) or "none"
+                    lines[cookie.name] = f"{cookie.name}: {'; '.join(issues)} (attributes: {flags})"
+            if len(lines) > before:
+                places.append(f"GET {path} answered {response.status}")
+        found: list[Observation] = []
+        if lines:
+            found.append(
+                Observation(
+                    summary=(
+                        f"{', '.join(places)} and set {len(lines)} cookie(s) without "
+                        f"protective attributes: {', '.join(lines)[:300]}."
+                    ),
+                    excerpt="\n".join(lines.values()),
+                    request=" ; ".join(f"GET {path}" for path, _ in answers),
+                    confidence=Confidence.CONFIRMED,
+                )
             )
-        ]
+        if gap:
+            raise NoResult(gap, found)
+        return found
 
 
 PLUGIN = InsecureCookie()

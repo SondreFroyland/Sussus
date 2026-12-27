@@ -1,14 +1,16 @@
 """JavaScript libraries a web page loads, and their versions.
 
-Reads GET / and the same-origin scripts it references (at most eight, first
-8 KB each), and recognises well-known libraries by their licence banner or by
-a version in the script path (CDN layouts and versioned file names). Sussus
-never fetches scripts on other hosts (they are outside scope) or a script path
-the web stage would refuse (a debug endpoint such as ``/elmah.axd/test`` or
-``/Trace.axd?clear=1``, or a path or parameter naming a state-changing action):
-the page decides what it links to, not what Sussus requests. Each library found
-is reported for the inventory and handed to the vulnerability database
-(OSV/GitHub Advisory Database, CNA data), which produces the CVE findings.
+Reads GET / (at most ``MAX_PAGE``; a longer page is ``NoResult`` with what was found)
+and the scripts it loads from the same service (at most eight, first 8 KB each). Those
+may be named with the service's own absolute URL, as WordPress does; a site name that is
+not in scope is another host to Sussus, and its scripts are not fetched. The check
+recognises well-known libraries by their licence banner or by a version in the script
+path (CDN layouts and versioned file names). Sussus never fetches scripts on other hosts
+(they are outside scope) or a script path the web stage would refuse (a debug endpoint
+such as ``/elmah.axd/test`` or ``/Trace.axd?clear=1``, or a path or parameter naming a
+state-changing action): the page decides what it links to, not what Sussus requests.
+Each library found is reported for the inventory and handed to the vulnerability
+database (OSV/GitHub Advisory Database, CNA data), which produces the CVE findings.
 """
 
 from __future__ import annotations
@@ -26,12 +28,18 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    own_path,
     request_refusal,
 )
 
 MAX_SCRIPTS = 8
+MAX_PAGE = 1024 * 1024
 _V = r"(\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.]{1,20})?)"
-_SCRIPT_SRC = re.compile(r"""<script\b[^>]{0,400}?\bsrc\s*=\s*["']([^"'<>\s]{1,300})["']""", re.I)
+# The value quoted, or bare as HTML minifiers write it.
+_SCRIPT_SRC = re.compile(
+    r"""<script\b[^>]{0,400}?\bsrc\s*=\s*(?:["']([^"'<>\s]{1,300})["']|([^"'<>\s=`][^"'<>\s`]{0,299}))""",
+    re.I,
+)
 
 # npm package -> (banner pattern, names the package goes by in CDN paths)
 LIBRARIES: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -77,10 +85,10 @@ def from_banner(text: str) -> tuple[str, str] | None:
     return None
 
 
-def same_origin_path(src: str) -> str | None:
+def same_origin_path(src: str, ctx: ProbeContext) -> str | None:
     """The request path of a script on the scanned service itself, else None."""
     if src.startswith("//") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]{0,20}:", src):
-        return None  # another host or another scheme: not ours to fetch
+        return own_path(ctx, src)  # None for another host or another scheme
     path = src.split("#", 1)[0]
     if not path.isascii() or not path:
         return None
@@ -133,16 +141,17 @@ class WebJsLibraries(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        page = await ctx.http("GET", "/", max_body=262144)
+        page = await ctx.http("GET", "/", max_body=MAX_PAGE)
         if page.status != 200:
             return []
         found: dict[tuple[str, str], tuple[str, Confidence]] = {}
         inline = from_banner(page.text)
         if inline:
             found[inline] = ("a licence banner in the page itself", Confidence.CONFIRMED)
-        fetched, gap = 0, ""
-        for src in dict.fromkeys(_SCRIPT_SRC.findall(page.text)):
-            path = same_origin_path(src)
+        fetched = 0
+        gap = f"GET / is longer than the {MAX_PAGE // 1048576} MB read" if page.truncated else ""
+        for src in dict.fromkeys(a or b for a, b in _SCRIPT_SRC.findall(page.text)):
+            path = same_origin_path(src, ctx)
             if path is not None and not refused(path) and fetched < MAX_SCRIPTS:
                 fetched += 1
                 try:

@@ -11,7 +11,8 @@ meta:
   description: >-
     The web server's response to a request for / lacks one or more HTTP response
     headers that let browsers enforce protections against cross-site scripting,
-    MIME-type confusion and clickjacking.
+    MIME-type confusion and clickjacking. If / redirects to another page of the same
+    server, that page's response is the one judged.
   remediation: >-
     Send Content-Security-Policy, X-Content-Type-Options: nosniff and a
     frame-ancestors directive (or X-Frame-Options) on every HTML response.
@@ -21,7 +22,8 @@ meta:
       description: >-
         Webserverens svar på en forespørsel etter / mangler én eller flere
         HTTP-responsheadere som lar nettlesere håndheve beskyttelse mot cross-site
-        scripting, MIME-type-forveksling og clickjacking.
+        scripting, MIME-type-forveksling og clickjacking. Hvis / videresender til en
+        annen side på samme server, er det svaret fra den siden som er vurdert.
       remediation: >-
         Send Content-Security-Policy, X-Content-Type-Options: nosniff og et
         frame-ancestors-direktiv (eller X-Frame-Options) med alle HTML-svar.
@@ -34,10 +36,11 @@ probe:
   http:
     method: GET
     paths: [/]
+    follow_same_origin: true  # an application whose / sends everyone to /login
 match:
   status: [200]
   missing_headers: [content-security-policy, x-content-type-options, x-frame-options]
 report:
-  summary: "GET / answered {status} without these headers: {missing}."
+  summary: "GET {path} answered {status} without these headers: {missing}."
   excerpt: headers
   confidence: confirmed

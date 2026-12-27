@@ -18,7 +18,9 @@ Verdict, as in Nmap's script:
   ``Server`` header naming Microsoft: vulnerable;
 * "The request has an invalid header name" in the body: patched (HTTP.sys
   refuses the header);
-* a server that is not Microsoft's: no finding (Apache also answers 416);
+* a server that is not Microsoft's: no finding (Apache also answers 416). It says nothing
+  about HTTP.sys on another port, so the run carries ``OTHER_SERVER`` and does not drop the
+  host's CVE-2015-1635 guess (``matching/windows.py``);
 * a Microsoft server that answers anything else: ``no_result``, since neither
   marker was seen (Nmap reports that as not vulnerable).
 
@@ -35,6 +37,7 @@ from sussus.plugins.api import (
     HttpResponse,
     LocalizedText,
     NoResult,
+    NothingFound,
     Observation,
     Plugin,
     PluginMeta,
@@ -46,6 +49,8 @@ from sussus.plugins.api import (
 RANGE = "bytes=0-18446744073709551615"
 VULNERABLE = "Requested Range Not Satisfiable"
 PATCHED = "The request has an invalid header name"
+# matching/windows.py has the same text (pinned in tests/unit/test_windows_match.py).
+OTHER_SERVER = "not HTTP.sys: another web server answered"
 HTTP_SERVICES = ("http", "https", "http-alt", "https-alt", "ssl/http", "wsman", "wsmans")
 
 
@@ -119,6 +124,8 @@ class HttpMs15034(Plugin):
         found = verdict(response)
         if found == "unknown":
             raise NoResult(f"Microsoft server answered {response.status} without either marker")
+        if found == "other server":
+            raise NothingFound(OTHER_SERVER)
         if found != "vulnerable":
             return []
         return [

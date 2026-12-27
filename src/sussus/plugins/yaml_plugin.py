@@ -12,7 +12,14 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from sussus.findings.models import Confidence
 from sussus.plugins.api import (
@@ -23,6 +30,7 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     fingerprint,
+    landing,
     redact_pairs,
 )
 from sussus.plugins.context import check_path
@@ -51,11 +59,20 @@ class _Model(BaseModel):
 class HttpProbe(_Model):
     method: Literal["GET", "HEAD"] = "GET"
     paths: tuple[str, ...] = Field(default=("/",), min_length=1, max_length=MAX_PATHS)
+    # GET only: also judge the page of the same service that a path redirects to
+    # (``plugins.api.landing``); {path} and {request} in the summary name where it was.
+    follow_same_origin: bool = False
 
     @field_validator("paths")
     @classmethod
     def _paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(check_path(p) for p in value)
+
+    @model_validator(mode="after")
+    def _follows_get(self) -> HttpProbe:
+        if self.follow_same_origin and self.method != "GET":
+            raise ValueError("follow_same_origin needs method GET")
+        return self
 
 
 class TcpProbe(_Model):
@@ -152,17 +169,28 @@ class YamlPlugin(Plugin):
         found: list[Observation] = []
         if probe.http is not None:
             for path in probe.http.paths:
+                gap = ""
                 try:
-                    response = await ctx.http(probe.http.method, path)
+                    if probe.http.follow_same_origin:
+                        answers, gap = await landing(ctx, path)
+                    else:
+                        answers = [(path, await ctx.http(probe.http.method, path))]
                 except OSError as exc:
                     if not found:
                         raise
                     detail = f"no answer to {probe.http.method} {path} ({type(exc).__name__})"
                     raise NoResult(detail, found) from exc
-                missing = self._http_match(response)
-                if missing is None:
+                matches = [(p, r, self._http_match(r)) for p, r in answers]
+                hit = next(((p, r, m) for p, r, m in matches if m is not None), None)
+                if hit is None:
+                    if gap:
+                        raise NoResult(gap, found)
                     continue
-                request = f"{probe.http.method} {path}"
+                where, response, missing = hit
+                asked = [p for p, _ in answers]
+                request = " ; ".join(
+                    f"{probe.http.method} {p}" for p in asked[: asked.index(where) + 1]
+                )
                 header_text = f"HTTP {response.status}\n" + "\n".join(
                     f"{k}: {v}" for k, v in response.headers
                 )
@@ -170,7 +198,7 @@ class YamlPlugin(Plugin):
                 found.append(
                     Observation(
                         summary=report.summary.format(
-                            path=path,
+                            path=where,
                             status=response.status,
                             missing=", ".join(missing),
                             request=request,

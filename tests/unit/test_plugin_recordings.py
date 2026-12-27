@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from sussus.plugins.api import NoResult, NotRun
+from sussus.plugins.api import NoResult, NothingFound, NotRun
 from sussus.plugins.loader import load_plugins
 from sussus.plugins.replay import ReplayContext
 
@@ -58,6 +58,13 @@ async def test_replay(path: Path) -> None:
             await plugin.run(ctx)
         ctx.finish()
         assert raised.value.detail == expect["no_result"], expect.get("note", "")
+        return
+    if "leaves_open" in expect:
+        # A clean run that says what its answer does not cover.
+        with pytest.raises(NothingFound) as clean:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert expect["observations"] == 0 and clean.value.detail == expect["leaves_open"]
         return
     observations = await plugin.run(ctx)
     ctx.finish()

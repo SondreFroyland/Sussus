@@ -1,8 +1,9 @@
 """CORS policy that trusts any origin.
 
 Sends ``GET /`` with ``Origin: https://sussus-cors-check.invalid``, an origin
-that cannot exist (the .invalid top-level domain, RFC 6761 section 6.4), and
-reads the response headers defined by the Fetch standard:
+that cannot exist (the .invalid top-level domain, RFC 6761 section 6.4), follows a
+redirect to a page of the same service (``/login``) with the same header, and reads the
+response headers defined by the Fetch standard. The worst answer is reported:
 
 * ``Access-Control-Allow-Origin`` equal to that origin: the server reflects
   any caller (confirmed); with ``Access-Control-Allow-Credentials: true``
@@ -19,11 +20,13 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     Severity,
+    landing,
 )
 
 ORIGIN = "https://sussus-cors-check.invalid"
@@ -119,27 +122,37 @@ class CorsMisconfig(Plugin):
         return None
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        response = await ctx.http("GET", "/", headers={"Origin": ORIGIN})
-        result = self.assess(response)
-        if result is None:
+        answers, gap = await landing(ctx, headers={"Origin": ORIGIN})
+        worst = None
+        for path, response in answers:
+            result = self.assess(response)
+            if result is not None and (worst is None or (worst[2][2] and not result[2])):
+                worst = path, response, result  # "" is the plugin's own, higher rating
+        if worst is None:
+            if gap:
+                raise NoResult(gap)
             return []
-        what, confidence, vector = result
+        path, response, (what, confidence, vector) = worst
         cors = [
             f"{k}: {''.join(c for c in v[:120] if c.isascii() and c.isprintable())}"
             for k, v in response.headers
             if k.lower().startswith("access-control-")
         ]
-        return [
+        found = [
             Observation(
                 summary=(
-                    f"GET / with Origin: {ORIGIN} answered {response.status}; the server {what}."
+                    f"GET {path} with Origin: {ORIGIN} answered {response.status}; "
+                    f"the server {what}."
                 ),
                 excerpt="\n".join(cors[:10]),
-                request=f"GET / (Origin: {ORIGIN})",
+                request=" ; ".join(f"GET {p}" for p, _ in answers) + f" (Origin: {ORIGIN})",
                 confidence=confidence,
                 cvss_v31=vector,
             )
         ]
+        if gap:
+            raise NoResult(gap, found)
+        return found
 
 
 PLUGIN = CorsMisconfig()

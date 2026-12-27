@@ -597,6 +597,9 @@ DIRECT_TESTS: dict[str, frozenset[str]] = {
     "smb-ms17-010": frozenset(f"CVE-2017-{n:04d}" for n in range(143, 149)),
     "http-ms15-034": frozenset({"CVE-2015-1635"}),
 }
+# The detail of a clean ``http-ms15-034`` run against another web server than HTTP.sys
+# (plugins_builtin/http_ms15_034.py): no answer to the guess.
+OTHER_SERVER = "not HTTP.sys: another web server answered"
 BLUEKEEP = "CVE-2019-0708"
 # CVEs whose published exploit relays the host's own authentication back to it over
 # SMB, which a host that requires SMB signing refuses (2026-12-07: Synacktiv, "NTLM
@@ -674,7 +677,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
             if cve not in cves:
                 continue
             host_runs = by_host_check.get((f.host, check), [])
-            if any(r.status == "ran" for r in host_runs):
+            if any(r.status == "ran" and r.detail != OTHER_SERVER for r in host_runs):
                 dropped.append(f.id)
                 break
             gap = _gap(host_runs)

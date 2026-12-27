@@ -686,7 +686,7 @@ def render_diff_text(result: DiffResult, triage: Mapping[str, TriageRecord] | No
     decisions = triage or {}
     lines = [_scan_line("Old", result.old), _scan_line("New", result.new), ""]
     lines += [f"{_HEADINGS[c] + ':':<15}{len(result.of(c))}" for c in _ORDER]
-    marked = sum(1 for entry in result.entries if entry.finding.id in decisions)
+    marked = sum(1 for entry in result.entries if decision_on(entry.finding, decisions))
     if marked:
         lines += [f"{'Suppressed:':<15}{marked} (of the above, by an earlier decision)"]
     for change in _ORDER:

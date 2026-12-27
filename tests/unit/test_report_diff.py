@@ -1155,7 +1155,9 @@ def test_a_weakness_at_one_more_name_is_new() -> None:
     assert "seen before, but not at this name (b.test)" in render_diff_text(result)
     # A decision about the first says nothing of the second.
     decision = TriageRecord(now.id, "accepted_risk", "a demo", None, "kari", "", ("a.test",))
-    assert "suppressed" not in render_diff_text(result, {now.id: decision})
+    assert "suppressed" not in render_diff_text(result, {now.id: decision}).lower()
+    both = decision.replace(sites=("a.test", "b.test"))
+    assert "Suppressed:    1 " in render_diff_text(result, {now.id: both})
     (said,) = diff_to_dict(result, {now.id: decision})["entries"]
     assert (said["change"], said["reason"], said["triage"]) == ("new", "weak_at_new_name", None)
 

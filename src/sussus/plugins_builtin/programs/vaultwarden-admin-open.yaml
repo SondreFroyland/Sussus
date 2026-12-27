@@ -10,7 +10,7 @@ description: >-
   users keep in their vaults stays encrypted.
 remediation: >-
   Remove DISABLE_ADMIN_TOKEN. Set ADMIN_TOKEN to a hash from "vaultwarden hash", or leave it out to
-  turn the admin page off. Change the mail password, since others can have read it.
+  turn the admin page off. If a mail password is set, change it: others can have read it.
 references:
   - https://github.com/dani-garcia/vaultwarden/wiki/Enabling-admin-page
 nb:
@@ -21,8 +21,8 @@ nb:
     brukere. Det brukerne har i hvelvene sine, er fortsatt kryptert.
   remediation: >-
     Fjern DISABLE_ADMIN_TOKEN. Sett ADMIN_TOKEN til en hash fra "vaultwarden hash", eller utelat
-    den for å slå av administrasjonssiden. Bytt passordet til e-postserveren, for andre kan ha lest
-    det.
+    den for å slå av administrasjonssiden. Er det satt et passord til e-postserveren, må du bytte
+    det: andre kan ha lest det.
 access: open
 summary: Vaultwarden opened its admin page without a token.
 # The answer holds every setting, with the mail password in the clear.
@@ -30,7 +30,6 @@ ask: /admin
 weak: [all, [status, 200], [has, body, 'id="config-block"']]
 safe:
   - any
-  - [status, 404]
-  - [has, body, "The admin panel is disabled"]
+  - [has, body, "The admin panel is disabled, please configure the 'ADMIN_TOKEN' variable"]
   - [all, [has, body, 'name="token"'], [not, [has, body, 'id="config-block"']]]
 secret: true

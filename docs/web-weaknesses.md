@@ -1,11 +1,11 @@
 # Weak settings in recognised web programs (design note, P3)
 
 Status: **approved by the owner on 2026-12-27**, with every recommendation in section 13. This is the note that
-[`web-products.md`](web-products.md) asked for before phase P3. P3a is being built.
+[`web-products.md`](web-products.md) asked for before phase P3. **P3a is built** (section 14); P3b and P3c are not.
+Sections 1 to 13 are the note as approved.
 
-**One fault to fix first, whatever you decide here.** A web crawl (`web:` in the engagement, also at level
-`passive`) can change data in some programs. It left an empty note in HedgeDoc (section 11). Until that is fixed, do
-not crawl HedgeDoc, or a TeamCity with guest login.
+**One fault was fixed first** (2026-12-27). A web crawl (`web:` in the engagement, also at level `passive`) could
+change data in some programs: it left an empty note in HedgeDoc (section 11).
 
 Sussus now names the program behind a web port and reads its version. It does not say whether the program stands
 open. This note proposes checks for that: a set-up that was never finished, a program without a login, a login that
@@ -370,3 +370,63 @@ in that order.
    data extraction". Recommended: yes. The answer is read in memory, one sign is looked for, and the rest is dropped
    (section 6). Nuclei's checks were turned down because many of them fetch the secret itself. The alternative is to
    leave out the 9 checks that ask for something new. An open Vaultwarden admin page would then not be found.
+
+## 14. P3a as built
+
+**33 checks for 24 programs**, all in section 3's table. They are YAML files in
+`src/sussus/plugins_builtin/programs/`; how to write one is in [`plugins.md`](plugins.md), "Checks of one recognised
+web program". What each asks for, and what was found while recording it, is in
+[`web-weaknesses-rows.md`](web-weaknesses-rows.md).
+
+**Different from the plan:**
+
+- **Ids.** A finding's id holds the name asked, as planned. Names that show the same start page and give the same
+  weak answer share one finding, so one open program with three names is reported once.
+- **Access** in the report has a dash when a program is known from a version match only.
+- **Known vulnerabilities** in the same table has a dash when nothing was looked up. It said 0 before.
+- **`--record-dir`** makes its files readable by the user only and leaves out the marked answers;
+  `--record-secrets` keeps them.
+- **The weekly job** went from 33 to 43 programs, and 16 of them are weak as it starts them.
+
+**How the rows were made.** Each program was started in containers, as a rule in the newest version and one or more
+older ones, in every state its rows tell apart. Each state was scanned, and the answers saved as recordings
+(`tests/fixtures/programs/`, 201 of them). A test replays them all, and wants a weak and a safe one for every row
+that has a safe answer. Keys, tokens and cookies are taken out of them.
+
+**The first drafts were wrong in ways that only running showed.** The conditions of 27 rows were changed. The worst:
+
+| Program | The draft said | In fact |
+|---|---|---|
+| Pi-hole 4 and 5 with a password | open | before 2023 the dashboard opens with a password too, with a few numbers and a link to log in |
+| Dozzle 5.2 to 5.8 with a user name and a password | open | the page still says that no provider is set |
+| Heimdall, another user than the administrator | open or closed, after that user | nothing can be told about the administrator |
+| Uptime Kuma up to 1.12, login off | closed | `/metrics` asks for a login anyway |
+| Traefik, the owner's own open route to its REST provider | closed | open: the row now asks for another path, and says "cannot tell" |
+| Vaultwarden behind a proxy that answers 404 on `/admin` | closed | nothing can be told |
+| Plex without an account, asked from another network | closed | it refuses other networks, account or not |
+| Transmission without a password, behind a proxy | cannot tell | open: the `Server` header is the proxy's, so the row looks at the page and the redirect too |
+
+**What a scan leaves behind.** Before and after ten rounds of requests, the files and tables of the programs marked C
+were the same, but for these: Heimdall makes a session file for each request, and logs it. A Nextcloud that was
+never installed but has a complete `config/autoconfig.php` installs itself at the first visit by anyone, a scan
+included (read, not run). A scan adds about 9 KB to the traffic statistics of a Plex whose network needs no login.
+
+**Limits:**
+
+- **"Nothing open found" is not "closed for all".** Uptime Kuma without an administrator, once its database is chosen,
+  and on every new version 1; a Node-RED whose `default` user may write but not read; a Traefik whose REST provider
+  is open while its API asks for a login: all three stand open, and no GET shows it.
+- **Two findings for one program.** Asked by address and by name, a program can show two different start pages (Pi-hole,
+  Nextcloud, Heimdall). It then gives one finding for each, and each is accepted on its own.
+- **Not named, so not checked:** AdGuard Home before its set-up; Pi-hole 5 in containers from 2023 when asked by
+  address (list `pi.hole` in scope); Traefik, Dozzle and Grafana under a path or with a login in front; Uptime Kuma
+  and others behind a login proxy.
+- **Two versions that could be read and are not:** AdGuard Home and Pi-hole 6 without a password give theirs on a path
+  behind the login.
+- **"Cannot tell"** is also the answer for an Uptime Kuma 1.13 to 1.16 with its login on, for a Grafana that gives
+  visitors the role None, and for a server asked by a name it does not know (SABnzbd).
+
+**Not verified:** HTTPS, a real device, a scan from Windows, and most programs by name (the lab and the recordings ask by
+address). Plex with a real account: an account was only imitated. Dozzle's shell and actions were seen as switched on,
+and not used. Portainer ran without the Docker socket. Versions between those that were run.
+

@@ -333,10 +333,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   passed in a cloud scratch lab. Weekly job `programs` in `realworld.yml` compares the newest
   image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
   none wrong). Reviewed adversarially (section 12). P4 (new CVEs without a scan) needs its own note.
-- Web products, P3 (2026-12-27; design `docs/web-weaknesses.md`, approved with every
-  recommendation; P3a being built): weakness checks per recognised program, 71 rows in `docs/web-weaknesses-rows.md`. Fixed
-  first: the web stage followed GET links that change data (HedgeDoc `/new`), also at `passive`
-  (`DENY_SEQUENCES` and `_changes_by_get` in `web/urls.py`).
+- Web products, P3a (2026-12-27, same branch; design `docs/web-weaknesses.md`, approved with every
+  recommendation, section 14 as built): 33 weakness checks for 24 home programs (90 checks), one YAML
+  row each in `plugins_builtin/programs/` with both `weak` and `safe`, run by `plugins/programs.py`
+  after `web-product`; recordings in `tests/fixtures/programs/`; store schema 8 (`web_programs`),
+  access per program in the report, diff rule `login_covers_all`, `--record-secrets`. Lab .206-.210
+  (`lab/compose.d/programs.yml`): passed in a cloud scratch lab. The weekly job runs the checks too
+  (43 programs, 16 weak). P3b (38 rows) and P3c (open registration) are not built; rows in
+  `docs/web-weaknesses-rows.md`. Fixed first: the web stage followed GET links that change data
+  (HedgeDoc `/new`), also at `passive` (`DENY_SEQUENCES`, `_changes_by_get` in `web/urls.py`).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

@@ -510,6 +510,7 @@ def test_a_transcript_leaves_out_answers_that_can_hold_a_secret() -> None:
         ({"weak": ["has", "cookie", "x"]}, "not a condition"),
         ({"weak": ["hasi", "body", "Example"]}, "lower case"),
         ({"weak": ["status", "200"]}, "not a condition"),
+        ({"weak": ["has", "header", "X-Pi-hole:"]}, "X-Pi-Hole"),
         ({"weak": ["re", "body", "(a+)+$"]}, "backtrack"),
         ({"weak": ["item", "x", ["status", 200]]}, "not a condition for an item"),
         ({"weak": ["all"]}, "not a condition"),

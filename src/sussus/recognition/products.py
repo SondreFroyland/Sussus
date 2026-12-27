@@ -75,12 +75,25 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "AdGuard Home",
         "adguard:adguardhome",
         ("adguard",),
-        # The login page says "Login" and nothing else; the colour is the logo's.
+        # The login page says "Login" and nothing else; the colour is the logo's. From 1.0
+        # the logo is its icon, and the page has the key it keeps its theme under.
         [
             "all",
             ["has", "title", "Login"],
-            ["has", "body", "safari-pinned-tab.svg"],
-            ["has", "body", 'color="#67B279"'],
+            [
+                "any",
+                [
+                    "all",
+                    ["has", "body", "safari-pinned-tab.svg"],
+                    ["has", "body", 'color="#67B279"'],
+                ],
+                ["icon", 990409182],
+                [
+                    "all",
+                    ["has", "body", "THEME_KEY = 'account_theme'"],
+                    ["has", "body", 'href="assets/favicon.svg"'],
+                ],
+            ],
         ],
     ),
     Product(
@@ -159,12 +172,12 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "amirraminfar:dozzle",
         (),
         ["has", "body", "<title>Dozzle</title>"],
-        versions=(Version(rf'"version":"{NUMBER}', shows="<title>Dozzle</title>"),),
+        versions=(Version(rf'"version":\s{{0,5}}"{NUMBER}', shows="<title>Dozzle</title>"),),
     ),
     Product(
         "File Browser",
         "filebrowser:filebrowser",
-        versions=(Version(rf'"Version":"{NUMBER}"'),),
+        versions=(Version(rf'"Version": ?"v?{NUMBER}"'),),  # the space: before 2.17
     ),
     Product(
         "Forgejo",
@@ -345,6 +358,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 editions=(('"edition":""', "community"), ('"edition":"Enterprise', "enterprise")),
             ),
         ),
+        secret=("/",),  # its installation form can hold the password of the database
     ),
     Product(
         "Nexus Repository",
@@ -399,6 +413,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Pi-hole",
         "pi-hole:web_interface",
+        (),
+        # What versions 4 and 5 answer on / by address, until early 2022 at least.
+        [
+            "all",
+            ["has", "body", "id='splashpage'"],
+            ["has", "body", ": Your black hole for Internet advertisements"],
+        ],
         versions=(
             Version(rf'"web_current":"{NUMBER}', path="/admin/api.php?versions"),
             # Has its own numbers and its own name in NVD (CVE-2020-8816, KEV).
@@ -414,9 +435,20 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "Plex Media Server",
         "plex:media_server",
         ("plex", "plexserver"),
+        [
+            "all",
+            ["has", "header", "X-Plex-Protocol: "],
+            [
+                "any",
+                ["has", "body", ' myPlexSigninState="'],
+                # It asks for a login.
+                ["all", ["status", 401], ["has", "body", "'web/index.html'"]],
+            ],
+        ],
         versions=(
             Version(rf'<MediaContainer\b[^<>]{{0,400}} version="{NUMBER}', path="/identity"),
         ),
+        secret=("/",),
     ),
     Product(
         "Portainer",
@@ -440,6 +472,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         when=[
             "any",
             ["has", "body", "window.Prowlarr = {"],
+            # Older ones have that in a file of its own.
+            ["all", ["has", "body", "<title>Prowlarr</title>"], ["has", "body", '/initialize.js"']],
             ["has", "title", "Login - Prowlarr"],
             ["hasi", "www-authenticate", 'realm="prowlarr"'],
         ],
@@ -448,7 +482,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "qBittorrent",
         "qbittorrent:qbittorrent",
         ("qbittorrentwebui",),
-        ["has", "title", "qBittorrent WebUI"],
+        [
+            "any",
+            ["has", "title", "qBittorrent WebUI"],
+            # Before 4.2 the program's page has its version in the title.
+            ["all", ["has", "title", "qBittorrent"], ["has", "body", 'id="desktop"']],
+            # Another front for it, that many use: the same page with a login and without.
+            ["has", "body", 'name="description" content="VueTorrent"'],
+        ],
+        versions=(Version(rf"<title>qBittorrent {NUMBER} "),),
         default_password=True,
     ),
     Product(
@@ -463,6 +505,8 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         when=[
             "any",
             ["has", "body", "window.Radarr = {"],
+            # Older ones have that in a file of its own.
+            ["all", ["has", "body", "<title>Radarr</title>"], ["has", "body", '/initialize.js"']],
             ["has", "title", "Login - Radarr"],
             ["hasi", "www-authenticate", 'realm="radarr"'],
         ],
@@ -477,6 +521,15 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "SABnzbd",
         "sabnzbd:sabnzbd",
+        when=[  # it refuses the visitor's network, or the name it was asked by
+            "all",
+            ["status", 403],
+            [
+                "any",
+                ["has", "body", "https://sabnzbd.org/access-denied"],
+                ["has", "body", "https://sabnzbd.org/hostname-check"],
+            ],
+        ],
         versions=(Version(rf"/staticcfg/[\w./-]{{1,60}}\?v={NUMBER}"),),
     ),
     Product(
@@ -527,15 +580,28 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Traefik",
         "traefik:traefik",
-        # The dashboard of 3.8; the library knows the older one.
-        when=["all", ["has", "title", "Traefik Proxy"], ["has", "body", "window.APIUrl"]],
+        # The dashboards of 3.8 and of 1.7; the library knows those between.
+        when=[
+            "any",
+            ["all", ["has", "title", "Traefik Proxy"], ["has", "body", "window.APIUrl"]],
+            [
+                "all",
+                ["has", "title", "Traefik"],
+                ["has", "body", "./assets/images/traefik.icon.png"],
+            ],
+        ],
         versions=(Version(rf'"Version":"{NUMBER}', path="/api/version", shows='"Codename"'),),
     ),
     Product(
         "Transmission",
         "transmissionbt:transmission",
         (),
-        ["any", ["has", "server", "Transmission"], ["has", "title", "Transmission Web Interface"]],
+        [
+            "any",
+            ["has", "server", "Transmission"],
+            ["has", "title", "Transmission Web Interface"],
+            ["has", "www-authenticate", 'realm="Transmission"'],  # through a proxy
+        ],
     ),
     Product(
         "UniFi Network",
@@ -548,7 +614,12 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ],
         versions=(Version(rf'"server_version":"{NUMBER}', path="/status"),),
     ),
-    Product("Uptime Kuma", "uptime-kuma_project:uptime-kuma"),
+    Product(
+        "Uptime Kuma",
+        "uptime-kuma_project:uptime-kuma",
+        # A status page, which it can show first, has a title of its own.
+        when=["all", ["has", "body", "window.preloadData ="], ["has", "body", "/api/status-page/"]],
+    ),
     Product(
         "Vaultwarden",
         "dani-garcia:vaultwarden",

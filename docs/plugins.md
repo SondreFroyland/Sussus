@@ -165,6 +165,8 @@ secret: true                  # an answer can hold a password, a key or private 
 - **Name the program first.** The row runs only where `web-product` gave the name, also in the
   closed state. If the login page does not name the program, add that to its row in
   `recognition/products.py`.
+- **Header names** are compared as `X-Pi-Hole`, each word with one capital, however the server
+  spells them. The loader refuses `[has, header, "X-Pi-hole:"]`, which could never fit.
 - **Nothing of an answer is kept**, only which conditions held, with path and status. With
   `secret: true`, `--record-dir` leaves the answer out too (`--record-secrets` keeps it, for a
   lab of your own).

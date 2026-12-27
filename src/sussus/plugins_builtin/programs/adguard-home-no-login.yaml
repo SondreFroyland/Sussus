@@ -28,5 +28,6 @@ access: open
 summary: AdGuard Home gave its status to a visitor who was not logged in.
 ask: /control/status
 weak: [all, [status, 200], [field, protection_enabled]]
-safe: [status, 401]
+# Older versions answer 403 (0.107.62 did, 0.107.70 did not). With a user, / leads to the login.
+safe: [all, [status, 401, 403], [redirect, '^/login\.html$']]
 secret: true

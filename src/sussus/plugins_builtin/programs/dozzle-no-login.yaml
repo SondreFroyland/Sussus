@@ -9,8 +9,9 @@ description: >-
   Logs often hold tokens, passwords and private names. Dozzle is open like this unless a login is
   turned on.
 remediation: >-
-  Turn on a login (--auth-provider simple with a users.yml), or put Dozzle behind a proxy that asks
-  for one and let nothing else reach its port.
+  Turn on a login (DOZZLE_AUTH_PROVIDER=simple, with a users.yml in /data; version 4 takes
+  DOZZLE_USERNAME and DOZZLE_PASSWORD instead), or put Dozzle behind a proxy that asks for one and
+  let nothing else reach its port.
 references:
   - https://dozzle.dev/guide/authentication
 nb:
@@ -20,14 +21,30 @@ nb:
     Logger inneholder ofte tokener, passord og private navn. Dozzle står åpent slik med mindre
     innlogging er slått på.
   remediation: >-
-    Slå på innlogging (--auth-provider simple med en users.yml), eller sett Dozzle bak en proxy som
-    ber om den, og la ingenting annet nå porten.
+    Slå på innlogging (DOZZLE_AUTH_PROVIDER=simple, med en users.yml i /data; versjon 4 bruker
+    DOZZLE_USERNAME og DOZZLE_PASSWORD i stedet), eller sett Dozzle bak en proxy som ber om den, og
+    la ingenting annet nå porten.
 access: open
 summary: Dozzle says that it asks for no login.
-weak: [any, [has, body, '"authProvider":"none"'], [has, body, '"authorizationNeeded": "false"']]
+weak:
+  - any
+  # From 5.2. Until 5.8 the page also names no provider when a user name and a password are set.
+  - - all
+    - [has, body, '"authProvider":"none"']
+    - [not, [has, body, '"authorizationNeeded":true']]
+  - - all  # 5.0 and 5.1
+    - [has, body, '"authorizationNeeded":false']
+    - [not, [has, body, '"authProvider":']]
+  - [has, body, '"authorizationNeeded": "false"']  # version 4
 safe:
   - any
-  - [has, body, '"authorizationNeeded": "true"']
   - [all, [has, body, '"authProvider":"'], [not, [has, body, '"authProvider":"none"']]]
+  # From 6 to 10 the login page names no provider at all.
+  - - all
+    - [redirect, '(^|/)login\?redirectUrl=']
+    - [not, [has, body, '"authProvider":']]
+    - [not, [has, body, '"authorizationNeeded":']]
+  - [has, body, '"authorizationNeeded":true']
+  - [has, body, '"authorizationNeeded": "true"']
 unless: [dozzle-no-login-control]
 secret: true

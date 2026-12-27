@@ -1,0 +1,164 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.9",
+ "hostnames": [],
+ "service": {
+  "port": 32400,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:32400/",
+    "status": 200,
+    "headers": [
+     [
+      "x-plex-protocol",
+      "1.0"
+     ],
+     [
+      "content-type",
+      "text/xml;charset=utf-8"
+     ],
+     [
+      "content-length",
+      "2507"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "cache-control",
+      "no-cache"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:19:40 GMT"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPE1lZGlhQ29udGFpbmVyIHNpemU9IjI0IiBhbGxvd0NhbWVyYVVwbG9hZD0iMCIgYWxsb3dDaGFubmVsQWNjZXNzPSIxIiBhbGxvd01lZGlhRGVsZXRpb249IjEiIGFsbG93U2hhcmluZz0iMSIgYWxsb3dTeW5jPSIwIiBhbGxvd1R1bmVycz0iMCIgYmFja2dyb3VuZFByb2Nlc3Npbmc9IjEiIGNvbXBhbmlvblByb3h5PSIxIiBkaWFnbm9zdGljcz0ibG9ncyxkYXRhYmFzZXMsc3RyZWFtaW5nbG9ncyIgZXZlbnRTdHJlYW09IjEiIGZyaWVuZGx5TmFtZT0icmVtb3ZlZCIgaHViU2VhcmNoPSIxIiBpdGVtQ2x1c3RlcnM9IjEiIGxpdmV0dj0iNyIgbWFjaGluZUlkZW50aWZpZXI9InJlbW92ZWQiIG1lZGlhUHJvdmlkZXJzPSIxIiBtdWx0aXVzZXI9IjEiIG15UGxleD0iMSIgbXlQbGV4TWFwcGluZ1N0YXRlPSJtYXBwZWQiIG15UGxleFNpZ25pblN0YXRlPSJub25lIiBteVBsZXhTdWJzY3JpcHRpb249IjAiIHBob3RvQXV0b1RhZz0iMSIgcGxhdGZvcm09IkxpbnV4IiBwbGF0Zm9ybVZlcnNpb249IjYuMTguNDQtZmMtdjU3OTYiIHBsdWdpbkhvc3Q9IjEiIHB1c2hOb3RpZmljYXRpb25zPSIwIiByZWFkT25seUxpYnJhcmllcz0iMCIgcmVxdWVzdFBhcmFtZXRlcnNJbkNvb2tpZT0iMSIgc3RyZWFtaW5nQnJhaW5WZXJzaW9uPSIyIiBzeW5jPSIxIiB0cmFuc2NvZGVyQWN0aXZlVmlkZW9TZXNzaW9ucz0iMCIgdHJhbnNjb2RlckF1ZGlvPSIxIiB0cmFuc2NvZGVyTHlyaWNzPSIxIiB0cmFuc2NvZGVyUGhvdG89IjEiIHRyYW5zY29kZXJTdWJ0aXRsZXM9IjEiIHRyYW5zY29kZXJWaWRlbz0iMSIgdHJhbnNjb2RlclZpZGVvQml0cmF0ZXM9IjY0LDk2LDIwOCwzMjAsNzIwLDE1MDAsMjAwMCwzMDAwLDQwMDAsODAwMCwxMDAwMCwxMjAwMCwyMDAwMCIgdHJhbnNjb2RlclZpZGVvUXVhbGl0aWVzPSIwLDEsMiwzLDQsNSw2LDcsOCw5LDEwLDExLDEyIiB0cmFuc2NvZGVyVmlkZW9SZXNvbHV0aW9ucz0iMTI4LDEyOCwxNjAsMjQwLDMyMCw0ODAsNzY4LDcyMCw3MjAsMTA4MCwxMDgwLDEwODAsMTA4MCIgdXBkYXRlZEF0PSIxNzk4MzU5NTc5IiB1cGRhdGVyPSIxIiB2ZXJzaW9uPSIxLjE4LjkuMjU3OC01MTNiMzgxYWYiIHZvaWNlU2VhcmNoPSIxIj4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJhY3Rpdml0aWVzIiB0aXRsZT0iYWN0aXZpdGllcyIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJidXRsZXIiIHRpdGxlPSJidXRsZXIiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0iY2hhbm5lbHMiIHRpdGxlPSJjaGFubmVscyIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJjbGllbnRzIiB0aXRsZT0iY2xpZW50cyIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJkZXZpY2VzIiB0aXRsZT0iZGV2aWNlcyIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJkaWFnbm9zdGljcyIgdGl0bGU9ImRpYWdub3N0aWNzIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9Imh1YnMiIHRpdGxlPSJodWJzIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIyIiBrZXk9ImxpYnJhcnkiIHRpdGxlPSJsaWJyYXJ5IiAvPgo8RGlyZWN0b3J5IGNvdW50PSIzIiBrZXk9ImxpdmV0diIgdGl0bGU9ImxpdmV0diIgLz4KPERpcmVjdG9yeSBjb3VudD0iMyIga2V5PSJtZWRpYSIgdGl0bGU9Im1lZGlhIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9Im1ldGFkYXRhIiB0aXRsZT0ibWV0YWRhdGEiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0ibmVpZ2hib3Job29kIiB0aXRsZT0ibmVpZ2hib3Job29kIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9InBsYXlRdWV1ZXMiIHRpdGxlPSJwbGF5UXVldWVzIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9InBsYXllciIgdGl0bGU9InBsYXllciIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJwbGF5bGlzdHMiIHRpdGxlPSJwbGF5bGlzdHMiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0icmVzb3VyY2VzIiB0aXRsZT0icmVzb3VyY2VzIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9InNlYXJjaCIgdGl0bGU9InNlYXJjaCIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJzZXJ2ZXIiIHRpdGxlPSJzZXJ2ZXIiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0ic2VydmVycyIgdGl0bGU9InNlcnZlcnMiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0ic3RhdGlzdGljcyIgdGl0bGU9InN0YXRpc3RpY3MiIC8+CjxEaXJlY3RvcnkgY291bnQ9IjEiIGtleT0ic3lzdGVtIiB0aXRsZT0ic3lzdGVtIiAvPgo8RGlyZWN0b3J5IGNvdW50PSIxIiBrZXk9InRyYW5zY29kZSIgdGl0bGU9InRyYW5zY29kZSIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJ1cGRhdGVyIiB0aXRsZT0idXBkYXRlciIgLz4KPERpcmVjdG9yeSBjb3VudD0iMSIga2V5PSJ1c2VyIiB0aXRsZT0idXNlciIgLz4KPC9NZWRpYUNvbnRhaW5lcj4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:32400/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "x-plex-protocol",
+      "1.0"
+     ],
+     [
+      "cache-control",
+      "no-cache"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "5430"
+     ],
+     [
+      "content-type",
+      "application/octet-stream"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:19:41 GMT"
+     ]
+    ],
+    "body": "AAABAAIAICAAAAEAIACoEAAAJgAAABAQAAABACAAaAQAAM4QAAAoAAAAIAAAAEAAAAABACAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAHx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//GmWi/xl8zP8ZfMz/GXzM/xl8zP8ZfMz/GXzM/xl7y/8eKTH/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8eLz3/GXvK/xl8zP8ZfMz/GXzM/xl8zP8ZfMz/GXzM/xlrq/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8cU3//GXzM/xl8zP8ZfMz/GXzM/xl9zf8Xgc//FoTR/xw+V/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8kKP8Ze8v/GXzM/xl8zP8Yfs3/F4LQ/xaG0/8VidX/FoPK/x8gIP8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xtWhf8ZfMz/GX3M/xeB0P8WhtP/FIrW/xOO2P8Skdr/GV6L/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HyAg/xl3wv8YgM//FoXS/xSK1f8Tjtj/EpLb/xCW3v8Qld3/Hisy/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HTxW/xeD0f8ViNT/E43Y/xKS2/8Qlt7/D5rh/w6e4/8Ufrj/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//GW+t/xSL1v8SkNr/EZXd/w+a4P8OnuP/DKLm/wul6P8bRFr/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8eKTL/FIvW/xGT2/8QmN//Dp3i/wyi5v8Lpun/Cqrr/w2b2/8fICD/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8ZXYn/EZXd/w+a4f8NoOT/C6Xo/wqp6/8Iru7/B7Hw/xRqkv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8gIP8Tis//Dpzi/wyi5v8Lp+n/Cazt/wex8P8GtfP/B7Lv/x0sNP8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xxBWP8OneP/DKPn/wqo6v8Iru7/B7Px/wW39f8Eu/f/Do/D/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xR9t/8MpOf/Cqnr/wiv7/8GtPL/Bbn2/wO9+P8Dvfj/GkVY/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hisz/w2g4/8Kquv/CK/v/wa18/8Euvb/A775/wO++f8Knc7/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8eKzP/DaDj/wqp6/8Ir+//BrTy/wW59v8Dvfn/A775/wqdzv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xR8t/8Mo+f/Cqjq/wiu7v8Hs/H/Bbf1/wS79/8Dvfj/GkVY/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8cQVj/Dpzi/wyi5v8Lp+n/Cazt/wex8P8GtfP/Bbj1/w6Mwf8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HyAg/xSJz/8PmuH/DaDk/wul6P8Kqev/CK7u/wex8P8Iru3/HSwz/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8ZXIn/EZPb/xCY3/8OneP/DKLm/wum6f8Kquv/Ca3t/xZnkf8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hiky/xSJ1P8SkNr/EZXd/w+a4P8OnuP/DKLm/wul6P8Ol9j/HyAg/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8Zbqz/FYjU/xON2P8Sktv/EJbe/w+a4f8OnuP/DaDl/xtDWv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HTxV/xiAz/8WhdL/FIrV/xOO2P8Sktv/EJbe/w+Z4P8Ve7b/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8gIP8Zd8L/GX3M/xeB0P8WhtP/FIrW/xOO2P8Skdr/EpDa/x4qMv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//G1aF/xl8zP8ZfMz/GH7N/xeC0P8WhtP/FYnV/xSM1/8ZXIn/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8kKP8Ze8v/GXzM/xl8zP8ZfMz/GX3N/xeBz/8WhNH/F37H/x8gIP8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HFN//xl8zP8ZfMz/GXzM/xl8zP8ZfMz/GXzM/xh+zf8dPVb/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x4vPf8Ze8r/GXzM/xl8zP8ZfMz/GXzM/xl8zP8ZfMz/Gmqq/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//GmWi/xl8zP8ZfMz/GXzM/xl8zP8ZfMz/GXzM/xl7y/8eKTH/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKAAAABAAAAAgAAAAAQAgAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAB8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//GmKd/xl8zP8ZfMz/GXvL/x00Rv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x4tOf8Ze8v/GHzM/xeBz/8Xc7H/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//G1qM/xeAz/8UitX/EZHa/xlPbv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x4mLP8Wgcr/EpHa/w+a4P8OmNr/Higt/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Gkxs/xCW3v8MoeX/Canr/xF1n/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8Sgbv/C6Xo/wev7/8FtvP/Gj5N/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//HDlK/wul6P8HsfD/A7v3/wqXxf8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xw5Sv8Lpef/B7Hw/wS69v8Kl8X/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8TgLr/C6Pm/wit7f8Gs/H/Gj1M/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8aS2v/EZTc/w2d4/8Lpej/E3Kd/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8eJiz/F37I/xON2P8Qlt7/D5TX/x4oLf8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//G1qM/xh+zf8VhtP/E43X/xpNbf8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hi05/xl7y/8ZfMz/GH3N/xhvrv8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/xpinf8ZfMz/GXzM/xl7y/8dNEb/Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8fHx//Hx8f/x8fH/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/identity",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:32400/identity",
+    "status": 200,
+    "headers": [
+     [
+      "x-plex-protocol",
+      "1.0"
+     ],
+     [
+      "content-type",
+      "text/xml;charset=utf-8"
+     ],
+     [
+      "content-length",
+      "188"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "cache-control",
+      "no-cache"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:19:41 GMT"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPE1lZGlhQ29udGFpbmVyIHNpemU9IjAiIGNsYWltZWQ9IjAiIG1hY2hpbmVJZGVudGlmaWVyPSJyZW1vdmVkIiB2ZXJzaW9uPSIxLjE4LjkuMjU3OC01MTNiMzgxYWYiPgo8L01lZGlhQ29udGFpbmVyPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Plex Media Server",
+     "1.18.9.2578"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "plex-unclaimed": "setup",
+    "plex-no-login": "not_applicable"
+   }
+  },
+  "note": "Plex Media Server 1.18.9 as started, reached from its own subnet: no account is signed in."
+ }
+}

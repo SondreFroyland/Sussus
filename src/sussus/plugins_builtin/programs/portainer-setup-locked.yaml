@@ -3,27 +3,30 @@ program: Portainer
 name: Portainer's set-up was never finished, and is locked for now
 severity: info
 description: >-
-  Portainer has no administrator, and nobody can become one at the moment: it locked itself after
+  Portainer has no administrator, and a visitor cannot become one now: it locked itself after
   waiting five minutes, or it asks for a token from its log. Before version 2.43 every restart
   opens it for another five minutes, and the first visitor then becomes administrator of the
   containers on the server.
 remediation: >-
   If Portainer is in use, restart it and make the administrator at once, from the server itself or
-  with the port closed to others. If it is not, remove it.
+  with the port closed to others. From version 2.43 the token is in its log. If it had an
+  administrator before, check that its data volume is mounted. If it is not in use, remove it.
 references:
   - https://docs.portainer.io/faqs/installing/your-portainer-instance-has-timed-out-for-security-purposes-error-fix
 nb:
   name: Oppsettet av Portainer ble aldri fullført, og er låst for øyeblikket
   description: >-
-    Portainer har ingen administrator, og ingen kan bli det akkurat nå: det låste seg etter å ha
+    Portainer har ingen administrator, og en besøkende kan ikke bli det nå: det låste seg etter å ha
     ventet i fem minutter, eller det ber om et token fra loggen sin. Før versjon 2.43 åpner hver
     omstart det i fem nye minutter, og den første besøkende blir da administrator over containerne
     på serveren.
   remediation: >-
     Er Portainer i bruk, starter du det på nytt og lager administratoren med en gang, fra selve
-    serveren eller mens porten er stengt for andre. Er det ikke i bruk, fjerner du det.
+    serveren eller mens porten er stengt for andre. Fra versjon 2.43 står tokenet i loggen. Hadde
+    det en administrator før, sjekker du at datavolumet er montert. Er det ikke i bruk, fjerner du
+    det.
 access: setup
-summary: Portainer says that it has no administrator, and that it lets nobody become one now.
+summary: Portainer says that it has no administrator, and a visitor cannot become one now.
 ask: [/api/users/admin/check, /api/settings/public]
 weak:
   - any
@@ -40,4 +43,5 @@ safe:
     - [status, 404]
     - [has, body, "No administrator account found"]
     - [at, /api/settings/public, [status, 200]]
+    - [at, /api/settings/public, [field, AuthenticationMethod]]
     - [at, /api/settings/public, [not, [json, RequiresSetupToken, true]]]

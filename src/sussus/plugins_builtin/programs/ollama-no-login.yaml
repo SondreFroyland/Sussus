@@ -9,8 +9,9 @@ description: >-
   machine for their own models, and can upload, replace and delete models. That can be meant on a
   network of your own, but every device and guest there can do the same.
 remediation: >-
-  Let it listen on the machine itself only (OLLAMA_HOST=127.0.0.1), close the port to everyone but
-  the programs that use it, or put it behind a proxy that asks for a login.
+  Let it listen on the machine itself only (OLLAMA_HOST=127.0.0.1; for a container, publish the
+  port on 127.0.0.1 instead), close the port to everyone but the programs that use it, or put it
+  behind a proxy that asks for a login on every path.
 references:
   - https://docs.ollama.com/faq
 nb:
@@ -20,10 +21,13 @@ nb:
     maskinen til sine egne modeller, og kan laste opp, bytte ut og slette modeller. Det kan være
     meningen på ditt eget nettverk, men alle enheter og gjester der kan gjøre det samme.
   remediation: >-
-    La det bare lytte på selve maskinen (OLLAMA_HOST=127.0.0.1), steng porten for alle andre enn
-    programmene som bruker det, eller sett det bak en proxy som ber om innlogging.
+    La det bare lytte på selve maskinen (OLLAMA_HOST=127.0.0.1; for en container åpner du heller
+    porten bare på 127.0.0.1), steng porten for alle andre enn programmene som bruker det, eller
+    sett det bak en proxy som ber om innlogging på alle stier.
 access: open
 summary: Ollama's API answered without a login.
-ask: /api/version
-weak: [all, [status, 200], [field, version]]
+# HEAD: whether the list of models would be shown, without the names in it. A proxy can let the
+# start page and the version through and ask for a login for the rest.
+ask: [/api/version, HEAD /api/tags]
+weak: [all, [status, 200], [field, version], [at, HEAD /api/tags, [status, 200]]]
 safe: null  # it has no closed state of its own

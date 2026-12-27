@@ -5,22 +5,27 @@ severity: high
 cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306]
 description: >-
-  Home Assistant offers the login "Trusted Networks" to the address the scan ran on. Everyone on
-  that network can pick a user and log in without a password.
+  Home Assistant offers the login "Trusted Networks" to the address the scan ran on. Whoever comes
+  from an address on its list can pick a user and log in without a password. The setting
+  trusted_users may limit which users that is.
 remediation: >-
   Remove the trusted_networks provider from auth_providers in configuration.yaml, or keep only the
-  addresses that must have it, and restart. Never list the address of a proxy: that lets in
+  addresses that must have it, and restart. If a proxy stands in front of Home Assistant, add it to
+  the trusted proxies: a proxy on the list that Home Assistant does not know as one can let in
   everyone behind it.
 references:
   - https://www.home-assistant.io/docs/authentication/providers/
 nb:
   name: Home Assistant lar skannerens nettverk logge inn uten passord
   description: >-
-    Home Assistant tilbyr innloggingen "Trusted Networks" til adressen skanningen kjørte på. Alle
-    på det nettverket kan velge en bruker og logge inn uten passord.
+    Home Assistant tilbyr innloggingen "Trusted Networks" til adressen skanningen kjørte på. Den
+    som kommer fra en adresse på listen, kan velge en bruker og logge inn uten passord.
+    Innstillingen trusted_users kan begrense hvilke brukere det gjelder.
   remediation: >-
     Fjern trusted_networks fra auth_providers i configuration.yaml, eller behold bare adressene som
-    må ha det, og start på nytt. Sett aldri opp adressen til en proxy: da slipper alle bak den inn.
+    må ha det, og start på nytt. Står det en proxy foran Home Assistant, må den legges til som
+    klarert proxy (trusted proxies): en proxy på listen som Home Assistant ikke kjenner som proxy,
+    kan slippe inn alle bak den.
 access: open
 summary: Home Assistant offers the visitor a login without a password (trusted networks).
 ask: /auth/providers

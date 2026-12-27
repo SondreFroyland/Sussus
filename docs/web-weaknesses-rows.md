@@ -1,7 +1,8 @@
 # The rows for the weakness checks (P3)
 
-Status: **approved 2026-12-27**; P3a is being built. The design, and the questions for the owner, are in
-[`web-weaknesses.md`](web-weaknesses.md). This file is for whoever builds the rows.
+Status: **approved 2026-12-27**. P3a is built, and its table says what the checks do now; the exact conditions are
+in `src/sussus/plugins_builtin/programs/`. P3b is still the plan. The design, and the questions for the owner, are
+in [`web-weaknesses.md`](web-weaknesses.md).
 
 *Extra* is requests beyond what `web-product` sends. *As shipped* is a program just started from its container
 image: *open* until someone changes a setting, *set-up* until someone finishes the set-up, *closed* unless someone
@@ -21,39 +22,39 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 
 | Program | Weak when | Weak answer | Safe answer | Extra | Severity | As shipped | Marks |
 |---|---|---|---|---|---|---|---|
-| Sonarr | no login | `/` 200 with the title `Sonarr` (3.x has no `window.Sonarr` there) | `/` redirects to `/login`, or 401 | 0 | Critical | open | S |
-| Radarr | no login | `/` 200 with the title `Radarr`, and `window.Radarr` | the same | 0 | Critical | open | |
-| Prowlarr | no login | `/` 200 with the title `Prowlarr`, and `window.Prowlarr` | the same | 0 | Critical | open | |
-| SABnzbd | set-up not finished | `/` redirects to `/wizard` (4.0.3: `/sabnzbd/wizard/`; not followed) | `/` redirects to `/login` (4.0.3: `/sabnzbd/login/`), or is the program | 0 | High | set-up | |
-| SABnzbd | no password | `/` is the program | `/` redirects to `/login` (4.0.3: `/sabnzbd/login/`) | 0 | High | open after set-up | S |
+| Sonarr | no login | `/` 200 with the title `Sonarr`, and `window.Sonarr` or `/initialize.js` | `/` redirects to `/login`, or 401 | 0 | Critical | open | |
+| Radarr | no login | the same with `Radarr` | the same | 0 | Critical | open | |
+| Prowlarr | no login | the same with `Prowlarr` | the same | 0 | Critical | open | |
+| SABnzbd | set-up not finished | `/` redirects to `/wizard` (4.0.3: `/sabnzbd/wizard/`; not followed) | `/` redirects to `/login`, or is the program | 0 | High | set-up | |
+| SABnzbd | asks for no password | `/` is the program | `/` redirects to `/login` | 0 | High | open after set-up | S |
 | qBittorrent | the scanner's network needs no login | `/` is the program (`id="desktop"`) | `/` is the login form (`id="loginform"`) | 0 | High | closed | S |
-| Transmission | no password | `/transmission/web/` 200 | 401, or 403 with an address list | 0 | Critical | open (linuxserver) | |
+| Transmission | no password | `/` redirects to `/web/`, or that page is Transmission's | 401 with its realm, or 403 with an address list | 0 | Critical | open (linuxserver) | |
 | Jellyfin | set-up not finished | `/System/Info/Public`: `StartupWizardCompleted` false | the same field true | 0 | Critical | set-up | |
-| Plex | belongs to no account | `/` 200 with `myPlexSigninState="none"` | `/` 401, or 200 with another `myPlexSigninState` | 0 | High | set-up | S |
+| Plex | belongs to no account | `/` 200 with `myPlexSigninState="none"` | `/identity`: `claimed="1"` | 1 | High | set-up | S |
 | Plex | the scanner's network needs no login | `/` 200, `myPlexSigninState` not `none` | `/` 401 | 0 | High | closed | C P S |
 | Home Assistant | no owner yet | `/api/onboarding`: step `user` not done | step `user` done, or 404 | 1 | Critical | set-up | |
-| Home Assistant | the scanner's network needs no password | `/auth/providers` lists `trusted_networks` | the list without it | 1 | High | closed | C |
+| Home Assistant | the scanner's network needs no password | `/auth/providers` lists `trusted_networks` | the list without it | 1 | High | closed | |
 | Pi-hole 6 | no password | `/api/auth`: `session.valid` true | 401, `session.valid` false | 1 | Critical | closed | V |
-| Pi-hole 5 | no password | `/admin/` 200 | redirect to `login.php` | 0 by name, 1 by address | Critical | closed | L V |
-| AdGuard Home | no users, so no login | `/control/status` 200 with `protection_enabled` | 401 | 1 | Critical | closed | S |
+| Pi-hole 5 or older | no password | `/admin/` 200 with the link to its settings | redirect to `login.php`, or 200 with the link to log in | 0 by name, 1 by address | Critical | closed | L V |
+| AdGuard Home | no users, so no login | `/control/status` 200 with `protection_enabled` | 401 or 403, and `/` redirects to `/login.html` | 1 | Critical | closed | S |
 | Syncthing | no password | `/meta.js`: `authenticated` true (1.23: `/` 200) | 403 (1.23: 401 on `/`) | 1 | Critical | open | K S V |
-| File Browser | login switched off | `/`: `NoAuth` true | `NoAuth` false, and `AuthMethod` not `proxy` | 0 | Critical | closed | |
+| File Browser | login switched off | `/`: `NoAuth` true | `NoAuth` false, `LoginPage` true, and `AuthMethod` not `proxy` | 0 | Critical | closed | |
 | Portainer | no administrator yet | `/api/users/admin/check` 404 with its message, and `/api/settings/public` without `RequiresSetupToken` true | 204 | 2 | Critical | before 2.43.0: open for 5 minutes after every start | |
-| Portainer | set-up not finished, but locked, or a token is needed | `/api/users/admin/check` 303, or 404 with the token field true | 204 | 1 or 2 | Info | the rest of the time, until set up | C |
-| Uptime Kuma 2 | set-up not started | `/` redirects to `/setup-database` | redirect to `/dashboard` (says nothing of an administrator) | 0 | Critical | set-up | C |
-| Uptime Kuma | login switched off | HEAD `/metrics` 200, `text/plain` | 401 | 1 | Critical | closed | |
-| Node-RED | no login | `/settings` 200 without the field `user`, or anonymous with permissions `*` | 401, or anonymous with permissions `read` | 0 | Critical | open | |
-| Heimdall | administrator without a password | `/settings` 200 | redirect to `/login` | 1 | High | open | C |
-| Vaultwarden | admin page without a token | `/admin` has `id="config-block"` | the token form, "admin panel is disabled", or 404 | 1 | Critical | closed | S |
-| Nextcloud | set-up not finished | `/status.php`: `installed` false, and `/` loads `core-install.js` | `installed` true | 0 | Critical | set-up | |
-| Calibre-Web | set-up not finished, default password likely in use | `/` redirects to `/admin/dbconfig` | `/` redirects to `/login`, or is the library | 0 | High | set-up | P |
-| Dozzle | no login | `authProvider` `none` (4.x: `authorizationNeeded` false) | another provider, or true | 0 | High | open | S |
-| Dozzle | the same, with a shell or actions | `none`, and `enableShell` or `enableActions` true | both false, or another provider | 0 | Critical | closed | S V |
+| Portainer | set-up not finished, but locked, or a token is needed | `/api/users/admin/check` 303, or 404 with the token field true | 204, or open (the row above) | 1 or 2 | Info | the rest of the time, until set up | |
+| Uptime Kuma 2 | set-up not started | `/` redirects to `/setup-database` | redirect to `/dashboard` (says nothing of an administrator), or a status page | 0 | Critical | set-up | |
+| Uptime Kuma | login switched off | HEAD `/metrics` 200, `text/plain; version=0.0.4` | 401 with `WWW-Authenticate: Basic`, and a start page from 1.17 or later | 1 | Critical | closed | |
+| Node-RED | no login | `/settings` 200 without the field `user`, or anonymous with a permission to write (`*`, `write`, `flows.write`) | 401, or anonymous with permissions `read` | 0 | Critical | open | |
+| Heimdall | administrator without a password | `/settings` 200 with the link to Users, which only the administrator's page has | redirect to `/login`, and that link on the start page or the login page | 1 | High | open | |
+| Vaultwarden | admin page without a token | `/admin` has `id="config-block"` | the token form, or "The admin panel is disabled, please configure ..." | 1 | Critical | closed | S |
+| Nextcloud | set-up not finished | `/status.php`: `installed` false, and `/` loads the installer's script | `installed` true, or 400 with code 15 (asked by a name it does not know) | 0 | Critical | set-up | S |
+| Calibre-Web | set-up looks unfinished, default password likely in use | `/` redirects to `/admin/dbconfig`, and the page has no guest and no link to register | `/` redirects to `/login`, or is the library | 0 | High | set-up | P |
+| Dozzle | no login | `authProvider` `none` (5.0, 5.1 and 4: `authorizationNeeded` false) | another provider, `authorizationNeeded` true, or the redirect to its login page | 0 | High | open | S |
+| Dozzle | the same, with a shell or actions | no login, and `enableActions`, or `enableShell` where the shell is not refused, true | neither on, or a login | 0 | Critical | closed | S V |
 | Grafana | anyone can read | not signed in, and `orgRole` `Viewer` | redirect to `/login`, or `orgRole` empty | 0 | Medium | closed | S |
-| Grafana | anyone is administrator or editor | `orgRole` `Admin` or `Editor` | any other value of `orgRole`, or the redirect | 0 | Critical | closed | S |
-| Traefik | dashboard and API can be read | `/api/version` 200 | 401 on `/api/version` | 0 | Medium | closed | |
-| Traefik | anyone can add routes | `/api/http/routers` lists `rest@internal` | the list without it, or 401 | 1 | High | closed | C S |
-| Ollama | reachable (it has no login) | `/api/version` 200 | none | 0 | High | open | N |
+| Grafana | anyone is administrator or editor | `orgRole` `Admin` or `Editor` | `Viewer`, `None` or empty, or the redirect | 0 | Critical | closed | S |
+| Traefik | dashboard and API can be read | `/api/version` 200 | 401 or 403 on `/api/version` | 0 | Medium | closed | |
+| Traefik, from 2.1 | anyone can add routes | `/api/http/services/rest@internal`: `usedBy` has `rest@internal` | 404 "service not found", or nothing in `usedBy` | 1 | High | closed | S V |
+| Ollama | reachable (it has no login) | `/api/version` and HEAD `/api/tags` 200 | none | 1 | High | open | N |
 
 ## P3b: development, operations and office programs (38)
 
@@ -128,19 +129,36 @@ Notes:
   tells.
 - **Titles and texts** were seen in English only. Where a page has a sign that is not text for people, the row uses
   that.
-- **Not run yet, and needed before the row is written:** HEAD `/metrics` on an Uptime Kuma that asks for a login
-  (GET gave 401), Keycloak 20 with an administrator, and whether Sussus still names a Plex that answers 401 on `/`.
+- **Not run yet, and needed before the row is written:** Keycloak 20 with an administrator.
+
+Seen while P3a was built:
+
+- **Uptime Kuma:** HEAD `/metrics` answers 401 when it asks for a login, and in 1.10 and 1.12 also when the login is
+  off. So 401 is safe only with a start page that 1.17 and later have; 1.13 to 1.16 give "cannot tell". Once its
+  database is chosen, nothing says whether it has an administrator.
+- **Plex** without an account answers 401 to other networks too, so 401 says nothing. `/identity` does. Sussus names a
+  Plex that answers 401 on `/`.
+- **Pi-hole 5** answers `/api/auth` with 404, or with its start page: no JSON, so the row for version 6 cannot be
+  fooled by it.
+- **Dozzle** 5.2 to 5.8 says that it has no provider also when a user name and a password are set. Versions 6 to 10
+  name no provider on the login page. Version 5 has actions and no shell.
+- **Traefik:** the router `rest@internal` is missing both when the REST provider is closed and when the owner's own
+  open route leads to it. The service of that name tells them apart. Version 2.0 shows neither.
+- **Node-RED** whose `default` user has only the permission `write` answers 401 on `/settings`, and is called safe
+  although a visitor can change the flows. No GET tells.
+- **Ollama:** HEAD `/api/tags` is asked as well, since a proxy can let `/api/version` through and guard the rest.
+- **Calibre-Web** in use that did not find its library when it started looks like a new one.
 
 ## Recognition that must come first
 
-- **When they ask for a login:** Sonarr, Radarr, Prowlarr (titles `Login - Sonarr` and so on, or a 401 whose realm
-  is the program's name) and AdGuard Home 1.0.3.
+Done in P3a: Sonarr, Radarr and Prowlarr when they ask for a login and in older versions, AdGuard Home 1.0's login,
+the start page of Pi-hole 4 and 5 by address, Transmission and Plex when they refuse the visitor, Uptime Kuma behind
+a status page, Traefik 1.7, qBittorrent 4.1 and with VueTorrent, SABnzbd when it refuses the name or the network,
+and the ports 9696, 19999 and 5540. Left for P3b:
+
 - **Before they are set up:** WordPress, Drupal and Joomla. The redirect from `/` names them.
 - **After they are set up:** WordPress and Joomla, by their generator tag, as `web-app-versions` reads it today.
   Without this the safe answer is never seen, and a finding never closes.
-- **Pi-hole 5** answers 403 on `/` by address. If it cannot be named there, the row works by name only.
-- **Ports** that are asked only when Nmap calls them HTTP: 9696 (Prowlarr), 19999 (Netdata) and 5540 (Redis
-  Insight).
 - **Redis Insight 2.42.0** has another title (`RedisInsight`).
 - **Vault 2.2.3** sends an empty page to a client that does not take compressed answers.
 

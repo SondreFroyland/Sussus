@@ -35,6 +35,7 @@ weak:
   - [status, 404]
   - [has, body, "No administrator account found"]
   - [at, /api/settings/public, [status, 200]]
+  - [at, /api/settings/public, [field, AuthenticationMethod]]
   - [at, /api/settings/public, [not, [json, RequiresSetupToken, true]]]
 safe: [status, 204]
 unless: [portainer-setup-locked]

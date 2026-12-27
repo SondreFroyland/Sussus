@@ -1,0 +1,111 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.9",
+ "hostnames": [],
+ "service": {
+  "port": 7878,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:7878/",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:11:52 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Radarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.9:7878/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:11:52 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Radarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Radarr",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "radarr-no-login": "safe"
+   }
+  },
+  "note": "Radarr 4.7.5 with a login by Basic (401), after a restart"
+ }
+}

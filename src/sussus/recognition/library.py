@@ -73,7 +73,7 @@ class Recogniser:
     when: Condition
 
 
-def _header_name(name: str) -> str:
+def header_name(name: str) -> str:
     """``x-jenkins`` as Go writes it, which is what the templates were written against."""
     return "-".join(word.capitalize() for word in name.split("-"))
 
@@ -85,7 +85,7 @@ class Page:
         self.status = answer.status
         most = MAX_REDIRECT_PAGE if 300 <= answer.status < 400 else MAX_PAGE
         body = answer.body[: 4 * most].decode("utf-8", "replace")[:most]
-        header = "\n".join(f"{_header_name(k)}: {v}" for k, v in answer.headers)[:MAX_PAGE]
+        header = "\n".join(f"{header_name(k)}: {v}" for k, v in answer.headers)[:MAX_PAGE]
         title = _TITLE.search(body)
         self._parts = {
             "title": title.group(1) if title else "",

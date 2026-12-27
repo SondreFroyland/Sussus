@@ -1,8 +1,8 @@
 # Recognising web products and their versions (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question answered as recommended (section 10).
-**P1 and P2 are built** (sections 11 and 12). P3 has a proposed note of its own,
-[`web-weaknesses.md`](web-weaknesses.md); P4 is not started. Sections 1, 2 and 4 to 10 are the design as approved,
+**P1 and P2 are built** (sections 11 and 12). P3 has a note of its own,
+[`web-weaknesses.md`](web-weaknesses.md), and its first part, P3a, is built; P4 is not started. Sections 1, 2 and 4 to 10 are the design as approved,
 except that the table in section 4 follows what has been seen since, and that section 7 points to the new note.
 
 Sussus can look up more than 450,000 CVEs in its local database, but only for products it can name.
@@ -207,7 +207,7 @@ the final set used at most 0.08 s.
 |---|---|---|
 | P1 | Import script, data file, `web-product` with names only, the rows' page texts included | Recordings of all 34 programs' start pages: at least 30 named, none wrong; the 28 pages in the fixtures give no wrong name |
 | P2 | Version table, matching, summary in the report, schema 7 and the diff rule | A recording for each row; the lab finds Grafana, Gitea, Vaultwarden and Nextcloud with the right version, and a twin whose version path is blocked stays "not re-tested" in the diff |
-| P3 | Weakness checks per product | [`web-weaknesses.md`](web-weaknesses.md), proposed |
+| P3 | Weakness checks per product | [`web-weaknesses.md`](web-weaknesses.md), approved; P3a built |
 | P4 | New CVEs on known products without a new scan | Needs its own note |
 
 - **Lab:** a new family `lab/compose.d/products.yml`, `.200`-`.205`. TeamCity and the other large images

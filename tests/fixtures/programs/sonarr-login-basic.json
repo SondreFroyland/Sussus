@@ -1,0 +1,183 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.4",
+ "hostnames": [],
+ "service": {
+  "port": 8989,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:8989/",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:06:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Sonarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:8989/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:06:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Sonarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/initialize.json",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:8989/initialize.json",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:06:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Sonarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/initialize.js",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:8989/initialize.js",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:06:27 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Sonarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Sonarr",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "sonarr-no-login": "safe"
+   }
+  },
+  "note": "Sonarr 4.0.20 with a login by Basic (401), chosen in the settings"
+ }
+}

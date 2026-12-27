@@ -3743,3 +3743,18 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **Three versions more:** n8n 3 (Base64 on its start page), RabbitMQ 4 and Alertmanager.
 
 **Checked.** All names exist in a synced database (`test_vulndb_real.py`, run in a cloud session). The newest n8n, RabbitMQ, Alertmanager, Nexus, ownCloud, Roundcube, Traefik, File Browser and pgAdmin get no match under their new names. Still missed: CVE-2023-49103 (KEV), in an ownCloud app whose version ownCloud does not show.
+
+### Checks of one recognised web program each, P3a (2026-12-27)
+
+**Why.** 21 installations of 16 programs were scanned. 17 stood open to a stranger, and the report called 15 of those "most likely not vulnerable". Design and the owner's answers: `docs/web-weaknesses.md`; the rows: `docs/web-weaknesses-rows.md`.
+
+- **A check is a YAML row** in `plugins_builtin/programs/`, run by `plugins/programs.py`. It belongs to the category `web` and runs by default. 33 rows for 24 programs, so 90 checks.
+- **`weak` and `safe` are both written down.** An answer that fits neither, or both, is "cannot tell" and a coverage gap. Only a safe answer closes an older finding.
+- **A second round after `web-product`**, on the pages it fetched, once per name the program was seen at. At most two more fixed paths, GET or HEAD, each through `request_refusal`; a 401 or 403 stops further ones unless the row says that its path has a login of its own. The limits of `web-product` (60 requests, 30 seconds) cover both rounds.
+- **The evidence is Sussus's own words**: which sign fitted, never a piece of the answer. Sonarr's start page holds its API key, Vaultwarden's admin page the SMTP password. `--record-dir` leaves out the answers of such paths (`secret` in the rows and in `recognition/products.py`) unless `--record-secrets` is given, and its files are readable by the user only.
+- **The name asked is part of the finding's id.** Two programs behind one port differ only by it, and a safe answer from one must not close the finding of the other.
+- **Store schema 8**, table `web_programs`: the program, the status of its start page and what every check answered, per name. The report's table of programs lists every recognised program with its access.
+- **Diff rule "401 on the start page"** for Syncthing before 1.26 (`login_covers_all`; Alertmanager and Mailpit follow in P3b): with a login, every page answers 401, the program is no longer recognised, and the finding would never close. For others a 401 proves nothing: a proxy can guard the pages and leave the API open.
+- **A set-up that was never finished is Critical** (the owner's choice), and the text says that a new program holds nothing yet.
+- **Programs with a published default password** get a line in the Info finding. Sussus never tries it.
+

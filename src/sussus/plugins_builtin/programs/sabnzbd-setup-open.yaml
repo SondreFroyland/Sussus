@@ -5,29 +5,34 @@ severity: high
 cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306, CWE-1188]
 description: >-
-  SABnzbd still starts with its set-up wizard. Until that is finished every page is open, the
-  settings included: anyone let in can read the API key and choose which scripts it runs. By
-  default SABnzbd lets in local networks only. A new program holds nothing yet; one that was in
-  use can end up here if it loses its configuration.
+  SABnzbd still starts with its set-up wizard, as it does until a news server is entered, and it
+  asks for no password. Every page is open, the settings included: anyone it lets in can read the
+  API key and have it run a script that is on the server. By default it lets in local networks
+  only. A new program holds nothing yet; one that was in use can end up here if it loses its
+  configuration.
 remediation: >-
-  Finish the wizard, then set a user name and a password under Config, General: the wizard does
-  not ask for them. If SABnzbd is not in use, remove it.
+  Finish the wizard, then set SABnzbd Username and SABnzbd Password under Config, General,
+  Security: the wizard does not ask for them. If SABnzbd is not in use, remove it.
 references:
-  - https://sabnzbd.org/wiki/configuration/4.5/general
+  - https://sabnzbd.org/wiki/configuration/5.2/general
 nb:
   name: Oppsettet av SABnzbd ble aldri fullført
   description: >-
-    SABnzbd starter fortsatt med oppsettsveiviseren. Til den er fullført, står alle sidene åpne,
-    også innstillingene: den som slipper inn, kan lese API-nøkkelen og velge hvilke skript
-    programmet kjører. Som standard slipper SABnzbd bare inn lokale nettverk. Et nytt program har
-    ingenting i seg ennå; et program som var i bruk, kan havne her hvis det mister oppsettet sitt.
+    SABnzbd starter fortsatt med oppsettsveiviseren, slik det gjør til en nyhetsserver er lagt
+    inn, og ber ikke om passord. Alle sidene står åpne, også innstillingene: den som slipper
+    inn, kan lese API-nøkkelen og få SABnzbd til å kjøre et skript som ligger på serveren. Som
+    standard slipper SABnzbd bare inn lokale nettverk. Et nytt program har ingenting i seg ennå;
+    et program som var i bruk, kan havne her hvis det mister oppsettet sitt.
   remediation: >-
-    Fullfør veiviseren, og sett deretter brukernavn og passord under Config, General: veiviseren
-    spør ikke om dem. Fjern SABnzbd hvis det ikke er i bruk.
+    Fullfør veiviseren, og sett deretter SABnzbd Username og SABnzbd Password under Config,
+    General, Security: veiviseren spør ikke om dem. Fjern SABnzbd hvis det ikke er i bruk.
 access: setup
 summary: SABnzbd sent the visitor to its set-up wizard.
 weak: [redirect, '/wizard/?(\?|$)']
 safe:
   - any
   - [redirect, '/login/?(\?|$)']
-  - [all, [status, 200], [has, body, "SABnzbd</title>"], [has, body, glitter.css]]
+  - - all
+    - [status, 200]
+    - [has, body, 'data-bind="text: title">SABnzbd</title>']
+    - [has, body, glitter.css]

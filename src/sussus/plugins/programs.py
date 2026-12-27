@@ -57,7 +57,7 @@ from sussus.plugins.context import check_path
 from sussus.plugins.yaml_plugin import safe_regex
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.recognition.library import HEADER_PARTS as HEADERS
-from sussus.recognition.library import WHOLE_PARTS, Condition, Page, holds
+from sussus.recognition.library import WHOLE_PARTS, Condition, Page, header_name, holds
 from sussus.recognition.pages import redirect_target
 from sussus.recognition.products import secrets_of
 from sussus.scope.guard import OutOfScopeError, PermitError
@@ -268,6 +268,9 @@ def _check_condition(c: object, places: Sequence[str], inside: bool = False) -> 
             safe_regex(rest[1])
         if op == "hasi" and rest[1] != rest[1].lower():
             raise ValueError(f"write the text of hasi in lower case: {rest[1]!r}")
+        named = re.match(r"([A-Za-z0-9-]+):", rest[1]) if rest[0] == "header" else None
+        if op == "has" and named and named[1] != header_name(named[1]):
+            raise ValueError(f"the header is compared as {header_name(named[1])}: {rest[1]!r}")
     else:
         raise ValueError(f"not a condition: {c!r}")
 
@@ -420,7 +423,10 @@ def _in_order(checks: Iterable[ProgramCheck]) -> list[ProgramCheck]:
 
 def _asked(view: _View, spec: ProgramSpec) -> list[str]:
     """What the check went by: each path with the status it answered."""
-    out = [f"GET / answered {view.site.pages[0][1].status}"]
+    pages = view.site.pages
+    out = [f"GET / answered {pages[0][1].status}"]
+    if len(pages) > 1:  # not where it led: the target wrote that
+        out.append(f"the page it led to answered {pages[-1][1].status}")
     for place in spec.ask:
         answer = view.site.answers.get(place) or next(
             (a for path, a in view.site.pages if path == place), None

@@ -1,0 +1,151 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.13",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:04:53 GMT"
+     ],
+     [
+      "connection",
+      "keep-alive"
+     ],
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-length",
+      "1973"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self';"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "set-cookie",
+      "QBT_SID_8080=removed; HttpOnly; SameSite=Lax; expires=Sun, 27-Dec-2026 09:04:53 GMT; path=/"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KICA8aGVhZD4KICAgIDxtZXRhIGNoYXJzZXQ9IlVURi04IiAvPgogICAgPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9ImluaXRpYWwtc2NhbGU9MSwgbWluaW11bS1zY2FsZT0xLCB2aWV3cG9ydC1maXQ9Y292ZXIsIHdpZHRoPWRldmljZS13aWR0aCIgLz4KICAgIDxtZXRhIG5hbWU9ImRlc2NyaXB0aW9uIiBjb250ZW50PSJWdWVUb3JyZW50IiAvPgogICAgPG1ldGEgbmFtZT0iYXBwbGUtbW9iaWxlLXdlYi1hcHAtc3RhdHVzLWJhci1zdHlsZSIgY29udGVudD0iYmxhY2siIC8+CiAgICA8bWV0YSBuYW1lPSJhcHBsZS1tb2JpbGUtd2ViLWFwcC1jYXBhYmxlIiBjb250ZW50PSJ5ZXMiIC8+CiAgICA8bWV0YSBuYW1lPSJtb2JpbGUtd2ViLWFwcC1jYXBhYmxlIiBjb250ZW50PSJ5ZXMiIC8+CiAgICA8bWV0YSBuYW1lPSJ0aGVtZS1jb2xvciIgY29udGVudD0iIzAwMCIgLz4KICAgIDxtZXRhIG5hbWU9InJvYm90cyIgY29udGVudD0ibm9pbmRleCwgbm9mb2xsb3ciIC8+CgogICAgPHRpdGxlPlZ1ZVRvcnJlbnQ8L3RpdGxlPgoKICAgIDxzY3JpcHQgc3JjPSJnbG9iYWxFcnJvckhhbmRsZXIuanMiPjwvc2NyaXB0PgoKICAgIDxsaW5rIHJlbD0iaWNvbiIgaHJlZj0iZmF2aWNvbi5pY28iIHNpemVzPSI0OHg0OCI+CiAgICA8bGluayByZWw9Imljb24iIGhyZWY9Imljb24uc3ZnIiBzaXplcz0iYW55IiB0eXBlPSJpbWFnZS9zdmcreG1sIj4KICAgIDxsaW5rIHJlbD0iYXBwbGUtdG91Y2gtaWNvbiIgaHJlZj0iYXBwbGUtdG91Y2gtaWNvbi0xODB4MTgwLnBuZyI+CiAgICA8bGluayByZWw9ImRucy1wcmVmZXRjaCIgaHJlZj0iaHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0Ij4KICAgIDxzY3JpcHQgdHlwZT0ibW9kdWxlIiBjcm9zc29yaWdpbiBzcmM9Ii4vYXNzZXRzL2luZGV4LURQQjB0VVg0LmpzIj48L3NjcmlwdD4KICAgIDxsaW5rIHJlbD0ibW9kdWxlcHJlbG9hZCIgY3Jvc3NvcmlnaW4gaHJlZj0iLi9hc3NldHMvcm9sbGRvd24tcnVudGltZS1EZDQwNE9nMi5qcyI+CiAgICA8bGluayByZWw9Im1vZHVsZXByZWxvYWQiIGNyb3Nzb3JpZ2luIGhyZWY9Ii4vYXNzZXRzL3Z1ZS1DZUJvRGwwQi5qcyI+CiAgICA8bGluayByZWw9Im1vZHVsZXByZWxvYWQiIGNyb3Nzb3JpZ2luIGhyZWY9Ii4vYXNzZXRzL3Z1ZXRpZnktRGl4cFRZY1EuanMiPgogICAgPGxpbmsgcmVsPSJtb2R1bGVwcmVsb2FkIiBjcm9zc29yaWdpbiBocmVmPSIuL2Fzc2V0cy9zdG9yZXMtb094SkhDNGUuanMiPgogICAgPGxpbmsgcmVsPSJtb2R1bGVwcmVsb2FkIiBjcm9zc29yaWdpbiBocmVmPSIuL2Fzc2V0cy9fcGx1Z2luLXZ1ZV9leHBvcnQtaGVscGVyLUJETk16RzJzLmpzIj4KICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgY3Jvc3NvcmlnaW4gaHJlZj0iLi9hc3NldHMvdnVlLUJLYjV0WF80LmNzcyI+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGNyb3Nzb3JpZ2luIGhyZWY9Ii4vYXNzZXRzL3Z1ZXRpZnktRFYxTjJ1RU8uY3NzIj4KICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgY3Jvc3NvcmlnaW4gaHJlZj0iLi9hc3NldHMvaW5kZXgtQ0ZQczAxbG0uY3NzIj4KICA8bGluayByZWw9Im1hbmlmZXN0IiBocmVmPSIuL21hbmlmZXN0LndlYm1hbmlmZXN0IiBjcm9zc29yaWdpbj0idXNlLWNyZWRlbnRpYWxzIj48c2NyaXB0IGlkPSJ2aXRlLXBsdWdpbi1wd2E6cmVnaXN0ZXItc3ciIHNyYz0iLi9yZWdpc3RlclNXLmpzIj48L3NjcmlwdD48L2hlYWQ+CgogIDxib2R5PgogICAgPG5vc2NyaXB0PgogICAgICA8c3Ryb25nPldlJ3JlIHNvcnJ5IGJ1dCBWdWV0b3JyZW50IGRvZXNuJ3Qgd29yayBwcm9wZXJseSB3aXRob3V0IEphdmFTY3JpcHQgZW5hYmxlZC4gUGxlYXNlIGVuYWJsZSBpdCB0byBjb250aW51ZS48L3N0cm9uZz4KICAgIDwvbm9zY3JpcHQ+CiAgICA8ZGl2IGlkPSJhcHAiPjwvZGl2PgogIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8080/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:04:53 GMT"
+     ],
+     [
+      "connection",
+      "keep-alive"
+     ],
+     [
+      "cache-control",
+      "private, max-age=604800"
+     ],
+     [
+      "content-length",
+      "636"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self';"
+     ],
+     [
+      "content-type",
+      "image/vnd.microsoft.icon"
+     ],
+     [
+      "set-cookie",
+      "QBT_SID_8080=removed; HttpOnly; SameSite=Lax; expires=Sun, 27-Dec-2026 09:04:53 GMT; path=/"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ]
+    ],
+    "body": "AAABAAEAMDAAAAEACABmAgAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAwAAAAMAgGAAAAVwL5hwAAAAlwSFlzAAAD6AAAA+gBtXtSawAAAhhJREFUeJztmjFrwkAUx139PPkAjl1ukY6dOgoupdDBRYKToODm4iJkEOog2SxCoIN0sEOlgVKKk7R7wfmVBwZsyXt3udwlOemDB6KY/H939/553KUmWjc1l7OWfACAOgD4ABBDdSM+aqz/AjiKr7LwvxEnEAkAUrkW/imAS6OfRHwK4GSIf4CqA+y+PmG136Ym/mYiXt8+IFpvUlN2DynA3VMAjbCbmsH7Y27x0XoD3sVVajavb+H7cKguAI6uR4jHVJnh0gBwZHGEPUI8zoxKlAbQ7vRJ8ePpXPk6pQD0RhNSfLvTz3StwgFmi2Wuoi0VgHMcT7FoSwOQOU6kWLSlAMgcZ7ZYaokvDIBznN5ooi2+EADOcXSKtlAAmeOY6KWELQCZ42ADZyKEDQCZ4+QpWusAMsehinY8nWtZrHEAznGoNiFilpusLzIKoOM4O2a5qfRFxgA4x6HaBG65NRUt1giAzHGoNcwtt52ixeYGkDkOtYZ1i9Y4AOc4NorWKEBrONBqE3DW8EGWllnDGoCpLZdSAHR7+0oAUG0C1ov/fJ85A0nDaBSAahNwF4+6RoPJy4eh3Y2tUwDuSasjvhF27W9sJQBUb4/f4SjqiF/tt1LxxgDS7A9nQ1d8kGGzIDcAVbTc/7gcvITK4pUAOPegRgqnH4VkzUBjo+z8DziqHuKcAGJw/JjVB8cPuutOv2ogXH/ZQzicP9V/vG3NQH0zAAAAAElFTkSuQmCC",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "qBittorrent",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "qbittorrent-no-login": "cannot_tell"
+   }
+  },
+  "note": "qBittorrent 5.3.2 with VueTorrent as its web page, and the scanner's network on the list that needs no login: the page looks as it does when a login is needed."
+ }
+}

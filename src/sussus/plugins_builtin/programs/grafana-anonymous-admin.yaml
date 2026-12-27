@@ -18,8 +18,8 @@ nb:
   name: Grafana gjør alle besøkende til redaktør eller administrator
   description: >-
     Grafana har anonym tilgang slått på, med rollen Admin eller Editor. Den som når det, kan endre
-    dashbordene uten innlogging. En Admin kan også se listen over brukere og legge til datakilder som
-    får serveren til å kontakte andre maskiner på nettverket.
+    dashbordene uten innlogging. En Admin kan også se listen over brukere og legge til datakilder
+    som får serveren til å kontakte andre maskiner på nettverket.
   remediation: >-
     Sett enabled = false under [auth.anonymous] i grafana.ini (GF_AUTH_ANONYMOUS_ENABLED). Skal
     dashbordene være åpne, setter du org_role til Viewer i stedet. Hvis en proxy står for
@@ -35,4 +35,5 @@ safe:
   - [redirect, '/login(\?|$)']
   - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":""']]
   - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"Viewer"']]
+  - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"None"']]
 secret: true

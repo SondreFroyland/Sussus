@@ -9,9 +9,11 @@ description: >-
   normally the administrator: they can read, change and delete the files it serves, and in older
   versions run commands on the server.
 remediation: >-
-  Start it without --noauth (FB_NOAUTH), set the login back with "filebrowser config set
-  --auth.method=json", and give the users passwords. If a folder is meant to be open, share it with
-  File Browser's links and let the login stay on.
+  Stop it, remove --noauth (FB_NOAUTH), and run "filebrowser config set --auth.method=json" on its
+  database. Removing --noauth is not enough: the database keeps the setting. Then change the
+  administrator's password at once, since older versions made it "admin". If a folder is meant to be
+  open, share it with File Browser's links and let the login stay on. By its own log, File Browser
+  gets no more security fixes after 2026-09-01: plan to replace it.
 references:
   - https://github.com/filebrowser/filebrowser
 nb:
@@ -21,16 +23,20 @@ nb:
     brukeren, som normalt er administrator: de kan lese, endre og slette filene det viser, og i
     eldre versjoner kjøre kommandoer på serveren.
   remediation: >-
-    Start det uten --noauth (FB_NOAUTH), slå på innloggingen igjen med "filebrowser config set
-    --auth.method=json", og gi brukerne passord. Skal en mappe være åpen, deler du den med lenkene
-    i File Browser og lar innloggingen stå på.
+    Stopp det, fjern --noauth (FB_NOAUTH), og kjør "filebrowser config set --auth.method=json" mot
+    databasen. Det holder ikke å fjerne --noauth: databasen husker innstillingen. Bytt så
+    administratorens passord med en gang, for eldre versjoner satte det til "admin". Skal en mappe
+    være åpen, deler du den med lenkene i File Browser og lar innloggingen stå på. Ifølge sin egen
+    logg får ikke File Browser flere sikkerhetsrettinger etter 1. september 2026, så planlegg å
+    bytte det ut.
 access: open
 summary: File Browser says that its login is turned off.
-weak: [any, [has, body, '"NoAuth":true'], [has, body, '\"NoAuth\":true']]
+# Versions before 2.17 write the list with a space after the colon.
+weak: [re, body, '"NoAuth": ?true\b']
 # Behind a login proxy (AuthMethod "proxy") whoever passes the proxy by is let in as any user,
-# and nothing on the page tells whether that is possible.
+# and nothing on the page tells whether that is possible. LoginPage is then false.
 safe:
   - all
-  - [any, [has, body, '"NoAuth":false'], [has, body, '\"NoAuth\":false']]
-  - [not, [has, body, '"AuthMethod":"proxy"']]
-  - [not, [has, body, '\"AuthMethod\":\"proxy\"']]
+  - [re, body, '"NoAuth": ?false\b']
+  - [re, body, '"LoginPage": ?true\b']
+  - [not, [re, body, '"AuthMethod": ?"proxy"']]

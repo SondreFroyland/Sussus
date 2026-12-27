@@ -6,10 +6,12 @@ cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306]
 description: >-
   Dozzle has no login, and its actions or its shell are turned on. Anyone who reaches it can read
-  the logs of every container, and stop and restart the containers or run commands in them.
+  the logs of every container. With the actions they can also stop and restart the containers, and
+  with the shell they can run commands inside them.
 remediation: >-
-  Turn on a login (--auth-provider simple with a users.yml, or a proxy that asks for it), or turn
-  off DOZZLE_ENABLE_ACTIONS and DOZZLE_ENABLE_SHELL. Without a login the logs can still be read.
+  Turn on a login (DOZZLE_AUTH_PROVIDER=simple, with a users.yml in /data), or put Dozzle behind a
+  proxy that asks for one and let nothing else reach its port. If you only turn off
+  DOZZLE_ENABLE_ACTIONS and DOZZLE_ENABLE_SHELL, everyone can still read the logs.
 references:
   - https://dozzle.dev/guide/authentication
   - https://dozzle.dev/guide/actions
@@ -18,23 +20,36 @@ nb:
   name: Dozzle lar hvem som helst styre containerne
   description: >-
     Dozzle har ingen innlogging, og handlinger ("actions") eller skall ("shell") er slått på. Den
-    som når det, kan lese loggene til alle containerne, og stoppe og starte containerne eller kjøre
-    kommandoer i dem.
+    som når det, kan lese loggene til alle containerne. Med handlingene kan man også stoppe
+    containerne og starte dem på nytt, og med skallet kan man kjøre kommandoer inne i dem.
   remediation: >-
-    Slå på innlogging (--auth-provider simple med en users.yml, eller en proxy som ber om den), eller
-    slå av DOZZLE_ENABLE_ACTIONS og DOZZLE_ENABLE_SHELL. Uten innlogging kan loggene fortsatt leses.
+    Slå på innlogging (DOZZLE_AUTH_PROVIDER=simple, med en users.yml i /data), eller sett Dozzle bak
+    en proxy som ber om den, og la ingenting annet nå porten. Slår du bare av DOZZLE_ENABLE_ACTIONS
+    og DOZZLE_ENABLE_SHELL, kan alle fortsatt lese loggene.
 access: open
 summary: Dozzle asks for no login, and lets its visitors control containers.
 weak:
   - all
-  - [any, [has, body, '"authProvider":"none"'], [has, body, '"authorizationNeeded": "false"']]
-  - [any, [has, body, '"enableShell":true'], [has, body, '"enableActions":true']]
+  - [has, body, '"authProvider":"none"']
+  - [not, [has, body, '"authorizationNeeded":true']]  # 5.2 to 5.8, with a user name and a password
+  - - any
+    - [has, body, '"enableActions":true']
+    # Without a login, newer versions refuse the shell under a public name.
+    - - all
+      - [has, body, '"enableShell":true']
+      - [not, [has, body, '"shellHostAllowed":false']]
 safe:
   - any
-  # Version 4 has neither actions nor a shell.
-  - [has, body, '"authorizationNeeded":']
-  - [all, [has, body, '"authProvider":"'], [not, [has, body, '"authProvider":"none"']]]
   - - all
     - [has, body, '"enableActions":false']
     - [not, [has, body, '"enableShell":true']]
+  # Version 4 has neither actions nor a shell, version 5 has no shell.
+  - [all, [has, body, '"authorizationNeeded":'], [not, [has, body, '"enableActions":true']]]
+  # A login, as in dozzle-no-login.
+  - [all, [has, body, '"authProvider":"'], [not, [has, body, '"authProvider":"none"']]]
+  - - all
+    - [redirect, '(^|/)login\?redirectUrl=']
+    - [not, [has, body, '"authProvider":']]
+    - [not, [has, body, '"authorizationNeeded":']]
+  - [has, body, '"authorizationNeeded":true']
 secret: true

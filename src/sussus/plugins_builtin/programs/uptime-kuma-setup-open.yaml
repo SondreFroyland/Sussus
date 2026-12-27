@@ -27,4 +27,8 @@ nb:
 access: setup
 summary: Uptime Kuma sent the visitor to the page where its database is chosen.
 weak: [redirect, '/setup-database(\?|$)']
-safe: [redirect, '/dashboard(\?|$)']
+# Neither says that there is an administrator, except the status page, which only one can make.
+safe:
+  - any
+  - [redirect, '/dashboard(\?|$)']
+  - [all, [has, body, 'window.preloadData ='], [has, body, '/api/status-page/']]

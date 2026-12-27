@@ -7,7 +7,8 @@ cwe: [CWE-306, CWE-1188]
 description: >-
   Jellyfin still waits for its set-up wizard. The first visitor to finish it becomes the
   administrator, and can add any folder of the server as a library. A new server holds nothing
-  yet; one that was in use can end up here if it loses its configuration.
+  yet. In older versions, such as 10.8, a server that was in use also ends up here if it loses the
+  file system.xml, and the visitor then takes over the administrator's account.
 remediation: >-
   Finish the wizard and choose a strong password for the administrator. If the server is not in
   use, remove it.
@@ -18,13 +19,15 @@ nb:
   description: >-
     Jellyfin venter fortsatt på oppsettsveiviseren. Den første som fullfører den, blir
     administrator og kan legge til en hvilken som helst mappe på serveren som bibliotek. En ny
-    server har ingenting i seg ennå; en server som var i bruk, kan havne her hvis den mister
-    oppsettet sitt.
+    server har ingenting i seg ennå. I eldre versjoner, som 10.8, havner også en server som var i
+    bruk, her hvis den mister filen system.xml, og da tar den besøkende over administratorkontoen.
   remediation: >-
     Fullfør veiviseren og velg et sterkt passord for administratoren. Fjern serveren hvis den ikke
     er i bruk.
 access: setup
 summary: Jellyfin says that its set-up wizard was not completed.
 ask: /System/Info/Public
+# While it starts, 12.4 also says "startupWizardCompleted": false, with a small s, whether the
+# set-up is finished or not. That must not count.
 weak: [json, StartupWizardCompleted, false]
 safe: [json, StartupWizardCompleted, true]

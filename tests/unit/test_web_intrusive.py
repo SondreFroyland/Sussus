@@ -92,12 +92,17 @@ class App:
     delay: float = 0.0  # what the last answer slept
     picky: bool = False  # /app/item: 500 for anything but the original value
     down_after: int | None = None  # every answer is a 500 after this many requests
+    one_answer: tuple[int, int | None] | None = None  # request number -> status, None: dropped
 
     def answer(self, url: WebUrl) -> Answer:
         q = dict(url.query)
         weak = not self.hard
         self.delay = 0.0
         path = url.path
+        if self.one_answer is not None and len(self.sent) - 1 == self.one_answer[0]:
+            if self.one_answer[1] is None:
+                raise Transport
+            return self.one_answer[1], "slow down"
         if self.down_after is not None and len(self.sent) > self.down_after:
             return 500, "down"
         if path == "/app/item" and self.picky and q.get("id") != "7":
@@ -366,6 +371,21 @@ async def test_server_errors_from_payloads_do_not_stop_the_run() -> None:
     r = await run(hard=True, picky=True)
     assert r.result.stopped == ""
     assert len(r.result.probed) == r.result.params
+
+
+async def test_an_intrusive_probe_the_application_did_not_answer_is_not_probed() -> None:
+    """One 429 or dropped connection among the payloads of a parameter is enough."""
+    clean = await run(hard=True)
+    assert clean.result.unanswered == 0
+    level2 = len(clean.app.sent) - clean.result.requests
+    item = "/app/item?id"
+    for what in (429, None):
+        first = next(
+            n for n, u in enumerate(clean.app.sent) if n > level2 and u.path == "/app/item"
+        )
+        r = await run(hard=True, one_answer=(first, what))
+        assert item not in r.result.probed
+        assert r.result.unanswered == 1 and len(r.result.probed) == r.result.params - 1
 
 
 async def test_a_server_that_stays_down_stops_the_run() -> None:

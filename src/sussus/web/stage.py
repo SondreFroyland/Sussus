@@ -310,6 +310,7 @@ class WebStage:
                 response_timeout=self._http.response_timeout,
                 time_budget=TimeBudget(self._limits.time_probe_seconds),
                 stop_errors=(HostDegradedError,),
+                session=bool(self._session(target)),
             )
         else:
             prober = Prober(
@@ -319,6 +320,7 @@ class WebStage:
                 transport_errors=TRANSPORT_ERRORS,
                 budget_error=WebBudgetError,
                 stop_errors=(HostDegradedError,),
+                session=bool(self._session(target)),
             )
         params = collect_params(answered, target)
         probed = await prober.run(params)
@@ -341,6 +343,8 @@ class WebStage:
                 f"{target.label}: probes stopped: the host stopped answering; "
                 f"{probed.params - len(probed.probed)} parameter(s) not probed"
             )
+        elif probed.unanswered:
+            notes.append(_unanswered(target, "probes", probed.unanswered))
         ip = answered[0].result.ip
         if isinstance(prober, IntrusiveProber) and not probed.stopped:
             metas |= intrusive_metas()
@@ -405,6 +409,8 @@ class WebStage:
                 f"{target.label}: {what} stopped ({result.stopped}); "
                 f"{left} parameter(s) not fully probed"
             )
+        elif result.unanswered:
+            notes.append(_unanswered(target, what, result.unanswered))
         skipped = result.timing_skipped
         if skipped:
             reasons = ", ".join(f"{n} {r}" for r, n in sorted(_count(skipped.values()).items()))
@@ -454,6 +460,7 @@ class WebStage:
                 time_budget=TimeBudget(self._limits.time_probe_seconds),
                 stop_errors=(HostDegradedError,),
                 poster=poster,
+                session=bool(cookie),
             )
         else:
             prober = Prober(
@@ -464,6 +471,7 @@ class WebStage:
                 budget_error=WebBudgetError,
                 stop_errors=(HostDegradedError,),
                 poster=poster,
+                session=bool(cookie),
             )
         all_metas = probe_metas() | metas
         ip = answered[0].result.ip if answered else ""
@@ -497,7 +505,9 @@ class WebStage:
                 "budget": poster.budget,
                 "session": bool(cookie),
                 "stored_confirmed": checks.stored_confirmed,
+                "stored_unconfirmed": checks.unconfirmed,
                 "csrf_tested": checks.csrf_tested,
+                "csrf_answered": checks.csrf_answered,
                 "submissions": [s.record() for s in poster.submissions],
             }
             if not finished:
@@ -512,6 +522,8 @@ class WebStage:
                 f"{poster.requests} submission(s); {len(params) - len(probed.probed)} form "
                 "field(s) not probed"
             )
+        elif probed.unanswered:
+            notes.append(_unanswered(target, "form probes", probed.unanswered))
         if poster.submissions:
             notes.append(
                 f"{target.label}: {poster.requests} form submission(s) may have left data "
@@ -565,7 +577,15 @@ class WebStage:
             notes.append(f"{target.label}: the browser failed ({type(exc).__name__})")
             return []
         runs[DOM] = "ran"
+        if result.visits and not result.visited:
+            runs[DOM] = "no_result: no page was loaded in the browser to the end"
         summary["dom"] = result.summary()
+        if result.not_loaded:
+            notes.append(
+                f"{target.label}: {result.not_loaded} page(s) were not loaded in the browser "
+                "to the end (a time limit, the page's request budget or a 429, 502, 503 or "
+                "504); DOM-based XSS there was not ruled out"
+            )
         if result.stopped:
             notes.append(
                 f"{target.label}: DOM checks stopped ({result.stopped}) after "
@@ -573,6 +593,14 @@ class WebStage:
             )
         ip = answered[0].result.ip
         return [to_web_finding(DOM_META, target, ip, seen, now) for seen in result.seen]
+
+
+def _unanswered(target: CrawlTarget, what: str, count: int) -> str:
+    return (
+        f"{target.label}: {what} of {count} parameter(s) did not all get the application's "
+        "answer (no answer, a 429, 502, 503 or 504, or the session ended); those count as "
+        "not probed"
+    )
 
 
 def _count(values: Iterable[str]) -> dict[str, int]:

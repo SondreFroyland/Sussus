@@ -28,6 +28,9 @@ from sussus.report.diff import (
     render_diff_text,
 )
 from sussus.store.db import EngagementStore, ScanRecord
+from sussus.web.intrusive import REMOTE_INCLUDE
+from sussus.web.probes import STORED
+from sussus.web.submit import CSRF, STORED_XSS
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 HOST = "10.0.0.5"
@@ -709,6 +712,33 @@ def test_web_snapshot_from_store(tmp_path: Path) -> None:
     assert snap.web_targets[WEB_TARGET]["checks"] == {}
 
 
+@pytest.mark.parametrize(
+    ("status", "stopped", "crawled"),
+    [
+        (200, "", True),
+        (404, "", True),
+        (500, "", True),  # the application's own error
+        (302, "", True),
+        (401, "", True),  # a page that asks for a login now
+        (0, "", False),
+        *[(status, "", False) for status in (429, 502, 503, 504)],
+        (302, "session_ended", False),
+        (401, "session_ended", False),
+        (200, "session_ended", True),  # crawled before the session ended
+    ],
+)
+def test_a_page_the_application_did_not_answer_was_not_crawled(
+    tmp_path: Path, status: int, stopped: str, crawled: bool
+) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    page = {"url": PAGE, "depth": 1, "status": status, "content_type": "", "sha256": "x"}
+    summary: dict[str, object] = {"label": WEB_TARGET, "checks": {}, "stopped": stopped}
+    store.save_web_target(scan, WEB_TARGET, summary, [page])
+    snap = ScanSnapshot.from_store(store, scan)
+    assert snap.web_pages == {WEB_TARGET: frozenset({PAGE} if crawled else ())}
+
+
 def _probe_entry(probed: list[str] | None, *, pages: tuple[str, ...] = ()) -> DiffEntry:
     probe = web_finding("web-xss-reflected").model_copy(
         update={"location": "https://app.lab.test/shop/search?q=<5>", "parameter": "q"}
@@ -739,13 +769,19 @@ def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again()
 
 
 def _intrusive_entry(
-    check: str, confidence: str, *, probes: list[str], intrusive: list[str] | None
+    check: str,
+    confidence: str,
+    *,
+    probes: list[str],
+    intrusive: list[str] | None,
+    excerpt: str = "signature: /etc/passwd",
 ) -> DiffEntry:
     found = web_finding(check).model_copy(
         update={
             "location": "https://app.lab.test/shop/item?id=<1>",
             "parameter": "id",
             "confidence": Confidence(confidence),
+            "evidence": Evidence(summary="seen", excerpt=excerpt),
         }
     )
     new = web_scan("new", checks={check: "ran"})
@@ -762,7 +798,7 @@ def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -
         ("web-sqli", "confirmed"),
         ("web-command-injection", "confirmed"),
         ("web-path-traversal", "confirmed"),  # a file read
-        ("web-file-inclusion", "confirmed"),  # a remote include
+        ("web-file-inclusion", "confirmed"),  # a file read
     ):
         entry = _intrusive_entry(check, confidence, probes=key, intrusive=key)
         assert entry.change == Change.CLOSED, entry
@@ -779,6 +815,12 @@ def test_an_ssrf_finding_is_never_closed() -> None:
     the listener's limits) is not proof the hole is gone."""
     key = ["/shop/item?id"]
     entry = _intrusive_entry("web-ssrf", "confirmed", probes=key, intrusive=key)
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
+    # A remote include is seen the same way: the listener's port was taken in the newer scan.
+    remote = f"{REMOTE_INCLUDE}; call from: 10.0.0.5"
+    entry = _intrusive_entry(
+        "web-file-inclusion", "confirmed", probes=key, intrusive=key, excerpt=remote
+    )
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
 
 
@@ -804,16 +846,82 @@ def _form_entry(check: str, sections: dict[str, list[str]]) -> DiffEntry:
 
 def test_a_form_finding_closes_only_when_that_form_field_was_probed_again() -> None:
     form_key = ["POST /shop/comment?text"]
-    entry = _form_entry("web-xss-stored", {"forms": form_key})
+    entry = _form_entry("web-xss-reflected-post", {"forms": form_key})
     assert entry.change == Change.CLOSED, entry
     # A query parameter of the same name on the action path is another input.
-    entry = _form_entry("web-xss-stored", {"probes": ["/shop/comment?text"], "forms": []})
+    entry = _form_entry("web-xss-reflected-post", {"probes": ["/shop/comment?text"], "forms": []})
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
     # Intrusive findings of a form need the forms' intrusive section.
     entry = _form_entry("web-sqli", {"forms": form_key})
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
     entry = _form_entry("web-sqli", {"forms": form_key, "forms_intrusive": form_key})
     assert entry.change == Change.CLOSED
+
+
+@pytest.mark.parametrize("check", [STORED_XSS, STORED])
+def test_stored_script_is_closed_only_when_it_was_looked_for_to_the_end(check: str) -> None:
+    """The form budget was spent before the confirmation, and the finding was "closed"."""
+    form = check == STORED_XSS
+    key = "POST /shop/comment?text" if form else "/shop/comment?text"
+    shown = "https://app.lab.test/shop/list?page=<1>"
+    evidence = (
+        Evidence(
+            summary=f"The form field 'text' (https://app.lab.test/shop/comment) is stored and "
+            f"shown on {shown} in the text of an element; the characters came back.",
+            excerpt="is stored and shown on /elsewhere in ",  # the page's own words
+            request="POST https://app.lab.test/shop/comment",
+        )
+        if form
+        else Evidence(summary="A marker came back.", excerpt=f"seen on: {shown}")
+    )
+    found = web_finding(check).model_copy(
+        update={"location": f"{WEB_TARGET}comment", "parameter": "text", "evidence": evidence}
+    )
+    done: dict[str, Any] = {
+        "probed": [key], "stopped": "", "not_refetched": 0, "stored_unconfirmed": [],
+    }  # fmt: skip
+
+    def entry(section: dict[str, Any], pages: tuple[str, ...] = (WEB_TARGET, shown)) -> DiffEntry:
+        new = web_scan("new", checks={check: "ran"}, pages=pages)
+        new.web_targets[WEB_TARGET]["forms" if form else "probes"] = section
+        [only_one] = diff_scans(web_scan("old", findings=[found]), new).entries
+        return only_one
+
+    assert entry(done).change is Change.CLOSED
+    assert entry(done, pages=(f"{WEB_TARGET}list",)).change is Change.CLOSED
+    for section, pages, why in (
+        (done | {"stopped": "budget"}, (shown,), "stopped before"),
+        (done | {"not_refetched": 1}, (shown,), "not every page answered"),
+        ({"probed": [key], "stopped": ""}, (shown,), "not every page answered"),  # older
+        (done | {"stored_unconfirmed": [f"{key} -> /shop/list"]}, (shown,), "the confirmation"),
+        (done, (WEB_TARGET,), "the page that showed the text"),
+    ):
+        got = entry(section, pages)
+        assert (got.change, got.reason) == (Change.NOT_RETESTED, "check_not_run"), section
+        assert got.detail.startswith(why)
+    other = entry(done | {"stored_unconfirmed": ["POST /shop/comment?texts -> /shop/list"]})
+    assert other.change is Change.CLOSED
+    assert entry(done | {"probed": []}).reason == "parameter_not_probed"
+
+
+def test_a_csrf_finding_is_closed_only_when_its_form_was_submitted_again() -> None:
+    action = "https://app.lab.test/shop/comment"
+    found = web_finding(CSRF).model_copy(
+        update={"evidence": Evidence(summary="accepted", request=f"POST {action}")}
+    )
+    for forms, closed in (
+        ({"csrf_answered": [action], "csrf_tested": 1}, True),
+        ({"csrf_answered": [f"{action}s"], "csrf_tested": 1}, False),
+        ({"csrf_answered": [], "csrf_tested": 1}, False),  # a 429, or an error
+        ({"csrf_tested": 1}, False),  # a scan from before 2026-12-27 does not say
+        (None, False),  # the form is no longer in forms.allow
+    ):
+        new = web_scan("new", checks={CSRF: "ran"})
+        if forms is not None:
+            new.web_targets[WEB_TARGET]["forms"] = forms
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, forms
+        assert closed or entry.reason == "check_not_run"
 
 
 # -- authenticated (SSH) findings: rules S1-S5 ----------------------------------------

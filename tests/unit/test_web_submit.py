@@ -10,17 +10,26 @@ from urllib.parse import parse_qsl
 import pytest
 
 from sussus.engagement.web import FormsConfig, WebTarget
+from sussus.findings.models import Confidence
 from sussus.net.forms import FormRefusedError, FormSpec, form_pairs
 from sussus.net.http import HttpResult
+from sussus.report import diff
 from sussus.scope.guard import PermitError, SubmissionPermit
+from sussus.web.checks import Seen
 from sussus.web.context import WebBudgetError, WebOriginError
 from sussus.web.crawl import CrawlTarget, _page
 from sussus.web.model import Page
 from sussus.web.postform import FormRequest
+from sussus.web.probes import STORED, Prober
 from sussus.web.submit import (
+    CSRF,
     FOREIGN_ORIGIN,
     MAX_FORMS,
+    STORED_XSS,
+    FormChecks,
     FormContext,
+    check_csrf,
+    confirm_stored,
     form_params,
     post_forms,
 )
@@ -221,6 +230,105 @@ async def test_a_submission_that_failed_after_sending_is_still_listed() -> None:
         await ctx.post(normal, check="c")
     assert ctx.requests == 1
     assert [s.status for s in ctx.submissions] == ["error: TimeoutError"]
+
+
+@dataclass
+class Guestbook:
+    """Stores what the form sends and shows it on /app/list, raw. ``answers`` replaces the
+    answer to a request by its number; None leaves it."""
+
+    answers: dict[int, tuple[int, dict[str, str]]] = field(default_factory=dict)
+    check_token: bool = False
+    entries: list[str] = field(default_factory=list)
+    count: int = 0
+
+    def _result(self, address: str, status: int, body: str) -> HttpResult:
+        headers = {"content-type": "text/html"}
+        if self.count in self.answers:
+            status, more = self.answers[self.count]
+            headers, body = headers | more, "<h1>not the application</h1>"
+        self.count += 1
+        return HttpResult(address, "10.0.0.5", status, tuple(headers.items()), body.encode(), False)
+
+    def permit(self, spec: FormSpec) -> SubmissionPermit:
+        return SubmissionPermit(spec.origin, spec.path, spec.fingerprint, EPOCH, "", b"")
+
+    async def submit(
+        self,
+        permit: SubmissionPermit,
+        spec: FormSpec,
+        field: str,
+        value: str,
+        *,
+        omit: Iterable[str] = (),
+        **kwargs: object,
+    ) -> HttpResult:
+        if self.check_token and tuple(omit):
+            return self._result(spec.action, 403, "no token")
+        self.entries.append(value)
+        return self._result(spec.action, 200, "<p>Thank you</p>")
+
+    async def fetch(self, url: WebUrl, *, max_body: int = 0, check: str = "") -> HttpResult:
+        return self._result(str(url), 200, f"<ul><li>{'</li><li>'.join(self.entries)}</li></ul>")
+
+
+FIELDS = '<input name="text"><input type="hidden" name="csrf_token" value="t">'
+KEY = "POST /app/c?text -> /app/list"
+
+
+async def stored(book: Guestbook) -> FormChecks:
+    pages = [page(form("/app/c", FIELDS)), page("<ul></ul>", "/app/list", 1)]
+    posts, _ = post_forms(pages, TARGET, ALLOW)
+    poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20)
+    prober = Prober(book, TARGET, pages, transport_errors=(), budget_error=WebBudgetError)
+    seen = Seen(KEY, "", "", "", Confidence.POSSIBLE)
+    prober.result.seen[STORED] = [seen]
+    out = FormChecks()
+    await confirm_stored(prober, form_params(posts), pages, book, poster, out)
+    return out
+
+
+async def test_a_stored_marker_is_confirmed_or_named_as_unconfirmed() -> None:
+    out = await stored(Guestbook())
+    assert out.stored_confirmed == 1 and out.unconfirmed == []
+    # The diff reads the page from this text (rule 0): the same page must be crawled again.
+    shown = diff._SHOWN_ON.search(out.seen[STORED_XSS][0].summary)
+    assert shown is not None and shown[2] == "http://10.0.0.5/app/list"
+    # The submission or the page behind it got a proxy's answer: nothing was learned.
+    for number in (0, 1):
+        for status in (429, 503):
+            out = await stored(Guestbook({number: (status, {})}))
+            assert out.seen == {} and out.unconfirmed == [KEY], (number, status)
+    out = await stored(Guestbook({1: (200, {"content-type": "application/json"})}))
+    assert out.unconfirmed == [KEY]
+
+
+async def csrf(book: Guestbook) -> FormChecks:
+    posts, _ = post_forms([page(form("/app/c", FIELDS))], TARGET, ALLOW)
+    poster = FormContext(book, TARGET.origin, label=TARGET.label, budget=20, cookie="sid=1")
+    out = FormChecks()
+    await check_csrf(posts, poster, out)
+    assert out.csrf_tested == 1
+    return out
+
+
+async def test_a_csrf_test_counts_only_when_the_normal_submission_was_accepted() -> None:
+    action = "http://10.0.0.5/app/c"
+    out = await csrf(Guestbook())
+    assert list(out.seen) == [CSRF] and out.csrf_answered == [action]
+    out = await csrf(Guestbook(check_token=True))  # refused without the token: tested, and safe
+    assert out.seen == {} and out.csrf_answered == [action]
+    unusable: tuple[dict[int, tuple[int, dict[str, str]]], ...] = (
+        {0: (429, {})},
+        {0: (500, {})},
+        {0: (403, {})},  # the token of the crawled page is spent
+        {0: (302, {"location": "/login"})},  # the session is over
+        {1: (429, {})},
+        {1: (503, {})},
+    )
+    for answers in unusable:
+        out = await csrf(Guestbook(answers))
+        assert out.seen == {} and out.csrf_answered == [], answers
 
 
 def test_a_negative_budget_is_refused() -> None:

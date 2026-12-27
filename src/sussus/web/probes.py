@@ -29,6 +29,11 @@ target's active budget), so it is tested without a socket. At web level
 XSS there is ``web-xss-reflected-post``. Three 5xx answers
 in a row stop a target's probes, unless the parameter's original value still
 gets a good answer (rechecked at most ten times per parameter).
+
+A parameter is ``probed`` only when the application answered every probe of it. No
+answer, a 429, 502, 503 or 504 (``api.NOT_SERVED``: a proxy or a rate limiter) and,
+with a session, an answer that the session is over say nothing about the parameter;
+``sussus diff`` closes a finding only on a probed one. A 403 is an answer.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from typing import Protocol
 
 from sussus.findings.models import Confidence
 from sussus.net.http import HttpResult
-from sussus.plugins.api import PluginMeta, Severity
+from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.web.checks import ERROR_SIGNATURES, Seen, web_meta
 from sussus.web.crawl import REDIRECTS, CrawlTarget
 from sussus.web.html import decode_body
@@ -58,6 +63,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
+from sussus.web.session import session_ended
 from sussus.web.urls import ACTION_PARAMS, WebUrl, deny_reason, inside, skipped_extension
 
 PROBE_BODY = 512 * 1024
@@ -239,6 +245,8 @@ class ProbeResult:
     errors: int = 0
     stopped: str = ""  # "", "budget", "server_errors"
     refetched: int = 0
+    not_refetched: int = 0  # pages that gave no usable answer after the probes
+    unanswered: int = 0  # parameters with a probe the application did not answer
 
     def summary(self) -> dict[str, object]:
         return {
@@ -249,6 +257,8 @@ class ProbeResult:
             "errors": self.errors,
             "stopped": self.stopped,
             "refetched": self.refetched,
+            "not_refetched": self.not_refetched,
+            "unanswered": self.unanswered,
         }
 
 
@@ -263,10 +273,12 @@ class Prober:
         budget_error: type[Exception],
         stop_errors: tuple[type[Exception], ...] = (),
         poster: FormPoster | None = None,
+        session: bool = False,
     ) -> None:
         """``stop_errors``: what ends the probes but keeps what they found (the
         rate limiter giving up on a host that stopped answering). ``poster``
-        sends the probes of form fields; without one they send nothing."""
+        sends the probes of form fields; without one they send nothing.
+        ``session``: the requests carry a login that can end meanwhile."""
         self._fetcher = fetcher
         self._poster = poster
         self._target = target
@@ -281,6 +293,8 @@ class Prober:
         self._server_errors = 0
         self._current: AnyParam | None = None  # the parameter being probed
         self._rechecks = 0
+        self._session = session
+        self._gap = False  # a request since the last reset got no usable answer
         # check id -> discriminator -> index in result.seen[check]
         self._keys: dict[str, dict[str, int]] = {}
         self.reflected: set[str] = set()  # parameter keys whose first marker came back
@@ -349,10 +363,14 @@ class Prober:
             response = await self._request(url, check, PROBE_BODY)
         except self._transport_errors:
             self.result.errors += 1
+            self._gap = True
             return None
         except ValueError:  # a URL the client refuses: nothing was sent
+            self._gap = True
             return None
         self.result.requests += 1
+        if response.status in NOT_SERVED or (self._session and session_ended(response)):
+            self._gap = True
         if response.status >= 500:
             self._server_errors += 1
             if self._server_errors >= SERVER_ERROR_STOP and not await self._still_up():
@@ -378,7 +396,7 @@ class Prober:
         return response
 
     def _start(self, param: AnyParam) -> None:
-        self._current, self._rechecks = param, 0
+        self._current, self._rechecks, self._gap = param, 0, False
 
     async def _still_up(self) -> bool:
         """Whether to go on after three server errors in a row. A value that
@@ -439,7 +457,10 @@ class Prober:
             for param in params:
                 self._start(param)
                 await self._probe(param)
-                self.result.probed.append(param.key)
+                if self._gap:
+                    self.result.unanswered += 1
+                else:
+                    self.result.probed.append(param.key)
             await self._refetch()
         except StopProbes as stop:
             self.result.stopped = stop.reason
@@ -458,8 +479,12 @@ class Prober:
     async def _refetch(self) -> None:
         for page in self._pages:
             if page.html is not None and page.status < 400:
+                self._gap = False
                 await self._send(page.url, STORED)
-                self.result.refetched += 1
+                if self._gap:
+                    self.result.not_refetched += 1
+                else:
+                    self.result.refetched += 1
 
     async def _probe(self, param: AnyParam) -> None:
         first = self._marker(param)

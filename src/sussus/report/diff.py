@@ -24,9 +24,20 @@ brackets):
      ``web-ssti``, ``web-ssrf``) and for a confirmed path traversal or file
      inclusion (a file read, a remote include), "probed" means by the
      intrusive probes (``summary["intrusive"]["probed"]``), so a newer scan
-     without them does not close it;
+     without them does not close it. "To the end" also means that the
+     application answered each probe (``web/probes.py``);
+   - a remote include and ``web-ssrf`` were seen through a callback to the
+     scanner, and one that does not come (a firewall, no listener) is no proof
+     -> never closed [``callback_not_proof``];
+   - stored cross-site scripting (``web-xss-stored`` and its indicator): besides
+     the parameter, the page the text was shown on must have been crawled and
+     every page fetched again after the probes, the run not cut short, and the
+     confirmation answered -> else not re-tested [``check_not_run``];
+   - ``web-csrf-verified``: the newer scan did not submit that form again, or the
+     normal submission was not accepted -> not re-tested [``check_not_run``];
    - any other web finding: the page ``f.location`` was not crawled again
-     -> not re-tested [``page_not_crawled``];
+     -> not re-tested [``page_not_crawled``]. A page that answered 429, 502, 503
+     or 504, and the one on which the session ended, count as not crawled;
    - otherwise -> closed [``check_ran``].
 1. The newer scan has no check-run data (made before schema 2)
    -> not re-tested [``no_check_data``].
@@ -157,7 +168,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -180,12 +191,14 @@ from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
+from sussus.plugins.api import NOT_SERVED
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
-from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
-from sussus.web.probes import INCLUSION, TRAVERSAL
+from sussus.web.intrusive import COMMAND, REMOTE_INCLUDE, SQLI, SSRF, SSTI
+from sussus.web.probes import INCLUSION, STORED, TRAVERSAL
+from sussus.web.submit import CSRF, STORED_XSS
 
 
 class Change(StrEnum):
@@ -235,12 +248,21 @@ class ScanSnapshot:
             web_targets={str(t.get("label")): t for t in store.web_targets(scan_id)},
             web_pages={
                 str(t.get("label")): frozenset(
-                    p["url"] for p in store.web_pages(scan_id, str(t.get("label")))
+                    p["url"]
+                    for p in store.web_pages(scan_id, str(t.get("label")))
+                    if _answered(p["status"], t.get("stopped") == "session_ended")
                 )
                 for t in store.web_targets(scan_id)
             },
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
         )
+
+
+def _answered(status: int, session_ended: bool) -> bool:
+    """Whether a crawled page is the application's own answer to look at."""
+    if session_ended and (status == 401 or 300 <= status < 400):
+        return False  # the crawl stopped on this one: a login page took its place
+    return bool(status) and status not in NOT_SERVED  # 0: no answer at all
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,6 +312,8 @@ _FOLLOWS_A_NAME = frozenset(
 )
 # The sources each kind of version finding rests on (vulndb/sync.py, SOURCE_ORDER).
 _CVE_SOURCES = frozenset({"nvd", "cvelist", "osv"})
+# Where a stored marker was seen: the evidence of web/probes.py and web/submit.py.
+_SHOWN_ON = re.compile(r"^seen on: (\S+)|is stored and shown on (\S+) in ")
 # plugins_builtin/couchdb_no_auth.py has the same texts (pinned in test_report_diff.py).
 _COUCHDB = "couchdb-no-auth"
 _COUCHDB_OPEN_TITLES = (
@@ -512,10 +536,19 @@ def _web_gone(
         if not isinstance(visited, list) or f.location not in visited:
             return not_retested("page_not_crawled", "not loaded in the browser")
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
-    if f.plugin_id == SSRF:
+    if f.plugin_id == SSRF or (
+        f.plugin_id == INCLUSION and f.evidence.excerpt.startswith(REMOTE_INCLUDE)
+    ):
         # Seen only through a callback, and a callback that does not come (a
         # firewall, the listener's limits) is not proof: never "closed".
         return not_retested("callback_not_proof", "")
+    if f.plugin_id == CSRF:
+        forms = summary.get("forms")
+        answered = forms.get("csrf_answered") if isinstance(forms, dict) else None
+        action = f.evidence.request.removeprefix("POST ")
+        if not isinstance(answered, list) or action not in answered:
+            return not_retested("check_not_run", "the form was not submitted and accepted again")
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.parameter:
         # A probe finding: closed only when the same path and parameter were
         # probed to the end again (a budget cut leaves some unprobed). A form
@@ -530,12 +563,35 @@ def _web_gone(
             key = f"POST {posted}?{f.parameter}"
         probes = summary.get(section)
         probed = probes.get("probed") if isinstance(probes, dict) else None
-        if not isinstance(probed, list) or key not in probed:
+        if not isinstance(probes, dict) or not isinstance(probed, list) or key not in probed:
             return not_retested("parameter_not_probed", "")
+        if f.plugin_id in (STORED, STORED_XSS):
+            why = _not_looked_for_again(f, key, probes, new.web_pages.get(f.web_target, ()))
+            if why:
+                return not_retested("check_not_run", why)
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.location not in new.web_pages.get(f.web_target, frozenset()):
         return not_retested("page_not_crawled", "")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _not_looked_for_again(
+    f: Finding, key: str, probes: dict[str, Any], pages: Collection[str]
+) -> str:
+    """Why the newer scan did not look for the stored text to the end, else empty."""
+    if probes.get("stopped"):
+        return f"stopped before the pages were fetched again: {probes['stopped']}"
+    if probes.get("not_refetched", 0) or "not_refetched" not in probes:
+        return "not every page answered after the probes"
+    unconfirmed = probes.get("stored_unconfirmed")
+    if isinstance(unconfirmed, list) and any(u.startswith(f"{key} -> ") for u in unconfirmed):
+        return "the confirmation got no answer"
+    # The excerpt of a confirmed finding is the page's own text: only the summary is Sussus's.
+    shown = _SHOWN_ON.search(f.evidence.excerpt if f.plugin_id == STORED else f.evidence.summary)
+    crawled = {urlsplit(page).path for page in pages}
+    if shown is None or urlsplit(shown[1] or shown[2]).path not in crawled:
+        return "the page that showed the text was not crawled"
+    return ""
 
 
 _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})

@@ -39,7 +39,7 @@ from sussus.engagement.web import Origin
 from sussus.findings.models import Confidence
 from sussus.net.forms import FormField, FormRefusedError, FormSpec, method_override
 from sussus.net.http import HttpResult
-from sussus.plugins.api import PluginMeta, Severity
+from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.scope.guard import PermitError, SubmissionPermit, form_allowed, unusual_path
 from sussus.web.checks import Seen, web_meta
 from sussus.web.context import WebBudgetError, WebOriginError
@@ -65,6 +65,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
+from sussus.web.session import session_ended
 from sussus.web.urls import ACTION_PARAMS, WebUrl, denied_name, deny_reason, inside
 
 STORED_XSS = "web-xss-stored"
@@ -301,7 +302,11 @@ class FormContext:
 class FormChecks:
     seen: dict[str, list[Seen]] = field(default_factory=dict)
     stored_confirmed: int = 0
+    # "<parameter key> -> <page path>" of markers the confirmation got no answer about.
+    unconfirmed: list[str] = field(default_factory=list)
     csrf_tested: int = 0
+    # Actions of the forms whose test gave an answer: the normal submission was accepted.
+    csrf_answered: list[str] = field(default_factory=list)
 
 
 async def confirm_stored(
@@ -320,10 +325,12 @@ async def confirm_stored(
         param = by_key.get(key)
         page = by_path.get(shown_on)
         if param is None or page is None:
+            out.unconfirmed.append(stored.discriminator)
             continue
         m2, m3 = new_marker(), new_marker()
         text = await _submit_then_get(param, m2 + PROBE_CHARS + m3, page, fetcher, poster)
         if text is None:
+            out.unconfirmed.append(stored.discriminator)
             continue
         found = [(c, raw) for c, raw in reflections(text, m2, m3) if breakable(c, raw)]
         if not found:
@@ -363,10 +370,13 @@ async def confirm_stored(
 async def _submit_then_get(
     param: FormParam, value: str, page: WebUrl, fetcher: ProbeFetcher, poster: FormContext
 ) -> str | None:
+    """The page after ``value`` was submitted; None when either got no usable answer."""
     try:
-        await poster.post(param.with_value(value), check=STORED_XSS)
+        submitted = await poster.post(param.with_value(value), check=STORED_XSS)
         response = await fetcher.fetch(page, max_body=PROBE_BODY, check=STORED_XSS)
     except ValueError:
+        return None
+    if submitted.status in NOT_SERVED or response.status in NOT_SERVED:
         return None
     return _text(response) if _is_html(response) else None
 
@@ -393,6 +403,11 @@ async def check_csrf(forms: Sequence[PostForm], poster: FormContext, out: FormCh
         except ValueError:
             continue
         out.csrf_tested += 1
+        # A normal submission that fails, or finds the session over, tests nothing; a
+        # refusal of the forged one is the answer looked for.
+        accepted = first.status < 400 and not session_ended(first)
+        if accepted and second.status not in NOT_SERVED:
+            out.csrf_answered.append(form.action.masked)
         if first.status >= 400 or second.status >= 400:
             continue
         if not same_answer(first, second, (marker,)):

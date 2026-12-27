@@ -16,12 +16,13 @@ Permissions
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -137,6 +138,12 @@ CREATE TABLE IF NOT EXISTS triage (
     operator TEXT NOT NULL,
     decided_at TEXT NOT NULL
 );
+-- Schema 8. The names a decision about a weakness of a web program was made for.
+CREATE TABLE IF NOT EXISTS triage_sites (
+    finding_id TEXT NOT NULL,
+    site TEXT NOT NULL,  -- "" is by address
+    PRIMARY KEY (finding_id, site)
+);
 
 -- Schema 5. Authenticated SSH (docs/ssh-auth-scanning.md 8.1): one row per host
 -- the SSH stage handled, logged in or not (status). The data is the parsed
@@ -226,6 +233,10 @@ class TriageRecord:
     It follows the finding id alone. A host that changes address, or a version
     match whose discriminator changes, is a different finding and needs a new
     decision: the alternative would be guessing that two findings are the same.
+
+    A weakness of a web program lists the names it was seen under (``Finding.sites``).
+    Two servers of one program can share such a finding, so a decision holds only while
+    every name was there when it was made: accepting one must not hide the other.
     """
 
     finding_id: str
@@ -234,6 +245,10 @@ class TriageRecord:
     until: str | None  # inclusive UTC date (YYYY-MM-DD); None: no expiry
     operator: str
     decided_at: str
+    sites: tuple[str, ...] = ()  # ``Finding.sites`` when it was made; "" is by address
+
+    def covers(self, sites: Iterable[str]) -> bool:
+        return not self.sites or set(sites) <= set(self.sites)
 
     def active(self, on: date) -> bool:
         """Whether the decision still holds on ``on`` (the expiry day included)."""
@@ -246,8 +261,18 @@ class TriageRecord:
             # un-suppress a finding behind the operator's back, nor crash here.
             return True
 
+    def record(self) -> dict[str, Any]:
+        """JSON-native form, for the reports and the diff."""
+        return dataclasses.asdict(self) | {"sites": list(self.sites)}
+
     def replace(self, **changes: object) -> TriageRecord:
         return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
+
+
+def decision_on(finding: Finding, triage: Mapping[str, TriageRecord]) -> TriageRecord | None:
+    """The decision that holds on ``finding`` as it was seen, if any."""
+    record = triage.get(finding.id)
+    return record if record is not None and record.covers(finding.sites) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,6 +545,15 @@ class EngagementStore:
                 out[key] = (host, port, plugin_id)
         return out
 
+    def finding_sites(self, finding_id: str) -> tuple[str, ...]:
+        """The names a finding was seen under in the latest scan that has it."""
+        row = self._db.execute(
+            "SELECT f.data FROM findings f JOIN scans s ON s.id = f.scan_id "
+            "WHERE f.id = ? ORDER BY s.started_at DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+        return Finding.model_validate_json(row[0]).sites if row else ()
+
     def set_triage(self, record: TriageRecord) -> None:
         """Store (or replace) the decision about one finding."""
         self._db.execute(
@@ -534,10 +568,16 @@ class EngagementStore:
                 record.decided_at,
             ),
         )
+        self._db.execute("DELETE FROM triage_sites WHERE finding_id = ?", (record.finding_id,))
+        self._db.executemany(
+            "INSERT INTO triage_sites VALUES (?, ?)",
+            [(record.finding_id, site) for site in sorted(set(record.sites))],
+        )
         self._db.commit()
 
     def clear_triage(self, finding_id: str) -> bool:
         """Remove the decision about one finding. False: there was none."""
+        self._db.execute("DELETE FROM triage_sites WHERE finding_id = ?", (finding_id,))
         cursor = self._db.execute("DELETE FROM triage WHERE finding_id = ?", (finding_id,))
         self._db.commit()
         return cursor.rowcount > 0
@@ -550,7 +590,17 @@ class EngagementStore:
             ).fetchall()
         except sqlite3.OperationalError:
             return {}  # a store opened read-only that predates schema 4
-        return {row[0]: TriageRecord(*row) for row in rows}
+        sites: dict[str, list[str]] = {}
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 8
+            for finding_id, site in self._db.execute(
+                "SELECT finding_id, site FROM triage_sites ORDER BY site"
+            ):
+                sites.setdefault(finding_id, []).append(site)
+        decided = (TriageRecord(*row) for row in rows)
+        return {
+            one.finding_id: one.replace(sites=tuple(sites.get(one.finding_id, ())))
+            for one in decided
+        }
 
     def active_triage(self, on: date) -> dict[str, TriageRecord]:
         """The decisions that still hold on ``on``; an expired one changes nothing."""

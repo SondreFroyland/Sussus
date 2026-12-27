@@ -27,7 +27,7 @@ from sussus.report.diff import DiffResult
 from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
-from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
+from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord, decision_on
 from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
 from sussus.web.intrusive import intrusive_metas
@@ -307,7 +307,7 @@ def build_report(
                 priority(f),
                 first.get(f.id, f.first_seen.isoformat()),
                 *_texts(f, plugins.get(f.plugin_id), lang),
-                triage=decisions.get(f.id),
+                triage=decision_on(f, decisions),
             )
         )
 

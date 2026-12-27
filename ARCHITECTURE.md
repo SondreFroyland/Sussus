@@ -3785,5 +3785,7 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **A set-up that was never finished is Critical** (the owner's choice), and the text says that a new program holds nothing yet.
 - **Programs with a published default password** get a line in the Info finding. Sussus never tries it.
 - **`http-security-headers` kept cookies.** Its evidence quoted every header of the answer, so the session cookie of an open Syncthing or Grafana was in the store and the report. `excerpt: headers` in a YAML check now lists header names, and values only of the headers the check asks about, never a cookie's. Older stores keep what they have.
+- **A triage decision holds for the names the finding had** (table `triage_sites`). Two servers of one program show the same page and share a finding: accepting the one that is open on purpose hid the other when it opened. `diff` calls a finding with a new name new (`weak_at_new_name`).
+- **`http://` from a page over HTTPS is the same service** when name and port fit (`recognition/pages.py`): programs behind a proxy that ends HTTPS answer that way, and their login page was never seen.
 - **Reviewed adversarially** in two rounds of four and three reviewers; what they found and what is left: `docs/web-weaknesses.md`, section 14.
 

@@ -38,7 +38,7 @@ from sussus.report.diff import (
     render_diff_text,
 )
 from sussus.report.i18n import reason_label
-from sussus.store.db import EngagementStore, ScanRecord
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 HOST = "10.0.0.5"
@@ -1143,6 +1143,29 @@ def test_a_weakness_told_by_another_name_is_the_same_one() -> None:
         (Change.UNCHANGED, now, was),
     ]
     assert f"{HOST}:8384/tcp (b.test)" in render_diff_text(result)
+
+
+def test_a_weakness_at_one_more_name_is_new() -> None:
+    # Two servers of one program show one page and share a finding. The second one opened.
+    was, now = weak_at("a.test"), weak_at("a.test", "b.test")
+    new = snapshot("new", findings=[now], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=[was], hosts=[host(8384)]), new)
+    (entry,) = result.entries
+    assert (entry.change, entry.previous, entry.detail) == (Change.NEW, was, "b.test")
+    assert "seen before, but not at this name (b.test)" in render_diff_text(result)
+    # A decision about the first says nothing of the second.
+    decision = TriageRecord(now.id, "accepted_risk", "a demo", None, "kari", "", ("a.test",))
+    assert "suppressed" not in render_diff_text(result, {now.id: decision})
+    (said,) = diff_to_dict(result, {now.id: decision})["entries"]
+    assert (said["change"], said["reason"], said["triage"]) == ("new", "weak_at_new_name", None)
+
+
+def test_two_findings_that_became_one_are_both_there_still() -> None:
+    was = [weak_at("a.test", id_from="a.test"), weak_at("b.test", id_from="b.test")]
+    now = weak_at("a.test", "b.test", id_from="a.test")
+    new = snapshot("new", findings=[now], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=was, hosts=[host(8384)]), new)
+    assert [(e.change, e.finding) for e in result.entries] == [(Change.UNCHANGED, now)]
 
 
 @pytest.mark.parametrize(

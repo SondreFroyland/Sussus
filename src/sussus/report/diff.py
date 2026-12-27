@@ -49,8 +49,11 @@ brackets):
 P. ``f.sites`` is set: a weakness of a recognised web program at the address or the names
    it lists (docs/web-weaknesses.md, section 7). A finding of the newer scan by the same
    check, on the same port and at one of those names, is the same weakness, whatever its id
-   -> unchanged. Otherwise what the newer scan saw at each of the names decides, and nothing
-   else (``ScanSnapshot.programs``). It is closed only when every one of them says so:
+   -> unchanged; but new when it lists a name that the older scan did not have it at
+   [``weak_at_new_name``]: two servers of one program can share a finding, and the second
+   one that opens must not go unseen. Otherwise what the newer scan saw at each of the
+   names decides, and nothing else (``ScanSnapshot.programs``). It is closed only when
+   every one of them says so:
    - the same check gave its safe answer [``check_ran``]; or
    - the program's login covers every path (``ProgramSeen.login_covers_all`` of the
      older scan), and the start page now answers 401 [``login_required``]:
@@ -149,7 +152,6 @@ the newer scan are new.
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -176,7 +178,7 @@ from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
-from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
 from sussus.web.probes import INCLUSION, TRAVERSAL
 
@@ -193,9 +195,11 @@ class DiffEntry:
     change: Change
     # The newer scan's copy for new/unchanged, the older scan's for closed/not re-tested.
     finding: Finding
-    reason: str = ""  # reason code for closed / not re-tested (see the module docstring)
+    # Reason code for closed / not re-tested, and for a weakness that is new at one more
+    # name (see the module docstring).
+    reason: str = ""
     detail: str = ""
-    previous: Finding | None = None  # unchanged: the older scan's copy
+    previous: Finding | None = None  # unchanged, or new at one more name: the older copy
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,13 +290,18 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     entries: list[DiffEntry] = []
     continued = set(old_by_id) & set(new_by_id)
     for fid, finding in new_by_id.items():
-        previous = old_by_id.get(fid) or next(
-            (f for f in old.findings if f.id not in continued and _same_weakness(f, finding)), None
-        )
+        same = [f for f in old.findings if f.id not in continued and _same_weakness(f, finding)]
+        previous = old_by_id.get(fid) or next(iter(same), None)
         if previous is None:
             entries.append(DiffEntry(Change.NEW, finding))
+            continue
+        continued |= {previous.id, *(f.id for f in same)}
+        before = {site for f in (previous, *same) for site in f.sites}
+        added = [site or "by address" for site in finding.sites if site not in before]
+        if added:
+            reason = "weak_at_new_name"
+            entries.append(DiffEntry(Change.NEW, finding, reason, ", ".join(added), previous))
         else:
-            continued.add(previous.id)
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
         if fid not in continued:
@@ -598,6 +607,7 @@ _REASONS = {
     "login_required": "the start page now asks for a login",
     "site_not_asked": "web service not asked by that name",
     "program_not_seen": "program no longer seen on the start page",
+    "weak_at_new_name": "seen before, but not at this name",
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
@@ -631,7 +641,7 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     if len(title) > _TITLE_CHARS:
         title = title[: _TITLE_CHARS - 3] + "..."
     line = f"  {rank} {f.severity.value:<8} {_where(f)}  {_clean(f.plugin_id)}  {title}"
-    if entry.change in (Change.CLOSED, Change.NOT_RETESTED):
+    if entry.reason:
         reason = _REASONS.get(entry.reason, _clean(entry.reason))
         detail = _clean(entry.detail)
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
@@ -643,7 +653,7 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
                 f" (rated by {_clean(entry.previous.severity_source)} -> "
                 f"{_clean(f.severity_source)})"
             )
-    decision = triage.get(f.id)
+    decision = decision_on(f, triage)
     if decision is not None:
         end = "no end date" if decision.until is None else f"through {decision.until}"
         line += (
@@ -722,8 +732,8 @@ def diff_to_dict(
                 "reason": entry.reason,
                 "detail": entry.detail,
                 "triage": None
-                if entry.finding.id not in decisions
-                else dataclasses.asdict(decisions[entry.finding.id]),
+                if (decision := decision_on(entry.finding, decisions)) is None
+                else decision.record(),
             }
             for entry in result.entries
         ],

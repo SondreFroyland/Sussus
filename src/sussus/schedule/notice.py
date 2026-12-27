@@ -19,7 +19,7 @@ from sussus.discovery.models import Host
 from sussus.findings.models import Severity
 from sussus.report.diff import Change, DiffResult
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
-from sussus.store.db import TriageRecord
+from sussus.store.db import TriageRecord, decision_on
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -116,7 +116,7 @@ def changes(
         return
     for entry in diff.entries:
         finding = entry.finding
-        if entry.change != Change.NEW or finding.id in triage:
+        if entry.change != Change.NEW or decision_on(finding, triage):
             continue
         if not at_least(finding.severity, floor):
             continue

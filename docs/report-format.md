@@ -147,7 +147,7 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
 | `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
-| `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at}`, see "Triage" below |
+| `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at, sites}`, see "Triage" below |
 
 The finding id is stable: the same issue on the same service has the same id in
 every scan. `first_seen`/`last_seen` describe this scan's record of it.
@@ -292,6 +292,11 @@ scans of the same service.
 | `until` | last day the decision holds, inclusive, as a UTC date (`YYYY-MM-DD`); null: no end |
 | `operator` | who decided |
 | `decided_at` | when |
+| `sites` | for a weakness of a web program: the names the finding had when it was decided, "" for by address; empty for every other finding |
+
+A decision about a weakness of a web program holds only for those names. When the finding is
+later seen at another name, it is open again: two servers of one program can share a finding,
+and accepting one must not hide the other.
 
 Decisions are read when the report is made, not when the scan ran: rebuilding
 an old scan's report applies the decisions that hold today. A decision whose

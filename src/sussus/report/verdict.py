@@ -18,7 +18,7 @@ from sussus.findings.verdict import Assessment, Level, StageGap, assess
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
-from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord
+from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord, decision_on
 from sussus.web.stage import crawl_targets
 
 
@@ -57,7 +57,7 @@ def open_findings(findings: list[Finding], triage: dict[str, TriageRecord]) -> l
     return [
         f
         for f in findings
-        if (record := triage.get(f.id)) is None or record.state != "false_positive"
+        if (record := decision_on(f, triage)) is None or record.state != "false_positive"
     ]
 
 

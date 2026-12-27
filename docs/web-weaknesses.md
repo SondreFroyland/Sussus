@@ -387,8 +387,9 @@ web program". What each asks for, and what was found while recording it, is in
 - **Ids.** A finding's id holds the name asked, as planned. Names that show the same start page share one finding, so
   one open program with three names is reported once. The id holds the first of all those names, also when only some
   of them are open. The finding lists the names that are.
-- **Closing a finding of several names** takes a safe answer at every one of them. A weakness that moves to another
-  of the names is the same finding still.
+- **Closing a finding of several names** takes a safe answer at every one of them.
+- **Accepting it holds for the names it has then.** Two servers of one program show the same page and share a finding.
+  When the second one opens, the finding is open again and `diff` calls it new.
 - **Not asked is a gap.** A check that sends nothing because the program refused an earlier path says "cannot tell".
   It said nothing before.
 - **Access** in the report has a dash when a program is known from a version match only.
@@ -399,7 +400,7 @@ web program". What each asks for, and what was found while recording it, is in
 
 **How the rows were made.** Each program was started in containers, as a rule in the newest version and one or more
 older ones, in every state its rows tell apart. Each state was scanned, and the answers saved as recordings
-(`tests/fixtures/programs/`, 204 of them). A test replays them all, and wants a weak and a safe one for every row
+(`tests/fixtures/programs/`, 208 of them). A test replays them all, and wants a weak and a safe one for every row
 that has a safe answer. Keys, tokens and cookies are taken out of them.
 
 **The first drafts were wrong in ways that only running showed.** The conditions of 27 rows were changed. The worst:
@@ -413,6 +414,8 @@ that has a safe answer. Keys, tokens and cookies are taken out of them.
 | Traefik, the owner's own open route to its REST provider | closed | open: the row now asks for another path, and says "cannot tell" |
 | Vaultwarden behind a proxy that answers 404 on `/admin` | closed | nothing can be told |
 | Plex without an account, asked from another network | closed | it refuses other networks, account or not |
+| Uptime Kuma with a login, behind a Traefik that shows its own `/metrics` | open | the proxy's numbers were taken for Uptime Kuma's: now "cannot tell" |
+| Pi-hole 6 without a password, asked by a name that is not its own | closed | open: the refusal itself says that no password is set |
 | Home Assistant up to 2023.11 with trusted networks, asked from another network | open | closed: it lists them to everyone, so an older list now gives "cannot tell" |
 | Calibre-Web up to 0.6.12 that was never set up | closed | open: its set-up page had another path |
 | Transmission without a password, behind a proxy | cannot tell | open: the `Server` header is the proxy's, so the row looks at the page and the redirect too |
@@ -430,6 +433,8 @@ listed under "Limits". The worst:
 - The advice left a stranger's way in: a key, a user or an administrator token that a visitor had made or read still
   worked after the login was on (Syncthing, Vaultwarden, qBittorrent, Grafana, Pi-hole 6, File Browser). It also
   locked the owner out of File Browser. The texts now say what to replace or remove.
+- Accepting one open server of a program hid a second one that opened later.
+- Behind a proxy that ends HTTPS, a Sonarr with a login was not recognised, so its finding could never close.
 - The weekly job said "ok" for a program whose closed state its check no longer understood.
 
 **What a scan leaves behind.** Before and after ten rounds of requests, the files and tables of the programs marked C
@@ -442,8 +447,10 @@ included (read, not run). A scan adds about 9 KB to the traffic statistics of a 
 - **"Nothing open found" is not "closed for all".** Uptime Kuma without an administrator, once its database is chosen,
   and on every new version 1; a Node-RED whose `default` user may write but not read; a Traefik whose REST provider
   is open while its API asks for a login: all three stand open, and no GET shows it.
-- **Two findings for one program.** Asked by address and by name, a program can show two different start pages (Pi-hole,
-  Nextcloud, Heimdall). It then gives one finding for each, and each is accepted on its own.
+- **Two findings for one program.** Asked by address and by name, a program can show two different start pages
+  (Pi-hole, Nextcloud). It then gives one finding for each, and each is accepted on its own.
+- **Names whose servers hang** cost up to ten seconds each. After two of them in a row the names that are left are not
+  looked at, and the report lists them as a gap.
 - **Not named, so not checked:** AdGuard Home before its set-up; Pi-hole 5 in containers from 2023 when asked by
   address (list `pi.hole` in scope); Traefik, Dozzle and Grafana under a path or with a login in front; Uptime Kuma
   and others behind a login proxy.

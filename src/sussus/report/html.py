@@ -64,7 +64,7 @@ from sussus.ssh.checks import (
     SUDO_NOPASSWD_PLUGIN_ID,
     WORLD_WRITABLE_PLUGIN_ID,
 )
-from sussus.store.db import TriageRecord
+from sussus.store.db import TriageRecord, decision_on
 from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
@@ -1093,7 +1093,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                     "was": was,
                     "reason": reason,
                     "detail": entry.detail,
-                    "suppressed": badge if f.id in report.triage else "",
+                    "suppressed": badge if decision_on(f, report.triage) else "",
                 }
             )
         groups.append(
@@ -1102,7 +1102,8 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                 "css": f"change-{change.value}",
                 "count": len(entries),
                 "rows": rows,
-                "show_reason": change in (Change.CLOSED, Change.NOT_RETESTED),
+                "show_reason": change in (Change.CLOSED, Change.NOT_RETESTED)
+                or any(row["reason"] for row in rows),
             }
         )
     return {

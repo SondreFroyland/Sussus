@@ -93,7 +93,7 @@ def _finding(rf: ReportFinding, lang: str) -> dict[str, Any]:
         },
         # null when the finding is open. A decision that has expired leaves the
         # finding open and is not reported here.
-        "triage": None if rf.triage is None else dataclasses.asdict(rf.triage),
+        "triage": None if rf.triage is None else rf.triage.record(),
     }
 
 

@@ -342,7 +342,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   recommendation, section 14 as built): 33 weakness checks for 24 home programs (90 checks), one YAML
   row each in `plugins_builtin/programs/` with both `weak` and `safe`, run by `plugins/programs.py`
   after `web-product`; recordings in `tests/fixtures/programs/`; store schema 8 (`web_programs`),
-  access per program in the report, diff rule `login_covers_all`, `--record-secrets`. Lab .206-.210
+  access per program in the report, diff rule `login_covers_all`, `--record-secrets`. A triage decision
+  on such a finding holds for the names it had (`triage_sites`, `decision_on`); a new name is new in `diff`. Lab .206-.210
   (`lab/compose.d/programs.yml`): passed in a cloud scratch lab. The weekly job runs the checks too
   (43 programs, 16 weak). P3b (38 rows) and P3c (open registration) are not built; rows in
   `docs/web-weaknesses-rows.md`. Fixed first: the web stage followed GET links that change data

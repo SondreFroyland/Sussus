@@ -10,6 +10,7 @@ import shutil
 import signal
 import sqlite3
 import sys
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -1375,6 +1376,7 @@ def _decide(
             until=expiry,
             operator=operator or _os_user(),
             decided_at=now.isoformat(),
+            sites=store.finding_sites(finding_id),
         )
         store.set_triage(record)
     except sqlite3.Error as exc:
@@ -1393,10 +1395,13 @@ def _decide(
             "until": record.until,
             "operator": record.operator,
             "os_user": _os_user(),
-        },
+        }
+        | ({"sites": list(record.sites)} if record.sites else {}),
     )
     end = "no end date" if record.until is None else f"through {record.until}"
     typer.echo(f"{finding_id}: {state} ({end}). Reports list it as suppressed, with the reason.")
+    if record.sites:
+        typer.echo(f"It holds for: {_names(record.sites)}. At another name it is open again.")
 
 
 @triage_app.command("accept")
@@ -1481,6 +1486,7 @@ def triage_list(
             "active": r.active(today),
             "operator": r.operator,
             "decided_at": r.decided_at,
+            "sites": list(r.sites),
             "target": _triage_target(targets.get(r.finding_id)),
         }
         for r in sorted(records.values(), key=lambda r: (r.decided_at, r.finding_id))
@@ -1497,7 +1503,13 @@ def triage_list(
             end += " (expired: it counts as open again)"
         typer.echo(f"{row['finding_id']}  {row['state']}  {end}")
         typer.echo(f"    {row['target']}  decided by {row['operator']} on {row['decided_at']}")
+        if sites := records[str(row["finding_id"])].sites:
+            typer.echo(f"    holds for: {_names(sites)}")
         typer.echo(f"    {row['reason']}")
+
+
+def _names(sites: Iterable[str]) -> str:
+    return ", ".join(site or "by address" for site in sites)
 
 
 def _triage_target(target: tuple[str, int | None, str] | None) -> str:

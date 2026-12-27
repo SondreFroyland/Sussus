@@ -3837,6 +3837,8 @@ Then it lists the engagement's `web.targets`, when there are any.
 - The stored text was looked for on the last page with that path, not on the one that had shown it.
 - A dropped connection in the last form checks lost every finding of the form phase.
 
+Running the lab's web application afterwards showed one more, in this change itself: a page that writes the value into a header with its line break answers with something that is not HTTP, and the intrusive probes called that no answer, on every scan. It is an answer to the value (`net.http.unreadable_header`), as long as the value had a line break; anything else that cannot be read is still a gap.
+
 **Reproduced, but not fixed.**
 
 - **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.

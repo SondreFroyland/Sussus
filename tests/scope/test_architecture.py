@@ -146,8 +146,11 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.guarded": frozenset({"GuardedNet", "UnresolvableHostError"}),
     "sussus.net.local": frozenset({"local_addresses"}),
     # Checks talk HTTP through the guarded client; these are its types (and the
-    # exception classes it raises when a server gives no usable answer).
-    "sussus.net.http": frozenset({"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS"}),
+    # exception classes it raises when a server gives no usable answer, with a
+    # pure function that tells one kind of them).
+    "sussus.net.http": frozenset(
+        {"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS", "unreadable_header"}
+    ),
     # Web level "full": the form value types and the refusal. The submitter
     # itself is the composition root's (below); sussus.web.submit sees it as
     # its own Submitter protocol. method_override is a pure function, shared so

@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from sussus.findings.models import Confidence
-from sussus.net.http import HttpResult
+from sussus.net.http import HttpResult, unreadable_header
 from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.web.checks import ERROR_SIGNATURES, Seen, web_meta
 from sussus.web.crawl import REDIRECTS, CrawlTarget
@@ -392,12 +392,17 @@ class Prober:
             return await self._poster.post(request, max_body=max_body, check=check)
         return await self._fetcher.fetch(request, max_body=max_body, check=check)
 
-    async def _send(self, url: ProbeRequest, check: str) -> HttpResult | None:
+    async def _send(
+        self, url: ProbeRequest, check: str, *, line_break: bool = False
+    ) -> HttpResult | None:
+        """``line_break``: the value sent has one, so a header the answer cannot be read
+        for is the application's answer to it (it wrote the value there), not a gap."""
         try:
             response = await self._request(url, check, PROBE_BODY)
-        except self._transport_errors:
+        except self._transport_errors as exc:
             self.result.errors += 1
-            self._gap = True
+            if not (line_break and unreadable_header(exc)):
+                self._gap = True
             return None
         except ValueError:  # a URL the client refuses: nothing was sent
             self._gap = True
@@ -415,7 +420,8 @@ class Prober:
         return response
 
     async def _get(self, param: AnyParam, value: str, check: str) -> HttpResult | None:
-        response = await self._send(param.with_value(value), check)
+        line_break = "\n" in value or "\r" in value
+        response = await self._send(param.with_value(value), check, line_break=line_break)
         if response is not None and _INCLUDE_ERROR.search(_text(response)):
             base = self._baselines.get(param.original)
             if base is None or not _INCLUDE_ERROR.search(_text(base)):

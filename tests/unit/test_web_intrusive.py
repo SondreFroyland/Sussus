@@ -12,6 +12,8 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 
+import httpx
+
 from sussus.engagement.web import Origin
 from sussus.findings.models import Confidence
 from sussus.net.http import HttpResult
@@ -45,6 +47,10 @@ PG_SLEEP = re.compile(
 
 class Budget(Exception):
     pass
+
+
+class SplitHeader(httpx.RemoteProtocolError):
+    """The value came back in a header line of its own: an answer that is not HTTP."""
 
 
 class Transport(Exception):
@@ -93,6 +99,7 @@ class App:
     picky: bool = False  # /app/item: 500 for anything but the original value
     down_after: int | None = None  # every answer is a 500 after this many requests
     one_answer: tuple[int, int | None] | None = None  # request number -> status, None: dropped
+    split: str = ""  # /app/item: a value with this in it breaks the answer's headers
 
     def answer(self, url: WebUrl) -> Answer:
         q = dict(url.query)
@@ -105,6 +112,8 @@ class App:
             return self.one_answer[1], "slow down"
         if self.down_after is not None and len(self.sent) > self.down_after:
             return 500, "down"
+        if path == "/app/item" and self.split and self.split in q.get("id", ""):
+            raise SplitHeader("illegal header line: bytearray(b'echo sus1x')")
         if path == "/app/item" and self.picky and q.get("id") != "7":
             return 500, "Internal Server Error"
         if path == "/app/":
@@ -255,7 +264,7 @@ async def run(
         Fetcher(app, clock),
         TARGET,
         pages,
-        transport_errors=(Transport,),
+        transport_errors=(Transport, SplitHeader),
         budget_error=Budget,
         clock=clock,
         response_timeout=10.0,
@@ -386,6 +395,15 @@ async def test_an_intrusive_probe_the_application_did_not_answer_is_not_probed()
         r = await run(hard=True, one_answer=(first, what))
         assert item not in r.result.probed
         assert r.result.unanswered == 1 and len(r.result.probed) == r.result.params - 1
+
+
+async def test_a_header_the_value_broke_is_an_answer() -> None:
+    """The lab's /app/go writes the value into ``Location`` with its line break, each time."""
+    r = await run(hard=True, split="\n")
+    assert r.result.unanswered == 0 and len(r.result.probed) == r.result.params
+    # A page that answers other values like that too is one nobody could read.
+    r = await run(hard=True, split="sus")
+    assert "/app/item?id" not in r.result.probed and r.result.unanswered == 1
 
 
 async def test_a_gap_at_level_2_is_a_gap_here_too() -> None:

@@ -1,0 +1,37 @@
+{
+ "source": "recorded 2026-12-26 over SSH on GitHub's hosted machine windows-11-arm (ARM64), as the account of docs/ssh-scan-account-windows.md",
+ "commands": {
+  "win-build": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    CurrentBuildNumber    REG_SZ    26200\r\n\r\n"
+  },
+  "win-ubr": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    UBR    REG_DWORD    0x280b\r\n\r\n"
+  },
+  "win-type": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    InstallationType    REG_SZ    Client\r\n\r\n"
+  },
+  "win-edition": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    EditionID    REG_SZ    Enterprise\r\n\r\n"
+  },
+  "win-packages": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup_481~31bf3856ad364e35~arm64~~10.0.9366.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB5054156~31bf3856ad364e35~arm64~~26100.6717.1.4\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB512345~31bf3856ad364e35~arm64~~10.0.1.8017\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~arm64~~26100.10251.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~arm64~~26100.1742.1.10\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_10248~31bf3856ad364e35~arm64~~26100.10248.1.15\r\nEnd of search: 6 match(es) found.\r\n"
+  },
+  "win-dotnet": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\r\n    Release    REG_DWORD    0x82405\r\n\r\n"
+  },
+  "win-openssh": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package-Wrapper~31bf3856ad364e35~arm64~~10.0.26100.10248\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package-Wrapper~31bf3856ad364e35~arm64~~10.0.26100.1742\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package~31bf3856ad364e35~arm64~~10.0.26100.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package~31bf3856ad364e35~arm64~~10.0.26100.10248\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package~31bf3856ad364e35~arm64~~10.0.26100.1742\r\nEnd of search: 5 match(es) found.\r\n"
+  },
+  "win-restart": {
+   "exit": 1,
+   "stdout": ""
+  }
+ }
+}

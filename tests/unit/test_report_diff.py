@@ -48,6 +48,7 @@ def finding(
     title: str = "A finding",
     epss: float | None = None,
     component: str = "",
+    summary: str = "seen",
 ) -> Finding:
     return Finding(
         id=Finding.new_id(host, proto, port, plugin_id),
@@ -59,7 +60,7 @@ def finding(
         severity=severity,
         severity_source="plugin",
         confidence=Confidence.CONFIRMED,
-        evidence=Evidence(summary="seen"),
+        evidence=Evidence(summary=summary),
         via=via,
         component=component,
         epss=epss,
@@ -1591,3 +1592,146 @@ class TestWindowsFindings:
         result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
         [entry] = [e for e in result.entries if e.finding.id == guess.id]
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+# -- Windows end of life: the network's finding and the login's (rule SW) ----------------
+
+
+def windows_record(**changes: Any) -> dict[str, Any]:
+    ids = ("win-build", "win-ubr", "win-type", "win-edition")
+    return ssh_record(
+        platform="windows",
+        windows={"build": 9600, "installation_type": "Server", "edition": "ServerStandard"},
+        package_format=None,
+        commands=[{"id": i, "exit_status": 0, "error": None, "truncated": False} for i in ids],
+        matching={"release": "windows:server-2012-r2", "data": False, "eol_checked": True},
+    ) | dict(changes)
+
+
+def windows_eol(build: int = 9600, *, login: bool, release: str = "Server 2012 R2") -> Finding:
+    said = (
+        f"The host's registry says build {build}.1000 (type Server, edition ServerStandard);"
+        if login
+        else f"NTLM on port 445 reports Windows 6.3.{build} (Windows {release});"
+    )
+    found = finding(
+        "windows-eol",
+        port=None if login else 445,
+        via="ssh:win-build" if login else "windows-version",
+        title=f"Windows {release} is end-of-life",
+        summary=f"{said} endoflife.date lists it as end-of-life since 2023-10-10.",
+    )
+    # The id names the release, as in matching/.
+    unique = Finding.new_id(HOST, "tcp", found.port, "windows-eol", str(build))
+    return found.model_copy(update={"id": unique})
+
+
+@pytest.mark.parametrize("login_first", [True, False])
+def test_windows_eol_from_the_network_and_from_a_login_are_one(login_first: bool) -> None:
+    old, new = windows_eol(login=login_first), windows_eol(login=not login_first)
+    assert old.id != new.id
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    (entry,) = result.entries
+    assert (entry.change, entry.finding, entry.previous) == (Change.UNCHANGED, new, old)
+
+
+def test_windows_eol_of_versions_that_share_files_is_one() -> None:
+    old = windows_eol(19041, login=False, release="10 version 2004")
+    new = windows_eol(19045, login=True, release="10 version 22H2 Pro")
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    assert [e.change for e in result.entries] == [Change.UNCHANGED]
+
+
+def test_windows_eol_finds_its_pair_among_two() -> None:
+    # The SSH port led to another machine in the old scan, so it has both findings.
+    network = windows_eol(login=False)
+    login = windows_eol(26100, login=True, release="11 version 24H2 Pro")
+    new = windows_eol(login=True)
+    for old in ([network, login], [login, network]):
+        result = diff_scans(
+            snapshot("old", findings=old),
+            dataclasses.replace(
+                snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}
+            ),
+        )
+        changes = {e.previous.id if e.previous else e.finding.id: e.change for e in result.entries}
+        assert changes == {network.id: Change.UNCHANGED, login.id: Change.CLOSED}
+
+
+def test_windows_eol_of_a_newer_version_is_new() -> None:
+    old = windows_eol(19044, login=True, release="10 version 21H2 Pro")
+    new = windows_eol(19045, login=True, release="10 version 22H2 Pro")
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    assert [e.change for e in result.entries] == [Change.NEW, Change.CLOSED]
+
+
+def test_windows_eol_of_another_build_is_new() -> None:
+    # Upgraded from 2012 R2 to 2016 between the scans; or another machine behind the port.
+    old = windows_eol(login=False)
+    new = windows_eol(14393, login=True, release="Server 2016")
+    result = diff_scans(
+        snapshot("old", findings=[old]),
+        dataclasses.replace(snapshot("new", findings=[new]), ssh_hosts={HOST: windows_record()}),
+    )
+    assert sorted(e.change for e in result.entries if e.finding is new) == [Change.NEW]
+    assert [e.change for e in result.entries if e.finding is old] == [Change.CLOSED]
+
+
+def test_windows_eol_from_the_network_that_a_login_could_not_judge() -> None:
+    # Windows 10 21H2 has ended for some editions only, and this login did not read the
+    # edition: the network's finding is gone from the newer scan, not fixed.
+    old = windows_eol(19041, login=False, release="10 version 2004")
+    unjudged = {"release": "windows:10-21h2", "eol_checked": False}
+
+    def newer(build: int, matching: dict[str, Any] | None, **new: Any) -> tuple[Change, str]:
+        record = windows_record(windows={"build": build}, matching=matching)
+        after = dataclasses.replace(snapshot("new", **new), ssh_hosts={HOST: record})
+        entries = diff_scans(snapshot("old", findings=[old]), after).entries
+        (entry,) = [e for e in entries if e.finding is old]
+        return entry.change, entry.reason
+
+    seen: dict[str, Any] = {
+        "hosts": [host(445)],
+        "findings": [finding(WINDOWS_VIA, port=445)],
+        "runs": [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)],
+    }
+    assert newer(19044, unjudged, **seen) == (Change.NOT_RETESTED, "support_not_judged")
+    # Port 445 closed since: still the login's to answer.
+    no_port: dict[str, Any] = {"hosts": [host(22)]}
+    assert newer(19044, unjudged, **no_port) == (Change.NOT_RETESTED, "support_not_judged")
+    # Judged and supported (LTSC), or upgraded to another Windows: closed.
+    assert newer(19044, unjudged | {"eol_checked": True}, **seen) == (Change.CLOSED, "check_ran")
+    assert newer(26100, unjudged, **seen) == (Change.CLOSED, "check_ran")
+    assert newer(19044, None, **seen) == (Change.CLOSED, "check_ran")
+
+
+def test_windows_eol_from_a_login_rules() -> None:
+    commands = windows_record()["commands"]
+    failed = {"exit_status": None, "error": "timeout"}
+    cases: list[tuple[dict[str, Any] | None, str]] = [
+        (None, "ssh_not_run"),
+        (windows_record(status="account_refused"), "login_failed"),
+        (windows_record(commands=[commands[0] | failed]), "command_failed"),
+        (windows_record(commands=commands[:3]), "command_failed"),
+        (windows_record(commands=[*commands[:3], commands[3] | failed]), "command_failed"),
+        (windows_record(windows={"build": 9600, "edition": "X"}), "command_failed"),
+        (windows_record(windows={"build": 9600, "installation_type": "Server"}), "command_failed"),
+        (windows_record(windows=None), "command_failed"),
+        (windows_record(matching={"eol_checked": False}), "support_not_judged"),
+        (windows_record(matching={}), "support_not_judged"),
+        (windows_record(matching=None), "no_database"),
+    ]
+    for record, reason in cases:
+        entry = ssh_gone(windows_eol(login=True), record)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, reason), record
+    entry = ssh_gone(windows_eol(login=True), windows_record())
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")

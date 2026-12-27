@@ -345,11 +345,16 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   show a cookie's value (`yaml_plugin._shown_header`). One reproduced case is left: a site that sends everyone to its own name (decision log
   "More checks that called something else a no").
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
-  recommended). Built: only the first step of phase W1. A server named `OpenSSH_for_Windows_` is left
-  before the login (`windows_not_supported`, `net/ssh.py::_Client.begin_auth`); a Windows `uname`
-  (`*_NT`), or no answer to `os-release` and `uname`, ends the run (`ssh/stage.py`). Next: the rest of
-  W1 (eight `reg.exe` commands, parser, end of life, account guide). Facts: `docs/data-sources.md`,
-  "MSRC (Windows updates)" and "Windows over SSH".
+  recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
+  `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s
+  table), any other SSH server on Windows is stopped after `uname` (`*_NT`). `ssh/windows.py` (parser),
+  `matching/windows_host.py` (end of life for the edition, channel releases; replaces the network's
+  `windows-eol`), diff rule SW, account guide `docs/ssh-scan-account-windows.md`. Run on
+  GitHub's Server 2022, Server 2025 and Windows 11 25H2 machines with the guide's own blocks (2026-12-26;
+  recordings in `tests/fixtures/ssh/windows`); not on Windows 10, Server 2016/2019, a domain member, or
+  in the lab. sshd never unloads the account's profile: removing the account needs a restart.
+  Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
+  "Windows over SSH" and "Windows editions and channel releases".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

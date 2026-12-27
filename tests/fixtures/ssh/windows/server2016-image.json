@@ -1,0 +1,37 @@
+{
+ "source": "DERIVED: values and key names from the SOFTWARE hive of mcr.microsoft.com/windows/servercore:ltsc2016 (read 2026-12-26), written in the form reg.exe gave on Windows Server 2022 and 2025. No SSH login to this release was tried.",
+ "commands": {
+  "win-build": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    CurrentBuildNumber    REG_SZ    14393\r\n\r\n"
+  },
+  "win-ubr": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    UBR    REG_DWORD    0x2638\r\n\r\n"
+  },
+  "win-type": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    InstallationType    REG_SZ    Server Core\r\n\r\n"
+  },
+  "win-edition": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    EditionID    REG_SZ    ServerDatacenter\r\n\r\n"
+  },
+  "win-packages": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB4054590~31bf3856ad364e35~amd64~~10.0.1.2072\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB4132216~31bf3856ad364e35~amd64~~10.0.1.0\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB5134638~31bf3856ad364e35~amd64~~14393.9773.1.4\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~14393.9784.1.1\r\nEnd of search: 4 match(es) found.\r\n"
+  },
+  "win-dotnet": {
+   "exit": 0,
+   "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\r\n    Release    REG_DWORD    0x70bf6\r\n\r\n"
+  },
+  "win-openssh": {
+   "exit": 1,
+   "stdout": ""
+  },
+  "win-restart": {
+   "exit": 1,
+   "stdout": ""
+  }
+ }
+}

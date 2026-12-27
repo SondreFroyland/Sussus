@@ -43,6 +43,8 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
 from sussus.matching.windows import correlate, windows_findings
+from sussus.matching.windows_host import host_findings as windows_host_findings
+from sussus.matching.windows_host import replaced_by_login
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
@@ -192,12 +194,17 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         f"on {t.label}" + ("" if t.port == 22 else f", port {t.port}")
         for t in plan.targets
     ]
+    # The engagement does not say which hosts are Windows, so both lists are shown.
     commands = "os-release, uname, dpkg-query | rpm -qa | apk"
     if plan.level == "config":
         commands += ", sshd_config, world-writable system paths"
     if plan.sudo:
         commands += "; sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
+    lines.append(
+        "           a Windows host instead gets only: reg.exe query, eight times (build, "
+        "revision, type, edition, update packages, .NET version, OpenSSH, pending restart)"
+    )
     return lines
 
 
@@ -1065,14 +1072,20 @@ def finalize_findings(
                     result.stale = stale_sources(db, now)
                     states = db.all_sync_states()
                     matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
+                    network = store.findings(scan_id)
                     # Authenticated hosts: packages, kernel and OS end of life
-                    # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
-                    # what matching did, for the report and the diff.
+                    # (docs/ssh-auth-scanning.md 6.1, 6.2; docs/ssh-windows.md 6.4). The
+                    # host record keeps what matching did, for the report and the diff.
                     for record in ssh_records:
                         ssh_result = SshHostResult.load(record)
                         if not ssh_result.logged_in:
                             continue  # nothing to match: the record's status says why
-                        ssh_match = ssh_host_findings(db, ssh_result, now)
+                        if ssh_result.platform == "windows":
+                            ssh_match = windows_host_findings(db, ssh_result, now)
+                            replaced = replaced_by_login(network, ssh_result, ssh_match)
+                            store.delete_findings(scan_id, replaced)
+                        else:
+                            ssh_match = ssh_host_findings(db, ssh_result, now)
                         matched += ssh_match.findings
                         store.save_ssh_host(
                             scan_id, record["host"], record | {"matching": ssh_match.record()}

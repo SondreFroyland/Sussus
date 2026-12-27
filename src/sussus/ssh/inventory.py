@@ -11,7 +11,8 @@ Status values (also the report's coverage-gap reasons and the diff's):
 * a login failure from ``sussus.net.ssh.REASONS`` (``auth_failed``,
   ``host_key_mismatch``, ``host_key_unknown``, ``connect_failed``, ``timeout``,
   ``protocol_error``, ``credential_unavailable``, ``refused``,
-  ``windows_not_supported``);
+  ``account_refused``), or ``windows_not_supported`` in a record from before
+  Sussus logged in to Windows (2026-12-26);
 * ``ssh_port_closed``: the port scan did not find the target's SSH port open;
 * ``ambiguous_target``: more than one ``ssh.targets`` entry names the host
   (through its address and its names), so no credential was chosen.
@@ -23,7 +24,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from sussus.engagement.ssh import SshPlatform
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
+from sussus.ssh.windows import WindowsInfo
 
 LOGGED_IN = "ok"
 NOT_LOGGED_IN = frozenset(
@@ -36,6 +39,7 @@ NOT_LOGGED_IN = frozenset(
         "protocol_error",
         "credential_unavailable",
         "refused",
+        "account_refused",
         "windows_not_supported",
         "ssh_port_closed",
         "ambiguous_target",
@@ -119,6 +123,11 @@ class SshHostResult:
     # RPM module packages and their stream (``nodejs`` -> ``nodejs:20``), read by
     # ``rpm-modules`` when the list holds a module build (docs/ssh-rpm.md section 3).
     modules: dict[str, str] = field(default_factory=dict)
+    # What the server's name said it is (None: no login began, or an older record),
+    # and what a Windows host's registry said (docs/ssh-windows.md); ``windows`` is
+    # None when the first command gave no answer.
+    platform: SshPlatform | None = None
+    windows: WindowsInfo | None = None
 
     @property
     def modules_known(self) -> bool:
@@ -135,7 +144,17 @@ class SshHostResult:
 
     @property
     def inventory_complete(self) -> bool:
-        """The package list is whole: its command ran to the end, exit 0, uncut."""
+        """The package list is whole: its command ran to the end, exit 0, uncut. On
+        Windows: the build, the revision, the installation type, the edition and the
+        update packages are known, and no command broke off (timeout, lost connection)."""
+        if self.platform == "windows":
+            info = self.windows
+            return (
+                info is not None
+                and None not in (info.revision, info.installation_type, info.edition)
+                and info.packages is not None
+                and not any(c.error for c in self.commands)
+            )
         if self.package_format is None:
             return False
         run = self.command(self.package_format)
@@ -167,12 +186,15 @@ class SshHostResult:
             "notes": list(self.notes),
             "config": self.config,
             "modules": dict(self.modules),
+            "platform": self.platform,
+            "windows": None if self.windows is None else self.windows.record(),
         }
 
     @classmethod
     def load(cls, data: dict[str, Any]) -> SshHostResult:
         os_data = data.get("os")
         kernel = data.get("kernel")
+        windows = data.get("windows")
         return cls(
             host=data["host"],
             status=data["status"],
@@ -198,6 +220,8 @@ class SshHostResult:
             notes=list(data.get("notes", [])),
             config=data.get("config"),
             modules=dict(data.get("modules") or {}),
+            platform=data.get("platform"),
+            windows=None if windows is None else WindowsInfo.load(windows),
         )
 
 
@@ -209,7 +233,10 @@ class SshGap:
     ``not_in_scan`` for a listed host the scan has no result for; for
     ``ssh_incomplete``, what is missing: ``"<command>: <error>"`` for the command
     the run stopped at, ``package_list`` or ``module_streams`` when that list was not
-    read or not to its end, or ``no_result`` when the host has no record at all."""
+    read or not to its end, ``windows_inventory`` when a Windows host did not say which
+    Windows it is or which updates it has, ``windows_updates`` when it did, because
+    nothing judges yet which ones are missing, or ``no_result`` when the host has no
+    record at all."""
 
     host: str  # the address; for ``not_in_scan`` also a name, with or without an address
     key: Literal["ssh_no_login", "ssh_incomplete"]
@@ -255,6 +282,7 @@ def _gap(host: str, record: dict[str, Any]) -> SshGap | None:
         if run.get("id") == "rpm-modules" and (run.get("exit_status") != 0 or run.get("truncated")):
             # Without the streams no module package is matched (``modules_known`` above).
             return SshGap(host, "ssh_incomplete", "module_streams")
-    if not record.get("inventory_complete"):
-        return SshGap(host, "ssh_incomplete", "package_list")
-    return None
+    whole = bool(record.get("inventory_complete"))
+    if record.get("platform") == "windows":
+        return SshGap(host, "ssh_incomplete", "windows_updates" if whole else "windows_inventory")
+    return None if whole else SshGap(host, "ssh_incomplete", "package_list")

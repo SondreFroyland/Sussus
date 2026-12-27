@@ -18,6 +18,7 @@ from typing import Any
 import sussus
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, ComponentSeen, Finding
+from sussus.matching import windows_host
 from sussus.matching.distro import (
     OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
@@ -68,7 +69,8 @@ class Derived:
     """Every finding of the scan as the database now has it."""
 
     findings: list[Finding] = field(default_factory=list)
-    dropped: list[str] = field(default_factory=list)  # guesses a direct test answered
+    # Guesses that a direct test or a login answered.
+    dropped: list[str] = field(default_factory=list)
     ssh: dict[str, HostMatch] = field(default_factory=dict)  # by host, those logged in to
 
 
@@ -112,19 +114,27 @@ def derive(
             chosen = host.model_copy(update={"services": kept})
         put(findings_for_host(db, chosen, now))
     # Authenticated hosts: packages, kernel and OS end of life
-    # (docs/ssh-auth-scanning.md 6.1, 6.2).
+    # (docs/ssh-auth-scanning.md 6.1, 6.2; docs/ssh-windows.md 6.4).
     for record in ssh_records:
         login = SshHostResult.load(record)
-        if login.logged_in:  # else nothing to match: the record's status says why
-            result.ssh[login.host] = match = host_findings(db, login, now)
-            put(match.findings)
+        if not login.logged_in:
+            continue  # nothing to match: the record's status says why
+        if login.platform == "windows":
+            match = windows_host.host_findings(db, login, now)
+            result.dropped += windows_host.replaced_by_login(current.values(), login, match)
+        else:
+            match = host_findings(db, login, now)
+        result.ssh[login.host] = match
+        put(match.findings)
+    for key in result.dropped:
+        current.pop(key, None)
     # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so that a confirmed flaw
     # ranks with the exploited ones (findings/priority.py).
     put(exploit_data(db, list(current.values())))
     put(unknown_versions(db, list(current.values()), components, hosts))
     # Direct tests replace version guesses about the same Windows flaw.
     correlated = correlate(sorted(current.values(), key=lambda f: f.id), runs, list(hosts))
-    result.dropped = [key for key in correlated.dropped if current.pop(key, None) is not None]
+    result.dropped += [key for key in correlated.dropped if current.pop(key, None) is not None]
     put(correlated.changed)
     result.findings = sorted(current.values(), key=lambda f: f.id)
     return result

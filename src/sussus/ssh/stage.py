@@ -7,18 +7,20 @@ here as the :class:`Login` and :class:`Session` protocols); this module
 decides what to run and reads the answers. Design:
 ``docs/ssh-auth-scanning.md`` sections 5 and 6.
 
-What runs, in order, on one connection:
+What runs, in order, on one connection to a server that is not Windows':
 
 1. ``os-release`` (``usr-os-release`` when /etc/os-release gives no ``ID``);
 2. ``uname``; nothing more when the answers show Windows behind an SSH server
-   that is not Microsoft's, or no Unix system at all (docs/ssh-windows.md 3.1;
-   Microsoft's own server is left before the login);
+   that is not Microsoft's, or no Unix system at all (docs/ssh-windows.md 3.1);
 3. the one package command that the OS id (then ``ID_LIKE``) names; nothing
    is probed on an OS Sussus does not know;
 4. at level ``config`` (section 6.3): ``sshd-config``; ``sshd-config-d`` only
    when that file includes the stock drop-in directory; ``world-writable``;
 5. with ``ssh.sudo`` (docs/ssh-sudo.md): ``sshd-effective`` and ``sudoers``,
    each tried once; a refusal by sudo is recorded, not retried.
+
+On Microsoft's own server (its name says so, ``session.platform``): ``win-build``,
+then the seven other ``win-`` commands (docs/ssh-windows.md 3.2), at every level.
 """
 
 from __future__ import annotations
@@ -30,13 +32,15 @@ from typing import Protocol
 import structlog
 
 from sussus.discovery.models import Host
-from sussus.engagement.ssh import SshPlan, SshTarget, level_rank
+from sussus.engagement.ssh import SshPlan, SshPlatform, SshTarget, level_rank
+from sussus.matching.windows_host import host_name
 from sussus.net.ssh import CommandOutput, SshFailure
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.config import sshd_record, world_writable_record
 from sussus.ssh.inventory import CommandRun, SshHostResult, package_format
 from sussus.ssh.parse import (
     PARSERS,
+    OsRelease,
     is_module_build,
     parse_os_release,
     parse_rpm_modules,
@@ -44,6 +48,15 @@ from sussus.ssh.parse import (
 )
 from sussus.ssh.sshd_config import includes_stock_dropins
 from sussus.ssh.sudo import sshd_effective_record, sudoers_record
+from sussus.ssh.windows import (
+    WindowsInfo,
+    parse_build,
+    parse_dotnet_release,
+    parse_edition,
+    parse_installation_type,
+    parse_packages,
+    parse_revision,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -52,8 +65,12 @@ log = structlog.get_logger(__name__)
 _WINDOWS_UNAME = re.compile(r"^[A-Za-z0-9]{1,16}_NT\b[-.0-9A-Za-z]{0,40}", re.MULTILINE)
 
 
+CONFIG_IS_FOR_LINUX = "a Windows host: the config checks are for Linux"
+
+
 class Session(Protocol):
     host_key: str
+    platform: SshPlatform
 
     async def run(self, command_id: str) -> CommandOutput: ...
 
@@ -126,17 +143,25 @@ class SshStage:
             ) as session:
                 result.status = "ok"
                 result.host_key = session.host_key
+                result.platform = session.platform
+                config = level_rank(self.plan.level) >= level_rank("config")
                 with suppress(_Stop):
-                    await self._inventory(session, result)
-                    if level_rank(self.plan.level) >= level_rank("config"):
-                        await self._config(session, result)
-                if result.config is None and level_rank(self.plan.level) >= level_rank("config"):
+                    if session.platform == "windows":
+                        if config:
+                            result.config = self._not_checked(CONFIG_IS_FOR_LINUX)
+                        await self._windows(session, result)
+                    else:
+                        await self._inventory(session, result)
+                        if config:
+                            await self._config(session, result)
+                if result.config is None and config:
                     # Stopped before the config commands: say why, for the report and the diff.
                     result.config = self._not_checked(result.notes[-1])
         except SshFailure as exc:
             if result.status == "ok":
                 raise  # not raised by the login: _inventory records its own failures
             result.status = exc.code
+            result.platform = exc.platform
             if exc.code == "host_key_mismatch":
                 result.host_key = exc.detail
         return result
@@ -200,6 +225,57 @@ class SshStage:
                         sudo_parts[part] = {"checked": False, "reason": reason}
                 config["sudo"] = sudo_parts
             raise
+
+    async def _windows(self, session: Session, result: SshHostResult) -> None:
+        async def answer(command_id: str) -> str:
+            data = await self._run(session, result, command_id)
+            return data.decode("utf-8", "replace") if result.commands[-1].succeeded else ""
+
+        build = parse_build(await answer("win-build"))
+        if build is None:
+            run = result.commands[-1]
+            result.notes.append(
+                "win-build gave no build number"
+                + (
+                    " (the output was cut)"
+                    if run.truncated
+                    else f" (exit status {run.exit_status}): Sussus reads Windows when the SSH"
+                    " server's shell is cmd or PowerShell"
+                )
+                + "; remaining commands skipped"
+            )
+            raise _Stop
+        info = result.windows = WindowsInfo(build)
+        try:
+            info.revision = parse_revision(await answer("win-ubr"))
+            info.installation_type = parse_installation_type(await answer("win-type"))
+            info.edition = parse_edition(await answer("win-edition"))
+            packages = await answer("win-packages")
+            if result.commands[-1].succeeded:
+                info.packages = parse_packages(packages)
+            info.dotnet_release = parse_dotnet_release(await answer("win-dotnet"))
+            openssh = await answer("win-openssh")
+            # Exit 1 is "none found" only where the same key could be read above.
+            if result.commands[-1].succeeded or (
+                result.commands[-1].exit_status == 1 and info.packages is not None
+            ):
+                info.openssh_packages = parse_packages(openssh)
+            await answer("win-restart")
+            info.restart_pending = True if result.commands[-1].succeeded else None
+        finally:
+            result.os = OsRelease("windows", info.version, "", (), host_name(info), "Windows")
+        unread = [
+            command
+            for command, value in (
+                ("win-ubr", info.revision),
+                ("win-type", info.installation_type),
+                ("win-edition", info.edition),
+                ("win-packages", info.packages),
+            )
+            if value is None
+        ]
+        if unread:
+            result.notes.append(f"no answer from {', '.join(unread)}")
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:
         run = await self._run(session, result, "os-release")

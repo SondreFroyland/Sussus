@@ -561,9 +561,11 @@ class ScanRunner:
             self._store.save_findings(self._scan_id, config_findings(result, self._clock()))
             detail = result.status
             if result.logged_in:
-                detail = f"{len(result.packages)} package(s)" + (
-                    "" if result.inventory_complete else ", inventory incomplete"
-                )
+                detail = (
+                    f"{len(result.packages)} package(s)"
+                    if result.platform != "windows"
+                    else f"Windows build {result.windows.version if result.windows else 'unknown'}"
+                ) + ("" if result.inventory_complete else ", inventory incomplete")
             else:
                 self._note(f"{host.address}: ssh login not done ({result.status})")
             for note in result.notes:

@@ -143,8 +143,20 @@ SU. A Red Hat fallback finding (``ssh-package-upstream-fix``,
     ``redhat`` data) -> not re-tested [``upstream_not_checked``]; the newer
     scan has an ``ssh-package-update`` finding for the same package -> closed
     [``superseded_by_distribution``]: the rebuild's own advisory appeared.
+SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
+    ``ssh:win-build``, ``matching/windows_host.py``) also rests on ``win-type``
+    and ``win-edition``: one of them gave no answer -> not re-tested
+    [``command_failed``]; the newer scan could not judge the end of support,
+    for example because it does not know the edition (``matching.eol_checked``)
+    -> not re-tested [``support_not_judged``]. So is the network's finding when
+    the newer login could not judge the support and its build can be the same
+    machine: the login took the finding over (``replaced_by_login``).
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
+
+A host's Windows end-of-life finding comes from the network in one scan and from
+a login in another, with different ids. When the two builds can be one machine
+(``matching/windows.py::same_files``) they are one finding, unchanged.
 
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
@@ -173,9 +185,11 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
+from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
@@ -292,8 +306,10 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     entries: list[DiffEntry] = []
     continued = set(old_by_id) & set(new_by_id)
     for fid, finding in new_by_id.items():
-        same = [f for f in old.findings if f.id not in continued and _same_weakness(f, finding)]
-        previous = old_by_id.get(fid) or next(iter(same), None)
+        left = [f for f in old.findings if f.id not in continued]
+        same = [f for f in left if _same_weakness(f, finding)]
+        eol = [f for f in left if _same_end_of_life(f, finding)]
+        previous = old_by_id.get(fid) or next(iter(same or eol), None)
         if previous is None:
             entries.append(DiffEntry(Change.NEW, finding))
             continue
@@ -317,6 +333,15 @@ def _same_weakness(f: Finding, g: Finding) -> bool:
     return (f.host, f.proto, f.port, f.plugin_id) == (
         *(g.host, g.proto, g.port, g.plugin_id),
     ) and bool(set(f.sites) & set(g.sites))
+
+
+def _same_end_of_life(f: Finding, g: Finding) -> bool:
+    """One Windows out of support, told by the network in one scan and by a login in the other."""
+    return (
+        f.plugin_id == g.plugin_id == WINDOWS_EOL_PLUGIN_ID
+        and f.host == g.host
+        and same_windows(f, g)
+    )
 
 
 def _gone(
@@ -344,6 +369,13 @@ def _gone(
         return not_retested("host_not_scanned")
     if not host.complete:
         return not_retested("host_incomplete")
+    if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
+        # Rule SW: the login took the network's finding over and could not judge it.
+        record = new.ssh_hosts.get(f.host) or {}
+        matching, info = record.get("matching") or {}, record.get("windows") or {}
+        release = str(matching.get("release") or "")
+        if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
+            return not_retested("support_not_judged", release)
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
         if _certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
@@ -498,7 +530,7 @@ _HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 def _ssh_gone(
     f: Finding, new: ScanSnapshot, not_retested: Callable[[str, str], DiffEntry]
 ) -> DiffEntry:
-    """Rules S1-S5, SC, SM and SU of the module docstring."""
+    """Rules S1-S5, SC, SM, SU and SW of the module docstring."""
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return not_retested("ssh_not_run", "")
@@ -512,10 +544,12 @@ def _ssh_gone(
             return not_retested("config_not_checked", why)
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     command = f.via.removeprefix("ssh:")
+    windows = f.plugin_id == WINDOWS_EOL_PLUGIN_ID
     runs = [c for c in record.get("commands") or [] if isinstance(c, dict)]
-    run = next((c for c in runs if c.get("id") == command), None)
-    if run is None or run.get("exit_status") != 0 or run.get("error") or run.get("truncated"):
-        return not_retested("command_failed", command)
+    for needed in (command, "win-type", "win-edition") if windows else (command,):
+        run = next((c for c in runs if c.get("id") == needed), None)
+        if run is None or run.get("exit_status") != 0 or run.get("error") or run.get("truncated"):
+            return not_retested("command_failed", needed)
     if command == record.get("package_format") and not record.get("inventory_complete"):
         return not_retested("command_failed", f"{command}: incomplete")
     matching = record.get("matching")
@@ -523,6 +557,14 @@ def _ssh_gone(
         return not_retested("no_database", "")
     if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
+    if windows:
+        info = record.get("windows")
+        info = info if isinstance(info, dict) else {}
+        for key, needed in (("installation_type", "win-type"), ("edition", "win-edition")):
+            if not info.get(key):
+                return not_retested("command_failed", needed)
+        if not matching.get("eol_checked"):
+            return not_retested("support_not_judged", str(matching.get("release") or ""))
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
         return _upstream_gone(f, new, matching, not_retested)

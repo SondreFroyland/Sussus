@@ -225,6 +225,9 @@ class HostMatch:
     # Rocky and AlmaLinux: sources Red Hat has fixed and the rebuild's own
     # advisories do not name (docs/ssh-rhel-fallback.md); None when not looked at.
     upstream_fixes: int | None = None
+    # Windows: whether the end of support was judged for the host's edition
+    # (matching/windows_host.py); None on other systems.
+    eol_checked: bool | None = None
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -242,6 +245,7 @@ class HostMatch:
             "modules_not_checked": self.modules_not_checked,
             "unchecked_sources": list(self.unchecked_sources),
             "upstream_fixes": self.upstream_fixes,
+            "eol_checked": self.eol_checked,
             "notes": list(self.notes),
         }
 

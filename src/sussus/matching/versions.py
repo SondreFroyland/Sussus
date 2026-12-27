@@ -50,7 +50,8 @@ _NOT_UPSTREAM = frozenset({"rpm", "deb", "dpkg", "apk", "git", "original_commit_
 
 # Signs that a service was installed from a distribution package.
 _DISTRO = re.compile(
-    r"debian|ubuntu|raspbian|red ?hat|rhel|centos|rocky ?linux|almalinux|oracle ?linux|fedora|suse|alpine|amzn"
+    r"debian|ubuntu|raspbian|red ?hat|rhel|centos|rocky ?linux|almalinux|oracle ?linux"
+    r"|fedora|suse|alpine|amzn"
     r"|deb[0-9]+u[0-9]+|(?<![a-z0-9])(?:el|fc)[0-9]+",
     re.IGNORECASE,
 )

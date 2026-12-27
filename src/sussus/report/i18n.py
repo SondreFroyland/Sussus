@@ -450,8 +450,9 @@ _EN: dict[str, str] = {
     "sec_web": "Web applications",
     "web_intro": (
         "Each web application was crawled with GET requests inside its origin and base "
-        "path. Links that could change data (logout, delete and similar), excluded paths "
-        "and other origins were not requested; the counts below show what was left out."
+        "path. Links that could change data or log in (logout, delete, guest login and "
+        "similar), excluded paths and other origins were not requested; the counts below "
+        "show what was left out."
     ),
     "web_environment": "Environment",
     "web_env_production": "production",
@@ -470,7 +471,7 @@ _EN: dict[str, str] = {
     "web_skips": "Links not requested",
     "web_reason": "Reason",
     "web_count": "Count",
-    "web_skip_deny_list": "could change data (deny list)",
+    "web_skip_deny_list": "could change data or log in (deny list)",
     "web_skip_debug_endpoint": "debug endpoint, never requested by the crawler",
     "web_skip_excluded": "excluded in the engagement",
     "web_skip_outside_base": "outside the base path",
@@ -479,7 +480,9 @@ _EN: dict[str, str] = {
     "web_skip_variants": "more variants of a known page",
     "web_skip_extension": "not a page (image, archive, ...)",
     "web_skip_invalid": "not a usable http(s) URL",
-    "web_skipped_list": "Links not requested because they could change data or are excluded:",
+    "web_skipped_list": (
+        "Links not requested because they could change data or log in, or are excluded:"
+    ),
     "web_other_origins": "Links to other origins (not requested)",
     "web_page": "Page",
     "web_findings": "Findings in this application",
@@ -516,7 +519,7 @@ _EN: dict[str, str] = {
     ),
     "form_refused_password_field": "has a password field",
     "form_refused_file_field": "has a file upload",
-    "form_refused_deny_list": "could change data (deny list)",
+    "form_refused_deny_list": "could change data or log in (deny list)",
     "form_refused_method_override": "overrides the method (_method)",
     "form_refused_not_in_forms_allow": "not listed in forms.allow",
     "form_refused_outside_target": "action outside the web target",
@@ -1053,8 +1056,9 @@ _NB: dict[str, str] = {
     "sec_web": "Webapplikasjoner",
     "web_intro": (
         "Hver webapplikasjon ble crawlet med GET-forespørsler innenfor sin origin og "
-        "basesti. Lenker som kunne endre data (utlogging, sletting og lignende), utelatte "
-        "stier og andre origins ble ikke hentet; tallene under viser hva som ble utelatt."
+        "basesti. Lenker som kunne endre data eller logge inn (utlogging, sletting, "
+        "gjesteinnlogging og lignende), utelatte stier og andre origins ble ikke hentet; "
+        "tallene under viser hva som ble utelatt."
     ),
     "web_environment": "Miljø",
     "web_env_production": "produksjon",
@@ -1073,7 +1077,7 @@ _NB: dict[str, str] = {
     "web_skips": "Lenker som ikke ble hentet",
     "web_reason": "Årsak",
     "web_count": "Antall",
-    "web_skip_deny_list": "kunne endre data (avvisningsliste)",
+    "web_skip_deny_list": "kunne endre data eller logge inn (avvisningsliste)",
     "web_skip_debug_endpoint": "debug-endepunkt, hentes aldri av crawleren",
     "web_skip_excluded": "utelatt i engagement-filen",
     "web_skip_outside_base": "utenfor basestien",
@@ -1082,7 +1086,9 @@ _NB: dict[str, str] = {
     "web_skip_variants": "flere varianter av en kjent side",
     "web_skip_extension": "ikke en side (bilde, arkiv, ...)",
     "web_skip_invalid": "ikke en brukbar http(s)-URL",
-    "web_skipped_list": "Lenker som ikke ble hentet fordi de kunne endre data eller er utelatt:",
+    "web_skipped_list": (
+        "Lenker som ikke ble hentet fordi de kunne endre data eller logge inn, eller er utelatt:"
+    ),
     "web_other_origins": "Lenker til andre origins (ikke hentet)",
     "web_page": "Side",
     "web_findings": "Funn i denne applikasjonen",
@@ -1119,7 +1125,7 @@ _NB: dict[str, str] = {
     ),
     "form_refused_password_field": "har et passordfelt",
     "form_refused_file_field": "har filopplasting",
-    "form_refused_deny_list": "kunne endre data (avvisningsliste)",
+    "form_refused_deny_list": "kunne endre data eller logge inn (avvisningsliste)",
     "form_refused_method_override": "overstyrer metoden (_method)",
     "form_refused_not_in_forms_allow": "ikke listet i forms.allow",
     "form_refused_outside_target": "action utenfor web-målet",

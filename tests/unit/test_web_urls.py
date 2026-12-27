@@ -478,3 +478,136 @@ def test_an_odd_exclude_never_excludes_the_whole_target(exclude: str) -> None:
     """Read leniently each of these is "/" (fourth review)."""
     url = normalize("http://h/shop/item")
     assert url is not None and deny_reason(url, (exclude,)) is None
+
+
+# GET links that create something or log in (ARCHITECTURE.md, the section of that
+# name). Each path was refused or let through as the server itself matches it.
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # HedgeDoc: an empty note for every GET
+        "/new",
+        "/new/",
+        "/NEW",
+        "/%6Eew",
+        "/new?x=1",
+        "/x/..;/new",
+        "/%2Fnew",
+        # TeamCity: logs in as guest
+        "/guestLogin.html?guest=1",
+        "/guestLogin.html",
+        "/teamcity/guestLogin.html?guest=1",
+        "/guestAuth/",
+        "/guestAuth/app/rest/builds",
+        "/guest-login",
+        "/guestlogin",
+        # Jellyfin: creates the administrator during set-up
+        "/Startup/User",
+        "/startup/user/",
+        "/jellyfin/Startup/User",
+        "/Startup/FirstUser",  # the same action's other route
+        "/Startup%2FUser",
+        # ActiveMQ: takes a message off the queue
+        "/api/message/orders",
+        "/api/message/orders?type=queue",
+        "/api/message/a/b",
+        "/api/message;x=1/orders",  # Jetty drops the path parameter
+        "/api/message/a%0Ab",
+        "/api/message?destination=queue://orders",
+        "/api/message/?destination=orders&type=queue",
+        # FreshRSS: ends the set-up, done or not
+        "/i/?step=5",
+        "/i/?step=05",  # PHP reads these as 5 too
+        "/i/?step=5.0",
+        "/i/index.php?step=5",
+        "/i?step=5",
+        "/FreshRSS/p/i/?step=5",
+        # n8n without an owner: the owner's session
+        "/rest/login",
+        "/rest/login/",
+        "/n8n/rest/login",
+    ],
+)
+def test_links_that_create_something_or_log_in(raw: str) -> None:
+    url = normalize(raw, "https://app.lab.test/")
+    assert url is not None
+    assert deny_reason(url) == "deny_list"
+    assert request_refusal("https://app.lab.test" + raw) == "deny_list"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "/posts/new",  # an empty form in most applications
+        "/session/new",  # Rails' login page
+        "/new/arrivals",
+        "/news",
+        "/new-features",
+        "/new.html",
+        "/whats-new",
+        "/a?view=new",
+        "/login",
+        "/login.html",
+        "/guest",
+        "/guestbook",
+        "/guests/7",
+        "/guest-authors",
+        "/a?guest=1",
+        "/startup",
+        "/startup/users",
+        "/startup/user/7",
+        "/Startup/Configuration",  # Jellyfin: only reads
+        "/user/startup",
+        "/api/messages/7",
+        "/api/message",  # ActiveMQ answers 500: no queue is named
+        "/message/7",
+        "/api/v1/message/7",
+        "/a?destination=oslo",
+        "/i/",
+        "/i/?c=feed",
+        "/setup?step=5",
+        "/i/x?step=5",
+        "/rest/logins",
+        "/rest/users",
+        "/api/login",
+        "/login/rest",
+    ],
+)
+def test_pages_near_those_links_are_fetched(raw: str) -> None:
+    url = normalize(raw, "https://app.lab.test/")
+    assert url is not None
+    assert deny_reason(url) is None
+    assert request_refusal("https://app.lab.test" + raw) is None
+
+
+@pytest.mark.parametrize(
+    ("path", "base_path", "creators", "refused"),
+    [
+        ("/app/new", "/app/", (), True),  # directly below the target
+        ("/app/new", "/", (), False),
+        ("/app/posts/new", "/app/", (), False),
+        ("/app/..;/new", "/app/", (), True),  # above it, to a lenient server
+        ("/my%20app/new", "/my%20app/", (), True),
+        ("/new/", "/new/", (), False),  # the operator listed it as the target
+        ("/new/new", "/new/", (), True),
+        # An application the crawl saw, which creates on GET.
+        ("/pad/new", "/", ("/pad/",), True),
+        ("/pad/new/", "/", ("/x/", "/pad"), True),
+        ("/PAD/%6Eew", "/", ("/pad/",), True),
+        ("/my%20pad/new", "/", ("/my%20pad/",), True),
+        ("/pad/news", "/", ("/pad/",), False),
+        ("/posts/new", "/", ("/pad/",), False),  # another application beside it
+        ("/pad/a/new", "/", ("/pad/",), False),
+    ],
+)
+def test_new_is_judged_by_where_it_is(
+    path: str, base_path: str, creators: tuple[str, ...], refused: bool
+) -> None:
+    url = normalize(path, "https://app.lab.test/")
+    assert url is not None
+    expected = "deny_list" if refused else None
+    assert deny_reason(url, base_path=base_path, creators=creators) == expected
+    raw = "https://app.lab.test" + path
+    assert request_refusal(raw, base_path=base_path, creators=creators) == expected

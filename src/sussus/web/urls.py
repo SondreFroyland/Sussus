@@ -10,7 +10,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import string
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
@@ -21,7 +21,7 @@ MAX_REQUEST_TARGET = 512  # path and query together, as for the per-service chec
 MAX_URL = 2048  # longer links are not even parsed
 
 # Words in a path segment or a parameter name that mark a link which may change
-# state when fetched (docs/web-app-testing.md section 3.3).
+# state, or log in, when fetched (docs/web-app-testing.md section 3.3).
 DENY_WORDS = frozenset(
     {
         "logout",
@@ -53,10 +53,47 @@ DENY_WORDS = frozenset(
         "order",
         "transfer",
         "send",
+        "guestlogin",
+        "guestauth",
     }
 )
-# Two-word forms written with a separator ("log-out", "sign_out").
-DENY_PAIRS = frozenset({("log", "out"), ("log", "off"), ("sign", "out"), ("sign", "off")})
+# Two-word forms: with a separator ("log-out", "sign_out") or in camel case.
+# TeamCity logs a visitor in as guest at /guestLogin.html?guest=1, and for
+# every path below /guestAuth/.
+DENY_PAIRS = frozenset(
+    {
+        ("log", "out"),
+        ("log", "off"),
+        ("sign", "out"),
+        ("sign", "off"),
+        ("guest", "login"),
+        ("guest", "auth"),
+    }
+)
+# GET paths that change something or log in although no single word says so: the
+# last two segments, below any prefix. Seen on the servers themselves
+# (ARCHITECTURE.md, "GET links that create something or log in").
+DENY_ENDINGS = frozenset(
+    {
+        # Jellyfin: creates the administrator, without a password, while the
+        # set-up wizard is not finished. One action, two routes.
+        ("startup", "user"),
+        ("startup", "firstuser"),
+        # n8n without an owner account (1.20): the answer sets the owner's session.
+        ("rest", "login"),
+    }
+)
+# ActiveMQ's REST servlet takes the next message off the queue that the rest of
+# the path, or the parameter "destination", names.
+QUEUE_SERVLET = ("api", "message")
+QUEUE_PARAM = "destination"
+# FreshRSS's set-up page: ?step=5 marks the installation as done, whether or not
+# it is. PHP reads "05" and "5.0" as 5 too, so no step is requested.
+SETUP_PAGES = (("i",), ("i", "index.php"))
+SETUP_PARAM = "step"
+# The last segment "new" usually shows an empty form (/posts/new), but HedgeDoc
+# and CodiMD create a note for every GET of it. See deny_reason.
+NEW_SEGMENT = "new"
 # Skip reasons that are audited one by one and listed in the report.
 AUDITED_SKIPS = frozenset({"deny_list", "excluded", "debug_endpoint"})
 # Parameters whose *value* names an action.
@@ -403,13 +440,19 @@ def _spring_names(segment: str) -> set[str]:
     return names
 
 
+def _readings(path: str) -> Iterator[list[str]]:
+    """The segments of ``path``, decoded and in lower case: as written, and as a
+    lenient server reads it."""
+    for candidate in (path, _lenient(path)):
+        yield [unquote(s).lower() for s in candidate.split("/") if s]
+
+
 def debug_endpoint(path: str) -> bool:
     """Whether ``path`` is a debug endpoint no part of the web stage may request
     (``DEBUG_SEGMENTS``, anything below ``/actuator/``, a Spring Boot 1.x
     endpoint, ``DEBUG_ROOT_PATHS`` at the root). Both the path as written and
     as a lenient server reads it count."""
-    for candidate in (path, _lenient(path)):
-        decoded = [unquote(s).lower() for s in candidate.split("/") if s]
+    for decoded in _readings(path):
         segments = [_names(d) for d in decoded]
         if any(names & DEBUG_SEGMENTS for names in segments):
             return True
@@ -426,13 +469,61 @@ def debug_endpoint(path: str) -> bool:
     return False
 
 
-def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
+def _denied_path(url: WebUrl) -> bool:
+    """Whether ``url`` is a known GET that changes something or logs in, by its
+    whole path (``DENY_ENDINGS``, ``QUEUE_SERVLET``, ``SETUP_PAGES``)."""
+    params = {k.lower() for k, _ in url.query}
+    for segments in _readings(url.path):
+        if tuple(segments[-2:]) in DENY_ENDINGS:
+            return True
+        for i in range(len(segments) - 1):
+            named = segments[i + 2 :] or QUEUE_PARAM in params
+            if tuple(segments[i : i + 2]) == QUEUE_SERVLET and named:
+                return True
+        if SETUP_PARAM in params and any(
+            tuple(segments[-len(page) :]) == page for page in SETUP_PAGES
+        ):
+            return True
+    return False
+
+
+def ends_in_new(path: str) -> bool:
+    return any(segments[-1:] == [NEW_SEGMENT] for segments in _readings(path))
+
+
+def _creates_new(path: str, base_path: str, creators: Iterable[str]) -> bool:
+    """Whether ``path`` is a ``new`` that no part of the web stage requests:
+    directly below the base path or below one of ``creators``. The base path
+    itself is the operator's choice and never one."""
+    if not ends_in_new(path):
+        return False
+    *_, base = _readings(base_path)
+    apps = [segments for creator in creators for segments in _readings(creator)]
+    return any(
+        segments[-1:] == [NEW_SEGMENT]
+        and segments != base
+        and (len(segments) <= len(base) + 1 or segments[:-1] in apps)
+        for segments in _readings(path)
+    )
+
+
+def deny_reason(
+    url: WebUrl,
+    exclude: Iterable[str] = (),
+    *,
+    base_path: str = "/",
+    creators: Iterable[str] = (),
+) -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
 
     ``excluded``: under a path prefix the engagement excludes.
     ``debug_endpoint``: a debug or diagnostics endpoint (``debug_endpoint``).
-    ``deny_list``: a path segment or parameter name names a state-changing
-    action, or an action parameter's value does.
+    ``deny_list``: a path segment or parameter name names an action that
+    changes something or logs in, or an action parameter's value does; a path
+    known to do so (``_denied_path``); or a last segment ``new`` directly below
+    ``base_path``, the web target's, or below one of ``creators``: the paths of
+    applications the crawl saw that create something there. For a target of a
+    scan, ask ``CrawlTarget.refusal``.
     """
     lenient = _lenient(url.path)
     for prefix in exclude:
@@ -455,10 +546,18 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = ()) -> str | None:
             return "deny_list"
         if key.lower() in ACTION_PARAMS and _denied_words(value):
             return "deny_list"
+    if _denied_path(url) or _creates_new(url.path, base_path, creators):
+        return "deny_list"
     return None
 
 
-def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
+def request_refusal(
+    raw: str,
+    exclude: Iterable[str] = (),
+    *,
+    base_path: str = "/",
+    creators: Iterable[str] = (),
+) -> str | None:
     """``deny_reason`` for a URL a page asks for in the contained browser.
 
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
@@ -469,7 +568,7 @@ def request_refusal(raw: str, exclude: Iterable[str] = ()) -> str | None:
     url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
-    reason = deny_reason(url, exclude)
+    reason = deny_reason(url, exclude, base_path=base_path, creators=creators)
     if reason is not None:
         return reason
     try:

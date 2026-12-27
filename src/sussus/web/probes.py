@@ -58,7 +58,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
-from sussus.web.urls import ACTION_PARAMS, WebUrl, deny_reason, inside, skipped_extension
+from sussus.web.urls import ACTION_PARAMS, WebUrl, inside, skipped_extension
 
 PROBE_BODY = 512 * 1024
 MAX_PARAMS = 500  # parameters collected per target
@@ -169,7 +169,7 @@ def collect_params(pages: Sequence[Page], target: CrawlTarget) -> list[Param]:
         for url in urls:
             if (
                 not inside(url, target.origin, target.base_path)
-                or deny_reason(url, target.exclude) is not None
+                or target.refusal(url) is not None
                 or skipped_extension(url)
             ):
                 continue

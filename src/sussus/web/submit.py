@@ -65,7 +65,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
-from sussus.web.urls import ACTION_PARAMS, WebUrl, denied_name, deny_reason, inside
+from sussus.web.urls import ACTION_PARAMS, WebUrl, denied_name, inside
 
 STORED_XSS = "web-xss-stored"
 CSRF = "web-csrf-verified"
@@ -120,7 +120,7 @@ def _refusal(form: Form, target: CrawlTarget, allow: Sequence[str]) -> str | Non
     for name, value in [*((f.name, f.value) for f in form.fields), *action.query]:
         if method_override(name, value) is not None:
             return "method_override"
-    if deny_reason(action, target.exclude) is not None:
+    if target.refusal(action) is not None:
         return "deny_list"
     for f in form.fields:
         if f.name and denied_name(f.name):

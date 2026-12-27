@@ -17,8 +17,11 @@ from typer.testing import CliRunner
 from sussus.audit.log import verify_audit_log
 from sussus.cli.main import EXIT_INCOMPLETE, app
 from sussus.discovery.models import Host
+from sussus.engagement.web import WebLevel
+from sussus.report.html import render_html
+from sussus.report.model import WebReduced, build_report
 from sussus.store.db import EngagementStore
-from tests.helpers import engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 runner = CliRunner()
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -47,15 +50,17 @@ def http_port() -> Iterator[int]:
     _Handler.seen = []
     _Handler.connections = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
     server.server_close()
 
 
-def engagement(tmp_path: Path, *, window_open: bool = True) -> Path:
+def engagement(tmp_path: Path, *, window_open: bool = True, default_limits: bool = False) -> Path:
     data = engagement_dict(["127.0.0.1"])
+    if not default_limits:
+        data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     start = now - timedelta(hours=1) if window_open else now + timedelta(hours=1)
     data["engagement"]["window"] = {
@@ -139,7 +144,7 @@ def test_refuses_after_the_time_window(tmp_path: Path, http_port: int) -> None:
 
 
 def test_live_scan_end_to_end(tmp_path: Path, http_port: int) -> None:
-    file = engagement(tmp_path)
+    file = engagement(tmp_path, default_limits=True)
     args = scan_args(
         tmp_path,
         file,
@@ -401,6 +406,36 @@ def test_dry_run_shows_the_web_plan(tmp_path: Path, http_port: int) -> None:
     assert "web application testing: level full" in result.output
     assert "PRODUCTION web target(s) get form submission" in result.output
     assert _Handler.connections == 0
+
+
+@pytest.mark.parametrize(
+    ("profile", "scan_level", "said"),
+    [
+        ("tls", "off", "the scan profile TLS/SSL (tls) turns it off"),
+        ("quick", "passive", "the scan profile Quick scan (quick) lowers it to level passive"),
+    ],
+)
+def test_the_report_says_what_the_profile_did_to_web_testing(
+    tmp_path: Path, http_port: int, profile: str, scan_level: WebLevel, said: str
+) -> None:
+    file = _production_engagement(tmp_path, http_port)
+    # No --confirm-production: nothing is submitted at the level the profile leaves.
+    common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")
+    args = scan_args(tmp_path, file, *common, ENGAGEMENT_ID, "--profile", profile)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    (scan,) = store.scans(ENGAGEMENT_ID)
+    crawled = [str(target["label"]) for target in store.web_targets(scan.id)]
+    report = build_report(store, scan.id, lang="en", plugins={}, now=datetime.now(UTC))
+    store.close()
+    label = f"http://127.0.0.1:{http_port}/"
+    assert crawled == ([] if scan_level == "off" else [label])
+    assert report.web_reduced == WebReduced("full", scan_level, False, (label,))
+    page = render_html(report)
+    assert said in page
+    assert f"Web applications listed in the engagement: {label}." in page
 
 
 def _session_engagement(tmp_path: Path, port: int) -> Path:

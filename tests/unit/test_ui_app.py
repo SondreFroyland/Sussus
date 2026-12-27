@@ -29,7 +29,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest, UiResponse
 from sussus.ui.jobs import _port_stage, progress
 from sussus.ui.security import COOKIE, Gate
-from tests.helpers import engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 from tests.unit.test_cli_scan_ssh import PASSWORD, SshLab, ssh_lab
 from tests.unit.test_engagement_ssh import host_key_line
 
@@ -58,7 +58,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def http_port() -> Iterator[int]:
     _Handler.connections = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
@@ -121,7 +121,7 @@ def own_system_form(port: int | str = 8088, **extra: str) -> dict[str, str]:
         "operator_contact": "ola@example.org",
         "window": "now",
         "window_hours": "2",
-        "speed": "normal",
+        "speed": "fast",
         "ports": str(port),
         "skip_discovery": "on",
     } | extra
@@ -297,7 +297,7 @@ def _wait_for(ui: UiApp, url: str, timeout: float = 60.0) -> dict[str, Any]:
 
 
 def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: int) -> None:
-    pending, engagement_id = preview(ui, own_system_form(http_port))
+    pending, engagement_id = preview(ui, own_system_form(http_port, speed="normal"))
     response = post(ui, "/start", {"pending": pending, "confirm": engagement_id})
     assert response.status == 303, body(response)
     location = response.header("Location") or ""
@@ -627,6 +627,7 @@ def _ssh_engagement(ui: UiApp, lab: SshLab) -> str:
             ],
         },
     )
+    data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     data["engagement"]["window"] = {
         "start": (now - timedelta(hours=1)).isoformat(),
@@ -960,7 +961,7 @@ class _CookieHandler(http.server.BaseHTTPRequestHandler):
 def cookie_port() -> Iterator[int]:
     _CookieHandler.cookies = []
     server = http.server.HTTPServer(("127.0.0.1", 0), _CookieHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
@@ -972,6 +973,7 @@ def _session_engagement(ui: UiApp, port: int) -> str:
     data = engagement_dict(
         ["127.0.0.1"], web={"level": "passive", "auto_targets": False, "targets": [target]}
     )
+    data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     data["engagement"]["window"] = {
         "start": (now - timedelta(hours=1)).isoformat(),
@@ -1074,7 +1076,7 @@ class _OtherHandler(_CookieHandler):
 def other_port() -> Iterator[int]:
     _OtherHandler.cookies = []
     server = http.server.HTTPServer(("127.0.0.1", 0), _OtherHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
@@ -1187,7 +1189,7 @@ class _LinkHandler(http.server.BaseHTTPRequestHandler):
 def link_port() -> Iterator[int]:
     _LinkHandler.paths = []
     server = http.server.HTTPServer(("127.0.0.1", 0), _LinkHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()

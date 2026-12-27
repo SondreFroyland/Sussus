@@ -10,13 +10,16 @@ tell silence apart from "no" (``Plugin.no_answer``, ``NoResult``), or say what i
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from sussus import plugins_builtin
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun
 from sussus.net.http import HttpResult
@@ -24,6 +27,7 @@ from sussus.plugins.api import NOT_SERVED, Plugin
 from sussus.plugins.context import LiveProbeContext
 from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.loader import load_plugins
+from sussus.report import diff
 from tests.helpers import NOW
 
 ADDRESS = "192.0.2.10"
@@ -247,3 +251,25 @@ async def test_redis_refusals_and_gaps(answer: bytes, refused: bool) -> None:
     service = Service(port=6379, proto="tcp", state="open", name="redis")
     result = await check(PLUGINS["redis-no-auth"], service, Net("closes", answer), Http(None))
     assert verdict(result) == ("ran" if refused else "no_result", 0)
+
+
+def test_the_diff_knows_every_check_that_uses_the_hosts_name() -> None:
+    """A finding is closed by a run that asked about the same name (report/diff.py, rule 6)."""
+    folder = Path(plugins_builtin.__file__).parent
+    asks, follows = set(), set()
+    for path in folder.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        named = re.search(r'\bid="([a-z0-9-]+)"', text)
+        if named is None:
+            continue
+        # ``ctx.tls()`` and Nmap's TLS scripts put the name in the handshake.
+        if re.search(r"ctx\.(tls\(|hostname)", text) or named[1].startswith("tls-"):
+            asks.add(named[1])
+        if re.search(r"\b(own_path|landing)\(", text):
+            follows.add(named[1])
+    for path in folder.glob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        if "follow_same_origin: true" in text:
+            follows |= set(re.findall(r"^\s*id: ([a-z0-9-]+)", text, re.MULTILINE))
+    assert asks == diff._ABOUT_A_NAME
+    assert follows == diff._FOLLOWS_A_NAME

@@ -69,6 +69,11 @@ class HostResult:
     degraded: bool = False
 
 
+def component_key(component: Component | None) -> str:
+    """``Finding.component``: which product, whatever the version."""
+    return "" if component is None else f"{component.ecosystem}:{component.name}"[:200]
+
+
 def to_finding(
     plugin: Plugin,
     host: Host,
@@ -110,6 +115,7 @@ def to_finding(
         description=meta.description,
         remediation=meta.remediation,
         references=tuple(Reference(url=url) for url in meta.references),
+        component=component_key(obs.component),
         first_seen=now,
         last_seen=now,
     )
@@ -270,7 +276,7 @@ class CheckEngine:
                         continue
                     result.findings.append(finding)
                     if obs.component is not None and self._on_component is not None:
-                        via = {"via": plugin.meta.id}
+                        via = {"via": plugin.meta.id, "component": finding.component}
                         result.findings += [
                             f.model_copy(update=via)
                             for f in self._on_component(host, service, obs.component)

@@ -25,6 +25,7 @@ from sussus.findings.priority import priority
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
+    OTHER_SERVER,
     build_of,
     correlate,
     releases_for,
@@ -32,6 +33,7 @@ from sussus.matching.windows import (
     windows_findings,
 )
 from sussus.plugins.api import Component
+from sussus.plugins_builtin.http_ms15_034 import OTHER_SERVER as CHECK_OTHER_SERVER
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import Metric
 from sussus.vulndb.sources.cvelist import parse_record
@@ -372,6 +374,19 @@ def test_a_guess_says_why_its_direct_test_gave_no_answer(
     # A run that answered on another port still decides.
     ran = [*gaps, check_run("http-ms15-034", "ran", 80)]
     assert correlate([kev("CVE-2015-1635")], ran, [host()]).dropped
+
+
+def test_another_web_server_on_the_host_does_not_answer_the_ms15_034_guess() -> None:
+    """A clean run against Kestrel or nginx says nothing about HTTP.sys on the same host."""
+    assert OTHER_SERVER == CHECK_OTHER_SERVER
+    other = check_run("http-ms15-034", "ran", 5000, OTHER_SERVER)
+    winrm = check_run("http-ms15-034", "no_result", 5985, "404")
+    [kept] = correlate([kev("CVE-2015-1635")], [other, winrm], [host()]).changed
+    assert kept.evidence.summary.endswith("The direct test http-ms15-034 could not tell: 404.")
+    alone = correlate([kev("CVE-2015-1635")], [other], [host()])
+    assert alone.dropped == []
+    patched = check_run("http-ms15-034", "ran", 80)
+    assert correlate([kev("CVE-2015-1635")], [other, winrm, patched], [host()]).dropped
 
 
 def test_bluekeep_follows_nla() -> None:

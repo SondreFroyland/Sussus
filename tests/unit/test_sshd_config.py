@@ -78,7 +78,7 @@ def test_where_a_value_came_from() -> None:
     assert (narrow.line, narrow.match, narrow.value) == (5, "User ops", "yes")
     record = config.record()
     assert record["values"]["permitemptypasswords"] == {
-        "value": "no", "file": "", "line": 0, "match": "", "default": True,
+        "value": "no", "file": "", "line": 0, "match": "", "default": True, "unread_before": "",
     }  # fmt: skip
     assert record["narrowed"]["passwordauthentication"][0]["match"] == "User ops"
 
@@ -96,6 +96,33 @@ def test_includes_sussus_cannot_read_are_named() -> None:
         DropIns([(f"{D}/50-redhat.conf", "Include /etc/crypto-policies/back-ends/o.config\n")]),
     )
     assert nested.unread_includes == ["/etc/crypto-policies/back-ends/o.config"]
+
+
+def test_a_file_that_was_not_read_before_the_value_is_named() -> None:
+    """sshd uses the first value it reads: what an unread file before it says is unknown."""
+
+    def unread(main: str, dropins: DropIns | None) -> dict[str, str]:
+        values = evaluate(main, dropins).record()["values"]
+        return {k: v["unread_before"] for k, v in values.items() if v["unread_before"]}
+
+    include = "Include /etc/ssh/sshd_config.d/*.conf\n"
+    set_here = include + "PermitRootLogin no\nPasswordAuthentication no\nPermitEmptyPasswords no\n"
+    # The cloud images' 50-cloud-init.conf is mode 0600: it decides every keyword.
+    closed = f"{D}/50-cloud-init.conf"
+    assert set(unread(set_here, DropIns([], [closed])).values()) == {closed}
+    # A file that sorts before it and sets a keyword wins, whatever the closed one says.
+    first = DropIns([(f"{D}/10-hardening.conf", "PermitRootLogin no\n")], [closed])
+    assert unread(set_here, first).keys() == {"passwordauthentication", "permitemptypasswords"}
+    after = DropIns([(f"{D}/60-late.conf", "PermitRootLogin no\n")], [closed])
+    assert unread(set_here, after)["permitrootlogin"] == closed
+    # The directory itself, the drop-in command that did not run, and another Include.
+    assert unread(set_here, DropIns([], [D]))["permitrootlogin"] == D
+    assert unread(set_here, None)["permitrootlogin"] == f"{D}/*.conf"
+    crypto = "PermitRootLogin no\nInclude /etc/crypto-policies/x.config\n"
+    assert unread(crypto, DropIns()).keys() == {"passwordauthentication", "permitemptypasswords"}
+    # An Include inside a Match block for some users does not decide the general value.
+    assert unread("Match User x\nInclude /etc/ssh/other.conf\n", DropIns()) == {}
+    assert unread(set_here, DropIns()) == {}
 
 
 def test_dropins_are_not_expanded_twice() -> None:

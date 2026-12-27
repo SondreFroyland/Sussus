@@ -7,6 +7,7 @@ stand-in (decision log, "More checks that called something else a no", 2026-12-2
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -25,8 +26,8 @@ HTML = {"content-type": "text/html"}
 class Site:
     """Answers each path with one page; 404 for the rest, silence for ``None``."""
 
-    def __init__(self, pages: dict[str, Page | None], missing: Page = (404, HTML, b"")) -> None:
-        self.pages = pages
+    def __init__(self, pages: Mapping[str, Page | None], missing: Page = (404, HTML, b"")) -> None:
+        self.pages: dict[str, Page | None] = dict(pages)
         self.missing = missing
         self.asked: list[str] = []
 
@@ -239,7 +240,7 @@ async def test_symfony_behind_a_server_that_answers_the_start_page() -> None:
     assert "GET /_profiler/ carried an X-Debug-Token" in finding.evidence.summary
 
 
-JQUERY = (200, {}, b"/*! jQuery v1.12.4 | (c) jQuery Foundation */")
+JQUERY: Page = (200, {}, b"/*! jQuery v1.12.4 | (c) jQuery Foundation */")
 
 
 @pytest.mark.parametrize(

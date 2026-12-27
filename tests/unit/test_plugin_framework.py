@@ -673,6 +673,8 @@ async def test_component_findings_name_the_check_that_found_the_component() -> N
         ("test-plugin", ""),
         ("cve-version-match", "test-plugin"),
     ]
+    # Both name the product, so that the diff can tell this one is gone from the page.
+    assert [f.component for f in result.findings] == ["npm:jquery", "npm:jquery"]
 
 
 async def test_replay_raises_an_error_recorded_mid_session() -> None:

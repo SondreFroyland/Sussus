@@ -40,7 +40,10 @@ brackets):
      It did when its port list is explicit and contains the port, or when both
      scans used the same port list *and* scanned the host with the same engine
      (the older scan found the port, so it was on that list). The engine is
-     the one recorded per host: a resumed scan can switch engines;
+     the one recorded per host: a resumed scan can switch engines. A port list
+     names TCP ports only: a UDP port was probed when the host's record lists it
+     (``Host.udp_ports``, empty for a scan without root, under WSL, with the
+     connect engine or from before 2026-12-27);
    - otherwise -> not re-tested [``port_not_in_scan``].
 5. ``f.port`` is set and the two scans disagree on whether the service speaks
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
@@ -54,16 +57,25 @@ brackets):
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
    - version matching and end-of-life (no ``via``) only looked when the newer
-     scan saw a version for the service (a versioned CPE);
+     scan saw a version for the service (a versioned CPE), and as much of it as
+     the older one did: "2.4" where the older scan read "2.4.48" (a shorter
+     banner) matches no range, and proves nothing;
+   - version matching and end-of-life, also of a component or of Windows, rest on
+     the local database: a source they need that the newer scan's database lacked
+     (``scan_info["vulndb"]``) -> not re-tested [``no_database``]. End of life
+     needs ``eol``, a Windows KEV guess ``kev``, and both CVE findings every CVE
+     source (``nvd``, ``cvelist``, ``osv``) the older scan had;
    - version matching and end-of-life on a component (``via`` set) only looked
-     when check ``f.via`` reported something on that service in the newer scan.
+     when check ``f.via`` reported that component (``Finding.component``: the
+     product, whatever the version) on that service in the newer scan; findings
+     from before 2026-12-27 name no component, and anything it reported will do.
      A check hands over its component only with an observation: the infra
      checks (``couchdb-no-auth`` and the like) read the version and report
      nothing once authentication is fixed, and ``web-app-versions`` reports
      nothing once a generator tag or ``X-Powered-By`` header is hidden, so
-     their silence says nothing about the version. A via finding without a
-     component (a version that could not be read this time) still closes the
-     match; that gap is accepted. The exception is ``web-js-libraries``
+     their silence says nothing about the version, and neither does its report on
+     another product (a hidden PHP version behind a WordPress that still shows
+     its own). The exception is ``web-js-libraries``
      (``_SILENCE_MEANS_GONE``): when it ran and reported nothing, a start page
      that answered 200 loads no library it recognises (in the up to eight
      scripts it fetches), so a library removed from the site closes its
@@ -81,12 +93,22 @@ brackets):
      ``windows-kev-other`` summary was set aside, not fixed (a role the host does
      not show, a setting that blocks the exploit, a local-only description) ->
      not re-tested [``set_aside``], the summary's title as detail;
-   - ``dns-zone-transfer`` and ``tls-cert-hostname-mismatch`` ask about one
-     name, the first of the host's names in scope. When that is not the name
-     the finding is about (a name was added to the scope or taken out), the
-     newer scan did not look -> not re-tested [``name_not_checked``]. This
-     also covers scans from before 2026-12-27, which recorded ``ran`` for
-     these two without any name;
+   - ``dns-zone-transfer`` and the ``tls-`` checks ask about one name, the
+     first of the host's names in scope (the zone; the server name of the TLS
+     handshake, by which a server picks its certificate and settings). When
+     that is not the name the finding is about (a name was added to the scope or
+     taken out), the newer scan did not look -> not re-tested
+     [``name_not_checked``]. This also covers scans from before 2026-12-27, which
+     recorded ``ran`` for zone transfers and name mismatches without any name.
+     The price: a weakness fixed in the same interval as the name changed is
+     "not re-tested" in that one comparison. The checks that follow a redirect or
+     a script to the host's own name (``http-security-headers``,
+     ``http-insecure-cookie``, ``http-cors-misconfig``, ``web-js-libraries`` and
+     the matches from its component) see less without it: the same when the name
+     the older scan had is no longer the one;
+   - ``couchdb-no-auth`` about an open database, when the newer scan found the
+     list of databases closed: the check asks for no name it was not given, so
+     the database may still be open -> [``check_not_run``];
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -100,7 +122,8 @@ S1. The newer scan has no SSH record for ``f.host`` -> not re-tested
     known, else ``login_failed``], with the login result as detail.
 SC. A level-config finding (``sshd-*``, ``world-writable-system-path``):
     its check ran in the newer scan (``ssh.checks.check_state``: the config
-    record says ``checked``) -> closed [``check_ran``]; else not re-tested
+    record says ``checked``, and for ``sshd-*`` no file that sshd reads before the
+    value was left unread) -> closed [``check_ran``]; else not re-tested
     [``config_not_checked``] with the record's reason (level config not
     run, file not readable, ``find`` missing, a command that did not finish).
     Rules S2-S5 are for the inventory findings.
@@ -144,14 +167,16 @@ from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
+    OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
     UPSTREAM_PLUGIN_ID,
     finding_package,
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
-from sussus.matching.eol import versioned_cpes
+from sussus.matching.eol import plain, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
@@ -245,8 +270,33 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 # 200 (up to eight scripts); a start page that stops answering 200 also reads
 # as a clean run, accepted.
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
-# Checks whose question is a name of the host, and only one of them (rule 6).
-_ABOUT_A_NAME = frozenset({"dns-zone-transfer", "tls-cert-hostname-mismatch"})
+# Checks whose question is a name of the host, and only one of them (rule 6): the zone,
+# or the server name of the TLS handshake. tests/unit/test_plugins_silence.py holds every
+# built-in check that uses the name to one of these two sets.
+_ABOUT_A_NAME = frozenset(
+    {
+        "dns-zone-transfer",
+        "tls-cert-expired",
+        "tls-cert-hostname-mismatch",
+        "tls-cert-self-signed",
+        "tls-legacy-protocol",
+        "tls-weak-cipher",
+        "tls-weak-key",
+    }
+)
+# Checks that ask the address, and follow a redirect or a script to the name as well.
+_FOLLOWS_A_NAME = frozenset(
+    {"http-cors-misconfig", "http-insecure-cookie", "http-security-headers", "web-js-libraries"}
+)
+# The sources each kind of version finding rests on (vulndb/sync.py, SOURCE_ORDER).
+_CVE_SOURCES = frozenset({"nvd", "cvelist", "osv"})
+# plugins_builtin/couchdb_no_auth.py has the same texts (pinned in test_report_diff.py).
+_COUCHDB = "couchdb-no-auth"
+_COUCHDB_OPEN_TITLES = (
+    "CouchDB databases readable without authentication",
+    "CouchDB has empty databases open to anonymous users",
+)
+_COUCHDB_LIST_CLOSED = "the database list is closed, so no database was asked for"
 
 
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
@@ -337,24 +387,108 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
-    if f.plugin_id in _ABOUT_A_NAME and f.hostname != (asked := _asked_name(host, new.info)):
-        return not_retested("name_not_checked", f"{f.hostname}; checked: {asked or 'no name'}")
+        if (
+            plugin_id == _COUCHDB
+            and f.title in _COUCHDB_OPEN_TITLES
+            and run.detail == _COUCHDB_LIST_CLOSED
+        ):
+            return not_retested("check_not_run", run.detail)
+    names = _other_name(f, host, old, new)
+    if names:
+        return not_retested("name_not_checked", names)
+    if (missing := _missing_source(f, old, new)) is not None:
+        return not_retested("no_database", missing)
     if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
         # finding from it means no version was matched this time (unless that
         # silence shows the component itself is gone).
-        if f.via not in _SILENCE_MEANS_GONE and (f.host, f.proto, f.port, f.via) not in found:
-            return not_retested("check_not_run", f"{f.via}: no version reported")
+        if f.via not in _SILENCE_MEANS_GONE:
+            if (f.host, f.proto, f.port, f.via) not in found:
+                return not_retested("check_not_run", f"{f.via}: no version reported")
+            if f.component and not any(
+                (g.host, g.proto, g.port, g.plugin_id) == (f.host, f.proto, f.port, f.via)
+                and g.component == f.component
+                for g in new.findings
+            ):
+                product = f.component.partition(":")[2]
+                return not_retested("check_not_run", f"{f.via}: no version of {product} reported")
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
+        if (less := _less_of_the_version(_service(old.hosts, f), service)) is not None:
+            return not_retested("check_not_run", f"less of the version seen: {less}")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
+def _other_name(f: Finding, host: Host, old: ScanSnapshot, new: ScanSnapshot) -> str:
+    """Which names the two scans asked about when they differ and it matters, else empty."""
+    asked = _asked_name(host, new.info)
+    if f.plugin_id in _ABOUT_A_NAME:
+        before = f.hostname
+        if before == asked:
+            return ""
+    elif f.plugin_id in _FOLLOWS_A_NAME or f.via in _FOLLOWS_A_NAME:
+        # A match's own ``hostname`` can be one Nmap found: ask the older scan's record.
+        old_host = next((h for h in old.hosts if h.address == f.host), None)
+        before = None if old_host is None else _asked_name(old_host, old.info)
+        if before is None or before == asked:
+            return ""  # with a name now and none before, the newer scan saw more
+    else:
+        return ""
+    return f"{before or 'no name'}; checked: {asked or 'no name'}"
+
+
+def _sources(info: dict[str, Any]) -> frozenset[str] | None:
+    """The database sources a scan had data from; None when it did not record them."""
+    states = info.get("vulndb")
+    if not isinstance(states, list):
+        return None
+    return frozenset(
+        str(s.get("source")) for s in states if isinstance(s, dict) and s.get("last_success")
+    )
+
+
+def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | None:
+    """A source the finding rests on that the newer scan's database lacked."""
+    had = _sources(new.info)
+    if had is None:
+        return None
+    if f.plugin_id in (EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID):
+        needed = frozenset({"eol"})
+    elif f.plugin_id in (MATCH_PLUGIN_ID, WINDOWS_KEV_PLUGIN_ID, WINDOWS_KEV_OTHER_PLUGIN_ID):
+        # Which source named the CVE is not stored, so every one the older scan had.
+        needed = _CVE_SOURCES & (_sources(old.info) or frozenset())
+        if f.plugin_id != MATCH_PLUGIN_ID:
+            needed |= {"kev"}
+    else:
+        return None
+    return ", ".join(sorted(needed - had)) or None
+
+
+def _less_of_the_version(before: Service | None, after: Service) -> str | None:
+    """ "2.4.48 -> 2.4" when the newer scan read only the start of a product's version."""
+    if before is None:
+        return None
+    seen: dict[tuple[str, str, str], set[str]] = {}
+    for cpe in versioned_cpes(after):
+        seen.setdefault((cpe.part, cpe.vendor, cpe.product), set()).add(plain(cpe.version))
+    for cpe in versioned_cpes(before):
+        was = plain(cpe.version)
+        now = seen.get((cpe.part, cpe.vendor, cpe.product), set())
+        if now and all(was.startswith(f"{version}.") for version in now):
+            return f"{was} -> {', '.join(sorted(now))}"
+    return None
+
+
 def _asked_name(host: Host, info: dict[str, Any]) -> str | None:
-    """The name the scan's checks used for ``host``: its first in scope. ``hostnames``
-    may also hold names Nmap found by itself, which no check uses."""
+    """The name the scan's checks used for ``host``: as recorded when they ran, and for a
+    scan from before 2026-12-27 its first in scope. ``hostnames`` may also hold names Nmap
+    found by itself, which no check uses."""
+    recorded = info.get("checked_names")
+    if isinstance(recorded, dict) and host.address in recorded:
+        name = recorded[host.address]  # null: checked without a name
+        return name if isinstance(name, str) else None
     resolved = info.get("resolved_names")
     if resolved is None:  # a scan from before 2026-12-26
         return next(iter(host.hostnames), None)
@@ -433,6 +567,8 @@ def _ssh_gone(
     matching = record.get("matching")
     if not isinstance(matching, dict):
         return not_retested("no_database", "")
+    if (missing := _missing_source(f, new, new)) is not None:
+        return not_retested("no_database", missing)
     if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
     kernel_sources = matching.get("kernel_sources") or []
@@ -491,6 +627,8 @@ def _service(hosts: list[Host], f: Finding) -> Service | None:
 
 
 def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+    if f.proto != "tcp":  # a port list names TCP ports only
+        return f.port in new_host.udp_ports
     old_raw, new_raw = old.info.get("ports"), new.info.get("ports")
     if not isinstance(old_raw, str) or not isinstance(new_raw, str):
         return False
@@ -498,8 +636,7 @@ def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host
         spec = parse_ports(new_raw)
     except PlanError:
         return False
-    # A port list names TCP ports only: it says nothing about a UDP service.
-    if spec.top is None and f.proto == "tcp" and f.port in spec.ports:
+    if spec.top is None and f.port in spec.ports:
         return True
     if old_raw.strip().lower() != new_raw.strip().lower():
         return False

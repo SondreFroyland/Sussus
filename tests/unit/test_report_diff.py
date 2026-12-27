@@ -17,6 +17,8 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
+from sussus.plugins_builtin import couchdb_no_auth
+from sussus.report import diff
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -210,6 +212,16 @@ class TestCoverageRules:
         entry = gone(old, new)
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
 
+    def test_a_udp_port_is_closed_only_when_udp_was_scanned(self) -> None:
+        """The same port list with root and without: the second scan sent no UDP."""
+        found = finding("nfs-exports", proto="udp", port=111)
+        old = snapshot("old", findings=[found], hosts=[host(Service(port=111, proto="udp"))])
+        entry = gone(old, snapshot("new", hosts=[host(22)]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+        scanned = host(22).model_copy(update={"udp_ports": (53, 111)})
+        entry = gone(old, snapshot("new", hosts=[scanned]))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
     def test_tls_seen_differently_is_not_closed(self) -> None:
         # Nmap saw TLS on 443; the connect engine did not, so the web check spoke
         # plain HTTP to a TLS port and "ran" without seeing anything.
@@ -364,6 +376,108 @@ class TestCoverageRules:
             "check_not_run",
             "web-app-versions: no version reported",
         )
+
+    def test_a_component_match_needs_the_same_product_reported_again(self) -> None:
+        """PHP hidden with expose_php=Off, WordPress still in the generator tag: the check
+        reported a version, and not PHP's."""
+        php, wordpress = "cpe:php:php", "cpe:wordpress:wordpress"
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-app-versions", port=80)]
+        old_match = finding(MATCH_PLUGIN_ID, port=80, via="web-app-versions")
+        for seen, was, reason, detail in (
+            (wordpress, php, "check_not_run", "web-app-versions: no version of php:php reported"),
+            (php, php, "check_ran", ""),
+            (wordpress, "", "check_ran", ""),  # from before the component was stored
+        ):
+            f = old_match.model_copy(update={"component": was})
+            claim = finding("web-app-versions", port=80).model_copy(update={"component": seen})
+            new = snapshot("new", findings=[claim], hosts=[host(80)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+            assert (entry.reason, entry.detail) == (reason, detail)
+
+    @pytest.mark.parametrize(
+        ("before", "after", "reason", "detail"),
+        [
+            ("2.4.48", "2.4", "check_not_run", "less of the version seen: 2.4.48 -> 2.4"),
+            ("2.4.48", "2", "check_not_run", "less of the version seen: 2.4.48 -> 2"),
+            ("2.4.48", "2.4.62", "check_ran", ""),
+            ("2.4.48", "2.4.4", "check_ran", ""),  # not a shorter spelling of 2.4.48
+            ("2.4", "2.4.62", "check_ran", ""),
+        ],
+    )
+    def test_a_shorter_version_is_no_upgrade(
+        self, before: str, after: str, reason: str, detail: str
+    ) -> None:
+        """``ServerTokens Minor``: "Apache/2.4" is in no range NVD lists."""
+
+        def httpd(version: str, product: str = "apache:http_server") -> Host:
+            cpe = f"cpe:2.3:a:{product}:{version}:*:*:*:*:*:*:*"
+            return host(Service(port=80, name="http", version=version, cpe23=(cpe,)))
+
+        f = finding(MATCH_PLUGIN_ID, port=80)
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        old = snapshot("old", findings=[f], hosts=[httpd(before)])
+        entry = gone(old, snapshot("new", hosts=[httpd(after)], runs=runs))
+        assert (entry.reason, entry.detail) == (reason, detail)
+        other = snapshot("new", hosts=[httpd("2", "f5:nginx")], runs=runs)
+        assert gone(old, other).reason == "check_ran"  # another product took the port
+
+    @pytest.mark.parametrize(
+        ("check", "had", "has", "missing"),
+        [
+            (EOL_PLUGIN_ID, "eol nvd", "nvd", "eol"),
+            (EOL_PLUGIN_ID, "eol nvd", "eol", ""),
+            (MATCH_PLUGIN_ID, "cvelist kev nvd osv", "cvelist kev", "nvd, osv"),
+            (MATCH_PLUGIN_ID, "nvd", "nvd osv", ""),
+            (MATCH_PLUGIN_ID, "nvd eol", "nvd", ""),
+            (MATCH_PLUGIN_ID, "?", "kev", ""),  # the older scan did not say
+            (MATCH_PLUGIN_ID, "nvd", "?", ""),  # nor the newer
+            (WINDOWS_KEV, "kev nvd", "nvd", "kev"),
+            (WINDOWS_KEV, "kev nvd", "kev", "nvd"),
+            (WINDOWS_EOL, "eol", "kev", "eol"),
+        ],
+    )
+    def test_a_database_without_the_source_closes_nothing(
+        self, check: str, had: str, has: str, missing: str
+    ) -> None:
+        def info(sources: str) -> dict[str, Any]:
+            base: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+            if sources == "?":
+                return base
+            states = [
+                {"source": s, "last_success": "2026-12-01T00:00:00+00:00", "records": 1}
+                for s in sources.split()
+            ]
+            # A source that was never synced is listed too.
+            return base | {"vulndb": [*states, {"source": "epss", "last_success": None}]}
+
+        via = WINDOWS_VIA if check.startswith("windows") else ""
+        cpe = "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+        hosts = [host(Service(port=80, name="http", cpe23=(cpe,)))]
+        runs = [run(p, port=80) for p in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID, WINDOWS_VIA)]
+        old = snapshot("old", findings=[finding(check, port=80, via=via)], info=info(had))
+        seen = [finding(WINDOWS_VIA, port=80)]
+        new = snapshot("new", findings=seen, hosts=hosts, runs=runs, info=info(has))
+        [entry] = [e for e in diff_scans(old, new).entries if e.change is not Change.NEW]
+        assert entry.reason == ("no_database" if missing else "check_ran")
+        assert entry.detail == missing
+
+    def test_a_closed_database_list_does_not_close_an_open_couchdb_database(self) -> None:
+        assert couchdb_no_auth.OPEN_TITLES == diff._COUCHDB_OPEN_TITLES
+        assert couchdb_no_auth.LIST_CLOSED == diff._COUCHDB_LIST_CLOSED
+        check = "couchdb-no-auth"
+        closed = [run(check, port=5984, detail=couchdb_no_auth.LIST_CLOSED)]
+        for title, runs, reason in (
+            (couchdb_no_auth.OPEN_TITLES[0], closed, "check_not_run"),
+            (couchdb_no_auth.OPEN_TITLES[1], closed, "check_not_run"),
+            (couchdb_no_auth.OPEN_TITLES[0], [run(check, port=5984)], "check_ran"),
+            ("CouchDB without an administrator", closed, "check_ran"),
+        ):
+            f = finding(check, port=5984, title=title)
+            new = snapshot("new", hosts=[host(5984)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(5984)]), new)
+            assert (entry.reason, entry.detail) == (
+                reason, runs[0].detail if reason == "check_not_run" else "",
+            ), title  # fmt: skip
 
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
@@ -859,6 +973,28 @@ def test_config_findings_rule_sc() -> None:
     assert ssh_gone(writable, ssh_record(config=unreadable)).change is Change.CLOSED
 
 
+def test_an_sshd_finding_is_not_closed_by_a_file_that_could_not_be_read() -> None:
+    root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-config")
+    writable = finding("world-writable-system-path", port=None, via="ssh:world-writable")
+    closed = "/etc/ssh/sshd_config.d/50-cloud-init.conf"
+    values = {"permitrootlogin": {"value": "no", "unread_before": closed}}
+    config: dict[str, Any] = {
+        "sshd": {"checked": True, "values": values},
+        "world_writable": {"checked": True},
+    }
+    entry = ssh_gone(root, ssh_record(config=config))
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED, "config_not_checked",
+        f"{closed} not read, and a value there comes first",
+    )  # fmt: skip
+    assert ssh_gone(writable, ssh_record(config=config)).change is Change.CLOSED
+    # sshd -T prints what is in force, and a file read first wins over the closed one.
+    effective = config | {"sudo": {"sshd": {"checked": True}}}
+    assert ssh_gone(root, ssh_record(config=effective)).change is Change.CLOSED
+    read = config | {"sshd": {"checked": True, "values": {"permitrootlogin": {"value": "no"}}}}
+    assert ssh_gone(root, ssh_record(config=read)).change is Change.CLOSED
+
+
 def test_ssh_snapshot_from_store(tmp_path: Path) -> None:
     store = EngagementStore(tmp_path / "s.sqlite")
     scan_id = store.create_scan(
@@ -928,7 +1064,7 @@ class TestWindowsFindings:
         entry = self.entry(runs=runs, reported=False)
         assert entry.detail == f"{WINDOWS_VIA}: no version reported"
 
-    @pytest.mark.parametrize("check", ["dns-zone-transfer", "tls-cert-hostname-mismatch"])
+    @pytest.mark.parametrize("check", sorted(diff._ABOUT_A_NAME))
     @pytest.mark.parametrize(
         ("names", "resolved", "reason", "detail"),
         [
@@ -970,6 +1106,66 @@ class TestWindowsFindings:
         entry = gone(snapshot("old", findings=[about], hosts=[host(443)]), new)
         assert (entry.reason, entry.detail) == (reason, detail)
         assert entry.change is (Change.CLOSED if reason == "check_ran" else Change.NOT_RETESTED)
+
+    @pytest.mark.parametrize(
+        ("recorded", "resolved", "reason", "detail"),
+        [
+            ({HOST: "a.lab.test"}, [], "check_ran", ""),  # asked before a resume lost the name
+            ({HOST: "b.lab.test"}, ["a.lab.test"], "name_not_checked",
+             "a.lab.test; checked: b.lab.test"),
+            ({HOST: None}, ["a.lab.test"], "name_not_checked", "a.lab.test; checked: no name"),
+            ({"10.0.0.6": "b.lab.test"}, ["a.lab.test"], "check_ran", ""),  # no record: names
+        ],
+    )  # fmt: skip
+    def test_the_name_recorded_when_the_checks_ran_decides(
+        self, recorded: dict[str, str | None], resolved: list[str], reason: str, detail: str
+    ) -> None:
+        about = finding("tls-weak-key", port=443).model_copy(update={"hostname": "a.lab.test"})
+        info: dict[str, Any] = {
+            "checks_enabled": True,
+            "ports": "top-1000",
+            "resolved_names": {name: [HOST] for name in resolved},
+            "checked_names": recorded,
+        }
+        named = host(443).model_copy(update={"hostnames": ("a.lab.test",)})
+        new = snapshot("new", hosts=[named], runs=[run("tls-weak-key", port=443)], info=info)
+        entry = gone(snapshot("old", findings=[about], hosts=[host(443)]), new)
+        assert (entry.reason, entry.detail) == (reason, detail)
+
+    def test_a_finding_without_a_name_says_so(self) -> None:
+        """The scope named the address only; now it names the host, and the server picks its
+        certificate by that name."""
+        info = {"checks_enabled": True, "checked_names": {HOST: "a.lab.test"}}
+        runs = [run("tls-cert-expired", port=443)]
+        new = snapshot("new", hosts=[host(443)], runs=runs, info=info)
+        old = snapshot("old", findings=[finding("tls-cert-expired", port=443)], hosts=[host(443)])
+        entry = gone(old, new)
+        assert (entry.reason, entry.detail) == (
+            "name_not_checked", "no name; checked: a.lab.test",
+        )  # fmt: skip
+
+    @pytest.mark.parametrize("check", sorted(diff._FOLLOWS_A_NAME))
+    def test_a_redirect_to_a_name_that_left_the_scope_is_not_followed(self, check: str) -> None:
+        def scan(which: str, name: str | None, findings: list[Finding]) -> ScanSnapshot:
+            info = {"checks_enabled": True, "checked_names": {HOST: name}}
+            runs = [run(check, port=80), run(MATCH_PLUGIN_ID, port=80)]
+            return snapshot(which, findings=findings, hosts=[host(80)], runs=runs, info=info)
+
+        derived = finding(MATCH_PLUGIN_ID, port=80, via=check)
+        # Nmap's reverse name is not one the check asked about.
+        found = [f.model_copy(update={"hostname": "ptr.isp.test"})
+                 for f in (finding(check, port=80), derived)]  # fmt: skip
+        for f in found:
+            if f.via and f.via != "web-js-libraries":
+                continue
+            lost = gone(scan("old", "a.lab.test", [f]), scan("new", None, []))
+            assert (lost.reason, lost.detail) == (
+                "name_not_checked", "a.lab.test; checked: no name",
+            )  # fmt: skip
+            for name in (None, "a.lab.test"):
+                assert gone(scan("old", name, [f]), scan("new", "a.lab.test", [])).reason == (
+                    "check_ran"
+                )
 
     def test_a_guess_set_aside_is_not_closed(self) -> None:
         """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the

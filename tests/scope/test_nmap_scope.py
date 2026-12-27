@@ -23,7 +23,13 @@ from sussus.discovery.nmap_xml import NmapRun, parse_nmap_xml
 from sussus.engagement.models import Limits
 from sussus.net.backend import NmapCommand, ProcessResult
 from sussus.net.guarded import GuardedNet
-from sussus.net.nmap import FORBIDDEN_OPTIONS, NmapInfo, NmapOptionError, check_options
+from sussus.net.nmap import (
+    FORBIDDEN_OPTIONS,
+    UDP_PORTS,
+    NmapInfo,
+    NmapOptionError,
+    check_options,
+)
 from sussus.scan.plan import PortSpec, parse_ports
 from sussus.scope.addresses import IPNetwork, normalize_ip
 from sussus.scope.guard import OutOfScopeError, Reason, ScopeDecision, ScopeGuard
@@ -660,6 +666,7 @@ class TestScanHostResults:
             ("udp", 123, "open"),
             ("udp", 11211, "open|filtered"),
         ]
+        assert host.udp_ports == UDP_PORTS  # a UDP service that is gone was looked for
 
     async def test_output_is_parsed_off_the_event_loop(
         self, monkeypatch: pytest.MonkeyPatch
@@ -687,6 +694,7 @@ class TestScanHostResults:
             assert "-sT" in options
             assert not {"-sS", "-sU"} & set(options)
         assert host.complete  # leaving out UDP is the engine's design, not a failure
+        assert host.udp_ports == ()
 
     async def test_unprivileged_runs_no_udp_scan(self) -> None:
         _, backend = await self.scan(everything_is_up)

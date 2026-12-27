@@ -145,6 +145,9 @@ class SshdConfig:
     settings: list[Setting] = field(default_factory=list)
     unread_includes: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    # keyword -> the first file that was not read before the keyword's first value
+    # outside a specific Match block, so that a value in it would win.
+    unread_before: dict[str, str] = field(default_factory=dict)
 
     def general(self, keyword: str) -> Setting | None:
         """The setting that decides ``keyword`` for a connection no specific
@@ -171,7 +174,7 @@ class SshdConfig:
                 {"value": DEFAULTS[keyword], "file": "", "line": 0, "match": "", "default": True}
                 if setting is None
                 else setting.record() | {"default": False}
-            )
+            ) | {"unread_before": self.unread_before.get(keyword, "")}
         return {
             "values": values,
             "narrowed": {
@@ -188,6 +191,7 @@ class _Reader:
         self._dropins = dropins
         self._lines = 0
         self._expanding = False
+        self._decided: set[str] = set()  # keywords with a value outside a specific Match
         if dropins is not None:
             self.config.unreadable = list(dropins.unreadable)
 
@@ -216,16 +220,32 @@ class _Reader:
                 self.config.settings.append(
                     Setting(keyword, words[0].lower()[:64], name, number, match)
                 )
+                if match in ("", "all"):
+                    self._decided.add(keyword)
+
+    def _not_read(self, path: str, match: str) -> None:
+        """``path`` stands here in the configuration and was not read."""
+        if match in ("", "all"):
+            for keyword in DEFAULTS.keys() - self._decided:
+                self.config.unread_before.setdefault(keyword, _clean(path))
 
     def _include(self, path: str, match: str) -> None:
         if path == STOCK_DROPINS and self._dropins is not None and not self._expanding:
             self._expanding = True
+            # sshd reads the files in the order of their names. The directory itself is
+            # listed when it could not be read, and sorts first.
+            unread = sorted(self._dropins.unreadable)
             try:
                 for name, text in self._dropins.files:
+                    while unread and unread[0] < name:
+                        self._not_read(unread.pop(0), match)
                     self.read(name, text, match)
+                for left in unread:
+                    self._not_read(left, match)
             finally:
                 self._expanding = False
             return
+        self._not_read(path, match)
         if len(self.config.unread_includes) < MAX_KEPT:
             self.config.unread_includes.append(_clean(path))
 

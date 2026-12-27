@@ -321,6 +321,13 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   it. MongoDB secondaries and binary-only Memcached are read; NFS asks rpcbind for mountd. Checked
   against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); the lab job
   has not run (decision log entry of that name).
+- An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
+  with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
+  the same service). `diff` closes a finding only for the same name, product, database sources and
+  version depth, UDP only when scanned, and web findings only when the application itself answered
+  (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME` or
+  `_FOLLOWS_A_NAME`). Three reproduced cases are left for the owner (decision log "More checks that
+  called something else a no").
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended). Built: only the first step of phase W1. A server named `OpenSSH_for_Windows_` is left
   before the login (`windows_not_supported`, `net/ssh.py::_Client.begin_auth`); a Windows `uname`

@@ -53,6 +53,18 @@ negotiable:
   - **Nothing to ask with is not "no" either.** A check that lacks something on Sussus's
     side, such as a name for the host in scope, raises `NotRun("needs ...")` before it
     sends anything. The report lists it as not run, and `diff` closes nothing on it.
+  - **A clean answer that leaves something open**: `raise NothingFound("what it leaves open")`.
+    The check counts as run, and the detail is stored for `diff` and the Windows guesses.
+    `couchdb-no-auth` uses it when the list of databases is closed.
+  - **A redirect is not the page.** An application whose `/` sends everyone to `/login`
+    answers there. `landing(ctx)` follows redirects on the same service, at most `MAX_HOPS`
+    pages, and says why when it did not reach the last one; `own_path(ctx, url, base)` gives
+    the path of a URL from an answer when it leads to the same service. In a YAML check:
+    `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
+    and host that were asked.
+  - **A new check whose answer depends on the host's name** (SNI, a zone) goes in
+    `_ABOUT_A_NAME` in `report/diff.py`, and one that only follows links to that name in
+    `_FOLLOWS_A_NAME`. A test fails until it does.
   - `tests/unit/test_plugins_silence.py` runs every built-in check, new ones included,
     against services that never answer, and with and without a name for the host.
 - **Confirm the protocol before reporting.** The connect engine names services
@@ -272,6 +284,8 @@ meta:
 3. Copy the transcripts to `tests/fixtures/plugins/<plugin id>/<host>_<port>.json`
    and add an `expect` block:
    `{"observations": 1, "contains": "text in the summary", "note": "what this is"}`.
+   With `"not_run": "text"` or `"leaves_open": "text"` the check must raise `NotRun` or
+   `NothingFound` with that text.
 4. `tests/unit/test_plugin_recordings.py` replays every transcript. It fails if
    the plugin sends anything other than what it sent in the lab, and requires a
    positive and a negative recording for every plugin.

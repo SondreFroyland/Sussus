@@ -716,6 +716,8 @@ _REASONS = {
     "parameter_not_probed": "parameter not probed in newer scan",
     "set_aside": "set aside into the summary finding, not fixed",
     "name_not_checked": "another name, or none, was checked",
+    "no_database": "the newer scan's database lacked the data",
+    "callback_not_proof": "no callback is not proof",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw

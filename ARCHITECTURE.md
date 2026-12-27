@@ -3740,7 +3740,7 @@ Then it lists the engagement's `web.targets`, when there are any.
 **What was built.**
 
 - **`NotRun`** in the plugin API, for a check that lacks something on Sussus's side. It is raised before anything is sent. The engine records `not_run` with the reason, as it does for "needs Nmap". Nothing was sent, so it does not count as a check that ran, nor for or against the port being silent.
-- **`name_not_checked`** in the diff, for these two checks: a finding is closed only when the newer scan asked about the same name. The name comes from the host's names and the scan's `resolved_names`, which are stored already. The rule also covers scans made before this change, which recorded `ran` without a name.
+- **`name_not_checked`** in the diff, for these two checks (since the next entry, for every check whose answer depends on the name): a finding is closed only when the newer scan asked about the same name. The name comes from the host's names and the scan's `resolved_names`, which are stored already. The rule also covers scans made before this change, which recorded `ran` without a name.
 
 **`not_run`, not `no_result`.** The report lists both under Coverage gaps, and the diff closes nothing on either. The difference is the assessment: `no_result` makes a host at least "somewhat vulnerable". Most scans list addresses only, and there every TLS port would do that because of how the scope is written, not because of the host.
 
@@ -3750,4 +3750,53 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 - Only the first name is checked, also when the host has several.
 - `ns1.example.org` and `ns2.example.org` lead to the same zone. When the scope goes from one to the other, a zone transfer that was fixed is "not re-tested" and not "closed".
+
+**Checked.** Unit and scope tests, and BIND and nginx on 127.0.0.1 with and without a name in scope. The review of this change is the next entry.
+
+### More checks that called something else a no (2026-12-27)
+
+**Why.** The two entries above end the cases where silence was read as "not there". A review then looked for the rest of the family: a check, or `diff`, that gets an answer, but to another question than the finding asks. Several agents searched, and others tried to reproduce every hit against real servers (BIND, Redis, nginx, PHP, Go, Node, OpenSSH, Chromium). What they reproduced is fixed here, apart from the three at the end.
+
+**Checks that now see more.**
+
+| Check | Before | Now |
+|---|---|---|
+| `dns-zone-transfer` | stopped after the first open zone, so the second one looked closed | asks for the parent zone and the name itself; one finding for each |
+| `dns-open-resolver` | NXDOMAIN for the test name was a no | NXDOMAIN with recursion offered is an answer from a resolver |
+| `redis-no-auth` | `-NOPERM` was a no | `no_result`: an ACL that closes `INFO` may leave the rest open |
+| `kubernetes-anonymous-access`, `jenkins-anonymous-read` | a list longer than the read limit did not parse, and was a no | read as far as it goes |
+| `vnc-no-auth` | only the security type "None" | also VeNCrypt's types without a password (`TLSNone`, `X509None`) |
+| `http-exposed-env`, `http-exposed-backup` | one byte outside UTF-8, or a comment before `<configuration>`, hid the file | both are read |
+| `symfony-profiler-exposed` | the prefix was read from the headers of `/` only, which another server may answer | also from the application's own 404 for `/_profiler/` |
+| `rsync-modules-listed`, `nfs-exports` | names outside ASCII, exports after the fiftieth | read, and counted |
+| `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig`, `web-js-libraries` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` pages (`plugins.api.landing`, `own_path`) |
+
+**A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Two checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), and `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open).
+
+**What `diff` asks before it writes "closed".** The rules are in the docstring of `report/diff.py`; new are:
+
+- **The same name**, for all TLS checks as well as zone transfers. A server chooses certificate, protocols and ciphers by the name it is asked for. The name is stored when the checks run (`checked_names` in `scan_info`), because a resumed scan can have another scope.
+- **The same product.** `web-app-versions` reports several. When PHP hides its version and WordPress does not, the CVE for PHP was closed on the word of WordPress. Findings carry `component` now.
+- **The same sources.** A database without `eol`, `kev` or a CVE source that the older scan had closes nothing that rests on it.
+- **As much of the version.** "Apache/2.4" after "Apache/2.4.48" matches no range.
+- **UDP only when UDP was scanned** (`udp_ports` per host). The port list names TCP ports.
+- **sshd files.** An unreadable file that sshd reads before the value can hold another one; sshd uses the first.
+- **Web applications.** A page or probe that got a 429, 502, 503 or 504, lost its connection or met the end of the session was not tested. A 403 is an answer. A page the browser did not load to the end was not visited. Stored XSS, CSRF and remote includes are closed only by their own test (rule 0).
+
+**Effect.** More rows say "not re-tested" and fewer say "closed". A few checks send more: the HTTP checks up to three GETs more to a service that redirects, `symfony-profiler-exposed` one, and `dns-zone-transfer` asks for both zones each time. The web stage sends exactly what it did. Scans from before this change can be compared as before, but a CSRF, stored XSS or DOM XSS finding is closed only by a scan made after it.
+
+**Known limits.**
+
+- A weakness fixed at the same time as the scope got another name is "not re-tested" in that one comparison.
+- A firewall that answers payloads with 429 or 503 keeps a web finding "not re-tested" for good.
+- A page that needs more than 15 s to load is never tested for DOM XSS. A note says how many.
+- `.env` and `web.config` in UTF-16 are not recognised.
+- Scripts under a site name that is not in scope are not fetched.
+- The shorter version is noticed on the service itself, not on a component (`PHP/8.1` after `PHP/8.1.2`).
+
+**Reproduced, but not fixed.**
+
+- **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
+- **IIS with its `Server` header removed** passes as another web server in `http-ms15-034`. The page text that would tell them apart needs a source first; a guess gives false alarms.
+- **A certificate mismatch for two names of one host shares one finding id.** An id with the name in it would call every existing finding closed after the upgrade.
 

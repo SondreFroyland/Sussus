@@ -121,17 +121,18 @@ null. The full engagement file is deliberately not included.
 ### `hosts`
 
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
-`up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
+`up_reason`, `complete`, `note`, `udp_ports`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
 stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
 one used for SNI and Host, and the `hostname` of findings. Scans an earlier version made kept one.
+`udp_ports` lists the UDP ports that were probed, open or not; it is empty when UDP was not scanned.
 
 ### `findings`
 
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `web_target`, `location`, `parameter`,
+`remediation`, `references`, `via`, `component`, `web_target`, `location`, `parameter`,
 `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -181,7 +182,7 @@ never stored; this is the parsed result:
 | `notes` | why something was not read |
 | `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `notes` |
 | `package_summary` | only for a host with open `ssh-package-update` findings (`docs/report-package-summary.md`): `packages` (their count), `kev_packages` (package names with a CVE in KEV), `epss_at_least_0_1`, `highest_severity` (null when none is rated), `upstream_fixes` (Red Hat fallback findings, not counted in `packages`), `command` and `security_only` (one command that installs the updates, and whether it installs security updates only), `reboot`, `top_finding_ids` (the five highest-ranked package findings) |
-| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default}`, `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
+| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
 `ssh-package-update` (one per source package, discriminator `pkg:<source>`; `cve` lists the
@@ -215,9 +216,10 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `skip_counts` | links not requested, by reason (`deny_list`, `excluded`, `other_origin`, `outside_base`, `too_deep`, `variants`, `extension`, `invalid`) |
 | `skipped` | the first 200 of those, `{url, reason}`, values masked |
 | `other_origins` | hosts of links to other origins and how often (never requested) |
-| `checks` | page check id -> `ran` or `error: ...` |
+| `checks` | page check id -> `ran`, `error: ...`, `not_run: ...` or, for `web-xss-dom`, `no_result: ...` when the browser loaded no page to the end |
 | `finding_ids` | ids of this target's findings |
-| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`) |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`, `not_refetched`, `unanswered`). `unanswered` counts parameters where a probe got no answer from the application (a lost connection, a 429, 502, 503 or 504, or the session ended); they are part of `not_probed`. `not_refetched` counts pages that could not be fetched again after the probes |
+| `dom` | the browser's visits (`visits`, `visited`, `not_loaded`, `requests`, `errors`, `stopped`); a page is in `visited` only when it loaded to the end |
 | `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
 | `forms` | level `full` only: the form phase, below |
 
@@ -231,6 +233,8 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
 | `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
 | `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
+| `stored_unconfirmed` | fields whose stored XSS confirmation got no usable answer |
+| `csrf_answered` | the forms where the normal submission was accepted and the forged one answered, so that no finding means no CSRF |
 | `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
 
 The HTML report shows `submissions` in the section "Data left behind by this

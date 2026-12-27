@@ -16,6 +16,12 @@ TLS SignatureScheme registry. EXPORT suites are offered in a TLS 1.0 hello
 (RFC 4346 appendix A.5: TLS 1.1 implementations "MUST NOT negotiate these
 cipher suites"); DES and
 IDEA in a TLS 1.1 hello (removed from TLS 1.2, RFC 5469).
+
+What counts as a refusal: an alert, or a connection the server closes or resets
+(Windows does that) when the port is known to speak TLS, from another answer or
+from one ordinary handshake made only then. Silence is not one: a filter between
+drops a request the same way. Neither is an alert that may be about the host name
+(unrecognized_name, internal_error), unless an ordinary handshake for that name works.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -37,6 +44,7 @@ from sussus.plugins.api import (
 )
 
 HANDSHAKE, ALERT = 22, 21
+NAME_ALERTS = (80, 112)  # internal_error (Go, when it has no certificate), unrecognized_name
 CLIENT_HELLO, SERVER_HELLO = 1, 2
 MAX_RECORD = 2**14 + 2048
 MAX_RECORDS = 4
@@ -180,14 +188,16 @@ async def read_part(session: Session, count: int, deadline: datetime) -> bytes |
 
 
 async def read_answer(session: Session, deadline: datetime) -> tuple[str, int, int]:
-    """("hello", version, suite), ("alert", 0, description) or (closed|not-tls|malformed|
-    timeout, 0, 0)."""
+    """("hello", version, suite), ("alert", 0, description) or (closed|silent|not-tls|
+    malformed|timeout, 0, 0)."""
     handshake = b""
     for _ in range(MAX_RECORDS):
         header = await read_part(session, 5, deadline)
         if header is None:
             return ("timeout", 0, 0)
         if not header:
+            if session.timed_out:
+                return ("silent", 0, 0)
             return ("closed" if not handshake else "malformed", 0, 0)
         if header[0] not in (HANDSHAKE, ALERT) or (len(header) > 1 and header[1] != 3):
             return ("not-tls", 0, 0)
@@ -273,7 +283,10 @@ class TlsWeakCipher(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         host = sni_name(ctx.hostname)
         found: list[Observation] = []
-        errors: list[OSError] = []
+        unread: list[str] = []  # no answer, or none that can be read
+        closed: list[str] = []  # closed or reset: a refusal if this is a TLS server
+        doubtful: list[str] = []  # an alert that may be about the name asked for
+        speaks_tls = False
         deadline, kind = now() + BUDGET, ""
         for label, weakness, version, suites in CLASSES:
             if now() >= deadline:
@@ -283,13 +296,22 @@ class TlsWeakCipher(Plugin):
                 async with ctx.tcp() as session:
                     await session.send(client_hello(version, (*suites, SCSV), host))
                     kind, chosen, suite = await read_answer(session, deadline)
-            except OSError as exc:  # refused or reset: not accepted
-                errors.append(exc)
-                continue
+            except (ConnectionResetError, BrokenPipeError):
+                kind = "closed"
+            except OSError:  # no connection this time
+                kind = "silent"
             if kind == "timeout":
                 break  # a peer this slow gets no more probes; keep what is confirmed
             if kind == "not-tls":
                 return found  # not TLS (any more): nothing more to learn here
+            if kind == "alert" and suite in NAME_ALERTS:
+                doubtful.append(label)
+            elif kind == "closed":
+                closed.append(label)
+            elif kind in ("silent", "malformed"):
+                unread.append(label)
+            else:
+                speaks_tls = True
             if kind != "hello" or suite not in suites or chosen not in VERSION_NAMES:
                 continue
             found.append(
@@ -305,10 +327,18 @@ class TlsWeakCipher(Plugin):
                     discriminator=label,
                 )
             )
-        if kind == "timeout" and not found:
-            raise TimeoutError(f"no complete answers within {BUDGET.seconds} s")  # no result
-        if len(errors) == len(CLASSES):
-            raise errors[-1]  # no probe got through: "no result", not "nothing found"
+        if kind == "timeout":
+            unread.append("the rest")
+        if doubtful or (closed and not speaks_tls):
+            try:
+                await ctx.tls()
+            except OSError:
+                unread += doubtful + closed
+        if unread:
+            detail = f"no usable answer to the ClientHello for {', '.join(unread)}"
+            if found or ctx.service.tls:
+                raise NoResult(detail, found)
+            return self.no_answer(ctx.service, detail)
         return found
 
 

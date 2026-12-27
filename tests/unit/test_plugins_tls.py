@@ -27,7 +27,7 @@ from cryptography.x509.oid import NameOID
 
 from sussus.discovery.models import Service
 from sussus.net.session import TlsResult
-from sussus.plugins.api import Confidence, Plugin
+from sussus.plugins.api import Confidence, NoResult, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -223,6 +223,7 @@ class FakeSession:
     def __init__(self, stream: bytes) -> None:
         self.stream = stream
         self.sent: list[bytes] = []
+        self.timed_out = False
 
     async def send(self, data: bytes) -> None:
         self.sent.append(data)
@@ -267,11 +268,24 @@ async def test_read_answer(mod: ModuleType, stream: bytes, expected: tuple[str, 
     assert await mod.read_answer(FakeSession(stream), deadline) == expected
 
 
-class FakeContext:
-    """Answers each TCP session with the next scripted stream (or OSError)."""
+SILENT = b"(nothing, and the time runs out)"
 
-    def __init__(self, answers: list[bytes | OSError], hostname: str | None = None) -> None:
+
+class FakeContext:
+    """Answers each TCP session with the next scripted stream (or OSError).
+
+    ``speaks_tls``: whether an ordinary handshake works; None when none may be made."""
+
+    def __init__(
+        self,
+        answers: list[bytes | OSError],
+        hostname: str | None = None,
+        *,
+        speaks_tls: bool | None = None,
+    ) -> None:
         self.answers = list(answers)
+        self.speaks_tls = speaks_tls
+        self.handshakes = 0
         self.sessions: list[FakeSession] = []
         self.hostname = hostname
         self.address = "172.28.0.40"
@@ -282,7 +296,8 @@ class FakeContext:
         answer = self.answers.pop(0)
         if isinstance(answer, OSError):
             raise answer
-        session = FakeSession(answer)
+        session = FakeSession(b"" if answer == SILENT else answer)
+        session.timed_out = answer == SILENT
         self.sessions.append(session)
         yield session
 
@@ -290,10 +305,15 @@ class FakeContext:
         return self._tcp()
 
     async def tls(self) -> TlsResult:
-        raise AssertionError("not used")
+        assert self.speaks_tls is not None, "no handshake is needed here"
+        self.handshakes += 1
+        if not self.speaks_tls:
+            raise ConnectionResetError
+        return TlsResult("TLSv1.3", "TLS_AES_256_GCM_SHA384", 256, None)
 
 
 ALERT = record(b"\x02\x46", ctype=21)
+NO_NAME = record(b"\x02\x70", ctype=21)  # unrecognized_name
 
 
 async def test_legacy_reports_only_exact_version_with_an_offered_suite() -> None:
@@ -345,13 +365,59 @@ async def test_stops_at_the_first_answer_that_is_not_tls(plugin_id: str) -> None
 
 
 @pytest.mark.parametrize("plugin_id", ["tls-legacy-protocol", "tls-weak-cipher"])
-async def test_one_reset_is_not_acceptance_but_all_failed_is_no_result(plugin_id: str) -> None:
+@pytest.mark.parametrize(
+    ("first", "rest", "speaks_tls", "judged"),
+    [
+        # A reset or a close is a refusal once another answer shows a TLS server ...
+        (ConnectionResetError(), ALERT, None, True),
+        (b"", ALERT, None, True),
+        # ... or an ordinary handshake does (Windows resets old versions, no alert).
+        (ConnectionResetError(), ConnectionResetError(), True, True),
+        (b"", b"", True, True),
+        (b"", ConnectionResetError(), False, False),
+        # Silence is no refusal, whatever the other probes say.
+        (SILENT, ALERT, None, False),
+        (SILENT, SILENT, None, False),
+        (TimeoutError(), ALERT, None, False),
+        (ConnectionRefusedError(), ConnectionRefusedError(), None, False),
+        (record(server_hello())[:30], ALERT, None, False),  # half a ServerHello
+        # "I have no certificate for that name" says nothing about the version or suite,
+        # unless the same name works in an ordinary handshake.
+        (NO_NAME, NO_NAME, False, False),
+        (NO_NAME, ALERT, False, False),
+        (NO_NAME, NO_NAME, True, True),
+    ],
+)
+async def test_what_counts_as_a_refusal(
+    plugin_id: str,
+    first: bytes | OSError,
+    rest: bytes | OSError,
+    speaks_tls: bool | None,
+    judged: bool,
+) -> None:
     count = 3 if plugin_id == "tls-legacy-protocol" else len(WEAK.CLASSES)
-    ctx = FakeContext([ConnectionResetError(), *[ALERT] * (count - 1)])
-    assert await PLUGINS[plugin_id].run(ctx) == []  # type: ignore[arg-type]
-    ctx = FakeContext([ConnectionRefusedError()] * count)
-    with pytest.raises(ConnectionRefusedError):
-        await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
+    ctx = FakeContext([first, *[rest] * (count - 1)], speaks_tls=speaks_tls)
+    if judged:
+        assert await PLUGINS[plugin_id].run(ctx) == []  # type: ignore[arg-type]
+    else:
+        with pytest.raises(NoResult, match=r"answer to the ClientHello for (SSL|NULL)"):
+            await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
+    assert ctx.handshakes == (0 if speaks_tls is None else 1)
+
+
+async def test_silence_for_one_version_keeps_the_finding_for_another() -> None:
+    ctx = FakeContext([SILENT, record(server_hello(0x0301, 0x002F)), ALERT])
+    with pytest.raises(NoResult, match=r"ClientHello for SSL 3\.0$") as raised:
+        await PLUGINS["tls-legacy-protocol"].run(ctx)  # type: ignore[arg-type]
+    assert [o.discriminator for o in raised.value.observations] == ["TLS 1.0"]
+
+
+async def test_a_tls_service_named_after_its_inner_protocol_is_still_a_gap() -> None:
+    # Nmap calls HTTPS "http" with a tunnel: that name must not turn silence into "clean".
+    ctx = FakeContext([SILENT] * 3)
+    ctx.service = svc(8443, "http", tls=True).model_copy(update={"detection": "probed"})
+    with pytest.raises(NoResult):
+        await PLUGINS["tls-legacy-protocol"].run(ctx)  # type: ignore[arg-type]
 
 
 async def test_weak_cipher_ignores_a_suite_it_did_not_offer() -> None:
@@ -437,7 +503,7 @@ async def test_drip_feeding_peer_cannot_outlast_the_budget(
     # ran for 96 s (legacy) or about 190 s (weak cipher) against the engine's 60 s.
     mod, clock = module(plugin_id), FakeClock()
     monkeypatch.setattr(mod, "now", clock.now)
-    with pytest.raises(TimeoutError):  # nothing confirmed: "no result", not "nothing found"
+    with pytest.raises(NoResult):  # nothing confirmed: "no result", not "nothing found"
         await PLUGINS[plugin_id].run(DripContext([], clock))  # type: ignore[arg-type]
     assert clock.elapsed() <= mod.BUDGET.total_seconds() + mod.MIN_WAIT
     assert all(mod.MIN_WAIT <= wait <= mod.READ_WAIT for wait in clock.waits)
@@ -450,13 +516,15 @@ async def test_budget_keeps_what_was_confirmed_before_the_slow_probe(
     clock = FakeClock()
     monkeypatch.setattr(LEGACY, "now", clock.now)
     ctx = DripContext([ALERT, record(server_hello(0x0301, 0x002F))], clock)
-    observations = await PLUGINS["tls-legacy-protocol"].run(ctx)  # type: ignore[arg-type]
-    assert [o.discriminator for o in observations] == ["TLS 1.0"]
+    with pytest.raises(NoResult, match=r"TLS 1\.1") as raised:  # a gap, next to the finding
+        await PLUGINS["tls-legacy-protocol"].run(ctx)  # type: ignore[arg-type]
+    assert [o.discriminator for o in raised.value.observations] == ["TLS 1.0"]
     clock = FakeClock()
     monkeypatch.setattr(WEAK, "now", clock.now)
     ctx = DripContext([record(server_hello(0x0303, 0x0001))], clock)
-    observations = await PLUGINS["tls-weak-cipher"].run(ctx)  # type: ignore[arg-type]
-    assert [o.discriminator for o in observations] == ["NULL"]
+    with pytest.raises(NoResult, match="the rest") as raised:
+        await PLUGINS["tls-weak-cipher"].run(ctx)  # type: ignore[arg-type]
+    assert [o.discriminator for o in raised.value.observations] == ["NULL"]
     assert len(ctx.sessions) < len(WEAK.CLASSES)  # it stopped probing
 
 

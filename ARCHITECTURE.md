@@ -111,7 +111,8 @@ This is the part that must never fail, so it is designed around one idea:
   and the connection is made to that exact IP (the hostname is used only for SNI and the `Host`
   header). This closes the gap between "checked" and "connected" (DNS rebinding / round-robin
   answers pointing out of scope). A hostname listed in scope never implicitly authorises the
-  addresses it resolves to if those are public and not listed.
+  addresses it resolves to if those are public and not listed. A resumed scan resolves the names
+  again: a name counts for the addresses it has now, or for those it had if DNS has no answer.
 - **HTTP redirects** are never followed automatically (`follow_redirects=False`). The HTTP
   client handles each hop itself: parse `Location` → resolve → authorise → connect. An
   out-of-scope hop is recorded as "redirect to out-of-scope target, not followed". Hop limit 5.
@@ -3228,6 +3229,32 @@ keys, a real host that hangs, the lab.
 **Left as it is.** An agent that holds only the certificate, not the key, gives
 `credential_unavailable`.
 
+### A resume after DNS has changed (2026-12-27)
+
+**Why.** A scan was stopped during the checks, with the SSH login of a host named in `ssh.targets` still to come, and resumed while DNS failed. The host lost its name, was port-scanned again, and its SSH task could neither run nor end: every later resume ended as interrupted, also with DNS back. The entry "Every in-scope name of an address is kept" had since fixed that case, by storing the names. Three faults were left, each reproduced through the real runner:
+
+- **A name that had moved still counted at its old address.** `resolved_names` only grew, and a stored `Host` never lost a name. `ScopeGuard` allows any private address that comes with a listed name. So when only the name was in scope, the resume scanned the old address, ran the checks and logged in there with the operator's credential, although the address may belong to another machine by now. In the namespace test below, the old code sent it 45 HTTP requests and a login.
+- **A web task that never ended.** A service was queued by its address while the name did not resolve. On the resume the name resolved, a listed web target covered the service, and the queued task matched no target any more. It stayed pending for good.
+- **Nothing closed an SSH or check task that matches no host.** With the names stored this is hard to reach, but a scan an older version began could have one.
+
+**What was built** (`scan/runner.py`).
+
+- **An answer from DNS replaces what was stored for that name.** An address the name no longer leads to loses the name, in `resolved_names` and in the stored host. That is one place for every later stage: checks, SSH and web all authorise a host by its stored names. The scan notes the move, and the audit log has it as `name_moved`.
+- **No answer changes nothing.** The addresses from earlier in the scan are used, and a note says so. The guard still decides on each of them, under the engagement file in force now.
+- **A task that cannot run is closed as `skipped`, with the reason.** The runner asks the guard before the port scan, the checks and the logins too, not only before discovery. An old address that is in scope by itself goes on being scanned, without the name. The host then has a coverage gap, as before.
+- **The covered web service is `done`, not `skipped`** ("covered by the listed target ..."). The listed target's own task says how the service was tested, so another gap for it would be wrong.
+
+**Logins.** A host with a finished SSH stage is never logged in to again. A login that a stop cut off is redone once by the resume, as section 4 of `docs/ssh-auth-scanning.md` says, but not at an address the name has left. A host is an address here, as everywhere in Sussus: when a machine that was read gets a new address and its name follows, the resume reads it there as another host.
+
+**Web stage, otherwise as it was.** A listed web target whose name does not resolve on the resume is closed as "does not resolve", as in a new scan. The web client resolves names itself, right before it connects, and does not use the stored addresses. It is a gap in the report.
+
+**Left over.**
+
+- A closed task is not opened again when the name comes back to the address in a third run. It is listed under "Tasks not completed", and a new scan covers it.
+- A DNS server that gives a different part of a name's addresses each time looks like a move. The addresses left out are then closed with that reason, not scanned.
+
+**Checked.** Unit tests through the runner (`test_runner_ssh.py`, `test_runner_web.py`): DNS failing and answering on the resume, with the network in scope and with the name only; three resumes without DNS and one with it; a name that moved inside the scope and out of it, before the port scan, during the checks and in the middle of a login; two names that swap addresses; the state an older version left behind; and the web cases. The tests of the three faults fail on the old runner. `sussus scan` in a network namespace with a real SSH and web server, stopped with SIGINT during the checks: a moved name (name only in scope, both engines; network in scope, connect engine) and DNS without an answer (both scopes, connect engine). Each resume completed with one login, and nothing went to the old address when only the name was in scope. Not verified: the lab, a real network, a real DNS server (the names came from the hosts file).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
@@ -3544,7 +3571,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 - **SSH:** the login happens when any of the names is listed, with that entry's account. A host that two entries name, through two names or a name and an address, is `ambiguous_target` and gets no login.
 - **SNI and Host are unchanged.** The name listed last is still the first in `Host.hostnames`. The engines, the checks and the `hostname` of findings use the first one.
-- **Resume:** the names are stored with the scan, in the `resolved_names` of the entry above (name to addresses), which the report reads too. A resume adds what it resolves to them and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
+- **Resume:** the names are stored with the scan, in the `resolved_names` of the entry above (name to addresses), which the report reads too. A resume adds what it resolves to them (since changed for a name that has moved, see "A resume after DNS has changed") and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
 - **Report:** the host lists all its names, and the gap `no_result` for a login skipped this way no longer occurs. A listed name that does not resolve, or whose host is down, is still a gap.
 
 **Not chosen: preferring the name `ssh.targets` lists.** It is a smaller change, but it cannot see that two entries name the host. It would also change SNI and Host in the checks because of an unrelated section, so findings would differ from an earlier scan of the same host.
@@ -3691,6 +3718,69 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **CI's `quality` and `package` run on GitHub's runners again**, unless `CI_RUNNER` names another. They followed `LAB_RUNNER` while the repository was private and out of Actions minutes. On the one WSL runner they queued behind the lab, up to 45 minutes. Only the lab job uses `LAB_RUNNER` now.
 
 **Checked.** Two whole suites at the same time on four CPUs (16 processes) passed. A test that hangs still prints its stack with `faulthandler_timeout` under xdist. Eight processes were faster than 6, 12 and 16 on four CPUs. Not measured: `wsl-lab`, Windows.
+
+### A silent SMB server has not refused SMBv1 (2026-12-26)
+
+**Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.
+
+Nmap's list has the same hole. The script leaves a dialect out when the server refused it and also when the server never answered, so a filter that drops only SMBv1 gives the same list as a server without SMBv1. The check took such a list as "not accepted" without asking.
+
+**When the check asks.** On port 445 it now sends its own request whenever Nmap's output does not show SMBv1, with or without a dialect list (the owner's choice, 2026-12-26). That is one more connection to each such host, with the request that `smb-ms17-010` already sends there. A list that shows SMBv1 is evidence enough and gets no request.
+
+**What counts as an answer.** "No finding" now means that the server said no to that request. Two answers do:
+
+- a refusal: a negotiate response with dialect index 0xFFFF, or an SMB2 message;
+- a connection that the server ended without an answer, by an orderly close or a reset.
+
+Everything else raises `NoResult` with the reason: silence for 10 seconds, an answer that stops halfway, an SMB error status, a dialect that was not offered, and bytes that are not SMB. The request itself is unchanged.
+
+**A reset counts as a closed connection.** [MS-SMB2] 3.3.5.3.2 says that a server without SMB1 "MUST disconnect the connection [...] without sending a response", and Microsoft's "SMB is Dead, Long Live SMB!" shows Windows doing it with a TCP reset (both read 2026-12-26). Before, a reset was `no_result`, so the answer of the servers the rule is about did not count. A reset after the answer has begun is still `no_result`.
+
+**Telling silence from a closed connection.** `read`, `read_exactly` and `read_until` return the same short answer for both. They still do, so the other checks are untouched, but the session now has `timed_out`: whether the last read stopped because its time ran out. A recording keeps it on the step (`"timed_out": true`) only when it is set, so older recordings stay valid; in those, silence replays as a closed connection. Replay raises a recorded `ConnectionResetError` as one, as the live session does. `rdp-no-nla` does not need the difference: it treats both as `no_result`.
+
+**`smb-ms17-010`** opens with the same request and had the same fault, with a worse effect: its `ran` also takes the `windows-kev` guesses for MS17-010 off the host (`DIRECT_TESTS` in `matching/windows.py`), so a filter that drops SMBv1 made an unpatched Windows look tested. It now judges the reply to that first request by the same rules. A server without SMBv1 that resets the connection was `no_result` and is now `ran`, which removes the guesses there, as it should. The steps after the first reply are unchanged; they already gave `no_result`. Built-in checks do not share code, so the rules are written out in both files, and the same tests run against both.
+
+**Port 139.** `smbv1-enabled` has no request of its own there (it would need a NetBIOS session first), so a list without SMBv1 is `no_result` and the engine goes on to 445. Before, 139 came first and settled the matter for the whole host, so 445 was never asked.
+
+**A per-host check that answers on a later port.** The engine recorded "answered for the host on port N" only on the ports after N; a port before it that could not tell stayed a coverage gap. With the change above, every Windows host with both ports open would have had one. An answer now stands for the host's earlier ports too: the `no_result` becomes `ran` with the same detail, and its note goes away. A plugin error stays. This holds for `smb-signing-not-required` as well, the only other per-host check with more than one port.
+
+**Known limits.**
+
+- A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
+- A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
+
+**Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
+
+| Port 445 of the target | Old | New |
+|---|---|---|
+| Samba 4.19.5, SMBv1 on | found | found |
+| Samba 4.19.5, SMBv1 off | `ran` | `ran` |
+| Never answers | `ran` | `no_result` |
+| Samba 4.19.5, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Resets after the request | `no_result` | `ran` |
+| Closes after the request | `ran` | `ran` |
+| Samba 4.19.5, SMBv1 on, behind a filter that drops only SMBv1 | `ran` | `no_result` |
+
+The fourth row is a server that refuses the scanner's address with a NetBIOS message and never looks at the request. A second run had ports 139 and 445 open on each target:
+
+| Target | 139 old | 445 old | 139 new | 445 new |
+|---|---|---|---|---|
+| Samba, SMBv1 off | `ran` | `ran` (answered on 139) | `ran` (answered on 445) | `ran` |
+| Samba, SMBv1 on, behind the filter | `ran` | `ran` (answered on 139) | `no_result` | `no_result` |
+| Samba, SMBv1 off, only 139 open | `ran` | | `no_result` | |
+
+The report lists the last two as coverage gaps and the first as none.
+
+A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_vulndb`):
+
+| Target | `smb-ms17-010` old | New |
+|---|---|---|
+| The lab's SYNTHETIC unpatched Windows | found | found |
+| The same behind a filter that drops only SMBv1 | `ran`, both MS17-010 guesses removed | `no_result`, both kept with the reason |
+| Samba, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
+| Samba, SMBv1 off | `ran` | `ran` |
+
+The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.
 
 ### A silent RDP server is no proof of NLA (2026-12-26)
 

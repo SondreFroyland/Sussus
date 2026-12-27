@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import functools
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -81,25 +81,34 @@ def crawl_targets(
     service's address needs to be reached; without it the targets are only for naming."""
     if not plan.enabled:
         return []
-    found = [CrawlTarget.listed(t) for t in plan.targets]
+    targets = [CrawlTarget.listed(t) for t in plan.targets]
     if not plan.auto_targets:
-        return found
-    covered = {(t.origin.host, t.origin.port) for t in found}
-    labels = {t.label for t in found}
+        return targets
+    labels = {t.label for t in targets}
+    for target, listed in _found_services(plan, limits, hosts, listed_name):
+        if listed is None and target.label not in labels:
+            labels.add(target.label)
+            targets.append(target)
+    return targets
+
+
+def _found_services(
+    plan: WebPlan,
+    limits: WebLimits,
+    hosts: Sequence[Host],
+    listed_name: Callable[[Iterable[str]], str | None] | None = None,
+) -> Iterator[tuple[CrawlTarget, str | None]]:
+    """Each web service of ``hosts``, with the label of the listed target covering it."""
+    covered = {(t.origin.host, t.origin.port): t.label for t in reversed(plan.targets)}
     for host in hosts:
-        names = {host.address, *host.hostnames}
         scope_name = listed_name(host.hostnames) if listed_name is not None else None
         for service in host.services:
             if not is_web_service(service):
                 continue
-            if any((name, service.port) in covered for name in names):
-                continue
+            origins = [(name, service.port) for name in (host.address, *host.hostnames)]
+            listed = next((covered[origin] for origin in origins if origin in covered), None)
             origin = service_origin(host.address, service)
-            target = CrawlTarget.found(origin, limits, scope_name)
-            if target.label not in labels:
-                labels.add(target.label)
-                found.append(target)
-    return found
+            yield CrawlTarget.found(origin, limits, scope_name), listed
 
 
 @dataclass(slots=True)
@@ -209,6 +218,11 @@ class WebStage:
 
     def targets(self, hosts: Sequence[Host]) -> list[CrawlTarget]:
         return crawl_targets(self.plan, self._limits, hosts, self._net.guard.listed_name)
+
+    def covered_by(self, label: str, hosts: Sequence[Host]) -> str | None:
+        """The listed target that covers the found service ``label``, if any."""
+        found = _found_services(self.plan, self._limits, hosts)
+        return next((listed for target, listed in found if target.label == label), None)
 
     def _session(self, target: CrawlTarget) -> str | None:
         """The operator's Cookie header for a ``session: cookie`` target."""

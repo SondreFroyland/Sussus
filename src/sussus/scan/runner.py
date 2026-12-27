@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -113,6 +113,8 @@ class ScanRunner:
         self._parallel = guard.engagement.limits.max_hosts_parallel
         # Per address, the in-scope names that resolve to it (_register_targets).
         self._names: dict[str, tuple[str, ...]] = {}
+        # Per address, the names that led to it earlier in the scan and no longer do.
+        self._left: dict[str, list[str]] = {}
         # Per stage and address, the keys its pending tasks were registered with.
         self._keys: dict[str, dict[str, list[str]]] = {}
 
@@ -161,9 +163,12 @@ class ScanRunner:
 
     # -- stages -------------------------------------------------------------
 
-    async def _hostname_targets(self) -> list[ScanTarget]:
-        """Resolve in-scope hostnames; every resolved address is authorised."""
-        targets: list[ScanTarget] = []
+    async def _resolve_names(self, known: Mapping[str, set[str]]) -> dict[str, set[str]]:
+        """The in-scope hostnames DNS has an answer for, with the addresses of each that
+        the guard allows: none when the name now leads out of the scope.
+
+        A name without an answer is left out: what is ``known`` of it still holds."""
+        answers: dict[str, set[str]] = {}
         scope = self._guard.engagement.scope
         for entry in scope.include:
             if not isinstance(entry, HostnameTarget):
@@ -174,14 +179,24 @@ class ScanRunner:
             try:
                 permits = await self._net.authorize_hostname(entry.name, None)
             except UnresolvableHostError:
-                self._note(f"{entry.name}: does not resolve; skipped")
+                earlier = ", ".join(sorted(known.get(entry.name, ())))
+                self._note(
+                    f"{entry.name}: does not resolve; "
+                    + (
+                        f"used as resolved earlier in the scan ({earlier})"
+                        if earlier
+                        else "skipped"
+                    )
+                )
             except OutOfScopeError as exc:
                 self._handle_out_of_scope(exc, f"{entry.name} resolves outside scope; skipped")
                 if exc.decision.reason in _WINDOW_REASONS:
                     self._unregistered = True  # not resolved, not refused: redo on resume
+                else:
+                    answers[entry.name] = set()
             else:
-                targets += [ScanTarget(p.ip, entry.name) for p in permits]
-        return targets
+                answers[entry.name] = {str(p.ip) for p in permits}
+        return answers
 
     async def _register_targets(self) -> None:
         """One discovery task per address, and every in-scope name that resolves to it.
@@ -191,7 +206,10 @@ class ScanRunner:
         a login that silently never happens, or two entries for one host unnoticed.
 
         A resume runs this again and adds only what is missing. The names are stored
-        with the scan, so one that no longer resolves on the resume still counts.
+        with the scan, so one that no longer resolves on the resume still counts. One
+        that now resolves to other addresses counts for those only: the guard allows
+        any private address that comes with a listed name, and the address the name had
+        may be another machine's by now.
         """
         # Per name its addresses, as the report reads them too (report/verdict.py).
         stored = self._store.scan_info(self._scan_id).get("resolved_names") or {}
@@ -202,11 +220,12 @@ class ScanRunner:
                 continue
             if task.status != "skipped":  # skipped: out of scope then, perhaps not now
                 registered.add(task.target)
-            if task.key:  # the one name kept by a scan begun before all were stored
+            if task.key and task.key not in stored:
+                # The one name kept by a scan begun before all were stored.
                 resolved.setdefault(task.key, set()).add(task.target)
-        for target in await self._hostname_targets():
-            if target.hostname is not None:
-                resolved.setdefault(target.hostname, set()).add(str(target.address))
+        for name, addresses in (await self._resolve_names(resolved)).items():
+            self._name_moved(name, resolved.get(name, set()) - addresses, addresses)
+            resolved[name] = addresses
         self._store.update_scan_info(
             self._scan_id,
             resolved_names={name: sorted(addresses) for name, addresses in resolved.items()},
@@ -222,16 +241,17 @@ class ScanRunner:
             for address in sorted(resolved.get(name, ())):
                 names.setdefault(address, []).append(name)
         self._names = {address: tuple(found) for address, found in names.items()}
-        addresses = [*(t.address for t in self._plan.targets), *self._names]
+        targets = [*(t.address for t in self._plan.targets), *self._names]
         self._store.add_tasks(
             self._scan_id,
             [
                 (address, STAGE_DISCOVERY, self._hostname(address) or "")
-                for address in dict.fromkeys(addresses)
+                for address in dict.fromkeys(targets)
                 if address not in registered
             ],
         )
-        # Hosts scanned before the stop, when a name of theirs was not known yet.
+        # Hosts scanned before the stop, when a name of theirs was not known yet, or was
+        # theirs and is not any more.
         for host in self._store.hosts(self._scan_id):
             named = self._with_names(host)
             if named != host:
@@ -241,8 +261,27 @@ class ScanRunner:
         """The name used for SNI and Host at ``address``."""
         return next(iter(self._names.get(address, ())), None)
 
+    def _name_moved(self, name: str, left: set[str], now: set[str]) -> None:
+        """Record that ``name`` no longer leads to the addresses in ``left``."""
+        if not left:
+            return
+        for address in left:
+            self._left.setdefault(address, []).append(name)
+        before, after = ", ".join(sorted(left)), ", ".join(sorted(now)) or "no address in scope"
+        self._note(f"{name}: resolved to {before} earlier in the scan, now to {after}")
+        self._audit.write(
+            "name_moved",
+            {"scan_id": self._scan_id, "hostname": name, "left": sorted(left), "now": sorted(now)},
+        )
+
     def _with_names(self, host: Host) -> Host:
-        names = dict.fromkeys([*self._names.get(host.address, ()), *host.hostnames])
+        """``host`` with the in-scope names that lead to it, and any other name it has.
+
+        The later stages authorise the host by these names, so an in-scope name that
+        has moved to another address must not stay."""
+        listed = self._guard.engagement.scope.include_hostnames
+        others = [name for name in host.hostnames if name not in listed]
+        names = dict.fromkeys([*self._names.get(host.address, ()), *others])
         return host.model_copy(update={"hostnames": tuple(names)})
 
     def _pending(self, stage: str) -> list[ScanTarget]:
@@ -268,10 +307,11 @@ class ScanRunner:
     def _in_scope(self, targets: list[ScanTarget], stage: str) -> list[ScanTarget]:
         """Targets the current engagement still covers; the rest are marked skipped.
 
-        After a resume under a narrowed scope, a task can name a host that is
-        no longer in scope. Discovery is one batch, which the guard refuses as
-        a whole, so such a task would stay pending (and the scan incomplete)
-        forever. The window is the caller's business: it pauses, not skips.
+        On a resume, a task can name a host that is no longer in scope: the scope was
+        narrowed, or the host was in scope through a name that has moved. Discovery is
+        one batch, which the guard refuses as a whole, so such a task would stay
+        pending (and the scan incomplete) forever. The window is the caller's
+        business: it pauses, not skips.
         """
         kept: list[ScanTarget] = []
         for target in targets:
@@ -282,9 +322,30 @@ class ScanRunner:
                 kept.append(target)
                 continue
             self._audit.write("scope_denied", decision.as_audit())
-            self._note(f"{target.address}: {decision.reason.value}; skipped")
-            self._mark(target, stage, "skipped", decision.reason.value)
+            self._close(target, stage, decision.reason.value)
         return kept
+
+    def _close(self, target: ScanTarget, stage: str, reason: str) -> None:
+        """End a pending task that cannot run any more, with the reason."""
+        names = self._left.get(str(target.address))
+        if names:
+            reason += f" ({', '.join(names)} no longer resolves to it)"
+        self._note(f"{target.address}: {stage} skipped: {reason}")
+        self._mark(target, stage, "skipped", reason)
+
+    def _pending_hosts(self, stage: str, hosts: Mapping[str, Host], gone: str) -> list[Host]:
+        """The hosts with a pending task in ``stage``.
+
+        A task that none of ``hosts`` matches any more is closed with the reason
+        ``gone``: left pending, it would keep the scan from ever completing."""
+        found: list[Host] = []
+        for target in self._in_scope(self._pending(stage), stage):
+            host = hosts.get(str(target.address))
+            if host is None:
+                self._close(target, stage, gone)
+            else:
+                found.append(host)
+        return found
 
     async def _discover(self) -> None:
         pending = self._in_scope(self._pending(STAGE_DISCOVERY), STAGE_DISCOVERY)
@@ -445,11 +506,7 @@ class ScanRunner:
         self._store.add_tasks(self._scan_id, [(a, STAGE_CHECKS, "") for a in hosts])
         if self._should_stop():
             return
-        pending = [
-            hosts[t.target]
-            for t in self._store.tasks(self._scan_id, "pending")
-            if t.stage == STAGE_CHECKS and t.target in hosts
-        ]
+        pending = self._pending_hosts(STAGE_CHECKS, hosts, "the host has no open services")
         if not pending:
             return
         gate = asyncio.Semaphore(self._parallel)
@@ -520,11 +577,8 @@ class ScanRunner:
         self._store.add_tasks(self._scan_id, [(a, STAGE_SSH, "") for a in hosts])
         if self._should_stop():
             return
-        pending = [
-            hosts[t.target]
-            for t in self._store.tasks(self._scan_id, "pending")
-            if t.stage == STAGE_SSH and t.target in hosts
-        ]
+        gone = "no ssh.targets entry names this host any more"
+        pending = self._pending_hosts(STAGE_SSH, hosts, gone)
         if not pending:
             return
         gate = asyncio.Semaphore(self._parallel)
@@ -605,21 +659,40 @@ class ScanRunner:
         except Exception:
             log.exception("web_partial_not_saved", target=target.label)
 
+    def _close_web(self, web: WebStage, host: str, label: str, hosts: Sequence[Host]) -> None:
+        """End a pending task whose target the stage no longer has.
+
+        A service found by its address leaves the targets when the scan learns the host's
+        name on a resume and a listed target has that name. The listed target's own task
+        says how the service was tested, so this one is done, not a gap of its own."""
+        listed = web.covered_by(label, hosts)
+        if listed is not None:
+            detail = f"covered by the listed target {listed}"
+            self._store.mark_task(self._scan_id, host, STAGE_WEB, label, "done", detail)
+            return
+        detail = "no longer a web target of this scan"
+        self._note(f"web target {label}: {detail}; skipped")
+        self._store.mark_task(self._scan_id, host, STAGE_WEB, label, "skipped", detail)
+
     async def _run_web(self) -> None:
         if self._web is None or not self._web.plan.enabled:
             return
-        targets = {t.label: t for t in self._web.targets(self._store.hosts(self._scan_id))}
+        hosts = self._store.hosts(self._scan_id)
+        targets = {t.label: t for t in self._web.targets(hosts)}
         # Registered before the stop test, as for the checks.
         self._store.add_tasks(
             self._scan_id, [(t.origin.host, STAGE_WEB, t.label) for t in targets.values()]
         )
         if self._should_stop():
             return
-        pending = [
-            targets[t.key]
-            for t in self._store.tasks(self._scan_id, "pending")
-            if t.stage == STAGE_WEB and t.key in targets
-        ]
+        pending: list[CrawlTarget] = []
+        for task in self._store.tasks(self._scan_id, "pending"):
+            if task.stage != STAGE_WEB:
+                continue
+            if task.key in targets:
+                pending.append(targets[task.key])
+            else:
+                self._close_web(self._web, task.target, task.key, hosts)
         if not pending:
             return
         gate = asyncio.Semaphore(self._parallel)
@@ -654,7 +727,7 @@ class ScanRunner:
             # part of the scope. Registering again only adds what is missing.
             await self._register_targets()
             await self._discover()
-            await self._scan_ports(self._pending(STAGE_PORTS))
+            await self._scan_ports(self._in_scope(self._pending(STAGE_PORTS), STAGE_PORTS))
             await self._run_checks()
             await self._run_ssh()
             await self._run_web()

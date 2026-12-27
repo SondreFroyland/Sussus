@@ -231,6 +231,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   through two names are `ambiguous_target`. One task per address, also on resume. Checked in a
   network namespace with the connect engine; not in the lab (decision log "Every in-scope name of
   an address is kept").
+- Resume after DNS has changed (2026-12-27): an answer from DNS replaces a name's stored addresses,
+  so a name that moved no longer authorises its old address (the old code logged in there); no
+  answer keeps them. SSH, check and web tasks that match nothing any more are closed with a
+  reason, so the scan can complete. Checked in a network namespace with real processes; not in the
+  lab (decision log "A resume after DNS has changed").
 - Hosts in scope only by name (2026-12-26): their address is refused unless the listed name goes
   with it. Nmap called them down and the checks were skipped; now `run_nmap(hostnames=)` and
   `GuardedHttpClient.request(scope_name=)` carry the name (for authorisation only, never sent).
@@ -251,6 +256,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   checks turned off, `checks_off` unless an SSH login read the host. Lab job green on
   `wsl-lab` (39b102d), but its tests do not look at the new reasons (decision log "Checks that did
   not finish are a coverage gap").
+- Silent SMB (2026-12-26): `smbv1-enabled` sends its own request on 445 whenever Nmap's list does not
+  show SMBv1, and gives no finding only for a refusal or a connection the server ended (a reset too:
+  that is how Windows does it); silence and unreadable answers are `no_result`. `Session.timed_out`
+  tells a timed-out read from a closed connection. A per-host check's answer also settles the ports
+  before it (139 when 445 answered). `smb-ms17-010` judges the reply to its first request the same
+  way, so silence no longer removes the MS17-010 guesses. Scanned in network namespaces; lab job
+  green on `wsl-lab` (75de5e9), but no lab host is silent (decision log "A silent SMB server has not
+  refused SMBv1").
 - RDP without an answer (2026-12-26): `rdp-no-nla` gives no finding only when the answer shows NLA
   (the script's table, or failure code 5 to its own request); anything else is `no_result`, and the
   BlueKeep note then says NLA is unknown. Checked with Nmap 7.94 against stand-ins and the three RDP

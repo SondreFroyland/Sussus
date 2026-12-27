@@ -145,7 +145,8 @@ host-key source; never a secret). A resume with another effective plan is refuse
 profiles and the web plan. A resumed scan redoes a host's SSH stage as a whole if it did
 not finish (one login, so "partially done" is not worth tracking). The names found for each
 address are stored with the scan, so a name that no longer resolves on the resume still
-counts.
+counts. A name that now resolves to another address counts there only: Sussus does not log
+in at the old one on its account, and an SSH task left there ends as skipped, with the reason.
 
 ### 2.4 Profiles
 

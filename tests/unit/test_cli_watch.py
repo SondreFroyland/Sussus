@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,13 +11,18 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from sussus.cli import main
 from sussus.cli.main import app
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen
+from sussus.net.sync_client import SyncClient
+from sussus.service.watch import watch_folder
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Metric
-from tests.helpers import engagement_dict
+from sussus.vulndb.models import KevEntry, Metric
+from sussus.vulndb.source import SyncResult
+from sussus.vulndb.sync import SOURCE_ORDER
+from tests.helpers import FakeSyncClient, engagement_dict
 from tests.unit.test_matcher import V31, add, nvd
 
 runner = CliRunner()
@@ -49,7 +55,8 @@ def prepared(tmp_path: Path, basis: str = "own_system", ended: bool = False) -> 
         label="Grafana",
     )
     store.save_components(scan, [grafana])
-    store.update_scan_info(scan, vulndb=[], matching="x", ports="1-65535")
+    text = file.read_text("utf-8")
+    store.update_scan_info(scan, vulndb=[], matching="x", ports="1-65535", engagement_yaml=text)
     store.set_scan_status(scan, "completed")
     store.close()
     with VulnDb(tmp_path / "v.sqlite") as db:
@@ -112,3 +119,163 @@ def test_watch_needs_a_scan_and_a_database(tmp_path: Path) -> None:
     result = runner.invoke(app, [*command[:-1], str(tmp_path / "elsewhere")])
     assert result.exit_code == 2 and "no scans for engagement" in result.output
     assert not (tmp_path / "elsewhere").exists()
+
+
+class Feed:
+    """A source that has one more exploited vulnerability at each sync."""
+
+    attribution = "Fake notice."
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.syncs = 0
+
+    def sync(
+        self, client: SyncClient, db: VulnDb, cache_dir: Path, progress: Callable[[str], None]
+    ) -> SyncResult:
+        self.syncs += 1
+        cve = f"CVE-2026-20{self.syncs:02}"
+        if self.name == "nvd":
+            metric = Metric("nvd", "3.1", V31, 5.0)
+            add(db, cve, nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
+        with db.transaction():
+            if self.name == "kev":
+                db.replace_kev([KevEntry(cve, "2026-12-01")])
+            db.set_sync_state(self.name, cursor={}, records=1)
+        return SyncResult(self.name, True, 1, "")
+
+
+@pytest.fixture
+def feeds(monkeypatch: pytest.MonkeyPatch) -> dict[str, Feed]:
+    made = {name: Feed(name) for name in SOURCE_ORDER}
+    monkeypatch.setattr(main, "default_sources", lambda api_key: made)
+    monkeypatch.setattr(main, "SyncClient", lambda user_agent: FakeSyncClient())
+    return made
+
+
+@pytest.fixture
+def desktop(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    shown: list[str] = []
+
+    def notice(title: str, body: str) -> bool:
+        shown.append(body)
+        return True
+
+    monkeypatch.setattr(main, "desktop_notice", notice)
+    return shown
+
+
+def test_sync_then_compares_every_engagement(
+    tmp_path: Path, feeds: dict[str, Feed], desktop: list[str]
+) -> None:
+    command = prepared(tmp_path)
+    data_dir = Path(command[-1])
+    (own,) = (path.name for path in data_dir.iterdir())
+    client = data_dir / "client"
+    client.mkdir()
+    store = EngagementStore(client / "engagement.sqlite")
+    store.create_scan(engagement_id="client", engagement_sha256="x", operator="o", engine="c")
+    store.close()
+    (data_dir / "broken").mkdir()
+    (data_dir / "broken" / "engagement.sqlite").write_text("not a database" * 100)
+    sync = ["db", "sync", "--watch", *command[2:]]
+    runner.invoke(app, command)  # what is known already is told as a number
+
+    first = runner.invoke(app, sync)
+    assert first.exit_code == 0, first.output
+    assert "EXPLOITED  Grafana 9.5.2" in first.output and "CVE-2026-2001, in KEV" in first.output
+    assert "client: not compared: its last scan kept no copy" in first.output
+    assert "broken: not compared: " in first.output
+    # Counts only, and one notice for all of them.
+    assert desktop == [
+        "1 program(s) with new vulnerabilities: 1 exploited. See: sussus notices <engagement.yaml>"
+    ]
+    notices = (data_dir / own / "notices.jsonl").read_text("utf-8").splitlines()
+    (row,) = json.loads(notices[-1])["after_scan"]
+    assert (row["step"], row["places"]) == ("exploited", ["10.0.0.5:3000"])
+    assert not (client / "notices.jsonl").exists()
+
+    # Nothing new: no notice, and none in the list.
+    for feed in feeds.values():
+        feed.syncs = 0
+    runner.invoke(app, sync)
+    assert len(desktop) == 1
+    assert len((data_dir / own / "notices.jsonl").read_text("utf-8").splitlines()) == len(notices)
+    listed = runner.invoke(app, ["notices", command[1], *command[-2:]])
+    today = datetime.now(UTC).date().isoformat()
+    assert f"scans last compared with newer data: {today}" in listed.output
+    assert "exploited: Grafana 9.5.2 10.0.0.5:3000  CVE-2026-2001, in KEV" in listed.output
+
+
+@pytest.mark.usefixtures("feeds")
+def test_a_changed_program_is_compared_before_the_new_data(
+    tmp_path: Path, desktop: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a newer Sussus finds in the old data is no news: with the new data it would be."""
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+    with VulnDb(tmp_path / "v.sqlite") as db:  # as if the old program had missed this one
+        stamp = db.sync_state("nvd").last_success
+        metric = Metric("nvd", "3.1", V31, 9.8)
+        add(db, "CVE-2026-1002", nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
+        assert db.sync_state("nvd").last_success == stamp
+    now = datetime.now(UTC)
+    assert not list(
+        watch_folder(Path(command[-1]), tmp_path / "v.sqlite", now, code_changed_only=True)
+    )
+    monkeypatch.setattr("sussus.service.watch.fingerprint", lambda: "newer")
+    monkeypatch.setattr("sussus.watch.compare.fingerprint", lambda: "newer")
+    result = runner.invoke(app, ["db", "sync", "--watch", *command[2:]])
+    before, _, after = result.output.partition("[kev] syncing")
+    assert "Sussus reads more than before" in before and "CVE-2026-1002" in before
+    assert "CVE-2026-2001, in KEV" in after
+    assert desktop == [
+        "1 program(s) with new vulnerabilities: 1 exploited. See: sussus notices <engagement.yaml>"
+    ]
+
+
+def test_what_stops_being_compared_is_said_once(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    data_dir, db = Path(command[-1]), tmp_path / "v.sqlite"
+    now = datetime.now(UTC)
+    for days in (0, 91, 92):
+        (one,) = watch_folder(data_dir, db, now + timedelta(days=days))
+        assert one.comparison is not None
+    (path,) = data_dir.glob("*/notices.jsonl")
+    (told,) = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    assert told["kind"] == "problem"
+    assert "10.0.0.5 was last scanned 91 days ago and is not compared any more" in told["problems"]
+    assert any(problem.startswith("old data from nvd") for problem in told["problems"])
+
+
+def test_a_closed_client_engagement_is_left_out_of_the_daily_run(tmp_path: Path) -> None:
+    command = prepared(tmp_path, "agreement", ended=True)
+    (one,) = watch_folder(Path(command[-1]), tmp_path / "v.sqlite", datetime.now(UTC))
+    assert one.comparison is None and "a client's data is not compared after that" in one.skipped
+
+
+def test_install_prints_the_daily_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[list[str]] = []
+
+    def register(task: list[str]) -> tuple[bool, str]:
+        made.append(task)
+        return True, "SUCCESS"
+
+    monkeypatch.setattr(main, "on_wsl", lambda: True)
+    monkeypatch.setattr(main, "register_task", register)
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Debian")
+    monkeypatch.chdir(tmp_path)
+    install = ["watch", "--install", "06:40", "--source", "kev", "--source", "nvd"]
+    result = runner.invoke(app, install)
+    assert result.exit_code == 0, result.output
+    assert "schtasks.exe /Create /TN Sussus\\watch" in result.output
+    assert "/SC DAILY /ST 06:40" in result.output
+    assert f"--data-dir {tmp_path}/engagements --source kev --source nvd" in result.output
+    assert "wsl.exe -d Debian -- " in result.output and "db sync --watch --db /" in result.output
+    assert not made
+    assert "SUCCESS" in runner.invoke(app, [*install, "--apply"]).output and len(made) == 1
+
+    monkeypatch.setattr(main, "on_wsl", lambda: False)
+    assert "systemd timer or cron" in runner.invoke(app, install).output
+    for wrong in (["watch"], ["watch", "--install", "6"], [*install, "--source", "bogus"]):
+        assert runner.invoke(app, wrong).exit_code == 2

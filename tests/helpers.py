@@ -18,7 +18,13 @@ from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
 from sussus.net.ssh import CommandOutput, SshAuth, SshConnection, SshFailure
-from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
+from sussus.net.sync_client import (
+    Download,
+    SyncClient,
+    SyncHttpError,
+    SyncNotModified,
+    SyncResponse,
+)
 from sussus.plugins.api import Plugin
 from sussus.plugins.loader import BUILTIN_DIR, load_dir
 from sussus.plugins.programs import ProgramCheck, ProgramSpec
@@ -290,6 +296,8 @@ class FakeSyncClient(SyncClient):
         headers: Mapping[str, str] | None = None,
     ) -> Download:
         response = self._lookup(url, headers)
+        if response.status == 304 and headers:
+            raise SyncNotModified(f"{url}: not modified")
         if response.status != 200:
             raise SyncHttpError(f"{url}: HTTP {response.status}")
         if len(response.body) > max_bytes:

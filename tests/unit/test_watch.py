@@ -304,7 +304,7 @@ def test_a_distribution_package_is_only_listed_until_it_is_exploited(world: Worl
     world.exploited("CVE-2020-1002", day(3))
     result = world.look(3)
     assert news(result) == [("CVE-2020-1002", Step.LISTED, "new", Doubt.PACKAGED)]
-    assert headline(result) == ""
+    assert headline([result]) == ""
 
 
 def test_php_behind_a_distribution_web_server_is_packaged_and_grafana_is_not(world: World) -> None:
@@ -535,7 +535,7 @@ def test_a_scan_without_a_database_is_told_as_a_number(world: World) -> None:
     world.cve("CVE-2023-1001", BEFORE_954, score=9.8)
     scan = grafana_scan(world, with_data=False)
     result = world.look(1)
-    assert result.found == [] and headline(result) == ""
+    assert result.found == [] and headline([result]) == ""
     assert "made without a database: 1 match(es) now" in render(result)
     # The report of that scan can show them (watch_findings).
     (row,) = world.store().watch_findings(scan)
@@ -645,7 +645,7 @@ def test_a_change_in_sussus_is_told_apart(world: World, monkeypatch: pytest.Monk
     ]
     text = render(result)
     assert "Sussus reads more than before" in text
-    assert headline(result) == "1 program(s) with new vulnerabilities: 1 exploited"
+    assert headline([result]) == "1 program(s) with new vulnerabilities: 1 exploited"
     # Next time the data is new, and so is what it says.
     world.now = day(2)
     world.cve("CVE-2026-1003", BEFORE_954, score=9.8)
@@ -774,8 +774,8 @@ def test_one_line_per_program(world: World) -> None:
     assert "10.0.0.5:3000" in line and "\x1b" not in text
     assert "CVE-2026-1005, in KEV since 2 December 2026; 5 less urgent (new)" in line
     assert "seen 1 December 2026; update to 9.5.4 or later" in text
-    assert headline(result) == "1 program(s) with new vulnerabilities: 1 exploited"
-    assert "Grafana" not in headline(result) and HOST not in headline(result)
+    assert headline([result]) == "1 program(s) with new vulnerabilities: 1 exploited"
+    assert "Grafana" not in headline([result]) and HOST not in headline([result])
     ids = [f.finding.id for f in result.found]
     assert not any(key in text for key in ids)
     assert all(key in render(result, everything=True) for key in ids)

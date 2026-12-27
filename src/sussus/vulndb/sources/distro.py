@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from sussus.matching.pkgversion import BadVersion, PackageFormat, compare
-from sussus.net.sync_client import SyncClient
+from sussus.net.sync_client import SyncClient, SyncNotModified
 from sussus.vulndb.db import ADVISORY_CVES, VulnDb
 from sussus.vulndb.models import DistroFix
 from sussus.vulndb.source import SourceError, SyncResult
@@ -578,6 +578,14 @@ def _store(db: VulnDb, name: str, prefix: str, parsed: Parsed, cursor: dict[str,
     return written
 
 
+def _unchanged(db: VulnDb, name: str, detail: str) -> SyncResult:
+    """The server has nothing newer: only the time of the sync moves."""
+    state = db.sync_state(name)
+    with db.transaction():
+        db.set_sync_state(name, cursor=state.cursor, records=state.records, detail=state.detail)
+    return SyncResult(name, False, state.records, detail)
+
+
 class _OsvZipSource:
     name: str
     attribution: str
@@ -602,7 +610,7 @@ class _OsvZipSource:
         newest = head[1].decode("ascii")
         unchanged = db.sync_state(self.name).cursor.get("modified") == newest
         if unchanged and db.distro_releases(self.prefix):
-            return SyncResult(self.name, False, 0, f"index as of {newest}")
+            return _unchanged(db, self.name, f"index as of {newest}")
         progress(f"downloading the {self.ecosystem} export ({self.size_hint})")
         download = client.download(base + "all.zip", cache_dir / "all.zip", max_bytes=MAX_ZIP)
         try:
@@ -663,8 +671,18 @@ class UbuntuSource:
     def sync(
         self, client: SyncClient, db: VulnDb, cache_dir: Path, progress: Callable[[str], None]
     ) -> SyncResult:
-        progress("downloading Canonical's OSV tarball (about 70 MB)")
-        download = client.download(UBUNTU_URL, cache_dir / "osv-all.tar.xz", max_bytes=MAX_TARBALL)
+        have = db.sync_state(self.name).cursor.get("last_modified", "")
+        stored = bool(have and db.distro_releases(self.prefix))
+        progress("downloading Canonical's OSV tarball if it has changed (about 76 MB)")
+        try:
+            download = client.download(
+                UBUNTU_URL,
+                cache_dir / "osv-all.tar.xz",
+                max_bytes=MAX_TARBALL,
+                headers={"If-Modified-Since": have} if stored else None,
+            )
+        except SyncNotModified:
+            return _unchanged(db, self.name, f"published {have}")
         modified = str(download.headers.get("last-modified", ""))[:64]
         try:
             progress("reading the tarball (a few minutes)")
@@ -742,7 +760,7 @@ class SuseSource:
         if all(stored.get(e) == cursor[e] for e in self.ecosystems) and any(
             db.distro_releases(p) for p in self.prefixes
         ):
-            return SyncResult(self.name, False, 0, "indexes as of " + ", ".join(cursor.values()))
+            return _unchanged(db, self.name, "indexes as of " + ", ".join(cursor.values()))
         progress(f"downloading the SUSE and openSUSE exports ({self.size_hint})")
         parsed = Parsed("rpm")
         for ecosystem in self.ecosystems:

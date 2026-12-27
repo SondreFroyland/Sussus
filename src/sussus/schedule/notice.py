@@ -75,6 +75,9 @@ class Notice:
     # Known findings that are more urgent than they were: a vulnerability that is exploited
     # now, or a package that got another one (docs/new-cves.md section 5).
     worse_findings: list[dict[str, Any]] = field(default_factory=list)
+    # What became known after the scans: one row per program (``watch/text.py``).
+    after_scan: list[dict[str, Any]] = field(default_factory=list)
+    after_scan_counts: str = ""
     new_services: list[str] = field(default_factory=list)
     new_hosts: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -86,6 +89,7 @@ class Notice:
         return bool(
             self.new_findings
             or self.worse_findings
+            or self.after_scan
             or self.new_services
             or self.new_hosts
             or self.problems
@@ -106,6 +110,8 @@ class Notice:
             parts.append(f"{len(self.new_findings)} new finding(s) ({by})")
         if self.worse_findings:
             parts.append(f"{len(self.worse_findings)} known finding(s) more urgent")
+        if self.after_scan:
+            parts.append(self.after_scan_counts)
         if self.new_hosts:
             parts.append(f"{len(self.new_hosts)} new host(s)")
         if self.new_services:
@@ -126,6 +132,7 @@ class Notice:
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
             "worse_findings": self.worse_findings[:MAX_LISTED],
+            "after_scan": self.after_scan[:MAX_LISTED],
             "new_hosts": self.new_hosts[:MAX_LISTED],
             "new_services": self.new_services[:MAX_LISTED],
             "problems": self.problems,
@@ -167,7 +174,8 @@ def changes(
         }
         if entry.change is Change.NEW and decision is None:
             told = finding.id in urgency.compared and not worse
-            if at_least(finding.severity, floor) and not told:
+            urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
+            if urgent and not told:
                 notice.new_findings.append(row)
         elif worse and urgency.kept:
             exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]

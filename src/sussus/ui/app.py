@@ -90,6 +90,7 @@ from sussus.service.scan import (
     web_plan,
     write_dry_run,
 )
+from sussus.service.watch import last_compared
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -1076,8 +1077,10 @@ class UiApp:
         notices = schedule_notice.read(
             schedule_notice.notices_path(self.config.data_dir, engagement_id)
         )[-5:]
+        compared = last_compared(self.config.data_dir / engagement_id / "engagement.sqlite")
         return self._render(
             "engagement.html.j2",
+            compared=None if compared is None else compared.date().isoformat(),
             eng=loaded.engagement,
             sha256=loaded.sha256,
             scope_rows=self._scope_rows(loaded),

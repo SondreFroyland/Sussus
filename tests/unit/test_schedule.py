@@ -425,6 +425,6 @@ def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> 
     response = ui.handle(UiRequest("GET", f"/engagements/{ENGAGEMENT_ID}", headers))
     page = response.body.decode("utf-8")
     assert response.status == 200, page
-    assert "Schedules" in page and "nightly" in page and "Notices from scheduled runs" in page
+    assert "Schedules" in page and "nightly" in page and "Notices" in page
     assert "1 new finding(s) (1 high)" in page
     assert "<script>x</script>" not in page and "&lt;script&gt;" in page

@@ -175,7 +175,7 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.
     "sussus.net.sync_client": frozenset(
-        {"Download", "SyncClient", "SyncHttpError", "SyncResponse"}
+        {"Download", "SyncClient", "SyncHttpError", "SyncNotModified", "SyncResponse"}
     ),
     "sussus.net.nmap": frozenset(
         {

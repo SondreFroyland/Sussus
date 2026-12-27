@@ -10,7 +10,7 @@ import shutil
 import signal
 import sqlite3
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -90,7 +90,7 @@ from sussus.service.schedule import (
     remove_schedule,
     run_schedule,
 )
-from sussus.service.watch import WatchError
+from sussus.service.watch import WatchError, last_compared, watch_folder
 from sussus.service.watch import watch as watch_engagement
 from sussus.ssh.credentials import (
     Credentials,
@@ -1009,16 +1009,21 @@ def db_sync(
         typer.Option("--source", help=f"Sync only this source ({', '.join(SOURCE_ORDER)})."),
     ] = None,
     db_path: DbOption = DEFAULT_VULNDB,
+    compare: Annotated[
+        bool,
+        typer.Option("--watch", help="Then compare every engagement's scans with the new data."),
+    ] = False,
+    data_dir: DataDirOption = Path("engagements"),
 ) -> None:
     """Download public vulnerability data into the local database.
 
     Whole datasets only: nothing about any scanned target is ever sent. The
     first run downloads about 1 GB.
     """
-    names = source or list(SOURCE_ORDER)
-    unknown = sorted(set(names) - set(SOURCE_ORDER))
-    if unknown:
-        _fail(f"unknown source(s): {', '.join(unknown)}. Choose from: {', '.join(SOURCE_ORDER)}")
+    names = _sources_or_fail(source)
+    if compare and db_path.is_file():
+        # What a newer Sussus reads out of the old data, apart from what is new in the data.
+        _watch_all(data_dir, db_path, code_changed_only=True)
     # The key is read here and handed to the adapter; it is never printed or stored.
     sources = default_sources(os.environ.get("SUSSUS_NVD_API_KEY") or None)
     client = SyncClient(f"Sussus/{__version__} (vulnerability data sync)")
@@ -1029,9 +1034,35 @@ def db_sync(
         _fail(f"cannot use vulnerability database {db_path}: {exc}")
     finally:
         client.close()
+    if compare:
+        _watch_all(data_dir, db_path)
     failed = [outcome.source for outcome in outcomes if isinstance(outcome, SyncFailure)]
     if failed:
         _fail(f"sync failed for: {', '.join(failed)} (their previous data is kept)", EXIT_SYNC)
+
+
+def _sources_or_fail(chosen: list[str] | None) -> list[str]:
+    names = chosen or list(SOURCE_ORDER)
+    unknown = sorted(set(names) - set(SOURCE_ORDER))
+    if unknown:
+        _fail(f"unknown source(s): {', '.join(unknown)}. Choose from: {', '.join(SOURCE_ORDER)}")
+    return names
+
+
+def _watch_all(data_dir: Path, db_path: Path, code_changed_only: bool = False) -> None:
+    """Compare every engagement, and show one desktop notice for all of them."""
+    compared = []
+    for one in watch_folder(data_dir, db_path, _utc_now(), code_changed_only=code_changed_only):
+        typer.echo("")
+        if one.comparison is None:
+            typer.echo(f"{one.engagement_id}: not compared: {one.skipped}", err=True)
+        else:
+            typer.echo(watch_text.render(one.comparison), nl=False)
+            compared.append(one.comparison)
+    if body := watch_text.headline(compared):
+        desktop_notice(
+            "Sussus: new since your scans", f"{body}. See: sussus notices <engagement.yaml>"
+        )
 
 
 @db_app.command("status")
@@ -1296,19 +1327,41 @@ def diff(
 
 @app.command()
 def watch(
-    file: EngagementArg,
+    file: Annotated[
+        Path | None, typer.Argument(help="Path to engagement.yaml", show_default=False)
+    ] = None,
     everything: Annotated[
         bool, typer.Option("--all", help="Also what is less urgent, with the finding ids.")
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    install: Annotated[
+        str | None,
+        typer.Option(
+            "--install",
+            metavar="HH:MM",
+            help="Print the task that fetches new data and compares every engagement each day.",
+        ),
+    ] = None,
+    apply: Annotated[
+        bool, typer.Option("--apply", help="With --install: create it with schtasks.exe now.")
+    ] = False,
+    source: Annotated[
+        list[str] | None,
+        typer.Option("--source", help="With --install: fetch only this source each day."),
+    ] = None,
     db_path: DbOption = DEFAULT_VULNDB,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
     """What has become known about the scanned hosts since they were scanned.
 
     Compares the stored scans with the local vulnerability database. Contacts nothing;
-    run "sussus db sync" first for today's data.
+    run "sussus db sync" first for today's data, or --install to have both done every day.
     """
+    if install is not None:
+        _install_watch(install, apply, source, db_path, data_dir)
+        return
+    if file is None:
+        _fail("give the engagement file, or --install HH:MM")
     loaded = _load(file)
     store_path = store_path_for(data_dir, loaded.engagement.info.id)
     try:
@@ -1905,29 +1958,57 @@ def schedule_install(
         schedule = schedule_model.load(path)
     except ScheduleError as exc:
         _fail(str(exc))
-    distro = os.environ.get("WSL_DISTRO_NAME", "")
+    cadence = schedule.cadence
+    run = ["schedule", "run", str(path.resolve())]
+    _install_task(_task_name(schedule), cadence.days, f"{cadence.at:%H:%M}", run, apply)
+
+
+def _install_watch(
+    at: str, apply: bool, source: list[str] | None, db_path: Path, data_dir: Path
+) -> None:
+    names = _sources_or_fail(source) if source else []
+    run = ["db", "sync", "--watch", "--db", str(db_path.resolve())]
+    run += ["--data-dir", str(data_dir.resolve())]
+    run += [part for name in names for part in ("--source", name)]
+    _install_task("Sussus\\watch", (), at, run, apply)
+    typer.echo(
+        "Each day it fetches what has changed. NVD, the CVE List, KEV, EPSS, end of life and "
+        "JavaScript are about 10 MB a day; the Linux distributions publish whole files, up to "
+        "310 MB on a day when all of them have changed. --source limits it."
+    )
+
+
+def _install_task(
+    name: str, days: Sequence[str], at: str, arguments: list[str], apply: bool
+) -> None:
+    """Print, or with ``apply`` create, the task that runs ``sussus`` with ``arguments``."""
     program = Path(sys.argv[0]).resolve()
     if program.name != "sussus":
         found = shutil.which("sussus")
         program = Path(found).resolve() if found else program
-    run = [str(program), "schedule", "run", str(path.resolve())]
+    run = [str(program), *arguments]
+    distro = os.environ.get("WSL_DISTRO_NAME", "")
     command = ["wsl.exe", *(["-d", distro] if distro else []), "--", *run] if on_wsl() else run
-    cadence = schedule.cadence
     try:
-        arguments = task_arguments(
-            _task_name(schedule), cadence.days, f"{cadence.at:%H:%M}", command
-        )
+        task = task_arguments(name, days, at, command)
     except ValueError as exc:
         _fail(f"cannot build the task: {exc}")
-    typer.echo("schtasks.exe " + " ".join(f'"{a}"' if " " in a else a for a in arguments))
+
+    def spelled(words: Iterable[str]) -> str:
+        return " ".join(f'"{word}"' if " " in word else word for word in words)
+
+    typer.echo("schtasks.exe " + spelled(task))
+    if len(spelled(command)) > 260:
+        # Microsoft documents 262 for the path in /TR and nothing for the arguments.
+        typer.echo("The command is over 260 characters: Windows may refuse it. Use shorter paths.")
     typer.echo(
         "Then, in Task Scheduler, tick 'Wake the computer to run this task' and 'Run task as "
         "soon as possible after a scheduled start is missed' (not set by this command)."
     )
     if not on_wsl():
-        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {' '.join(run)}")
+        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {spelled(run)}")
     if apply:
-        ok, output = register_task(arguments)
+        ok, output = register_task(task)
         typer.echo(output)
         if not ok:
             _fail("the task was not created")
@@ -1939,8 +2020,13 @@ def notices(
     last: Annotated[int, typer.Option("--last", help="How many to show.")] = 10,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
-    """The notices scheduled runs left (newest last). They stay on this machine."""
+    """The notices scheduled runs and "sussus watch" left (newest last), on this machine only."""
     loaded = _load(file)
+    compared = last_compared(data_dir / loaded.engagement.info.id / "engagement.sqlite")
+    if compared is None:
+        typer.echo("the scans have never been compared with newer data (sussus watch)")
+    else:
+        typer.echo(f"scans last compared with newer data: {compared.date().isoformat()}")
     items = schedule_notice.read(schedule_notice.notices_path(data_dir, loaded.engagement.info.id))
     if not items:
         typer.echo("no notices")
@@ -1953,6 +2039,10 @@ def notices(
             why = "exploited now" if finding.get("exploited") else "new vulnerabilities"
             typer.echo(f"    {why}: {finding.get('where')} {finding.get('title')}"
                        f" ({', '.join(finding.get('cves') or [])})")  # fmt: skip
+        for row in item.get("after_scan") or []:
+            places = " ".join(row.get("places") or [])
+            typer.echo(f"    {row.get('step')}: {row.get('name')} {places}"
+                       f"  {row.get('what')}; {row.get('fix')}")  # fmt: skip
         for service in item.get("new_services") or []:
             typer.echo(f"    new open port: {service}")
         for host in item.get("new_hosts") or []:

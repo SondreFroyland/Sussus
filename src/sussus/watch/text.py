@@ -169,16 +169,27 @@ def _line_text(line: Line, now: datetime, with_ids: bool) -> list[str]:
     return out
 
 
-def headline(comparison: Comparison) -> str:
-    """Counts only, no host, program or CVE: what a desktop notice shows. Empty when nothing
-    is urgent."""
-    urgent = [line.step for line in lines(comparison.found) if line.urgent]
-    parts = [
-        f"{urgent.count(step)} {step.name.lower()}"
-        for step in (Step.EXPLOITED, Step.SERIOUS)
-        if step in urgent
-    ]
-    return f"{len(urgent)} program(s) with new vulnerabilities: {', '.join(parts)}" if parts else ""
+def counted(found: Iterable[Line]) -> str:
+    """Counts only, no host, program or CVE. Empty without lines."""
+    news: list[Step] = []
+    more = 0
+    for line in found:
+        if line.reads_more and not line.urgent:
+            more += 1
+        else:
+            news.append(line.step)
+    parts = []
+    if news:
+        by = [f"{news.count(s)} {s.name.lower()}" for s in reversed(Step) if s in news]
+        parts.append(f"{len(news)} program(s) with new vulnerabilities: {', '.join(by)}")
+    if more:
+        parts.append(f"{more} program(s) that Sussus reads more about than before")
+    return "; ".join(parts)
+
+
+def headline(comparisons: Iterable[Comparison]) -> str:
+    """What a desktop notice shows. Empty when nothing is urgent."""
+    return counted(line for one in comparisons for line in lines(one.news) if line.urgent)
 
 
 def render(comparison: Comparison, *, everything: bool = False) -> str:
@@ -239,6 +250,23 @@ def _notes(c: Comparison) -> list[str]:
             f" {c.unrecognised} web page(s) that Sussus does not recognise."
         )
     return ["", *notes] if notes else []
+
+
+def rows(found: Iterable[Found]) -> list[dict[str, Any]]:
+    """For the list of notices."""
+    return [
+        {
+            "step": line.step.name.lower(),
+            "name": sanitize_text(line.name, 100),
+            "places": list(line.places[:5]),
+            "what": _what(line),
+            "fix": sanitize_text(line.fix, 300),
+            "seen": line.read.date().isoformat(),
+            "reads_more": line.reads_more,
+            "ids": list(line.ids),
+        }
+        for line in lines(found)
+    ]
 
 
 def to_dict(comparison: Comparison) -> dict[str, Any]:

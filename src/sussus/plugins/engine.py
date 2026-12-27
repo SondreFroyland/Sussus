@@ -13,7 +13,7 @@ import structlog
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, CvssMetric, Evidence, Finding, Reference
-from sussus.plugins.api import Component, NoResult, Observation, Plugin, ProbeContext, band
+from sussus.plugins.api import Component, NoResult, NotRun, Observation, Plugin, ProbeContext, band
 from sussus.plugins.cvss import base_score
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
@@ -210,6 +210,12 @@ class CheckEngine:
                 except HostDegradedError:
                     record(plugin, "no_result", "host stopped answering")
                     raise
+                except NotRun as exc:
+                    # Nothing was sent, so this says nothing about the port. No note: it
+                    # follows from the engagement, and would be one line per port.
+                    result.runs -= 1
+                    record(plugin, "not_run", exc.detail)
+                    continue
                 except NoResult as exc:
                     # The port answered, but the check cannot vouch for "not found".
                     result.notes.append(f"{where}: no result ({exc.detail})")

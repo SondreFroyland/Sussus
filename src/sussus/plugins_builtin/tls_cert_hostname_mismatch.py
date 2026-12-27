@@ -1,8 +1,8 @@
 """TLS check: the certificate does not name the host it was reached by.
 
 Runs only when the service was reached by a hostname listed in scope
-(``ctx.hostname``); an IP address alone says nothing about which name the
-certificate should carry. Matching follows RFC 9525 s6.3 (which obsoletes
+(``ctx.hostname``), else ``NotRun``: an IP address alone says nothing about which
+name the certificate should carry. Matching follows RFC 9525 s6.3 (which obsoletes
 RFC 6125), fetched from rfc-editor.org on 2026-12-02:
 - labels are compared case-insensitively, as A-labels;
 - a wildcard is valid only as the complete left-most label, only one, and
@@ -28,6 +28,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NotRun,
     Observation,
     Plugin,
     PluginMeta,
@@ -150,7 +151,7 @@ class TlsCertHostnameMismatch(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         reference = reference_name(ctx.hostname) if ctx.hostname else None
         if reference is None:
-            return []  # no hostname from scope: nothing to compare with
+            raise NotRun("needs a host name in scope to compare with")
         result = await ctx.tls()
         if not result.cert_der:
             return []  # anonymous suite or no certificate: nothing to check

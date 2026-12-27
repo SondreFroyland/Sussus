@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import NoResult, Plugin
+from sussus.plugins.api import NoResult, NotRun, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -53,7 +53,7 @@ def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     kinds: dict[str, set[bool]] = {pid: set() for pid in PLUGINS}
     for path in RECORDINGS:
         assert DATA[path]["plugin"] == path.parent.name
-        if "no_result" not in DATA[path]["expect"]:
+        if "observations" in DATA[path]["expect"]:
             kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
     assert all(k == {True, False} for k in kinds.values()), kinds
 
@@ -65,6 +65,12 @@ async def test_replay(path: Path) -> None:
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
     expect = data["expect"]
+    if "not_run" in expect:
+        with pytest.raises(NotRun) as skipped:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert not data["events"] and skipped.value.detail == expect["not_run"]
+        return
     if "no_result" in expect:
         # The check reached the service but cannot tell: a coverage gap, not "not found".
         with pytest.raises(NoResult) as raised:
@@ -467,9 +473,11 @@ def test_candidate_zones(hostname: str | None, zones: list[str]) -> None:
     assert AXFR.candidate_zones(hostname) == zones
 
 
-async def test_axfr_without_hostname_sends_nothing() -> None:
-    ctx = dns_ctx("dns-zone-transfer", None, [])
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+@pytest.mark.parametrize("hostname", [None, "dc1"])
+async def test_axfr_without_a_zone_to_ask_for_does_not_run(hostname: str | None) -> None:
+    ctx = dns_ctx("dns-zone-transfer", hostname, [])
+    with pytest.raises(NotRun, match="needs a host name in scope"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
 
 

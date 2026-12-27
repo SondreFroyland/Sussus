@@ -4,8 +4,8 @@ Native AXFR over TCP (RFC 5936; messages and TCP framing per RFC 1035
 sections 4.1 and 4.2.2: every message is preceded by a two-octet length).
 Zone names come only from the scope hostname of the host (``ctx.hostname``):
 for ``ns1.example.org`` the parent ``example.org`` is tried first, then the
-name itself (a scope hostname may be a zone apex). No hostname, no check.
-Names seen in the answer are never queried.
+name itself (a scope hostname may be a zone apex). Without a hostname to take a zone
+from, the check does not run (``NotRun``). Names seen in the answer are never queried.
 
 The check stops reading after 20 resource records and keeps the count and at
 most five owner names as evidence. It reports only when the server sent the
@@ -23,6 +23,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NotRun,
     Observation,
     Plugin,
     PluginMeta,
@@ -218,8 +219,11 @@ class DnsZoneTransfer(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        zones = candidate_zones(ctx.hostname)
+        if not zones:
+            raise NotRun("needs a host name in scope to take the zone from")
         unanswered = ""
-        for zone in candidate_zones(ctx.hostname):
+        for zone in zones:
             state = Transfer()
             accepted: bool | None = False
             async with ctx.tcp() as session:

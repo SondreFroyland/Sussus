@@ -27,7 +27,7 @@ from cryptography.x509.oid import NameOID
 
 from sussus.discovery.models import Service
 from sussus.net.session import TlsResult
-from sussus.plugins.api import Confidence, NoResult, Plugin
+from sussus.plugins.api import Confidence, NoResult, NotRun, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -68,7 +68,8 @@ def test_family_has_six_plugins_with_recordings() -> None:
 def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     kinds: dict[str, set[bool]] = {}
     for path in RECORDINGS:
-        kinds.setdefault(path.parent.name, set()).add(DATA[path]["expect"]["observations"] > 0)
+        if "observations" in DATA[path]["expect"]:
+            kinds.setdefault(path.parent.name, set()).add(DATA[path]["expect"]["observations"] > 0)
     assert {p for p, k in kinds.items() if k != {True, False}} == set()
 
 
@@ -79,9 +80,15 @@ async def test_replay(path: Path) -> None:
     assert data["plugin"] == path.parent.name
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
+    expect = data["expect"]
+    if "not_run" in expect:
+        with pytest.raises(NotRun) as skipped:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert not data["events"] and skipped.value.detail == expect["not_run"]
+        return
     observations = await plugin.run(ctx)
     ctx.finish()
-    expect = data["expect"]
     assert len(observations) == expect["observations"], expect.get("note", "")
     if "contains" in expect:
         assert any(expect["contains"] in o.summary for o in observations)
@@ -742,9 +749,11 @@ def test_presented_names_use_cn_only_without_san_identifiers() -> None:
     assert NAME.presented_names(make_cert("cn.lab.test", san=[uri])) == []
 
 
-async def test_hostname_check_needs_a_hostname() -> None:
-    ctx = FakeContext([])  # no tls() call may happen
-    assert await PLUGINS["tls-cert-hostname-mismatch"].run(ctx) == []  # type: ignore[arg-type]
+@pytest.mark.parametrize("hostname", [None, "192.0.2.5", "a..example.test"])
+async def test_hostname_check_needs_a_hostname(hostname: str | None) -> None:
+    ctx = FakeContext([], hostname=hostname)  # no tls() call may happen
+    with pytest.raises(NotRun, match="needs a host name in scope"):
+        await PLUGINS["tls-cert-hostname-mismatch"].run(ctx)  # type: ignore[arg-type]
 
 
 def test_weak_key_thresholds() -> None:

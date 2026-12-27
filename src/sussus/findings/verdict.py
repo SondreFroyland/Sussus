@@ -24,8 +24,8 @@ The suggestion, first rule that applies:
 3. **likely_not_vulnerable**: nothing above; only low and informational
    findings, or none, on a host checked to the end.
 
-Checks that did not run because they do not apply (``not_run``: needs Nmap,
-no web stage) are not gaps here: the report's coverage section lists them.
+Checks that did not run because they do not apply (``not_run``: needs Nmap, needs
+a name for the host in scope) are not gaps here: the report's coverage section lists them.
 """
 
 from __future__ import annotations

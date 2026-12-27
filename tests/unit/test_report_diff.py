@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -925,6 +927,49 @@ class TestWindowsFindings:
         runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
         entry = self.entry(runs=runs, reported=False)
         assert entry.detail == f"{WINDOWS_VIA}: no version reported"
+
+    @pytest.mark.parametrize("check", ["dns-zone-transfer", "tls-cert-hostname-mismatch"])
+    @pytest.mark.parametrize(
+        ("names", "resolved", "reason", "detail"),
+        [
+            (("a.lab.test",), ["a.lab.test"], "check_ran", ""),
+            # Nmap's own name for the host is not one the checks use.
+            (("ptr.lab.test", "a.lab.test"), ["a.lab.test"], "check_ran", ""),
+            # A name added to the scope is used from then on.
+            (
+                ("b.lab.test", "a.lab.test"),
+                ["a.lab.test", "b.lab.test"],
+                "name_not_checked",
+                "a.lab.test; checked: b.lab.test",
+            ),
+            # Scans from before 2026-12-27 say "ran" without a name.
+            ((), [], "name_not_checked", "a.lab.test; checked: no name"),
+            (("a.lab.test",), [], "name_not_checked", "a.lab.test; checked: no name"),
+            (("a.lab.test",), None, "check_ran", ""),  # from before the names were stored
+            ((), None, "name_not_checked", "a.lab.test; checked: no name"),
+        ],
+    )
+    def test_a_check_about_a_name_closes_only_that_name(
+        self,
+        check: str,
+        names: tuple[str, ...],
+        resolved: list[str] | None,
+        reason: str,
+        detail: str,
+    ) -> None:
+        about = finding(check, port=443).model_copy(update={"hostname": "a.lab.test"})
+        info: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+        if resolved is not None:
+            info["resolved_names"] = {name: [HOST] for name in resolved}
+        new = snapshot(
+            "new",
+            hosts=[host(443).model_copy(update={"hostnames": names})],
+            runs=[run(check, port=443)],
+            info=info,
+        )
+        entry = gone(snapshot("old", findings=[about], hosts=[host(443)]), new)
+        assert (entry.reason, entry.detail) == (reason, detail)
+        assert entry.change is (Change.CLOSED if reason == "check_ran" else Change.NOT_RETESTED)
 
     def test_a_guess_set_aside_is_not_closed(self) -> None:
         """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the

@@ -21,6 +21,7 @@ from sussus.plugins.api import (
     Component,
     HttpResponse,
     NoResult,
+    NotRun,
     Observation,
     Plugin,
     PluginMeta,
@@ -570,6 +571,26 @@ async def test_no_result_is_a_coverage_gap_and_a_per_host_check_moves_on() -> No
         (445, "ran", ""),
     ]
     assert result.notes == ["per-host on 10.20.0.5:139: no result (script printed nothing)"]
+
+
+async def test_a_check_with_nothing_to_ask_did_not_run() -> None:
+    # Recorded, but nothing was sent: no run, no note, and no word on whether the port
+    # answers. Three refused checks silence it, also with such a check between them.
+    refused = [Raising(ConnectionRefusedError(), f"refused-{i}") for i in range(3)]
+    named = Raising(NotRun("needs a name\x1b[2J"), "needs-name")
+    result = await engine(*refused[:2], named, refused[2], Finds()).check_host(
+        Host(address="10.20.0.5", services=(HTTP,))
+    )
+    assert [(r.plugin_id, r.status) for r in result.checks] == [
+        ("refused-0", "no_result"),
+        ("refused-1", "no_result"),
+        ("needs-name", "not_run"),
+        ("refused-2", "no_result"),
+        ("test-plugin", "no_result"),
+    ]
+    assert result.checks[2].detail == "needs a name?[2J"
+    assert result.runs == 3
+    assert not any("needs-name" in note for note in result.notes)
 
 
 async def test_no_result_does_not_count_as_a_silent_port() -> None:

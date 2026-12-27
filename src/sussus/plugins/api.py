@@ -36,6 +36,7 @@ __all__ = [
     "HttpResponse",
     "LocalizedText",
     "NoResult",
+    "NotRun",
     "Observation",
     "Plugin",
     "PluginMeta",
@@ -186,6 +187,11 @@ class Observation:
     cvss_v31: str = ""
 
 
+def _printable(detail: str) -> str:
+    """A reason may quote the server, and it ends up in the terminal and the report."""
+    return "".join(c if c.isprintable() else "?" for c in detail[:200])
+
+
 class NoResult(Exception):
     """Raised by a plugin that reached the service but cannot say whether the weakness
     is there: the tool it relies on printed nothing it can read, or the service
@@ -199,9 +205,23 @@ class NoResult(Exception):
 
     def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
-        # It may quote the server, and it ends up in the terminal and the report.
-        self.detail = "".join(c if c.isprintable() else "?" for c in detail[:200])
+        self.detail = _printable(detail)
         self.observations = tuple(observations)
+
+
+class NotRun(Exception):
+    """Raised by a plugin that has nothing to ask the service with: something it needs is
+    missing on Sussus's side, such as a name for the host in scope. Raised before anything
+    is sent. The engine records the check as ``not_run`` with ``detail``.
+
+    As with :class:`NoResult`, the report lists it as a coverage gap and ``sussus diff``
+    does not close a finding on it. The host's assessment does not count it, because the
+    service did not fail to answer.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = _printable(detail)
 
 
 @dataclass(frozen=True, slots=True)

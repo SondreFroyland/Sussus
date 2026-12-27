@@ -586,6 +586,7 @@ _EN: dict[str, str] = {
         "The new scan lists it in the summary of exploited vulnerabilities this host shows no "
         "way in for; it was set aside, not fixed"
     ),
+    "reason_name_not_checked": "The new scan did not check this name of the host",
     "reason_callback_not_proof": (
         "SSRF is seen only when the target calls back; no call is not proof it is fixed"
     ),
@@ -1190,6 +1191,7 @@ _NB: dict[str, str] = {
         "Den nye skanningen fører den opp i samlefunnet for utnyttede sårbarheter verten ikke "
         "viser noen vei inn for; den ble lagt til side, ikke rettet"
     ),
+    "reason_name_not_checked": "Den nye skanningen kontrollerte ikke dette navnet på verten",
     "reason_callback_not_proof": (
         "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
         "at det er rettet"

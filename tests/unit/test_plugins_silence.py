@@ -2,9 +2,10 @@
 
 "The check ran and found nothing" is a claim about the host: ``sussus diff`` closes a
 finding on it, and the assessment may call the host "most likely not vulnerable". So a
-check that got no answer must say ``no_result``. This holds for every check, the ones
-added later included: a new check that fails here must tell silence apart from "no"
-(``Plugin.no_answer``, ``NoResult``).
+check that got no answer must say ``no_result``, and one that asked nothing ``not_run``.
+This holds for every check, the ones added later included: a new check that fails here must
+tell silence apart from "no" (``Plugin.no_answer``, ``NoResult``), or say what it lacked
+(``NotRun``).
 """
 
 from __future__ import annotations
@@ -69,13 +70,20 @@ class Net:
     def __init__(self, how: str, answer: bytes = b"") -> None:
         self.how = how
         self.answer = answer
+        self.contacts = 0  # sessions, handshakes and scripts
 
     @asynccontextmanager
     async def tcp_session(self, *args: Any, **kwargs: Any) -> AsyncIterator[Session]:
+        self.contacts += 1
         error = ConnectionResetError() if self.how == "resets" else None
         yield Session(error, timed_out=self.how == "silent", answer=self.answer)
 
+    async def script_output(self, *args: Any) -> dict[str, str]:
+        self.contacts += 1
+        return {}
+
     async def tls_handshake(self, *args: Any, **kwargs: Any) -> Any:
+        self.contacts += 1
         raise TimeoutError if self.how == "silent" else ConnectionResetError
 
 
@@ -95,10 +103,6 @@ class Http:
         return HttpResult(url, ADDRESS, self.status, headers, body, False)
 
 
-async def no_script_output(*args: Any) -> dict[str, str]:
-    return {}
-
-
 def services(plugin: Plugin) -> Iterator[Service]:
     """Every name and port the check is made for, with and without TLS."""
     applies = plugin.meta.applies_to
@@ -111,7 +115,9 @@ def services(plugin: Plugin) -> Iterator[Service]:
                 yield service
 
 
-async def check(plugin: Plugin, service: Service, net: Net, http: Http) -> HostResult:
+async def check(
+    plugin: Plugin, service: Service, net: Net, http: Http, name: str | None = "ns1.example.test"
+) -> HostResult:
     def context(host: Host, service: Service, plugin: Plugin) -> LiveProbeContext:
         return LiveProbeContext(
             net,  # type: ignore[arg-type]
@@ -119,8 +125,8 @@ async def check(plugin: Plugin, service: Service, net: Net, http: Http) -> HostR
             host.address,
             service,
             plugin.meta.id,
-            hostname="ns1.example.test",
-            nse=no_script_output,
+            hostname=name,
+            nse=net.script_output,
         )
 
     engine = CheckEngine([plugin], context, nmap_available=True, clock=lambda: NOW)
@@ -164,6 +170,21 @@ async def test_an_answer_in_the_applications_place_is_never_nothing_found(plugin
         result = await check(plugin, service, Net("closes"), Http(status))
         assert verdict(result) == ("no_result", 0), status
         assert result.checks[-1].detail == f"HTTP {status} to every request"
+
+
+@pytest.mark.parametrize("name", [None, "dc1", "ns1.example.test"])
+@pytest.mark.parametrize("plugin", PLUGINS.values(), ids=lambda p: p.meta.id)
+async def test_a_check_that_asked_nothing_did_not_run(plugin: Plugin, name: str | None) -> None:
+    for service in services(plugin):
+        for detection in ("table", "probed"):
+            seen = service.model_copy(update={"detection": detection})
+            net, http = Net("closes"), Http(404)
+            result = await check(plugin, seen, net, http, name)
+            (run,) = result.checks
+            asked = net.contacts + http.requests
+            assert (run.status == "not_run") == (asked == 0), (seen, run)
+            assert result.runs == (1 if asked else 0)
+            assert asked or run.detail
 
 
 async def test_what_a_check_found_stays_when_a_later_path_is_not_answered() -> None:

@@ -81,6 +81,12 @@ brackets):
      ``windows-kev-other`` summary was set aside, not fixed (a role the host does
      not show, a setting that blocks the exploit, a local-only description) ->
      not re-tested [``set_aside``], the summary's title as detail;
+   - ``dns-zone-transfer`` and ``tls-cert-hostname-mismatch`` ask about one
+     name, the first of the host's names in scope. When that is not the name
+     the finding is about (a name was added to the scope or taken out), the
+     newer scan did not look -> not re-tested [``name_not_checked``]. This
+     also covers scans from before 2026-12-27, which recorded ``ran`` for
+     these two without any name;
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -239,6 +245,8 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 # 200 (up to eight scripts); a start page that stops answering 200 also reads
 # as a clean run, accepted.
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
+# Checks whose question is a name of the host, and only one of them (rule 6).
+_ABOUT_A_NAME = frozenset({"dns-zone-transfer", "tls-cert-hostname-mismatch"})
 
 
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
@@ -329,6 +337,8 @@ def _gone(
         answered = _ANSWERED_ON.fullmatch(run.detail)
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
+    if f.plugin_id in _ABOUT_A_NAME and f.hostname != (asked := _asked_name(host, new.info)):
+        return not_retested("name_not_checked", f"{f.hostname}; checked: {asked or 'no name'}")
     if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
         # finding from it means no version was matched this time (unless that
@@ -340,6 +350,15 @@ def _gone(
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _asked_name(host: Host, info: dict[str, Any]) -> str | None:
+    """The name the scan's checks used for ``host``: its first in scope. ``hostnames``
+    may also hold names Nmap found by itself, which no check uses."""
+    resolved = info.get("resolved_names")
+    if resolved is None:  # a scan from before 2026-12-26
+        return next(iter(host.hostnames), None)
+    return next((name for name in host.hostnames if name in resolved), None)
 
 
 def _web_gone(
@@ -503,6 +522,7 @@ _REASONS = {
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
     "set_aside": "set aside into the summary finding, not fixed",
+    "name_not_checked": "another name, or none, was checked",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw

@@ -24,7 +24,7 @@
  },
  "events": [],
  "expect": {
-  "observations": 0,
+  "not_run": "needs a host name in scope to compare with",
   "note": "lab, Nmap engine: scope lists no hostname for this host, so the check does nothing"
  }
 }

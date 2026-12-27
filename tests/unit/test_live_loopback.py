@@ -220,8 +220,8 @@ async def test_an_mtls_port_does_not_cost_the_findings_on_another_port(
     assert sum(r.detail == NO_ANSWER_DETAIL for r in on_mtls) > 0
     # The TLS 1.3 handshake itself completes, so the certificate checks still run.
     handshake_only = {r.plugin_id: r.status for r in on_mtls if r.plugin_id.startswith("tls-")}
-    assert handshake_only
-    assert set(handshake_only.values()) == {"ran"}
+    assert handshake_only.pop("tls-cert-hostname-mismatch") == "not_run"  # no name in scope
+    assert handshake_only and set(handshake_only.values()) == {"ran"}
     # The plain port was checked in full: the lab server sends no security headers.
     assert any(f.port == plain_port for f in result.findings)
     assert all(r.status == "ran" for r in result.checks if r.port == plain_port)

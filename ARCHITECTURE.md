@@ -3721,4 +3721,4 @@ A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_v
 | Samba, SMBv1 on, scanner outside its `hosts allow` | `ran` | `no_result` |
 | Samba, SMBv1 off | `ran` | `ran` |
 
-Not verified: the lab's own test run, a Windows host.
+The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.

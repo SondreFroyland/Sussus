@@ -226,6 +226,29 @@ _EN: dict[str, str] = {
         "Sussus logged in, but could not judge all of the host's updates (the row in the SSH "
         "section says why)"
     ),
+    "gaps_web_off": (
+        "The engagement asks for web application testing (level {level}), but the scan profile "
+        "{profile} turns it off, so Sussus did not crawl any web application. Weaknesses in the "
+        "pages, parameters and forms of web applications may have been missed."
+    ),
+    "gaps_web_lowered_passive": (
+        "The engagement asks for web application testing at level {level}, but the scan profile "
+        "{profile} lowers it to level passive. At that level Sussus only reads pages: it sends no "
+        "test values in parameters and submits no forms. Weaknesses that only show when an "
+        "application gets test values, such as cross-site scripting (XSS), may have been missed."
+    ),
+    "gaps_web_lowered_active": (
+        "The engagement asks for web application testing at level {level}, but the scan profile "
+        "{profile} lowers it to level active. At that level Sussus sends test values in URL "
+        "parameters and in the fields of GET forms, but submits no POST forms. Weaknesses that "
+        "only show when a POST form is submitted may have been missed."
+    ),
+    "gaps_web_no_intrusive": (
+        "The engagement allows intrusive web probes, but they did not run with the scan profile "
+        "{profile}. Weaknesses that only those probes can confirm, such as command injection and "
+        "server-side request forgery (SSRF), may have been missed."
+    ),
+    "gaps_web_targets": "Web applications listed in the engagement: {targets}.",
     "gaps_ssh_off": (
         "The engagement asks for authenticated SSH scanning (level {level}), but the scan "
         "profile {profile} turns SSH login off, so Sussus did not log in to any host. Missing "
@@ -931,6 +954,30 @@ _NB: dict[str, str] = {
         "Sussus logget inn, men kunne ikke vurdere alle oppdateringene på verten (raden i "
         "SSH-delen sier hvorfor)"
     ),
+    "gaps_web_off": (
+        "Oppdraget ber om testing av webapplikasjoner (nivå {level}), men skannmalen {profile} "
+        "slår det av, så Sussus crawlet ingen webapplikasjoner. Svakheter i sidene, parameterne "
+        "og skjemaene til webapplikasjoner kan ha blitt oversett."
+    ),
+    "gaps_web_lowered_passive": (
+        "Oppdraget ber om testing av webapplikasjoner på nivå {level}, men skannmalen {profile} "
+        "senker det til nivå passive. På det nivået leser Sussus bare sider: ingen testverdier "
+        "sendes i parametere, og ingen skjemaer sendes inn. Svakheter som bare synes når en "
+        "applikasjon får testverdier, for eksempel cross-site scripting (XSS), kan ha blitt "
+        "oversett."
+    ),
+    "gaps_web_lowered_active": (
+        "Oppdraget ber om testing av webapplikasjoner på nivå {level}, men skannmalen {profile} "
+        "senker det til nivå active. På det nivået sender Sussus testverdier i URL-parametere og "
+        "i feltene til GET-skjemaer, men sender ikke inn POST-skjemaer. Svakheter som bare synes "
+        "når et POST-skjema sendes inn, kan ha blitt oversett."
+    ),
+    "gaps_web_no_intrusive": (
+        "Oppdraget tillater inngripende webprober, men de ble ikke kjørt med skannmalen "
+        "{profile}. Svakheter som bare disse probene kan bekrefte, for eksempel "
+        "kommandoinjeksjon og forfalskede forespørsler fra serveren (SSRF), kan ha blitt oversett."
+    ),
+    "gaps_web_targets": "Webapplikasjoner som er oppført i oppdraget: {targets}.",
     "gaps_ssh_off": (
         "Oppdraget ber om autentisert SSH-skanning (nivå {level}), men skannmalen {profile} slår "
         "av SSH-innlogging, så Sussus logget ikke inn på noen vert. Manglende "

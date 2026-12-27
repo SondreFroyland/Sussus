@@ -226,6 +226,7 @@ class TestJson:
             "notes",
             "scope_changed_on_resume",
             "ssh_not_run",
+            "web_reduced",
         ]
         assert set(data["summary"]) == {
             "findings",
@@ -349,6 +350,7 @@ class TestJson:
             "notes",
             "scope_changed_on_resume",
             "ssh_not_run",
+            "web_reduced",
         ):
             assert scan[key] is None, key
         assert data["findings"] == []

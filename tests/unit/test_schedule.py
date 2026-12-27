@@ -41,7 +41,7 @@ from sussus.service.schedule import (
 )
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from tests.helpers import engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, engagement_dict
 
 ENGAGEMENT_ID = "LAB-2026-001"
 IDENTITY = {"os_user": "tester", "operator": "Ola Tester"}
@@ -119,6 +119,7 @@ def ports() -> Iterator[tuple[socket.socket, int, int]]:
 
 def write_engagement(tmp_path: Path, *, recurring: bool = True, **changes: Any) -> Path:
     data = engagement_dict(["127.0.0.1"])
+    data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     data["engagement"]["window"] = {
         "start": (now - timedelta(hours=1)).isoformat(),

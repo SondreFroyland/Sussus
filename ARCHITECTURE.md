@@ -3194,6 +3194,11 @@ web UI, a Windows toast with counts only): rule 6 unchanged. `net/desktop.py` st
 - Then on `wsl-lab` (4766ce4, before the merge with `main`): 30 passed, 4 skipped, pytest
   29 minutes, with the LDAP services at 256 MB and a 120 s start period. What PR #31 adds
   over `main` in the end is `PYTHONUNBUFFERED=1` and this entry.
+- **Cause found (2026-12-27).** `setup.sh` loaded the directory with `slapadd -q`, which makes
+  `data.mdb` as large as `olcDbMaxSize`: 1 GB, all of it on disk, for 8 entries. `slapd` opens
+  the file for writing, so overlayfs first copies the whole file into the container, and those
+  pages count against the container's memory limit. With a slow disk the limit is reached before
+  they are written out. `-q` is gone (see "The lab scans more hosts at a time").
 
 ### SSH logins: agent keys, and a login that hangs (2026-12-26)
 
@@ -3570,9 +3575,11 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
 
+**Name-based virtual hosts, not built.** A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
+
 **Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
 
-**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.
+**Checked.** `tests/scope/test_name_scope.py`: Nmap, NSE, HTTP, the port probe, the crawl, a whole `sussus scan` over a fake backend, and the refusals (unlisted name, excluded, public or neighbouring address, redirects). Whole scans there also cover a name that leads to an excluded address, alone or beside one in scope whose site links and redirects to it: the excluded address gets nothing. In a network namespace, old and new code with both engines (Nmap 7.94): the host in scope only by name went from no checks to 50 checks run, with the same seven findings from both engines. A host listed by address beside it got the same requests and findings as before, and a machine outside the scope that a page redirected to was never contacted. An NSE check ran there too. Not verified: the lab, a real network, IPv6.
 
 ### SSH turned off by the scan profile is stated in the report (2026-12-26)
 
@@ -3622,6 +3629,32 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Checked.** `tests/unit/test_unfinished_stages.py`, through the real runner: a stopped scan and its resume, a window that ends, a scan that dies before and during the checks and before the web stage, checks that failed or were skipped in four ways, checks turned off, two names for one address, and a completed scan. It looks at the levels, the HTML report in both languages, the JSON export and `sussus verdict`; `test_ui_app.py` looks at the scan page. The gap tests fail when the fix is taken out. The killed, stopped, unchecked and completed scans above were also run for real on loopback, with the old and the new code reading the same store. The lab job passed on `wsl-lab` (39b102d: 30 passed, 4 skipped, pytest 34 minutes). Its tests do not look at the new reasons.
 
+### The lab scans more hosts at a time (2026-12-26)
+
+**Why.** The lab job took 29 to 47 minutes, and with one self-hosted runner every pull request waited for the ones before it. Two scans of the whole lab, one per engine, took 13 of 29 minutes (run 52017329406). They mostly waited: the connect engine for about 150 empty addresses, ten at a time; Nmap for services that never answer its version probes (up to 164 seconds for one memcached with authentication).
+
+**What was changed.**
+
+- `lab/make_engagement.py` writes `max_hosts_parallel` 64, `global_rps` 400 and `port_scan_pps` 5000 (before 10, 50 and 500). `per_host_rps` (10) and `per_host_concurrency` (2) are as before, and so is every check. `--limits normal` gives the old values.
+- The resume test keeps the old values: it needs hosts left to scan when the signal comes, and one lab scan should run with the limits of a normal engagement.
+- `lab_state()` asks Docker for all containers in one call and reads the services' data eight at a time.
+- The scanner image installs the dependencies and Chromium before it copies `src/`, so a source change rebuilds seconds of it instead of all of it.
+- `lab.yml` run by hand can choose GitHub's runner.
+- The LDAP images are built without `slapadd -q`. The first lab job with this change, on GitHub's runner, stopped before any scan: `ldap-requirebind` was OOM-killed while it copied its 1 GB database file ("LDAP lab healthchecks on GitHub-hosted runners" has the cause). Each of the six images is now 203 MB instead of 1.28 GB; that job took a minute to export them. Old and new images hold the same entries and configuration (four of the six variants compared with `slapcat`, without UUIDs, timestamps and password hashes). A container is healthy in 0.15 seconds with a peak of 6 MB, before 0.8 to 1.2 seconds at its 256 MB limit.
+
+**Checked** in a cloud session with 38 of the lab's hosts on an IPv4-only network (4 CPUs, Nmap 7.94), old and new limits against the same containers:
+
+| Scan | Old | New | Findings | Check runs |
+|---|---|---|---|---|
+| connect | 451 s | 91 s | 74, the same | 595, the same |
+| nmap | 298 s | 214 s | 73, the same | 624, the same |
+
+Severity, confidence, services and versions were the same too. nginx's log showed at most 10 requests from Sussus in a second. The old and new `lab_state()` returned the same state from the same calls (with Docker stubbed), and a target that is down still fails it. The scanner image took 82 seconds from nothing and 4 seconds after a change in `src/`.
+
+**The whole lab** passed on GitHub's 4-CPU runner (37afa1b: 30 passed, 4 skipped, pytest 26 minutes, job 28). A run there on 2026-12-09 took pytest 54 minutes. Against the run on `wsl-lab` the same evening with the old limits (a88c0d9, pytest 28 minutes, 24 CPUs), the Nmap scan took 232 seconds instead of 437 and the connect scan 81 instead of 363; starting the lab took 459 seconds instead of 164, because GitHub's runner builds every image. Not timed on `wsl-lab` with the new limits.
+
+**Not changed.** The Nmap scan cannot be shorter than its slowest host. The three start-up waves stay: GitHub's 4-CPU runner needs them.
+
 ### Web testing turned off or lowered by the scan profile is stated in the report (2026-12-26)
 
 **Why.** The same hole as for SSH, in the web part. The profiles `discovery`, `tls`, `infrastructure` and `inventory` turn web application testing off, and `quick` caps it at `passive`. With web testing off there is no web section in the report, and with a lowered level the section does not say that the engagement asked for more. Coverage gaps could say "Every check that applied to a service ran and gave an answer" in both cases.
@@ -3644,6 +3677,20 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
+### The unit and scope tests run in parallel (2026-12-26)
+
+**Why.** The suite took 162 s on four CPUs and used 61 s of CPU; the rest was waiting, one test at a time. On `wsl-lab` the Tests step takes about 173 s, twice per run (Python 3.12 and 3.13).
+
+**What was built.** `pytest -n 8 --dist worksteal` (pytest-xdist) in CI and in the documented commands: 23 s on the same machine. The same 6305 tests are collected, and as many pass (6259) and skip (46) as before.
+
+- **Not in `addopts`.** `tests/integration` starts one Docker lab per module and compares its state before and after, so it must stay in one process.
+- **Waiting that tested nothing is gone.** Loopback servers are polled every 10 ms, because `shutdown()` waits for the next poll (`SERVER_POLL_S`). Loopback scans that are not about pacing run with `LOOPBACK_LIMITS`. `test_live_scan_end_to_end` and `test_start_scan_progress_and_report` keep the default limits.
+- **CPU that tested nothing is gone.** Encrypted test keys use 16 bcrypt rounds in place of 128. The deeply nested YAML file has a bracket per line; it still ends in the same `RecursionError`.
+- **Bounds on time measure CPU time.** The tests that a parser is linear on hostile input used the wall clock, which other processes on the same CPUs stretch. They use `time.process_time()` now. A quadratic version of the LDAP name folding still fails its test.
+- **CI's `quality` and `package` run on GitHub's runners again**, unless `CI_RUNNER` names another. They followed `LAB_RUNNER` while the repository was private and out of Actions minutes. On the one WSL runner they queued behind the lab, up to 45 minutes. Only the lab job uses `LAB_RUNNER` now.
+
+**Checked.** Two whole suites at the same time on four CPUs (16 processes) passed. A test that hangs still prints its stack with `faulthandler_timeout` under xdist. Eight processes were faster than 6, 12 and 16 on four CPUs. Not measured: `wsl-lab`, Windows.
 
 ### No answer is not "nothing found" (2026-12-27)
 

@@ -740,14 +740,14 @@ class TestFallbackAndHostileInput:
             b"\xff\xfd" * megabyte,
             b"\x00" * megabyte,
         ]
-        started = time.perf_counter()
+        started = time.process_time()
         for raw in hostile:
             identify(21, raw, None)
             identify(80, b"", raw)
             sanitize_banner(raw)
             http_summary(raw)
         # Generous: the point is "milliseconds, not minutes" on slow CI.
-        assert time.perf_counter() - started < 2.0
+        assert time.process_time() - started < 2.0
 
 
 class TestPorts:

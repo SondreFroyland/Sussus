@@ -800,7 +800,8 @@ class TestCliErrors:
         elif kind == "not UTF-8":
             path.write_bytes(b"engagement:\n  id: \xff\xfe\n")
         elif kind == "nested too deeply":
-            path.write_bytes(b"a: " + b"[" * 5000 + b"]" * 5000 + b"\n")
+            # A line each: on one line PyYAML's scanner alone takes most of a second.
+            path.write_bytes(b"a: " + b"[\n" * 5000 + b"]" * 5000 + b"\n")
         elif kind == "empty":
             path.write_bytes(b"")
         elif kind == "YAML syntax error":

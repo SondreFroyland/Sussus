@@ -31,10 +31,10 @@ nb:
 access: open
 summary: Home Assistant offers the visitor a login without a password (trusted networks).
 ask: /auth/providers
-weak:
-  - any
-  - [item, "", [json, type, trusted_networks]]
-  - [item, providers, [json, type, trusted_networks]]
+# Up to 2023.11 the list has it for every visitor, also for one whose network is not trusted.
+# From 2024.2 it is under "providers", and only for those it lets in. A bare list that has it
+# can be from before or after the change, so nothing can be told from it.
+weak: [item, providers, [json, type, trusted_networks]]
 safe:
   - any
   - [all, [list, ""], [not, [item, "", [json, type, trusted_networks]]]]

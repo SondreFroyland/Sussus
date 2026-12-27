@@ -493,8 +493,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         [
             "any",
             ["has", "title", "qBittorrent WebUI"],
-            # Before 4.2 the program's page has its version in the title.
-            ["all", ["has", "title", "qBittorrent"], ["has", "body", 'id="desktop"']],
+            # Before 4.2 the program's page has its version in the title, and the login page's
+            # title is in the language of the program.
+            [
+                "all",
+                ["has", "title", "qBittorrent"],
+                ["any", ["has", "body", 'id="desktop"'], ["has", "body", 'id="loginform"']],
+            ],
             # Another front for it, that many use: the same page with a login and without.
             ["has", "body", 'name="description" content="VueTorrent"'],
         ],
@@ -530,13 +535,17 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "SABnzbd",
         "sabnzbd:sabnzbd",
-        when=[  # it refuses the visitor's network, or the name it was asked by
-            "all",
-            ["status", 403],
-            [
-                "any",
-                ["has", "body", "https://sabnzbd.org/access-denied"],
-                ["has", "body", "https://sabnzbd.org/hostname-check"],
+        when=[
+            "any",
+            ["hasi", "www-authenticate", 'realm="sabnzbd"'],
+            [  # it refuses the visitor's network, or the name it was asked by
+                "all",
+                ["status", 403],
+                [
+                    "any",
+                    ["has", "body", "https://sabnzbd.org/access-denied"],
+                    ["has", "body", "https://sabnzbd.org/hostname-check"],
+                ],
             ],
         ],
         versions=(Version(rf"/staticcfg/[\w./-]{{1,60}}\?v={NUMBER}"),),

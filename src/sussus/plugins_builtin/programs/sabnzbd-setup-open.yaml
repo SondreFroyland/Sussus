@@ -32,6 +32,7 @@ weak: [redirect, '/wizard/?(\?|$)']
 safe:
   - any
   - [redirect, '/login/?(\?|$)']
+  - [all, [status, 401], [hasi, www-authenticate, 'realm="sabnzbd"']]
   - - all
     - [status, 200]
     - [has, body, 'data-bind="text: title">SABnzbd</title>']

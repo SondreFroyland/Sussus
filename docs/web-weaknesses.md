@@ -399,7 +399,7 @@ web program". What each asks for, and what was found while recording it, is in
 
 **How the rows were made.** Each program was started in containers, as a rule in the newest version and one or more
 older ones, in every state its rows tell apart. Each state was scanned, and the answers saved as recordings
-(`tests/fixtures/programs/`, 201 of them). A test replays them all, and wants a weak and a safe one for every row
+(`tests/fixtures/programs/`, 204 of them). A test replays them all, and wants a weak and a safe one for every row
 that has a safe answer. Keys, tokens and cookies are taken out of them.
 
 **The first drafts were wrong in ways that only running showed.** The conditions of 27 rows were changed. The worst:
@@ -413,6 +413,8 @@ that has a safe answer. Keys, tokens and cookies are taken out of them.
 | Traefik, the owner's own open route to its REST provider | closed | open: the row now asks for another path, and says "cannot tell" |
 | Vaultwarden behind a proxy that answers 404 on `/admin` | closed | nothing can be told |
 | Plex without an account, asked from another network | closed | it refuses other networks, account or not |
+| Home Assistant up to 2023.11 with trusted networks, asked from another network | open | closed: it lists them to everyone, so an older list now gives "cannot tell" |
+| Calibre-Web up to 0.6.12 that was never set up | closed | open: its set-up page had another path |
 | Transmission without a password, behind a proxy | cannot tell | open: the `Server` header is the proxy's, so the row looks at the page and the redirect too |
 
 **Reviewed.** Seven reviewers tried to break it: the engine, the store and the diff, what is kept of an answer, the
@@ -447,8 +449,10 @@ included (read, not run). A scan adds about 9 KB to the traffic statistics of a 
   and others behind a login proxy.
 - **Two versions that could be read and are not:** AdGuard Home and Pi-hole 6 without a password give theirs on a path
   behind the login.
-- **"Cannot tell"** is also the answer for an Uptime Kuma 1.13 to 1.16 with its login on, for a Grafana that gives
-  visitors the role None, and for a server asked by a name it does not know (SABnzbd).
+- **"Cannot tell"** is also the answer for an Uptime Kuma 1.13 to 1.16 with its login on, for the beta of Uptime
+  Kuma 3 unless its Prometheus API is on (read, not run), for a Home Assistant before 2024.2 that has trusted
+  networks, for a Grafana that gives visitors the role None, and for a server asked by a name it does not know
+  (SABnzbd).
 
 **Not verified:** HTTPS, a real device, a scan from Windows, and most programs by name (the lab and the recordings ask by
 address). Plex with a real account: an account was only imitated. Dozzle's shell and actions were seen as switched on,

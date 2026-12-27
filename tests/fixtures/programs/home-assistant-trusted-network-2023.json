@@ -290,7 +290,7 @@
   "checks": {
    "": {
     "home-assistant-no-owner": "safe",
-    "home-assistant-trusted-network": "open"
+    "home-assistant-trusted-network": "cannot_tell"
    }
   },
   "note": "Home Assistant 2023.12.4 with trusted_networks for the scanner's address."

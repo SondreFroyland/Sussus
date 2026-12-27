@@ -34,11 +34,11 @@ summary: Calibre-Web sent the visitor to the page where its library is chosen.
 # possible before a library was chosen: the server has then lost it.
 weak:
   - all
-  - [redirect, '/admin/dbconfig(\?|$)']
+  - [redirect, '/(admin/dbconfig|basicconfig)(\?|$)']  # the second before 0.6.13
   - [not, [has, body, 'id="top_user"']]
   - [not, [has, body, 'id="register"']]
 safe:
   - all
-  - [not, [redirect, '/admin/dbconfig(\?|$)']]
+  - [not, [redirect, '/(admin/dbconfig|basicconfig)(\?|$)']]
   - [any, [redirect, '/login(\?|$)'], [all, [status, 200], [has, body, "<title>Calibre-Web |"]]]
 confidence: probable

@@ -23,7 +23,7 @@ from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
-from sussus.report.diff import DiffResult
+from sussus.report.diff import DiffResult, about_another_name
 from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
@@ -256,7 +256,8 @@ def build_report(
     }
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
-    first = store.first_seen(f.id for f in findings)
+    mine = {f.id: f for f in findings}
+    first = store.first_seen(mine, other=lambda f: about_another_name(f, mine[f.id]))
     # Triage is read when the report is built, not snapshotted with the scan:
     # rebuilding an old scan's report applies today's decisions, which is what
     # "this is what we live with" means. The cover says how many held.

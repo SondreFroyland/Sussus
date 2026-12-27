@@ -139,7 +139,7 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | Key | Content |
 |---|---|
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
-| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
+| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store; for a certificate finding, a scan that found it for another name does not count |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
 | `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at}`, see "Triage" below |
 
@@ -271,8 +271,9 @@ cover, apart from the open findings.
 of a decision. The text marks each entry under a decision that holds, and
 `--json` gives each entry a `triage` key in the same shape (null when none).
 A `finding_id` can occur in two entries, once `new` and once `not_retested`: a
-certificate mismatch for another name than in the older scan. A decision on that
-id holds for both.
+certificate finding for another name than in the older scan (a mismatch, or
+another certificate). A decision on that id holds for both. The `detail` of a new
+certificate finding is the name it is for.
 
 ## CSV
 

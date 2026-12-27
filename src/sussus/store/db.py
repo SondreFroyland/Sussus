@@ -21,7 +21,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -412,16 +412,21 @@ class EngagementStore:
             for h, p, port, i, s, d in rows
         ]
 
-    def first_seen(self, finding_ids: Iterable[str]) -> dict[str, str]:
-        """Earliest ``first_seen`` of each finding id across every scan in this store."""
+    def first_seen(
+        self, finding_ids: Iterable[str], *, other: Callable[[Finding], object] | None = None
+    ) -> dict[str, str]:
+        """Earliest ``first_seen`` of each finding id across every scan in this store, but for
+        the stored findings that ``other`` says are something else under the same id."""
         wanted = set(finding_ids)
         seen: dict[str, datetime] = {}
         # ponytail: scans every stored finding; one engagement holds thousands, not millions.
         for key, data in self._db.execute("SELECT id, data FROM findings"):
             if key in wanted:
-                when = Finding.model_validate_json(data).first_seen
-                if key not in seen or when < seen[key]:
-                    seen[key] = when
+                stored = Finding.model_validate_json(data)
+                if other is not None and other(stored):
+                    continue
+                if key not in seen or stored.first_seen < seen[key]:
+                    seen[key] = stored.first_seen
         return {key: when.isoformat() for key, when in seen.items()}
 
     def finding_targets(self, finding_ids: Iterable[str]) -> dict[str, tuple[str, int | None, str]]:

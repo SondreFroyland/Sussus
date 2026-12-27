@@ -600,6 +600,7 @@ DIRECT_TESTS: dict[str, frozenset[str]] = {
 # The detail of a clean ``http-ms15-034`` run against another web server than HTTP.sys
 # (plugins_builtin/http_ms15_034.py): no answer to the guess.
 OTHER_SERVER = "not HTTP.sys: another web server answered"
+UNNAMED_SERVER = "the web server does not say what it is (no Server header)"
 # The detail of a clean ``smb-ms17-010`` run that ended at the negotiation
 # (plugins_builtin/smb_ms17_010.py): no answer to the guess when SMBV1_CHECK found SMBv1.
 NO_SMBV1 = "no SMBv1 server answered"
@@ -682,7 +683,7 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
                 continue
             host_runs = by_host_check.get((f.host, check), [])
             has_smbv1 = (f.host, SMBV1_CHECK) in found
-            unasked = {OTHER_SERVER, NO_SMBV1} if has_smbv1 else {OTHER_SERVER}
+            unasked = {OTHER_SERVER, UNNAMED_SERVER} | ({NO_SMBV1} if has_smbv1 else set())
             if any(r.status == "ran" and r.detail not in unasked for r in host_runs):
                 dropped.append(f.id)
                 break

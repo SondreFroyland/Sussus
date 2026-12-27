@@ -120,12 +120,13 @@ def changes(
             continue
         if not at_least(finding.severity, floor):
             continue
+        where = finding.location or f"{finding.host}:{finding.port}"
         notice.new_findings.append(
             {
                 "id": finding.id,
                 "severity": finding.severity.value,
                 "title": finding.title,
-                "where": finding.location or f"{finding.host}:{finding.port}",
+                "where": f"{where} ({entry.detail})" if entry.detail else where,
             }
         )
     before = {h.address: {(s.proto, s.port) for s in h.services} for h in old_hosts}

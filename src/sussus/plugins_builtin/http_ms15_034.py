@@ -18,11 +18,13 @@ Verdict, as in Nmap's script:
   ``Server`` header naming Microsoft: vulnerable;
 * "The request has an invalid header name" in the body: patched (HTTP.sys
   refuses the header);
-* a server that is not Microsoft's: no finding (Apache also answers 416). It says nothing
+* a server that is not Microsoft's: no finding (nginx also answers 416). It says nothing
   about HTTP.sys on another port, so the run carries ``OTHER_SERVER`` and does not drop the
   host's CVE-2015-1635 guess (``matching/windows.py``);
-* the vulnerable answer without a ``Server`` header: ``no_result``. IIS can hide the
-  header, and a proxy can hide Apache's or nginx's, which answer much the same;
+* no ``Server`` header, which IIS can hide: ``no_result`` for the vulnerable answer, because
+  a proxy can hide nginx's header too. Any other answer is no finding and no gap (many
+  applications send no such header), but the run carries ``UNNAMED_SERVER``: it does not
+  drop the guess either, and ``sussus diff`` closes no finding on it;
 * a Microsoft server that answers anything else: ``no_result``, since neither
   marker was seen (Nmap reports that as not vulnerable).
 
@@ -51,20 +53,25 @@ from sussus.plugins.api import (
 RANGE = "bytes=0-18446744073709551615"
 VULNERABLE = "Requested Range Not Satisfiable"
 PATCHED = "The request has an invalid header name"
-# matching/windows.py has the same text (pinned in tests/unit/test_windows_match.py).
+# matching/windows.py has the same two texts (pinned in tests/unit/test_windows_match.py).
 OTHER_SERVER = "not HTTP.sys: another web server answered"
-HTTP_SERVICES = ("http", "https", "http-alt", "https-alt", "ssl/http", "wsman", "wsmans")
+UNNAMED_SERVER = "the web server does not say what it is (no Server header)"
+# "http-proxy" is Nmap's name for port 8080 when it does not know the server.
+HTTP_SERVICES = ("http", "https", "http-alt", "https-alt", "http-proxy", "ssl/http", "wsman",
+                 "wsmans")  # fmt: skip
 
 
 def verdict(response: HttpResponse) -> str:
-    """ "vulnerable", "patched", "other server", "unnamed server" or "unknown"."""
+    """ "vulnerable", "patched", "other server", "unnamed server", "unnamed 416" (the
+    vulnerable answer from one) or "unknown" (Microsoft's, but neither marker)."""
     text = response.text
     if PATCHED in text:
         return "patched"
-    server = (response.header("server") or "").strip()
+    # A proxy can put its own header before the one from IIS.
+    server = " ".join(response.header_values("server")).strip()
     refused = response.status == 416 and VULNERABLE in text
-    if refused and not server:
-        return "unnamed server"
+    if not server:
+        return "unnamed 416" if refused else "unnamed server"
     if "microsoft" not in server.lower():
         return "other server"
     return "vulnerable" if refused else "unknown"
@@ -127,20 +134,21 @@ class HttpMs15034(Plugin):
         found = verdict(response)
         if found == "unknown":
             raise NoResult(f"Microsoft server answered {response.status} without either marker")
-        if found == "unnamed server":
+        if found == "unnamed 416":
             raise NoResult(
                 f"the server answered 416 {VULNERABLE}, as a vulnerable HTTP.sys does, but has "
-                "no Server header to tell it from Apache or nginx"
+                "no Server header to tell it from nginx"
             )
-        if found == "other server":
-            raise NothingFound(OTHER_SERVER)
+        if found in ("other server", "unnamed server"):
+            raise NothingFound(OTHER_SERVER if found == "other server" else UNNAMED_SERVER)
         if found != "vulnerable":
             return []
+        servers = ", ".join(response.header_values("server"))
         return [
             Observation(
                 summary=(
                     f"HTTP.sys answered 416 {VULNERABLE} to a Range ending at 2^64-1; a patched "
-                    f"server refuses the header (server: {response.header('server')})."
+                    f"server refuses the header (server: {servers})."
                 ),
                 excerpt=response.text[:300],
                 request=f"GET / with Range: {RANGE}",

@@ -356,6 +356,16 @@ async def test_a_clean_run_can_say_what_it_leaves_open() -> None:
     hidden = Site({"/": (416, {}, b"<h2>Requested Range Not Satisfiable</h2>")})
     status, detail, findings = await ask("http-ms15-034", hidden, 80)
     assert (status, findings) == ("no_result", []) and "no Server header" in detail
+    both = {"Server": "edge", "server": "Microsoft-IIS/8.5"}
+    iis = Site({"/": (416, both, b"Requested Range Not Satisfiable")})
+    _, _, [finding] = await ask("http-ms15-034", iis, 80)
+    assert "(server: edge, Microsoft-IIS/8.5)" in finding.evidence.summary
+    hidden = Site({"/": (200, {}, b"<html>welcome</html>")})
+    assert await ask("http-ms15-034", hidden, 80) == (
+        "ran",
+        "the web server does not say what it is (no Server header)",
+        [],
+    )
     welcome = {"couchdb": "Welcome", "version": "3.5.1"}
     closed = Site(
         {

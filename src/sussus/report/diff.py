@@ -78,6 +78,8 @@ brackets):
      on that other port either (otherwise the weakness just moved port);
    - ``smb-ms17-010`` got no further than the SMBv1 negotiation (a reset, say) in a
      scan whose ``smbv1-enabled`` found that the host speaks SMBv1;
+   - ``http-ms15-034`` met a web server that sends no ``Server`` header and gave neither
+     the vulnerable nor the patched answer: it can be the same IIS, with the header hidden;
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE), and as much of it as
      the older one did: "2.4" where the older scan read "2.4.48" (a shorter
@@ -180,10 +182,11 @@ S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
 
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
-the newer scan are new. One finding can be both: ``tls-cert-hostname-mismatch``
-is about one name, and its id does not say which. When the two scans have it for
-different names, the newer one is new and the older one is not re-tested
-[``name_not_checked``].
+the newer scan are new. One id can be in both: that of a certificate finding
+does not say which name it is for. When the two scans asked by different names,
+and it is a mismatch or another certificate, the newer one is new and the older
+one is not re-tested [``name_not_checked``]. A new certificate finding has its
+name as detail.
 """
 
 from __future__ import annotations
@@ -211,7 +214,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.versions import release_numbers
-from sussus.matching.windows import DIRECT_TESTS, NO_SMBV1, SMBV1_CHECK
+from sussus.matching.windows import DIRECT_TESTS, NO_SMBV1, SMBV1_CHECK, UNNAMED_SERVER
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -239,7 +242,7 @@ class DiffEntry:
     # The newer scan's copy for new/unchanged, the older scan's for closed/not re-tested.
     finding: Finding
     reason: str = ""  # reason code for closed / not re-tested (see the module docstring)
-    detail: str = ""
+    detail: str = ""  # of the reason; for a new certificate finding the name it is for
     previous: Finding | None = None  # unchanged: the older scan's copy
 
 
@@ -349,8 +352,12 @@ _ABOUT_A_NAME = frozenset(
         "tls-weak-key",
     }
 )
-# The one whose finding is the name itself (its id does not say which).
+# The ones whose finding is a certificate, which a server can choose by the name. The id
+# does not say which; for a mismatch the finding is the name itself.
 _NAME_MISMATCH = "tls-cert-hostname-mismatch"
+_CERTIFICATE_CHECKS = frozenset(
+    {_NAME_MISMATCH, "tls-cert-expired", "tls-cert-self-signed", "tls-weak-key"}
+)
 # Checks that ask the address, and follow a redirect or a script to the name as well.
 _FOLLOWS_A_NAME = frozenset(
     {"http-cors-misconfig", "http-insecure-cookie", "http-security-headers", "web-js-libraries"}
@@ -384,10 +391,11 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     entries: list[DiffEntry] = []
     for fid, finding in new_by_id.items():
         before = old_by_id.get(fid)
+        name = (finding.hostname or "") if finding.plugin_id in _CERTIFICATE_CHECKS else ""
         if before is None:
-            entries.append(DiffEntry(Change.NEW, finding))
-        elif names := _about_another_name(before, finding):
-            entries.append(DiffEntry(Change.NEW, finding))
+            entries.append(DiffEntry(Change.NEW, finding, detail=name))
+        elif names := about_another_name(before, finding):
+            entries.append(DiffEntry(Change.NEW, finding, detail=name))
             entries.append(
                 DiffEntry(Change.NOT_RETESTED, before, reason="name_not_checked", detail=names)
             )
@@ -473,6 +481,8 @@ def _gone(
             (r.host, r.plugin_id, r.detail) == (f.host, plugin_id, NO_SMBV1) for r in new.check_runs
         ) and any((g.host, g.plugin_id) == (f.host, SMBV1_CHECK) for g in new.findings):
             return not_retested("check_not_run", f"{NO_SMBV1}, but {SMBV1_CHECK} found SMBv1")
+        if run.detail == UNNAMED_SERVER:
+            return not_retested("check_not_run", run.detail)
         if (
             plugin_id == _COUCHDB
             and f.title in _COUCHDB_OPEN_TITLES
@@ -507,12 +517,16 @@ def _gone(
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
-def _about_another_name(before: Finding, after: Finding) -> str:
-    """The two names when both scans have a finding that is about a name, for different
-    ones; else empty. The id does not hold the name."""
-    if after.plugin_id != _NAME_MISMATCH or not before.hostname or not after.hostname:
+def about_another_name(before: Finding, after: Finding) -> str:
+    """The two names when findings with one id are about the certificates of two names; else
+    empty. A certificate that both names get is one finding (the excerpt says which
+    certificate it was), except that a mismatch is about the name itself."""
+    if after.plugin_id not in _CERTIFICATE_CHECKS or not before.hostname or not after.hostname:
         return ""
     if before.hostname == after.hostname:
+        return ""
+    same = before.evidence.excerpt == after.evidence.excerpt
+    if same and after.plugin_id != _NAME_MISMATCH:
         return ""
     return f"{before.hostname}; checked: {after.hostname}"
 
@@ -920,6 +934,8 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     if len(title) > _TITLE_CHARS:
         title = title[: _TITLE_CHARS - 3] + "..."
     line = f"  {rank} {f.severity.value:<8} {_where(f)}  {_clean(f.plugin_id)}  {title}"
+    if entry.change is Change.NEW and entry.detail:
+        line += f" ({_clean(entry.detail)})"
     if entry.change in (Change.CLOSED, Change.NOT_RETESTED):
         reason = _REASONS.get(entry.reason, _clean(entry.reason))
         detail = _clean(entry.detail)

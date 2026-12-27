@@ -16,7 +16,7 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
-from sussus.matching.windows import NO_SMBV1
+from sussus.matching.windows import NO_SMBV1, OTHER_SERVER, UNNAMED_SERVER
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
 from sussus.plugins_builtin import couchdb_no_auth
 from sussus.report import diff
@@ -1450,27 +1450,41 @@ class TestWindowsFindings:
         )  # fmt: skip
 
     def test_a_certificate_mismatch_for_another_name_is_another_finding(self) -> None:
-        def scan(which: str, name: str | None, check: str) -> ScanSnapshot:
-            f = finding(check, port=443).model_copy(update={"hostname": name})
+        def scan(which: str, name: str | None, check: str, cert: str) -> ScanSnapshot:
+            seen = Evidence(summary="seen", excerpt=cert)
+            f = finding(check, port=443).model_copy(update={"hostname": name, "evidence": seen})
             info = {"checks_enabled": True, "checked_names": {HOST: name}}
             runs = [run(check, port=443)]
             return snapshot(which, findings=[f], hosts=[host(443)], runs=runs, info=info)
 
-        def changes(before: str | None, after: str, check: str) -> list[tuple[Any, ...]]:
-            result = diff_scans(scan("old", before, check), scan("new", after, check))
+        def changes(
+            before: str | None, after: str, check: str, *certs: str
+        ) -> list[tuple[Any, ...]]:
+            old_cert, new_cert = certs or ("CN=x", "CN=x")
+            result = diff_scans(
+                scan("old", before, check, old_cert), scan("new", after, check, new_cert)
+            )
             return [(e.change, e.finding.hostname, e.reason, e.detail) for e in result.entries]
 
         mismatch = "tls-cert-hostname-mismatch"
-        assert changes("a.lab.test", "b.lab.test", mismatch) == [
-            (Change.NEW, "b.lab.test", "", ""),
+        another = [
+            (Change.NEW, "b.lab.test", "", "b.lab.test"),
             (Change.NOT_RETESTED, "a.lab.test", "name_not_checked",
              "a.lab.test; checked: b.lab.test"),
         ]  # fmt: skip
+        assert changes("a.lab.test", "b.lab.test", mismatch) == another
         same = [(Change.UNCHANGED, "b.lab.test", "", "")]
         assert changes("b.lab.test", "b.lab.test", mismatch) == same
         assert changes(None, "b.lab.test", mismatch) == same
-        # An expired certificate is expired under both names.
-        assert changes("a.lab.test", "b.lab.test", "tls-cert-expired") == same
+        for check in ("tls-cert-expired", "tls-cert-self-signed", "tls-weak-key"):
+            # One certificate for both names is one finding; one for each is two.
+            assert changes("a.lab.test", "b.lab.test", check) == same
+            assert changes("a.lab.test", "b.lab.test", check, "CN=a", "CN=b") == another
+            assert changes("b.lab.test", "b.lab.test", check, "CN=a", "CN=b") == same
+        assert changes("a.lab.test", "b.lab.test", "tls-weak-cipher", "RC4", "3DES") == same
+        old = scan("old", "a.lab.test", mismatch, "x")
+        text = render_diff_text(diff_scans(old, scan("new", "b.lab.test", mismatch, "x")))
+        assert "tls-cert-hostname-mismatch  A finding (b.lab.test)\n" in text
 
     @pytest.mark.parametrize("check", sorted(diff._FOLLOWS_A_NAME))
     def test_a_redirect_to_a_name_that_left_the_scope_is_not_followed(self, check: str) -> None:
@@ -1515,6 +1529,13 @@ class TestWindowsFindings:
             "check_not_run", "port closed; still reported on port 445",
         )  # fmt: skip
         assert gone(old, new("ran")).reason == "port_closed"
+
+    def test_a_server_that_hides_its_name_closes_no_ms15_034(self) -> None:
+        old = snapshot("old", findings=[finding("http-ms15-034", port=80)], hosts=[host(80)])
+        for detail, reason in ((UNNAMED_SERVER, "check_not_run"), (OTHER_SERVER, "check_ran")):
+            runs = [run("http-ms15-034", port=80, detail=detail)]
+            entry = gone(old, snapshot("new", hosts=[host(80)], runs=runs))
+            assert entry.reason == reason
 
     def test_eternalblue_is_not_closed_while_smbv1_is_still_found(self) -> None:
         old = snapshot("old", findings=[finding("smb-ms17-010", port=445)], hosts=[host(445)])

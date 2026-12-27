@@ -1083,7 +1083,7 @@ def test_program_versions_their_vulnerabilities_and_a_hidden_version() -> None:
     assert names(report)[TWIN] == ["Vaultwarden recognised"]
     # Still in the report's table of programs, without a version and what follows from one.
     twin = next(p for p in report["programs"] if p["host"] == TWIN)
-    assert (twin["name"], twin["version"], twin["matches"]) == ("Vaultwarden", None, 0)
+    assert (twin["name"], twin["version"], twin["matches"]) == ("Vaultwarden", None, None)
     diff = _diff("/work/engagement-products.yaml", first, second)
     changes = {
         (e["host"], e["finding_id"]): (e["change"], e["reason"], e["detail"])

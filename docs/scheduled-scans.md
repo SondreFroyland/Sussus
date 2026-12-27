@@ -81,10 +81,11 @@ Commands:
   (`held_back`). When the login works again, each of the host's SSH findings is compared with the
   last run whose login could judge that kind of finding, by the rules a diff uses to call one closed.
   A finding that a run held back does not count as known, so support that ends on a night without a
-  login is told by the next run that can log in, once. This holds for Linux hosts too. The same holds
-  for a host that was away, and
-  for `windows-openssh-outdated`, whose flaws a login tells. Its other findings are new when it
-  comes back, as for every check without a login.
+  login is told by the next run that can log in, once. This holds for Linux hosts too. The same
+  holds for a host that was away, and for `windows-openssh-outdated`, whose flaws a login tells. Its
+  other findings are new when it comes back, as for every check without a login. Nothing is held
+  back for a host where no login was due, such as an address that its name no longer leads to: what
+  the network says of it is news, told once.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs
     `--confirm-production`, a human decision per run);

@@ -104,7 +104,8 @@ was fully updated a minute ago. Open **Settings > Windows Update** (on Server Co
 | Server 2019, Server 2022, Windows 10 | 9.5.5.4 |
 | Server 2025, Windows 11 | 9.5.6.5 |
 
-A later month can give a higher number. **If the number is lower than in the table, the update has not
+If the server was running while the update was installed, restart the machine first: the old version stays
+until then. A later month can give a higher number. **If the number is lower than in the table, the update has not
 reached the server: do not go on.** That includes Windows 10 22H2 without Extended Security Updates. Only
 a machine with hotpatching can show a lower number and still have the fix; check there that the month's
 hotpatch is installed.

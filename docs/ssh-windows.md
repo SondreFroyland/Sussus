@@ -50,8 +50,8 @@ the Windows client with long support. Server Core is Windows Server without a de
 customer's own update server. Ordinary updates, hotpatches and baselines are explained in 5.1.
 
 **Releases.** The rule was tested on eight: Server 2016, 2019, 2022 and 2025, Windows 10 22H2, and
-Windows 11 24H2, 25H2 and 26H2. Windows 10 LTSC, Windows 11 23H2 and 26H1 use the same data and
-are tested in W2. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
+Windows 11 24H2, 25H2 and 26H2. In W2 it was also tested on Windows 10 LTSC (2016, 2019 and 2021)
+and Windows 11 23H2 and 26H1, for ordinary updates. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
 releases (1709 to 20H2, and 23H2). For any other build the report says that the release is not known.
 
 **Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server of
@@ -180,8 +180,8 @@ The rules that follow from the documents (counts in `docs/data-sources.md`):
 - **No licence is stated for the data.** The operator downloads it. Sussus ships none of it,
   except a small slice in its tests, as for its other sources. Question 2.
 
-Stored: about 49,000 rows (release, CVE, kind, build, KB, month, Microsoft's component name) for
-the eight releases, plus .NET's, in a new table, vulndb schema 4. `api.msrc.microsoft.com` joins
+Stored: 157,440 rows in December 2026, one per release, processor, document, CVE, kind, build and
+KB, with the month and Microsoft's component name, in a new table, vulndb schema 4. `api.msrc.microsoft.com` joins
 the hosts `db sync` may contact.
 
 ## 5. The rule
@@ -526,7 +526,9 @@ to find.
 - Domain accounts, domain controllers, and a password instead of a key. Some domain accounts
   cannot log in with a key since Microsoft's January 2026 updates (an open issue in their OpenSSH
   project).
-- A pending restart on Windows Server. On Windows 11 a standard account sees it.
+- A real host that lacks updates. GitHub's machines were up to date in December 2026, and Sussus and
+  Microsoft's own update agent agreed on that.
+- The version of Windows' own OpenSSH server after the restart that its update asks for.
 - A real login on Windows 10, Server 2016 and Server 2019. For the two servers the registry was
   read from container images.
 - Adding the OpenSSH server on a host that gets its updates from WSUS.

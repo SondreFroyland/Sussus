@@ -211,7 +211,7 @@ finding. `windows-update-missing` (`via` `ssh:win-build`) and `windows-dotnet-mi
 `ssh:win-packages`) are one finding per host each, with every missing CVE in `cve`, the exploited
 ones first and then by EPSS. `windows-openssh-outdated` stands on the server's port and needs no login.
 
-The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW and WU in
+The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, WU and SE in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
 `command_failed`, `no_database`, `support_not_judged`, `kernel_not_matched`, `module_not_checked`,
 `upstream_not_checked`, `superseded_by_distribution`, `config_not_checked`, `updates_not_judged`,
@@ -219,8 +219,9 @@ The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW and WU in
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
 A guess from the network (`windows-kev`, `windows-kev-other`) that the newer login answered closes with
-`login_showed_fix`, `other_release` or `replaced` (the CVE is in the host's own finding). One that is
-new because the newer login failed or did not read enough has the reason `answered_before`. So has a
+`login_showed_fix`, `other_release` or `replaced` (the CVE is in the host's own finding). A
+`windows-kev` guess whose flaw a direct test found, such as `smb-ms17-010`, also closes with `replaced`.
+One that is new because the newer login failed or did not read enough has the reason `answered_before`. So has a
 `windows-eol` that is new because the newer login did not see the Extended Security Updates that the
 older one saw.
 

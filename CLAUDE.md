@@ -339,7 +339,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   Phase W2 (decision log "Windows hosts over SSH: missing updates"): source `msrc` (vulndb schema 4),
   rule `matching/windows_update.py` (ordinary, hotpatched), findings `windows-update-missing`,
   `windows-dotnet-missing` (`matching/windows_missing.py`) and `windows-openssh-outdated` (no login
-  needed), guesses answered by the login (`matching.answered`), diff rule WU. @@W2CLAUDE@@
+  needed), guesses answered by the login (`matching.answered`), diff rule WU.
+  A scheduled scan holds a finding back only where a login was due (`_login_due`). Run on the same three
+  machines 2026-12-27 with a real `db sync`: agreed with Microsoft's update agent, but none of them lacked
+  an update; not on a hotpatched host. An updated OpenSSH server needs a restart of the host.
   Next: W3 (lab host .188, weekly check). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.

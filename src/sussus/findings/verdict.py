@@ -17,9 +17,10 @@ The suggestion, first rule that applies:
    stopped early, a check reached a service but could not tell (``no_result``)
    or failed (``error``), the checks or a web application's tests did not run to
    their end or the checks were turned off (``report.verdict.scan_stage_gaps``), or
-   the engagement's ``ssh`` section names the host and the login did not happen, the
-   run did not finish, or the packages read were compared with nothing: no
-   vulnerability database, or no advisories for the distribution
+   the engagement's ``ssh`` section names the host and the login did not happen,
+   the run did not finish, the packages read were compared with nothing (no
+   vulnerability database, or no advisories for the distribution), or the host
+   runs Windows, where nothing judges yet which updates are missing
    (``ssh.inventory.ssh_gaps``).
    A host that could not be fully checked is never called "most likely not
    vulnerable".

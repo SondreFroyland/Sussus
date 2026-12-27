@@ -13,6 +13,7 @@ import pytest
 from markupsafe import escape
 
 from sussus.discovery.models import Host
+from sussus.engagement.ssh import SshPlatform
 from sussus.findings.models import CheckRun
 from sussus.plugins.engine import HostResult
 from sussus.report.exports import report_to_dict
@@ -24,6 +25,7 @@ from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
 from tests.helpers import NOW, FakeSshConnection
 from tests.unit.test_runner_ssh import DEBIAN, FIXTURES, Harness
+from tests.unit.test_ssh_windows import recorded
 
 ADDRESS = "10.20.0.5"
 # Everything Sussus has a source for is older than what the host has installed.
@@ -64,13 +66,14 @@ async def scanned(
     answers: dict[str, object] = DEBIAN,  # type: ignore[assignment]
     *,
     checks: bool = True,
+    platform: SshPlatform = "posix",
 ) -> Harness:
     """One host, scanned, logged in to and matched, as ``sussus scan`` does it."""
     h = Harness(tmp_path, up=[ADDRESS])
     h.match = False  # finalize_findings does it here
     h.checks = clean if checks else None
     h.store.update_scan_info(h.scan_id, checks_enabled=checks)
-    h.connect = lambda ip: FakeSshConnection(answers)
+    h.connect = lambda ip: FakeSshConnection(answers, platform=platform)
     summary = await h.run()
     assert summary.status == "completed" and h.ssh_tasks() == {ADDRESS: "done"}
     path = tmp_path / "vulndb.sqlite"
@@ -181,3 +184,21 @@ async def test_a_package_list_cut_short_stays_an_unfinished_run(
     for lang in LANGUAGES:
         *_, updates = report_parts(h, lang)
         assert t(lang, f"ssh_gap_{reason}") in updates
+
+
+@pytest.mark.parametrize("database", [no_database, empty, debian, damaged])
+async def test_a_windows_host_keeps_its_own_reason(
+    tmp_path: Path, database: Callable[[Path], None]
+) -> None:
+    """Nothing judges yet which updates it misses, with or without a database."""
+    h = await scanned(tmp_path, database, recorded("server2025"), platform="windows")
+    assert h.assessment() == {
+        ADDRESS: ("somewhat_vulnerable", [("ssh_incomplete", ("windows_updates",))])
+    }
+    for lang in LANGUAGES:
+        gaps, level, updates = report_parts(h, lang)
+        reason = t(lang, "ssh_gap_windows_updates")
+        assert reason in gaps and reason in level
+        assert t(lang, "ssh_windows_updates") in updates
+        for code in ("no_database", "matching_not_run", "no_advisory_source", "no_advisory_data"):
+            assert t(lang, f"ssh_gap_{code}") not in gaps + level + updates

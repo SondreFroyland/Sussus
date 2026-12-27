@@ -34,6 +34,7 @@ from tests.helpers import (
     match_packages,
 )
 from tests.unit.test_runner import FakeScanner
+from tests.unit.test_ssh_windows import recorded
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
 HOST_KEY = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
@@ -296,24 +297,32 @@ async def test_module_streams_not_read_are_a_gap(
     assert h.gaps() == ([] if gap is None else [("10.20.0.2", "ssh_incomplete", gap)])
 
 
-async def test_a_windows_host_is_a_result_without_findings(tmp_path: Path) -> None:
-    h = Harness(tmp_path, up=["10.20.0.2"], level="config")
+async def test_windows_hosts_are_results(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=["10.20.0.2", "10.20.0.3"], level="config")
+    windows = recorded("server2025")
 
-    def windows(ip: str) -> FakeSshConnection:
-        raise SshFailure("windows_not_supported")
+    def connect(ip: str) -> FakeSshConnection:
+        if ip == "10.20.0.3":
+            raise SshFailure("account_refused", "Connection lost")
+        return FakeSshConnection(windows, platform="windows")
 
-    h.connect = windows
+    h.connect = connect
     summary = await h.run()
-    # A result, not a failure: not among the tasks that did not finish.
-    assert summary.status == "completed" and h.ssh_tasks() == {"10.20.0.2": "done"}
-    (record,) = h.store.ssh_hosts(h.scan_id)
-    assert record["status"] == "windows_not_supported" and record["commands"] == []
+    # A refused account is a result, not a failure: the login is not tried again.
+    assert summary.status == "completed"
+    assert h.ssh_tasks() == {"10.20.0.2": "done", "10.20.0.3": "done"}
+    stored = {r["host"]: r for r in h.store.ssh_hosts(h.scan_id)}
+    assert stored["10.20.0.2"]["windows"]["build"] == 26100
+    assert stored["10.20.0.2"]["platform"] == "windows"
+    assert stored["10.20.0.3"]["status"] == "account_refused"
+    # Level config judged nothing: no sshd_config finding, and none to close.
     assert h.store.findings(h.scan_id) == []
-    assert any("ssh login not done (windows_not_supported)" in n for n in summary.notes)
-    # Nothing was read there, which the assessment says.
-    assert h.assessment()["10.20.0.2"] == (
-        "somewhat_vulnerable", [("ssh_no_login", ("windows_not_supported",))]
-    )  # fmt: skip
+    assert len(h.backend.ssh_logins) == 2
+    # Nothing judged the missing updates, which the assessment says.
+    assert h.assessment() == {
+        "10.20.0.2": ("somewhat_vulnerable", [("ssh_incomplete", ("windows_updates",))]),
+        "10.20.0.3": ("somewhat_vulnerable", [("ssh_no_login", ("account_refused",))]),
+    }
 
 
 async def test_a_host_not_read_to_the_end_is_never_most_likely_not_vulnerable(

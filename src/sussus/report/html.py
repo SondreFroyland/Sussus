@@ -183,7 +183,13 @@ def render_html(report: ReportData) -> str:
         "verdicts": _verdicts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
-        "ssh_sudo": any(r["sudo"] for r in ssh_rows),
+        # What was done on Linux hosts is told only when there is one, and how packages
+        # are matched only when some host's were.
+        "ssh_matching": any(r["advisory_data"] and not r["windows"] for r in ssh_rows),
+        "ssh_config_text": any(r["config"] and not r["windows"] for r in ssh_rows),
+        "ssh_sudo_text": any(r["sudo"] and not r["windows"] for r in ssh_rows),
+        "ssh_windows": any(r["windows_read"] for r in ssh_rows),
+        "ssh_windows_eol": any(r["windows_read"] and r["judged"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
@@ -815,6 +821,8 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "kernel": _text(kernel.get("release")),
                 "packages": len(packages) if isinstance(packages, list) else 0,
                 "complete": bool(record.get("inventory_complete")),
+                "windows": record.get("platform") == "windows",
+                "windows_read": bool(record.get("windows")),
                 "commands": ", ".join(
                     _text(c.get("id"))
                     + (
@@ -826,6 +834,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 ),
                 "notes": [_text(n) for n in record.get("notes") or []]
                 + [_text(n) for n in matching.get("notes") or []],
+                "judged": bool(matching),  # Windows: the end of support, with a database
                 # What matching against the distribution's advisories did (S2).
                 "advisory_data": status == LOGGED_IN and unmatched is None,
                 "unmatched": "" if unmatched is None else label(lang, "ssh_gap", unmatched),

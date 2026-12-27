@@ -207,9 +207,9 @@ _EN: dict[str, str] = {
     ),
     "gaps_ssh": (
         "The engagement lists the hosts below for SSH login, but the authenticated scan of them "
-        "did not happen, did not finish, or had nothing to compare the installed packages with. "
-        "Missing security updates and other weaknesses that only show from inside a host may "
-        "have been missed there."
+        "did not happen, did not finish, had nothing to compare the installed packages with, "
+        "or does not check everything yet. Missing security updates and other weaknesses that "
+        "only show from inside a host may have been missed there."
     ),
     "gaps_web_off": (
         "The engagement asks for web application testing (level {level}), but the scan profile "
@@ -413,6 +413,18 @@ _EN: dict[str, str] = {
     "pkg_top": "Ranked highest",
     "pkg_folded": "{n} more package updates on {host}",
     "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
+    "ssh_windows_updates": "missing updates are not checked on Windows yet",
+    "ssh_windows_text": (
+        "On a Windows host Sussus read the build, the update revision, the installation type, the "
+        "edition, the names of the update packages, the .NET Framework version, whether Windows' "
+        "own SSH server is installed and the sign of a pending restart, all from the registry. "
+        "Which security updates are missing is not judged yet: no finding here does not mean that "
+        "the host is up to date."
+    ),
+    "ssh_windows_eol": (
+        "The end of support was judged for the edition; where that could not be done, the host's "
+        "notes say why."
+    ),
     "ssh_matching": (
         "Installed packages were matched against the distribution's own advisories for the "
         "host's release (Debian DSA/DLA and security tracker, Ubuntu USN and CVE tracker, "
@@ -432,7 +444,9 @@ _EN: dict[str, str] = {
     ),
     "ssh_traces": (
         "A login leaves records on the host: the account, source address and key "
-        "fingerprint in auth.log or secure, and entries in wtmp and lastlog."
+        "fingerprint in auth.log or secure, and entries in wtmp and lastlog. On Windows they are "
+        "in the event logs (OpenSSH, Security), and the account's first login creates its profile "
+        "folder."
     ),
     "ssh_status_ok": "logged in",
     "ssh_status_auth_failed": "authentication failed",
@@ -443,11 +457,19 @@ _EN: dict[str, str] = {
     "ssh_status_protocol_error": "SSH protocol error",
     "ssh_status_credential_unavailable": "credential not available (agent key missing)",
     "ssh_status_refused": "login not permitted (scope or time window)",
-    "ssh_status_windows_not_supported": "Windows host, not supported yet (no login)",
+    "ssh_status_account_refused": (
+        "Windows dropped the login: probably the account is disabled, expired or not allowed to "
+        'log on over the network (the server\'s OpenSSH log then says "unable to resolve user")'
+    ),
+    "ssh_status_windows_not_supported": (
+        "Windows host: the Sussus version that ran this scan did not log in to Windows"
+    ),
     "ssh_status_ssh_port_closed": "SSH port not open",
     "ssh_status_ambiguous_target": "named by two ssh targets (no login)",
     "ssh_gap_package_list": "package list not read, or only in part",
     "ssh_gap_module_streams": "module streams not read, so module packages were not checked",
+    "ssh_gap_windows_inventory": "the Windows version or the list of updates not read in full",
+    "ssh_gap_windows_updates": "Sussus logged in, but missing Windows updates are not checked yet",
     "ssh_gap_no_result": "no result recorded",
     "ssh_gap_no_database": "no vulnerability database was used for this scan",
     "ssh_gap_matching_not_run": "the comparison with the advisories did not run",
@@ -601,6 +623,7 @@ _EN: dict[str, str] = {
     "reason_host_key_unverified": "The host key could not be verified in the new scan",
     "reason_command_failed": "The command the finding rests on did not complete",
     "reason_no_database": "The new scan had no advisory data for the host's release",
+    "reason_support_not_judged": "The new scan could not judge the host's end of support",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
     "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
     "reason_superseded_by_distribution": "The distribution's own advisory now covers the package",
@@ -815,9 +838,10 @@ _NB: dict[str, str] = {
     ),
     "gaps_ssh": (
         "Vertene nedenfor er oppført for SSH-innlogging i oppdraget, men den autentiserte "
-        "skanningen av dem ble ikke gjort, ble ikke fullført eller hadde ingenting å "
-        "sammenligne de installerte pakkene med. Manglende sikkerhetsoppdateringer og andre "
-        "svakheter som bare synes fra innsiden av en vert, kan ha blitt oversett der."
+        "skanningen av dem ble ikke gjort, ble ikke fullført, hadde ingenting å sammenligne "
+        "de installerte pakkene med, eller kontrollerer ikke alt ennå. Manglende "
+        "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, "
+        "kan ha blitt oversett der."
     ),
     "gaps_web_off": (
         "Oppdraget ber om testing av webapplikasjoner (nivå {level}), men skannmalen {profile} "
@@ -1024,6 +1048,18 @@ _NB: dict[str, str] = {
     "pkg_top": "Rangert høyest",
     "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
     "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
+    "ssh_windows_updates": "manglende oppdateringer kontrolleres ikke på Windows ennå",
+    "ssh_windows_text": (
+        "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
+        "installasjonstypen, utgaven, navnene på oppdateringspakkene, .NET Framework-versjonen, "
+        "om Windows' egen SSH-server er installert og tegnet på en ventende omstart, alt fra "
+        "registeret. Hvilke sikkerhetsoppdateringer som mangler, vurderes ikke ennå: at det ikke "
+        "er funn her, betyr ikke at maskinen er oppdatert."
+    ),
+    "ssh_windows_eol": (
+        "Slutt på støtte ble vurdert for utgaven; der det ikke lot seg gjøre, står årsaken i "
+        "vertens merknader."
+    ),
     "ssh_matching": (
         "Installerte pakker ble sammenlignet med distribusjonens egne sikkerhetsvarsler for "
         "vertens versjon (Debian DSA/DLA og security tracker, Ubuntu USN og CVE-tracker, "
@@ -1042,7 +1078,9 @@ _NB: dict[str, str] = {
     ),
     "ssh_traces": (
         "En innlogging etterlater spor på verten: konto, kildeadresse og nøkkelfingeravtrykk "
-        "i auth.log eller secure, og oppføringer i wtmp og lastlog."
+        "i auth.log eller secure, og oppføringer i wtmp og lastlog. På Windows står de i "
+        "hendelsesloggene (OpenSSH, Security), og kontoens første innlogging oppretter "
+        "profilmappen dens."
     ),
     "ssh_status_ok": "logget inn",
     "ssh_status_auth_failed": "autentisering feilet",
@@ -1053,11 +1091,22 @@ _NB: dict[str, str] = {
     "ssh_status_protocol_error": "feil i SSH-protokollen",
     "ssh_status_credential_unavailable": "legitimasjon ikke tilgjengelig (agentnøkkel mangler)",
     "ssh_status_refused": "innlogging ikke tillatt (scope eller tidsvindu)",
-    "ssh_status_windows_not_supported": "Windows-maskin, støttes ikke ennå (ingen innlogging)",
+    "ssh_status_account_refused": (
+        "Windows brøt innloggingen: trolig er kontoen deaktivert, utløpt eller nektet pålogging "
+        "over nettverket (serverens OpenSSH-logg sier da «unable to resolve user»)"
+    ),
+    "ssh_status_windows_not_supported": (
+        "Windows-maskin: Sussus-versjonen som kjørte skanningen, logget ikke inn på Windows"
+    ),
     "ssh_status_ssh_port_closed": "SSH-porten er ikke åpen",
     "ssh_status_ambiguous_target": "nevnt av to ssh-mål (ingen innlogging)",
     "ssh_gap_package_list": "pakkelisten ble ikke lest, eller bare delvis",
     "ssh_gap_module_streams": "modulstrømmene ble ikke lest, så modulpakker ble ikke sjekket",
+    "ssh_gap_windows_inventory": "Windows-versjonen eller listen over oppdateringer ble ikke lest "
+    "i sin helhet",
+    "ssh_gap_windows_updates": (
+        "Sussus logget inn, men manglende Windows-oppdateringer kontrolleres ikke ennå"
+    ),
     "ssh_gap_no_result": "ikke noe resultat registrert",
     "ssh_gap_no_database": "ingen sårbarhetsdatabase ble brukt i denne skanningen",
     "ssh_gap_matching_not_run": "sammenligningen med sikkerhetsvarslene ble ikke kjørt",
@@ -1215,6 +1264,7 @@ _NB: dict[str, str] = {
     "reason_host_key_unverified": "Vertsnøkkelen kunne ikke kontrolleres i den nye skanningen",
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
     "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
+    "reason_support_not_judged": "Den nye skanningen kunne ikke avgjøre om støtten er slutt",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
     "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",
     "reason_superseded_by_distribution": "Distribusjonens egen advisory dekker nå pakken",
@@ -1301,6 +1351,8 @@ def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | N
         return f"{text}: {'; '.join(stage_status_text(lang, e) for e in reason.examples)}"
     if reason.key == "ssh_no_login":
         return f"{text}: {'; '.join(label(lang, 'ssh_status', e) for e in reason.examples)}"
+    if reason.examples == ("windows_updates",):  # the run itself was whole
+        return _ssh_gap_text(lang, "windows_updates")
     if reason.key in ("ssh_incomplete", "ssh_not_matched"):
         return f"{text}: {'; '.join(_ssh_gap_text(lang, e) for e in reason.examples)}"
     examples = [(names or {}).get(e, e) for e in reason.examples]

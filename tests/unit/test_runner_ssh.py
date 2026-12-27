@@ -555,3 +555,188 @@ async def test_a_scan_an_older_version_began_is_resumed_with_every_name(tmp_path
     assert resumed.status == "completed" and resumed.pending == 0
     assert h.scanner.scanned == [(ADDRESS, WEB)]
     login_done(h)
+
+
+# -- a resume after DNS has changed -----------------------------------------------------
+
+OTHER = "10.20.0.6"
+REMOTE, REMOTE_NEW = "10.30.0.5", "10.30.0.6"  # in scope through the name only
+
+
+async def stop_in_the_checks(h: Harness) -> None:
+    """The operator stops the scan during the checks: the logins are still to come."""
+
+    async def stopping(host: Host) -> HostResult:
+        h.stop.set()
+        await asyncio.sleep(60)
+        raise AssertionError("not cancelled")
+
+    async def done(host: Host) -> HostResult:
+        return HostResult()
+
+    h.checks = stopping
+    assert (await h.run()).status == "interrupted"
+    assert h.backend.ssh_logins == [] and set(h.ssh_tasks().values()) == {"pending"}
+    h.checks = done
+
+
+async def resume(h: Harness, dns: dict[str, list[str]]) -> ScanSummary:
+    h.stop, h.backend.dns = asyncio.Event(), dns
+    return await h.run(resume=True)
+
+
+def task(h: Harness, stage: str, address: str) -> tuple[str, str]:
+    (found,) = [t for t in h.store.tasks(h.scan_id) if (t.stage, t.target) == (stage, address)]
+    return found.status, found.detail
+
+
+@pytest.mark.parametrize("scope", [[NET, DB], [DB]], ids=["network in scope", "name only"])
+@pytest.mark.parametrize("dns", [{}, {DB: [ADDRESS]}], ids=["DNS fails", "DNS answers"])
+async def test_a_resume_logs_in_once_whether_dns_answers_or_not(
+    tmp_path: Path, scope: list[str], dns: dict[str, list[str]]
+) -> None:
+    address = ADDRESS if NET in scope else REMOTE
+    dns = {name: [address] for name in dns}
+    h = Harness(tmp_path, up=[address], hosts=[DB], include=scope, dns={DB: [address]})
+    await stop_in_the_checks(h)
+    summary = await resume(h, dns)
+    assert summary.status == "completed" and summary.pending == 0
+    assert h.backend.ssh_logins == [(address, 22, "scan", "ops")]
+    assert h.ssh_tasks() == {address: "done"} and h.gaps() == []
+    assert h.scanner.scanned == [(address, DB)]  # not port-scanned again
+    assert [host.hostnames for host in summary.hosts] == [(DB,)]
+    used = f"{DB}: does not resolve; used as resolved earlier in the scan ({address})"
+    assert (used in summary.notes) == (not dns)
+
+
+async def test_resumes_without_dns_and_then_with_it_never_log_in_twice(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[ADDRESS], hosts=[DB], include=[NET, DB], dns={DB: [ADDRESS]})
+    await stop_in_the_checks(h)
+    for dns in ({}, {}, {}, {DB: [ADDRESS]}):
+        assert (await resume(h, dns)).status == "completed"
+    assert h.scanner.scanned == [(ADDRESS, DB)]
+    login_done(h)
+
+
+async def test_a_moved_name_logs_in_at_its_new_address_only(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[ADDRESS, OTHER], hosts=[DB], include=[NET, DB], dns={DB: [ADDRESS]})
+    await stop_in_the_checks(h)
+    summary = await resume(h, {DB: [OTHER]})
+    assert summary.status == "completed" and summary.pending == 0
+    assert h.backend.ssh_logins == [(OTHER, 22, "scan", "ops")]
+    # The old address is in scope by itself: its checks go on, without the name.
+    assert task(h, "checks", ADDRESS)[0] == "done"
+    assert task(h, "ssh", ADDRESS) == (
+        "skipped",
+        f"no ssh.targets entry names this host any more ({DB} no longer resolves to it)",
+    )
+    assert {x.address: x.hostnames for x in summary.hosts} == {ADDRESS: (), OTHER: (DB,)}
+    assert h.gaps() == [(ADDRESS, "ssh_incomplete", "no_result")]
+    assert f"{DB}: resolved to {ADDRESS} earlier in the scan, now to {OTHER}" in summary.notes
+    (moved,) = h.records("name_moved")
+    assert (moved["hostname"], moved["left"], moved["now"]) == (DB, [ADDRESS], [OTHER])
+
+
+@pytest.mark.parametrize("now", [[REMOTE_NEW], ["203.0.113.5"]], ids=["moved", "out of scope"])
+async def test_the_old_address_of_a_moved_name_is_not_touched(
+    tmp_path: Path, now: list[str]
+) -> None:
+    # Only the name is in scope. The guard would allow the old address with it, but the
+    # address may belong to another machine by now.
+    h = Harness(tmp_path, up=[REMOTE, REMOTE_NEW], hosts=[DB], include=[DB], dns={DB: [REMOTE]})
+    await stop_in_the_checks(h)
+    checked: list[str] = []
+
+    async def checks(host: Host) -> HostResult:
+        checked.append(host.address)
+        return HostResult()
+
+    h.checks = checks
+    new = [a for a in now if a == REMOTE_NEW]
+    summary = await resume(h, {DB: now})
+    assert summary.status == "completed" and summary.pending == 0
+    assert [ip for ip, *_ in h.backend.ssh_logins] == checked == new
+    assert h.scanner.scanned == [(a, DB) for a in (REMOTE, *new)]
+    reason = f"denied: not listed in scope.include ({DB} no longer resolves to it)"
+    assert task(h, "checks", REMOTE) == task(h, "ssh", REMOTE) == ("skipped", reason)
+    assert (REMOTE, "ssh_incomplete", "no_result") in h.gaps()
+
+
+async def test_a_name_that_moved_before_the_port_scan_is_not_scanned_there(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[REMOTE, REMOTE_NEW], hosts=[DB], include=[DB], dns={DB: [REMOTE]})
+    h.scanner.block[REMOTE] = asyncio.Event()
+    started = h.scanner.started.setdefault(REMOTE, asyncio.Event())
+    run = asyncio.create_task(h.run())
+    await started.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+    del h.scanner.block[REMOTE]
+
+    # Stopped again after the lookup: the move is remembered when DNS then fails.
+    h.stop, h.backend.dns = asyncio.Event(), {DB: [REMOTE_NEW]}
+    h.scanner.block[REMOTE_NEW] = asyncio.Event()
+    started = h.scanner.started.setdefault(REMOTE_NEW, asyncio.Event())
+    run = asyncio.create_task(h.run(resume=True))
+    await started.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+    del h.scanner.block[REMOTE_NEW]
+
+    assert (await resume(h, {})).status == "completed"
+    assert h.scanner.scanned == [(REMOTE_NEW, DB)]
+    assert h.backend.ssh_logins == [(REMOTE_NEW, 22, "scan", "ops")]
+    assert task(h, "ports", REMOTE)[0] == "skipped"
+
+
+async def test_a_login_cut_off_by_the_stop_is_not_redone_where_the_name_was(tmp_path: Path) -> None:
+    h = Harness(tmp_path, up=[ADDRESS, OTHER], hosts=[DB], include=[NET, DB], dns={DB: [ADDRESS]})
+    blocking = Blocking()
+    h.connect = lambda ip: blocking
+    run = asyncio.create_task(h.run())
+    await blocking.started.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+    h.connect = lambda ip: FakeSshConnection(DEBIAN)
+    assert (await resume(h, {DB: [OTHER]})).status == "completed"
+    assert [ip for ip, *_ in h.backend.ssh_logins] == [ADDRESS, OTHER]
+
+
+async def test_a_host_read_before_its_name_moved_is_not_logged_in_to_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two listed machines: one is finished at the stop, the other is not.
+    h = Harness(
+        tmp_path, up=[ADDRESS, OTHER], hosts=[DB, WEB], include=[NET, DB, WEB],
+        dns={DB: [ADDRESS], WEB: [OTHER]},
+    )  # fmt: skip
+    blocking = Blocking()
+    h.connect = lambda ip: blocking if ip == OTHER else FakeSshConnection(DEBIAN)
+    finished, mark = asyncio.Event(), h.store.mark_task
+
+    def marking(scan_id: str, target: str, stage: str, *rest: Any) -> None:
+        mark(scan_id, target, stage, *rest)
+        if (target, stage) == (ADDRESS, STAGE_SSH):
+            finished.set()
+
+    monkeypatch.setattr(h.store, "mark_task", marking)
+    run = asyncio.create_task(h.run())
+    await blocking.started.wait()
+    await finished.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+    h.connect = lambda ip: FakeSshConnection(DEBIAN)
+    # The two names swap addresses. The entry still names both machines.
+    assert (await resume(h, {DB: [OTHER], WEB: [ADDRESS]})).status == "completed"
+    assert sorted(ip for ip, *_ in h.backend.ssh_logins) == [ADDRESS, OTHER, OTHER]
+    assert h.gaps() == []
+
+
+async def test_a_task_an_older_version_left_without_its_name_is_finished(tmp_path: Path) -> None:
+    # Its resume without DNS scanned the host again and dropped the name.
+    h = Harness(tmp_path, up=[ADDRESS], hosts=[DB], include=[NET, DB], dns={DB: [ADDRESS]})
+    await stop_in_the_checks(h)
+    (host,) = h.store.hosts(h.scan_id)
+    h.store.save_host(h.scan_id, host.model_copy(update={"hostnames": ()}))
+    h.store.update_scan_info(h.scan_id, resolved_names={})
+    assert (await resume(h, {})).status == "completed"
+    login_done(h)

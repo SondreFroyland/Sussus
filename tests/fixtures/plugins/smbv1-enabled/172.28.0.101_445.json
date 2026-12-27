@@ -29,10 +29,29 @@
    "result": {
     "smb-protocols": "dialects: 210 300 302 311"
    }
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "AAAAJQ=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 37,
+     "data": "/1NNQnIAAAAAiANAAAAAAAAAAAAAAAAAAABTUwAAAQAB//8AAA=="
+    }
+   ]
   }
  ],
  "expect": {
   "observations": 0,
-  "note": "NSE result transplanted: the live scan recorded {} because the framework drops <hostscript> output (smb-protocols and smb2-security-mode are hostrule scripts). The text is the real output of Nmap 7.93 run directly in the lab against this host with the framework's options, passed through sanitize_text. Hardened twin: server min protocol = SMB2_10."
+  "note": "NSE result transplanted: the live scan recorded {} because the framework drops <hostscript> output (smb-protocols and smb2-security-mode are hostrule scripts). The text is the real output of Nmap 7.93 run directly in the lab against this host with the framework's options, passed through sanitize_text. Hardened twin: server min protocol = SMB2_10. The check's own negotiate request and the refusal are TRANSPLANTED from 10.99.0.4_445-negotiate.json (Samba 4.19.5, server min protocol = SMB2_02), as the check sends it since 2026-12-26 when the list has no SMBv1."
  }
 }

@@ -269,3 +269,73 @@ async def test_a_stopped_target_keeps_its_forms_across_resume(tmp_path: Path) ->
         "/shop/feedback",
     ]
     assert forms["submitted"] == 3
+
+
+# -- a resume after DNS has changed -----------------------------------------------------
+
+FOUND = "http://10.20.0.5/"
+
+
+async def _stopped_at(h: Harness, label: str) -> None:
+    stage, web = BlockingStage(h.web, label), h.web
+    h.web = stage
+    run = asyncio.create_task(h.run())
+    await stage.started.wait()
+    h.stop.set()
+    assert (await run).status == "interrupted"
+    h.stop, h.web = asyncio.Event(), web
+
+
+def _web_tasks(h: Harness) -> dict[str, tuple[str, str]]:
+    return {t.key: (t.status, t.detail) for t in h.store.tasks(h.scan_id) if t.stage == STAGE_WEB}
+
+
+async def test_a_found_service_is_closed_when_the_resume_learns_its_listed_name(
+    tmp_path: Path,
+) -> None:
+    # The name did not resolve at first, so the service was queued by its address too.
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.5"])
+    dns, h.backend.dns = h.backend.dns, {}
+    await _stopped_at(h, FOUND)
+    assert _web_tasks(h)[FOUND][0] == "pending"
+
+    h.backend.dns = dns
+    summary = await h.run(resume=True)
+    assert summary.status == "completed" and summary.pending == 0
+    # Done, not skipped: the listed target's own task says how the service was tested.
+    assert _web_tasks(h)[FOUND] == ("done", f"covered by the listed target {LISTED}")
+    assert {r.headers["host"] for r in h.backend.http_requests} <= {"www.lab.test"}
+
+
+async def test_a_web_target_whose_name_does_not_resolve_on_the_resume_is_closed(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.5"])
+    await _stopped_at(h, LISTED)
+    h.backend.dns = {}
+    assert (await h.run(resume=True)).status == "completed"
+    assert _web_tasks(h) == {LISTED: ("skipped", "does not resolve")}
+    assert h.backend.http_requests == []
+
+
+async def test_a_listed_name_that_moved_no_longer_covers_the_old_address(tmp_path: Path) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.5", "10.20.0.6"])
+    await _stopped_at(h, LISTED)
+    h.backend.dns = {"www.lab.test": ["10.20.0.6"]}
+    assert (await h.run(resume=True)).status == "completed"
+    tasks = _web_tasks(h)
+    # The service at the old address is one found by its address now. The one at the new
+    # address was queued before the name came to it.
+    assert {label: status for label, (status, _) in tasks.items()} == {
+        LISTED: "done", FOUND: "done", "http://10.20.0.6/": "done",
+    }  # fmt: skip
+
+
+async def test_a_queued_service_the_scan_no_longer_has_is_closed(tmp_path: Path) -> None:
+    h = Harness(tmp_path, PASSIVE, up=["10.20.0.2"])
+    gone = "http://10.20.0.2:8080/"
+    h.store.add_tasks(h.scan_id, [("10.20.0.2", STAGE_WEB, gone)])
+    summary = await h.run()
+    assert summary.status == "completed"
+    assert _web_tasks(h)[gone] == ("skipped", "no longer a web target of this scan")
+    assert f"web target {gone}: no longer a web target of this scan; skipped" in summary.notes

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import ssl
-from collections.abc import Mapping
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -335,6 +335,41 @@ async def test_yaml_missing_headers() -> None:
     assert await plugin.run(FakeContext(HTTP, {"/": secure})) == []
     (obs,) = await plugin.run(FakeContext(HTTP, {"/": partial}))
     assert obs.summary == "missing: x-content-type-options"
+
+
+async def test_yaml_silence_is_no_result_and_earlier_paths_stand() -> None:
+    @asynccontextmanager
+    async def silent() -> AsyncIterator[Any]:
+        class Silent:
+            async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+                return b""
+
+        yield Silent()
+
+    ctx = FakeContext(HTTP, {})
+    ctx.tcp = silent  # type: ignore[method-assign]
+    plugin = yaml_plugin(probe={"tcp": {"read": 10}}, match={"body_contains": ["x"]})
+    with pytest.raises(NoResult, match="the server sent nothing"):
+        await plugin.run(ctx)
+
+    class Drops(FakeContext):
+        async def http(self, method: Any, path: str, **kwargs: Any) -> HttpResponse:
+            if path != "/a":
+                raise ConnectionError("ReadTimeout")
+            return HttpResponse("http://10.20.0.5/a", 200, (), b"x")
+
+    plugin = yaml_plugin(
+        probe={"http": {"paths": ["/a", "/b"]}},
+        match={"status": [200]},
+        report={"summary": "{path}"},
+    )
+    with pytest.raises(NoResult, match="no answer to GET /b") as raised:
+        await plugin.run(Drops(HTTP, {}))
+    assert [o.summary for o in raised.value.observations] == ["/a"]
+
+
+def test_what_a_server_says_cannot_steer_the_terminal() -> None:
+    assert NoResult("code \x1b[2J\n\u202eok").detail == "code ?[2J??ok"
 
 
 def test_yaml_spec_needs_exactly_one_probe() -> None:

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from sussus.findings.models import Confidence
 from sussus.plugins.api import (
     HttpResponse,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -151,7 +152,13 @@ class YamlPlugin(Plugin):
         found: list[Observation] = []
         if probe.http is not None:
             for path in probe.http.paths:
-                response = await ctx.http(probe.http.method, path)
+                try:
+                    response = await ctx.http(probe.http.method, path)
+                except OSError as exc:
+                    if not found:
+                        raise
+                    detail = f"no answer to {probe.http.method} {path} ({type(exc).__name__})"
+                    raise NoResult(detail, found) from exc
                 missing = self._http_match(response)
                 if missing is None:
                     continue
@@ -180,7 +187,9 @@ class YamlPlugin(Plugin):
                 if probe.tcp.send:
                     await session.send(probe.tcp.send.encode())
                 data = await session.read_exactly(probe.tcp.read, wait=3.0)
-            if data and self._body_matches(data.decode("utf-8", "replace")):
+            if not data:
+                return self.no_answer(ctx.service, "the server sent nothing")
+            if self._body_matches(data.decode("utf-8", "replace")):
                 request = repr(probe.tcp.send) if probe.tcp.send else "(banner only)"
                 excerpt, redacted = _excerpt(
                     "body" if report.excerpt == "headers" else report.excerpt, "", data

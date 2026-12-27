@@ -87,6 +87,10 @@ class TcpSession:
                     data += chunk
         except TimeoutError:
             self.timed_out = True
+        except ConnectionResetError:
+            if not data:
+                raise
+            # What arrived before the reset is still the answer.
         return self._count(bytes(data))
 
     async def read_until(
@@ -104,6 +108,10 @@ class TcpSession:
                     data += chunk
         except TimeoutError:
             self.timed_out = True
+        except ConnectionResetError:
+            if not data:
+                raise
+            # What arrived before the reset is still the answer.
         return self._count(bytes(data))
 
     async def close(self) -> None:

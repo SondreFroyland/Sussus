@@ -199,7 +199,8 @@ class NoResult(Exception):
 
     def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
-        self.detail = detail[:200]
+        # It may quote the server, and it ends up in the terminal and the report.
+        self.detail = "".join(c if c.isprintable() else "?" for c in detail[:200])
         self.observations = tuple(observations)
 
 

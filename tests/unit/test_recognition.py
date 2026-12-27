@@ -388,6 +388,7 @@ class Ctx:
     """One site by address, and other ones by name ("name/path")."""
 
     address = "10.20.0.5"
+    origin = "http://{}:8080"
 
     def __init__(self, site: dict[str, HttpResponse | Exception], *names: str) -> None:
         self.site = site
@@ -403,7 +404,7 @@ class Ctx:
         found = self.site.get((hostname or "") + path, answer(status=404))
         if isinstance(found, Exception):
             raise found
-        url = f"http://{hostname or '10.20.0.5'}:8080{path}"
+        url = self.origin.format(hostname or self.address) + path
         return HttpResponse(url, found.status, found.headers, found.body, False, None)
 
 
@@ -665,6 +666,47 @@ async def test_the_version_is_read_again_where_two_names_show_one_page() -> None
     # The icon is asked for once, and they are one start page.
     assert [a for a in ctx.asked if "favicon" in a] == ["/favicon.ico"]
     assert [s.same_as for s in ctx.visit.sites] == [None, *[ctx.visit.sites[0]] * 2]
+
+
+async def test_a_page_with_a_new_token_and_the_name_asked_is_the_same_page() -> None:
+    page = '<title>Heimdall</title><a href="{}/app"><input name="_token" value="{}">'
+    asked = {"": "10.20.0.5", "a.test": "a.test", "b.test": "b.test"}
+    site = {f"{n}/": answer(page.format(h, 40 * h[0])) for n, h in asked.items()}
+    site["c.test/"] = answer(page.format("c.test", 40 * "c") + "<p>Another one")
+    ctx = Ctx({**site}, "a.test", "b.test", "c.test")
+    await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    first = ctx.visit.sites[0]
+    assert [s.same_as for s in ctx.visit.sites] == [None, first, first, None]
+
+
+async def test_a_login_page_behind_a_proxy_that_ends_https() -> None:
+    # Sonarr behind it does not know of the HTTPS, and answers with http://.
+    login = answer("<title>Login - Sonarr</title>")
+    moved = answer(status=302, headers={"location": "http://a.test/login?returnUrl=/"})
+    pages = {"/": answer(status=404), "a.test/": moved, "a.test/login?returnUrl=/": login}
+    ctx = Ctx({**pages}, "a.test")
+    ctx.origin = "https://{}"
+    await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert [p.name for p in ctx.visit.sites[1].programs] == ["Sonarr"]
+
+
+@pytest.mark.parametrize(
+    ("url", "reference", "path"),
+    [
+        ("https://a.test/", "http://a.test/login", "/login"),
+        ("https://a.test:443/", "http://a.test/login", "/login"),
+        ("https://a.test:8443/", "http://a.test:8443/login", "/login"),
+        ("https://a.test:8443/", "http://a.test/login", None),  # port 80: another service
+        ("https://a.test/", "http://a.test:8080/login", None),
+        ("https://a.test/", "http://b.test/login", None),
+        ("http://a.test/", "https://a.test/login", None),
+        ("http://a.test:443/", "https://a.test/login", None),
+    ],
+)
+def test_http_in_an_address_from_a_page_over_https(
+    url: str, reference: str, path: str | None
+) -> None:
+    assert same_service_path(url, reference) == path
 
 
 async def test_a_name_with_the_same_error_page_is_a_gap_too() -> None:

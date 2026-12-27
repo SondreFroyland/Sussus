@@ -33,6 +33,7 @@ result": the program may still be there.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from sussus.plugins.api import (
@@ -58,6 +59,8 @@ from sussus.plugins.api import (
 )
 
 MAX_REDIRECTS = 3
+_TOKEN = re.compile(rb"[A-Za-z0-9+/=_-]{20,}")
+_HOST = re.compile(r"https?://(\[[^\]]+\]|[^/:?#]+)")
 MAX_PRODUCTS = 3
 MAX_NAMES = 10
 KNOWN_LOGIN = (
@@ -148,6 +151,15 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
     return Found(product, name, asked, status, cpe=product.cpe)
 
 
+def shape(site: SiteSeen) -> tuple[int, bytes]:
+    """The start page without what a program makes anew for each visitor, and without the
+    name it was asked by, which some write into every address."""
+    last = site.pages[-1][1]
+    asked = _HOST.match(last.url)
+    body = last.body.replace(asked[1].encode(), b"") if asked else last.body
+    return last.status, _TOKEN.sub(b"", body)
+
+
 async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
     """The programs one site shows. For a page that an earlier site showed as well, the icon
     is not asked for again. The version is: two servers of one program share a start page."""
@@ -190,9 +202,11 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
     if not products and (pages[-1].status >= 500 or pages[-1].status == 429):
         raise NoResult(f"the start page answered {pages[-1].status}")
     names = [product.name for product in products]
+    mine = shape(site.seen)
+    alike = (one for one in ctx.visit.sites[:-1] if one.known and shape(one) == mine)
     site.seen.icons, site.seen.known = icons, lost is None
     site.seen.programs = tuple(ProgramAt(name) for name in names)
-    site.seen.same_as = next((e for e in earlier if [p.name for p in e.programs] == names), None)
+    site.seen.same_as = next((e for e in alike if [p.name for p in e.programs] == names), None)
     found = [await find_version(site, product, pages) for product in products]
     site.seen.programs = tuple(ProgramAt(f.product.name, f.version, f.cpe) for f in found)
     return found

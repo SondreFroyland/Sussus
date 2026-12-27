@@ -293,6 +293,14 @@ async def test_no_answer_is_a_gap_and_stops_the_rest_at_that_site() -> None:
     ]
 
 
+async def test_names_whose_servers_hang_do_not_keep_another_from_being_asked() -> None:
+    ctx = Ctx({"GET /api/auth": answer('{"valid": true}')})
+    visit = WebVisit(sites=[site(("/", answer("page")))], failures=api.MAX_VISIT_FAILURES)
+    into: list[Judged] = []
+    await run_checks([check(**API)], visit, ctx.for_check, into)  # type: ignore[arg-type]
+    assert [result.outcome for result in into] == [Outcome.OPEN]
+
+
 @pytest.mark.parametrize(
     ("limit", "value", "said"),
     [

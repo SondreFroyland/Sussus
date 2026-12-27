@@ -23,7 +23,11 @@ _HREF = re.compile(r"""\bhref\s*=\s*(?:"([^"]{1,500})"|'([^']{1,500})'|([^\s"'>]
 
 def path_on_service(url: str, reference: str) -> str | None:
     """The path of ``reference`` (as the page at ``url`` wrote it) when it is on
-    the same scheme, host and port, else ``None``. It may be one not to ask for."""
+    the same scheme, host and port, else ``None``. It may be one not to ask for.
+
+    A program behind a proxy that ends HTTPS often does not know of the HTTPS: it answers
+    with ``http://`` and the name and port it was asked by. That is the same service, and
+    the path is asked for where ``url`` was."""
     try:
         here, there = urlsplit(url), urlsplit(urljoin(url, reference.strip()))
         ports = [part.port or _PORTS.get(part.scheme) for part in (here, there)]
@@ -31,7 +35,11 @@ def path_on_service(url: str, reference: str) -> str | None:
         return None
     if there.scheme not in _PORTS or there.username is not None:
         return None
-    if (here.scheme, here.hostname, ports[0]) != (there.scheme, there.hostname, ports[1]):
+    if (here.scheme, there.scheme) == ("https", "http") and there.port in (None, ports[0]):
+        ports[1] = there.port or _PORTS["https"]
+    elif here.scheme != there.scheme:
+        return None
+    if (here.hostname, ports[0]) != (there.hostname, ports[1]):
         return None
     path = (there.path or "/") + (f"?{there.query}" if there.query else "")
     if len(path) > MAX_PATH or path.startswith("//") or not all("!" <= c <= "~" for c in path):

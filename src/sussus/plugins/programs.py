@@ -41,6 +41,7 @@ from pydantic import model_validator as after
 from sussus.audit.log import AuditError
 from sussus.findings.models import Confidence, ProgramSeen, Severity
 from sussus.plugins.api import (
+    MAX_VISIT_FAILURES,
     CweId,
     HttpResponse,
     LocalizedText,
@@ -512,6 +513,8 @@ async def run_checks(
     there. ``into`` gets the results as they come: what was found counts, also when the
     host stops answering or the scan is stopped."""
     for site in visit.sites:
+        # This one did answer: names whose servers hang do not keep it from being asked.
+        visit.failures = min(visit.failures, MAX_VISIT_FAILURES - 1)
         for program in site.programs:
             weak: set[str] = set()
             mine = _in_order(c for c in checks if c.spec.program == program.name)

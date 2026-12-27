@@ -267,7 +267,8 @@ class SiteSeen:
     programs: tuple[ProgramAt, ...] = ()
     # Whether it was looked at to the end: ``programs`` then names all there are.
     known: bool = False
-    # The first site that showed the same start page, byte for byte, and the same programs.
+    # The first site that showed the same start page, and the same programs. What a program
+    # makes anew for each visitor (tokens), and the name asked, do not make it another page.
     same_as: SiteSeen | None = None
 
 

@@ -68,7 +68,8 @@ brackets):
      that answered 200 loads no library it recognises (in the up to eight
      scripts it fetches), so a library removed from the site closes its
      matches. A start page that no longer answers 200 (a login redirect, a
-     503) also counts as a clean run and closes them: accepted;
+     404) also counts as a clean run and closes them: accepted. A 429, 502,
+     503 or 504 does not: the check got no result then (``api.NOT_SERVED``);
    - a Windows finding (``via`` is ``windows-version``: ``windows-kev`` and
      the Windows ``os-eol``, ``matching/windows.py``) has no check run of its
      own. It needs the run of ``f.via`` and of version matching

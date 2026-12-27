@@ -23,6 +23,7 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -143,7 +144,13 @@ class ExposedBackup(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         found: list[Observation] = []
         for path, kind in PATHS:
-            response = await ctx.http("GET", path, max_body=READ)
+            try:
+                response = await ctx.http("GET", path, max_body=READ)
+            except OSError as exc:
+                if not found:
+                    raise
+                # What the earlier paths showed stands.
+                raise NoResult(f"no answer to GET {path} ({type(exc).__name__})", found) from exc
             if not self.signature(kind, response):
                 continue
             length = (response.header("content-length") or "").strip()

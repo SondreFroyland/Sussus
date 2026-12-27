@@ -101,6 +101,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "apache:superset",
         versions=(Version(rf"version_string&#34;:\s{{0,5}}&#34;{NUMBER}"),),
         default_password=True,
+        secret=("/",),
     ),
     Product(
         "Apache ActiveMQ",
@@ -173,6 +174,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "body", "<title>Dozzle</title>"],
         versions=(Version(rf'"version":\s{{0,5}}"{NUMBER}', shows="<title>Dozzle</title>"),),
+        secret=("/",),  # names of containers and users
     ),
     Product(
         "File Browser",
@@ -185,6 +187,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "body", "Powered by Forgejo"],
         ("gitea",),  # its cookie is still Gitea's
+        secret=("/",),  # as for Gitea
     ),
     Product(
         "FortiGate",
@@ -197,11 +200,13 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         versions=(
             Version(rf'Version</label>\s{{0,40}}<div class="group-controls">\s{{0,40}}{NUMBER}'),
         ),
+        secret=("/",),
     ),
     Product(
         "Gitea",
         "gitea:gitea",
         versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
+        secret=("/",),  # its set-up form can hold the password of the database
     ),
     Product("GLPI", "glpi-project:glpi", default_password=True),  # library only
     Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
@@ -219,6 +224,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             Version(rf'"version":\s{{0,5}}"{NUMBER}', path="/api/health", shows='"database"'),
         ),
         default_password=True,
+        secret=("/",),  # whoever is signed in, and keys of its add-ons
     ),
     Product(
         "HashiCorp Vault",
@@ -294,7 +300,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             Version(rf'^\{{"version": "(?=[0-3]\.){NUMBER}"\}}', path="/api"),
         ),
     ),
-    Product("Keycloak", "redhat:keycloak", ("keycloakadmin",)),
+    Product("Keycloak", "redhat:keycloak", ("keycloakadmin",), secret=("/",)),
     Product(
         "Mailpit",
         "axllent:mailpit",
@@ -314,6 +320,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 editions=(('"tag":"v?0[.]', "community"), ('"tag":"v?1[.]', "enterprise")),
             ),
         ),
+        secret=("/",),  # the token of a set-up that is not finished
     ),
     # Library only.
     Product(  # library only
@@ -409,6 +416,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "phpMyAdmin",
         "phpmyadmin:phpmyadmin",
         versions=(Version(rf'\bversion:"{NUMBER}'),),
+        secret=("/",),
     ),
     Product(
         "Pi-hole",
@@ -492,6 +500,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ],
         versions=(Version(rf"<title>qBittorrent {NUMBER} "),),
         default_password=True,
+        secret=("/",),  # its cookie opens the API
     ),
     Product(
         "RabbitMQ",
@@ -531,6 +540,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             ],
         ],
         versions=(Version(rf"/staticcfg/[\w./-]{{1,60}}\?v={NUMBER}"),),
+        secret=("/",),  # its API key
     ),
     Product(
         "Sonarr",
@@ -665,6 +675,12 @@ def secrets_of(program: str) -> tuple[str, ...]:
     """The paths of ``program`` whose answer can hold a secret, without their queries."""
     row = _ROWS.get(_key(program))
     return () if row is None else row.secret
+
+
+def version_paths(program: str) -> tuple[str, ...]:
+    """The paths that are asked for the version of ``program``."""
+    row = _ROWS.get(_key(program))
+    return () if row is None else tuple(v.path for v in row.versions if v.path)
 
 
 async def recognise(

@@ -251,6 +251,7 @@ class ProgramAt:
 
     name: str
     version: str = ""  # "": not read
+    product: str = ""  # as in ``Component.key``; "" when it has no CPE name
 
 
 @dataclass(slots=True)
@@ -262,8 +263,11 @@ class SiteSeen:
     pages: list[tuple[str, HttpResponse]] = field(default_factory=list)
     # What else was asked for, by path ("HEAD /path" for a HEAD); None: it got no answer.
     answers: dict[str, HttpResponse | None] = field(default_factory=dict)
+    icons: tuple[bytes, ...] = ()
     programs: tuple[ProgramAt, ...] = ()
-    # The first site that showed the same start page, byte for byte.
+    # Whether it was looked at to the end: ``programs`` then names all there are.
+    known: bool = False
+    # The first site that showed the same start page, byte for byte, and the same programs.
     same_as: SiteSeen | None = None
 
 

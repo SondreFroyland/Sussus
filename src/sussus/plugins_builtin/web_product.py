@@ -149,13 +149,14 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
 
 
 async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
-    """The programs one site shows. A page that an earlier site showed as well is not
-    looked at again: there the name makes no difference to which program it is."""
+    """The programs one site shows. For a page that an earlier site showed as well, the icon
+    is not asked for again. The version is: two servers of one program share a start page."""
     site = Site(ctx, SiteSeen(name))
     site.seen.pages.append(("/", await site.get("/")))
     ctx.visit.sites.append(site.seen)
     asked = ["/"]
-    icons: list[bytes] = []
+    icons: tuple[bytes, ...] = ()
+    earlier: list[SiteSeen] = []
     lost: ConnectionError | TimeoutError | None = None
     try:
         while len(asked) <= MAX_REDIRECTS:
@@ -166,15 +167,18 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
             asked.append(path)
             site.seen.pages.append((path, await site.get(path)))
         last = site.seen.pages[-1][1]
-        for earlier in ctx.visit.sites[:-1]:
-            shown = earlier.pages[-1][1]
-            if (shown.status, shown.body) == (last.status, last.body):
-                site.seen.same_as, site.seen.programs = earlier, earlier.programs
-                return []
-        for place in dict.fromkeys((icon_path(last.url, last), "/favicon.ico")):
-            icon = await site.icon(place) if place is not None else None
-            if icon is not None:
-                icons.append(icon)
+        for one in ctx.visit.sites[:-1]:
+            shown = one.pages[-1][1]
+            if one.known and (shown.status, shown.body) == (last.status, last.body):
+                earlier.append(one)
+        # An empty page, such as a 401 or a redirect, says nothing of which program it is.
+        if earlier and last.status == 200 and last.body:
+            icons = earlier[0].icons
+        else:
+            for place in dict.fromkeys((icon_path(last.url, last), "/favicon.ico")):
+                icon = await site.icon(place) if place is not None else None
+                if icon is not None:
+                    icons += (icon,)
     except (ConnectionError, TimeoutError) as error:
         lost = error  # the start page answered: go by what there is
     pages = [answer for _, answer in site.seen.pages]
@@ -185,8 +189,12 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
         raise NoResult(f"{len(products)} programs fit the start page, so none is named")
     if not products and (pages[-1].status >= 500 or pages[-1].status == 429):
         raise NoResult(f"the start page answered {pages[-1].status}")
+    names = [product.name for product in products]
+    site.seen.icons, site.seen.known = icons, lost is None
+    site.seen.programs = tuple(ProgramAt(name) for name in names)
+    site.seen.same_as = next((e for e in earlier if [p.name for p in e.programs] == names), None)
     found = [await find_version(site, product, pages) for product in products]
-    site.seen.programs = tuple(ProgramAt(f.product.name, f.version) for f in found)
+    site.seen.programs = tuple(ProgramAt(f.product.name, f.version, f.cpe) for f in found)
     return found
 
 

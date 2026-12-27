@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import sys
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from pathlib import Path
 
 import yaml
@@ -21,6 +21,7 @@ from sussus.plugins.api import Plugin
 from sussus.plugins.programs import ProgramCheck, ProgramSpec
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec
+from sussus.recognition.products import PRODUCTS
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "plugins_builtin"
 # The checks of one recognised program each (plugins/programs.py), a YAML file per check.
@@ -110,6 +111,18 @@ def load_dir(
     return plugins
 
 
+def _program_problem(plugin: Plugin, ids: Container[str]) -> str:
+    """Why a check of one web program would never run, or not as it says; "" when it would."""
+    if not plugin.meta.program:
+        return ""
+    if not isinstance(plugin, ProgramCheck):
+        return "only a check of the form in plugins/programs.py can name a program"
+    if plugin.meta.program not in {product.name for product in PRODUCTS}:
+        return f"program {plugin.meta.program!r} has no row in recognition/products.py"
+    missing = [other for other in plugin.spec.unless if other not in ids]
+    return f"unless names unknown checks: {', '.join(missing)}" if missing else ""
+
+
 def load_plugins(
     extra_dirs: Iterable[Path] = (),
     *,
@@ -133,4 +146,8 @@ def load_plugins(
         if plugin.meta.id in seen:
             raise PluginError(f"two plugins have the id {plugin.meta.id!r}")
         seen[plugin.meta.id] = plugin.meta.name
+    for plugin in plugins:
+        problem = _program_problem(plugin, seen)
+        if problem:
+            raise PluginError(f"plugin {plugin.meta.id!r}: {problem}")
     return sorted(plugins, key=lambda p: p.meta.id)

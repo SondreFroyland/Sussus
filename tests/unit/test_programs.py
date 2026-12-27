@@ -3,11 +3,14 @@ conditions, what is asked for, what is stored, and that silence is never "safe".
 
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from sussus.discovery.models import Host, Service
@@ -26,7 +29,7 @@ from sussus.plugins.api import (
     WebVisit,
 )
 from sussus.plugins.engine import CheckEngine, HostResult
-from sussus.plugins.loader import PluginError, load_dir
+from sussus.plugins.loader import PluginError, load_dir, load_plugins
 from sussus.plugins.programs import (
     Judged,
     Outcome,
@@ -53,7 +56,7 @@ def answer(
 
 
 def site(*pages: tuple[str, HttpResponse], name: str | None = None, version: str = "") -> SiteSeen:
-    return SiteSeen(name, list(pages), programs=(ProgramAt("Example", version),))
+    return SiteSeen(name, list(pages), programs=(ProgramAt("Example", version),), known=True)
 
 
 class Ctx:
@@ -114,7 +117,9 @@ async def test_only_a_sign_of_its_own_makes_a_program_safe(page: str, outcome: O
     assert result.outcome is outcome
     if outcome is Outcome.UNCLEAR:
         which = "both" if "Example" in page else "neither"
-        assert result.detail.startswith(f"GET / answered 200: {which} the open")
+        joined = "and" if which == "both" else "nor"  # and nothing that the page says
+        said = f"{which} the open {joined} the closed sign"
+        assert result.detail == f"GET / answered 200: {said}"
 
 
 async def test_a_check_without_a_safe_answer_never_says_safe() -> None:
@@ -252,6 +257,20 @@ async def test_nothing_is_asked_for_after_a_refusal() -> None:
     result = await one(check(**API), seen, ctx=(ctx := Ctx()))
     assert result.outcome is Outcome.NOT_ASKED and ctx.asked == []
     assert result.detail == "not asked: / answered 401"
+    # Where the start page led is not said: the target wrote it, and it can hold a token.
+    moved = answer(status=302, location="/s/t0ken/?k=t0ken")
+    seen = site(("/", moved), ("/s/t0ken/?k=t0ken", answer(status=401)))
+    result = await one(check(**API), seen)
+    assert result.detail == "not asked: the page it led to answered 401"
+    # What another program on the same page refused says nothing of this one.
+    seen = site(("/", answer("two programs")))
+    seen.answers["/api/other"] = answer(status=401)
+    ctx = Ctx({"GET /api/auth": answer('{"valid": true}')})
+    assert (await one(check(**API), seen, ctx=ctx)).outcome is Outcome.OPEN
+    ctx = Ctx({"GET /api/a": answer(status=403), "GET /api/auth": answer('{"valid": true}')})
+    first = check(id="example-a", ask="/api/a", weak=["status", 200], safe=["status", 403])
+    results = await judge([first, check(**API)], site(("/", answer("page"))), ctx=ctx)
+    assert results[None, "example-no-login"].detail == "not asked: /api/a answered 403"
     # A row whose path has a login of its own asks all the same.
     ctx = Ctx({"GET /api/auth": answer('{"valid": true}')})
     result = await one(check(**API, after_refusal=True), site(("/", answer(status=401))), ctx=ctx)
@@ -274,12 +293,20 @@ async def test_no_answer_is_a_gap_and_stops_the_rest_at_that_site() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("limit", "value", "said"),
+    [
+        ("MAX_VISIT_REQUESTS", 0, "0 requests sent"),
+        ("MAX_VISIT_TIME", timedelta(0), "0 seconds spent"),
+        ("MAX_VISIT_FAILURES", 0, "the service stopped answering"),
+    ],
+)
 async def test_the_limits_of_web_product_hold_for_the_checks_too(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: object, said: str
 ) -> None:
-    monkeypatch.setattr(api, "MAX_VISIT_REQUESTS", 0)
+    monkeypatch.setattr(api, limit, value)
     result = await one(check(**API), site(("/", answer("page"))), ctx=(ctx := Ctx()))
-    assert result.outcome is Outcome.UNCLEAR and result.detail == "not asked: 0 requests sent"
+    assert result.outcome is Outcome.UNCLEAR and result.detail == f"not asked: {said}"
     assert ctx.asked == []
 
 
@@ -335,8 +362,10 @@ async def test_names_with_the_same_start_page_share_a_finding_and_keep_their_ans
     ctx = Ctx({"GET /api/auth": safe, "a.test GET /api/auth": weak, "b.test GET /api/auth": weak})
     results = await judge([check(**API)], first, second, third, ctx=ctx)
     assert [r.outcome for r in results.values()] == [Outcome.SAFE, Outcome.OPEN, Outcome.OPEN]
-    ((_, name, found),) = observations(results.values())
-    assert name == found.discriminator == "a.test"
+    ((_, names, found),) = observations(results.values())
+    assert names == ("a.test", "b.test")
+    # It keeps its id when a.test gets a login too: the id names the first of all the names.
+    assert found.discriminator == ""
     assert found.summary == (
         "Example opens without a login. Seen from where the scan ran, as a.test and as b.test."
     )
@@ -348,7 +377,11 @@ async def test_names_with_the_same_start_page_share_a_finding_and_keep_their_ans
 async def test_two_start_pages_are_two_findings() -> None:
     pages = [answer(f"<title>Example</title>{n}") for n in "ab"]
     results = await judge([check()], site(("/", pages[0])), site(("/", pages[1]), name="b.test"))
-    assert [name for _, name, _ in observations(results.values())] == ["", "b.test"]
+    found = observations(results.values())
+    assert [(names, o.discriminator) for _, names, o in found] == [
+        (("",), ""),
+        (("b.test",), "b.test"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -358,7 +391,8 @@ async def test_two_start_pages_are_two_findings() -> None:
         ([Outcome.NOT_APPLICABLE], ("not_applicable", "")),
         ([Outcome.NOT_APPLICABLE, Outcome.SAFE], ("ran", "")),
         ([Outcome.SAFE, Outcome.UNCLEAR], ("no_result", "a.test: why")),
-        ([Outcome.NOT_ASKED, Outcome.SAFE], ("not_run", "why")),
+        # Nobody knows whether it is open, so it is a gap ("not run" means "does not apply").
+        ([Outcome.NOT_ASKED, Outcome.SAFE], ("no_result", "why")),
         ([Outcome.UNCLEAR, Outcome.ERROR], ("error", "a.test: why")),
         ([Outcome.OPEN, None], ("no_result", "not reached")),
     ],
@@ -402,13 +436,16 @@ class Recognises(Plugin):
         return []
 
 
-async def scan(recognises: Plugin, checks: list[ProgramCheck], ctx: Ctx) -> HostResult:
+async def scan(
+    recognises: Plugin, checks: list[ProgramCheck], ctx: Ctx, limit: float = 60
+) -> HostResult:
     ctx.visit, ctx.hostname, ctx.hostnames = WebVisit(), "a.test", ("a.test",)  # type: ignore[attr-defined]
     engine = CheckEngine(
         [*checks, recognises],
         lambda host, service, plugin: ctx,  # type: ignore[arg-type,return-value]
         nmap_available=False,
         clock=lambda: NOW,
+        plugin_timeout=limit,
     )
     service = Service(port=8080, name="http")
     return await engine.check_host(Host(address="10.20.0.5", services=(service,)))
@@ -421,12 +458,14 @@ async def test_the_engine_stores_each_site_and_the_finding_names_its_own() -> No
     row = check(**API, login_covers_all={"below": "2"})
     result = await scan(Recognises(nothing, by_name), [row], ctx)
     (finding,) = result.findings
-    assert (finding.site, finding.hostname, finding.via) == ("a.test", "a.test", "web-product")
+    assert (finding.sites, finding.hostname) == (("a.test",), "a.test")
+    assert (finding.via, finding.only_at) == ("web-product", " (a.test)")
     assert (finding.severity, finding.cvss[0].base_score) == (Severity.CRITICAL, 9.8)
     assert [p.model_dump(exclude={"host", "port", "proto"}) for p in result.programs] == [
         {
             "site": "",
             "program": "",
+            "product": "",
             "version": "",
             "status": 401,
             "checks": {},
@@ -435,6 +474,7 @@ async def test_the_engine_stores_each_site_and_the_finding_names_its_own() -> No
         {
             "site": "a.test",
             "program": "Example",
+            "product": "",
             "version": "1.2",
             "status": 200,
             "checks": {"example-no-login": "open"},
@@ -450,8 +490,8 @@ async def test_the_engine_stores_each_site_and_the_finding_names_its_own() -> No
 async def test_what_web_product_saw_counts_when_it_ends_in_a_gap() -> None:
     seen = site(("/", answer("<title>Example</title>")))
     result = await scan(Recognises(seen, error=NoResult("b.test")), [check()], Ctx())
-    assert [f.site for f in result.findings] == [""]
-    assert result.findings[0].hostname == "a.test"  # the host's name, as for every finding
+    (finding,) = result.findings
+    assert (finding.sites, finding.hostname, finding.only_at) == (("",), None, "")
 
 
 async def test_a_check_of_a_program_that_is_not_there_leaves_no_trace() -> None:
@@ -469,6 +509,34 @@ async def test_a_host_that_stops_answering_keeps_what_was_found() -> None:
         ("example-no-login", "ran", ""),
         ("example-z", "no_result", "not reached"),
     ]
+    assert result.programs[0].checks == {"example-no-login": "open", "example-z": "cannot_tell"}
+
+
+async def test_checks_that_take_too_long_end_in_a_gap_and_the_next_check_runs() -> None:
+    class Slow(Ctx):
+        async def http(self, *args: Any, **kwargs: Any) -> HttpResponse:
+            await asyncio.sleep(60)
+            raise AssertionError
+
+    seen = site(("/", answer("<title>Example</title>")))
+    result = await scan(Recognises(seen), [check(), check(id="example-z", **API)], Slow(), 0.05)
+    assert [(r.plugin_id, r.status) for r in result.checks[1:]] == [
+        ("example-no-login", "ran"),
+        ("example-z", "no_result"),
+    ]
+    assert [f.plugin_id for f in result.findings] == ["example-no-login"]
+    assert "program checks on 10.20.0.5:8080: timed out" in result.notes
+
+
+async def test_a_check_for_another_version_leaves_no_run_and_covers_nothing() -> None:
+    seen = site(("/", answer("<title>Example</title>")), version="2.1")
+    old = check(id="example-old", versions={"below": "2"})
+    covers = check(login_covers_all={"below": "2"})
+    result = await scan(Recognises(seen), [old, covers], Ctx())
+    assert [r.plugin_id for r in result.checks] == ["web-product", "example-no-login"]
+    (program,) = result.programs
+    assert program.login_covers_all == ()
+    assert program.checks == {"example-old": "not_applicable", "example-no-login": "open"}
 
 
 # -- transcripts ------------------------------------------------------------------------
@@ -482,9 +550,14 @@ def test_a_transcript_leaves_out_answers_that_can_hold_a_secret() -> None:
 
     row = check(ask="/api/key", secret=True)
     seen = site(("/", answer("a")), ("/ui/?x=1", answer("b")))
-    assert secret_paths(WebVisit(sites=[seen]), [row]) == {"/api/key"}
-    assert secret_paths(WebVisit(sites=[seen]), [check(secret=True)]) == {"/", "/ui/"}
-    assert secret_paths(WebVisit(sites=[seen]), [check()]) == set()
+    assert secret_paths(WebVisit(sites=[seen]), [row]) == frozenset({"/api/key"})
+    assert secret_paths(WebVisit(sites=[seen]), [check(secret=True)]) == frozenset({"/", "/ui/"})
+    assert secret_paths(WebVisit(sites=[seen]), [check()]) == frozenset()
+    sonarr = SiteSeen(None, seen.pages, programs=(ProgramAt("Sonarr"),), known=True)
+    keys = frozenset({"/initialize.json", "/initialize.js"})  # what its version is read from
+    assert secret_paths(WebVisit(sites=[sonarr]), []) == keys
+    stopped = SiteSeen("b.test", [("/", answer("c"))])  # before its programs were known
+    assert secret_paths(WebVisit(sites=[seen, stopped]), [check()]) is None
 
     events = [event("/", "page"), event("/api/key", "KEY"), event("/other", "KEY")]
     events.append({"type": "tcp", "steps": []})
@@ -492,6 +565,23 @@ def test_a_transcript_leaves_out_answers_that_can_hold_a_secret() -> None:
     assert kept[0] == events[0] and kept[3] == events[3] and "KEY" not in repr(kept)
     assert kept[1]["response"]["status"] == 200 and kept[1]["left_out"]
     assert "KEY" in repr(events)  # the recording itself is not changed
+    assert all(e["left_out"] for e in without_answers(events, None)[:3])
+
+
+def test_a_transcript_keeps_no_cookie_and_no_token_of_a_redirect() -> None:
+    cookie = "CSRF-Token-AB=s3cret=; Path=/; HttpOnly"
+    said = {"url": "http://h/ui?t=tok3n", "status": 200, "body": "", "truncated": False}
+    headers = [["Set-Cookie", cookie], ["set-cookie", "bare"], ["server", "x=1; y"]]
+    event = {"type": "http", "path": "/ui?t=tok3n", "response": said | {"headers": headers}}
+    (kept,) = without_answers([event], ())
+    assert kept["response"]["headers"] == [
+        ["Set-Cookie", "CSRF-Token-AB=; Path=/; HttpOnly"],
+        ["set-cookie", "bare="],
+        ["server", "x=1; y"],
+    ]
+    (kept,) = without_answers([event], {"/ui"})
+    assert (kept["path"], kept["response"]["url"]) == ("/ui", "http://h/ui")
+    assert "tok3n" not in repr(kept)
 
 
 # -- the files --------------------------------------------------------------------------
@@ -525,8 +615,6 @@ def test_a_row_that_cannot_work_is_refused(changes: dict[str, Any], said: str) -
 
 
 def test_a_row_is_loaded_from_a_file_and_applies_to_no_service_by_itself(tmp_path: Path) -> None:
-    import yaml
-
     (tmp_path / "one.yaml").write_text(yaml.safe_dump(spec().model_dump(mode="json")))
     (loaded,) = load_dir(tmp_path)
     assert isinstance(loaded, ProgramCheck) and loaded.spec == spec()
@@ -534,3 +622,29 @@ def test_a_row_is_loaded_from_a_file_and_applies_to_no_service_by_itself(tmp_pat
     (tmp_path / "two.yaml").write_text("program: Example\nid: x\n")
     with pytest.raises(PluginError, match=r"two\.yaml"):
         load_dir(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        ({"program": "Grafena"}, "no row in recognition/products.py"),
+        ({"program": "Grafana", "unless": ["no-such-check"]}, "unknown checks: no-such-check"),
+    ],
+)
+def test_a_row_that_would_never_run_is_refused(
+    tmp_path: Path, changes: dict[str, Any], said: str
+) -> None:
+    row = spec(**changes).model_dump(mode="json")
+    (tmp_path / "one.yaml").write_text(yaml.safe_dump(row))
+    with pytest.raises(PluginError, match=said):
+        load_plugins([tmp_path])
+
+
+def test_only_a_row_can_be_about_a_program(tmp_path: Path) -> None:
+    meta = Recognises.meta.model_dump(mode="json") | {"id": "example-x", "program": "Grafana"}
+    meta["applies_to"] = {}
+    probe, report = {"http": {"paths": ["/"]}}, {"summary": "Seen.", "excerpt": "none"}
+    plugin = {"meta": meta, "probe": probe, "match": {"status": [200]}, "report": report}
+    (tmp_path / "x.yaml").write_text(yaml.safe_dump(plugin))
+    with pytest.raises(PluginError, match="can name a program"):
+        load_plugins([tmp_path])

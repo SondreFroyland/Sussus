@@ -108,6 +108,7 @@ class ProgramSeen(_Model):
     proto: Literal["tcp", "udp"] = "tcp"
     site: str = ""  # the name asked; "": by address
     program: str = ""  # "": none was recognised
+    product: str = ""  # as in ``ComponentSeen.product``; "" when it has no CPE name
     version: str = ""  # "": not read
     status: int  # of the start page
     checks: dict[str, str] = Field(default_factory=dict)  # check id: ``programs.Outcome``
@@ -145,9 +146,9 @@ class Finding(_Model):
     # matches up per product.
     component: str = ""
     matched: Matched | None = None  # version matches only
-    # A weakness of a recognised web program only (``plugins/programs.py``): the name it was
-    # asked by, "" for the address. One port can show another program under each name.
-    site: str | None = None
+    # A weakness of a recognised web program only (``plugins/programs.py``): the names it was
+    # seen at, "" for the address. One port can show another program under each name.
+    sites: tuple[str, ...] = ()
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""
@@ -162,6 +163,13 @@ class Finding(_Model):
         cls, host: str, proto: str, port: int | None, plugin_id: str, discriminator: str = ""
     ) -> str:
         return finding_id(host, proto, port, plugin_id, discriminator)
+
+    @property
+    def only_at(self) -> str:
+        """ " (a.test)" after the address, for a program that is weak under a name only."""
+        if not self.sites or "" in self.sites:
+            return ""
+        return f" ({', '.join(self.sites[:3])}{', ...' if len(self.sites) > 3 else ''})"
 
     def seen_again(self, when: datetime) -> Finding:
         return self.model_copy(update={"last_seen": when})

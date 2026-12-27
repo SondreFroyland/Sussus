@@ -349,9 +349,11 @@ class CheckEngine:
         result: HostResult,
     ) -> None:
         where = f"{host.address}:{service.port}"
-        for check, name, obs in observations(judged):
-            finding = to_finding(check, host, service, obs, self._clock(), name or ctx.hostname)
-            result.findings.append(finding.model_copy(update={"via": PRODUCT_CHECK, "site": name}))
+        for check, sites, obs in observations(judged):
+            name = next((site for site in sites if site), None)
+            finding = to_finding(check, host, service, obs, self._clock(), name)
+            update = {"via": PRODUCT_CHECK, "sites": sites}
+            result.findings.append(finding.model_copy(update=update))
         by_site = checks_by_site(judged)
         # A check that was not reached is a gap: the host stopped answering, or time ran out.
         expected: dict[ProgramCheck, list[Judged | None]] = {}
@@ -362,7 +364,7 @@ class CheckEngine:
                     if check.spec.program == program.name:
                         expected.setdefault(check, []).append(got.get(check.meta.id))
             result.programs += programs_seen(
-                host.address, service.port, service.proto, site, by_site
+                host.address, service.port, service.proto, site, by_site, self._programs
             )
         for check, results in expected.items():
             status, detail = as_run(results)

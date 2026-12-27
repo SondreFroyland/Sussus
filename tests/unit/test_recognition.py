@@ -42,6 +42,7 @@ from sussus.recognition.products import PRODUCTS, Recognised, recognise
 from sussus.recognition.version import NUMBER, Version, read
 
 HTML = {"content-type": "text/html"}
+PROGRAMS = Path(__file__).parents[1] / "fixtures" / "programs"
 URL = "http://10.20.0.5:8080/app/login"
 
 
@@ -616,6 +617,63 @@ async def test_each_name_shows_its_own_program() -> None:
     assert "at b.test" in first.summary and "Host: b.test" in first.request
     assert second.title == "InfluxDB 1.8.10 recognised"
     assert second.discriminator == "influxdb@d.test"
+
+
+def _seen(ctx: Ctx) -> dict[str | None, tuple[tuple[str, str], ...]]:
+    return {s.name: tuple((p.name, p.version) for p in s.programs) for s in ctx.visit.sites}
+
+
+async def test_an_empty_page_is_not_taken_for_an_earlier_one() -> None:
+    """A 401 without a body names its program in the realm, a redirect in where it leads."""
+
+    def realm(name: str) -> HttpResponse:
+        return answer(status=401, headers={"www-authenticate": f'Basic realm="{name}"'})
+
+    pages = {"/": realm("Sonarr"), "a.test/": realm("Radarr"), "b.test/": realm("Sonarr")}
+    ctx = Ctx({**pages}, "a.test", "b.test")
+    await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert _seen(ctx) == {
+        None: (("Sonarr", ""),),
+        "a.test": (("Radarr", ""),),
+        "b.test": (("Sonarr", ""),),
+    }
+    first, second, third = ctx.visit.sites
+    assert second.same_as is None and third.same_as is first
+    # A proxy's redirect elsewhere by address, and SABnzbd's own to its unfinished set-up.
+    recorded = json.loads((PROGRAMS / "sabnzbd-setup.json").read_text("utf-8"))["events"]
+    (icon,) = (e["response"]["body"] for e in recorded if e["path"] == "/favicon.ico")
+    shows = {"a.test/": to("/wizard"), "a.test/favicon.ico": answer(base64.b64decode(icon))}
+    ctx = Ctx({"/": answer(status=302), **shows}, "a.test")
+    await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert [name for name, _ in _seen(ctx)["a.test"]] == ["SABnzbd"]
+
+
+async def test_the_version_is_read_again_where_two_names_show_one_page() -> None:
+    versions = {"": "9.5.2", "a.test": "10.4.1", "b.test": "9.5.2"}
+    health = '{"database": "ok", "version": "%s"}'
+    site: dict[str, HttpResponse | Exception] = {}
+    for name, version in versions.items():
+        site |= {f"{name}/": GRAFANA, f"{name}/api/health": answer(health % version)}
+    ctx = Ctx(site, "a.test", "b.test")
+    found = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert [o.title for o in found] == ["Grafana 9.5.2 recognised", "Grafana 10.4.1 recognised"]
+    assert {name: seen[0][1] for name, seen in _seen(ctx).items()} == {
+        None: "9.5.2",
+        "a.test": "10.4.1",
+        "b.test": "9.5.2",
+    }
+    # The icon is asked for once, and they are one start page.
+    assert [a for a in ctx.asked if "favicon" in a] == ["/favicon.ico"]
+    assert [s.same_as for s in ctx.visit.sites] == [None, *[ctx.visit.sites[0]] * 2]
+
+
+async def test_a_name_with_the_same_error_page_is_a_gap_too() -> None:
+    down, up = answer("Service Unavailable", 503), answer("<title>InfluxDB</title>")
+    ctx = Ctx({"/": down, "a.test/": down, "b.test/": up}, "a.test", "b.test")
+    with pytest.raises(NoResult, match=r"a\.test \(the start page answered 503\)") as raised:
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    assert [o.title for o in raised.value.observations] == ["InfluxDB recognised"]
+    assert [s.known for s in ctx.visit.sites] == [False, False, True]
 
 
 async def test_a_name_that_cannot_be_asked_does_not_cost_the_others() -> None:

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Literal, cast
@@ -59,7 +59,7 @@ from sussus.ratelimit.limiter import HostDegradedError
 from sussus.recognition.library import HEADER_PARTS as HEADERS
 from sussus.recognition.library import WHOLE_PARTS, Condition, Page, header_name, holds
 from sussus.recognition.pages import redirect_target
-from sussus.recognition.products import secrets_of
+from sussus.recognition.products import secrets_of, version_paths
 from sussus.scope.guard import OutOfScopeError, PermitError
 from sussus.web.urls import request_refusal
 
@@ -81,7 +81,7 @@ class Outcome(StrEnum):
     SETUP = "setup"  # weak: its set-up was never finished
     SAFE = "safe"
     UNCLEAR = "cannot_tell"
-    NOT_ASKED = "not_asked"  # another path of the program already asked for a login
+    NOT_ASKED = "not_asked"  # another path of the program asked for a login: cannot tell
     NOT_APPLICABLE = "not_applicable"  # another version, or another check says it
     ERROR = "error"
 
@@ -437,14 +437,22 @@ def _asked(view: _View, spec: ProgramSpec) -> list[str]:
     return out
 
 
-def _refused(site: SiteSeen) -> str:
-    """The first path of the site that answered 401 or 403, with its status."""
-    asked = [*site.pages, *((p, a) for p, a in site.answers.items() if a is not None)]
+def _refused(site: SiteSeen, own: Collection[str]) -> str:
+    """The first page of the program that answered 401 or 403, with its status. ``own``: the
+    paths that are asked of it besides the start page."""
+    # Not where the start page led: the target wrote that, and it can hold a token.
+    asked = [(path if path == START else "the page it led to", a) for path, a in site.pages]
+    asked += [(p, a) for p, a in site.answers.items() if a is not None and p in own]
     return next((f"{path} answered {a.status}" for path, a in asked if a.status in (401, 403)), "")
 
 
 async def _judge_one(
-    check: ProgramCheck, site: SiteSeen, program: ProgramAt, visit: WebVisit, ctx: ProbeContext
+    check: ProgramCheck,
+    site: SiteSeen,
+    program: ProgramAt,
+    own: Collection[str],
+    visit: WebVisit,
+    ctx: ProbeContext,
 ) -> Judged:
     spec, view = check.spec, _View(site)
     place = spec.ask[0] if spec.ask else START
@@ -463,7 +471,7 @@ async def _judge_one(
             return said(Outcome.UNCLEAR, f"{error} gave no answer")
         if weak is not None and safe is not None:
             break
-        refused = "" if spec.after_refusal else _refused(site)
+        refused = "" if spec.after_refusal else _refused(site, own)
         if refused:
             # What the row can say without the path it may no longer ask for.
             if safe:
@@ -506,7 +514,10 @@ async def run_checks(
     for site in visit.sites:
         for program in site.programs:
             weak: set[str] = set()
-            for check in _in_order(c for c in checks if c.spec.program == program.name):
+            mine = _in_order(c for c in checks if c.spec.program == program.name)
+            own = {place for check in mine for place in check.spec.ask}
+            own |= set(version_paths(program.name))
+            for check in mine:
                 spec = check.spec
                 if (spec.versions is not None and not spec.versions.hold(program.version)) or (
                     weak & set(spec.unless)
@@ -514,7 +525,7 @@ async def run_checks(
                     into.append(Judged(check, site, program, Outcome.NOT_APPLICABLE))
                     continue
                 try:
-                    one = await _judge_one(check, site, program, visit, context(spec.id))
+                    one = await _judge_one(check, site, program, own, visit, context(spec.id))
                 except _STOP:
                     raise
                 except Exception as error:  # one broken check must not stop the others
@@ -525,30 +536,36 @@ async def run_checks(
                 into.append(one)
 
 
-def observations(judged: Iterable[Judged]) -> list[tuple[ProgramCheck, str, Observation]]:
-    """One observation for each weakness and start page: ``(check, name asked, what)``.
-    Names that show the same start page share one, at the first place it is weak."""
+def observations(
+    judged: Iterable[Judged],
+) -> list[tuple[ProgramCheck, tuple[str, ...], Observation]]:
+    """One observation for each weakness and start page: ``(check, the names it is weak at,
+    what)``. Names that show the same start page share one."""
     groups: dict[tuple[str, int], list[Judged]] = {}
     for one in judged:
-        if one.outcome.weak:
-            groups.setdefault((one.check.meta.id, id(one.site.same_as or one.site)), []).append(one)
+        groups.setdefault((one.check.meta.id, id(one.site.same_as or one.site)), []).append(one)
     out = []
     for places in groups.values():
-        first = places[0]
+        weak = [p for p in places if p.outcome.weak]
+        if not weak:
+            continue
+        first = weak[0]
         where = first.site.name or ""
-        seen = [f"as {p.site.name}" if p.site.name else "by address" for p in places]
+        seen = [f"as {p.site.name}" if p.site.name else "by address" for p in weak]
         listed = ", ".join(seen[:-1]) + (" and " if len(seen) > 1 else "") + seen[-1]
         spec = first.check.spec
         out.append(
             (
                 first.check,
-                where,
+                tuple(p.site.name or "" for p in weak),
                 Observation(
                     summary=f"{spec.summary} Seen from where the scan ran, {listed}.",
                     excerpt="\n".join(first.signs),
                     request=first.request + (f" (Host: {where})" if where else ""),
                     confidence=spec.confidence,
-                    discriminator=where,
+                    # The first of all the names, not of the weak ones: a decision about the
+                    # finding stands when one of them gets a login.
+                    discriminator=min(p.site.name or "" for p in places),
                 ),
             )
         )
@@ -563,9 +580,12 @@ def checks_by_site(judged: Iterable[Judged]) -> Mapping[tuple[int, str], dict[st
     return out
 
 
-def secret_paths(visit: WebVisit, checks: Iterable[ProgramCheck]) -> frozenset[str]:
+def secret_paths(visit: WebVisit, checks: Iterable[ProgramCheck]) -> frozenset[str] | None:
     """The paths of the service whose answer can hold a password, a key or private names,
-    going by the programs seen there. For ``--record-dir``."""
+    going by the programs seen there. For ``--record-dir``. None: any of them can, since it
+    is not known which programs there are (the check was stopped, or got no answer)."""
+    if not all(site.known for site in visit.sites):
+        return None
     checks, out = list(checks), set()
     for site in visit.sites:
         for program in site.programs:
@@ -585,12 +605,14 @@ def programs_seen(
     proto: Literal["tcp", "udp"],
     site: SiteSeen,
     judged: Mapping[tuple[int, str], dict[str, Judged]],
+    checks: Iterable[ProgramCheck],
 ) -> list[ProgramSeen]:
     """What the store keeps of one site: a record for each program, or one that says none
-    was recognised."""
-    out = []
+    was recognised. A check that was not reached cannot tell."""
+    checks, out = list(checks), []
     for program in site.programs or (ProgramAt(""),):
         results = judged.get((id(site), program.name), {})
+        missed = [c.meta.id for c in checks if c.spec.program == program.name]
         out.append(
             ProgramSeen(
                 host=host,
@@ -598,9 +620,11 @@ def programs_seen(
                 proto=proto,
                 site=site.name or "",
                 program=program.name,
+                product=program.product,
                 version=program.version,
                 status=site.pages[-1][1].status,
-                checks={key: one.outcome.value for key, one in results.items()},
+                checks=dict.fromkeys(missed, Outcome.UNCLEAR.value)
+                | {key: one.outcome.value for key, one in results.items()},
                 login_covers_all=tuple(
                     key
                     for key, one in results.items()
@@ -629,10 +653,8 @@ def as_run(results: Sequence[Judged | None]) -> tuple[RunStatus, str]:
     found = {None if one is None else one.outcome for one in results}
     if Outcome.ERROR in found:
         return "error", why(Outcome.ERROR)
-    if Outcome.UNCLEAR in found:
-        return "no_result", why(Outcome.UNCLEAR)
+    if found & {Outcome.UNCLEAR, Outcome.NOT_ASKED}:
+        return "no_result", why(Outcome.UNCLEAR, Outcome.NOT_ASKED)
     if None in found:
         return "no_result", "not reached"
-    if Outcome.NOT_ASKED in found:
-        return "not_run", why(Outcome.NOT_ASKED)
     return ("not_applicable" if found <= {Outcome.NOT_APPLICABLE} else "ran"), ""

@@ -411,6 +411,25 @@ class TestCommandsThatReachTheBackend:
         assert option_value(runs[3][0], "-p") == "80"  # -sV: what the sweep found open
         assert option_value(runs[4][0], "-p") == "22,443"
 
+    async def test_the_ports_of_the_sweep_are_kept(self) -> None:
+        """What --top-ports stood for, not the open ports that -sV was then given."""
+        backend = FakeBackend()
+
+        def handler(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+            services = "80" if "-sV" in command.options else "22,80,443"
+            info = (
+                f'<scaninfo type="connect" protocol="tcp" numservices="3" services="{services}"/>'
+            )
+            done = everything_is_up(command, run_targets)
+            return ok(done.stdout.replace(b"<host", info.encode() + b"<host", 1))
+
+        backend.nmap_handler = handler
+        scanner = scanner_for(backend)
+        await scanner.discover(targets("10.20.0.5"))
+        await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
+        assert "-sV" in backend.nmap_runs[-1][0]
+        assert scanner.tcp_ports == "22,80,443"
+
     async def test_discovery_is_chunked(self) -> None:
         backend = FakeBackend()
         backend.nmap_handler = everything_is_up

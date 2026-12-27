@@ -22,6 +22,7 @@ import re
 import string
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Final
 
@@ -269,6 +270,7 @@ def _split_fs_fields(body: str) -> list[str]:
     return parts
 
 
+@lru_cache(maxsize=65536)  # a program's few thousand rows are read again for every service
 def parse_cpe23(text: str) -> Cpe:
     """Parse a CPE 2.3 formatted string (6.2.3 unbinding).
 

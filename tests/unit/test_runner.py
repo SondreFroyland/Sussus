@@ -24,6 +24,7 @@ from tests.helpers import NOW, WINDOW_END, FakeBackend, load, make_net
 
 
 class FakeScanner:
+    tcp_ports = ""
     engine: Literal["nmap", "connect"] = "connect"
 
     def __init__(self, up: Sequence[str], guard: ScopeGuard | None = None) -> None:
@@ -135,8 +136,10 @@ class Harness:
 
 async def test_full_scan(tmp_path: Path) -> None:
     h = Harness(tmp_path, ["10.20.0.0/29"], ["10.20.0.1"], up=["10.20.0.2", "10.20.0.3"])
+    h.scanner.tcp_ports = "1,3-4"
     summary = await h.run()
     assert summary.status == "completed"
+    assert h.store.scan_info(h.scan_id)["port_numbers"] == {"connect": "1,3-4"}
     assert summary.targets == 7  # /29 minus the excluded address
     assert summary.hosts_up == 2
     assert [host.address for host in summary.hosts] == ["10.20.0.2", "10.20.0.3"]

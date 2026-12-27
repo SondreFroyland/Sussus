@@ -28,6 +28,7 @@ Ordering rules
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from sussus.vulndb.models import Affected
 
@@ -49,7 +50,7 @@ _NOT_UPSTREAM = frozenset({"rpm", "deb", "dpkg", "apk", "git", "original_commit_
 
 # Signs that a service was installed from a distribution package.
 _DISTRO = re.compile(
-    r"debian|ubuntu|raspbian|red ?hat|rhel|centos|fedora|suse|alpine|amzn"
+    r"debian|ubuntu|raspbian|red ?hat|rhel|centos|rocky ?linux|almalinux|oracle ?linux|fedora|suse|alpine|amzn"
     r"|deb[0-9]+u[0-9]+|(?<![a-z0-9])(?:el|fc)[0-9]+",
     re.IGNORECASE,
 )
@@ -58,6 +59,7 @@ _Component = tuple[int, str, int]
 _Key = tuple[tuple[_Component, ...], tuple[int, int]]
 
 
+@lru_cache(maxsize=65536)
 def _key(version: str) -> _Key | None:
     # isascii first: lower() folds a few non-ASCII letters (Kelvin sign) to ASCII.
     if len(version) > MAX_VERSION_CHARS or not version.isascii():

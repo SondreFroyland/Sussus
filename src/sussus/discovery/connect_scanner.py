@@ -226,6 +226,7 @@ class ConnectScanner:
         if forbidden:
             raise ValueError(f"ports that must never be written to: {sorted(forbidden)}")
         self._net = net
+        self.tcp_ports = ""
         self._limits = limits
         self._user_agent = user_agent
         self._http_ports = frozenset(http_ports)
@@ -340,6 +341,8 @@ class ConnectScanner:
         self, target: ScanTarget, ports: PortSpec, progress: PortProgress | None = None
     ) -> Host:
         port_list = resolve_ports(ports)
+        if ports.top is not None:  # an explicit list is in the scan's plan already
+            self.tcp_ports = ",".join(str(port) for port in port_list)
         self._last_port_count = len(port_list)
         address = str(target.address)
         # One scope decision before any worker starts: an out-of-scope target

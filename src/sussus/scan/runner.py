@@ -113,6 +113,7 @@ class ScanRunner:
         self._parallel = guard.engagement.limits.max_hosts_parallel
         # Per address, the in-scope names that resolve to it (_register_targets).
         self._names: dict[str, tuple[str, ...]] = {}
+        self._port_numbers: dict[str, str] = {}
         # Per address, the names that led to it earlier in the scan and no longer do.
         self._left: dict[str, list[str]] = {}
         # Per stage and address, the keys its pending tasks were registered with.
@@ -256,6 +257,15 @@ class ScanRunner:
             named = self._with_names(host)
             if named != host:
                 self._store.save_host(self._scan_id, named)
+
+    def _keep_port_numbers(self) -> None:
+        """What "top-1000" stood for, per engine: the diff needs the numbers to say that a
+        port was closed when the older scan had another port list."""
+        engine, ports = self._scanner.engine, self._scanner.tcp_ports
+        if ports and engine not in self._port_numbers:
+            self._port_numbers[engine] = ports
+            stored = self._store.scan_info(self._scan_id).get("port_numbers") or {}
+            self._store.update_scan_info(self._scan_id, port_numbers=stored | {engine: ports})
 
     def _hostname(self, address: str) -> str | None:
         """The name used for SNI and Host at ``address``."""
@@ -414,6 +424,7 @@ class ScanRunner:
                 return
             host = self._with_names(host)
             self._store.save_host(self._scan_id, host)
+            self._keep_port_numbers()
             self._mark(target, STAGE_PORTS, "done", host.note or "complete")
             self._audit.write(
                 "host_scanned",

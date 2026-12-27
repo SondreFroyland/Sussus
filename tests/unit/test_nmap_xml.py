@@ -20,6 +20,7 @@ from sussus.discovery.nmap_xml import (
     parse_nmap_xml,
     sanitize_text,
 )
+from sussus.scan.plan import parse_ports
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "nmap"
 
@@ -79,6 +80,14 @@ def by_port(host: NmapHost) -> dict[int, Service]:
 
 
 class TestDiscoveryRun:
+    def test_the_ports_a_run_was_for(self) -> None:
+        run = parse_nmap_xml(fixture("ports_tcp.xml"))
+        assert run.tcp_ports.startswith("1,3-4,6-7,9,13,17,19-26,")  # shortened in the fixture
+        assert 4 in parse_ports(run.tcp_ports).ports
+        assert parse_nmap_xml(fixture("udp.xml")).tcp_ports == ""
+        damaged = fixture("no_open_ports.xml").replace(b'services="22,80,443"', b'services="22;80"')
+        assert parse_nmap_xml(damaged).tcp_ports == ""
+
     def test_up_and_down_hosts(self) -> None:
         run = parse_nmap_xml(fixture("discovery.xml"))
         assert run.version == "7.95"

@@ -179,6 +179,7 @@ class NmapScanner:
         # Why each host was considered up, so that the port scan (which runs
         # with -Pn and would only say "user-set") can report the real reason.
         self._up_reasons: dict[str, str] = {}
+        self.tcp_ports = ""
         self._warnings: list[str] = []
 
     @property
@@ -374,6 +375,7 @@ class NmapScanner:
         open_only: bool,
         host_timeout: float,
         count: _PortCount | None = None,
+        sweep: bool = False,
     ) -> tuple[NmapHost | None, str]:
         """Run one port scan. Returns the host record and a note ("" = complete)."""
         try:
@@ -389,6 +391,8 @@ class NmapScanner:
                 count.run_ended()
         run = outcome.run
         host = run.host(str(target.address)) if run is not None else None
+        if sweep and run is not None:
+            self.tcp_ports = run.tcp_ports or self.tcp_ports
         if outcome.problem:
             return host, f"{label}: {outcome.problem}"
         if host is None:
@@ -469,6 +473,7 @@ class NmapScanner:
             open_only=True,
             host_timeout=host_timeout,
             count=count,
+            sweep=True,
         )
         notes.append(note)
         found = () if tcp is None else tuple(s.port for s in tcp.services if s.proto == "tcp")

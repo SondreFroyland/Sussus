@@ -207,6 +207,20 @@ class TestCoverageRules:
         entry = gone(old, new)
         assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
 
+    def test_port_gone_that_the_numbers_of_a_top_list_contain_is_closed(self) -> None:
+        """A quick scan after a full one: Nmap said which ports top-1000 stood for."""
+        old = snapshot(
+            "old", findings=[finding()], info={"checks_enabled": True, "ports": "1-65535"}
+        )
+        info = {"checks_enabled": True, "ports": "top-1000", "port_numbers": {"nmap": "1,3-4,6379"}}
+        entry = gone(old, snapshot("new", hosts=[host(22)], info=info))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+        for other in ({"nmap": "1,3-4"}, {"connect": "6379"}, {"nmap": "x"}, "6379", None):
+            entry = gone(
+                old, snapshot("new", hosts=[host(22)], info=info | {"port_numbers": other})
+            )
+            assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
     def test_port_gone_without_port_info_is_not_retested(self) -> None:
         old = snapshot("old", findings=[finding()], info={"checks_enabled": True})
         new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True})

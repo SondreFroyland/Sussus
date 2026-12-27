@@ -37,7 +37,8 @@ brackets):
    -> not re-tested [``host_incomplete``].
 4. ``f.port`` is set and no longer among the host's services:
    - the newer scan certainly probed that port -> closed [``port_closed``].
-     It did when its port list is explicit and contains the port, or when both
+     It did when its port list contains the port (the numbers that "top-N" stood for
+     are kept with the scan, ``port_numbers``), or when both
      scans used the same port list *and* scanned the host with the same engine
      (the older scan found the port, so it was on that list). The engine is
      the one recorded per host: a resumed scan can switch engines;
@@ -156,6 +157,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -576,6 +578,21 @@ def _service(hosts: list[Host], f: Finding) -> Service | None:
     return next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
 
 
+def _port_numbers(info: dict[str, Any], engine: str) -> tuple[int, ...]:
+    """The ports that "top-N" stood for in a scan; none for a scan made before they were kept."""
+    kept = info.get("port_numbers")
+    numbers = kept.get(engine) if isinstance(kept, dict) else None
+    return _numbers(numbers) if isinstance(numbers, str) else ()
+
+
+@lru_cache(maxsize=8)
+def _numbers(text: str) -> tuple[int, ...]:
+    try:
+        return parse_ports(text).ports
+    except PlanError:
+        return ()
+
+
 def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
     old_raw, new_raw = old.info.get("ports"), new.info.get("ports")
     if not isinstance(old_raw, str) or not isinstance(new_raw, str):
@@ -585,7 +602,9 @@ def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host
     except PlanError:
         return False
     # A port list names TCP ports only: it says nothing about a UDP service.
-    if spec.top is None and f.proto == "tcp" and f.port in spec.ports:
+    if f.proto == "tcp" and (
+        f.port in spec.ports or f.port in _port_numbers(new.info, new_host.engine)
+    ):
         return True
     if old_raw.strip().lower() != new_raw.strip().lower():
         return False

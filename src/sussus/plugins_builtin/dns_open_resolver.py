@@ -145,15 +145,13 @@ class DnsOpenResolver(Plugin):
             await session.send(query())
             prefix = await session.read_exactly(2, wait=5.0)
             if len(prefix) < 2:
-                return []
+                return self.no_answer(ctx.service, "no answer to the query")
             (size,) = struct.unpack("!H", prefix)
-            if size < 12:
-                return []
-            msg = await session.read_exactly(size, wait=5.0)
+            msg = await session.read_exactly(size, wait=5.0) if size >= 12 else b""
         try:
             flags, ancount, addresses = parse_response(msg)
-        except Malformed:
-            return []
+        except Malformed as exc:
+            return self.no_answer(ctx.service, f"unreadable answer to the query: {exc}")
         rcode = flags & 0xF
         if not flags & FLAG_RA or rcode not in (0, 2):
             return []

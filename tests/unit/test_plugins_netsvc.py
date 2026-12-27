@@ -149,6 +149,7 @@ def _claims_65535() -> bytes:
 
 
 SOA_CLAIMS_65535 = _claims_65535()
+REFUSED = axfr_reply([], flags=0x8005)
 
 
 # --- SMB ----------------------------------------------------------------------
@@ -505,9 +506,26 @@ async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
         axfr_reply([rr(name(ZONE), 2), SOA]),  # first record is not the SOA
         axfr_reply([rr(name("other.test"), 6)]),  # SOA of another zone
         axfr_reply([]),  # no records at all
+        axfr_reply([SOA], flags=0x8009),  # NOTAUTH
+        REFUSED,
+    ],
+)
+async def test_axfr_refused_answers(reply: bytes) -> None:
+    # Hostname ns1.<zone>: the zone is tried first, then the name itself.
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [reply]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
+    ]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    ctx.finish()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
         axfr_reply([SOA], flags=0x0400),  # QR clear
         axfr_reply([SOA], flags=0x8400 | (4 << 11)),  # opcode not QUERY
-        axfr_reply([SOA], flags=0x8009),  # NOTAUTH
         axfr_reply([SOA], question=name("other.test") + struct.pack("!2H", 252, 1)),
         axfr_reply([SOA], question=b""),  # first message without the question
         message(0x1234, 0x8400, AXFR_Q, [SOA]),  # wrong ID
@@ -518,33 +536,50 @@ async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
         SOA_CLAIMS_65535,  # ANCOUNT 65535 with only the SOA in the message
     ],
 )
-async def test_axfr_hostile_or_refused_answers(reply: bytes) -> None:
-    # Hostname ns1.<zone>: the zone is tried first, then the name itself (EOF here).
+async def test_axfr_hostile_answers(reply: bytes) -> None:
+    # No finding, and no "the transfer was refused" either.
     events = [
         tcp_event(AXFR.axfr_query(ZONE), [reply]),
-        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
     ]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    with pytest.raises(NoResult, match=f"answer to the AXFR query for {ZONE}"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
 
 
 @pytest.mark.parametrize(
-    "replies",
+    ("replies", "readable"),
     [
-        [axfr_reply([SOA]), b""],  # only the SOA, then EOF: what any SOA query returns
-        [axfr_reply([SOA]), b"\x00\x05hello"],  # only the SOA, then a malformed message
-        [axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")],  # SOA, then SERVFAIL
+        # Only the SOA, then EOF: what any SOA query returns.
+        ([axfr_reply([SOA]), b""], True),
+        # Only the SOA, then a malformed message.
+        ([axfr_reply([SOA]), b"\x00\x05hello"], False),
+        # The SOA, then SERVFAIL.
+        ([axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")], True),
     ],
 )
-async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes]) -> None:
+async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes], readable: bool) -> None:
     # Regression: one SOA record was reported as a confirmed zone transfer.
     events = [
         tcp_event(AXFR.axfr_query(ZONE), replies),
-        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
     ]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    if readable:
+        assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    else:
+        with pytest.raises(NoResult, match=f"unreadable answer to the AXFR query for {ZONE}"):
+            await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+
+
+async def test_axfr_without_an_answer_for_one_zone_is_a_gap() -> None:
+    silent = tcp_event(AXFR.axfr_query(ZONE), [b""])
+    refused = tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED])
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", [silent, refused])
+    with pytest.raises(NoResult, match=f"no answer to the AXFR query for {ZONE}"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
 
 
@@ -644,8 +679,6 @@ def a_record(address: bytes = bytes([192, 0, 2, 1])) -> bytes:
         (0x8100, [a_record()], None, ""),  # RA clear
         (0x8185, [], None, ""),  # REFUSED with RA set
         (0x8183, [], None, ""),  # NXDOMAIN
-        (0x0180, [a_record()], None, ""),  # QR clear
-        (0x8180 | (2 << 11), [a_record()], None, ""),  # opcode STATUS
     ],
 )
 async def test_resolver_flags(
@@ -664,6 +697,8 @@ async def test_resolver_flags(
     "reply",
     [
         message(0x1111, 0x8180, Q, [a_record()]),  # wrong ID
+        message(RESOLVER.QUERY_ID, 0x0180, Q, [a_record()]),  # QR clear
+        message(RESOLVER.QUERY_ID, 0x8180 | (2 << 11), Q, [a_record()]),  # opcode STATUS
         message(RESOLVER.QUERY_ID, 0x8180, name("example.org") + Q[-4:], [a_record()]),
         message(RESOLVER.QUERY_ID, 0x8180, b"", [a_record()]),  # no question
         message(RESOLVER.QUERY_ID, 0x8180, Q, [a_record()])[:-2],  # truncated message
@@ -673,7 +708,9 @@ async def test_resolver_flags(
     ],
 )
 async def test_resolver_hostile_answers(reply: bytes) -> None:
-    assert await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply)) == []
+    # No finding, and no "not an open resolver" either.
+    with pytest.raises(NoResult, match="answer to the query"):
+        await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply))
 
 
 def test_resolver_question_is_case_insensitive() -> None:

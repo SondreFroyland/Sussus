@@ -10,7 +10,8 @@ Names seen in the answer are never queried.
 The check stops reading after 20 resource records and keeps the count and at
 most five owner names as evidence. It reports only when the server sent the
 zone's SOA and at least one more record; records sent before the server
-aborted (an error RCODE or a malformed message) still count.
+aborted (an error RCODE or a malformed message) still count. A server that
+says nothing, or nothing readable, has not refused the transfer: ``NoResult``.
 """
 
 from __future__ import annotations
@@ -217,6 +218,7 @@ class DnsZoneTransfer(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        unanswered = ""
         for zone in candidate_zones(ctx.hostname):
             state = Transfer()
             accepted: bool | None = False
@@ -226,14 +228,18 @@ class DnsZoneTransfer(Plugin):
                     for index in range(MAX_MESSAGES):
                         msg = await read_message(session)
                         if msg is None:
+                            if index == 0:
+                                unanswered = f"no answer to the AXFR query for {zone}"
                             break
                         accepted = parse_message(msg, zone, index == 0, state)
                         if accepted is not False:
                             break
-                except Malformed:
+                except Malformed as exc:
                     # Not an answer this check can trust; records that parsed before
                     # it (starting with the zone's SOA) were still transferred.
                     accepted = None if state.records == 0 else True
+                    if state.records < 2:
+                        unanswered = f"unreadable answer to the AXFR query for {zone}: {exc}"
             # A lone SOA is what any SOA query returns: the zone's content was
             # disclosed only if the server sent at least one more record.
             if accepted is None or state.records < 2:
@@ -257,7 +263,7 @@ class DnsZoneTransfer(Plugin):
                     discriminator=zone,
                 )
             ]
-        return []
+        return self.no_answer(ctx.service, unanswered) if unanswered else []
 
 
 PLUGIN = DnsZoneTransfer()

@@ -201,7 +201,7 @@ async def test_a_check_sends_nothing_to_an_excluded_address_behind_the_name(
     backend = FakeBackend(dns={NAME: [EXCLUDED]})
     net = net_for(backend)
     http = GuardedHttpClient(net, UA)
-    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostname=NAME)
+    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostnames=(NAME,))
     attempts: list[Callable[[], Awaitable[object]]] = [
         lambda: ctx.http("GET", "/"),
         ctx.tls,

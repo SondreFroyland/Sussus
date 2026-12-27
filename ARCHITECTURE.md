@@ -111,7 +111,8 @@ This is the part that must never fail, so it is designed around one idea:
   and the connection is made to that exact IP (the hostname is used only for SNI and the `Host`
   header). This closes the gap between "checked" and "connected" (DNS rebinding / round-robin
   answers pointing out of scope). A hostname listed in scope never implicitly authorises the
-  addresses it resolves to if those are public and not listed.
+  addresses it resolves to if those are public and not listed. A resumed scan resolves the names
+  again: a name counts for the addresses it has now, or for those it had if DNS has no answer.
 - **HTTP redirects** are never followed automatically (`follow_redirects=False`). The HTTP
   client handles each hop itself: parse `Location` → resolve → authorise → connect. An
   out-of-scope hop is recorded as "redirect to out-of-scope target, not followed". Hop limit 5.
@@ -3223,6 +3224,32 @@ keys, a real host that hangs, the lab.
 **Left as it is.** An agent that holds only the certificate, not the key, gives
 `credential_unavailable`.
 
+### A resume after DNS has changed (2026-12-27)
+
+**Why.** A scan was stopped during the checks, with the SSH login of a host named in `ssh.targets` still to come, and resumed while DNS failed. The host lost its name, was port-scanned again, and its SSH task could neither run nor end: every later resume ended as interrupted, also with DNS back. The entry "Every in-scope name of an address is kept" had since fixed that case, by storing the names. Three faults were left, each reproduced through the real runner:
+
+- **A name that had moved still counted at its old address.** `resolved_names` only grew, and a stored `Host` never lost a name. `ScopeGuard` allows any private address that comes with a listed name. So when only the name was in scope, the resume scanned the old address, ran the checks and logged in there with the operator's credential, although the address may belong to another machine by now. In the namespace test below, the old code sent it 45 HTTP requests and a login.
+- **A web task that never ended.** A service was queued by its address while the name did not resolve. On the resume the name resolved, a listed web target covered the service, and the queued task matched no target any more. It stayed pending for good.
+- **Nothing closed an SSH or check task that matches no host.** With the names stored this is hard to reach, but a scan an older version began could have one.
+
+**What was built** (`scan/runner.py`).
+
+- **An answer from DNS replaces what was stored for that name.** An address the name no longer leads to loses the name, in `resolved_names` and in the stored host. That is one place for every later stage: checks, SSH and web all authorise a host by its stored names. The scan notes the move, and the audit log has it as `name_moved`.
+- **No answer changes nothing.** The addresses from earlier in the scan are used, and a note says so. The guard still decides on each of them, under the engagement file in force now.
+- **A task that cannot run is closed as `skipped`, with the reason.** The runner asks the guard before the port scan, the checks and the logins too, not only before discovery. An old address that is in scope by itself goes on being scanned, without the name. The host then has a coverage gap, as before.
+- **The covered web service is `done`, not `skipped`** ("covered by the listed target ..."). The listed target's own task says how the service was tested, so another gap for it would be wrong.
+
+**Logins.** A host with a finished SSH stage is never logged in to again. A login that a stop cut off is redone once by the resume, as section 4 of `docs/ssh-auth-scanning.md` says, but not at an address the name has left. A host is an address here, as everywhere in Sussus: when a machine that was read gets a new address and its name follows, the resume reads it there as another host.
+
+**Web stage, otherwise as it was.** A listed web target whose name does not resolve on the resume is closed as "does not resolve", as in a new scan. The web client resolves names itself, right before it connects, and does not use the stored addresses. It is a gap in the report.
+
+**Left over.**
+
+- A closed task is not opened again when the name comes back to the address in a third run. It is listed under "Tasks not completed", and a new scan covers it.
+- A DNS server that gives a different part of a name's addresses each time looks like a move. The addresses left out are then closed with that reason, not scanned.
+
+**Checked.** Unit tests through the runner (`test_runner_ssh.py`, `test_runner_web.py`): DNS failing and answering on the resume, with the network in scope and with the name only; three resumes without DNS and one with it; a name that moved inside the scope and out of it, before the port scan, during the checks and in the middle of a login; two names that swap addresses; the state an older version left behind; and the web cases. The tests of the three faults fail on the old runner. `sussus scan` in a network namespace with a real SSH and web server, stopped with SIGINT during the checks: a moved name (name only in scope, both engines; network in scope, connect engine) and DNS without an answer (both scopes, connect engine). Each resume completed with one login, and nothing went to the old address when only the name was in scope. Not verified: the lab, a real network, a real DNS server (the names came from the hosts file).
+
 ## 18. Known limits of what I can verify
 
 - The lab is one Docker host. Behaviour on real switched networks, through firewalls that
@@ -3539,7 +3566,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 - **SSH:** the login happens when any of the names is listed, with that entry's account. A host that two entries name, through two names or a name and an address, is `ambiguous_target` and gets no login.
 - **SNI and Host are unchanged.** The name listed last is still the first in `Host.hostnames`. The engines, the checks and the `hostname` of findings use the first one.
-- **Resume:** the names are stored with the scan, in the `resolved_names` of the entry above (name to addresses), which the report reads too. A resume adds what it resolves to them and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
+- **Resume:** the names are stored with the scan, in the `resolved_names` of the entry above (name to addresses), which the report reads too. A resume adds what it resolves to them (since changed for a name that has moved, see "A resume after DNS has changed") and registers only addresses that have no task. A host scanned before the stop gets a name learned later without a new port scan. Names no longer in scope are left out, and a host still in scope through another name is scanned through that one. A scan an older version began can be resumed.
 - **Report:** the host lists all its names, and the gap `no_result` for a login skipped this way no longer occurs. A listed name that does not resolve, or whose host is down, is still a gap.
 
 **Not chosen: preferring the name `ssh.targets` lists.** It is a smaller change, but it cannot see that two entries name the host. It would also change SNI and Host in the checks because of an unrelated section, so findings would differ from an earlier scan of the same host.

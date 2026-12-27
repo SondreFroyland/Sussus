@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import http.server
 import json
+import os
+import stat
 import sys
 import threading
 from collections.abc import Iterator
@@ -18,10 +22,12 @@ from sussus.audit.log import verify_audit_log
 from sussus.cli.main import EXIT_INCOMPLETE, app
 from sussus.discovery.models import Host
 from sussus.engagement.web import WebLevel
+from sussus.plugins_builtin import web_product
+from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.model import WebReduced, build_report
 from sussus.store.db import EngagementStore
-from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict, program_spec
 
 runner = CliRunner()
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -505,3 +511,118 @@ def test_the_session_is_audited_by_cookie_names_only(tmp_path: Path, http_port: 
     for store in (tmp_path / "data").rglob("*"):
         if store.is_file():
             assert b"v4lue" not in store.read_bytes()
+
+
+KEY = "planted-s3cret-key"
+
+
+class _InfluxDb(_Handler):
+    """A recognised program with a key in its API, which its start page repeats."""
+
+    def do_GET(self) -> None:
+        page = b"<title>InfluxDB</title>"
+        answers = {"/": page, "/api/config": b'{"open": true, "key": "%s"}' % KEY.encode()}
+        body = answers.get(self.path, b"")
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def _on_a_web_port(handler: type[_Handler]) -> http.server.ThreadingHTTPServer:
+    """A server on a free port that ``web-product`` looks at without knowing the service."""
+
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = False  # on Windows it would share the port of another test
+
+    for port in (p for p in web_product.PLUGIN.meta.applies_to.ports if p > 1023):
+        with contextlib.suppress(OSError):
+            return Server(("127.0.0.1", port), handler)
+    raise AssertionError("no free port")
+
+
+def _spellings(secret: str) -> list[bytes]:
+    """The text itself, and what is in every base64 text that holds it."""
+    shifted = (base64.b64encode(b"x" * n + secret.encode()) for n in range(3))
+    return [secret.encode(), *(text[4:-4] for text in shifted)]
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_key_a_program_shows_is_kept_nowhere(tmp_path: Path, keep: bool) -> None:
+    server = _on_a_web_port(_InfluxDb)
+    threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True).start()
+    port = server.server_address[1]
+    row = program_spec(
+        program="InfluxDB",
+        ask="/api/config",
+        weak=["all", ["json", "open", True], ["field", "key"]],
+        safe=["json", "open", False],
+        secret=True,
+    )
+    rows, records = tmp_path / "rows", tmp_path / "records"
+    rows.mkdir()
+    (rows / "row.yaml").write_text(yaml.safe_dump(row.model_dump(mode="json")), encoding="utf-8")
+    checks = {"categories": [], "include": ["example-no-login"]}
+    profile = {"id": "one", "name": "One", "checks": checks}
+    (rows / "profiles").mkdir()
+    (rows / "profiles" / "one.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
+    try:
+        result = runner.invoke(
+            app,
+            scan_args(
+                tmp_path,
+                engagement(tmp_path),
+                *("--ports", str(port), "--confirm-authorization", ENGAGEMENT_ID),
+                *("--plugin-dir", str(rows), "--record-dir", str(records)),
+                *("--profiles-dir", str(rows / "profiles"), "--profile", "one"),
+                *(["--record-secrets"] if keep else []),
+            ),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result.exit_code == 0, result.output
+    assert ("also passwords and keys" in result.output) == keep
+
+    store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
+    (scan,) = store.scans()
+    found = {f.plugin_id: f for f in store.findings(scan.id)}
+    assert set(found) == {"web-product", "example-no-login"}
+    assert found["example-no-login"].evidence.excerpt.endswith("open is true\nit has the field key")
+    report = build_report(store, scan.id, lang="en", plugins={}, now=datetime.now(UTC))
+    assert KEY not in render_html(report) + json.dumps(report_to_dict(report))
+    transcript = records / f"web-product__127.0.0.1_{port}.json"
+    events = json.loads(transcript.read_text(encoding="utf-8"))["events"]
+    bodies = {e["path"]: base64.b64decode(e["response"]["body"]) for e in events}
+    assert b"InfluxDB" in bodies["/"]
+    assert (KEY.encode() in bodies["/api/config"]) == keep
+    if os.name == "posix":
+        assert stat.S_IMODE(records.stat().st_mode) == 0o700
+        assert stat.S_IMODE(transcript.stat().st_mode) == 0o600
+    kept = [
+        path
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+        and path != transcript
+        and any(part in path.read_bytes() for part in _spellings(KEY))
+    ]
+    assert kept == []
+    # The search above would have found it: the transcript that keeps it has it.
+    assert any(part in transcript.read_bytes() for part in _spellings(KEY)) == keep
+
+
+def test_a_recording_without_the_check_that_knows_the_keys_says_so(
+    tmp_path: Path, http_port: int
+) -> None:
+    file = engagement(tmp_path)
+    args = scan_args(tmp_path, file, "--ports", str(http_port), "--record-secrets")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2 and "goes with --record-dir" in result.output
+    args = scan_args(
+        tmp_path,
+        file,
+        *("--ports", str(http_port), "--confirm-authorization", ENGAGEMENT_ID),
+        *("--record-dir", str(tmp_path / "records"), "--profile", "tls"),
+    )
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0 and "also keys, because web-product" in result.output

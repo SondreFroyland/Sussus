@@ -38,6 +38,7 @@ from sussus.net.desktop import desktop_notice, on_wsl, register_task, task_argum
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
 from sussus.report.model import LANGUAGES
 from sussus.report.verdict import host_verdicts
@@ -410,8 +411,19 @@ def scan(
     ] = False,
     record_dir: Annotated[
         Path | None,
-        typer.Option("--record-dir", help="Save a replayable transcript of every check run."),
+        typer.Option(
+            "--record-dir",
+            help="Save a replayable transcript of every check run, for making tests. It holds "
+            "what the services answered; answers known to hold keys or passwords are left out.",
+        ),
     ] = None,
+    record_secrets: Annotated[
+        bool,
+        typer.Option(
+            "--record-secrets",
+            help="With --record-dir: keep those answers too. For a lab of your own only.",
+        ),
+    ] = False,
     skip_discovery: Annotated[
         bool, typer.Option("--skip-discovery", help="Port-scan every target without pinging.")
     ] = False,
@@ -455,6 +467,17 @@ def scan(
     except ScanRefused as exc:
         _fail(exc.message, exc.code)
 
+    if record_secrets and record_dir is None:
+        _fail("--record-secrets goes with --record-dir")
+    if record_dir is not None and not dry_run:
+        kept = "also passwords and keys" if record_secrets else "but not those known to hold keys"
+        if PRODUCT_CHECK not in {p.meta.id for p in plugins or ()}:
+            kept = f"also keys, because {PRODUCT_CHECK} (which knows where they are) does not run"
+        typer.echo(
+            f"Note: {record_dir} will hold what the services answer, {kept}. Keep it private.",
+            err=True,
+        )
+
     if not dry_run:
         web_session = None
         if web_session_file is not None:
@@ -477,6 +500,7 @@ def scan(
             plugins=plugins,
             plugin_files=plugin_files,
             record_dir=record_dir,
+            record_secrets=record_secrets,
             resume=resume,
             accept_scope_change=accept_scope_change,
             profile=profile,
@@ -1068,7 +1092,9 @@ def plugins_list(
     for plugin in plugins:
         meta = plugin.meta
         score = f"{meta.score:4.1f}" if meta.score is not None else "  - "
-        applies = ",".join(meta.applies_to.services + tuple(map(str, meta.applies_to.ports)))
+        applies = meta.program or ",".join(
+            meta.applies_to.services + tuple(map(str, meta.applies_to.ports))
+        )
         typer.echo(
             f"{meta.id:<34} {meta.category:<8} {meta.severity.value:<8} {score}  "
             f"{meta.name[:50]:<50} [{applies[:40]}]"

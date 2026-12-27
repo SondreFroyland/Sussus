@@ -66,7 +66,8 @@ from sussus.plugins.context import (
 )
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
-from sussus.plugins.replay import transcript
+from sussus.plugins.programs import PRODUCT_CHECK, ProgramCheck, secret_paths
+from sussus.plugins.replay import transcript, without_answers
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
@@ -74,6 +75,7 @@ from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
 from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget, parse_target
+from sussus.service.report import write_private
 from sussus.ssh.credentials import Credentials
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
@@ -456,6 +458,8 @@ class ScanRequest:
     plugins: list[Plugin] | None = None
     plugin_files: list[tuple[str, str]] = field(default_factory=list)
     record_dir: Path | None = None
+    # Keep the answers that can hold a password or a key: for our own lab only.
+    record_secrets: bool = False
     resume: str | None = None
     accept_scope_change: bool = False
     profile: ScanProfile | None = None
@@ -666,7 +670,11 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             ports=ports.raw,
             sussus_version=__version__,
             checks_enabled=request.plugins is not None,
-            checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
+            checks=[
+                {"id": p.meta.id, "name": p.meta.name}
+                | ({"program": p.meta.program} if p.meta.program else {})
+                for p in request.plugins or ()
+            ],
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
             web=request.web.record(),
@@ -946,18 +954,24 @@ class ScanSession:
                 )
                 return live if record_dir is None else RecordingContext(live)
 
+            program_checks = [p for p in plugins if isinstance(p, ProgramCheck)]
+            # The paths of each service whose answer can hold a secret; web-product, which
+            # says what runs there, is the first check on every service.
+            secret: dict[tuple[str, int], frozenset[str]] = {}
+
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
                     return
-                record_dir.mkdir(parents=True, exist_ok=True)
                 port = ctx.service.port
-                safe = ctx.address.replace(":", "_")
-                data = transcript(
-                    plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, ctx.events
-                )
-                (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
-                    json.dumps(data, indent=1), encoding="utf-8"
-                )
+                where = (ctx.address, port)
+                if plugin.meta.id == PRODUCT_CHECK and not request.record_secrets:
+                    secret[where] = secret_paths(ctx.visit, program_checks)
+                events = without_answers(ctx.events, secret.get(where, ()))
+                data = transcript(plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, events)
+                record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"
+                (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
+                write_private(record_dir / name, json.dumps(data, indent=1).encode())
 
             spec = request.planned.ports
             # The TCP ports the port list names; a top-N list is not known here.

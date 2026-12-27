@@ -363,7 +363,7 @@ Linux (WSL2 Debian 13: Python 3.13, Nmap 7.95, Docker 26). Keep the venv off `/m
 wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
   cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -n 8 --dist worksteal -p no:cacheprovider'
-# lab + integration tests (about 10 minutes before the infra family, not timed since);
+# lab + integration tests (pytest 26 minutes on GitHub's 4-CPU runner, 2026-12-27);
 # SUSSUS_LAB_KEEP=1 leaves the lab running
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
 ```

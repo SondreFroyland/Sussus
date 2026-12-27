@@ -58,7 +58,7 @@ negotiable:
   and every request a page makes in the contained browser). Neither does a
   check that follows paths a page names: `web-js-libraries` skips a script
   path the web stage's own gate refuses (`request_refusal`, the one the
-  contained browser uses: debug endpoints, deny-listed names, action
+  contained browser uses: debug endpoints, deny-listed names and paths, action
   parameters' values; a page with `<script src="/elmah.axd/test">` would
   otherwise write an ELMAH entry), and `prometheus-no-auth` refuses a route
   prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new

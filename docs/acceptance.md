@@ -92,6 +92,11 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
   `tests/unit/test_browser_flags.py` (a spinning page cannot hang a visit, the
   page cannot hand back more than 64 KiB, Playwright's disabled features are
   kept, the per-visit budget, clean-up after a second cancellation).
+- Links that create something or log in by GET are never requested:
+  `tests/unit/test_web_urls.py` (each known path, its spellings, and near misses that are
+  fetched), `test_web_crawl.py` (`new` and the page above it),
+  `tests/scope/test_web_deny_scope.py` (level `full` against a host that notes every
+  effect: links, a redirect, GET and POST forms, and a page's own script in Chromium).
 - Debug endpoints are never requested by the web stage: `tests/unit/test_web_urls.py`
   (`debug_endpoint`, spellings included), `test_web_crawl_scope.py` (links and
   robots.txt lines to a heap dump, a profile or the trace log are refused and

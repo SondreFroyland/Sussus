@@ -264,6 +264,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   way, so silence no longer removes the MS17-010 guesses. Scanned in network namespaces; lab job
   green on `wsl-lab` (75de5e9), but no lab host is silent (decision log "A silent SMB server has not
   refused SMBv1").
+- GET links that create something or log in (2026-12-27): the web stage also refuses TeamCity's guest
+  login, Jellyfin's `/Startup/User` and `/Startup/FirstUser`, ActiveMQ's `/api/message/<queue>`,
+  FreshRSS's `/i/?step=`, n8n's `/rest/login`, and `new` directly below the base path or below a
+  page titled HedgeDoc/CodiMD (the crawler reads `X/` before `X/new`). New code that chooses a URL
+  for a target must ask `CrawlTarget.refusal`. Checked against real HedgeDoc, Jellyfin and FreshRSS
+  containers; not in the lab (decision log entry of that name).
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

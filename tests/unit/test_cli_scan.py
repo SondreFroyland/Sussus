@@ -21,8 +21,8 @@ from typer.testing import CliRunner
 from sussus.audit.log import verify_audit_log
 from sussus.cli.main import EXIT_INCOMPLETE, app
 from sussus.discovery.models import Host
+from sussus.discovery.ports import PORT_NAMES
 from sussus.engagement.web import WebLevel
-from sussus.plugins_builtin import web_product
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.model import WebReduced, build_report
@@ -525,17 +525,19 @@ class _InfluxDb(_Handler):
         body = answers.get(self.path, b"")
         self.send_response(200 if body else 404)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", f"session={KEY}; Path=/")
+        self.send_header("X-Debug", "a-token")
         self.end_headers()
         self.wfile.write(body)
 
 
 def _on_a_web_port(handler: type[_Handler]) -> http.server.ThreadingHTTPServer:
-    """A server on a free port that ``web-product`` looks at without knowing the service."""
+    """A server on a free port that the connect engine calls HTTP."""
 
     class Server(http.server.ThreadingHTTPServer):
         allow_reuse_address = False  # on Windows it would share the port of another test
 
-    for port in (p for p in web_product.PLUGIN.meta.applies_to.ports if p > 1023):
+    for port in (p for p, name in PORT_NAMES.items() if name == "http" and p > 1023):
         with contextlib.suppress(OSError):
             return Server(("127.0.0.1", port), handler)
     raise AssertionError("no free port")
@@ -562,7 +564,8 @@ def test_a_key_a_program_shows_is_kept_nowhere(tmp_path: Path, keep: bool) -> No
     rows, records = tmp_path / "rows", tmp_path / "records"
     rows.mkdir()
     (rows / "row.yaml").write_text(yaml.safe_dump(row.model_dump(mode="json")), encoding="utf-8")
-    checks = {"categories": [], "include": ["example-no-login"]}
+    included = ["example-no-login", "http-security-headers", "http-insecure-cookie"]
+    checks = {"categories": [], "include": included}
     profile = {"id": "one", "name": "One", "checks": checks}
     (rows / "profiles").mkdir()
     (rows / "profiles" / "one.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
@@ -582,13 +585,16 @@ def test_a_key_a_program_shows_is_kept_nowhere(tmp_path: Path, keep: bool) -> No
         server.shutdown()
         server.server_close()
     assert result.exit_code == 0, result.output
-    assert ("also passwords and keys" in result.output) == keep
+    assert ("also cookies and keys" in result.output) == keep
 
     store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
     (scan,) = store.scans()
     found = {f.plugin_id: f for f in store.findings(scan.id)}
-    assert set(found) == {"web-product", "example-no-login"}
+    assert set(found) == {"web-product", *included}
     assert found["example-no-login"].evidence.excerpt.endswith("open is true\nit has the field key")
+    # A missing header is shown by the names of those that are there.
+    headers = found["http-security-headers"].evidence.excerpt.splitlines()
+    assert {"set-cookie", "x-debug"} <= {line.lower() for line in headers}
     report = build_report(store, scan.id, lang="en", plugins={}, now=datetime.now(UTC))
     assert KEY not in render_html(report) + json.dumps(report_to_dict(report))
     transcript = records / f"web-product__127.0.0.1_{port}.json"
@@ -603,7 +609,7 @@ def test_a_key_a_program_shows_is_kept_nowhere(tmp_path: Path, keep: bool) -> No
         path
         for path in tmp_path.rglob("*")
         if path.is_file()
-        and path != transcript
+        and not (keep and path.parent == records)
         and any(part in path.read_bytes() for part in _spellings(KEY))
     ]
     assert kept == []

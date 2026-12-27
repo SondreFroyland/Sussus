@@ -414,14 +414,15 @@ def scan(
         typer.Option(
             "--record-dir",
             help="Save a replayable transcript of every check run, for making tests. It holds "
-            "what the services answered; answers known to hold keys or passwords are left out.",
+            "what the services answered, also a password in a file that a check found open. "
+            "Left out: cookies, and the pages of recognised programs known to hold keys.",
         ),
     ] = None,
     record_secrets: Annotated[
         bool,
         typer.Option(
             "--record-secrets",
-            help="With --record-dir: keep those answers too. For a lab of your own only.",
+            help="With --record-dir: keep those too. For a lab of your own only.",
         ),
     ] = False,
     skip_discovery: Annotated[
@@ -470,8 +471,12 @@ def scan(
     if record_secrets and record_dir is None:
         _fail("--record-secrets goes with --record-dir")
     if record_dir is not None and not dry_run:
-        kept = "also passwords and keys" if record_secrets else "but not those known to hold keys"
-        if PRODUCT_CHECK not in {p.meta.id for p in plugins or ()}:
+        kept = (
+            "also cookies and keys"
+            if record_secrets
+            else "but not cookies, or pages of web programs known to hold keys"
+        )
+        if not record_secrets and PRODUCT_CHECK not in {p.meta.id for p in plugins or ()}:
             kept = f"also keys, because {PRODUCT_CHECK} (which knows where they are) does not run"
         typer.echo(
             f"Note: {record_dir} will hold what the services answer, {kept}. Keep it private.",

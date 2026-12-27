@@ -955,18 +955,24 @@ class ScanSession:
                 return live if record_dir is None else RecordingContext(live)
 
             program_checks = [p for p in plugins if isinstance(p, ProgramCheck)]
-            # The paths of each service whose answer can hold a secret; web-product, which
-            # says what runs there, is the first check on every service.
-            secret: dict[tuple[str, int], frozenset[str]] = {}
+            # The paths of each service whose answer can hold a secret (None: any of them);
+            # web-product, which says what runs there, is the first check on every service.
+            secret: dict[tuple[str, int], frozenset[str] | None] = {}
 
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
                     return
                 port = ctx.service.port
                 where = (ctx.address, port)
-                if plugin.meta.id == PRODUCT_CHECK and not request.record_secrets:
-                    secret[where] = secret_paths(ctx.visit, program_checks)
-                events = without_answers(ctx.events, secret.get(where, ()))
+                events = ctx.events
+                if not request.record_secrets:
+                    if plugin.meta.id == PRODUCT_CHECK:
+                        secret[where] = secret_paths(ctx.visit, program_checks)
+                    paths = secret.get(where, frozenset())
+                    # A program can show such a page at any path: of the other checks'
+                    # answers from its port only the status is kept.
+                    ours = plugin.meta.id == PRODUCT_CHECK or not paths
+                    events = without_answers(events, paths if ours else None)
                 data = transcript(plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, events)
                 record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"

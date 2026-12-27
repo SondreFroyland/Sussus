@@ -47,20 +47,40 @@ def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service
     }
 
 
-def without_answers(events: list[dict[str, Any]], secret: Collection[str]) -> list[dict[str, Any]]:
+def _no_cookie_values(headers: list[list[str]]) -> list[list[str]]:
+    """``headers`` with each cookie's name and attributes, and nothing for its value."""
+
+    def without(value: str) -> str:
+        pair, semicolon, attributes = value.partition(";")
+        return pair.partition("=")[0] + "=" + semicolon + attributes
+
+    return [[k, without(v) if k.lower() == "set-cookie" else v] for k, v in headers]
+
+
+def without_answers(
+    events: list[dict[str, Any]], secret: Collection[str] | None
+) -> list[dict[str, Any]]:
     """``events`` with the HTTP answers that can hold a password or a key taken out: those
-    from the paths in ``secret``, and the same page from any other path. The status stays."""
+    from the paths in ``secret`` (None: every path), and the same page from any other path.
+    The status stays. A cookie can be such a key on any path, so no cookie keeps its value."""
     answers = [e for e in events if e["type"] == "http" and "response" in e]
-    paths = {e["path"] for e in answers if e["path"].partition("?")[0] in secret}
+    paths = {e["path"] for e in answers if secret is None or e["path"].partition("?")[0] in secret}
     pages = {e["response"]["body"] for e in answers if e["path"] in paths} - {""}
     out = []
     for event in events:
         response = event.get("response") if event["type"] == "http" else None
         if response is not None and (event["path"] in paths or response["body"] in pages):
+            # The query too: a redirect can put a token there.
+            url = response["url"].partition("?")[0]
+            kept = {"url": url, "headers": [], "body": "", "blocked_redirect": None}
             event = event | {
                 "left_out": True,
-                "response": response | {"headers": [], "body": "", "blocked_redirect": None},
+                "path": event["path"].partition("?")[0],
+                "response": response | kept,
             }
+        elif response is not None:
+            headers = _no_cookie_values(response["headers"])
+            event = event | {"response": response | {"headers": headers}}
         out.append(event)
     return out
 

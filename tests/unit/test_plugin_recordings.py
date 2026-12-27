@@ -16,10 +16,13 @@ import pytest
 
 from sussus.plugins.api import NoResult
 from sussus.plugins.loader import load_plugins
+from sussus.plugins.programs import ProgramCheck
 from sussus.plugins.replay import ReplayContext
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "plugins"
-PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
+# The checks of one web program each have recordings of their own, of that program and
+# web-product together: test_program_recordings.py.
+PLUGINS = {p.meta.id: p for p in load_plugins() if not isinstance(p, ProgramCheck)}
 RECORDINGS = sorted(FIXTURES.glob("*/*.json"))
 DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in RECORDINGS}
 

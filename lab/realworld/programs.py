@@ -199,7 +199,7 @@ PROGRAMS = {
         weak=("prowlarr-no-login",), limit=NOT_READ,
     ),
     "qbittorrent": Program(
-        "qBittorrent", "linuxserver/qbittorrent", 8080, ("qbittorrent-nox", "--version"),
+        "qBittorrent", "linuxserver/qbittorrent", 8080, ("/app/qbittorrent-nox", "--version"),
         limit="its version is on the page behind the login",
     ),
     "transmission": Program(

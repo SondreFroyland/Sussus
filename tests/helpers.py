@@ -32,6 +32,16 @@ WINDOW_START = datetime(2026, 12, 5, 18, 0, tzinfo=UTC)
 WINDOW_END = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
 
+# For ``serve_forever``: ``shutdown()`` returns at the server's next poll, so with the
+# default of 0.5 s every test with a loopback server waited up to that long at its end.
+SERVER_POLL_S = 0.01
+# For a scan of 127.0.0.1 in a test that is not about pacing. With the default limits
+# such a scan mostly waits: 5 requests a second, and 2 s for a banner that a web server
+# never sends (the read timeout caps it). Pacing is tested in test_ratelimit.py and
+# test_connect_scanner.py; the CLI and the web UI each keep an end-to-end scan with the
+# default limits (test_live_scan_end_to_end, test_start_scan_progress_and_report).
+LOOPBACK_LIMITS: dict[str, float] = {"global_rps": 1000, "per_host_rps": 100, "read_timeout_s": 1}
+
 
 def engagement_dict(
     include: Sequence[str],

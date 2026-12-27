@@ -945,7 +945,7 @@ HOSTILE = [
 
 
 def test_hostile_input_neither_hangs_nor_crashes() -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     for text in HOSTILE:
         with contextlib.suppress(ValueError):
             parse_cpe23(text).format()
@@ -965,7 +965,7 @@ def test_hostile_input_neither_hangs_nor_crashes() -> None:
                 assert parse_cpe23(item).format() == item
     # Generous: the whole set takes well under a second when every scan is
     # linear. A quadratic or backtracking path would blow far past this.
-    assert time.perf_counter() - started < 10
+    assert time.process_time() - started < 10
 
 
 def test_hostile_strings_never_reach_the_output() -> None:
@@ -985,6 +985,6 @@ def test_the_number_of_nmap_cpes_considered_is_capped() -> None:
 def test_openssh_split_regex_is_linear_on_adversarial_input() -> None:
     # Called directly: service_cpes would cap the length before the regex.
     adversarial = "1." * 200_000 + "x"
-    started = time.perf_counter()
+    started = time.process_time()
     assert split_version_update("openbsd", "openssh", adversarial) == (adversarial, ANY)
-    assert time.perf_counter() - started < 5
+    assert time.process_time() - started < 5

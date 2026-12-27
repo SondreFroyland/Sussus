@@ -21,7 +21,7 @@ from sussus.engagement.web import WebLevel
 from sussus.report.html import render_html
 from sussus.report.model import WebReduced, build_report
 from sussus.store.db import EngagementStore
-from tests.helpers import engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 runner = CliRunner()
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -50,15 +50,17 @@ def http_port() -> Iterator[int]:
     _Handler.seen = []
     _Handler.connections = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True)
     thread.start()
     yield server.server_address[1]
     server.shutdown()
     server.server_close()
 
 
-def engagement(tmp_path: Path, *, window_open: bool = True) -> Path:
+def engagement(tmp_path: Path, *, window_open: bool = True, default_limits: bool = False) -> Path:
     data = engagement_dict(["127.0.0.1"])
+    if not default_limits:
+        data["limits"] = dict(LOOPBACK_LIMITS)
     now = datetime.now(UTC)
     start = now - timedelta(hours=1) if window_open else now + timedelta(hours=1)
     data["engagement"]["window"] = {
@@ -142,7 +144,7 @@ def test_refuses_after_the_time_window(tmp_path: Path, http_port: int) -> None:
 
 
 def test_live_scan_end_to_end(tmp_path: Path, http_port: int) -> None:
-    file = engagement(tmp_path)
+    file = engagement(tmp_path, default_limits=True)
     args = scan_args(
         tmp_path,
         file,

@@ -1027,16 +1027,21 @@ class FindingsResult:
 
 
 def _answer_guesses(
-    store: EngagementStore, scan_id: str, vulndb_path: Path, updates: dict[str, HostUpdates]
+    store: EngagementStore,
+    scan_id: str,
+    vulndb_path: Path,
+    updates: dict[str, HostUpdates],
+    tested: list[Finding],
 ) -> None:
     """Drop the network's guesses that a login settled, and note in the host's record
-    which those were: a diff must not call them fixed without it."""
+    which those were: a diff must not call them fixed without it. ``tested``: those that
+    ``correlate`` has dropped already."""
     earlier = {
         str(r["host"]): (r.get("matching") or {}).get("answered") or {}
         for r in store.ssh_hosts(scan_id)
     }
     with VulnDb(vulndb_path, read_only=True) as db:
-        guesses = answer_guesses(db, updates, store.findings(scan_id), earlier)
+        guesses = answer_guesses(db, updates, store.findings(scan_id), earlier, tested)
     store.delete_findings(scan_id, guesses.dropped)
     store.save_findings(scan_id, guesses.changed)
     for record in store.ssh_hosts(scan_id):
@@ -1176,13 +1181,13 @@ def finalize_findings(
                 store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
                 result.vulndb_missing = True
             # Direct tests replace version guesses about the same Windows flaw.
-            correlated = correlate(
-                store.findings(scan_id), store.check_runs(scan_id), store.hosts(scan_id)
-            )
+            found = store.findings(scan_id)
+            correlated = correlate(found, store.check_runs(scan_id), store.hosts(scan_id))
             store.delete_findings(scan_id, correlated.dropped)
             store.save_findings(scan_id, correlated.changed)
             if updates:
-                _answer_guesses(store, scan_id, vulndb_path, updates)
+                tested = [f for f in found if f.id in correlated.dropped]
+                _answer_guesses(store, scan_id, vulndb_path, updates, tested)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

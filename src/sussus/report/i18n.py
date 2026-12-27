@@ -717,7 +717,7 @@ _EN: dict[str, str] = {
         "The login showed that the host has another Windows release than the flaw is in"
     ),
     "reason_answered_before": (
-        "The old scan's login had answered it; the new scan's login did not"
+        "The old scan's login had answered it; in the new scan no login did"
     ),
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
     "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
@@ -1452,8 +1452,8 @@ _NB: dict[str, str] = {
         "Innloggingen viste at verten har en annen Windows-versjon enn den svakheten gjelder"
     ),
     "reason_answered_before": (
-        "Innloggingen i den gamle skanningen hadde besvart det; innloggingen i den nye gjorde "
-        "ikke det"
+        "Innloggingen i den gamle skanningen hadde besvart det; i den nye gjorde ingen "
+        "innlogging det"
     ),
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
     "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",

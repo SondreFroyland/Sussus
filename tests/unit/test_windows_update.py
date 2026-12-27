@@ -2,7 +2,8 @@
 release calendars (tests/fixtures/vulndb/msrc; the rule and the calendars share no data).
 
 The same comparison over every document and all eight releases of the note was run by hand on
-2026-12-26: 4,549,933 answers, none wrong, 729 undecided."""
+2026-12-26: 4,549,933 answers, none wrong, 729 undecided. So it was on 2026-12-27 for Windows
+11 23H2 and 26H1 and Windows 10 LTSC (docs/data-sources.md)."""
 
 from __future__ import annotations
 

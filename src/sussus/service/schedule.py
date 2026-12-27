@@ -35,6 +35,7 @@ from sussus.report.verdict import scan_ssh_gaps, scan_stage_gaps
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
 from sussus.schedule.model import Schedule, ScheduleError
+from sussus.scope.targets import normalize_hostname
 from sussus.service.report import ReportError, write_reports
 from sussus.service.scan import (
     ScanAborted,
@@ -360,6 +361,7 @@ def _news(
         or (e.change is Change.UNCHANGED and e.previous is not None and e.previous.id in again)
     ]
     standing: dict[str, str] = {}
+    due = _logins_due(store, new)
     # One earlier run in memory at a time: there can be hundreds.
     for scan_id in _earlier_runs(store, engagement_id, name, new.scan.id):
         left = [f for f in asked if f.id not in standing]
@@ -373,20 +375,40 @@ def _news(
                 on_host[g.host].append(g)
         views = {host: dataclasses.replace(run, findings=found) for host, found in on_host.items()}
         for f in left:
-            if answer := _standing(f, new, views[f.host], held):
+            if answer := _standing(f, new, views[f.host], held, due):
                 standing[f.id] = answer
     told = [f for f in asked if standing.get(f.id, "news") == "news"]
     return told, [f.id for f in asked if standing.get(f.id) == "held"]
 
 
-def _standing(f: Finding, new: ScanSnapshot, run: ScanSnapshot, held: set[str]) -> str:
+def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:
+    """Where the scan was to log in: the hosts with a login result, and the hosts and names
+    that the report names as gaps."""
+    gaps = scan_ssh_gaps(
+        list(new.ssh_hosts.values()), store.tasks(new.scan.id), new.hosts, new.info
+    )
+    return frozenset(new.ssh_hosts) | {normalize_hostname(gap.host) for gap in gaps}
+
+
+def _login_due(host: str, run: ScanSnapshot, due: frozenset[str]) -> bool:
+    """Whether a login was to tell of ``host``, so that a later one may. ``run`` is an earlier
+    scan: a listed name without an answer from DNS may still lead where it did then. One that
+    leads elsewhere now does not, and the host may be another machine."""
+    names: dict[str, list[str]] = run.info.get("resolved_names") or {}
+    return host in due or any(host in at and name in due for name, at in names.items())
+
+
+def _standing(
+    f: Finding, new: ScanSnapshot, run: ScanSnapshot, held: set[str], due: frozenset[str]
+) -> str:
     """What an earlier ``run`` says of ``f``: that it is "news", "known" or to be "held" back, or
     "" when an older run has to tell. A login's finding is compared with the last run that could
-    tell, others with the last run. ``held``: what that run held back itself."""
+    tell, others with the last run. ``held``: what that run held back itself. ``due``: where
+    ``new`` was to log in. Nothing is held back elsewhere: no later login would tell it."""
     same = [g.id for g in run.findings if says_again(f, new, g, run)]
     if same:
         return "" if held.issuperset(same) else "known"
-    if held_back(f, run, new):
+    if held_back(f, run, new) and _login_due(f.host, run, due):
         return "held"
     if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
         return "news"

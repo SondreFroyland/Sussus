@@ -145,6 +145,9 @@ SE. ``os-eol`` of a Linux host, and the newer scan's database did not have the
 S5. Otherwise -> closed [``check_ran``]: the package was upgraded or removed,
     the operating system was upgraded, or the host booted the new kernel.
 
+A ``windows-kev`` guess whose flaw a direct test of the newer scan found
+(``matching/windows.py::DIRECT_TESTS``) -> closed [``replaced``], after rule 3.
+
 What a login says of the network's Windows guesses (``windows-kev``,
 ``windows-kev-other``), after rule 3: every CVE of the older finding was answered by the
 newer scan's login (``matching.answered``) -> closed, [``replaced``] when the fix is
@@ -195,11 +198,11 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.windows import DIRECT_TESTS, other_parts, same_files
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
-from sussus.matching.windows import other_parts, same_files
 from sussus.matching.windows_gaps import (
     esu_not_read,
     left_open_unread,
@@ -434,6 +437,11 @@ def _gone(
         return not_retested("host_not_scanned")
     if not host.complete:
         return not_retested("host_incomplete")
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and any(
+        g.host == f.host and g.plugin_id in DIRECT_TESTS and set(f.cve) & set(g.cve)
+        for g in new.findings
+    ):
+        return DiffEntry(Change.CLOSED, f, reason="replaced")
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
         # Rule SW: the login took the network's finding over and could not judge it.
         record = new.ssh_hosts.get(f.host) or {}
@@ -563,7 +571,7 @@ def _ssh_gone(
     new: ScanSnapshot,
     not_retested: Callable[[str, str], DiffEntry],
 ) -> DiffEntry:
-    """Rules S1-S5, SC, SM, SU and SW of the module docstring."""
+    """Rules S1-S5, SC, SM, SU, SW, WU and SE of the module docstring."""
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return not_retested("ssh_not_run", "")
@@ -767,7 +775,7 @@ _REASONS = {
     "replaced": "another finding of the host replaces it; not a sign that it is fixed",
     "login_showed_fix": "the login showed that the host has the fix",
     "other_release": "the login showed another Windows release than the flaw is in",
-    "answered_before": "the older scan's login had answered it; this scan's login did not",
+    "answered_before": "the older scan's login had answered it; in this scan no login did",
     "updates_not_judged": "the newer scan could not judge the host's updates",
 }
 _TITLE_CHARS = 70

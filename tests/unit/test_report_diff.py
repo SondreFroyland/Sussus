@@ -1307,6 +1307,26 @@ def test_guesses_that_a_login_answered(
     assert (entry.change, entry.reason) == expected
 
 
+@pytest.mark.parametrize("answered", [{}, {"CVE-2017-0144": "fixed"}])
+def test_a_guess_that_a_direct_test_confirmed_is_not_called_gone(answered: dict[str, str]) -> None:
+    guess = kev_guess("CVE-2017-0144")
+    before = snapshot("old", findings=[guess], hosts=[host(445)])
+    seen = finding(WINDOWS_VIA, port=445)
+    shown = finding("smb-ms17-010", port=445).model_copy(
+        update={"cve": ("CVE-2017-0143", "CVE-2017-0144")}
+    )
+    runs = [run(i, port=445) for i in (WINDOWS_VIA, MATCH_PLUGIN_ID, "smb-ms17-010")]
+    after = snapshot("new", findings=[seen, shown], hosts=[host(445)], runs=runs,
+                     ssh_hosts={HOST: updates_record(answered=answered)})  # fmt: skip
+    entries = {e.finding.id: (e.change, e.reason) for e in diff_scans(before, after).entries}
+    assert entries[guess.id] == (Change.CLOSED, "replaced")
+    # The same flaw on another host says nothing of this one.
+    there = snapshot("new", findings=[seen, shown.model_copy(update={"host": "10.20.0.99"})],
+                     hosts=[host(445)], runs=runs)  # fmt: skip
+    entries = {e.finding.id: (e.change, e.reason) for e in diff_scans(before, there).entries}
+    assert entries[guess.id] == (Change.CLOSED, "check_ran")
+
+
 @pytest.mark.parametrize("answer", ["undecided", "missing"])
 def test_an_answer_that_no_finding_carries_closes_nothing(answer: str) -> None:
     before = snapshot("old", findings=[kev_guess()], hosts=[host(445)])
@@ -1346,7 +1366,7 @@ def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
         result = diff_scans(before, after)
         entry = only(result.entries)
         assert (entry.change, entry.reason) == (Change.NEW, reason)
-        assert ("this scan's login did not" in render_diff_text(result)) == bool(reason)
+        assert ("in this scan no login did" in render_diff_text(result)) == bool(reason)
     # The old login was on another Windows than the one the network shows now.
     answered["windows"]["build"] = 20348
     before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})

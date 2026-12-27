@@ -41,7 +41,7 @@ from sussus.service.schedule import (
 )
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from tests.helpers import LOOPBACK_LIMITS, engagement_dict
+from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 ENGAGEMENT_ID = "LAB-2026-001"
 IDENTITY = {"os_user": "tester", "operator": "Ola Tester"}
@@ -355,7 +355,9 @@ class OldServer(socketserver.ThreadingTCPServer):
     @contextlib.contextmanager
     def on(cls, port: int) -> Iterator[None]:
         with cls(("127.0.0.1", port), cls.RequestHandlerClass) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            threading.Thread(
+                target=server.serve_forever, args=(SERVER_POLL_S,), daemon=True
+            ).start()
             yield
             server.shutdown()
 
@@ -372,6 +374,10 @@ def nightly(
     monkeypatch.setattr(model, "MIN_INTERVAL", timedelta(0))
     closed, _, port = ports
     closed.close()
+    reserved = socket.socket()  # never listens: no other test process gets the number
+    if sys.platform != "win32":  # there the option lets others share a port in use
+        reserved.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        reserved.bind(("127.0.0.1", port))
     VulnDb(tmp_path / "vulndb.sqlite").close()
     setup = setup_for(tmp_path, write_engagement(tmp_path), str(port))
     prompt = answers(ENGAGEMENT_ID, "schedule")
@@ -386,6 +392,7 @@ def nightly(
         return [f["title"] for f in done.notice.new_findings], info[HELD_BACK]
 
     yield run, port
+    reserved.close()
 
 
 def test_a_finding_is_told_once_and_again_after_its_port_was_closed(nightly: Any) -> None:
@@ -891,6 +898,56 @@ def test_a_guess_that_a_login_leaves_open_is_told_after_a_failed_login(tmp_path:
     for told in (["guess"], []):
         assert _told(store, _ssh_run(store, "ok", [guess], updates=updates)) == told
     store.close()
+
+
+NAME = "win.lab.example"
+
+
+def _named_run(
+    store: EngagementStore, leads_to: str | None, *findings: Finding, listed: bool = True
+) -> ScanSnapshot:
+    """A scan of a network with two hosts, and of a login listed by name alone."""
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.update_scan_info(scan, schedule="nightly")
+    if listed:
+        names = {} if leads_to is None else {NAME: [leads_to]}
+        plan = {"targets": [{"hosts": [NAME.upper()]}]}
+        store.update_scan_info(scan, ssh={"plan": plan}, resolved_names=names)
+    for address in (SSH_HOST, "192.0.2.20"):
+        store.save_host(scan, Host(address=address, services=(Service(port=445, name="smb"),)))
+    store.save_findings(scan, list(findings))
+    if listed and leads_to is not None:
+        updates = {"checked": True, "source_month": "2026-12"}
+        matching = {"updates": updates, "answered": {"CVE-2026-2": "fixed"}, "eol_checked": True}
+        record: dict[str, object] = {
+            "host": leads_to,
+            "status": "ok",
+            "platform": "windows",
+            "matching": matching,
+        }
+        store.save_ssh_host(scan, leads_to, record | {"windows": {"build": 20348}})
+    return ScanSnapshot.from_store(store, scan)
+
+
+@pytest.mark.parametrize("found", ["guess", "ended"])
+def test_a_host_that_no_login_is_due_at_any_more_holds_nothing_back(
+    tmp_path: Path, found: str
+) -> None:
+    """The name leads to another address, or the engagement no longer lists it. What the network
+    says of the old address is news: no later login there would tell it."""
+    guess = _ssh_finding("guess", "windows-kev", "windows-version", "CVE-2026-2")
+    seen = guess if found == "guess" else _seen_from_the_network("ended")
+    for moved in (True, False):
+        store = EngagementStore(tmp_path / f"{moved}.sqlite")
+        _named_run(store, SSH_HOST)
+        # DNS is silent for two nights: the login may come back.
+        for _ in range(2):
+            assert _told(store, _named_run(store, None, seen)) == []
+        for told in ([found], [], []):
+            now = _named_run(store, "192.0.2.20", seen, listed=moved)
+            assert _login_problems(store, now).get(SSH_HOST) is None
+            assert _told(store, now) == told
+        store.close()
 
 
 def _openssh(*exploited: str, cves: tuple[str, ...] = ("CVE-2026-9",)) -> Finding:

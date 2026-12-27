@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Evidence, Finding, Severity
+from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.matching.distro import HostMatch
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
@@ -787,6 +787,27 @@ def test_an_earlier_round_is_answered_again(db: VulnDb) -> None:
     }
 
 
+def test_the_login_also_answers_what_a_direct_test_had_settled(db: VulnDb) -> None:
+    """The guess is gone by then; the answer counts on a night when that test cannot tell."""
+    _, updates = match(db, login(14393, 9784))
+    assert updates is not None
+    guess = kev_guess("CVE-2020-1472", "10.0.14393")
+    hosts = {ADDRESS: updates}
+    said = answer_guesses(db, hosts, [], tested=[guess])
+    assert (said.answered, said.changed, said.dropped) == (
+        {ADDRESS: {"CVE-2020-1472": "fixed"}},
+        [],
+        [],
+    )
+    # Not when the login may be another machine, or the test found the flaw.
+    elsewhere = kev_guess("CVE-2020-1472")
+    assert answer_guesses(db, hosts, [], tested=[elsewhere]).answered == {}
+    shown = guess.model_copy(update={"plugin_id": "smb-ms17-010"})
+    assert answer_guesses(db, hosts, [shown], tested=[guess]).answered == {ADDRESS: {}}
+    earlier = {ADDRESS: {"CVE-2020-1472": "fixed"}}
+    assert answer_guesses(db, hosts, [shown], earlier).answered == {ADDRESS: {}}
+
+
 def test_a_flaw_of_the_openssh_server_is_not_answered_by_the_build(db: VulnDb) -> None:
     """Windows adds the server at an older version than its own build."""
     _, updates = match(db, login())
@@ -953,6 +974,22 @@ def test_openssh_without_its_updates(db: VulnDb) -> None:
     own = login(openssh_packages=("OpenSSH-Server-Package~31bf3856ad364e35~amd64~~10.0.1.1",))
     (finding,) = openssh_findings(data, ssh_host(), own, network, NOW)
     assert finding.confidence is Confidence.PROBABLE and "github.com" not in finding.remediation
+    assert finding.remediation.startswith("Install the current Windows updates, and restart the")
+    # GitHub's Server 2022 machine, 2026-12-27: the update cannot replace a running server.
+    names = (
+        "-Wrapper~31bf3856ad364e35~amd64~~10.0.20348.6016",
+        "~31bf3856ad364e35~amd64~~10.0.1.1",
+    )
+    newer = tuple(f"OpenSSH-Server-Package{name}" for name in names)
+    for packages, pending, waits in (
+        (newer, True, True),
+        (newer, None, False),
+        (newer[1:], True, False),
+    ):
+        updated = login(openssh_packages=packages, restart_pending=pending)
+        (finding,) = openssh_findings(data, ssh_host(), updated, network, NOW)
+        said = finding.remediation.startswith("A newer OpenSSH package is installed on the host")
+        assert said is waits and "restart the host. The version of" in finding.remediation
     # No package: GitHub's build, for which Microsoft lists nothing.
     github = login(openssh_packages=())
     (finding,) = openssh_findings(data, ssh_host(), github, network, NOW)
@@ -1034,6 +1071,31 @@ def test_a_scan_ends_with_the_login_and_the_network_agreeing(db: VulnDb, tmp_pat
     assert poorer.error is None
     assert UPDATE_PLUGIN_ID in {f.plugin_id for f in poorer.findings}
     assert store.ssh_hosts(scan)[0]["matching"] == record["matching"]
+    store.close()
+
+
+@pytest.mark.parametrize("shown", [False, True])
+def test_a_scan_keeps_the_login_s_answer_beside_a_direct_test(
+    db: VulnDb, tmp_path: Path, shown: bool
+) -> None:
+    path = tmp_path / "e.sqlite"
+    store = EngagementStore(path)
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    host = Host(address=ADDRESS, services=(Service(port=445, name="microsoft-ds"),))
+    store.save_host(scan, host)
+    guess = kev_guess("CVE-2017-0144", "10.0.14393")
+    test = guess.model_copy(update={"id": "shown", "plugin_id": "smb-ms17-010", "via": ""})
+    seen = seen_version("10.0.14393")
+    store.save_findings(scan, [guess, *seen, *([test] if shown else [])])
+    ran = CheckRun(host=ADDRESS, port=445, plugin_id="smb-ms17-010", status="ran")
+    store.save_check_runs(scan, [ran])
+    store.save_ssh_host(scan, ADDRESS, login(14393, 9784).record())
+    summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[host])
+    outcome = finalize_findings(summary, scan, path, db.path)
+    assert outcome.error is None and guess.id not in {f.id for f in outcome.findings}
+    (record,) = store.ssh_hosts(scan)
+    said = record["matching"]["answered"].get("CVE-2017-0144")
+    assert said == (None if shown else "fixed")
     store.close()
 
 

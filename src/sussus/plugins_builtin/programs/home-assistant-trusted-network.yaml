@@ -1,0 +1,35 @@
+id: home-assistant-trusted-network
+program: Home Assistant
+name: Home Assistant lets the scanner's network log in without a password
+severity: high
+cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  Home Assistant offers the login "Trusted Networks" to the address the scan ran on. Everyone on
+  that network can pick a user and log in without a password.
+remediation: >-
+  Remove the trusted_networks provider from auth_providers in configuration.yaml, or keep only the
+  addresses that must have it, and restart. Never list the address of a proxy: that lets in
+  everyone behind it.
+references:
+  - https://www.home-assistant.io/docs/authentication/providers/
+nb:
+  name: Home Assistant lar skannerens nettverk logge inn uten passord
+  description: >-
+    Home Assistant tilbyr innloggingen "Trusted Networks" til adressen skanningen kjørte på. Alle
+    på det nettverket kan velge en bruker og logge inn uten passord.
+  remediation: >-
+    Fjern trusted_networks fra auth_providers i configuration.yaml, eller behold bare adressene som
+    må ha det, og start på nytt. Sett aldri opp adressen til en proxy: da slipper alle bak den inn.
+access: open
+summary: Home Assistant offers the visitor a login without a password (trusted networks).
+ask: /auth/providers
+weak:
+  - any
+  - [item, "", [json, type, trusted_networks]]
+  - [item, providers, [json, type, trusted_networks]]
+safe:
+  - any
+  - [all, [list, ""], [not, [item, "", [json, type, trusted_networks]]]]
+  - [all, [list, providers], [not, [item, providers, [json, type, trusted_networks]]]]
+unless: [home-assistant-no-owner]

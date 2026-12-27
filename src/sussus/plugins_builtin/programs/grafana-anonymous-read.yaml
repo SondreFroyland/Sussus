@@ -1,0 +1,38 @@
+id: grafana-anonymous-read
+program: Grafana
+name: Grafana lets anyone read without a login
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+cwe: [CWE-306]
+description: >-
+  Grafana has anonymous access on. Anyone who reaches it can read the dashboards, and can also send
+  queries of their own to the data sources behind them, not only those on the dashboards. That can
+  be meant, for a screen on a wall. It is more serious when a data source is a database with
+  private data.
+remediation: >-
+  If this is not meant, set enabled = false under [auth.anonymous] in grafana.ini
+  (GF_AUTH_ANONYMOUS_ENABLED). If it is, use an organisation of its own (org_name) that holds only
+  the data sources everyone may read.
+references:
+  - https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/anonymous-auth/
+  - https://grafana.com/docs/grafana/latest/administration/data-source-management/
+nb:
+  name: Grafana lar hvem som helst lese uten innlogging
+  description: >-
+    Grafana har anonym tilgang slått på. Den som når det, kan lese dashbordene, og kan også sende
+    egne spørringer til datakildene bak dem, ikke bare dem som står på dashbordene. Det kan være
+    ment slik, for en skjerm på veggen. Det er mer alvorlig når en datakilde er en database med
+    private data.
+  remediation: >-
+    Er dette ikke meningen, setter du enabled = false under [auth.anonymous] i grafana.ini
+    (GF_AUTH_ANONYMOUS_ENABLED). Er det meningen, bruker du en egen organisasjon (org_name) som bare
+    har datakildene alle kan lese.
+access: open
+summary: Grafana gives a visitor who is not logged in the role Viewer.
+weak: [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"Viewer"']]
+safe:
+  - any
+  - [redirect, '/login(\?|$)']
+  - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":""']]
+unless: [grafana-anonymous-admin]
+secret: true

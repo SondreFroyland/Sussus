@@ -1,0 +1,37 @@
+id: radarr-no-login
+program: Radarr
+name: Radarr asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Radarr opens without a login. Its pages hand out the API key, and with it anyone can read and
+  change every setting, set a login of their own, and have Radarr run a script on the server. A
+  new Radarr is open like this until someone chooses a login. It looks the same when a login is
+  asked for on other networks only ("Disabled for Local Addresses"), or when a proxy is meant to
+  ask for it ("External") and was passed by.
+remediation: >-
+  Under Settings, General, Security, set Authentication to a login page and Authentication
+  Required to Enabled. Then renew the API key there, since others can have read it. If a proxy
+  asks for the login, let nothing but the proxy reach Radarr's own port.
+references:
+  - https://wiki.servarr.com/radarr/faq
+nb:
+  name: Radarr ber ikke om innlogging
+  description: >-
+    Radarr åpner uten innlogging. Sidene gir fra seg API-nøkkelen, og med den kan hvem som helst
+    lese og endre alle innstillinger, lage sin egen innlogging og få Radarr til å kjøre et skript
+    på serveren. Et nytt Radarr står åpent slik til noen velger en innlogging. Det ser likt ut når
+    innlogging bare kreves på andre nettverk ("Disabled for Local Addresses"), eller når en proxy
+    skulle ha bedt om den ("External") og er omgått.
+  remediation: >-
+    Under Settings, General, Security: velg en innloggingsside under Authentication, og sett
+    Authentication Required til Enabled. Lag deretter en ny API-nøkkel samme sted, for andre kan
+    ha lest den gamle. Hvis en proxy står for innloggingen, må bare proxyen nå porten til Radarr.
+access: open
+summary: Radarr opened its own pages without a login.
+weak: [all, [status, 200], [has, body, "<title>Radarr</title>"], [has, body, "window.Radarr = {"]]
+safe:
+  - any
+  - [redirect, '/login(\?|$)']
+  - [all, [status, 401], [hasi, www-authenticate, 'realm="radarr"']]

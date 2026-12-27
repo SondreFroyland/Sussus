@@ -1,0 +1,30 @@
+id: uptime-kuma-setup-open
+program: Uptime Kuma
+name: Uptime Kuma's set-up was never started
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Uptime Kuma still asks which database to use. The first visitor can answer, with a database of
+  their own if they like, and then become its administrator. A new one holds nothing yet; one that
+  was in use can end up here if it loses its data.
+remediation: >-
+  Finish the set-up and make the administrator at once. If Uptime Kuma is not in use, remove it.
+  Sussus cannot see from the outside whether the administrator was made after the database was
+  chosen, so check that yourself.
+references:
+  - https://github.com/louislam/uptime-kuma/wiki
+nb:
+  name: Oppsettet av Uptime Kuma ble aldri startet
+  description: >-
+    Uptime Kuma spør fortsatt hvilken database det skal bruke. Den første besøkende kan svare,
+    gjerne med sin egen database, og deretter bli administrator. Et nytt et har ingenting i seg
+    ennå; et som var i bruk, kan havne her hvis det mister dataene sine.
+  remediation: >-
+    Fullfør oppsettet og lag administratoren med en gang. Fjern Uptime Kuma hvis det ikke er i
+    bruk. Sussus kan ikke se utenfra om administratoren ble laget etter at databasen var valgt, så
+    det må du sjekke selv.
+access: setup
+summary: Uptime Kuma sent the visitor to the page where its database is chosen.
+weak: [redirect, '/setup-database(\?|$)']
+safe: [redirect, '/dashboard(\?|$)']

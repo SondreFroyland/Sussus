@@ -1,0 +1,36 @@
+id: vaultwarden-admin-open
+program: Vaultwarden
+name: Vaultwarden's admin page needs no token
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  Vaultwarden runs with DISABLE_ADMIN_TOKEN, so its admin page is open to every visitor. They can
+  read the settings, the mail password included, change them, and invite and delete users. What the
+  users keep in their vaults stays encrypted.
+remediation: >-
+  Remove DISABLE_ADMIN_TOKEN. Set ADMIN_TOKEN to a hash from "vaultwarden hash", or leave it out to
+  turn the admin page off. Change the mail password, since others can have read it.
+references:
+  - https://github.com/dani-garcia/vaultwarden/wiki/Enabling-admin-page
+nb:
+  name: Administrasjonssiden i Vaultwarden krever ikke token
+  description: >-
+    Vaultwarden kjører med DISABLE_ADMIN_TOKEN, så administrasjonssiden er åpen for alle. De kan
+    lese innstillingene, også passordet til e-postserveren, endre dem, og invitere og slette
+    brukere. Det brukerne har i hvelvene sine, er fortsatt kryptert.
+  remediation: >-
+    Fjern DISABLE_ADMIN_TOKEN. Sett ADMIN_TOKEN til en hash fra "vaultwarden hash", eller utelat
+    den for å slå av administrasjonssiden. Bytt passordet til e-postserveren, for andre kan ha lest
+    det.
+access: open
+summary: Vaultwarden opened its admin page without a token.
+# The answer holds every setting, with the mail password in the clear.
+ask: /admin
+weak: [all, [status, 200], [has, body, 'id="config-block"']]
+safe:
+  - any
+  - [status, 404]
+  - [has, body, "The admin panel is disabled"]
+  - [all, [has, body, 'name="token"'], [not, [has, body, 'id="config-block"']]]
+secret: true

@@ -1,0 +1,38 @@
+id: node-red-no-login
+program: Node-RED
+name: Node-RED asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Node-RED's editor opens without a login. Anyone who reaches it can read and change the flows, and
+  a flow can run commands on the server. Node-RED is open like this until a login is written into
+  its settings file.
+remediation: >-
+  Set adminAuth in settings.js with a user and a password hash from "node-red admin hash-pw", and
+  restart. Do not give the default user the permissions "*".
+references:
+  - https://nodered.org/docs/user-guide/runtime/securing-node-red
+nb:
+  name: Node-RED ber ikke om innlogging
+  description: >-
+    Redigeringssiden til Node-RED åpner uten innlogging. Den som når den, kan lese og endre flytene,
+    og en flyt kan kjøre kommandoer på serveren. Node-RED står åpent slik til en innlogging er
+    skrevet inn i innstillingsfilen.
+  remediation: >-
+    Sett adminAuth i settings.js med en bruker og en passord-hash fra "node-red admin hash-pw", og
+    start på nytt. Ikke gi standardbrukeren (default) rettighetene "*".
+access: open
+summary: Node-RED gives a visitor who is not logged in full rights.
+ask: /settings
+weak:
+  - all
+  - [status, 200]
+  - [field, httpNodeRoot]
+  - - any
+    - [not, [field, user]]
+    - [all, [json, user.anonymous, true], [json, user.permissions, "*", ["*"]]]
+safe:
+  - any
+  - [status, 401]
+  - [all, [json, user.anonymous, true], [json, user.permissions, read, [read]]]

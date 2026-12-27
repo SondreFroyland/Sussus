@@ -1,0 +1,31 @@
+id: nextcloud-setup-open
+program: Nextcloud
+name: Nextcloud's installation was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Nextcloud still shows its installation form. The first visitor to fill it in becomes the
+  administrator, who can add apps, and with them code, to the server. A new one holds nothing yet;
+  one that was in use can end up here if it loses its configuration (config.php).
+remediation: >-
+  Finish the installation with a strong password for the administrator, or remove the server. If it
+  was in use, restore config.php from the backup before anyone fills in the form. In a container,
+  set NEXTCLOUD_ADMIN_USER and NEXTCLOUD_ADMIN_PASSWORD so that the form is never shown.
+references:
+  - https://docs.nextcloud.com/server/latest/admin_manual/installation/installation_wizard.html
+nb:
+  name: Installasjonen av Nextcloud ble aldri fullført
+  description: >-
+    Nextcloud viser fortsatt installasjonsskjemaet. Den første som fyller det ut, blir administrator
+    og kan legge til apper, og dermed kode, på serveren. En ny server har ingenting i seg ennå; en
+    server som var i bruk, kan havne her hvis den mister oppsettet sitt (config.php).
+  remediation: >-
+    Fullfør installasjonen med et sterkt passord for administratoren, eller fjern serveren. Var den
+    i bruk, henter du config.php tilbake fra sikkerhetskopien før noen fyller ut skjemaet. I en
+    container setter du NEXTCLOUD_ADMIN_USER og NEXTCLOUD_ADMIN_PASSWORD, så skjemaet aldri vises.
+access: setup
+summary: Nextcloud says that it is not installed, and shows the installation form.
+ask: /status.php
+weak: [all, [json, installed, false], [at, /, [has, body, core-install.js]]]
+safe: [json, installed, true]

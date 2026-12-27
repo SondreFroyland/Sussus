@@ -1,0 +1,29 @@
+id: traefik-rest-open
+program: Traefik
+name: Anyone can add routes to Traefik
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N
+cwe: [CWE-306]
+description: >-
+  Traefik runs with its REST provider open (providers.rest.insecure). Anyone who reaches it can add
+  routes, and so send its visitors to a server of their choice or open a way in to machines behind
+  it.
+remediation: >-
+  Turn off --providers.rest.insecure, and the REST provider as well if nothing uses it. If it is
+  needed, give it a router to rest@internal with a middleware that asks for a login.
+references:
+  - https://doc.traefik.io/traefik/reference/install-configuration/api-dashboard/
+nb:
+  name: Hvem som helst kan legge til ruter i Traefik
+  description: >-
+    Traefik kjører med REST-tilbyderen åpen (providers.rest.insecure). Den som når den, kan legge til
+    ruter, og slik sende de besøkende til en server vedkommende selv velger, eller åpne en vei inn
+    til maskiner bak Traefik.
+  remediation: >-
+    Slå av --providers.rest.insecure, og hele REST-tilbyderen hvis ingenting bruker den. Trengs den,
+    gir du den en ruter til rest@internal med en middleware som ber om innlogging.
+access: open
+summary: Traefik has an open route to its REST provider.
+ask: /api/http/routers/rest@internal
+weak: [all, [status, 200], [json, name, rest@internal]]
+safe: [any, [status, 401], [all, [status, 404], [has, body, "rest@internal"]]]

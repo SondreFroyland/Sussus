@@ -1,0 +1,33 @@
+id: dozzle-no-login
+program: Dozzle
+name: Dozzle shows the logs of every container without a login
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Dozzle has no login. Anyone who reaches it can read the logs of every container on the server.
+  Logs often hold tokens, passwords and private names. Dozzle is open like this unless a login is
+  turned on.
+remediation: >-
+  Turn on a login (--auth-provider simple with a users.yml), or put Dozzle behind a proxy that asks
+  for one and let nothing else reach its port.
+references:
+  - https://dozzle.dev/guide/authentication
+nb:
+  name: Dozzle viser loggene til alle containerne uten innlogging
+  description: >-
+    Dozzle har ingen innlogging. Den som når det, kan lese loggene til alle containerne på serveren.
+    Logger inneholder ofte tokener, passord og private navn. Dozzle står åpent slik med mindre
+    innlogging er slått på.
+  remediation: >-
+    Slå på innlogging (--auth-provider simple med en users.yml), eller sett Dozzle bak en proxy som
+    ber om den, og la ingenting annet nå porten.
+access: open
+summary: Dozzle says that it asks for no login.
+weak: [any, [has, body, '"authProvider":"none"'], [has, body, '"authorizationNeeded": "false"']]
+safe:
+  - any
+  - [has, body, '"authorizationNeeded": "true"']
+  - [all, [has, body, '"authProvider":"'], [not, [has, body, '"authProvider":"none"']]]
+unless: [dozzle-no-login-control]
+secret: true

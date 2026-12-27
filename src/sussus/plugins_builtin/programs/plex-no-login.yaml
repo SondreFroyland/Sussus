@@ -1,0 +1,35 @@
+id: plex-no-login
+program: Plex Media Server
+name: Plex lets the scanner's network in without a login
+severity: high
+cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  This Plex server belongs to an account, but the address the scan ran on needs no login. That
+  address is then on its list of networks that are allowed without one. Everyone on such a network
+  can read its settings, and probably change them.
+remediation: >-
+  Under Settings, Network, empty "List of IP addresses and networks that are allowed without
+  auth", or keep only the addresses that must have it.
+references:
+  - https://support.plex.tv/articles/200890058-authentication-for-local-network-access/
+nb:
+  name: Plex slipper inn skannerens nettverk uten innlogging
+  description: >-
+    Denne Plex-serveren tilhører en konto, men adressen skanningen kjørte på, trenger ingen
+    innlogging. Den adressen står da på listen over nettverk som slipper inn uten. Alle på et slikt
+    nettverk kan lese innstillingene, og trolig endre dem.
+  remediation: >-
+    Under Settings, Network: tøm "List of IP addresses and networks that are allowed without auth",
+    eller behold bare adressene som må ha det.
+access: open
+summary: The Plex server let the visitor in without a login, although an account is connected to it.
+weak:
+  - all
+  - [status, 200]
+  - [has, body, 'myPlexSigninState="']
+  - [not, [has, body, 'myPlexSigninState="none"']]
+safe: [status, 401]
+unless: [plex-unclaimed]
+confidence: probable
+secret: true

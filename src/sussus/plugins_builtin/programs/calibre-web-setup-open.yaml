@@ -1,0 +1,34 @@
+id: calibre-web-setup-open
+program: Calibre-Web
+name: Calibre-Web's set-up was never finished
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-1188, CWE-1392]
+description: >-
+  Calibre-Web still asks where its library is, so its set-up was not finished. It starts with a
+  published administrator name and password, and they probably still work: with them anyone can
+  choose the library and change every setting. Sussus does not try passwords, so check this
+  yourself.
+remediation: >-
+  Log in, change the administrator's password, and then choose the library. If Calibre-Web is not in
+  use, remove it.
+references:
+  - https://github.com/janeczku/calibre-web
+nb:
+  name: Oppsettet av Calibre-Web ble aldri fullført
+  description: >-
+    Calibre-Web spør fortsatt hvor biblioteket ligger, så oppsettet ble ikke fullført. Det starter
+    med et offentlig kjent administratornavn og passord, og de virker trolig fortsatt: med dem kan
+    hvem som helst velge biblioteket og endre alle innstillinger. Sussus prøver ikke passord, så
+    dette må du sjekke selv.
+  remediation: >-
+    Logg inn, bytt passordet til administratoren, og velg deretter biblioteket. Fjern Calibre-Web
+    hvis det ikke er i bruk.
+access: setup
+summary: Calibre-Web sent the visitor to the page where its library is chosen.
+weak: [redirect, '/admin/dbconfig(\?|$)']
+safe:
+  - all
+  - [not, [redirect, '/admin/dbconfig(\?|$)']]
+  - [any, [redirect, '/login(\?|$)'], [all, [status, 200], [has, body, "<title>Calibre-Web |"]]]
+confidence: probable

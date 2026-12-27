@@ -1,0 +1,29 @@
+id: traefik-api-open
+program: Traefik
+name: Traefik's dashboard and API can be read by anyone
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+cwe: [CWE-306]
+description: >-
+  Traefik's dashboard and API are open. Anyone who reaches them can read every route, the inside
+  addresses it leads to, and the settings in between. Those can hold password hashes and secret
+  headers, which Sussus does not look at.
+remediation: >-
+  Turn off --api.insecure. If the dashboard is needed, give it a router to api@internal with a
+  middleware that asks for a login. If a middleware holds a password hash or a key, renew it.
+references:
+  - https://doc.traefik.io/traefik/reference/install-configuration/api-dashboard/
+nb:
+  name: Dashbordet og API-et til Traefik kan leses av alle
+  description: >-
+    Dashbordet og API-et til Traefik står åpent. Den som når dem, kan lese alle rutene, de interne
+    adressene de fører til, og innstillingene imellom. De kan inneholde passord-hasher og hemmelige
+    headere, som Sussus ikke ser på.
+  remediation: >-
+    Slå av --api.insecure. Trengs dashbordet, gir du det en ruter til api@internal med en middleware
+    som ber om innlogging. Har en middleware en passord-hash eller en nøkkel, lager du en ny.
+access: open
+summary: Traefik's API answered without a login.
+ask: /api/version
+weak: [all, [status, 200], [field, Version], [field, Codename]]
+safe: [status, 401]

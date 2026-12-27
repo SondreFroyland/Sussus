@@ -1,0 +1,38 @@
+id: grafana-anonymous-admin
+program: Grafana
+name: Grafana makes every visitor an editor or administrator
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:L
+cwe: [CWE-306, CWE-269]
+description: >-
+  Grafana has anonymous access on, with the role Admin or Editor. Anyone who reaches it can change
+  the dashboards without a login. An Admin can also list the users, and add data sources that make
+  the server call other machines on its network.
+remediation: >-
+  Set enabled = false under [auth.anonymous] in grafana.ini (GF_AUTH_ANONYMOUS_ENABLED). If the
+  dashboards are meant to be open, set org_role to Viewer instead. If a proxy asks for the login,
+  let nothing but the proxy reach Grafana's own port.
+references:
+  - https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/anonymous-auth/
+nb:
+  name: Grafana gjør alle besøkende til redaktør eller administrator
+  description: >-
+    Grafana har anonym tilgang slått på, med rollen Admin eller Editor. Den som når det, kan endre
+    dashbordene uten innlogging. En Admin kan også se listen over brukere og legge til datakilder som
+    får serveren til å kontakte andre maskiner på nettverket.
+  remediation: >-
+    Sett enabled = false under [auth.anonymous] i grafana.ini (GF_AUTH_ANONYMOUS_ENABLED). Skal
+    dashbordene være åpne, setter du org_role til Viewer i stedet. Hvis en proxy står for
+    innloggingen, må bare proxyen nå porten til Grafana.
+access: open
+summary: Grafana gives a visitor who is not logged in the role Admin or Editor.
+weak:
+  - all
+  - [has, body, '"isSignedIn":false']
+  - [any, [has, body, '"orgRole":"Admin"'], [has, body, '"orgRole":"Editor"']]
+safe:
+  - any
+  - [redirect, '/login(\?|$)']
+  - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":""']]
+  - [all, [has, body, '"isSignedIn":false'], [has, body, '"orgRole":"Viewer"']]
+secret: true

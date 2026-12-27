@@ -87,12 +87,14 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "Apache Superset",
         "apache:superset",
         versions=(Version(rf"version_string&#34;:\s{{0,5}}&#34;{NUMBER}"),),
+        default_password=True,
     ),
     Product(
         "Apache ActiveMQ",
         "apache:activemq",
         ("activemq",),
         ["hasi", "www-authenticate", 'realm="activemqrealm"'],
+        default_password=True,
     ),
     Product(
         "Apache Tomcat",
@@ -136,18 +138,21 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ("prometheus", "prometheustimeseriescollectionandprocessingserver"),
         # The answer holds its configuration as well: only the version is kept.
         (Version(rf'"revision":"[0-9a-f]{{1,64}}","version":"{NUMBER}"', path="/api/v2/status"),),
+        secret=("/api/v2/status",),
     ),
     # Library only.
     Product(  # library only
         "Cacti",
         "cacti:cacti",
         versions=(Version(rf"<div class='versionInfo'>Version {NUMBER}"),),
+        default_password=True,
     ),
     Product(
         "Calibre-Web",
         "janeczku:calibre-web",
         (),
         ["has", "body", "<title>Calibre-Web |"],
+        default_password=True,
     ),
     Product(
         "Dozzle",
@@ -185,6 +190,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "gitea:gitea",
         versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
     ),
+    Product("GLPI", "glpi-project:glpi", default_password=True),  # library only
     Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
     Product(
         "Grafana",
@@ -199,6 +205,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             ),
             Version(rf'"version":\s{{0,5}}"{NUMBER}', path="/api/health", shows='"database"'),
         ),
+        default_password=True,
     ),
     Product(
         "HashiCorp Vault",
@@ -375,6 +382,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
                 rf'"versionstring":"{NUMBER}', path="/status.php", shows='"productname":"ownCloud"'
             ),
         ),
+        default_password=True,
     ),
     Product(
         "pgAdmin 4",
@@ -426,19 +434,39 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "prometheus:prometheus",
         ("prometheustimeseriescollectionandprocessingserver",),
     ),
-    Product("Prowlarr", "", (), ["has", "body", "window.Prowlarr = {"]),
+    Product(
+        "Prowlarr",
+        "",
+        when=[
+            "any",
+            ["has", "body", "window.Prowlarr = {"],
+            ["has", "title", "Login - Prowlarr"],
+            ["hasi", "www-authenticate", 'realm="prowlarr"'],
+        ],
+    ),
     Product(
         "qBittorrent",
         "qbittorrent:qbittorrent",
         ("qbittorrentwebui",),
         ["has", "title", "qBittorrent WebUI"],
+        default_password=True,
     ),
     Product(
         "RabbitMQ",
         "vmware:rabbitmq",
         versions=(Version(rf'^"{NUMBER}"$', path="/api/version"),),  # from 4.x on
+        default_password=True,
     ),
-    Product("Radarr", "", (), ["has", "body", "window.Radarr = {"]),
+    Product(
+        "Radarr",
+        "",
+        when=[
+            "any",
+            ["has", "body", "window.Radarr = {"],
+            ["has", "title", "Login - Radarr"],
+            ["hasi", "www-authenticate", 'realm="radarr"'],
+        ],
+    ),
     Product("Redis Insight", "", (), ["has", "body", "<title>Redis Insight</title>"]),
     Product(
         "Roundcube",
@@ -455,7 +483,12 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "Sonarr",
         "sonarr:sonarr",
         (),
-        ["has", "body", "<title>Sonarr</title>"],
+        [
+            "any",
+            ["has", "body", "<title>Sonarr</title>"],
+            ["has", "title", "Login - Sonarr"],
+            ["hasi", "www-authenticate", 'realm="sonarr"'],
+        ],
         versions=(
             # Version 4, then 3. The same answer holds the API key: only the version
             # leaves ``version.read``.
@@ -466,12 +499,14 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             ),
             Version(rf"\bversion: '{NUMBER}", path="/initialize.js", shows="window.Sonarr"),
         ),
+        secret=("/initialize.json", "/initialize.js"),
     ),
     Product(
         "SonarQube",
         "sonarsource:sonarqube",
         ("sonarqubes",),
         versions=(Version(rf"\A{NUMBER}\s?\Z", path="/api/server/version"),),
+        default_password=True,
     ),
     Product(
         "Syncthing",
@@ -479,6 +514,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         (),
         ["has", "header", "X-Syncthing-Version:"],
         versions=(Version(rf"^X-Syncthing-Version: {NUMBER}", part="header"),),
+        secret=("/",),  # its cookie opens the API when there is no password
     ),
     Product(
         "TeamCity",

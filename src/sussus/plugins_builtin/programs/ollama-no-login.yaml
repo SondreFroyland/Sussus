@@ -1,0 +1,29 @@
+id: ollama-no-login
+program: Ollama
+name: Ollama can be used by anyone who reaches it
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L
+cwe: [CWE-306]
+description: >-
+  Ollama has no login of its own, and it answers on the network. Anyone who reaches it can use the
+  machine for their own models, and can upload, replace and delete models. That can be meant on a
+  network of your own, but every device and guest there can do the same.
+remediation: >-
+  Let it listen on the machine itself only (OLLAMA_HOST=127.0.0.1), close the port to everyone but
+  the programs that use it, or put it behind a proxy that asks for a login.
+references:
+  - https://docs.ollama.com/faq
+nb:
+  name: Ollama kan brukes av alle som når det
+  description: >-
+    Ollama har ingen egen innlogging, og det svarer på nettverket. Den som når det, kan bruke
+    maskinen til sine egne modeller, og kan laste opp, bytte ut og slette modeller. Det kan være
+    meningen på ditt eget nettverk, men alle enheter og gjester der kan gjøre det samme.
+  remediation: >-
+    La det bare lytte på selve maskinen (OLLAMA_HOST=127.0.0.1), steng porten for alle andre enn
+    programmene som bruker det, eller sett det bak en proxy som ber om innlogging.
+access: open
+summary: Ollama's API answered without a login.
+ask: /api/version
+weak: [all, [status, 200], [field, version]]
+safe: null  # it has no closed state of its own

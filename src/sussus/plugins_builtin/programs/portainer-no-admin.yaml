@@ -1,0 +1,40 @@
+id: portainer-no-admin
+program: Portainer
+name: Portainer has no administrator yet
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Nobody has made the administrator of this Portainer, and it does not ask for a token. The first
+  visitor to do it controls the containers on the server, which normally means the server itself.
+  Portainer stays open like this for five minutes after every start. A new one holds nothing of
+  its own yet; one that was in use can end up here if it loses its data.
+remediation: >-
+  Make the administrator now, with a strong password. If Portainer is not in use, remove it. From
+  version 2.43 a new Portainer asks for a token from its log; do not start it with
+  --no-setup-token.
+references:
+  - https://docs.portainer.io/advanced/cli
+  - https://docs.portainer.io/release-notes
+nb:
+  name: Portainer har ingen administrator ennå
+  description: >-
+    Ingen har laget administratoren i dette Portainer-et, og det ber ikke om noe token. Den første
+    besøkende som gjør det, styrer containerne på serveren, og det betyr normalt serveren selv.
+    Portainer står åpent slik i fem minutter etter hver oppstart. Et nytt et har ingenting eget i
+    seg ennå; et som var i bruk, kan havne her hvis det mister dataene sine.
+  remediation: >-
+    Lag administratoren nå, med et sterkt passord. Fjern Portainer hvis det ikke er i bruk. Fra
+    versjon 2.43 ber et nytt Portainer om et token fra loggen sin; ikke start det med
+    --no-setup-token.
+access: setup
+summary: Portainer says that it has no administrator, and does not ask for a token to become one.
+ask: [/api/users/admin/check, /api/settings/public]
+weak:
+  - all
+  - [status, 404]
+  - [has, body, "No administrator account found"]
+  - [at, /api/settings/public, [status, 200]]
+  - [at, /api/settings/public, [not, [json, RequiresSetupToken, true]]]
+safe: [status, 204]
+unless: [portainer-setup-locked]

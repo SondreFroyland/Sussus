@@ -1,0 +1,30 @@
+id: jellyfin-setup-open
+program: Jellyfin
+name: Jellyfin's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Jellyfin still waits for its set-up wizard. The first visitor to finish it becomes the
+  administrator, and can add any folder of the server as a library. A new server holds nothing
+  yet; one that was in use can end up here if it loses its configuration.
+remediation: >-
+  Finish the wizard and choose a strong password for the administrator. If the server is not in
+  use, remove it.
+references:
+  - https://jellyfin.org/docs/general/post-install/setup-wizard
+nb:
+  name: Oppsettet av Jellyfin ble aldri fullført
+  description: >-
+    Jellyfin venter fortsatt på oppsettsveiviseren. Den første som fullfører den, blir
+    administrator og kan legge til en hvilken som helst mappe på serveren som bibliotek. En ny
+    server har ingenting i seg ennå; en server som var i bruk, kan havne her hvis den mister
+    oppsettet sitt.
+  remediation: >-
+    Fullfør veiviseren og velg et sterkt passord for administratoren. Fjern serveren hvis den ikke
+    er i bruk.
+access: setup
+summary: Jellyfin says that its set-up wizard was not completed.
+ask: /System/Info/Public
+weak: [json, StartupWizardCompleted, false]
+safe: [json, StartupWizardCompleted, true]

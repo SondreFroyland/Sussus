@@ -1,0 +1,31 @@
+id: qbittorrent-no-login
+program: qBittorrent
+name: qBittorrent lets the scanner's network in without a login
+severity: high
+cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  qBittorrent opens without a login from the address the scan ran on, so that address is on its
+  list of networks that need no password. Everyone on such a network can read and change every
+  setting, also the program that runs when a download is done.
+remediation: >-
+  Under Options, WebUI, turn off "Bypass authentication for clients in whitelisted IP subnets", or
+  keep only the addresses that must have it. If a proxy sits in front, its address on the list
+  lets in everyone behind it.
+references:
+  - https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
+nb:
+  name: qBittorrent slipper inn skannerens nettverk uten innlogging
+  description: >-
+    qBittorrent åpner uten innlogging fra adressen skanningen kjørte på. Den adressen står altså på
+    listen over nettverk som ikke trenger passord. Alle på et slikt nettverk kan lese og endre alle
+    innstillinger, også hvilket program som kjøres når en nedlasting er ferdig.
+  remediation: >-
+    Under Options, WebUI: slå av "Bypass authentication for clients in whitelisted IP subnets",
+    eller behold bare adressene som må ha det. Står det en proxy foran, slipper adressen dens på
+    listen inn alle som kommer gjennom den.
+access: open
+summary: qBittorrent opened its main page without a login.
+weak: [all, [status, 200], [has, body, 'id="desktop"']]
+safe: [has, body, 'id="loginform"']
+secret: true

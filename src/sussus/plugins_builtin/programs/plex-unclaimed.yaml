@@ -1,0 +1,37 @@
+id: plex-unclaimed
+program: Plex Media Server
+name: The Plex server belongs to no account
+severity: high
+cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Nobody has signed in to this Plex server, so it has no owner. It then lets everyone on its own
+  subnet read and change its settings without a login, and the first to sign in can take it over.
+  Addresses on other networks are refused.
+remediation: >-
+  Open the server from its own network, sign in with the account that is to own it, and finish the
+  set-up. In a container, give it a claim token (PLEX_CLAIM) at the first start. If the server is
+  not in use, remove it.
+references:
+  - https://support.plex.tv/articles/200288586-installation/
+nb:
+  name: Plex-serveren tilhører ingen konto
+  description: >-
+    Ingen har logget inn på denne Plex-serveren, så den har ingen eier. Da lar den alle på sitt
+    eget subnett lese og endre innstillingene uten innlogging, og den første som logger inn, kan
+    ta den over. Adresser på andre nettverk blir avvist.
+  remediation: >-
+    Åpne serveren fra dens eget nettverk, logg inn med kontoen som skal eie den, og fullfør
+    oppsettet. I en container gir du den et claim-token (PLEX_CLAIM) ved første oppstart. Fjern
+    serveren hvis den ikke er i bruk.
+access: setup
+summary: The Plex server let the visitor in and says that no account is signed in to it.
+weak: [all, [status, 200], [has, body, 'myPlexSigninState="none"']]
+safe:
+  - any
+  - [status, 401]
+  - - all
+    - [status, 200]
+    - [has, body, 'myPlexSigninState="']
+    - [not, [has, body, 'myPlexSigninState="none"']]
+secret: true

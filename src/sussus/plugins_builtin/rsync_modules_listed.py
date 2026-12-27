@@ -34,7 +34,7 @@ GREETING_WAIT, LIST_WAIT = 12.0, 3.0
 # module line is at column 15 or later.
 TAB_COLUMN = 15
 _SERVER = re.compile(rb"^@RSYNCD: ([0-9]{1,3})(?:\.[0-9]{1,3})?")
-_NAME = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,63}$")
+MAX_NAME = 64  # characters shown
 
 
 def module_names(data: bytes) -> list[str] | None:
@@ -48,18 +48,19 @@ def module_names(data: bytes) -> list[str] | None:
     """
     names: list[str] = []
     refused = False
-    for raw in data.decode("utf-8", "replace").split("\n")[:-1]:  # complete lines only
-        line = raw.rstrip("\r")
-        tab = line.find("\t")
+    for raw in data.split(b"\n")[:-1]:  # complete lines only
+        line = raw.rstrip(b"\r")
+        tab = line.find(b"\t")  # in bytes, as the daemon pads: "Ø" takes two
         if not line:
             names, refused = [], False  # the end of the motd
-        elif line == "@RSYNCD: EXIT":
+        elif line == b"@RSYNCD: EXIT":
             break  # the end of the listing
-        elif line.startswith("@ERROR"):
+        elif line.startswith(b"@ERROR"):
             refused = True  # the daemon closes the connection after a real one
-        elif tab >= TAB_COLUMN:
-            name = line[:tab].rstrip(" ")
-            if _NAME.match(name) and name not in names:
+        elif tab >= TAB_COLUMN and line[:1] != b" ":
+            name = line[:tab].rstrip(b" ").decode("utf-8", "replace")[:MAX_NAME]
+            name = "".join(c if c.isprintable() else "?" for c in name)
+            if name not in names:
                 names.append(name)
     return None if refused else names[:MAX_MODULES]
 

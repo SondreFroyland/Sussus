@@ -232,7 +232,8 @@ async def test_another_service_found_by_its_answer_is_no_gap() -> None:
     ("answer", "refused"),
     [
         (b"-NOAUTH Authentication required.\r\n", True),
-        (b"-NOPERM this user has no permissions to run the 'info' command\r\n", True),
+        # The default user needs no password; it just may not run INFO.
+        (b"-NOPERM this user has no permissions to run the 'info' command\r\n", False),
         (b"-DENIED Redis is running in protected mode because ...\r\n", True),
         (b"-ERR operation not permitted\r\n", True),  # before Redis 2.6
         (b"-ERR max number of clients reached\r\n", False),

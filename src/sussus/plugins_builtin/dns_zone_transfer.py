@@ -3,8 +3,9 @@
 Native AXFR over TCP (RFC 5936; messages and TCP framing per RFC 1035
 sections 4.1 and 4.2.2: every message is preceded by a two-octet length).
 Zone names come only from the scope hostname of the host (``ctx.hostname``):
-for ``ns1.example.org`` the parent ``example.org`` is tried first, then the
-name itself (a scope hostname may be a zone apex). Without a hostname to take a zone
+for ``ns1.example.org`` the parent ``example.org`` is asked for first, then the
+name itself (a scope hostname may be a zone apex); each open zone is a finding of its
+own. Without a hostname to take a zone
 from, the check does not run (``NotRun``). Names seen in the answer are never queried.
 
 The check stops reading after 20 resource records and keeps the count and at
@@ -23,6 +24,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     NotRun,
     Observation,
     Plugin,
@@ -177,6 +179,33 @@ def candidate_zones(hostname: str | None) -> list[str]:
     return [*zones, ".".join(labels)]
 
 
+async def transfer(ctx: ProbeContext, zone: str) -> tuple[Transfer, str]:
+    """Ask for ``zone``: the records read, and why there is no answer (empty when there is).
+
+    A refusal is an answer; so are records that parsed before the server aborted.
+    """
+    state = Transfer()
+    async with ctx.tcp() as session:
+        await session.send(axfr_query(zone))
+        try:
+            for index in range(MAX_MESSAGES):
+                msg = await read_message(session)
+                if msg is None:
+                    break
+                if parse_message(msg, zone, index == 0, state) is not False:
+                    return state, ""  # refused, not a transfer, or read far enough
+        except Malformed as exc:
+            # Not an answer this check can trust; records that parsed before
+            # it (starting with the zone's SOA) were still transferred.
+            why = f"unreadable answer to the AXFR query for {zone}: {exc}"
+            return state, "" if state.records >= 2 else why
+    if state.records >= 2:
+        return state, ""
+    if state.records:
+        return state, f"the transfer of {zone} stopped after its first record"
+    return state, f"no answer to the AXFR query for {zone}"
+
+
 class DnsZoneTransfer(Plugin):
     meta = PluginMeta(
         id="dns-zone-transfer",
@@ -222,52 +251,44 @@ class DnsZoneTransfer(Plugin):
         zones = candidate_zones(ctx.hostname)
         if not zones:
             raise NotRun("needs a host name in scope to take the zone from")
-        unanswered = ""
+        found: list[Observation] = []
+        gap = ""  # the first zone the server did not answer for
+        failure: OSError | None = None
         for zone in zones:
-            state = Transfer()
-            accepted: bool | None = False
-            async with ctx.tcp() as session:
-                await session.send(axfr_query(zone))
-                try:
-                    for index in range(MAX_MESSAGES):
-                        msg = await read_message(session)
-                        if msg is None:
-                            if index == 0:
-                                unanswered = f"no answer to the AXFR query for {zone}"
-                            break
-                        accepted = parse_message(msg, zone, index == 0, state)
-                        if accepted is not False:
-                            break
-                except Malformed as exc:
-                    # Not an answer this check can trust; records that parsed before
-                    # it (starting with the zone's SOA) were still transferred.
-                    accepted = None if state.records == 0 else True
-                    if state.records < 2:
-                        unanswered = f"unreadable answer to the AXFR query for {zone}: {exc}"
+            try:
+                state, unanswered = await transfer(ctx, zone)
+            except OSError as exc:  # refused, reset or timed out: what was found stands
+                failure = failure or exc
+                state, unanswered = Transfer(), f"{type(exc).__name__} on the AXFR query for {zone}"
+            gap = gap or unanswered
             # A lone SOA is what any SOA query returns: the zone's content was
             # disclosed only if the server sent at least one more record.
-            if accepted is None or state.records < 2:
-                continue
-            if state.complete:
-                end = "the whole zone"
-            elif state.records >= MAX_RECORDS:
-                end = f"the check stopped after {MAX_RECORDS} records"
-            else:
-                end = "the server ended the transfer early"
-            return [
-                Observation(
-                    summary=(
-                        f"The server transferred zone {zone} (AXFR) to an unauthenticated "
-                        f"client: {state.records} records read ({end})."
-                    ),
-                    excerpt=f"records read: {state.records}; first owner names: "
-                    + ", ".join(state.owners),
-                    request=f"AXFR {zone} over TCP",
-                    confidence=Confidence.CONFIRMED,
-                    discriminator=zone,
-                )
-            ]
-        return self.no_answer(ctx.service, unanswered) if unanswered else []
+            if state.records >= 2:
+                found.append(self.observation(zone, state))
+        if found and gap:
+            raise NoResult(gap, found)
+        if failure is not None:
+            raise failure
+        return self.no_answer(ctx.service, gap) if gap else found
+
+    @staticmethod
+    def observation(zone: str, state: Transfer) -> Observation:
+        if state.complete:
+            end = "the whole zone"
+        elif state.records >= MAX_RECORDS:
+            end = f"the check stopped after {MAX_RECORDS} records"
+        else:
+            end = "the server ended the transfer early"
+        return Observation(
+            summary=(
+                f"The server transferred zone {zone} (AXFR) to an unauthenticated "
+                f"client: {state.records} records read ({end})."
+            ),
+            excerpt=f"records read: {state.records}; first owner names: " + ", ".join(state.owners),
+            request=f"AXFR {zone} over TCP",
+            confidence=Confidence.CONFIRMED,
+            discriminator=zone,
+        )
 
 
 PLUGIN = DnsZoneTransfer()

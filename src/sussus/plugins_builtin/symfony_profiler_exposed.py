@@ -12,17 +12,19 @@ Stored profiles hold every client's request and response headers, cookies,
 session data and the server's environment variables (``APP_SECRET``,
 ``DATABASE_URL``), and ``/_profiler/phpinfo`` shows the PHP configuration.
 
-Requests: ``GET /`` (for the headers), ``GET <prefix>/`` without following the
-redirect, and, when that matches, ``GET`` of a path that does not exist (a
-server answering everything with the same redirect is not a profiler). The
-prefix is ``/_profiler`` or the path of ``X-Debug-Token-Link`` when it ends in
-``/_profiler/<token>``. Never requested: any profile (ours included: its
-request panel shows the server's environment), the search results the redirect
-points to (other clients' URLs and tokens), ``/_profiler/latest``,
-``phpinfo``, ``open`` (a source file viewer) and ``/_wdt/<token>``. The token
-is six hex digits, so even a hash of it could be reversed: the evidence says
-only that the header was present. Every request to a debug-mode application
-stores a profile; the check's requests do too, as any visitor's would.
+Requests: ``GET /`` (for the headers), ``GET <prefix>/`` without following the redirect,
+and, when that matches, ``GET`` of a path that does not exist (a server answering
+everything with the same redirect is not a profiler). The prefix is ``/_profiler`` or
+the path of ``X-Debug-Token-Link`` when it ends in ``/_profiler/<token>``. When another
+server answers ``/`` itself, the headers of the application's own answer to ``GET
+/_profiler/`` (a 404 carries them too) are read instead, and a prefix named there is
+asked for as well. Never requested: any profile (ours included: its request panel shows
+the server's environment), the search results the redirect points to (other clients'
+URLs and tokens), ``/_profiler/latest``, ``phpinfo``, ``open`` (a source file viewer)
+and ``/_wdt/<token>``. The token is six hex digits, so even a hash of it could be
+reversed: the evidence says only that the header was present. Every request to a
+debug-mode application stores a profile; the check's requests do too, as any visitor's
+would.
 Not covered: legacy front controllers (``app_dev.php``) and a profiler under
 another prefix that no response names.
 
@@ -41,6 +43,7 @@ import re
 from sussus.plugins.api import (
     AppliesTo,
     Confidence,
+    HttpResponse,
     LocalizedText,
     Observation,
     Plugin,
@@ -70,6 +73,13 @@ def profiler_prefix(link: str | None) -> str | None:
         if match and ".." not in match["prefix"] and len(match["prefix"]) <= 100:
             return match["prefix"]
     return None
+
+
+def debug_headers(response: HttpResponse) -> tuple[bool, str | None]:
+    """Whether the response carries a profiler token, and the prefix its link names."""
+    if TOKEN.match((response.header("x-debug-token") or "").strip()) is None:
+        return False, None
+    return True, profiler_prefix(response.header("x-debug-token-link"))
 
 
 def is_profiler_home(status: int, location: str | None, prefix: str) -> bool:
@@ -142,13 +152,20 @@ class SymfonyProfilerExposed(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        seen, asked = "/", "GET /"  # where the headers were read, and what was requested
         page = await ctx.http("GET", "/", max_body=4096)
-        token = (page.header("x-debug-token") or "").strip()
-        collecting = TOKEN.match(token) is not None
-        link = page.header("x-debug-token-link")
-        named = profiler_prefix(link) if collecting else None
+        collecting, named = debug_headers(page)
         prefix = named or DEFAULT_PREFIX
         home = await ctx.http("GET", prefix + "/", max_body=4096)
+        asked += f" ; GET {prefix}/"
+        if not collecting:
+            collecting, named = debug_headers(home)
+            if collecting:
+                seen = f"{prefix}/"
+            if named and named != prefix:
+                prefix = named
+                home = await ctx.http("GET", prefix + "/", max_body=4096)
+                asked += f" ; GET {prefix}/"
         reachable = is_profiler_home(home.status, home.header("location"), prefix)
         if reachable:
             control = await ctx.http("GET", CONTROL_PATH, max_body=4096)
@@ -160,7 +177,7 @@ class SymfonyProfilerExposed(Plugin):
         if not reachable and not collecting:
             return []
         if not collecting:
-            header_lines = "X-Debug-Token: absent on GET /\n"
+            header_lines = f"X-Debug-Token: absent on {asked}\n"
         elif named:
             header_lines = (
                 f"X-Debug-Token: present (value withheld)\nX-Debug-Token-Link: {named}/{{token}}\n"
@@ -173,14 +190,14 @@ class SymfonyProfilerExposed(Plugin):
                     summary=(
                         f"GET {prefix}/ answered with the Symfony profiler's redirect to its "
                         "search results: the profiler's pages are reachable without a login"
-                        + (", and GET / carried a profiler token." if collecting else ".")
+                        + (f", and GET {seen} carried a profiler token." if collecting else ".")
                         + " No profile was opened."
                     ),
                     excerpt=(
                         f"{header_lines}GET {prefix}/ -> 302 Location: "
                         f"{prefix}/empty/search/results?limit=10"
                     ),
-                    request=f"GET / ; GET {prefix}/",
+                    request=asked,
                     confidence=Confidence.CONFIRMED,
                     discriminator=prefix,
                 )
@@ -188,12 +205,12 @@ class SymfonyProfilerExposed(Plugin):
         return [
             Observation(
                 summary=(
-                    "GET / carried an X-Debug-Token header: the application runs in debug "
+                    f"GET {seen} carried an X-Debug-Token header: the application runs in debug "
                     "mode and the Symfony profiler stores every request. Its pages did not "
                     f"answer at {prefix}/ (they may sit under another prefix)."
                 ),
                 excerpt=f"{header_lines}GET {prefix}/ -> {home.status}",
-                request=f"GET / ; GET {prefix}/",
+                request=asked,
                 confidence=Confidence.CONFIRMED,
                 discriminator=prefix,
                 title="Symfony profiler active (debug mode)",

@@ -620,7 +620,7 @@ def test_rsync_module_names() -> None:
         b"Welcome, MOTD\n\n"
         + pad(b"pub")
         + b"Public\n"
-        + pad(b"x\x1b[31m")  # control characters: not a name
+        + pad(b"x\x1b[31m")  # control characters are not shown
         + b"bad\n"
         + pad(b"")  # no name
         + b"empty\n"
@@ -628,7 +628,11 @@ def test_rsync_module_names() -> None:
         + pad(b"late")
         + b"after\n"
     )
-    assert names(listing) == ["pub"]
+    assert names(listing) == ["pub", "x?[31m"]
+    # Regression: names outside ASCII were left out, and a daemon with no others was
+    # "nothing found". The daemon pads in bytes: "Lønn" takes five.
+    norwegian = pad("Lønn".encode()) + b"c\n" + pad("Økonomi".encode("latin-1")) + b"\n"
+    assert names(norwegian + b"@RSYNCD: EXIT\n") == ["Lønn", "\ufffdkonomi"]
     assert names(b"@ERROR: access denied to  from x\n") is None
     assert names(b"@RSYNCD: EXIT\n") == []
     many = b"".join(pad(b"m%d" % i) + b"c\n" for i in range(500))
@@ -726,6 +730,62 @@ def test_vnc_client_version() -> None:
     assert version(b"RFB 002.000\n") is None
     assert version(b"HTTP/1.1 400") is None
     assert version(b"") is None
+
+
+async def test_nfs_export_open_to_everyone_is_found_after_the_first_fifty() -> None:
+    # Regression: the check stopped reading at 50 exports, so it did not mention this one.
+    text = " ".join(f"/e{i} h" for i in range(60)) + " /open *"
+    events = [{"type": "nse", "scripts": ["nfs-showmount"], "result": {"nfs-showmount": text}}]
+    ctx = transcript("nfs-exports", "rpcbind", 111, events)
+    [obs] = await PLUGINS["nfs-exports"].run(ctx)
+    assert obs.title == "NFS export open to every host"
+    assert "61 exports" in obs.summary and "exported to everyone: /open" in obs.summary
+    lines = obs.excerpt.splitlines()
+    assert lines[0] == "/open *" and len(lines) == 51 and lines[-1] == "... and 11 more"
+
+
+def vencrypt(*after: tuple[Any, ...], types: bytes = b"\x13") -> ReplayContext:
+    v38 = b"RFB 003.008\n"
+    start = [("read_exactly", v38, 12), ("send", v38), ("read_exactly", bytes([len(types)]), 1)]
+    listed = ("read_exactly", types, len(types))
+    return transcript("vnc-no-auth", "vnc", 5900, [tcp(*start, listed, *after)])
+
+
+def subtypes(*numbers: int) -> list[tuple[Any, ...]]:
+    """What TigerVNC 1.13.1 answers when type 19 is selected."""
+    return [
+        ("send", b"\x13"),
+        ("read_exactly", b"\x00\x02", 2),
+        ("send", b"\x00\x02"),
+        ("read_exactly", bytes([0, len(numbers)]), 2),
+        ("read_exactly", struct.pack(f">{len(numbers)}I", *numbers), 4 * len(numbers)),
+    ]
+
+
+async def test_vnc_reads_the_subtypes_of_vencrypt() -> None:
+    # Regression: a list of [19] was "authentication required", although TLSNone and
+    # X509None let anyone in.
+    plugin = PLUGINS["vnc-no-auth"]
+    for numbers, confidence in (((257, 258), "confirmed"), ((260,), "probable")):
+        ctx = vencrypt(*subtypes(*numbers))
+        [obs] = await plugin.run(ctx)
+        ctx.finish()  # nothing was selected after the list
+        assert obs.confidence == confidence and "None" in obs.summary
+    for types in (b"\x13", b"\x13\x02"):  # the second is TigerVNC's default
+        ctx = vencrypt(*subtypes(258, 261), types=types)
+        assert await plugin.run(ctx) == []
+        ctx.finish()
+
+
+async def test_vnc_type_lists_the_check_cannot_see_into() -> None:
+    unnamed = "the server did not name its VeNCrypt subtypes"
+    closed = vencrypt(("send", b"\x13"), ("read_exactly", b"", 2))
+    assert await gap(closed, "vnc-no-auth") == unnamed
+    old = vencrypt(("send", b"\x13"), ("read_exactly", b"\x00\x01", 2))  # version 0.1
+    assert await gap(old, "vnc-no-auth") == unnamed
+    refused = subtypes()[:3]
+    assert await gap(vencrypt(*refused, ("read_exactly", b"\xff", 2)), "vnc-no-auth") == unnamed
+    assert "only inside TLS" in await gap(vencrypt(types=b"\x12"), "vnc-no-auth")
 
 
 async def test_vnc_hostile_answers() -> None:
@@ -874,5 +934,5 @@ def test_nfs_export_parser() -> None:
     assert m.parse_exports("No NFS mounts available") == {}
     assert m.parse_exports("ERROR: /x failed") == {}
     assert m.parse_exports("") == {}
-    assert len(m.parse_exports(" ".join(f"/e{i} h" for i in range(500)))) == 50
+    assert len(m.parse_exports(" ".join(f"/e{i} h" for i in range(500)))) == 500
     assert m.parse_exports("/x\x07y *") == {"/xy": ["*"]}

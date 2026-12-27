@@ -481,11 +481,14 @@ async def test_axfr_without_a_zone_to_ask_for_does_not_run(hostname: str | None)
     ctx.finish()
 
 
+OWN_NAME_REFUSED = tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED])
+
+
 async def test_axfr_stops_after_twenty_records_and_keeps_five_names() -> None:
     hosts = [rr(name(f"h{i}.{ZONE}"), 1) for i in range(30)]
     first = axfr_reply([SOA, *hosts[:10]])
     second = axfr_reply(hosts[10:], question=b"")
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, second])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, second]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -557,27 +560,28 @@ async def test_axfr_hostile_answers(reply: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    ("replies", "readable"),
+    ("replies", "gap"),
     [
-        # Only the SOA, then EOF: what any SOA query returns.
-        ([axfr_reply([SOA]), b""], True),
+        # Only the SOA, which is what any SOA query returns, then EOF: no transfer, and
+        # no refusal either.
+        ([axfr_reply([SOA]), b""], f"the transfer of {ZONE} stopped after its first record"),
         # Only the SOA, then a malformed message.
-        ([axfr_reply([SOA]), b"\x00\x05hello"], False),
-        # The SOA, then SERVFAIL.
-        ([axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")], True),
+        ([axfr_reply([SOA]), b"\x00\x05hello"], f"unreadable answer to the AXFR query for {ZONE}"),
+        # The SOA, then SERVFAIL: the server said no.
+        ([axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")], ""),
     ],
 )
-async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes], readable: bool) -> None:
+async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes], gap: str) -> None:
     # Regression: one SOA record was reported as a confirmed zone transfer.
     events = [
         tcp_event(AXFR.axfr_query(ZONE), replies),
         tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
     ]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
-    if readable:
+    if not gap:
         assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
     else:
-        with pytest.raises(NoResult, match=f"unreadable answer to the AXFR query for {ZONE}"):
+        with pytest.raises(NoResult, match=gap):
             await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
 
@@ -591,11 +595,31 @@ async def test_axfr_without_an_answer_for_one_zone_is_a_gap() -> None:
     ctx.finish()
 
 
+async def test_axfr_reports_every_open_zone() -> None:
+    # Regression: the check returned at the first zone, so the other one was never
+    # reported, and the diff closed its earlier finding.
+    own = f"ns1.{ZONE}"
+    soa = rr(name(own), 6, b"\x00" * 22)
+    question = name(own) + struct.pack("!2H", 252, 1)
+    whole = message(AXFR.QUERY_ID, 0x8400, question, [soa, rr(name(own), 1), soa])
+    parent = tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, rr(name(own), 1), SOA])])
+    ctx = dns_ctx("dns-zone-transfer", own, [parent, tcp_event(AXFR.axfr_query(own), [whole])])
+    observations = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert [o.discriminator for o in observations] == [ZONE, own]
+    # One zone open, no answer for the other: the finding stays, and so does the gap.
+    silent = tcp_event(AXFR.axfr_query(ZONE), [b""])
+    ctx = dns_ctx("dns-zone-transfer", own, [silent, tcp_event(AXFR.axfr_query(own), [whole])])
+    with pytest.raises(NoResult, match=f"no answer to the AXFR query for {ZONE}") as raised:
+        await PLUGINS["dns-zone-transfer"].run(ctx)
+    assert [o.discriminator for o in raised.value.observations] == [own]
+
+
 async def test_axfr_compressed_owner_names_are_followed() -> None:
     # Owner "netsvc.lab.test" as a pointer to the question name at offset 12.
     soa = b"\xc0\x0c" + SOA[len(name(ZONE)) :]
     host = b"\x03www\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + b"\x00" * 4
-    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([soa, host, soa])])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([soa, host, soa])]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -604,7 +628,7 @@ async def test_axfr_compressed_owner_names_are_followed() -> None:
 
 async def test_axfr_keeps_records_read_before_a_malformed_message() -> None:
     first = axfr_reply([SOA, rr(name(f"a.{ZONE}"), 1)])
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, b"\x00\x05hello"])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, b"\x00\x05hello"]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -615,7 +639,7 @@ async def test_axfr_keeps_records_read_before_an_error_rcode() -> None:
     # Regression: a SERVFAIL partway through used to discard the records already sent.
     first = axfr_reply([SOA, *(rr(name(f"h{i}.{ZONE}"), 1) for i in range(5))])
     servfail = axfr_reply([], flags=0x8402, question=b"")
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, servfail])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, servfail]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -625,7 +649,7 @@ async def test_axfr_keeps_records_read_before_an_error_rcode() -> None:
 
 async def test_axfr_empty_zone_is_still_a_transfer() -> None:
     # SOA, SOA: a complete transfer of a zone with nothing else in it.
-    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, SOA])])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, SOA])]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -686,7 +710,9 @@ def a_record(address: bytes = bytes([192, 0, 2, 1])) -> bytes:
         (0x8580, [a_record()], Confidence.PROBABLE, "authoritatively"),  # AA and RA
         (0x8100, [a_record()], None, ""),  # RA clear
         (0x8185, [], None, ""),  # REFUSED with RA set
-        (0x8183, [], None, ""),  # NXDOMAIN
+        (0x8183, [], Confidence.PROBABLE, "rcode 3"),  # NXDOMAIN: it may resolve other names
+        (0x8583, [], Confidence.PROBABLE, "rcode 3"),  # Unbound's local-zone: AA as well
+        (0x8103, [], None, ""),  # NXDOMAIN, RA clear
     ],
 )
 async def test_resolver_flags(

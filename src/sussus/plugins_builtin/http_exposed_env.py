@@ -109,8 +109,8 @@ class ExposedEnv(Plugin):
         if "html" in (response.header("content-type") or "").lower():
             return []
         text = response.text
-        if "�" in text or text.lstrip().startswith("<"):
-            return []  # not UTF-8 text, or markup
+        if text.lstrip().startswith("<"):
+            return []  # markup
         lines = text.splitlines()
         if response.truncated and lines:
             lines.pop()  # the last line may be cut in half
@@ -128,7 +128,9 @@ class ExposedEnv(Plugin):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            match = _LINE.match(line)
+            # A byte that is not UTF-8 does not count for a dotenv file, so binary data
+            # never passes; one line saved as Windows-1252 does not hide the others.
+            match = None if "\ufffd" in line else _LINE.match(line)
             if match is None:
                 other += 1
                 continue

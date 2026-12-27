@@ -15,6 +15,8 @@
 A protected kubelet answers 401 (anonymous off) or 403 (Webhook authorization);
 the API server answers 401 or a 403 Status. Pod and namespace names stay out
 of the report (pod specs carry environment variables): count and hash only.
+A pod is 3 to 10 KB, so the check reads up to ``MAX_LIST``; of a longer list it
+reports that it is there, without a count.
 Sources: kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/,
 .../authentication/ (anonymous requests), .../rbac/ (discovery roles),
 .../command-line-tools-reference/kubelet/, and the PodList and NamespaceList
@@ -24,6 +26,7 @@ API reference pages (read 2026-12-03).
 from __future__ import annotations
 
 import json
+import re
 
 from sussus.plugins.api import (
     AppliesTo,
@@ -37,6 +40,7 @@ from sussus.plugins.api import (
     fingerprint,
 )
 
+MAX_LIST = 4 * 1024 * 1024
 READ_ONLY = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
 # port -> (path, list kind, what answered, CVSS of the finding)
 ENDPOINTS = {
@@ -50,6 +54,16 @@ ENDPOINTS = {
     10255: ("/pods", "PodList", "kubelet read-only port", READ_ONLY),
     6443: ("/api/v1/namespaces", "NamespaceList", "Kubernetes API server", READ_ONLY),
 }
+
+
+# How a Kubernetes list begins, compact or indented.
+_KIND = re.compile(rb'^\s{0,20}\{\s{0,20}"kind"\s{0,5}:\s{0,5}"([A-Za-z]{1,40})"')
+
+
+def cut_list(body: bytes) -> str:
+    """The kind a list that was cut off names in its first member; empty when it does not."""
+    match = _KIND.match(body[:200])
+    return match.group(1).decode() if match else ""
 
 
 def list_names(body: bytes, kind: str) -> list[str] | None:
@@ -129,20 +143,27 @@ class KubernetesAnonymousAccess(Plugin):
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         path, kind, component, cvss = ENDPOINTS[ctx.service.port]
-        response = await ctx.http("GET", path)
-        names = list_names(response.body, kind) if response.status == 200 else None
-        if names is None:
-            return []  # 401/403: credentials or authorization required; or not Kubernetes
-        digest = fingerprint("\n".join(sorted(names)).encode())
+        response = await ctx.http("GET", path, max_body=MAX_LIST)
+        if response.status != 200:
+            return []  # 401/403: credentials or authorization required
+        names = list_names(response.body, kind)
+        if names is not None:
+            digest = fingerprint("\n".join(sorted(names)).encode())
+            size = f"of {len(names)} objects"
+            items = f"{len(names)} (names withheld, sha256 {digest})"
+        elif response.truncated and cut_list(response.body) == kind:
+            size = f"of more than {MAX_LIST // 1048576} MB"
+            items = "not counted (the check stopped reading)"
+        elif response.truncated and response.body.lstrip()[:1] == b"{":
+            return self.no_answer(ctx.service, f"the answer to GET {path} was too long to read")
+        else:
+            return []  # not Kubernetes
         return [
             Observation(
                 summary=(
-                    f"The {component} answered GET {path} without credentials with a {kind} "
-                    f"of {len(names)} objects."
+                    f"The {component} answered GET {path} without credentials with a {kind} {size}."
                 ),
-                excerpt=(
-                    f"HTTP 200, kind: {kind}, items: {len(names)} (names withheld, sha256 {digest})"
-                ),
+                excerpt=f"HTTP 200, kind: {kind}, items: {items}",
                 request=f"GET {path}",
                 confidence=Confidence.CONFIRMED,
                 redacted=True,

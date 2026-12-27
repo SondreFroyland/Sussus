@@ -138,6 +138,8 @@ class ExposedBackup(Plugin):
         if kind == "webconfig":
             if text.startswith("<?xml"):
                 text = text.split("?>", 1)[-1].lstrip()
+            while text.startswith("<!--"):  # Visual Studio's templates begin with a comment
+                text = text.partition("-->")[2].lstrip()
             return text.startswith("<configuration>") or text.startswith("<configuration ")
         return False
 

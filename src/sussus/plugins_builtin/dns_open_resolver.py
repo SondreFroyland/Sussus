@@ -6,8 +6,10 @@ desired) set, as approved by the owner (ARCHITECTURE.md section 17). The
 query makes the target contact other name servers once; nothing else is sent.
 
 - RA set, NOERROR, not authoritative, at least one answer: confirmed.
-- RA set but no answer came back (NOERROR without answers, or SERVFAIL):
-  probable; the server says it recurses for us.
+- RA set but no answer came back (NOERROR without answers, SERVFAIL, or
+  NXDOMAIN): probable; the server says it recurses for us. A resolver behind
+  an internal root zone, or a filter, says NXDOMAIN for ``example.com`` and
+  still resolves other names for the same client (seen with Unbound 1.19).
 - RA clear, or REFUSED: nothing to report.
 """
 
@@ -158,7 +160,7 @@ class DnsOpenResolver(Plugin):
         except Malformed as exc:
             return self.no_answer(ctx.service, f"unreadable answer to the query: {exc}")
         rcode = flags & 0xF
-        if not flags & FLAG_RA or rcode not in (0, 2):
+        if not flags & FLAG_RA or rcode not in (0, 2, 3):
             return []
         request = f"one recursive query (RD=1) for {QNAME} A over TCP"
         if rcode == 0 and ancount > 0 and not flags & FLAG_AA:

@@ -36,7 +36,8 @@ from sussus.plugins.api import (
 
 SCRIPT = "nfs-showmount"
 EVERYONE = frozenset({"*", "(everyone)", "0.0.0.0/0", "0.0.0.0/0.0.0.0", "::/0"})
-MAX_EXPORTS = 50
+MAX_SHOWN = 50
+MAX_TOKENS = 20000
 PORTMAP, MOUNTD = 100000, 100005  # program numbers
 XID = 0x53555353
 MAX_REPLY = 65536
@@ -53,11 +54,9 @@ def parse_exports(output: str) -> dict[str, list[str]]:
         return {}
     exports: dict[str, list[str]] = {}
     current = ""
-    for token in tokens[:2000]:
+    for token in tokens[:MAX_TOKENS]:
         clean = "".join(c for c in token if c.isprintable())[:120]
         if clean.startswith("/"):
-            if len(exports) >= MAX_EXPORTS:
-                break
             current = clean
             exports.setdefault(current, [])
         elif current:
@@ -162,7 +161,12 @@ class NfsExports(Plugin):
                 return []  # "No NFS mounts available"
             return await self.without_a_list(ctx)
         world = [path for path, clients in exports.items() if open_to_everyone(clients)]
-        lines = [f"{p} {' '.join(c[:10]) or '(everyone)'}" for p, c in exports.items()]
+        shown = list(exports)
+        if len(shown) > MAX_SHOWN:  # the ones open to everyone first
+            shown = [*world, *(p for p in shown if p not in set(world))][:MAX_SHOWN]
+        lines = [f"{p} {' '.join(exports[p][:10]) or '(everyone)'}" for p in shown]
+        if len(exports) > len(shown):
+            lines.append(f"... and {len(exports) - len(shown)} more")
         summary = f"The NFS server listed {len(exports)} exports to an unauthenticated client"
         if world:
             summary += f"; exported to everyone: {', '.join(world[:5])}"

@@ -40,8 +40,12 @@ class TcpSession:
         self._timeout = read_timeout
         self.sent = 0
         self.received = 0
+        # Whether the last read stopped because its time ran out. A short answer looks
+        # the same when the peer closed the connection, which is an answer; silence is not.
+        self.timed_out = False
 
     def _budget(self, wanted: int) -> int:
+        self.timed_out = False
         if not 1 <= wanted <= MAX_READ:
             raise ValueError(f"read size must be between 1 and {MAX_READ}")
         return min(wanted, MAX_SESSION_BYTES - self.received)
@@ -57,7 +61,8 @@ class TcpSession:
         self.sent += len(data)
 
     async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
-        """Whatever arrives first, up to ``max_bytes``. ``b""`` on EOF or timeout."""
+        """Whatever arrives first, up to ``max_bytes``. ``b""`` on EOF or timeout
+        (``timed_out`` tells which)."""
         budget = self._budget(max_bytes)
         if budget <= 0:
             return b""
@@ -65,10 +70,12 @@ class TcpSession:
             async with asyncio.timeout(wait or self._timeout):
                 return self._count(await self._reader.read(budget))
         except TimeoutError:
+            self.timed_out = True
             return b""
 
     async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
-        """``count`` bytes, or fewer if the peer stops sending (EOF or timeout)."""
+        """``count`` bytes, or fewer if the peer stops sending (EOF or timeout;
+        ``timed_out`` tells which)."""
         budget = self._budget(count)
         data = bytearray()
         try:
@@ -79,7 +86,7 @@ class TcpSession:
                         break
                     data += chunk
         except TimeoutError:
-            pass
+            self.timed_out = True
         return self._count(bytes(data))
 
     async def read_until(
@@ -96,7 +103,7 @@ class TcpSession:
                         break
                     data += chunk
         except TimeoutError:
-            pass
+            self.timed_out = True
         return self._count(bytes(data))
 
     async def close(self) -> None:

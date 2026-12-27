@@ -27,8 +27,14 @@ and data offsets 74, setup words 0x0023 and 0x0000, name ``\\PIPE\\``).
 
 Outcomes:
 
-* no SMBv1 dialect accepted (the server answers SMB2, refuses the dialect or
-  closes the connection): no finding; MS17-010 is a flaw in the SMBv1 server;
+* SMBv1 refused (dialect index 0xFFFF, an SMB2 message, or a connection the
+  server ended without a word, which is what Windows without SMBv1 does): no
+  finding; MS17-010 is a flaw in the SMBv1 server;
+* no answer to the negotiate request, or one that is not an answer to it:
+  ``NoResult``. A filter that drops SMBv1 looks like this, and "no finding"
+  would also take the MS17-010 guesses off the host (``DIRECT_TESTS`` in
+  ``matching.windows``). ``smbv1-enabled`` sends the same request and judges
+  the reply the same way; its docstring has the sources;
 * the anonymous session or the ``IPC$`` connection refused: ``NoResult``, the
   check cannot tell (the report lists it as a coverage gap);
 * 0xC0000205: finding; 0xC0000008 or 0xC0000022: no finding; anything else:
@@ -184,6 +190,31 @@ async def read_message(session: Session, wait: float = WAIT) -> bytes:
     return body if len(body) == size else b""
 
 
+async def read_negotiate_reply(session: Session) -> bytes:
+    """The message that answers the negotiate request, or b"" when the server ended the
+    connection instead. ``NoResult`` when it was silent or sent no whole message."""
+    try:
+        prefix = await session.read_exactly(4, wait=WAIT)
+    except ConnectionResetError:
+        return b""
+    if session.timed_out:
+        raise NoResult(f"no answer to an SMBv1 negotiate request within {WAIT:g} seconds")
+    if not prefix:
+        return b""
+    size = int.from_bytes(prefix[1:], "big")
+    if len(prefix) < 4 or prefix[0] != 0 or not HEADER.size < size <= MAX_REPLY:
+        raise NoResult(
+            "the answer to an SMBv1 negotiate request is not an SMB message "
+            f"(starts {prefix.hex(' ')})"
+        )
+    reply = await session.read_exactly(size, wait=WAIT)
+    if len(reply) < size:
+        raise NoResult(
+            f"the answer to an SMBv1 negotiate request stopped after {len(reply)} of {size} bytes"
+        )
+    return reply
+
+
 def parse_header(message: bytes, command: int) -> tuple[int, int, int] | None:
     """(status, tid, uid) of an SMB1 reply to ``command``, or None."""
     if len(message) < HEADER.size + 3:
@@ -209,6 +240,20 @@ def parse_negotiate(message: bytes) -> int | None:
     # DialectIndex(2) SecurityMode(1) MaxMpxCount(2) MaxNumberVcs(2) MaxBufferSize(4)
     # MaxRawSize(4) SessionKey(4)
     return int(struct.unpack_from("<I", message, 33 + 15)[0])
+
+
+def refuses_smb1(message: bytes) -> bool:
+    """Whether the server says that it does not take the one dialect offered: dialect
+    index 0xFFFF in a negotiate response, or an SMB2 message (a whole 64-byte header)."""
+    if message[:4] == SMB2:
+        return len(message) >= 64
+    parsed = parse_header(message, CMD_NEGOTIATE)
+    return (
+        parsed is not None
+        and parsed[0] == STATUS_SUCCESS
+        and message[32] >= 1
+        and message[33:35] == b"\xff\xff"
+    )
 
 
 def session_action(message: bytes) -> int:
@@ -297,11 +342,15 @@ class SmbMs17010(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         async with ctx.tcp() as session:
             await session.send(negotiate_request())
-            reply = await read_message(session)
+            reply = await read_negotiate_reply(session)
+            if not reply or refuses_smb1(reply):
+                return []  # no SMBv1 server here
             session_key = parse_negotiate(reply)
             if session_key is None:
-                # Closed, SMB2 only, or our one dialect refused: no SMBv1 server here.
-                return []
+                raise NoResult(
+                    "the answer to an SMBv1 negotiate request neither accepts nor refuses it "
+                    f"(starts {reply[:35].hex(' ')})"
+                )
 
             await session.send(session_setup_request(session_key))
             reply = await read_message(session)

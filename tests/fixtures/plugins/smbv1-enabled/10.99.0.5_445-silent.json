@@ -1,0 +1,49 @@
+{
+ "format": 1,
+ "plugin": "smbv1-enabled",
+ "address": "10.99.0.5",
+ "hostname": null,
+ "service": {
+  "port": 445,
+  "proto": "tcp",
+  "state": "open",
+  "name": "microsoft-ds",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "smb-protocols"
+   ],
+   "result": {}
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AAAAL/9TTUJyAAAAABgBQAAAAAAAAAAAAAAAAAAAU1MAAAEAAAwAAk5UIExNIDAuMTIA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "",
+     "timed_out": true
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "no_result": "no answer to an SMBv1 negotiate request within 10 seconds",
+  "note": "A stand-in that takes the connection and never answers (scratch network namespace of a cloud session, 2026-12-26; Nmap 7.94SVN (Ubuntu package))."
+ }
+}

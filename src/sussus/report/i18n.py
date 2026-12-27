@@ -175,6 +175,9 @@ _EN: dict[str, str] = {
     "basis_own_system": "Own system or lab: the operator confirmed owning or running every target",
     "checks_heading": "Checks",
     "checks_loaded": "Checks loaded for this scan: {n}.",
+    "checks_of_programs": (
+        "Another {n} are each about one web program, and none of those programs was found."
+    ),
     "checks_disabled": "Checks were turned off for this scan.",
     "checks_unknown": "Which checks were loaded was not recorded for this scan.",
     "gaps_heading": "Coverage gaps",
@@ -409,14 +412,24 @@ _EN: dict[str, str] = {
     "pkg_top": "Ranked highest",
     "pkg_folded": "{n} more package updates on {host}",
     "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
-    "prog_heading": "Known vulnerabilities per program",
+    "prog_heading": "Programs found",
     "prog_intro": (
-        "These programs told their version, and the version is one that known vulnerabilities "
-        "are listed for. One upgrade answers all the findings of a program. The version in the "
-        "table is the lowest that none of them is listed for: a newer release can have "
-        "vulnerabilities of its own, so install the newest one that is still supported. A "
-        "distribution may have fixed some of them without changing the version."
+        "Access says what the scan saw from where it ran: whether the program can be used "
+        'without a login, or was never set up. "Nothing open found" does not promise that '
+        "there is a login. For a program that told its version, the table counts the known "
+        "vulnerabilities that are listed for that version. One upgrade answers all of them. The "
+        "version in the table is the lowest that none of them is listed for: a newer release "
+        "can have vulnerabilities of its own, so install the newest one that is still "
+        "supported. A distribution may have fixed some of them without changing the version."
     ),
+    "prog_by_address": "by address",
+    "prog_col_access": "Access",
+    "access_open": "open without a login",
+    "access_setup": "set-up not finished",
+    "access_cannot_tell": "cannot tell",
+    "access_closed": "nothing open found",
+    "access_not_checked": "not checked",
+    "access_unknown": "\u2013",
     "prog_col_program": "Program",
     "prog_col_matches": "Known vulnerabilities",
     "prog_col_highest": "Highest rating",
@@ -597,6 +610,9 @@ _EN: dict[str, str] = {
     "reason_service_differs": "The new scan saw the service differently (TLS)",
     "reason_check_ran": "The check ran and no longer reports the finding",
     "reason_check_not_run": "The check did not run or gave no answer",
+    "reason_login_required": "The service now asks for a login on its start page",
+    "reason_site_not_asked": "The web service was not asked by that name in the new scan",
+    "reason_program_not_seen": "The start page no longer shows the program",
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
@@ -792,6 +808,9 @@ _NB: dict[str, str] = {
     "basis_own_system": "Eget system eller lab: operatøren bekreftet å eie eller drifte alle mål",
     "checks_heading": "Kontroller",
     "checks_loaded": "Kontroller lastet inn for denne skanningen: {n}.",
+    "checks_of_programs": (
+        "I tillegg gjelder {n} ett webprogram hver, og ingen av de programmene ble funnet."
+    ),
     "checks_disabled": "Kontrollene var slått av for denne skanningen.",
     "checks_unknown": "Det er ikke registrert hvilke kontroller som var lastet inn.",
     "gaps_heading": "Mangler i dekningen",
@@ -1031,14 +1050,24 @@ _NB: dict[str, str] = {
     "pkg_top": "Rangert høyest",
     "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
     "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
-    "prog_heading": "Kjente sårbarheter per program",
+    "prog_heading": "Programmer som ble funnet",
     "prog_intro": (
-        "Disse programmene oppga versjonen sin, og det finnes kjente sårbarheter som gjelder "
-        "den versjonen. Én oppgradering svarer på alle funnene for et program. Versjonen i "
-        "tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha egne "
-        "sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En distribusjon "
-        "kan ha rettet noen av dem uten å endre versjonen."
+        "Tilgang sier hva skanningen så derfra den kjørte: om programmet kan brukes uten "
+        "innlogging, eller aldri ble satt opp. «Ikke funnet åpent» lover ikke at det har "
+        "innlogging. For et program som oppga versjonen sin, teller tabellen de kjente "
+        "sårbarhetene som gjelder den versjonen. Én oppgradering svarer på alle sammen. "
+        "Versjonen i tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha "
+        "egne sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En "
+        "distribusjon kan ha rettet noen av dem uten å endre versjonen."
     ),
+    "prog_by_address": "med adressen",
+    "prog_col_access": "Tilgang",
+    "access_open": "åpent uten innlogging",
+    "access_setup": "oppsettet er ikke fullført",
+    "access_cannot_tell": "kan ikke avgjøres",
+    "access_closed": "ikke funnet åpent",
+    "access_not_checked": "ikke sjekket",
+    "access_unknown": "\u2013",
     "prog_col_program": "Program",
     "prog_col_matches": "Kjente sårbarheter",
     "prog_col_highest": "Høyeste alvorlighetsgrad",
@@ -1219,6 +1248,9 @@ _NB: dict[str, str] = {
     "reason_service_differs": "Den nye skanningen så tjenesten annerledes (TLS)",
     "reason_check_ran": "Kontrollen ble kjørt og finner ikke lenger svakheten",
     "reason_check_not_run": "Kontrollen ble ikke kjørt eller ga ikke svar",
+    "reason_login_required": "Tjenesten ber nå om innlogging på startsiden",
+    "reason_site_not_asked": "Webtjenesten ble ikke spurt med det navnet i den nye skanningen",
+    "reason_program_not_seen": "Startsiden viser ikke lenger programmet",
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",

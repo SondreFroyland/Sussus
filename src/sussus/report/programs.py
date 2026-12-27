@@ -1,4 +1,5 @@
-"""One summary per program of the known vulnerabilities its version matches
+"""The programs a scan found: whether they stand open (docs/web-weaknesses.md, section 7),
+and one summary each of the known vulnerabilities their version matches
 (docs/web-products.md, section 5).
 
 An old TeamCity gives 273 ``cve-version-match`` findings, all with the same answer:
@@ -11,10 +12,11 @@ CSV rows and the diff are unchanged.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final, Literal
 
-from sussus.findings.models import Finding, Severity
+from sussus.findings.models import Finding, ProgramSeen, Severity
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.plugins.programs import Outcome
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import EPSS_OPEN, LISTED, RATED
 
@@ -93,3 +95,87 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
             )
         )
     return summaries
+
+
+type Access = Literal["open", "setup", "cannot_tell", "closed", "not_checked"]
+# The first one that holds for any of its checks, at any of its names, is shown.
+_ACCESS: Final[tuple[tuple[Access, frozenset[str]], ...]] = (
+    ("open", frozenset({Outcome.OPEN})),
+    ("setup", frozenset({Outcome.SETUP})),
+    ("cannot_tell", frozenset({Outcome.UNCLEAR, Outcome.ERROR})),
+    ("closed", frozenset({Outcome.SAFE})),
+)
+
+
+def access(seen: ProgramSeen) -> Access:
+    """What the checks say of the program at one name. "closed" is that they found nothing
+    open, not that it has a login."""
+    said = set(seen.checks.values())
+    return next((word for word, outcomes in _ACCESS if said & outcomes), "not_checked")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramRow:
+    """One program, in one version, on one service."""
+
+    host: str
+    proto: str
+    port: int | None
+    name: str
+    version: str  # "": not read
+    summary: ProgramSummary | None  # None: no known vulnerabilities match it
+    access: Access | None = None  # None: not known (no check named it, or an older scan)
+    # Where it was seen, and where ``access`` holds: names, "" by address.
+    sites: tuple[str, ...] = ()
+    access_sites: tuple[str, ...] = ()
+    weak: tuple[ReportFinding, ...] = ()  # the findings that say so
+
+    def record(self) -> dict[str, Any]:
+        summary = self.summary or ProgramSummary(
+            self.host, self.proto, self.port, "", self.name, self.version, 0, 0, 0, None, "", ()
+        )
+        return summary.record() | {
+            "product": summary.product or None,
+            "version": self.version or None,
+            "access": self.access,
+            "sites": list(self.sites),
+            "access_sites": list(self.access_sites),
+            "weakness_finding_ids": [item.finding.id for item in self.weak],
+        }
+
+
+def program_rows(report: ReportData) -> list[ProgramRow]:
+    """Every program that was recognised or whose version matched: the open ones first, then
+    those with known vulnerabilities, the highest-ranked first."""
+    matched = {(s.host, s.proto, s.port, s.name, s.version): s for s in program_summaries(report)}
+    seen: dict[tuple[str, str, int | None, str, str], list[ProgramSeen]] = {}
+    for one in report.programs:
+        here = (one.host, one.proto, one.port, one.program, one.version)
+        seen.setdefault(here, []).append(one)
+    rows = []
+    for key in dict.fromkeys([*matched, *seen]):
+        places = seen.get(key, [])
+        order: tuple[Access, ...] = (*(word for word, _ in _ACCESS), "not_checked")
+        words = [access(place) for place in places]
+        shown = min(words, key=order.index) if words else None
+        weak = [
+            item
+            for item in report.findings
+            for place in places
+            if (item.finding.host, item.finding.proto, item.finding.port) == key[:3]
+            and item.finding.site == place.site
+            and item.finding.plugin_id in place.checks
+        ]
+        rows.append(
+            ProgramRow(
+                *key,
+                summary=matched.get(key),
+                access=shown,
+                sites=tuple(place.site for place in places),
+                access_sites=tuple(
+                    p.site for p, word in zip(places, words, strict=True) if word == shown
+                ),
+                weak=tuple(weak),
+            )
+        )
+    return sorted(rows, key=lambda r: (r.access not in ("open", "setup"), r.summary is None))

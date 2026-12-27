@@ -7,10 +7,18 @@ from pathlib import Path
 
 import pytest
 
-from sussus.findings.models import Confidence, Evidence, Finding, Matched, Severity
+from sussus.findings.models import (
+    Confidence,
+    Evidence,
+    Finding,
+    Matched,
+    ProgramSeen,
+    Severity,
+)
 from sussus.report.exports import report_to_dict, to_csv
 from sussus.report.html import render_html
 from sussus.report.model import Lang, build_report
+from sussus.report.programs import access as access_of
 from sussus.store.db import EngagementStore
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -70,7 +78,7 @@ def _store(tmp_path: Path, *findings: Finding) -> tuple[EngagementStore, str]:
         (
             "en",
             (
-                "Known vulnerabilities per program",
+                "Programs found",
                 "15 are known vulnerabilities in 2 program(s)",
                 "more known vulnerabilities in TeamCity 2022.10.2 on 10.20.0.7:8111/tcp",
                 "later than 13.0.1",
@@ -79,7 +87,7 @@ def _store(tmp_path: Path, *findings: Finding) -> tuple[EngagementStore, str]:
         (
             "nb",
             (
-                "Kjente sårbarheter per program",
+                "Programmer som ble funnet",
                 "15 kjente sårbarheter i 2 program(mer)",
                 "flere kjente sårbarheter i TeamCity 2022.10.2 på 10.20.0.7:8111/tcp",
                 "nyere enn 13.0.1",
@@ -122,6 +130,11 @@ def test_json_has_the_programs_and_every_finding(tmp_path: Path) -> None:
         "epss_at_least_0_1": 1,
         "highest_severity": "critical",
         "clean_version": "2026.2.3",
+        # The scan did not say which web programs it saw.
+        "access": None,
+        "sites": [],
+        "access_sites": [],
+        "weakness_finding_ids": [],
     }
     assert (other["name"], other["highest_severity"]) == ("Grafana", None)
     assert other["clean_version"] == "> 13.0.1"
@@ -162,3 +175,98 @@ def test_hostile_text_is_escaped(tmp_path: Path) -> None:
     store, scan = _store(tmp_path, *[match(n, matched=evil) for n in range(12)])
     page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
     assert "<script>x" not in page and "<b>" not in page
+
+
+# -- whether the programs stand open ----------------------------------------------------
+
+
+def seen(site: str = "", port: int = 8111, **changes: object) -> ProgramSeen:
+    row = {"host": HOST, "port": port, "site": site, "program": "TeamCity", "status": 200}
+    return ProgramSeen.model_validate(row | changes)
+
+
+def weakness(site: str) -> Finding:
+    found = match(90, plugin_id="teamcity-guest", cve=(), severity=Severity.HIGH, site=site)
+    changes = {"component": "", "matched": None, "title": "TeamCity lets guests in"}
+    return found.model_copy(
+        update=changes | {"id": Finding.new_id(HOST, "tcp", 8111, "teamcity-guest", site)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("checks", "access"),
+    [
+        ({"a": "safe", "b": "open"}, "open"),
+        ({"a": "setup", "b": "not_applicable"}, "setup"),
+        ({"a": "safe", "b": "cannot_tell"}, "cannot_tell"),
+        ({"a": "error"}, "cannot_tell"),
+        ({"a": "safe", "b": "not_applicable"}, "closed"),
+        ({"a": "safe", "b": "not_asked"}, "closed"),
+        ({"a": "not_asked"}, "not_checked"),
+        ({}, "not_checked"),
+    ],
+)
+def test_the_first_thing_that_matters_is_what_access_says(
+    checks: dict[str, str], access: str
+) -> None:
+    assert access_of(seen(checks=checks)) == access
+
+
+def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path, *MATCHES, weakness("a.test"))
+    store.save_programs(
+        scan,
+        [
+            seen(version="2022.10.2", checks={"teamcity-guest": "safe"}),
+            seen("a.test", version="2022.10.2", checks={"teamcity-guest": "open"}),
+            seen(port=9000, program="Portainer"),
+            seen(port=9001, program="", status=401),  # none recognised
+        ],
+    )
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    teamcity, other, portainer = report_to_dict(report)["programs"]
+    assert (teamcity["access"], teamcity["sites"]) == ("open", ["", "a.test"])
+    assert teamcity["access_sites"] == ["a.test"] and teamcity["matches"] == 14
+    assert teamcity["weakness_finding_ids"] == [weakness("a.test").id]
+    assert (other["name"], other["access"]) == ("Grafana", None)  # known by a finding only
+    assert portainer == {
+        "host": HOST,
+        "proto": "tcp",
+        "port": 9000,
+        "product": None,
+        "name": "Portainer",
+        "version": None,
+        "matches": 0,
+        "kev": 0,
+        "epss_at_least_0_1": 0,
+        "highest_severity": None,
+        "clean_version": None,
+        "top_finding_ids": [],
+        "access": "not_checked",
+        "sites": [""],
+        "access_sites": [""],
+        "weakness_finding_ids": [],
+    }
+    page = render_html(report)
+    table = page[page.index('<h3 id="programs">') :]
+    table = table[: table.index("</table>")]
+    assert "open without a login" in table and "(a.test)" in table
+    assert "by address, a.test" in table and "TeamCity lets guests in" in table
+    assert "not checked" in table
+    # The count is about the version matches alone.
+    assert "15 are known vulnerabilities in 2 program(s)" in page
+
+
+def test_the_checks_of_programs_are_listed_when_the_program_was_found(tmp_path: Path) -> None:
+    store, scan = _store(tmp_path)
+    store.save_programs(scan, [seen()])
+    checks = [
+        {"id": "web-product", "name": "Web application recognised"},
+        {"id": "teamcity-guest", "name": "TeamCity lets guests in", "program": "TeamCity"},
+        {"id": "grafana-open", "name": "Grafana asks for no login", "program": "Grafana"},
+    ]
+    store.update_scan_info(scan, checks_enabled=True, checks=checks)
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    assert "Checks loaded for this scan: 2." in page and "TeamCity lets guests in" in page
+    assert "Another 1 are each about one web program" in page
+    assert "Grafana asks for no login" not in page

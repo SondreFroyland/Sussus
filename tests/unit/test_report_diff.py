@@ -18,6 +18,7 @@ from sussus.findings.models import (
     Confidence,
     Evidence,
     Finding,
+    ProgramSeen,
     Severity,
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
@@ -1019,3 +1020,74 @@ class TestWindowsFindings:
         result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
         [entry] = [e for e in result.entries if e.finding.id == guess.id]
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+CHECK = "syncthing-no-password"
+
+
+def seen(site: str = "", program: str = "Syncthing", **changes: Any) -> ProgramSeen:
+    row = {"host": HOST, "port": 8384, "site": site, "program": program, "status": 200}
+    return ProgramSeen.model_validate(row | changes)
+
+
+def program_entry(
+    before: ProgramSeen, *now: ProgramSeen, hosts: list[Host] | None = None
+) -> DiffEntry:
+    found = finding(CHECK, port=8384, via="web-product").model_copy(update={"site": before.site})
+    old = snapshot("old", findings=[found], hosts=[host(8384)])
+    # Both checks ran on the port in either scan: for a web program that settles nothing.
+    runs = [run(check, port=8384) for check in (CHECK, "web-product")]
+    new = snapshot("new", hosts=hosts or [host(8384)], runs=runs)
+    return gone(
+        dataclasses.replace(old, programs=[before]), dataclasses.replace(new, programs=list(now))
+    )
+
+
+@pytest.mark.parametrize(
+    ("now", "change", "reason"),
+    [
+        ([seen(checks={CHECK: "safe"})], Change.CLOSED, "check_ran"),
+        ([seen(checks={CHECK: "cannot_tell"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen(checks={CHECK: "not_asked"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen(checks={CHECK: "not_applicable"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen()], Change.NOT_RETESTED, "check_not_run"),  # a profile without the check
+        ([seen(program="", status=401)], Change.NOT_RETESTED, "program_not_seen"),
+        ([seen(program="Grafana")], Change.NOT_RETESTED, "program_not_seen"),
+        # It is closed under another name only: that says nothing of this one.
+        ([seen("a.test", checks={CHECK: "safe"})], Change.NOT_RETESTED, "site_not_asked"),
+        ([], Change.NOT_RETESTED, "site_not_asked"),
+    ],
+)
+def test_a_program_weakness_closes_only_by_its_own_answer_at_its_own_name(
+    now: list[ProgramSeen], change: Change, reason: str
+) -> None:
+    entry = program_entry(seen(checks={CHECK: "open"}), *now)
+    assert (entry.change, entry.reason) == (change, reason)
+
+
+@pytest.mark.parametrize(
+    ("status", "program", "change", "reason"),
+    [
+        (401, "", Change.CLOSED, "login_required"),
+        (403, "", Change.NOT_RETESTED, "program_not_seen"),  # a proxy or an address list
+        (401, "Grafana", Change.NOT_RETESTED, "program_not_seen"),
+    ],
+)
+def test_a_login_that_covers_every_path_closes_by_a_401(
+    status: int, program: str, change: Change, reason: str
+) -> None:
+    before = seen(version="1.23.1", checks={CHECK: "open"}, login_covers_all=(CHECK,))
+    entry = program_entry(before, seen(program=program, status=status))
+    assert (entry.change, entry.reason) == (change, reason)
+
+
+def test_a_closed_port_closes_a_program_weakness() -> None:
+    entry = program_entry(seen(checks={CHECK: "open"}), hosts=[host(80)])
+    assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
+
+def test_the_programs_come_from_the_store(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    store.save_programs(scan, [seen()])
+    assert ScanSnapshot.from_store(store, scan).programs == [seen()]

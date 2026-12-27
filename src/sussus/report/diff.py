@@ -46,6 +46,18 @@ brackets):
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
    spoke another protocol to the port (the connect engine recognises TLS only
    on conventional HTTP and HTTPS ports), so their silence proves nothing.
+P. ``f.site`` is set: a weakness of a recognised web program at one address or name
+   (docs/web-weaknesses.md, section 7). What the newer scan saw there decides, and
+   nothing else (``ScanSnapshot.programs``):
+   - the same check gave its safe answer -> closed [``check_ran``];
+   - the program's login covers every path (``ProgramSeen.login_covers_all`` of the
+     older scan), and the start page now answers 401 -> closed [``login_required``]:
+     nothing names the program any more, but that is what turning the login on does;
+   - the service was not asked by that name -> not re-tested [``site_not_asked``];
+   - the program was not recognised there -> not re-tested [``program_not_seen``]:
+     another program, or a proxy that guards the pages and may leave the API open;
+   - the check could not tell, or does not apply now (another version, or another
+     check reports it) -> not re-tested [``check_not_run``].
 6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
    ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
@@ -141,7 +153,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding, ProgramSeen
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
     PACKAGE_PLUGIN_ID,
@@ -155,6 +167,7 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
+from sussus.plugins.programs import Outcome
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -197,6 +210,8 @@ class ScanSnapshot:
     ssh_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # The products the checks recognised, with the versions read (schema 7).
     components: list[ComponentSeen] = field(default_factory=list)
+    # What each web service showed under each name, and the checks of it (schema 8).
+    programs: list[ProgramSeen] = field(default_factory=list)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -218,6 +233,7 @@ class ScanSnapshot:
             },
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
             components=store.components(scan_id),
+            programs=store.programs(scan_id),
         )
 
 
@@ -310,6 +326,8 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
+    if f.site is not None:
+        return _program_gone(f, old, new, not_retested)
     if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
         summary = next(
             (
@@ -361,6 +379,33 @@ def _gone(
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _program_gone(
+    f: Finding, old: ScanSnapshot, new: ScanSnapshot, not_retested: Callable[..., DiffEntry]
+) -> DiffEntry:
+    """Rule P: a weakness of a recognised web program at one name of a service."""
+
+    def at(snapshot: ScanSnapshot) -> list[ProgramSeen]:
+        place = (f.host, f.proto, f.port, f.site)
+        return [p for p in snapshot.programs if (p.host, p.proto, p.port, p.site) == place]
+
+    now = at(new)
+    said = next((p.checks[f.plugin_id] for p in now if f.plugin_id in p.checks), None)
+    if said == Outcome.SAFE:
+        return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    if said is not None:
+        return not_retested("check_not_run", said)
+    if not now:
+        return not_retested("site_not_asked", f.site or "by address")
+    covers = {check for p in at(old) for check in p.login_covers_all}
+    if f.plugin_id in covers and all(p.status == 401 and not p.program for p in now):
+        return DiffEntry(Change.CLOSED, f, reason="login_required")
+    program = next((p.program for p in at(old) if f.plugin_id in p.checks), "")
+    if any(p.program == program for p in now):
+        return not_retested("check_not_run", "the check was not part of the new scan")
+    shows = ", ".join(p.program for p in now if p.program) or f"status {now[0].status}"
+    return not_retested("program_not_seen", f"the start page now shows: {shows}")
 
 
 def _web_gone(

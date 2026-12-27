@@ -56,7 +56,7 @@ from sussus.report.i18n import (
 )
 from sussus.report.model import Lang, ReportData, ReportFinding, with_product
 from sussus.report.packages import keeps_article, package_summaries
-from sussus.report.programs import place, program_summaries
+from sussus.report.programs import place, program_rows
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -223,6 +223,13 @@ def _check_names(info: dict[str, Any]) -> dict[str, str]:
             if isinstance(check, dict) and "id" in check:
                 names[str(check["id"])] = str(check.get("name", ""))
     return names
+
+
+def _program_of(info: dict[str, Any], check_id: str) -> str:
+    """The web program a check is about, as the scan stored it; "" for any other check."""
+    checks = info.get("checks")
+    listed = (c for c in checks if isinstance(c, dict)) if isinstance(checks, list) else ()
+    return next((str(c.get("program", "")) for c in listed if c.get("id") == check_id), "")
 
 
 def _check_label(names: dict[str, str], plugin_id: str) -> str:
@@ -409,11 +416,20 @@ def _checks(report: ReportData) -> dict[str, Any]:
     enabled = info.get("checks_enabled")
     if enabled is False:
         return {"text": t(lang, "checks_disabled"), "items": []}
-    names = _check_names(info)
+    # The checks of one web program each are listed for the programs that were found.
+    found = {seen.program for seen in report.programs}
+    names = {
+        key: name
+        for key, name in _check_names(info).items()
+        if not (program := _program_of(info, key)) or program in found
+    }
     if enabled is None and not names:
         return {"text": t(lang, "checks_unknown"), "items": []}
     items = [{"id": key, "name": value} for key, value in sorted(names.items())]
-    return {"text": t(lang, "checks_loaded", n=len(items)), "items": items}
+    text = t(lang, "checks_loaded", n=len(items))
+    if left := len(_check_names(info)) - len(items):
+        text += " " + t(lang, "checks_of_programs", n=left)
+    return {"text": text, "items": items}
 
 
 def _gaps(report: ReportData) -> dict[str, Any]:
@@ -669,33 +685,45 @@ def _folded_label(lang: Lang, items: list[ReportFinding]) -> str:
 
 
 def _program_views(report: ReportData) -> dict[str, Any]:
-    """One row per program whose version matches known vulnerabilities
-    (``report/programs.py``), and the line under the summary tiles."""
+    """One row per program that was recognised or whose version matches known
+    vulnerabilities (``report/programs.py``), and the line under the summary tiles."""
     lang = report.lang
-    summaries = program_summaries(report)
-    rows = [
-        {
-            "name": f"{s.name} {s.version}",
-            "where": _target(s.host, s.port, s.proto),
-            "matches": s.matches,
-            "kev": s.kev,
-            "epss_high": s.epss_high,
-            "highest": severity_label(lang, s.highest or Severity.UNRATED),
-            "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
-            "clean": t(lang, "prog_after", version=s.clean_version[2:])
-            if s.clean_version.startswith("> ")
-            else s.clean_version,
-            "top": [
-                {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
-                for i in s.top
-            ],
+    rows, summaries = [], []
+    for r in program_rows(report):
+        names = [site or t(lang, "prog_by_address") for site in r.sites]
+        only = [site or t(lang, "prog_by_address") for site in r.access_sites]
+        row: dict[str, Any] = {
+            "name": f"{r.name} {r.version}".strip(),
+            "where": _target(r.host, r.port, r.proto),
+            "sites": ", ".join(names) if any(r.sites) else "",
+            "access": t(lang, f"access_{r.access}") if r.access else "",
+            "access_sites": ", ".join(only) if len(only) < len(names) else "",
+            "weak": [{"anchor": f"f-{i.finding.id}", "name": i.name} for i in r.weak],
+            "matches": 0,
         }
-        for s in summaries
-    ]
+        if (s := r.summary) is not None:
+            summaries.append(s)
+            row |= {
+                "matches": s.matches,
+                "kev": s.kev,
+                "epss_high": s.epss_high,
+                "highest": severity_label(lang, s.highest or Severity.UNRATED),
+                "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
+                "clean": t(lang, "prog_after", version=s.clean_version[2:])
+                if s.clean_version.startswith("> ")
+                else s.clean_version,
+                "top": [
+                    {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
+                    for i in s.top
+                ],
+            }
+        rows.append(row)
     matches = sum(s.matches for s in summaries)
     return {
         "programs": rows,
-        "program_count_note": t(lang, "prog_count_note", n=matches, m=len(rows)) if rows else "",
+        "program_count_note": t(lang, "prog_count_note", n=matches, m=len(summaries))
+        if summaries
+        else "",
     }
 
 

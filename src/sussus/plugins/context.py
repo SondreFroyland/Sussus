@@ -18,7 +18,7 @@ from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
-from sussus.plugins.api import HttpResponse, Session
+from sussus.plugins.api import HttpResponse, Session, WebVisit
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -112,6 +112,24 @@ class LiveProbeContext:
         self._service = service
         self._check = check
         self._hostnames = hostnames
+        self._visit = WebVisit()
+
+    def for_check(self, check: str) -> LiveProbeContext:
+        other = LiveProbeContext(
+            self._net,
+            self._http,
+            self._address,
+            self._service,
+            check,
+            hostnames=self._hostnames,
+            nse=self._nse,
+        )
+        other._visit = self._visit
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._visit
 
     @property
     def address(self) -> str:
@@ -225,6 +243,16 @@ class RecordingContext:
     def __init__(self, inner: LiveProbeContext) -> None:
         self._inner = inner
         self.events: list[dict[str, Any]] = []
+        self._check = ""  # set for a check of a recognised program: its events say so
+
+    def for_check(self, check: str) -> RecordingContext:
+        other = RecordingContext(self._inner.for_check(check))
+        other.events, other._check = self.events, check
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._inner.visit
 
     @property
     def address(self) -> str:
@@ -276,6 +304,8 @@ class RecordingContext:
         }
         if hostname is not None:
             event["hostname"] = hostname
+        if self._check:
+            event["check"] = self._check
         self.events.append(event)
         try:
             response = await self._inner.http(

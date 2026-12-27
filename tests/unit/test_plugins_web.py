@@ -17,7 +17,7 @@ from typing import Any, Literal
 import pytest
 
 from sussus.discovery.models import Service
-from sussus.plugins.api import Confidence, HttpResponse, Plugin
+from sussus.plugins.api import Confidence, HttpResponse, Plugin, WebVisit
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -71,6 +71,10 @@ class FakeContext:
 
     hostname: str | None = None
     hostnames: tuple[str, ...] = ()
+    visit = WebVisit()
+
+    def for_check(self, check: str) -> FakeContext:
+        return self
 
     @property
     def service(self) -> Service:

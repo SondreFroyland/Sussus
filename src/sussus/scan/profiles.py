@@ -30,6 +30,7 @@ from sussus.engagement.models import load_strict_yaml
 from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import WebLevel
 from sussus.plugins.api import Category, Plugin
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.scan.plan import PlanError, parse_ports
 
 CATEGORIES: tuple[Category, ...] = ("web", "tls", "ssh", "service", "smb", "rdp", "dns", "other")
@@ -302,7 +303,9 @@ def select_plugins(plugins: Sequence[Plugin], profile: ScanProfile) -> list[Plug
     """The plugins ``profile`` runs, or None when it runs no checks.
 
     Unknown ids in ``include``/``exclude`` are an error (a typo would otherwise
-    silently change what is tested), and so is a selection that is empty.
+    silently change what is tested), and so is a selection that is empty. The checks of
+    recognised web programs come with ``web-product``, which finds the programs: excluding
+    it leaves them out, but one that ``include`` names by id is then an error.
     """
     selection = profile.checks
     if not selection.enabled:
@@ -319,6 +322,18 @@ def select_plugins(plugins: Sequence[Plugin], profile: ScanProfile) -> list[Plug
     ]
     excluded = set(selection.exclude)
     chosen = [p for p in chosen if p.meta.id not in excluded]
+    of_programs = {p.meta.id for p in chosen if p.meta.program}
+    if of_programs and PRODUCT_CHECK not in {p.meta.id for p in chosen}:
+        if PRODUCT_CHECK not in excluded:
+            wanted = {p.meta.id for p in chosen} | {PRODUCT_CHECK}
+            chosen = [p for p in plugins if p.meta.id in wanted]
+        elif named := sorted(of_programs & set(selection.include)):
+            raise ProfileError(
+                f"profile {profile.id!r} excludes {PRODUCT_CHECK}, which these checks need to "
+                f"find their program: {', '.join(named)}"
+            )
+        else:
+            chosen = [p for p in chosen if not p.meta.program]
     if not chosen:
         raise ProfileError(f"profile {profile.id!r} selects no checks")
     return chosen

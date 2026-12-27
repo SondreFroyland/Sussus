@@ -51,6 +51,10 @@ class Product:
     # Where its version is: tried in this order, the pages at hand first. A product whose
     # version another check reads (Prometheus) has none here.
     versions: tuple[Version, ...] = ()
+    # It starts with a password that everyone knows, and shows no sign of it.
+    default_password: bool = False
+    # Paths ("/": the start page) whose answer can hold a password, a key or private names.
+    secret: tuple[str, ...] = ()
 
 
 # Asked for in this many places at most, for each of at most three programs.
@@ -528,6 +532,7 @@ class Recognised:
     cpe: str  # "" when neither the row nor the library knows it
     by: tuple[str, ...]  # what recognised it: library ids, "sussus" for an own row
     versions: tuple[Version, ...] = ()  # where it says its version
+    default_password: bool = False
 
 
 def _key(name: str) -> str:
@@ -547,6 +552,12 @@ def _merge(names: Collection[str]) -> dict[str, str]:
         longer = (other for other in under if len(key) >= 4 and key in _key(other))
         under[name] = next(longer, name)
     return under
+
+
+def secrets_of(program: str) -> tuple[str, ...]:
+    """The paths of ``program`` whose answer can hold a secret, without their queries."""
+    row = _ROWS.get(_key(program))
+    return () if row is None else row.secret
 
 
 async def recognise(
@@ -595,7 +606,7 @@ async def recognise(
         by = (*(["sussus"] if longest in own else []), *sorted(hit.id for hit in hits))
         if longest in known:
             row = known[longest]
-            out.append(Recognised(longest, row.cpe, by, row.versions))
+            out.append(Recognised(longest, row.cpe, by, row.versions, row.default_password))
         else:
             # A template's own name reads better than an entry in a collection.
             best = min(found[longest], key=lambda hit: ("#" in hit.id, not hit.cpe, hit.id))

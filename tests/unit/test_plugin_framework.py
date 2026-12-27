@@ -26,6 +26,7 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Session,
+    WebVisit,
     redact_pairs,
 )
 from sussus.plugins.cvss import base_score
@@ -274,6 +275,10 @@ class FakeContext:
         self.hostnames: tuple[str, ...] = ()
         self._responses = responses
         self.requests: list[tuple[str, str]] = []
+        self.visit = WebVisit()
+
+    def for_check(self, check: str) -> FakeContext:
+        return self
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         raise ConnectionRefusedError

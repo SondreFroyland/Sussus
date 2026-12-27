@@ -18,10 +18,13 @@ import yaml
 from pydantic import ValidationError
 
 from sussus.plugins.api import Plugin
+from sussus.plugins.programs import ProgramCheck, ProgramSpec
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "plugins_builtin"
+# The checks of one recognised program each (plugins/programs.py), a YAML file per check.
+PROGRAMS_DIR = BUILTIN_DIR / "programs"
 MAX_PLUGIN_BYTES = 256 * 1024
 
 
@@ -32,6 +35,8 @@ class PluginError(Exception):
 def _yaml(path: Path, text: str) -> Plugin:
     try:
         data = yaml.safe_load(text)
+        if isinstance(data, dict) and "program" in data:
+            return ProgramCheck(ProgramSpec.model_validate(data))
         return YamlPlugin(YamlSpec.model_validate(data))
     except yaml.YAMLError as exc:
         raise PluginError(f"{path}: not valid YAML: {exc}") from None
@@ -118,7 +123,7 @@ def load_plugins(
     and Python ones also need ``trust_code``. ``files`` receives the path and
     SHA-256 of every file loaded from ``extra_dirs``.
     """
-    plugins = load_dir(BUILTIN_DIR, trusted=True)
+    plugins = load_dir(BUILTIN_DIR, trusted=True) + load_dir(PROGRAMS_DIR, trusted=True)
     for directory in extra_dirs:
         if not directory.is_dir():
             raise PluginError(f"{directory}: not a directory")

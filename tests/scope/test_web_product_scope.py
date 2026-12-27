@@ -6,13 +6,14 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from sussus.discovery.models import Service
+from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.plugins.context import LiveProbeContext
+from sussus.plugins.engine import CheckEngine
 from sussus.plugins_builtin.web_product import PLUGIN
 from sussus.scope.guard import OutOfScopeError
-from tests.helpers import FakeBackend, fast_limiter, make_guard
+from tests.helpers import NOW, FakeBackend, fast_limiter, make_guard, program_check
 
 ICON = '<title>InfluxDB</title><link rel="icon" href="{}">'
 
@@ -146,3 +147,50 @@ async def test_a_host_in_scope_only_through_a_name_is_asked_by_name_too() -> Non
         with pytest.raises(OutOfScopeError):
             await ask(*refused)
     assert len(backend.http_requests) == 1 and backend.lookups == []
+
+
+async def test_the_checks_of_a_program_stay_at_the_address_it_was_seen_at() -> None:
+    def site(request: httpx.Request) -> httpx.Response:
+        if request.url.raw_path == b"/":
+            return httpx.Response(200, html=f"<title>InfluxDB</title>{request.headers['host']}")
+        return httpx.Response(302, headers={"location": "http://10.20.0.6/key"})
+
+    backend = FakeBackend(dns={"www.lab.test": ["10.20.0.99"]}, handler=site)
+    guard = make_guard(["10.20.0.0/24", "www.lab.test"])
+    net = GuardedNet(guard, fast_limiter(), backend, None)
+    http = GuardedHttpClient(net, "test")
+    row = program_check(
+        program="InfluxDB",
+        ask=["/config", "HEAD /metrics"],
+        weak=["any", ["status", 200], ["at", "HEAD /metrics", ["status", 200]]],
+        safe=["status", 401],
+    )
+    engine = CheckEngine(
+        [row, PLUGIN],
+        lambda host, service, plugin: LiveProbeContext(
+            net, http, host.address, service, plugin.meta.id, hostnames=host.hostnames
+        ),
+        nmap_available=False,
+        clock=lambda: NOW,
+    )
+    service = Service(port=3000, name="http")
+    host = Host(address="10.20.0.5", hostnames=("www.lab.test",), services=(service,))
+    result = await engine.check_host(host)
+
+    assert backend.contacted_hosts == {"10.20.0.5"} and backend.lookups == []
+    asked = [
+        (r.method, r.headers["host"], r.url.raw_path.decode())
+        for r in backend.http_requests
+        if r.url.raw_path != b"/favicon.ico"
+    ]
+    # The redirect is an answer, not an address to go to.
+    assert asked == [
+        *(("GET", name, "/") for name in ("10.20.0.5:3000", "www.lab.test:3000")),
+        *(
+            request
+            for name in ("10.20.0.5:3000", "www.lab.test:3000")
+            for request in (("GET", name, "/config"), ("HEAD", name, "/metrics"))
+        ),
+    ]
+    assert [p.checks for p in result.programs] == [{"example-no-login": "cannot_tell"}] * 2
+    assert result.findings == [f for f in result.findings if f.plugin_id == "web-product"]

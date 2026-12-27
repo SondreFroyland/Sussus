@@ -25,7 +25,7 @@ from sussus.scan.profiles import (
     save_profile,
     select_plugins,
 )
-from tests.helpers import engagement_dict
+from tests.helpers import engagement_dict, program_check
 
 runner = CliRunner()
 PLUGINS = load_plugins()
@@ -93,6 +93,23 @@ def test_include_exclude_and_errors() -> None:
     empty = ScanProfile(id="empty", name="Empty", checks=CheckSelection(categories=()))
     with pytest.raises(ProfileError, match="selects no checks"):
         select_plugins(PLUGINS, empty)
+
+
+def test_the_checks_of_a_program_come_with_the_check_that_finds_it() -> None:
+    row = program_check(id="example-no-login")
+    plugins = [*PLUGINS, row]
+
+    def ids(**selection: tuple[str, ...]) -> set[str]:
+        checks = CheckSelection(**selection)
+        chosen = select_plugins(plugins, ScanProfile(id="mine", name="Mine", checks=checks))
+        assert chosen is not None
+        return {p.meta.id for p in chosen}
+
+    assert ids(categories=(), include=("example-no-login",)) == {"example-no-login", "web-product"}
+    without = ids(categories=("web",), exclude=("web-product",))
+    assert without and not without & {"example-no-login", "web-product"}
+    with pytest.raises(ProfileError, match=r"excludes web-product, which .*: example-no-login"):
+        ids(categories=("web",), include=("example-no-login",), exclude=("web-product",))
 
 
 def test_invalid_ports_and_fields_are_refused() -> None:

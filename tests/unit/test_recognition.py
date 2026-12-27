@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 
-from sussus.plugins.api import MAX_VERSION_PATHS, HttpResponse, NoResult, request_refusal
+from sussus.plugins import api
+from sussus.plugins.api import (
+    MAX_VERSION_PATHS,
+    HttpResponse,
+    NoResult,
+    WebVisit,
+    request_refusal,
+)
 from sussus.plugins_builtin import web_product
 from sussus.plugins_builtin.web_product import PLUGIN
 from sussus.recognition import products
@@ -385,6 +392,7 @@ class Ctx:
         self.site = site
         self.hostnames = names
         self.asked: list[str] = []
+        self.visit = WebVisit()
 
     async def http(
         self, method: str, path: str, *, max_body: int = 0, hostname: str | None = None
@@ -668,9 +676,9 @@ async def test_a_service_that_stops_answering_keeps_what_was_found() -> None:
 @pytest.mark.parametrize(
     ("limit", "value", "said"),
     [
-        ("MAX_REQUESTS", 2, "a.test (not looked at: 2 requests sent)"),
+        ("MAX_VISIT_REQUESTS", 2, "a.test (not looked at: 2 requests sent)"),
         ("MAX_NAMES", 1, "b.test (not looked at: after 1 names)"),
-        ("MAX_TIME", timedelta(0), None),
+        ("MAX_VISIT_TIME", timedelta(0), None),
     ],
 )
 async def test_the_names_that_were_not_looked_at_are_a_gap(
@@ -678,7 +686,7 @@ async def test_the_names_that_were_not_looked_at_are_a_gap(
 ) -> None:
     names = ("a.test", "b.test")
     ctx = Ctx({f"{n}/": answer(f"<title>InfluxDB</title>{n}") for n in ("", *names)}, *names)
-    monkeypatch.setattr(web_product, limit, value)
+    monkeypatch.setattr(web_product if limit == "MAX_NAMES" else api, limit, value)
     with pytest.raises(NoResult) as raised:
         await PLUGIN.run(ctx)  # type: ignore[arg-type]
     if said is None:

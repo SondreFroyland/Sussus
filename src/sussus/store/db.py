@@ -28,13 +28,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Host
-from sussus.findings.models import CheckRun, ComponentSeen, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen
 from sussus.findings.verdict import LEVELS, Level
 
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place. Scans made before an upgrade lack
 # the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -174,6 +174,20 @@ CREATE TABLE IF NOT EXISTS components (
     version TEXT NOT NULL,
     plugin_id TEXT NOT NULL,
     PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
+);
+
+-- Schema 8. What a web service showed under each name it was asked by (site; '' by
+-- address): the program recognised there ('' for none), the status of its start page and
+-- what each check of that program answered. ``diff`` and the report's Access column read it.
+CREATE TABLE IF NOT EXISTS web_programs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    site TEXT NOT NULL,
+    program TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, host, proto, port, site, program)
 );
 """
 
@@ -452,6 +466,29 @@ class EngagementStore:
             ComponentSeen(host=h, proto=p, port=port or None, product=n, version=v, plugin_id=i)
             for h, p, port, n, v, i in rows
         ]
+
+    def save_programs(self, scan_id: str, seen: Iterable[ProgramSeen]) -> None:
+        self._db.executemany(
+            "INSERT OR REPLACE INTO web_programs"
+            " (scan_id, host, proto, port, site, program, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, p.host, p.proto, p.port, p.site, p.program, p.model_dump_json())
+                for p in seen
+            ],
+        )
+        self._db.commit()
+
+    def programs(self, scan_id: str) -> list[ProgramSeen]:
+        """What each web service showed; nothing for a scan made before schema 8."""
+        try:
+            rows = self._db.execute(
+                "SELECT data FROM web_programs WHERE scan_id = ?"
+                " ORDER BY host, proto, port, site, program",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # opened read-only, before schema 8
+        return [ProgramSeen.model_validate_json(row[0]) for row in rows]
 
     def first_seen(self, finding_ids: Iterable[str]) -> dict[str, str]:
         """Earliest ``first_seen`` of each finding id across every scan in this store."""

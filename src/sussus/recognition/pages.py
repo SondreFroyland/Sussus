@@ -21,9 +21,9 @@ _REL = re.compile(r"""\brel\s*=\s*["']?\s{0,5}(?:shortcut\s{1,5})?icon["'\s/>]""
 _HREF = re.compile(r"""\bhref\s*=\s*(?:"([^"]{1,500})"|'([^']{1,500})'|([^\s"'>]{1,500}))""", re.I)
 
 
-def same_service_path(url: str, reference: str) -> str | None:
+def path_on_service(url: str, reference: str) -> str | None:
     """The path of ``reference`` (as the page at ``url`` wrote it) when it is on
-    the same scheme, host and port and may be requested, else ``None``."""
+    the same scheme, host and port, else ``None``. It may be one not to ask for."""
     try:
         here, there = urlsplit(url), urlsplit(urljoin(url, reference.strip()))
         ports = [part.port or _PORTS.get(part.scheme) for part in (here, there)]
@@ -36,17 +36,27 @@ def same_service_path(url: str, reference: str) -> str | None:
     path = (there.path or "/") + (f"?{there.query}" if there.query else "")
     if len(path) > MAX_PATH or path.startswith("//") or not all("!" <= c <= "~" for c in path):
         return None
-    if request_refusal("http://page.invalid" + path):
-        return None
     return path
+
+
+def same_service_path(url: str, reference: str) -> str | None:
+    """``path_on_service``, when it may be requested."""
+    path = path_on_service(url, reference)
+    return None if path is None or request_refusal("http://page.invalid" + path) else path
+
+
+def redirect_target(url: str, answer: Answer) -> str | None:
+    """Where a redirect leads, when that is on the same service. Not to be asked for."""
+    if answer.status not in REDIRECTS:
+        return None
+    targets = {value for name, value in answer.headers if name.lower() == "location"}
+    return path_on_service(url, targets.pop()) if len(targets) == 1 else None
 
 
 def redirect_path(url: str, answer: Answer) -> str | None:
     """Where a redirect leads, when that is on the same service and not refused."""
-    if answer.status not in REDIRECTS:
-        return None
-    targets = {value for name, value in answer.headers if name.lower() == "location"}
-    return same_service_path(url, targets.pop()) if len(targets) == 1 else None
+    target = redirect_target(url, answer)
+    return None if target is None else same_service_path(url, target)
 
 
 def icon_path(url: str, answer: Answer) -> str | None:

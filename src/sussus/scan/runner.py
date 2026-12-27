@@ -414,6 +414,7 @@ class ScanRunner:
             self._store.save_findings(self._scan_id, result.findings)
             self._store.save_check_runs(self._scan_id, result.checks)
             self._store.save_components(self._scan_id, result.components)
+            self._store.save_programs(self._scan_id, result.programs)
             for note in result.notes:
                 if "plugin error" in note or "needs Nmap" in note:
                     self._note(note)

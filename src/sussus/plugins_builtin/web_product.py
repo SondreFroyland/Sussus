@@ -33,8 +33,7 @@ result": the program may still be there.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 
 from sussus.plugins.api import (
     MAX_VERSION_PATHS,
@@ -48,8 +47,10 @@ from sussus.plugins.api import (
     Plugin,
     PluginMeta,
     ProbeContext,
+    ProgramAt,
     Recognised,
     Severity,
+    SiteSeen,
     icon_path,
     read_version,
     recognise,
@@ -57,54 +58,23 @@ from sussus.plugins.api import (
 )
 
 MAX_REDIRECTS = 3
-MAX_BODY = 131072
 MAX_PRODUCTS = 3
 MAX_NAMES = 10
-# After these, no other name is asked for. Three failures in a row are one trip of the
-# host's circuit breaker; the plugin timeout is 60 seconds.
-MAX_FAILURES = 2
-MAX_REQUESTS = 60
-MAX_TIME = timedelta(seconds=30)
-
-
-@dataclass(slots=True)
-class Asked:
-    """What this run has asked of the service, over all its names."""
-
-    ctx: ProbeContext
-    requests: int = 0
-    failures: int = 0  # in a row
-    version_paths: bool = True  # False: one of them got no answer
-    pages: set[tuple[int, bytes]] = field(default_factory=set)  # start pages looked at
-    started: datetime = field(default_factory=lambda: datetime.now(UTC))
-
-    async def get(self, path: str, name: str | None) -> HttpResponse:
-        self.requests += 1
-        self.failures += 1
-        answer = await self.ctx.http("GET", path, max_body=MAX_BODY, hostname=name)
-        self.failures = 0
-        return answer
-
-    def enough(self) -> str:
-        """Why no other name is asked for; "" while there is no reason."""
-        if self.failures >= MAX_FAILURES:
-            return "the service stopped answering"
-        if self.requests >= MAX_REQUESTS:
-            return f"{self.requests} requests sent"
-        if datetime.now(UTC) - self.started >= MAX_TIME:
-            return f"{MAX_TIME.seconds} seconds spent"
-        return ""
+KNOWN_LOGIN = (
+    "It comes with a default password. Sussus does not try passwords. Check that the default "
+    "one was changed."
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Site:
-    """The service as one name of the host shows it (``None``: asked by address)."""
+    """The service as one name of the host shows it, and what was seen of it."""
 
-    service: Asked
-    name: str | None
+    ctx: ProbeContext
+    seen: SiteSeen
 
     async def get(self, path: str) -> HttpResponse:
-        return await self.service.get(path, self.name)
+        return await self.ctx.visit.ask(self.ctx, path, self.seen.name)
 
     async def icon(self, path: str) -> bytes | None:
         """The icon at ``path``, after at most one redirect."""
@@ -131,63 +101,83 @@ class Found:
     parts: tuple[tuple[str, str, str], ...] = ()  # name, CPE name and version
 
 
+def read_from(
+    product: Recognised, site: str | None, path: str, answer: HttpResponse
+) -> Found | None:
+    """``product`` with the version that the answer from ``path`` gives. Nothing else of
+    the answer is kept."""
+    for version in product.versions:
+        reading = None
+        if version.path == path and not version.part_name:
+            reading = read_version(version, [answer])
+        if reading is not None:
+            parts = tuple(
+                (v.part_name, v.cpe, part.version)
+                for v in product.versions
+                if v.part_name and v.path == path and (part := read_version(v, [answer]))
+            )
+            cpe = version.cpe or product.cpe
+            return Found(product, site, path, answer.status, *reading, cpe, parts)
+    return None
+
+
 async def find_version(site: Site, product: Recognised, pages: list[HttpResponse]) -> Found:
     """``product`` with its version: from the pages at hand, or from the one or two
-    fixed paths its row names. Nothing else of an answer is kept."""
+    fixed paths its row names."""
+    name, answers = site.seen.name, site.seen.answers
     own = [v for v in product.versions if not v.part_name]
     for version in own:
         reading = None if version.path else read_version(version, pages)
         if reading is not None:
             cpe = version.cpe or product.cpe
-            return Found(product, site.name, "/", pages[-1].status, *reading, cpe)
+            return Found(product, name, "/", pages[-1].status, *reading, cpe)
     asked, status = "", 0
     for path in list(dict.fromkeys(v.path for v in own if v.path))[:MAX_VERSION_PATHS]:
-        if not site.service.version_paths:
-            break
+        if any(None in seen.answers.values() for seen in site.ctx.visit.sites):
+            break  # no version path is asked for after one that got no answer
         asked = path
         try:
-            answer = await site.get(path)
+            answer = answers[path] = await site.get(path)
         except (ConnectionError, TimeoutError):
-            site.service.version_paths, status = False, 0
+            answers[path], status = None, 0
             break
         status = answer.status
-        for version in own:
-            reading = read_version(version, [answer]) if version.path == path else None
-            if reading is not None:
-                cpe = version.cpe or product.cpe
-                parts = tuple(
-                    (v.part_name, v.cpe, part.version)
-                    for v in product.versions
-                    if v.part_name and v.path == path and (part := read_version(v, [answer]))
-                )
-                return Found(product, site.name, path, status, *reading, cpe, parts)
-    return Found(product, site.name, asked, status, cpe=product.cpe)
+        found = read_from(product, name, path, answer)
+        if found is not None:
+            return found
+    return Found(product, name, asked, status, cpe=product.cpe)
 
 
-async def look(site: Site) -> list[Found]:
+async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
     """The programs one site shows. A page that an earlier site showed as well is not
-    looked at again: there the name makes no difference."""
-    pages = [await site.get("/")]
+    looked at again: there the name makes no difference to which program it is."""
+    site = Site(ctx, SiteSeen(name))
+    site.seen.pages.append(("/", await site.get("/")))
+    ctx.visit.sites.append(site.seen)
     asked = ["/"]
     icons: list[bytes] = []
     lost: ConnectionError | TimeoutError | None = None
     try:
         while len(asked) <= MAX_REDIRECTS:
-            path = redirect_path(pages[-1].url, pages[-1])
+            last = site.seen.pages[-1][1]
+            path = redirect_path(last.url, last)
             if path is None or path in asked:
                 break
             asked.append(path)
-            pages.append(await site.get(path))
-        shown = (pages[-1].status, pages[-1].body)
-        if shown in site.service.pages:
-            return []
-        site.service.pages.add(shown)
-        for name in dict.fromkeys((icon_path(pages[-1].url, pages[-1]), "/favicon.ico")):
-            icon = await site.icon(name) if name is not None else None
+            site.seen.pages.append((path, await site.get(path)))
+        last = site.seen.pages[-1][1]
+        for earlier in ctx.visit.sites[:-1]:
+            shown = earlier.pages[-1][1]
+            if (shown.status, shown.body) == (last.status, last.body):
+                site.seen.same_as, site.seen.programs = earlier, earlier.programs
+                return []
+        for place in dict.fromkeys((icon_path(last.url, last), "/favicon.ico")):
+            icon = await site.icon(place) if place is not None else None
             if icon is not None:
                 icons.append(icon)
     except (ConnectionError, TimeoutError) as error:
         lost = error  # the start page answered: go by what there is
+    pages = [answer for _, answer in site.seen.pages]
     products = await recognise(pages, icons)
     if lost is not None and not products:
         raise lost  # what is missing may be what names it: "no result", not "nothing"
@@ -195,7 +185,9 @@ async def look(site: Site) -> list[Found]:
         raise NoResult(f"{len(products)} programs fit the start page, so none is named")
     if not products and (pages[-1].status >= 500 or pages[-1].status == 429):
         raise NoResult(f"the start page answered {pages[-1].status}")
-    return [await find_version(site, product, pages) for product in products]
+    found = [await find_version(site, product, pages) for product in products]
+    site.seen.programs = tuple(ProgramAt(f.product.name, f.version) for f in found)
+    return found
 
 
 def observation(found: Found, discriminator: str) -> Observation:
@@ -212,6 +204,8 @@ def observation(found: Found, discriminator: str) -> Observation:
         summary += ", going by its start page or icon. This check did not read its version."
         if asked:
             excerpt += f"\nversion: not in GET {found.asked} ({found.status or 'no answer'})"
+    if found.product.default_password:
+        summary += " " + KNOWN_LOGIN
     component = None
     where = (found.asked or "/") + host
     if found.cpe:
@@ -295,15 +289,16 @@ class WebProduct(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        service = Asked(ctx)
         programs: dict[str, dict[str, Found]] = {}  # name -> version -> where first seen
         failed: list[tuple[str | None, Exception]] = []
         for number, name in enumerate((None, *ctx.hostnames)):
             try:
-                why = service.enough() or (f"after {MAX_NAMES} names" if number > MAX_NAMES else "")
+                why = ctx.visit.enough() or (
+                    f"after {MAX_NAMES} names" if number > MAX_NAMES else ""
+                )
                 if why:
                     raise NoResult(f"not looked at: {why}")
-                for found in await look(Site(service, name)):
+                for found in await look(ctx, name):
                     programs.setdefault(found.product.name, {}).setdefault(found.version, found)
             except (ConnectionError, TimeoutError, NoResult) as error:
                 failed.append((name, error))

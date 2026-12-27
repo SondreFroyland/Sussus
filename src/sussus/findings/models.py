@@ -99,6 +99,22 @@ def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discrimi
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:20]
 
 
+class ProgramSeen(_Model):
+    """What a web service showed under one name, and what the checks of the program there
+    answered (``plugins/programs.py``)."""
+
+    host: str
+    port: int
+    proto: Literal["tcp", "udp"] = "tcp"
+    site: str = ""  # the name asked; "": by address
+    program: str = ""  # "": none was recognised
+    version: str = ""  # "": not read
+    status: int  # of the start page
+    checks: dict[str, str] = Field(default_factory=dict)  # check id: ``programs.Outcome``
+    # Checks for which a later 401 on the start page means that a login was turned on.
+    login_covers_all: tuple[str, ...] = ()
+
+
 class Finding(_Model):
     id: str
     host: str
@@ -129,6 +145,9 @@ class Finding(_Model):
     # matches up per product.
     component: str = ""
     matched: Matched | None = None  # version matches only
+    # A weakness of a recognised web program only (``plugins/programs.py``): the name it was
+    # asked by, "" for the address. One port can show another program under each name.
+    site: str | None = None
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""

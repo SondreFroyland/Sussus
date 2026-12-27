@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Service
 from sussus.net.session import MAX_READ, TlsResult
-from sussus.plugins.api import HttpResponse, NoResult, Session
+from sussus.plugins.api import HttpResponse, NoResult, Session, WebVisit
 
 TRANSCRIPT_FORMAT = 1
 
@@ -45,6 +45,24 @@ def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service
         "service": service.model_dump(mode="json"),
         "events": events,
     }
+
+
+def without_answers(events: list[dict[str, Any]], secret: Collection[str]) -> list[dict[str, Any]]:
+    """``events`` with the HTTP answers that can hold a password or a key taken out: those
+    from the paths in ``secret``, and the same page from any other path. The status stays."""
+    answers = [e for e in events if e["type"] == "http" and "response" in e]
+    paths = {e["path"] for e in answers if e["path"].partition("?")[0] in secret}
+    pages = {e["response"]["body"] for e in answers if e["path"] in paths} - {""}
+    out = []
+    for event in events:
+        response = event.get("response") if event["type"] == "http" else None
+        if response is not None and (event["path"] in paths or response["body"] in pages):
+            event = event | {
+                "left_out": True,
+                "response": response | {"headers": [], "body": "", "blocked_redirect": None},
+            }
+        out.append(event)
+    return out
 
 
 class _ReplaySession:
@@ -94,6 +112,7 @@ class ReplayContext:
     def __init__(self, data: Mapping[str, Any]) -> None:
         if data.get("format") != TRANSCRIPT_FORMAT:
             raise ValueError("unsupported transcript format")
+        self._data = data
         self.plugin_id: str = data["plugin"]
         self._address: str = data["address"]
         # A recording made before checks could ask by name has the first name only.
@@ -101,6 +120,17 @@ class ReplayContext:
         self._hostnames: tuple[str, ...] = tuple(data.get("hostnames") or one)
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
+        self._visit = WebVisit()
+        self._check = ""
+
+    def for_check(self, check: str) -> ReplayContext:
+        other = ReplayContext(self._data)
+        other._events, other._visit, other._check = self._events, self._visit, check
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._visit
 
     @classmethod
     def load(cls, path: Path) -> ReplayContext:
@@ -162,13 +192,14 @@ class ReplayContext:
         hostname: str | None = None,
     ) -> HttpResponse:
         event = self._next("http")
-        asked = (method, path, dict(headers or {}), follow_redirects, hostname)
+        asked = (method, path, dict(headers or {}), follow_redirects, hostname, self._check)
         recorded = (
             event["method"],
             event["path"],
             event["headers"],
             event["follow_redirects"],
             event.get("hostname"),
+            event.get("check", ""),
         )
         if asked != recorded:
             raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")

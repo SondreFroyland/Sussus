@@ -104,7 +104,9 @@ class LiveProbeContext:
         *,
         hostname: str | None = None,
         nse: NseRunner | None = None,
+        web_exclude: tuple[str, ...] = (),
     ) -> None:
+        self.web_exclude = web_exclude  # path prefixes never requested because an answer says so
         self._net = net
         self._nse = nse
         self._http = http
@@ -235,6 +237,7 @@ class RecordingContext:
 
     def __init__(self, inner: LiveProbeContext) -> None:
         self._inner = inner
+        self.web_exclude = inner.web_exclude
         self.events: list[dict[str, Any]] = []
 
     @property

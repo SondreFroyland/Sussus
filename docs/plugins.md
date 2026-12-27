@@ -59,7 +59,9 @@ negotiable:
   - **A redirect is not the page.** An application whose `/` sends everyone to `/login`
     answers there. `landing(ctx)` follows redirects on the same service, at most `MAX_HOPS`
     pages, and says why when it did not reach the last one; `own_path(ctx, url, base)` gives
-    the path of a URL from an answer when it leads to the same service. In a YAML check:
+    the path of a URL from an answer when it leads to the same service. Ask
+    `path_refusal(ctx, path)` before you request such a path: it refuses what the web stage
+    refuses, the engagement's `exclude` included. In a YAML check:
     `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
     and host that were asked.
   - **A new check whose answer depends on the host's name** (SNI, a zone) goes in

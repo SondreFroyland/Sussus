@@ -7,6 +7,7 @@ stand-in (decision log, "More checks that called something else a no", 2026-12-2
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,6 +17,7 @@ import pytest
 from sussus.discovery.models import Service
 from sussus.net.http import HttpResult
 from sussus.plugins.loader import load_plugins
+from sussus.plugins_builtin import web_js_libraries
 from tests.unit.test_plugins_silence import ADDRESS, Net, check
 
 PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
@@ -45,10 +47,14 @@ class Site:
 
 
 async def ask(
-    plugin_id: str, site: Site, port: int = 8080, name: str | None = None
+    plugin_id: str,
+    site: Site,
+    port: int = 8080,
+    name: str | None = None,
+    exclude: tuple[str, ...] = (),
 ) -> tuple[str, str, list[Any]]:
     service = Service(port=port, proto="tcp", state="open", name="http", detection="probed")
-    result = await check(PLUGINS[plugin_id], service, Net("silent"), site, name)  # type: ignore[arg-type]
+    result = await check(PLUGINS[plugin_id], service, Net("silent"), site, name, exclude)  # type: ignore[arg-type]
     return result.checks[-1].status, result.checks[-1].detail, result.findings
 
 
@@ -164,6 +170,55 @@ async def test_a_redirect_to_another_service_is_not_followed(plugin_id: str, loc
     assert (await ask(plugin_id, site))[0::2] == ("ran", []) and site.asked == ["/"]
 
 
+async def test_a_path_the_engagement_excludes_is_not_asked_for() -> None:
+    """``web.targets[].exclude``: "path prefixes never requested", also by a check that
+    follows an answer. The fixed paths of a check are not affected."""
+    legacy = ("/legacy/",)
+    for plugin_id in START_PAGE_CHECKS:
+        site = Site({"/": (302, {"location": "/legacy/start?open=1"}, b"")})
+        status, detail, _ = await ask(plugin_id, site, exclude=legacy)
+        assert (status, site.asked) == ("no_result", ["/"])
+        assert detail == "GET / redirects to /legacy/start?open=<1>, which a check does not request"
+    site = Site({"/": (200, HTML, b'<script src="/legacy/jquery-1.12.4.min.js">')})
+    _, _, [finding] = await ask("web-js-libraries", site, exclude=legacy)
+    assert site.asked == ["/"] and "by the script path" in finding.evidence.summary
+    site = Site({"/": (302, {"location": "/legacy/graph"}, b"")})
+    status, detail, _ = await ask("prometheus-no-auth", site, 9090, exclude=legacy)
+    assert status == "no_result" and "which the engagement excludes" in detail
+    assert site.asked == ["/api/v1/status/buildinfo", "/"]
+    site = Site({"/": (200, link("/legacy/_profiler"), b"")})
+    await ask("symfony-profiler-exposed", site, exclude=legacy)
+    assert site.asked == ["/", "/_profiler/"]
+
+
+@pytest.mark.parametrize(
+    ("location", "shown"),
+    [
+        ("/login;jsessionid=9F2C11AA77?code=SECRET&state=abc", "/login?code=<6>&state=<3>"),
+        ("/a;v=SECRET/b", "/a/b"),
+        ("/login", "/login"),
+    ],
+)
+async def test_what_a_redirect_carries_is_masked(location: str, shown: str) -> None:
+    site = Site({"/": (302, {"location": location}, b""), location: LOGIN["/login"]})
+    for plugin_id in START_PAGE_CHECKS:
+        _, _, [finding] = await ask(plugin_id, site)
+        assert f"GET {shown}" in finding.evidence.request
+        assert "SECRET" not in finding.model_dump_json()
+        assert "9F2C" not in finding.model_dump_json()
+    assert site.asked == ["/", location] * 3  # asked for as the server wrote it
+
+
+async def test_the_reason_for_a_gap_shows_no_token() -> None:
+    for location, shown in (
+        ("/password/reset?token=SECRET", "/password/reset?token=<6>"),
+        ("/_profiler/a1b2c3", "/_profiler/<token>"),
+    ):
+        site = Site({"/": (302, {"location": location}, b"")})
+        status, detail, _ = await ask("http-security-headers", site)
+        assert status == "no_result" and f"redirects to {shown}, which" in detail
+
+
 async def test_a_cookie_on_the_redirect_itself_still_counts() -> None:
     site = Site(LOGIN | {"/": (302, {"location": "/login", "Set-Cookie": "J=1; Path=/"}, b"")})
     _, _, [finding] = await ask("http-insecure-cookie", site)
@@ -194,6 +249,16 @@ ENV = b"APP_ENV=prod\n# passord byttet p\xe5 nytt\nDB_HOST=db\nDB_PASSWORD=hunte
 async def test_env_file_with_a_comment_in_windows_1252() -> None:
     status, _, [finding] = await ask("http-exposed-env", Site({"/.env": (200, {}, ENV)}))
     assert status == "ran" and "hunter2" not in finding.model_dump_json()
+
+
+async def test_env_file_shows_nothing_from_inside_a_quote() -> None:
+    """A line outside UTF-8 can open the quote of a key that runs over many lines."""
+    pairs = b"".join(b"KEY_%d=x\n" % i for i in range(12))
+    key = b'TLS_KEY="passord p\xe5 n\xf8kkel\nU3VwZXJTZWNyZXRQcml2YXRlS2V5==\n"\n'
+    site = Site({"/.env": (200, {}, pairs + key + b"LAST=1\n")})
+    _, _, [finding] = await ask("http-exposed-env", site)
+    assert "U3Vw" not in finding.model_dump_json() and "13 KEY=value" in finding.evidence.summary
+    assert "LAST=" in finding.evidence.excerpt
 
 
 async def test_web_config_with_a_comment_before_the_root_element() -> None:
@@ -250,6 +315,9 @@ JQUERY: Page = (200, {}, b"/*! jQuery v1.12.4 | (c) jQuery Foundation */")
         b'<script src="//www.example.test:8080/js/jquery.min.js?ver=1.12.4">',
         b"<script src=/js/jquery.min.js?ver=1.12.4>",
         b"<script defer src=/js/jquery.min.js?ver=1.12.4 async>",
+        b'<script async data-loader="/t?src=foo" src="/js/jquery.min.js?ver=1.12.4">',
+        b"<script onerror=\"this.src='/x.js'\" src='/js/jquery.min.js?ver=1.12.4'>",
+        b'<script data-src=/lazy.js\nsrc="/js/jquery.min.js?ver=1.12.4">',
         b"x" * 300_000 + b'<script src="/js/jquery.min.js?ver=1.12.4">',
     ],
 )
@@ -257,6 +325,17 @@ async def test_js_library_however_the_page_names_the_script(tag: bytes) -> None:
     site = Site({"/": (200, HTML, tag), "/js/jquery.min.js?ver=1.12.4": JQUERY})
     status, _, [finding] = await ask("web-js-libraries", site, name="www.example.test")
     assert status == "ran" and finding.title == "JavaScript library jquery 1.12.4"
+    assert site.asked == ["/", "/js/jquery.min.js?ver=1.12.4"]
+
+
+@pytest.mark.parametrize(
+    "unit", ["<script ", '<script "', '"' + "<script " * 222, '<script src="', "<script '\""]
+)
+def test_a_page_of_script_tags_is_read_in_linear_time(unit: str) -> None:
+    page = (unit * (1_000_000 // len(unit)))[:1_000_000]
+    before = time.process_time()
+    web_js_libraries._SCRIPT_SRC.findall(page)
+    assert time.process_time() - before < 2  # 0.03 s here; once per tag it was minutes
 
 
 async def test_js_libraries_of_a_page_that_was_cut_off() -> None:

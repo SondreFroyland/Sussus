@@ -29,16 +29,22 @@ from sussus.plugins.api import (
     ProbeContext,
     Severity,
     own_path,
-    request_refusal,
+    path_refusal,
 )
 
 MAX_SCRIPTS = 8
 MAX_PAGE = 1024 * 1024
 _V = r"(\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.]{1,20})?)"
-# The value quoted, or bare as HTML minifiers write it.
+# The tag's own src, quoted or bare as HTML minifiers write it: other attributes are
+# stepped over with their values ("data-src", "onerror=\"this.src=x\""). No step passes the
+# next "<script", so a page of nothing but tags is read once and not once per tag.
 _SCRIPT_SRC = re.compile(
-    r"""<script\b[^>]{0,400}?\bsrc\s*=\s*(?:["']([^"'<>\s]{1,300})["']|([^"'<>\s=`][^"'<>\s`]{0,299}))""",
-    re.I,
+    r"""<script(?=[\s/])
+    (?: [^<>"'] | <(?!script)
+      | "(?:[^<"]|<(?!script)){0,2000}" | '(?:[^<']|<(?!script)){0,2000}' ){0,400}?
+    (?<=[\s"'/]) src\s*=\s*
+    (?: ["']([^"'<>\s]{1,300})["'] | ([^"'<>\s=`][^"'<>\s`]{0,299}) )""",
+    re.I | re.X,
 )
 
 # npm package -> (banner pattern, names the package goes by in CDN paths)
@@ -95,15 +101,16 @@ def same_origin_path(src: str, ctx: ProbeContext) -> str | None:
     return path if path.startswith("/") else "/" + path.lstrip("./")
 
 
-def refused(path: str) -> bool:
-    """Whether the web stage would refuse ``path``: its own gate
-    (``request_refusal``, as for the contained browser), so the rules cannot
-    drift. It refuses a debug endpoint (``GET /elmah.axd/test`` writes an ELMAH
-    entry, ``/Trace.axd?clear=1`` wipes the trace log, ``/actuator/heapdump``
-    writes a heap dump, Actuator's ``sessions?username=`` lists a user's
-    sessions), a segment or parameter name that names a state-changing action,
-    an action parameter whose value does, and a path it cannot read."""
-    return request_refusal("http://script.invalid" + path) is not None
+def refused(ctx: ProbeContext, path: str) -> bool:
+    """Whether the web stage would refuse ``path`` (:func:`path_refusal`).
+
+    It refuses a debug endpoint (``GET /elmah.axd/test`` writes an ELMAH entry,
+    ``/Trace.axd?clear=1`` wipes the trace log, ``/actuator/heapdump`` writes a
+    heap dump, Actuator's ``sessions?username=`` lists a user's sessions), a
+    segment or parameter name that names a state-changing action, an action
+    parameter whose value does, a path the engagement excludes, and one it
+    cannot read."""
+    return path_refusal(ctx, path) is not None
 
 
 class WebJsLibraries(Plugin):
@@ -152,7 +159,7 @@ class WebJsLibraries(Plugin):
         gap = f"GET / is longer than the {MAX_PAGE // 1048576} MB read" if page.truncated else ""
         for src in dict.fromkeys(a or b for a, b in _SCRIPT_SRC.findall(page.text)):
             path = same_origin_path(src, ctx)
-            if path is not None and not refused(path) and fetched < MAX_SCRIPTS:
+            if path is not None and not refused(ctx, path) and fetched < MAX_SCRIPTS:
                 fetched += 1
                 try:
                     script = await ctx.http("GET", path, max_body=8192)

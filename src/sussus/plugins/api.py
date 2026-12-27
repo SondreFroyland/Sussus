@@ -24,12 +24,14 @@ from urllib.parse import urljoin, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from sussus.discovery.models import Service
+from sussus.discovery.nmap_xml import MAX_SCRIPT_OUTPUT
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
-from sussus.web.urls import debug_endpoint, denied_name, request_refusal
+from sussus.web.urls import debug_endpoint, denied_name, normalize, request_refusal
 
 __all__ = [
+    "MAX_SCRIPT_OUTPUT",
     "NOT_SERVED",
     "AppliesTo",
     "Component",
@@ -54,6 +56,7 @@ __all__ = [
     "fingerprint",
     "landing",
     "own_path",
+    "path_refusal",
     "redact_pairs",
     "request_refusal",
 ]
@@ -371,7 +374,7 @@ def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
     ``reference`` is a ``Location`` or a ``src`` in a page at ``base``. The service is the
     same scheme and port, under the address asked or its name in scope. None for every
     other URL, and for one that cannot be read or requested. The path is the page's choice,
-    not the check's: put it through :func:`request_refusal` before asking for it.
+    not the check's: put it through :func:`path_refusal` before asking for it.
     """
     scheme = "https" if ctx.service.tls else "http"
     authority = f"[{ctx.address}]" if ":" in ctx.address else ctx.address
@@ -392,6 +395,30 @@ def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
     return path if readable and path.startswith("/") and not path.startswith("//") else None
 
 
+def path_refusal(ctx: ProbeContext, path: str) -> str | None:
+    """Why a check must not request ``path``, a path that an answer chose; None when it may.
+
+    The web stage's own gate (``web.urls.request_refusal``, as for the contained browser),
+    so the rules cannot drift: debug endpoints, names of state-changing actions, a path it
+    cannot read, and the paths the engagement excludes for this service ("excluded").
+    """
+    exclude: tuple[str, ...] = getattr(ctx, "web_exclude", ())
+    return request_refusal("http://path.invalid" + path, exclude)
+
+
+_PATH_PARAMETER = re.compile(r";[^/?]*")
+
+
+def shown_path(path: str) -> str:
+    """``path`` for a report: parameter names kept, values, session ids and profile tokens
+    masked. A redirect can carry a code or a token in any of them."""
+    url = normalize("http://path.invalid" + path, max_target=None)
+    if url is None:
+        return path.split("?", 1)[0].split(";", 1)[0]
+    shown, mark, query = url.masked.removeprefix(str(url.origin)).partition("?")
+    return _PATH_PARAMETER.sub("", shown) + mark + query
+
+
 async def landing(
     ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
 ) -> tuple[list[tuple[str, HttpResponse]], str]:
@@ -400,28 +427,31 @@ async def landing(
 
     An application whose ``/`` sends everyone to ``/login`` answers there. A redirect to
     another service (https, another port or host) ends the list: that page is not this
-    service's.
+    service's. The paths are for the report (:func:`shown_path`).
     """
     answers: list[tuple[str, HttpResponse]] = []
+    asked, shown = [path], path
     for _ in range(MAX_HOPS + 1):
         try:
             response = await ctx.http("GET", path, headers=headers)
         except OSError as exc:
             if not answers:
                 raise
-            return answers, f"no answer to GET {path} ({type(exc).__name__})"
-        answers.append((path, response))
+            return answers, f"no answer to GET {shown} ({type(exc).__name__})"
+        answers.append((shown, response))
         location = response.header("location")
         if response.status not in REDIRECTS or not location:
             return answers, ""
         target = own_path(ctx, location, path)
         if target is None:
             return answers, ""
-        if request_refusal("http://redirect.invalid" + target) is not None:
-            return answers, f"GET {path} redirects to {target}, which a check does not request"
-        if any(target == asked for asked, _ in answers):
-            return answers, f"GET {path} redirects back to {target}"
-        path = target
+        there = shown_path(target)
+        if path_refusal(ctx, target) is not None:
+            return answers, f"GET {shown} redirects to {there}, which a check does not request"
+        if target in asked:
+            return answers, f"GET {shown} redirects back to {there}"
+        asked.append(target)
+        path, shown = target, there
     return answers, f"more than {MAX_HOPS} redirects from GET {answers[0][0]}"
 
 

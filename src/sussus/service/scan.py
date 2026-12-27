@@ -935,9 +935,15 @@ class ScanSession:
                 nse = run_scripts
 
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                name = guard.listed_name(host.hostnames)
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostname=name, nse=nse
+                    net,
+                    http,
+                    host.address,
+                    service,
+                    plugin.meta.id,
+                    hostname=guard.listed_name(host.hostnames),
+                    nse=nse,
+                    web_exclude=eng.web.excluded_at({host.address, *host.hostnames}, service.port),
                 )
                 return live if record_dir is None else RecordingContext(live)
 

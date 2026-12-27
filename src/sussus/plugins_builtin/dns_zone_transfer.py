@@ -192,8 +192,11 @@ async def transfer(ctx: ProbeContext, zone: str) -> tuple[Transfer, str]:
                 msg = await read_message(session)
                 if msg is None:
                     break
+                had = state.records
                 if parse_message(msg, zone, index == 0, state) is not False:
                     return state, ""  # refused, not a transfer, or read far enough
+                if state.records == had:
+                    break  # a message without records: this transfer goes nowhere
         except Malformed as exc:
             # Not an answer this check can trust; records that parsed before
             # it (starting with the zone's SOA) were still transferred.

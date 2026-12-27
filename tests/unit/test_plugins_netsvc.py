@@ -496,6 +496,25 @@ async def test_axfr_stops_after_twenty_records_and_keeps_five_names() -> None:
     assert obs.excerpt.count(",") == 4 and obs.confidence is Confidence.CONFIRMED
 
 
+async def test_axfr_of_empty_messages_ends_and_keeps_the_open_zone() -> None:
+    """One every few seconds used the check's whole minute, and the engine then drops
+    what the first zone gave."""
+    own = f"ns1.{ZONE}"
+    own_q = name(own) + struct.pack("!2H", 252, 1)
+    start = message(AXFR.QUERY_ID, 0x8400, own_q, [rr(name(own), 6, b"\x00" * 22)])
+    empty = message(AXFR.QUERY_ID, 0x8400, own_q, [])
+    whole = axfr_reply([SOA, rr(name(f"h.{ZONE}"), 1), SOA])
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [whole]),
+        tcp_event(AXFR.axfr_query(own), [start, empty]),  # and no read after it
+    ]
+    ctx = dns_ctx("dns-zone-transfer", own, events)
+    with pytest.raises(NoResult, match="stopped after its first record") as raised:
+        await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert len(raised.value.observations) == 1
+
+
 async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
     refused = axfr_reply([], flags=0x8005)
     own_q = name(f"ns1.{ZONE}") + struct.pack("!2H", 252, 1)

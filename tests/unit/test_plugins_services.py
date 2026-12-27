@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Service
-from sussus.plugins.api import NoResult
+from sussus.plugins.api import MAX_SCRIPT_OUTPUT, NoResult, Observation
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -742,6 +742,27 @@ async def test_nfs_export_open_to_everyone_is_found_after_the_first_fifty() -> N
     assert "61 exports" in obs.summary and "exported to everyone: /open" in obs.summary
     lines = obs.excerpt.splitlines()
     assert lines[0] == "/open *" and len(lines) == 51 and lines[-1] == "... and 11 more"
+
+
+async def test_an_nfs_export_list_that_was_cut_claims_nothing_about_its_end() -> None:
+    """``ctx.nse`` gives 16 KB. The export at the cut has lost its clients, and an export
+    without clients is open to everyone."""
+
+    async def run(text: str) -> tuple[Observation, str]:
+        cut = text[:MAX_SCRIPT_OUTPUT].rstrip()
+        events = [{"type": "nse", "scripts": ["nfs-showmount"], "result": {"nfs-showmount": cut}}]
+        with pytest.raises(NoResult) as raised:
+            await PLUGINS["nfs-exports"].run(transcript("nfs-exports", "rpcbind", 111, events))
+        [obs] = raised.value.observations
+        return obs, raised.value.detail
+
+    homes = [f"/export/home/user{i:04} 10.20.{i // 250}.{i % 250}" for i in range(700)]
+    for cut_at in range(40):  # wherever the cut falls: in the path, after it, in the client
+        obs, detail = await run(" ".join(["/" + "x" * cut_at + " h", *homes]))
+        assert obs.title == "" and "everyone" not in obs.summary
+        assert detail.startswith("the export list was longer than ")
+    obs, _ = await run(" ".join(["/open *", *homes]))
+    assert "exported to everyone: /open." in obs.summary  # what was read stands
 
 
 def vencrypt(*after: tuple[Any, ...], types: bytes = b"\x13") -> ReplayContext:

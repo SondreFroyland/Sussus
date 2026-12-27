@@ -120,7 +120,12 @@ def services(plugin: Plugin) -> Iterator[Service]:
 
 
 async def check(
-    plugin: Plugin, service: Service, net: Net, http: Http, name: str | None = "ns1.example.test"
+    plugin: Plugin,
+    service: Service,
+    net: Net,
+    http: Http,
+    name: str | None = "ns1.example.test",
+    exclude: tuple[str, ...] = (),
 ) -> HostResult:
     def context(host: Host, service: Service, plugin: Plugin) -> LiveProbeContext:
         return LiveProbeContext(
@@ -131,6 +136,7 @@ async def check(
             plugin.meta.id,
             hostname=name,
             nse=net.script_output,
+            web_exclude=exclude,
         )
 
     engine = CheckEngine([plugin], context, nmap_available=True, clock=lambda: NOW)

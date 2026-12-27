@@ -65,7 +65,7 @@ class Ctx:
 
 @pytest.mark.parametrize("path", REFUSED)
 def test_refused_paths(path: str) -> None:
-    assert refused(path)
+    assert refused(Ctx(b""), path)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_refused_paths(path: str) -> None:
     ],
 )
 def test_ordinary_scripts_are_fetched(path: str) -> None:
-    assert not refused(path)
+    assert not refused(Ctx(b""), path)  # type: ignore[arg-type]
 
 
 def test_a_page_cannot_steer_the_check_to_a_debug_endpoint() -> None:

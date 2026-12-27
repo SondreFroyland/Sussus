@@ -3769,7 +3769,8 @@ Then it lists the engagement's `web.targets`, when there are any.
 | `http-exposed-env`, `http-exposed-backup` | one byte outside UTF-8, or a comment before `<configuration>`, hid the file | both are read |
 | `symfony-profiler-exposed` | the prefix was read from the headers of `/` only, which another server may answer | also from the application's own 404 for `/_profiler/` |
 | `rsync-modules-listed`, `nfs-exports` | names outside ASCII, exports after the fiftieth | read, and counted |
-| `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig`, `web-js-libraries` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` pages (`plugins.api.landing`, `own_path`) |
+| `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` times (`plugins.api.landing`) |
+| `web-js-libraries` | missed a script written with the site's full URL, without quotes, or far down the page | reads all three |
 
 **A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Two checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), and `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open).
 

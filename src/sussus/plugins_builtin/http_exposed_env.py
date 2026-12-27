@@ -128,14 +128,18 @@ class ExposedEnv(Plugin):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            # A byte that is not UTF-8 does not count for a dotenv file, so binary data
-            # never passes; one line saved as Windows-1252 does not hide the others.
-            match = None if "\ufffd" in line else _LINE.match(line)
+            match = _LINE.match(line)
             if match is None:
                 other += 1
                 continue
             key, value = match.groups()
-            pairs.append((key, value))
+            # A byte that is not UTF-8 does not count for a dotenv file, so binary data
+            # never passes; one line saved as Windows-1252 does not hide the others. A
+            # quote it opens is followed all the same.
+            if "\ufffd" in line:
+                other += 1
+            else:
+                pairs.append((key, value))
             if value[:1] in QUOTES and not closes(value[1:], value[0]):
                 quote, span = value[0], 0
         if quote and not response.truncated:

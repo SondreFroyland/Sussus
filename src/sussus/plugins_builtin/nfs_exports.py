@@ -22,6 +22,7 @@ from __future__ import annotations
 import struct
 
 from sussus.plugins.api import (
+    MAX_SCRIPT_OUTPUT,
     AppliesTo,
     Confidence,
     LocalizedText,
@@ -156,6 +157,9 @@ class NfsExports(Plugin):
         outputs = await ctx.nse((SCRIPT,))
         output = outputs.get(SCRIPT, "").strip()
         exports = parse_exports(output)
+        cut = len(outputs.get(SCRIPT, "")) >= MAX_SCRIPT_OUTPUT - 1  # a space at the cut is gone
+        if cut and len(exports) > 1:
+            exports.popitem()  # its clients may be behind the cut, and no clients means everyone
         if not exports:
             if output and not output.startswith("ERROR"):
                 return []  # "No NFS mounts available"
@@ -170,7 +174,7 @@ class NfsExports(Plugin):
         summary = f"The NFS server listed {len(exports)} exports to an unauthenticated client"
         if world:
             summary += f"; exported to everyone: {', '.join(world[:5])}"
-        return [
+        found = [
             Observation(
                 summary=summary + ".",
                 excerpt="\n".join(lines),
@@ -179,6 +183,9 @@ class NfsExports(Plugin):
                 title="NFS export open to every host" if world else "",
             )
         ]
+        if cut:
+            raise NoResult(f"the export list was longer than {len(exports)} exports", found)
+        return found
 
     async def without_a_list(self, ctx: ProbeContext) -> list[Observation]:
         """The script failed: because there is no mountd, or because it got no answer?"""

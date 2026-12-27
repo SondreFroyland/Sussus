@@ -231,6 +231,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   through two names are `ambiguous_target`. One task per address, also on resume. Checked in a
   network namespace with the connect engine; not in the lab (decision log "Every in-scope name of
   an address is kept").
+- Resume after DNS has changed (2026-12-27): an answer from DNS replaces a name's stored addresses,
+  so a name that moved no longer authorises its old address (the old code logged in there); no
+  answer keeps them. SSH, check and web tasks that match nothing any more are closed with a
+  reason, so the scan can complete. Checked in a network namespace with real processes; not in the
+  lab (decision log "A resume after DNS has changed").
 - Hosts in scope only by name (2026-12-26): their address is refused unless the listed name goes
   with it. Nmap called them down and the checks were skipped; now `run_nmap(hostnames=)` and
   `GuardedHttpClient.request(scope_name=)` carry the name (for authorisation only, never sent).
@@ -323,7 +328,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   has not run (decision log entry of that name).
 - An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
   with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
-  the same service). `diff` closes a finding only for the same name, product, database sources and
+  the same service), `path_refusal` before asking for a path an answer chose (it knows the
+  engagement's `exclude`). `diff` closes a finding only for the same name, product, database sources and
   version depth, UDP only when scanned, and web findings only when the application itself answered
   (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME` or
   `_FOLLOWS_A_NAME`). Three reproduced cases are left for the owner (decision log "More checks that

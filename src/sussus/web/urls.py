@@ -10,7 +10,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import string
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
@@ -21,7 +21,7 @@ MAX_REQUEST_TARGET = 512  # path and query together, as for the per-service chec
 MAX_URL = 2048  # longer links are not even parsed
 
 # Words in a path segment or a parameter name that mark a link which may change
-# state when fetched (docs/web-app-testing.md section 3.3).
+# state, or log in, when fetched (docs/web-app-testing.md section 3.3).
 DENY_WORDS = frozenset(
     {
         "logout",
@@ -53,9 +53,11 @@ DENY_WORDS = frozenset(
         "order",
         "transfer",
         "send",
+        "guestlogin",
+        "guestauth",
     }
 )
-# Two-word forms written with a separator ("log-out", "sign_out").
+# Two-word forms: with a separator ("log-out", "sign_out") or in camel case.
 # A guest login is a login: TeamCity's /guestLogin.html?guest=1 (linked from its login
 # page) and /guestAuth/ give the visitor a guest session.
 DENY_PAIRS = frozenset(
@@ -78,6 +80,9 @@ DENY_SEQUENCES: tuple[tuple[str, ...], ...] = (
     ("rest", "login"),  # n8n before 2.x without an owner: hands out the owner's session
     ("wizard",),  # a set-up wizard, like "install"; SABnzbd's stores a language on Windows
 )
+# The last segment "new" usually shows an empty form (/posts/new), but HedgeDoc
+# and CodiMD create a note for every GET of it. See _creates_new.
+NEW_SEGMENT = "new"
 # Skip reasons that are audited one by one and listed in the report.
 AUDITED_SKIPS = frozenset({"deny_list", "excluded", "debug_endpoint"})
 # Parameters whose *value* names an action.
@@ -424,13 +429,19 @@ def _spring_names(segment: str) -> set[str]:
     return names
 
 
+def _readings(path: str) -> Iterator[list[str]]:
+    """The segments of ``path``, decoded and in lower case: as written, and as a
+    lenient server reads it."""
+    for candidate in (path, _lenient(path)):
+        yield [unquote(s).lower() for s in candidate.split("/") if s]
+
+
 def debug_endpoint(path: str) -> bool:
     """Whether ``path`` is a debug endpoint no part of the web stage may request
     (``DEBUG_SEGMENTS``, anything below ``/actuator/``, a Spring Boot 1.x
     endpoint, ``DEBUG_ROOT_PATHS`` at the root). Both the path as written and
     as a lenient server reads it count."""
-    for candidate in (path, _lenient(path)):
-        decoded = [unquote(s).lower() for s in candidate.split("/") if s]
+    for decoded in _readings(path):
         segments = [_names(d) for d in decoded]
         if any(names & DEBUG_SEGMENTS for names in segments):
             return True
@@ -447,14 +458,35 @@ def debug_endpoint(path: str) -> bool:
     return False
 
 
-def _changes_by_get(path: str, query: Iterable[tuple[str, str]], base: str) -> bool:
+def ends_in_new(path: str) -> bool:
+    return any(segments[-1:] == [NEW_SEGMENT] for segments in _readings(path))
+
+
+def _creates_new(path: str, base: str, creators: Iterable[str]) -> bool:
+    """Whether ``path`` is a ``new`` that no part of the web stage requests:
+    directly below ``base`` or below one of ``creators``. Deeper ("/users/new")
+    it is a form by convention, and worth crawling. ``base`` itself is the
+    operator's choice and never one."""
+    if not ends_in_new(path):
+        return False
+    *_, below = _readings(base)
+    apps = [segments for creator in creators for segments in _readings(creator)]
+    return any(
+        segments[-1:] == [NEW_SEGMENT]
+        and segments != below
+        and (len(segments) <= len(below) + 1 or segments[:-1] in apps)
+        for segments in _readings(path)
+    )
+
+
+def _changes_by_get(
+    path: str, query: Iterable[tuple[str, str]], base: str, creators: Iterable[str]
+) -> bool:
     """The known GET requests that change something and have no telling word in them."""
-    for candidate in (path, _lenient(path)):
-        # "/new" makes a note in HedgeDoc. Only directly below the application's own base:
-        # deeper ("/users/new") it is a form by convention, and worth crawling.
-        if candidate.rstrip("/").lower() == (base.rstrip("/") + "/new").lower():
-            return True
-        segments = [_names(unquote(s).lower()) for s in candidate.split("/") if s]
+    if _creates_new(path, base, creators):
+        return True
+    for decoded in _readings(path):
+        segments = [_names(d) for d in decoded]
         for sequence in DENY_SEQUENCES:
             for start in range(len(segments) - len(sequence) + 1):
                 if all(w in segments[start + i] for i, w in enumerate(sequence)):
@@ -466,15 +498,22 @@ def _changes_by_get(path: str, query: Iterable[tuple[str, str]], base: str) -> b
     return False
 
 
-def deny_reason(url: WebUrl, exclude: Iterable[str] = (), base: str = "/") -> str | None:
+def deny_reason(
+    url: WebUrl,
+    exclude: Iterable[str] = (),
+    base: str = "/",
+    creators: Iterable[str] = (),
+) -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
 
     ``excluded``: under a path prefix the engagement excludes.
     ``debug_endpoint``: a debug or diagnostics endpoint (``debug_endpoint``).
-    ``deny_list``: a path segment or parameter name names a state-changing
-    action, an action parameter's value does, or the request is one that is known
-    to change something (``DENY_SEQUENCES``). ``base`` is the path the application
-    lives under.
+    ``deny_list``: a path segment or parameter name names an action that
+    changes something or logs in, an action parameter's value does, or the
+    request is one that is known to change something (``_changes_by_get``).
+    ``base`` is the path the application lives under, ``creators`` the paths of
+    applications the crawl saw that create something at ``new``. For a target of
+    a scan, ask ``CrawlTarget.refusal``.
     """
     lenient = _lenient(url.path)
     for prefix in exclude:
@@ -497,10 +536,15 @@ def deny_reason(url: WebUrl, exclude: Iterable[str] = (), base: str = "/") -> st
             return "deny_list"
         if key.lower() in ACTION_PARAMS and _denied_words(value):
             return "deny_list"
-    return "deny_list" if _changes_by_get(url.path, url.query, base) else None
+    return "deny_list" if _changes_by_get(url.path, url.query, base, creators) else None
 
 
-def request_refusal(raw: str, exclude: Iterable[str] = (), base: str = "/") -> str | None:
+def request_refusal(
+    raw: str,
+    exclude: Iterable[str] = (),
+    base: str = "/",
+    creators: Iterable[str] = (),
+) -> str | None:
     """``deny_reason`` for a URL a page asks for in the contained browser.
 
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
@@ -513,7 +557,7 @@ def request_refusal(raw: str, exclude: Iterable[str] = (), base: str = "/") -> s
     url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
-    reason = deny_reason(url, exclude, base)
+    reason = deny_reason(url, exclude, base, creators)
     if reason is not None:
         return reason
     try:
@@ -526,7 +570,7 @@ def request_refusal(raw: str, exclude: Iterable[str] = (), base: str = "/") -> s
         return "excluded"
     if any(_denied_words(unquote(segment)) for segment in written.split("/")):
         return "deny_list"
-    return "deny_list" if _changes_by_get(written, url.query, base) else None
+    return "deny_list" if _changes_by_get(written, url.query, base, creators) else None
 
 
 def skipped_extension(url: WebUrl) -> bool:

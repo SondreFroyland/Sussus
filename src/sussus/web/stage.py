@@ -249,6 +249,7 @@ class WebStage:
             budget_error=WebBudgetError,
             stop_on=_session_stop if self._session(target) else None,
         )
+        target = result.target  # the later parts refuse what the crawl learned to
         notes = []
         if result.stopped == "session_ended":
             notes.append(
@@ -581,7 +582,10 @@ class WebStage:
                 init_scripts=(SINK_HOOKS,),
                 cookie=self._session(target),
                 refuse=functools.partial(
-                    request_refusal, exclude=target.exclude, base=target.base_path
+                    request_refusal,
+                    exclude=target.exclude,
+                    base=target.base_path,
+                    creators=target.creators,
                 ),
             ) as session:
                 result = await dom_xss(

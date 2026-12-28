@@ -4144,14 +4144,65 @@ Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in I
 **Merged with `main` (2026-12-28).** `main` had meanwhile got `web-product`, 93 checks of one web program each, `sussus watch` and store schema 9. All 150 checks are now held to the rule, by `test_plugins_silence.py`. Where the two sides met:
 
 - **The checks of one web program** get their pages from `web-product`, so they are run on a recording of their program, and then without the answers they rest on. A 429, 502, 503 or 504 is no sign that a program is closed, whatever its page says: an error page can carry a program's name and headers. A Drupal or Joomla in maintenance mode was called closed on such a page, and is "cannot tell" now. The exception is written in the row (`own_statuses`): a sealed Vault or OpenBao says with a 503 on its health path that it is initialised. A sign of a *weak* program still counts there, because TeamCity's first start is a 503.
-- **`web-product`** says "no result" when the start page sends the visitor to a page it did not read (refused, a loop, or the fourth redirect) and nothing names the program; AdGuard Home before its set-up is one. It does not follow a redirect, or fetch an icon, into a path the engagement excludes. A 503 that carries the program's version is no gap. A program named from a 503 start page is a finding and a gap, so the weekly job no longer counts that gap against TeamCity's first start.
-- **`web-product` in `diff`.** It asks by the address and by every name, so what it found closes only when every site that had shown the program was asked again (`site_not_asked`), and a match by the version only when each of them told a version again.
-- **`sussus watch`** matches both scans with the data of today, so the rule about a database that lacked a source is left out there. With it, a program that had been updated was still told as news.
+- **`web-product`** says "no result" when the start page sends the visitor to a page it did not read (refused, a loop, or the fourth redirect) and nothing names the program; AdGuard Home before its set-up is one. So it does when a page that names nothing was cut off (the server stalled, or the page is longer than 1 MB). It does not follow a redirect, or fetch an icon, into a path the engagement excludes. A program that was named stays a finding when a later request got no answer (its version path, the page `/` leads to, an icon), and that request is a gap, as a 503 to it is; `main` recorded a clean run. The same goes for an address that answered and could not be judged (a 500, a redirect loop) while a name showed a program. Only an address without any answer is no gap then: many servers show their programs by name only. A 503 on a version path that carries the program's version is no gap. A program named from a 503 start page is a finding and a gap, so the weekly job no longer counts that gap against TeamCity's first start.
+- **`web-product` in `diff`.** It asks by the address and by every name, so what it found closes only when every site that had shown the program was asked again (`site_not_asked`), and a match by the version only when each of them told a version again. When they did, a gap in the rest of the run does not hold the match open. Otherwise a proxy that answers 503 by address, an icon that never answers or a TeamCity that starts with a 503 would keep the CVE of a replaced version for good, and `sussus watch` would tell it as exploited after every update.
+- **`sussus watch`** matches both scans with the data of today, so the rule about a database that lacked a source is left out there. With it, a program that had been updated was still told as news. "Not re-tested" also covers two cases that `main` called closed, and where the newer scan has the vulnerability in another finding: a guess that a direct test confirmed (`found_directly`), and a finding of a per-host check that is now on another port. `watch` drops the older one, so that it is told once.
 - **Findings from a component** carry its product in the same words from a scan (`plugins/engine.py`) and from `watch` (`matching/stored.py`); the two are compared by it.
 - **Quoted headers.** Both sides had stopped `http-security-headers` from showing a session. Now a header the row does not ask about gives only its name, and one it asks about its value, masked as above.
 - **The Windows guesses.** "Answered for the host on port 445" on port 139 counted as an answer of its own, so a guess for MS17-010 was dropped although 445 had said only that no SMBv1 server answered and `smbv1-enabled` had found one.
 
-Checked with the unit and scope tests. The lab job, real servers and Windows were not run again after the merge.
+Checked with the unit and scope tests, and with whole scans (Nmap, the CLI, `diff` and `watch`) of a stand-in on 127.0.0.1 that shows Grafana by name and answers 503 by address. The lab job, real servers and Windows were not run again after the merge.
+
+### GET links that create something or log in (2026-12-27)
+
+**Why.** Rule 3 forbids both, and the deny list knew them only by words such as `logout` and `delete`. A passive crawl of HedgeDoc 1.12.3 followed the start page's link to `/new` and left an empty note. The entry "GET requests that change something without saying so" above was written on another branch the same day and reached main first. This one keeps its list and adds what it left open: HedgeDoc below a path of its own, and one rule that every part of the web stage asks. The list (`web/urls.py`, reason `deny_list`):
+
+| Product | GET | Effect | Seen |
+|---|---|---|---|
+| HedgeDoc 1.12.3 | `/new` | an empty note | by scan |
+| Jellyfin 10.10.7, set-up not finished | `/Startup/User`, `/Startup/FirstUser` | the user `root`, administrator, without a password | by request, and by a page's own script in the contained browser |
+| FreshRSS 1.26.3, set-up not finished | `/i/?step=5` | marks the set-up as done; `/i/` answers only with an error from then on | by request |
+| ActiveMQ 6.1.6 | `/api/message/<queue>`, `/api/message?destination=...` | takes a message off the queue | by request |
+| n8n 1.20.0 without an owner | `/rest/login` | sets the owner's session cookie | by request; 1.70.0 answers 401 |
+| TeamCity | `/guestLogin.html?guest=1`, `/guestAuth/...` | logs in as guest | reported, not run again for this change |
+
+Two of these were not in the report that started this. `/Startup/FirstUser` is a second route to the same action. ActiveMQ takes the queue's name in the parameter `destination` too.
+
+**Whole paths, not words.** `user`, `message`, `login` and `step` are ordinary words, so a word rule would cost much of a normal site. The paths match by whole segments below any prefix, in lower case, as written and as a lenient server reads them, as the debug endpoints do (`DENY_SEQUENCES`). `/startup/users`, `/api/messages/7`, `/login`, `/guestbook` and `/setup?step=5` are still fetched. FreshRSS is refused for every `step`: PHP reads `05` and `5.0` as 5, and without a session the other steps only redirect to step 0.
+
+**`/new`.** The same path creates a note in one application and shows an empty form in most others. What was weighed:
+
+- **Refuse every last segment `new`.** Safest, but `/posts/new` is where Rails, Symfony and Gitea keep the form that creates a post. Level `full` finds the forms it may submit by crawling, so stored XSS in such applications would go untested, and `/session/new` is Rails' login page.
+- **Judge by the segment before it** (a plural is a list with a form). Symfony names its lists in the singular, and `/notes/new` may be HedgeDoc served below `/notes/`.
+- **Refuse only `/new` at the root.** HedgeDoc is often one application among several behind a reverse proxy (`CMD_URL_PATH`), and then the link is `/pad/new`.
+
+**Chosen:** `new` is refused directly below the target's base path, always, and as `X/new` when the page at `X/` has HedgeDoc or CodiMD in its title; both put their name in the title of every page. To know that in time, the crawler reads `X/` before `X/new` when it has not read `X` already. Without this, a portal whose only link was `/pad/new` still got its empty note (seen in a test). What it costs:
+
+- a list or form at exactly `/new` (Discourse's list of new topics) is not crawled; the report lists it as skipped;
+- one GET of `X/` for a link to `X/new` that is found before `X` is read. `X/` is a URL that no page linked to; it passes the same rules as a link.
+
+**One rule for everyone.** `CrawlTarget.refusal` carries the target's `exclude`, its base path and the applications the crawl recognised. The crawler (links, redirects, robots.txt, sitemaps), the probes and the form submitter ask it; the contained browser gets the same values through `request_refusal`. The report's texts say "could change data or log in" now, in both languages.
+
+**HedgeDoc's help pages: accepted.** `/features`, `/release-notes`, `/yaml-metadata` and `/slide-example` are copied into the database the first time anyone opens them. Refusing them would mean refusing ordinary names such as `/features` everywhere, or a list of one product's documentation. The text is HedgeDoc's own, any visitor causes it, and it happens once per installation.
+
+**Known limits.**
+
+- With `CMD_ALLOW_FREEURL=true` (off by default) HedgeDoc creates a note for any path that does not exist. The crawl's own `/sitemap.xml` did so in a test, and the fixed paths of the per-service checks would too. Nothing in a URL tells this in advance.
+- Another product that creates something at `X/new`, or a HedgeDoc whose page at `X/` cannot be read (an error, a login in front, the page limit), is not recognised. A listed target has `exclude` for that; an auto target must be listed first.
+- The contained browser knows only the applications the crawl read. A script elsewhere that requests `/pad/new` is let through when no page below `/pad/` was crawled.
+- The list is of known cases. A GET that changes something under an ordinary name still gets through.
+
+**Checked.** Unit tests for each path, its spellings and the near misses. `tests/scope/test_web_deny_scope.py` runs level `full` against a host that notes every effect, with links, a redirect, GET and POST forms and a page's script in a real Chromium; both tests fail on the old rules. Real containers, connect engine, old and new code:
+
+| Target | Old | New |
+|---|---|---|
+| HedgeDoc 1.12.3, passive, auto target | 5 notes, 1 empty | 4 help pages, none empty |
+| The same behind nginx at `/pad/`, linked only as `/pad/new` | 1 empty note | none; `/posts/new` beside it fetched |
+| Jellyfin's set-up page, one long visit in the contained browser | administrator created | refused, no user |
+
+Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
+
+The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.
 
 ### A server that sends everyone to its own name is asked by that name (2026-12-27)
 

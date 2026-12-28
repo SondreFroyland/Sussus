@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl
 
@@ -424,3 +424,22 @@ async def test_a_refusal_that_redirects_is_a_refusal() -> None:
 def test_a_negative_budget_is_refused() -> None:
     with pytest.raises(ValueError, match="negative"):
         FormContext(FakeSubmitter(), TARGET.origin, label="x", budget=-1)
+
+
+def test_forms_that_create_by_get_or_log_in_are_refused_as_links_are() -> None:
+    html = "".join(
+        form(action)
+        for action in (
+            "/app/new",
+            "/app/rest/login",
+            "/app/guestLogin.html",
+            "/app/pad/new",
+            "/app/posts/new",
+        )
+    )
+    forms, refused = post_forms([page(html)], TARGET, ALLOW)
+    assert [f.path for f in forms] == ["/app/pad/new", "/app/posts/new"]
+    assert refused == {"deny_list": 3}
+    learned = replace(TARGET, creators=frozenset({"/app/pad/"}))
+    forms, refused = post_forms([page(html)], learned, ALLOW)
+    assert [f.path for f in forms] == ["/app/posts/new"] and refused == {"deny_list": 4}

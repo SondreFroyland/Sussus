@@ -829,6 +829,7 @@ def _key(name: str) -> str:
 
 
 _ROWS: Final = {key: row for row in PRODUCTS for key in (_key(row.name), *row.also)}
+_PART_OF: Final = {v.cpe: row.cpe for row in PRODUCTS for v in row.versions if v.part_name}
 
 
 def _merge(names: Collection[str]) -> dict[str, str]:
@@ -841,6 +842,12 @@ def _merge(names: Collection[str]) -> dict[str, str]:
         longer = (other for other in under if len(key) >= 4 and key in _key(other))
         under[name] = next(longer, name)
     return under
+
+
+def shown_by(product: str) -> str:
+    """The product of the program that ``product`` is a part of, read from the same answer
+    (Pi-hole's core); ``product`` itself when it is no part."""
+    return _PART_OF.get(product, product)
 
 
 def secrets_of(program: str) -> tuple[str, ...]:

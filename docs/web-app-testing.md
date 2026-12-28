@@ -160,32 +160,62 @@ took away (section 7.1).
 
 ### 3.3 Links that are never requested
 
-A GET request can change state in a badly written application. The crawler never requests:
+A GET request can change state, or log in, in a badly written application. The crawler never
+requests:
 
 - a path under any `exclude` prefix of the target;
 - a URL whose path or query parameter *names* match the built-in deny list: `logout`,
   `log-out`, `signout`, `sign-out`, `delete`, `remove`, `destroy`, `drop`, `purge`, `reset`,
   `unsubscribe`, `cancel`, `revoke`, `disable`, `approve`, `confirm`, `activate`, `install`,
   `upgrade`, `restart`, `shutdown`, `checkout`, `pay`, `purchase`, `order`, `transfer`,
-  `send`; whole path segments or names only, case-insensitive, after percent-decoding, with
-  `_`/`-` treated as word boundaries;
+  `send`, `guest-login`, `guest-auth` (TeamCity logs a visitor in as guest at
+  `/guestLogin.html` and below `/guestAuth/`); whole path segments or names only,
+  case-insensitive, after percent-decoding, with `_`/`-` and camel case treated as word
+  boundaries;
 - a URL whose query has a parameter named `action`, `cmd`, `do`, `op` or `method` with a
   value that matches the list above;
-- the GET requests that were seen to change something or log in without such a word (2026-12-27,
-  `docs/web-weaknesses.md` section 6): `/new` directly below the application's own path (HedgeDoc makes a note),
-  a guest login (TeamCity's `/guestLogin.html`, `/guestAuth/`), `/Startup/User` (Jellyfin), `/api/message`
-  (ActiveMQ), `/i/?step=` (FreshRSS's installer), `/rest/login` (n8n), and a path segment `wizard`.
+- a request known to change something or log in without such a word, below any prefix
+  (`DENY_SEQUENCES` and `_changes_by_get` in `web/urls.py`; seen on the servers themselves,
+  `docs/web-weaknesses.md` section 6):
 
-`/users/new` and other deeper `new` pages are still crawled: by convention they show an empty form, and the forms
-on them are worth testing. The cost of the rule is a page `/new` that only lists new things. What is not covered:
-a HedgeDoc below another path (`/pad/`) that Sussus finds by itself, because it does not know where that
-application begins. Name `/pad/` as the target's URL, or exclude `/pad/new`.
+  | Path | What a GET does |
+  |---|---|
+  | `/Startup/User`, `/Startup/FirstUser` | Jellyfin creates the administrator, without a password, while its set-up is not finished |
+  | `/rest/login` | n8n without an owner account hands out the owner's session |
+  | `/api/message` and everything below it | ActiveMQ takes a message off the queue |
+  | `/i/` or `/i/index.php` with a parameter `step` | FreshRSS ends its set-up at step 5, done or not |
+  | a path segment `wizard` | a set-up wizard, like `install`; SABnzbd's stores a language on Windows |
 
-HedgeDoc also copies four help pages (`/features` and so on) into its database the first time anyone opens them.
-They are ordinary pages with its own text, and the crawl does open them. That is accepted.
+- a last segment `new`, in two places only (below).
+
+**`new`.** HedgeDoc and CodiMD create an empty note for every GET of `/new`; in most other
+applications `/posts/new` shows an empty form, and the forms are worth testing. Refused are:
+
+- `new` directly below the target's base path (`/new`; `/app/new` for a target `/app/`). The
+  cost is a page `/new` that only lists new things;
+- `<path>/new` when the page at `<path>/` has HedgeDoc or CodiMD in its title. When a link to
+  `<path>/new` is found and `<path>` has not been read, the crawler reads `<path>/` first.
+  That costs one request, and it catches a portal whose only link is `/pad/new`.
+
+Every other `new` is fetched. ARCHITECTURE.md, "GET links that create something or log in",
+says why. An application that creates something at another `.../new` needs an `exclude`.
+
+HedgeDoc also copies four help pages (`/features` and so on) into its database the first time
+anyone opens them. They are ordinary pages with its own text, and the crawl does open them.
+That is accepted.
+
+The rules hold wherever a URL is chosen (`CrawlTarget.refusal`, `request_refusal`): links,
+redirects, robots.txt and sitemaps in the crawler, the probes' parameters, the form
+submitter's actions, and every request a page makes in the contained browser.
 
 Every skip leaves an audit record with the reason `deny_list` or `excluded`, and the report
 lists skipped paths (counts per prefix), so the operator sees what was not tested.
+
+**Accepted: pages that an application stores on first view.** HedgeDoc copies its own help
+pages (`/features`, `/release-notes`, `/yaml-metadata`, `/slide-example`) into its database
+the first time anyone opens them, so a crawl of a fresh installation leaves up to four notes
+with HedgeDoc's own text. They are ordinary pages, any visitor has the same effect, and it
+happens once.
 
 ### 3.4 What is fetched and kept
 

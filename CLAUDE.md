@@ -269,6 +269,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   BlueKeep note then says NLA is unknown. Checked with Nmap 7.94 against stand-ins and the three RDP
   lab images in a scratch network. Lab job green on GitHub's runner (25808f3), but no RDP host in the
   lab is silent (decision log "A silent RDP server is no proof of NLA").
+- GET links that create something or log in (2026-12-27, joined with PR #42's `DENY_SEQUENCES` on
+  2026-12-28): the web stage also refuses `new` below a page titled HedgeDoc/CodiMD (the crawler
+  reads `X/` before `X/new`), next to `/new` directly below the base path. New code that chooses a
+  URL for a target must ask `CrawlTarget.refusal`. Checked against real HedgeDoc, Jellyfin and
+  FreshRSS containers before the two were joined; the lab has none of them (decision log entry of
+  that name).
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

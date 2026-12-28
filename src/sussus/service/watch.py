@@ -70,7 +70,8 @@ def watch(
 
 def _in_a_line(exc: Exception) -> str:
     """A store that a newer Sussus wrote can fail in any way, so the kind is named too."""
-    return f"{type(exc).__name__}: {str(exc).partition(chr(10))[0]}"
+    text = " ".join(line.strip() for line in str(exc).splitlines()[:3])
+    return f"{type(exc).__name__}: {text[:300]}"
 
 
 def _has_store(path: Path) -> bool:
@@ -130,7 +131,7 @@ def watch_folder(
         except WatchError as exc:
             skipped = str(exc)
         except Exception as exc:  # another engagement's news must not be lost with this one
-            any_store, skipped = True, _in_a_line(exc)
+            any_store, skipped, failed = True, _in_a_line(exc), True
         if not code_changed_only:
             yield Watched(name, skipped=skipped, failed=failed)
     if not any_store and not code_changed_only:
@@ -210,6 +211,8 @@ def _notice(
     item = notices.Notice(now, engagement_id, NOTICE_NAME)
     item.after_scan = text.rows(result.news)
     item.after_scan_counts = text.counted(text.lines(result.news))
+    if (more := len(item.after_scan) - notices.MAX_LISTED) > 0:
+        item.problems.append(f"{more} more line(s) than this list holds: sussus watch")
     # Said once, not every day.
     item.problems += [
         f"{host} was last seen {(now - at).days} days ago and is not compared any more"
@@ -221,5 +224,7 @@ def _notice(
         for source in result.stale
         if source not in (before.get("stale") or [])
     ]
+    if told := text.counted_first(result):
+        item.problems.append(told)
     item.kind = "changes" if item.after_scan else "problem"
     return item

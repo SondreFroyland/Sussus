@@ -609,6 +609,15 @@ class EngagementStore:
         ):
             if key in wanted:
                 out[key] = (host, port, plugin_id)
+        # What ``sussus watch`` found after a scan is no finding of a scan.
+        for key in wanted - out.keys():
+            row = self._db.execute(
+                "SELECT data FROM watch_findings WHERE finding_id = ? ORDER BY updated_at DESC",
+                (key,),
+            ).fetchone()
+            if row is not None:
+                found = Finding.model_validate(json.loads(row[0])["finding"])
+                out[key] = (found.host, found.port, found.plugin_id)
         return out
 
     def finding_sites(self, finding_id: str) -> tuple[str, ...]:

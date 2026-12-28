@@ -318,6 +318,30 @@ def test_ctrl_c_then_resume_through_the_cli(
     assert not verify_audit_log(log, expect_records=count + 1, expect_hash=last).ok
 
 
+def test_resume_refuses_another_list_of_the_checks_ports(tmp_path: Path, http_port: int) -> None:
+    """``+checks`` stands for the ports of the checks: a newer Sussus can have more."""
+    file = engagement(tmp_path)
+    args = scan_args(
+        tmp_path, file, "--ports", str(http_port), "--skip-discovery", "--confirm-authorization",
+        ENGAGEMENT_ID,
+    )  # fmt: skip
+    first = runner.invoke(app, args)
+    scan_id = first.output.split("Scan id    : ")[1].split()[0]
+    path = tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite"
+    for kept, code in (([http_port], 2), (None, 0)):
+        store = EngagementStore(path)
+        assert store.scan_info(scan_id)["check_ports"] is None  # a list has no "+checks"
+        store.set_scan_status(scan_id, "interrupted")
+        store.update_scan_info(scan_id, check_ports=kept)
+        store.close()
+        result = runner.invoke(app, [*args, "--resume", scan_id])
+        assert result.exit_code == code, result.output
+        assert ("started with other checks" in result.output) is (code == 2)
+        store = EngagementStore(path)
+        store.update_scan_info(scan_id, check_ports=None)
+        store.close()
+
+
 def test_resume_refuses_another_profile(tmp_path: Path, http_port: int) -> None:
     file = engagement(tmp_path)
     common = ("--ports", str(http_port), "--skip-discovery", "--confirm-authorization")

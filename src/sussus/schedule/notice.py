@@ -40,6 +40,7 @@ class Urgency:
     before: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
     now: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
     compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
+    decided: Set[str] = frozenset()  # findings that the host's package list decides
     kept: bool = False  # the previous scan kept its steps (store schema 9)
 
     def worse(self, finding_id: str) -> dict[str, Step]:
@@ -158,6 +159,8 @@ def changes(
     for entry in diff.entries:
         finding = entry.finding
         if entry.change not in (Change.NEW, Change.UNCHANGED):
+            continue
+        if finding.id in urgency.decided:
             continue
         worse = urgency.worse(finding.id)
         decision = decision_on(finding, triage)

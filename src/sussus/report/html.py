@@ -1094,6 +1094,20 @@ def since_rows(since: SinceScan, lang: Lang) -> list[dict[str, Any]]:
     return rows
 
 
+def since_elsewhere(since: SinceScan, lang: Lang) -> list[str]:
+    """What stands with newer and older scans of the same hosts, one sentence each."""
+    out = [t(lang, "since_newer", n=len(since.newer))] if since.newer else []
+    return out + [
+        t(
+            lang,
+            "since_older",
+            n=len(watch_text.lines(one.found)),
+            date=format_date(lang, one.started.date()),
+        )
+        for one in since.older
+    ]
+
+
 def _since(report: ReportData) -> dict[str, Any] | None:
     """What became known after the scan: one row per program and host, worst first."""
     lang, since = report.lang, report.since
@@ -1101,8 +1115,7 @@ def _since(report: ReportData) -> dict[str, Any] | None:
         return None
     rows = since_rows(since, lang)
     intro = t(lang, "since_intro", date=format_date(lang, since.compared_at.date()))
-    if since.newer:
-        intro += " " + t(lang, "since_newer", n=len(since.newer))
+    intro = " ".join([intro, *since_elsewhere(since, lang)])
     return {"intro": intro, "rows": [row | {"css": _STEP_CSS[row["step"]]} for row in rows]}
 
 
@@ -1114,9 +1127,7 @@ def _verdict_since(report: ReportData) -> str:
     if len(since.newer) < len(report.hosts) or since.found or since.accepted:
         day = format_date(lang, since.compared_at.date())
         parts.append(t(lang, "verdict_since", date=day))
-    if since.newer:
-        parts.append(t(lang, "since_newer", n=len(since.newer)))
-    return " ".join(parts)
+    return " ".join([*parts, *since_elsewhere(since, lang)])
 
 
 def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:

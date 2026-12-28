@@ -361,6 +361,17 @@ def test_an_expired_or_outside_hours_run_is_refused(tmp_path: Path) -> None:
         previous_run=None,
     )
     assert reason is not None and "outside the schedule's hours" in reason
+    # A new version of Sussus can change a built-in profile. `add` refuses a name that exists.
+    reason = model.refusal(
+        schedule,
+        now=datetime.now(UTC),
+        engagement_sha256=schedule.engagement_sha256,
+        profile_hash="another",
+        window_state="open",
+        previous_run=None,
+    )
+    assert reason is not None and "or with a new version of Sussus" in reason
+    assert reason.endswith("confirm it again: sussus schedule remove, then sussus schedule add")
 
 
 def test_remove_is_audited(tmp_path: Path) -> None:

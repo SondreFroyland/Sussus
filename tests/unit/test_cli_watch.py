@@ -358,8 +358,9 @@ def test_what_stops_being_compared_is_said_once(tmp_path: Path) -> None:
         (one,) = watch_folder(data_dir, db, now + timedelta(days=days))
         assert one.comparison is not None
     (path,) = data_dir.glob("*/notices.jsonl")
-    (told,) = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
-    assert told["kind"] == "problem"
+    notices = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    told = notices[-1]
+    assert [one["kind"] for one in notices].count("problem") == len(notices) and told != notices[0]
     assert "10.0.0.5 was last seen 91 days ago and is not compared any more" in told["problems"]
     assert any(problem.startswith("old data from nvd") for problem in told["problems"])
 
@@ -401,3 +402,78 @@ def test_install_prints_the_daily_task(tmp_path: Path, monkeypatch: pytest.Monke
     assert "systemd timer or cron" in runner.invoke(app, install).output
     for wrong in (["watch"], ["watch", "--install", "6"], [*install, "--source", "bogus"]):
         assert runner.invoke(app, wrong).exit_code == 2
+
+
+# -- found by the second review (docs/new-cves.md section 13) -----------------------------
+
+
+def one_more(tmp_path: Path) -> None:
+    with VulnDb(tmp_path / "v.sqlite") as db:
+        metric = Metric("nvd", "3.1", V31, 9.8)
+        add(db, "CVE-2026-1002", nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
+
+
+def test_a_first_look_at_a_scan_without_a_database_leaves_a_line(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    (one,) = watch_folder(Path(command[-1]), tmp_path / "v.sqlite", datetime.now(UTC))
+    assert one.comparison is not None and one.comparison.news == []
+    (path,) = Path(command[-1]).glob("*/notices.jsonl")
+    (told,) = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    assert any("made without a database" in problem for problem in told["problems"])
+
+
+def test_an_engagement_that_no_longer_parses_is_a_failure_with_its_reason(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    (path,) = Path(command[-1]).glob("*/engagement.sqlite")
+    store = EngagementStore(path)
+    scan = store.scans()[-1].id
+    data = yaml.safe_load(store.scan_info(scan)["engagement_yaml"])
+    data["limits"] = {"no_such_key": 1}
+    store.update_scan_info(scan, engagement_yaml=yaml.safe_dump(data))
+    store.close()
+    (one,) = watch_folder(Path(command[-1]), tmp_path / "v.sqlite", datetime.now(UTC))
+    assert one.failed and "limits.no_such_key: Extra inputs are not permitted" in one.skipped
+
+
+def test_a_notice_that_cannot_be_written_is_said(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+    one_more(tmp_path)
+    (folder,) = Path(command[-1]).iterdir()
+    (folder / "notices.jsonl").unlink(missing_ok=True)
+    (folder / "notices.jsonl").mkdir()
+    said = runner.invoke(app, [*command, "--json"])
+    assert said.exit_code == EXIT_INCOMPLETE
+    assert json.loads(said.stdout)["unwritten"]
+
+
+@pytest.mark.usefixtures("feeds")
+@pytest.mark.parametrize("wsl", [True, False])
+def test_a_desktop_notice_that_was_not_shown_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wsl: bool
+) -> None:
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+    one_more(tmp_path)
+    asked: list[str] = []
+
+    def not_shown(title: str, body: str) -> bool:
+        asked.append(body)
+        return False
+
+    monkeypatch.setattr(main, "desktop_notice", not_shown)
+    monkeypatch.setattr(main, "on_wsl", lambda: wsl)
+    result = runner.invoke(app, ["db", "sync", "--watch", "--quiet", *command[2:]])
+    assert len(asked) == 1
+    assert ("could not be shown" in result.output) is wsl  # elsewhere there is no desktop
+
+
+def test_a_decision_on_what_only_watch_found_says_where_it_is(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+    one_more(tmp_path)
+    (program,) = json.loads(runner.invoke(app, [*command, "--json"]).stdout)["programs"]
+    decide = ["triage", "accept", command[1], program["finding_ids"][0], "--reason", "not used"]
+    runner.invoke(app, [*decide, "--audit-dir", str(tmp_path / "audit"), *command[-2:]])
+    listed = runner.invoke(app, ["triage", "list", command[1], *command[-2:]]).output
+    assert "10.0.0.5:3000 cve-version-match" in listed and "no scan" not in listed

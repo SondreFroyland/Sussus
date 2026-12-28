@@ -34,7 +34,7 @@ from sussus.report.diff import Change, ScanSnapshot, certainly_probed, diff_scan
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, StepsRecord, TriageRecord, decision_on
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.sync import stale_sources
+from sussus.vulndb.sync import DISTRIBUTIONS, stale_sources
 from sussus.watch.steps import (
     END_OF_LIFE,
     FROM_PACKAGES,
@@ -43,6 +43,7 @@ from sussus.watch.steps import (
     Item,
     Judge,
     Step,
+    Stored,
     as_steps,
     from_steps,
 )
@@ -125,11 +126,18 @@ class Comparison:
     had: list[str] = field(default_factory=list)  # every source it ever had
     gone: list[tuple[str, str]] = field(default_factory=list)  # (scan, finding)
     hosts: int = 0
+    # What the host's package list decides, by scan and finding: no news, later either.
+    decided: dict[tuple[str, str], list[Item]] = field(default_factory=dict)
+    # What was told about the data of older scans, which are left out one day: by the scan
+    # that has the finding now, why and when; then finding -> step -> CVEs.
+    carried: dict[tuple[str, str, str], dict[str, dict[str, set[str]]]] = field(
+        default_factory=dict
+    )
     unwritten: str = ""  # why the notice could not be written: told again next time
 
     @property
     def news(self) -> list[Found]:
-        return [one for one in self.found if one.new]
+        return [replace(one, told=one.new) for one in self.found if one.new]
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +151,10 @@ class Read:
 
     def by(self, stage: _Stage) -> datetime:
         return {"services": self.services, "checks": self.checks, "login": self.login}[stage]
+
+    @property
+    def last(self) -> datetime:
+        return max(self.services, self.checks, self.login)
 
 
 def _stage(finding: Finding) -> _Stage:
@@ -177,9 +189,14 @@ class _Known:
     day: datetime
     kev_day: datetime  # how new the scan's copy of KEV was
     kept: bool  # the scan kept its steps (schema 9)
-    with_data: bool  # it had a database, or its data was compared before now
-    stored: dict[str, Finding]  # as the scan left them
+    matched: bool  # it had a database itself ...
+    with_data: bool  # ... or its data was compared before now
+    stored: dict[str, Stored]  # as the scan left them
     rows: dict[str, list[StepsRecord]] = field(default_factory=dict)
+
+    def told(self, finding_id: str, cve: str) -> Step:
+        steps = (from_steps(row.steps).get(cve, Step.NONE) for row in self.rows.get(finding_id, ()))
+        return max(steps, default=Step.NONE)
 
 
 @dataclass(slots=True)
@@ -258,6 +275,13 @@ def compare(
             for task in store.tasks(scan.id, "done")
             if task.stage == "discovery" and task.target not in read
         }
+        # A resumed scan reads on: the hosts it read after its findings were computed wait for
+        # the next time they are.
+        done = when(info.get("matched_at"))
+        later = {a for a, one in read.items() if done is not None and one.last > done}
+        if later:
+            out.unfinished[scan.id] = started
+            read = {address: one for address, one in read.items() if address not in later}
         for address, one in read.items():
             newest[address] = max(one.services, newest.get(address, one.services))
         if all(one.services < now - MAX_AGE for one in read.values()):
@@ -266,7 +290,7 @@ def compare(
         known[scan.id] = _known(store, snapshot, started, scan.id in watched)
         had |= {name for name, at in _scan_sources(info).items() if at}
         for host in snapshot.hosts:
-            if read[host.address].services >= now - MAX_AGE:
+            if host.address in read and read[host.address].services >= now - MAX_AGE:
                 view = _view(db, now, snapshot, host, read[host.address], memo)
                 views.setdefault(host.address, []).append(view)
                 start, count = out.scans.get(scan.id, (started, 0))
@@ -291,8 +315,7 @@ def compare(
             for one in held.values()
             if _tell(out, one, judge, known, decisions, _same_data(out, one, last))
         }
-        if not out.missing:
-            _gone(out, store, ordered, held, after)
+        _gone(out, store, ordered, held, after)
     out.found.sort(key=_worst_first)
     return out
 
@@ -349,8 +372,10 @@ def _known(
         day=day,
         kev_day=min(day, kev or day),
         kept="matching" in snapshot.info,
+        matched=bool(snapshot.info.get("vulndb")),
         with_data=watched or bool(snapshot.info.get("vulndb")),
-        stored={f.id: f for f in snapshot.findings},
+        # Four fields of each: a store can hold ninety scans.
+        stored={f.id: Stored(f.cve, f.kev, f.severity, f.epss) for f in snapshot.findings},
     )
     for row in store.steps(snapshot.scan.id):
         known.rows.setdefault(row.finding_id, []).append(row)
@@ -495,7 +520,7 @@ def _heard(held: _Held, judge: Judge, known: Mapping[str, _Known]) -> dict[str, 
         stored = one.stored.get(finding_id)
         for cve in stored.cve if stored is not None else ():
             out.setdefault(cve, _Heard()).by_scan(Step.NONE, one.day)
-        if not one.kept and one.with_data:
+        if not one.kept and one.matched:
             then = judge.known_then(stored, held.finding, one.day.date(), one.kev_day.date())
             for cve, step in then.items():
                 out.setdefault(cve, _Heard()).by_scan(step, one.day)
@@ -520,13 +545,16 @@ def _tell(
 ) -> bool:
     """Put what came after the scan in ``out``. True when there is any, told or not."""
     finding, view = held.finding, held.view
-    if view.facts.decided_by_packages(finding):
-        return False
     items = judge.items(finding, view.facts)
     if not items:
         return False
     history = _heard(held, judge, known)
-    with_data = known[view.snapshot.scan.id].with_data
+    if view.facts.decided_by_packages(finding):
+        fresh = [i for i in items if i.step > (history.get(i.cve) or _Heard()).scan]
+        if fresh:
+            out.decided[view.snapshot.scan.id, finding.id] = fresh
+        return False
+    scanned = known[view.snapshot.scan.id]
     decision = decision_on(finding, decisions)
     updating = view.facts.updates_itself(finding)
     told: list[Told] = []
@@ -539,13 +567,23 @@ def _tell(
         elif updating and not heard.reported:
             step = item.step if item.step is Step.EXPLOITED else Step.LISTED
             item = replace(item, step=step, doubt=Doubt.SELF_UPDATING)
-        if item.step <= heard.scan:
+        by_a_scan = item.step <= heard.scan
+        if by_a_scan and scanned.matched:
             continue
         any_after = True
-        new = item.step > heard.since
-        why = heard.why
-        if new:
-            why = _why(finding, item, heard, same_data) if with_data else FIRST
+        own = scanned.told(finding.id, item.cve)
+        if by_a_scan:
+            # An older scan told it. This one, made without a database, has it as a number.
+            new, why = item.step > own, FIRST
+        elif new := item.step > heard.since:
+            unheard = not heard.reported and heard.since is Step.NONE
+            # Unless a scan with a database saw the program, and could not know this yet.
+            number = unheard and not any(known[one].with_data for one, _ in held.seen_in)
+            why = FIRST if number else _why(finding, item, heard, same_data)
+        else:
+            why = heard.why
+            if own < item.step:
+                _carry(out, held, known)
         at = out.at if new or heard.at is None else heard.at
         since = judge.in_kev_since(item.cve) if item.cve else None
         still = decision is None or _still_told(decision, item, heard)
@@ -561,6 +599,19 @@ def _tell(
     if first := tuple(one for one in told if one.why == FIRST):
         out.first.setdefault(scan_id, []).append(Found(finding, scan_id, read, first))
     return any_after
+
+
+def _carry(out: Comparison, held: _Held, known: Mapping[str, _Known]) -> None:
+    """Let the scan that has the finding now keep what was told about the data of older ones:
+    they are not read any more after 90 days, and it must not be told again then."""
+    scan_id = held.view.snapshot.scan.id
+    for older, finding_id in held.seen_in:
+        for row in known[older].rows.get(finding_id, ()):
+            if older != scan_id and row.why not in (SCAN, DECIDED):
+                kept = out.carried.setdefault((scan_id, row.why, row.at), {})
+                steps = kept.setdefault(held.finding.id, {})
+                for step, cves in row.steps.items():
+                    steps.setdefault(step, set()).update(cves)
 
 
 def _why(finding: Finding, item: Item, heard: _Heard, same_data: bool) -> str:
@@ -594,12 +645,20 @@ def _gone(
 ) -> None:
     """What earlier comparisons found on a host, and the data no longer says. A finding that
     a newer scan has closed stays with the older scan as long as the data says it."""
+    missing = set(out.missing)
     for view in views:
         scan_id, host = view.snapshot.scan.id, view.snapshot.hosts[0].address
         there = {f.id for f in view.snapshot.findings}
         there -= {key for key, one in held.items() if one.view is view and key not in after}
         for row in store.watch_findings(scan_id):
-            if row.data.get("finding", {}).get("host") == host and row.finding_id not in there:
+            said = row.data.get("finding", {})
+            if said.get("host") != host or row.finding_id in there:
+                continue
+            if said.get("plugin_id") in _BY_LOGIN:
+                may_say = missing & (DISTRIBUTIONS | {"kev", "eol", "nvd", "cvelist"})
+            else:
+                may_say = missing - DISTRIBUTIONS
+            if not may_say:  # nothing that is missing now could have said it
                 out.gone.append((scan_id, row.finding_id))
 
 
@@ -651,6 +710,11 @@ def told_by(store: EngagementStore, scan_id: str) -> dict[str, dict[str, Step]]:
     }
 
 
+def decided_by(store: EngagementStore, scan_id: str) -> set[str]:
+    """The findings of a scan that the host's package list decides."""
+    return {row.finding_id for row in store.steps(scan_id) if row.why == DECIDED}
+
+
 def keep(store: EngagementStore, comparison: Comparison) -> None:
     """Remember what was told, and what the report of each scan can say about later data.
 
@@ -668,11 +732,20 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
             rows = steps.setdefault((found.scan_id, why), {})
             rows[found.finding.id] = as_steps(one.item for one in found.new if one.why == why)
     for (scan_id, finding_id), found in whole.items():
-        if comparison.missing and not found.new:
-            continue  # what it said with more data stands
+        if comparison.missing:  # what it said with more data stands
+            found = _with_stored(store, found)
         store.save_watch_finding(scan_id, finding_id, at, as_data(found))
+    for (scan_id, finding_id), items in comparison.decided.items():
+        steps.setdefault((scan_id, DECIDED), {})[finding_id] = as_steps(items)
     for (scan_id, why), told in steps.items():
         store.save_steps(scan_id, why, at, told)
+    for (scan_id, why, then), carried in comparison.carried.items():
+        for row in store.steps(scan_id):  # its own of that moment, which are not to be lost
+            if (row.why, row.at) == (why, then) and row.finding_id in carried:
+                for step, cves in row.steps.items():
+                    carried[row.finding_id].setdefault(step, set()).update(cves)
+        rows = {key: {s: sorted(c) for s, c in told.items()} for key, told in carried.items()}
+        store.save_steps(scan_id, why, then, rows)
     for scan_id, finding_id in comparison.gone:
         store.end_watch_finding(scan_id, finding_id, at)
     store.save_watch_run(
@@ -688,6 +761,26 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
             "too_old": {a: moment.isoformat() for a, moment in comparison.too_old.items()},
         },
     )
+
+
+def _with_stored(store: EngagementStore, found: Found) -> Found:
+    """With what was stored about it, where that says more."""
+    rows = {row.finding_id: row for row in store.watch_findings(found.scan_id)}
+    if (row := rows.get(found.finding.id)) is None:
+        return found
+    before, now_said = from_data(found.scan_id, row.data), found.finding
+    more = {
+        "kev": now_said.kev or before.finding.kev,
+        "cve": tuple(dict.fromkeys((*now_said.cve, *before.finding.cve))),
+    }
+    told = {one.item.cve: one for one in found.told}
+    for one in before.told:
+        now = told.get(one.item.cve)
+        if now is None or now.item.step < one.item.step:
+            told[one.item.cve] = one
+    ordered = sorted(told.values(), key=lambda one: (-one.item.step, one.item.cve))
+    finding = now_said.model_copy(update=more)
+    return replace(found, finding=finding, told=tuple(ordered))
 
 
 def as_data(found: Found) -> dict[str, Any]:

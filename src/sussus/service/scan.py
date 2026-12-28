@@ -594,6 +594,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
         raise ScanRefused("--engine nmap was requested, but Nmap was not found on PATH")
 
     ports = request.planned.ports
+    check_ports = list(ports.ports) if ports.checks else None
     store = EngagementStore(request.store_path)
     try:
         resume = request.resume
@@ -626,6 +627,12 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             if started_with is not None and started_with != ports.raw:
                 raise ScanRefused(
                     f"scan {resume} started with --ports {started_with}; resume it with the same"
+                )
+            # "+checks" stands for the ports of the checks chosen then, not of those of now.
+            if started.get("check_ports", check_ports) != check_ports:
+                raise ScanRefused(
+                    f"scan {resume} started with other checks, so with another port list; resume "
+                    "it with the same checks and version of Sussus, or start a new scan"
                 )
             started_profile = (started.get("profile") or {}).get("id")
             if (
@@ -677,6 +684,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             engagement_yaml=loaded.raw.decode("utf-8", "replace"),
             engagement_sha256=loaded.sha256,
             ports=ports.raw,
+            check_ports=check_ports,
             sussus_version=__version__,
             checks_enabled=request.plugins is not None,
             checks=[
@@ -1121,9 +1129,12 @@ def finalize_findings(
                     ],
                     vulndb_stale=result.stale,
                     matching=fingerprint(),
+                    matched_at=now.isoformat(),
                 )
             else:
-                store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
+                store.update_scan_info(
+                    scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat()
+                )
                 result.vulndb_missing = True
                 # Direct tests replace version guesses about the same Windows flaw.
                 correlated = correlate(store.findings(scan_id), runs, store.hosts(scan_id))

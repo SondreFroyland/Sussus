@@ -1083,9 +1083,11 @@ def _watch_all(
         else:
             typer.echo(watch_text.render(one.comparison), nl=False)
     if body := watch_text.headline(compared):
-        desktop_notice(
+        shown = desktop_notice(
             "Sussus: new since your scans", f"{body}. See: sussus notices <engagement.yaml>"
         )
+        if not shown and on_wsl():
+            typer.echo("the desktop notice could not be shown", err=True)
     return complete
 
 
@@ -1396,6 +1398,8 @@ def watch(
         typer.echo(json.dumps(watch_text.to_dict(result), indent=2, ensure_ascii=False))
     else:
         typer.echo(watch_text.render(result, everything=everything), nl=False)
+    if result.unwritten:
+        raise typer.Exit(EXIT_INCOMPLETE)
 
 
 # -- triage -------------------------------------------------------------------
@@ -1959,6 +1963,8 @@ def schedule_run(
     if item.scan_id:
         typer.echo(f"Scan id    : {item.scan_id} ({item.status})")
     typer.echo(f"Notice     : {item.headline()}")
+    if result.shown is False and on_wsl():
+        typer.echo("the desktop notice could not be shown", err=True)
     if item.report:
         typer.echo(f"Report     : {item.report}")
     if item.audit_head:

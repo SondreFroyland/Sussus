@@ -89,6 +89,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 |---|---|
 | `compared_at` | the newest comparison that used this scan |
 | `newer_scan` | the addresses that a newer scan has read: what became known after that stands with the newer scan |
+| `older_scans` | `[{scan_id, programs}]`: how many more programs on these hosts stand with an older scan, because this one did not ask there (a scan of a few ports) |
 | `programs` | one object per program or package and host, most urgent first; empty when nothing was found. Not those under a triage decision, but an accepted risk that was exploited after the decision is here |
 | `accepted` | those accepted since (`sussus triage`): objects as in `programs`, each with `triage`, `{state, reason, until, operator, decided_at}`. They count in `suggested`, as an accepted finding of the scan does. False positives are left out |
 | `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true |
@@ -102,7 +103,7 @@ Each object in `programs`:
 | `read`, `found_at` | when the scan read the host, and when the most urgent of the vulnerabilities was found |
 | `fix` | what to do, in English |
 | `finding_ids` | ids in `since_scan.findings` |
-| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life` `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
+| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
 
 ### `engagement`
 

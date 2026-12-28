@@ -22,6 +22,13 @@ _FIRMNESS = {Confidence.POSSIBLE: 0, Confidence.PROBABLE: 1, Confidence.CONFIRME
 
 
 @dataclass(frozen=True, slots=True)
+class OlderScan:
+    scan_id: str
+    started: datetime
+    found: tuple[Found, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SinceScan:
     """One scan, as the newest comparison left it."""
 
@@ -31,6 +38,8 @@ class SinceScan:
     accepted: tuple[tuple[Found, TriageRecord], ...] = ()
     # Hosts that a newer scan has read: what became known after that stands with that scan.
     newer: tuple[str, ...] = ()
+    # What stands with an older scan, because this one did not ask there.
+    older: tuple[OlderScan, ...] = ()
 
     def later(self) -> list[Finding]:
         """What was found after the scan, as it counts in a host's assessment."""
@@ -80,7 +89,13 @@ def since_scan(
             found.append(still)
         elif decision is not None and decision.state == "accepted_risk":
             accepted.append((one, decision))
-    return SinceScan(max(dates), tuple(found), tuple(accepted), _read_again(store, scan_id))
+    return SinceScan(
+        max(dates),
+        tuple(found),
+        tuple(accepted),
+        _read_again(store, scan_id),
+        _with_older(store, scan_id, decisions),
+    )
 
 
 def _undecided(one: Found, decision: TriageRecord) -> Found | None:
@@ -92,6 +107,30 @@ def _undecided(one: Found, decision: TriageRecord) -> Found | None:
     exploited = (told for told in one.told if told.item.step is Step.EXPLOITED)
     told = tuple(one for one in exploited if one.at > decided)
     return replace(one, told=told) if told else None
+
+
+def _with_older(
+    store: EngagementStore, scan_id: str, decisions: dict[str, TriageRecord]
+) -> tuple[OlderScan, ...]:
+    scan, last = store.get_scan(scan_id), store.last_watch_run()
+    if scan is None or last is None:
+        return ()
+    hosts = {host.address for host in store.hosts(scan_id)}
+    out = []
+    for older in store.scans(scan.engagement_id):
+        if older.id == scan_id:
+            break
+        # Not those that a newer scan closed: the last comparison did not renew them.
+        rows = (row for row in store.watch_findings(older.id) if row.updated_at == last[0])
+        some = [
+            one
+            for one in (from_data(older.id, row.data) for row in rows)
+            if one.finding.host in hosts and decision_on(one.finding, decisions) is None
+        ]
+        started = when(older.started_at)
+        if some and started is not None:
+            out.append(OlderScan(older.id, started, tuple(some)))
+    return tuple(out)
 
 
 def _read_again(store: EngagementStore, scan_id: str) -> tuple[str, ...]:

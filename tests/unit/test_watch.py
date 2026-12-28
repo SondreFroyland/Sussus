@@ -19,11 +19,15 @@ from sussus.findings.models import (
     Finding,
     Severity,
 )
+from sussus.matching import stored as stored_module
 from sussus.matching.stored import match_components
 from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.report.html import since_elsewhere
+from sussus.report.since import SinceScan, since_scan
 from sussus.scan.runner import ScanSummary
 from sussus.schedule import notice
 from sussus.service import scan as scan_service
+from sussus.service import watch as watch_service
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.parse import Package
 from sussus.store import db as store_module
@@ -40,9 +44,9 @@ from sussus.vulndb.models import (
     Metric,
 )
 from sussus.watch import compare as compare_module
-from sussus.watch.compare import Comparison, compare, keep, told_before, told_by
+from sussus.watch.compare import Comparison, compare, decided_by, keep, told_before, told_by
 from sussus.watch.steps import Doubt, Step
-from sussus.watch.text import headline, lines, render, rows, to_dict
+from sussus.watch.text import headline, lines, render, rows, summary, table, to_dict
 from tests.unit.test_distro_match import inventory
 from tests.unit.test_distro_match import store as advisories
 from tests.unit.test_matcher import V31, httpd, nvd
@@ -757,6 +761,13 @@ def test_an_address_that_a_newer_scan_found_empty_is_not_missed(world: World) ->
     assert world.look(95).too_old == {}
 
 
+def computed(world: World, scan: str, when: float) -> None:
+    """The scan's findings were computed (again) then, after what it had read."""
+    store = world.store()
+    store.update_scan_info(scan, matched_at=day(when).isoformat())
+    store.close()
+
+
 def test_a_resumed_scan_counts_from_when_it_read_the_host(world: World) -> None:
     older = grafana_scan(world, 0, "9.5.2")
     grafana_scan(world, 1, "9.5.4")
@@ -765,6 +776,7 @@ def test_a_resumed_scan_counts_from_when_it_read_the_host(world: World) -> None:
     world.now = day(5)  # resumed after the newer scan, and Grafana was rolled back
     store.mark_task(older, HOST, "ports", "", "done")
     store.close()
+    computed(world, older, 5)
     world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
     result = world.look(6)
     assert news(result) == [("CVE-2026-1001", Step.SERIOUS, "new", None)]
@@ -778,6 +790,7 @@ def resumed(world: World, scan: str, when: float, *stages: str) -> None:
         store.add_tasks(scan, [(HOST, stage, "")])
         store.mark_task(scan, HOST, stage, "", "done")
     store.close()
+    computed(world, scan, when)
 
 
 def test_each_stage_of_a_resumed_scan_has_its_own_time(world: World) -> None:
@@ -964,6 +977,8 @@ def test_a_source_that_is_gone_takes_nothing_with_it(world: World, missing: str)
         assert result.missing == [missing] and missing not in result.never_synced
         assert f"{missing} (missing: it was there before)" in render(result).splitlines()[1]
         (row,) = world.store().watch_findings(scan)
+        for data in (row.data, before.data):  # the times of the comparison itself
+            data["finding"] |= {"first_seen": "", "last_seen": ""}
         assert row.data == before.data
 
 
@@ -1034,7 +1049,7 @@ def noticed(
     kept = "matching" in store.scan_info(old)
     item = notice.Notice(world.now, "E", "nightly")
     hosts, decisions = store.hosts(new), store.active_triage(world.now.date())
-    urgency = notice.Urgency(told, told_by(store, new), compared, kept)
+    urgency = notice.Urgency(told, told_by(store, new), compared, decided_by(store, new), kept)
     notice.changes(item, diff, hosts, hosts, decisions, floor, urgency)
     store.close()
     more = f"{len(item.worse_findings)} known finding(s) more urgent"
@@ -1192,3 +1207,261 @@ def test_an_exploited_package_without_an_update_says_so(world: World) -> None:
     world.scan(0, web(), ssh=(inventory([OPENSSL]),))
     world.exploited("CVE-2026-1001")
     assert "no update from the distribution yet" in render(world.look(1))
+
+
+# -- found by the second review (docs/new-cves.md section 13) -----------------------------
+
+
+def stored(world: World, scan: str) -> list[tuple[str, str, str]]:
+    """What stands beside a scan: vulnerability, step and why."""
+    rows = world.store().watch_findings(scan)
+    return sorted((i["cve"], i["step"], i["why"]) for row in rows for i in row.data["items"])
+
+
+def behind(world: World, scan: str) -> SinceScan:
+    since = since_scan(world.store(), scan, world.store().active_triage(world.now.date()))
+    assert since is not None
+    return since
+
+
+def packages(*installed: Package) -> tuple[SshHostResult, ...]:
+    return (inventory([*installed]),)
+
+
+UNFIXED = {("debian:12", "openssl"): ["CVE-2026-1001"]}
+
+
+def test_an_exploited_package_without_an_update_stays_in_the_report(world: World) -> None:
+    world.cve("CVE-2026-1001", score=5.0)
+    world.exploited("CVE-2026-1001", day(-40))
+    advisories(world.db, open_cves=UNFIXED)
+    scan = world.scan(0, web(), ssh=packages(OPENSSL), with_data=False)
+    for when in (1, 2, 3):
+        result = world.look(when)
+        assert news(result) == [] and [len(found) for found in result.first.values()] == [1]
+        assert ("1 of them exploited: see its report" in summary(result)) is (when == 1)
+        assert stored(world, scan) == [("CVE-2026-1001", "exploited", "first")]
+        assert len(behind(world, scan).found) == 1
+
+
+def test_a_package_is_told_for_what_is_new_in_it(world: World) -> None:
+    fixes = []
+    for number, score in ((1, 5.0), (2, 8.0), (3, 5.0)):
+        world.cve(f"CVE-2026-100{number}", score=score)
+    scan = world.scan(0, web(), ssh=packages(OPENSSL))
+    said = []
+    for number in (1, 2, 3):
+        fixes.append(dsa("openssl", f"CVE-2026-100{number}", number, f"3.0.{15 + number}-1"))
+        advisories(world.db, *fixes)
+        if number == 1:
+            world.exploited("CVE-2026-1001", START)
+        result = world.look(number)
+        ((row, line),) = zip(rows(result.news), render(result).splitlines()[2:3], strict=True)
+        said.append((headline([result]).rpartition(": ")[2], row["what"], line.partition("CVE")[2]))
+    since = ", in KEV since 1 December 2026"
+    assert said == [
+        ("1 exploited", f"CVE-2026-1001{since}", f"-2026-1001{since} (new)"),
+        (
+            "1 serious",
+            "CVE-2026-1002",
+            f"-2026-1001{since}; 1 less urgent; new: CVE-2026-1002",
+        ),
+        ("", "CVE-2026-1003", f"-2026-1001{since}; 2 less urgent; new: CVE-2026-1003"),
+    ]
+    ((row,),) = [table(behind(world, scan).found, "en")]
+    assert row["found"] == "2 December 2026"  # of the first; the others say when themselves
+    assert row["what"] == [
+        "CVE-2026-1001, known exploited since 1 December 2026",
+        "CVE-2026-1002 (found 3 December 2026)",
+        "CVE-2026-1003 (found 4 December 2026)",
+    ]
+
+
+@pytest.mark.parametrize("new_package", [True, False])
+def test_the_comparison_tells_what_a_schedule_does_not(world: World, new_package: bool) -> None:
+    """An exploited vulnerability without an update is no finding of a scan."""
+    world.cve("CVE-2026-1001", score=5.0)
+    advisories(world.db, open_cves=UNFIXED)
+    old = world.scan(0, web(), ssh=packages(dpkg("bash", "5.2-1") if new_package else OPENSSL))
+    world.look(0.5)
+    world.exploited("CVE-2026-1001", day(-5) if new_package else day(1))
+    new = world.scan(1, web(), ssh=packages(OPENSSL))
+    assert noticed(world, old, new) == ([], [])
+    assert news(world.look(1.5)) == [("CVE-2026-1001", Step.EXPLOITED, "new", None)]
+
+
+FIXED_HERE = "1.22.1-9+deb12u3"
+NGINX_ROW = nvd("f5", "nginx", end_excl="1.30.1")
+
+
+@pytest.mark.parametrize("why", ["end of life", "age", "source"])
+def test_what_the_package_list_decided_is_no_news_later(world: World, why: str) -> None:
+    release = EolRelease("12", eol_from="2026-12-10")
+    if why == "end of life":
+        with world.db.transaction():
+            world.db.replace_eol([EolProduct("debian", label="Debian", releases=(release,))])
+    advisories(world.db, NGINX_FIX)
+    world.synced("debian")
+    world.scan(0, web(nginx()), ssh=packages(dpkg("nginx", FIXED_HERE)))
+    if why == "age":  # the list is ninety days old before the ports are
+        world.scan(5, web(nginx()), info={"ports": "80"})
+    world.cve("CVE-2026-1001", NGINX_ROW, score=9.8, published=day(6).isoformat())
+    world.exploited("CVE-2026-1001", day(6))
+    advisories(world.db, NGINX_FIX, dsa("nginx", "CVE-2026-1001", 2, FIXED_HERE))
+    assert news(world.look(6)) == []
+    if why == "source":
+        with world.db.transaction():
+            world.db.replace_distro("debian:", [], {})
+            world.db._db.execute("DELETE FROM source_sync WHERE source = 'debian'")
+    told = [one for when in (12, 89, 91, 92) for one in news(world.look(when))]
+    assert [one[2] for one in told] == (["end_of_life"] if why == "end of life" else [])
+
+
+def test_a_scan_that_is_resumed_waits_until_its_findings_are_there(world: World) -> None:
+    world.cve("CVE-2025-1001", BEFORE_954, score=9.8)
+    world.exploited("CVE-2025-1001", day(-40))
+    other = "10.0.0.4"
+    scan = world.scan(
+        0, web(address=other), components=(grafana(host=other),), runs=(ran(host=other),)
+    )
+    store = world.store()
+    store.add_tasks(scan, [(other, "ports", "")])
+    store.mark_task(scan, other, "ports", "", "done")
+    store.close()
+    computed(world, scan, 0)
+    world.now = day(2)  # resumed: it reads the second host
+    store = world.store()
+    store.save_host(scan, web())
+    store.save_components(scan, [grafana()])
+    store.save_check_runs(scan, [ran()])
+    store.add_tasks(scan, [(HOST, "ports", "")])
+    store.mark_task(scan, HOST, "ports", "", "done")
+    store.close()
+    world.cve("CVE-2026-1002", BEFORE_954, score=9.8)
+    running = world.look(3)
+    # The host that was read first is compared all the same.
+    assert (news(running), running.hosts) == ([("CVE-2026-1002", Step.SERIOUS, "new", None)], 1)
+    assert list(running.unfinished) == [scan]
+
+
+def test_a_report_points_to_the_older_scan_that_has_the_news(world: World) -> None:
+    full = grafana_scan(world)
+    quick = world.scan(1, web(Service(port=22, name="ssh")), info={"ports": "22"})
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.look(2)
+    (older,) = behind(world, quick).older
+    assert (older.scan_id, older.started, len(older.found)) == (full, START, 1)
+    assert since_elsewhere(behind(world, quick), "en") == [
+        "What became known about 1 more program(s) on these hosts stands with the scan of "
+        "1 December 2026."
+    ]
+    assert behind(world, full).older == () and behind(world, full).newer == (HOST,)
+    world.triage(older.found[0].finding.id, "accepted_risk")
+    assert behind(world, quick).older == ()
+    # A scan that saw it updated has nothing to point to.
+    updated = grafana_scan(world, 3, "9.5.4")
+    world.look(4)
+    assert behind(world, updated).older == ()
+
+
+def test_a_package_keeps_its_exploited_mark_while_kev_is_missing(world: World) -> None:
+    fixes = [dsa("openssl", "CVE-2026-1001", 1, "3.0.16-1")]
+    world.cve("CVE-2026-1001", score=8.0)
+    world.cve("CVE-2026-1002", score=5.0)
+    scan = world.scan(0, web(), ssh=packages(OPENSSL))
+    advisories(world.db, *fixes)
+    world.exploited("CVE-2026-1001", START)
+    world.look(1)
+    with world.db.transaction():
+        world.db.replace_kev([])
+        world.db._db.execute("DELETE FROM source_sync WHERE source = 'kev'")
+    fixes.append(dsa("openssl", "CVE-2026-1002", 2, "3.0.17-1"))
+    advisories(world.db, *fixes)
+    result = world.look(2)
+    assert result.missing == ["kev"] and len(news(result)) == 1
+    assert stored(world, scan) == [
+        ("CVE-2026-1001", "exploited", "new"),
+        ("CVE-2026-1002", "listed", "new"),
+    ]
+    (found,) = behind(world, scan).found
+    assert found.finding.kev and set(found.finding.cve) == {"CVE-2026-1001", "CVE-2026-1002"}
+
+
+def test_a_source_left_out_holds_back_only_its_own_corrections(world: World) -> None:
+    world.synced("suse")
+    scan = grafana_scan(world)
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.look(1)
+    with world.db.transaction():
+        world.db._db.execute("DELETE FROM source_sync WHERE source = 'suse'")
+    world.cve("CVE-2026-1001", nvd("grafana", "grafana", end_excl="9.0"), score=9.8)
+    assert world.look(2).missing == ["suse"] and stored(world, scan) == []
+
+
+def test_a_schedule_is_silent_about_a_critical_that_the_package_list_decides(world: World) -> None:
+    advisories(world.db, NGINX_FIX)
+    ssh = packages(dpkg("nginx", FIXED_HERE))
+    old = world.scan(0, web(nginx()), ssh=ssh)
+    world.cve("CVE-2026-1002", NGINX_ROW, score=9.8)
+    assert news(world.look(1)) == []
+    assert noticed(world, old, world.scan(2, web(nginx()), ssh=ssh)) == ([], [])
+
+
+def test_a_change_in_the_steps_is_a_change_in_sussus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("discovery/cpe.py", "watch/steps.py", "watch/text.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("1")
+    monkeypatch.setattr(stored_module.sussus, "__file__", str(tmp_path / "__init__.py"))  # type: ignore[attr-defined]
+    marks = [stored_module.fingerprint.__wrapped__()]
+    for name in ("watch/text.py", "watch/steps.py"):  # words are no change, the steps are
+        (tmp_path / name).write_text("2")
+        marks.append(stored_module.fingerprint.__wrapped__())
+    assert marks[0] == marks[1] != marks[2]
+
+
+@pytest.mark.parametrize("first", [1, 6])
+def test_what_an_old_scan_was_told_is_not_told_again_without_it(world: World, first: int) -> None:
+    """The scan that held the news passes ninety days; the newer one had no database."""
+    for number, score in ((1, 9.8), (2, 7.5), (3, 5.0)):
+        world.cve(f"CVE-2025-100{number}", BEFORE_954, score=score)
+    world.exploited("CVE-2025-1001", day(-30))
+    grafana_scan(world)
+    world.cve("CVE-2025-1004", BEFORE_954, score=9.8)
+    told = news(world.look(first)) if first < 5 else []
+    grafana_scan(world, 5, with_data=False)
+    told += [one for when in (6, 40, 89, 90.5, 91, 92) for one in news(world.look(when))]
+    assert told == [("CVE-2025-1004", Step.SERIOUS, "new", None)]
+
+
+@pytest.mark.parametrize(
+    ("version", "own"),
+    [
+        ("1.22.1-9ubuntu0.1~esm1", True),
+        ("1.22.1-9ubuntu0.1+esm1", True),
+        ("1.22.1-9~bpo12+1", True),
+        ("1.22.1-9~build0.22.04.1", True),
+        ("1.22.1-1~bookworm", False),
+        ("1.22.1-1~jammy", False),
+    ],
+)
+def test_whose_package_a_version_is(world: World, version: str, own: bool) -> None:
+    advisories(world.db, NGINX_FIX)
+    world.scan(0, web(nginx()), ssh=packages(dpkg("nginx", version)))
+    world.cve("CVE-2026-1001", NGINX_ROW, score=9.8)
+    assert (news(world.look(1)) == []) is own
+
+
+def test_a_notice_says_what_it_leaves_out(world: World) -> None:
+    ports = range(3000, 3060)
+    world.scan(
+        0,
+        web(*(Service(port=port, name="http") for port in ports)),
+        components=tuple(grafana(port=port) for port in ports),
+        runs=tuple(ran(port) for port in ports),
+    )
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    said = watch_service._notice(world.look(1), {}, world.now, "E").record()
+    assert len(said["after_scan"]) == notice.MAX_LISTED == 50
+    assert said["problems"] == ["10 more line(s) than this list holds: sussus watch"]

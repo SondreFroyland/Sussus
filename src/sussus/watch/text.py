@@ -20,6 +20,7 @@ from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 RECENT = timedelta(days=7)  # an older reading gets its age beside the date
 _NAME, _PLACE = 30, 22
 _NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
+_NEW = "new: "  # before the new ones when more urgent, known ones are named
 _PLACES = 5  # and hosts, in a notice
 
 type Lang = Literal["nb", "en"]
@@ -169,6 +170,10 @@ def _what(line: Line) -> str:
         parts.append(f"{len(worst) - _NAMED} more")
     if less := len(cves) - len(worst):
         parts.append(f"{less} less urgent")
+    if line.new and not any(one.new for one in worst[:_NAMED]):
+        fresh = [one.item.cve for one in cves if one.new]
+        more = f" and {len(fresh) - _NAMED} more" if len(fresh) > _NAMED else ""
+        parts.append(f"{_NEW}{', '.join(fresh[:_NAMED])}{more}")
     return "; ".join(parts)
 
 
@@ -184,7 +189,9 @@ def _shorten(text: str, width: int) -> str:
 def _line_text(line: Line, now: datetime, with_ids: bool) -> list[str]:
     places = line.places[0] + (f" and {len(line.places) - 1} more" if line.places[1:] else "")
     head = f"{line.step.name:<10} {_shorten(line.name, _NAME):<{_NAME}} {places:<{_PLACE}} "
-    out = [f"{head}{_what(line)}{' (new)' if line.new else ''}".rstrip()]
+    what = _what(line)
+    mark = " (new)" if line.new and _NEW not in what else ""
+    out = [f"{head}{what}{mark}".rstrip()]
     age = (now - line.read).days
     seen = f"seen {day(line.read)}"
     if now - line.read > RECENT:
@@ -230,10 +237,24 @@ def headline(comparisons: Iterable[Comparison]) -> str:
     return counted(line for one in comparisons for line in lines(one.news) if line.urgent)
 
 
+def counted_first(comparison: Comparison) -> str:
+    """What the first comparison of a scan without a database found. Said once."""
+    fresh = [one for found in comparison.first.values() for one in found if one.new]
+    if not fresh:
+        return ""
+    programs, exploited = tally(fresh)
+    return (
+        f"{programs} program(s) with known vulnerabilities in a scan made without a database,"
+        f" {exploited} of them exploited: see its report"
+    )
+
+
 def summary(comparison: Comparison) -> str:
     """One line with counts only, for output that somebody else keeps."""
     c = comparison
     parts = [counted(lines(c.news)) or "nothing new"]
+    if told := counted_first(c):
+        parts.append(told)
     if c.stale:
         parts.append(f"old data from {len(c.stale)} source(s)")
     if c.unwritten:
@@ -329,6 +350,7 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
     rows = []
     for line in lines(found):
         what = []
+        first = line.told[0].found.date()
         for one in line.told[:_NAMED]:
             since = one.in_kev_since
             if not one.item.cve:
@@ -338,6 +360,10 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
                 what.append(f"{one.item.cve}, {kev}")
             else:
                 what.append(one.item.cve + ("" if since is None else ", KEV"))
+            if one.found.date() != first:
+                what[-1] += (
+                    f" ({t(lang, 'since_col_found').lower()} {format_date(lang, one.found.date())})"
+                )
         if len(line.told) > _NAMED:
             what.append(t(lang, "since_more", n=len(line.told) - _NAMED))
         notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
@@ -404,4 +430,5 @@ def to_dict(comparison: Comparison) -> dict[str, Any]:
         "unfinished_scans": list(c.unfinished),
         "versions_unread": c.versions_unread,
         "unrecognised": c.unrecognised,
+        "unwritten": c.unwritten,
     }

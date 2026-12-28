@@ -54,7 +54,8 @@ Commands:
 - `sussus schedule run <name>`: what the timer calls. It refuses, writes the refusal to
   the audit log and leaves a notice (section 5) when any check fails: the schedule
   expired; the engagement file's hash differs from the confirmed one (any edit, scope or
-  not, needs a new `schedule add`); the profile changed; the window is not open or the
+  not, needs a new `schedule add`); the profile changed, in its file or with a new version of
+  Sussus; the window is not open or the
   hours have not started; the last run is still in progress (the audit lock). Otherwise it
   runs the scan as `sussus scan` would, with the confirmation recorded as
   `schedule:<name>` plus `confirmed_by` and the time of the confirmation.

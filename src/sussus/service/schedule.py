@@ -44,7 +44,7 @@ from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
-from sussus.watch.compare import told_before, told_by
+from sussus.watch.compare import decided_by, told_before, told_by
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -233,7 +233,7 @@ def remove_schedule(path: Path, identity: dict[str, str]) -> Schedule:
 class RunResult:
     notice: notice.Notice
     refused: str | None = None
-    shown: bool = False  # the desktop notification was shown
+    shown: bool | None = None  # the desktop notification; None: none was to be shown
     written: bool = False  # the notice was written to notices.jsonl
     lines: list[str] = field(default_factory=list)
 
@@ -419,7 +419,9 @@ def _compare(
         if previous is not None:
             told, compared = told_before(store, eng.info.id, previous, scan_id)
             kept = "matching" in store.scan_info(previous)
-            urgency = notice.Urgency(told, told_by(store, scan_id), compared, kept)
+            urgency = notice.Urgency(
+                told, told_by(store, scan_id), compared, decided_by(store, scan_id), kept
+            )
         result.notice.previous_scan = previous
         notice.changes(
             result.notice,

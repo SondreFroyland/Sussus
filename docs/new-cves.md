@@ -66,7 +66,9 @@ packages read over SSH, where the distribution's own advisories decide as they d
 **Each CVE on each thing** has one of three steps. You are told when the CVE first appears there, and again each time it
 moves up a step. A second exploited CVE in the same program or package is therefore news. Nothing is told twice at the
 same step, and nothing is told on the way down. A scan made without a vulnerability database had nothing to compare
-with: what the first comparison finds in it is told as a number, and is in the report of that scan.
+with: what the first comparison finds in it is told as a number, and is in the report of that scan. The daily run leaves
+that number, and how many are exploited, in the list of notices. If an earlier scan with a database saw the same
+program, what came after that scan is news as usual.
 
 | Step | When | Told by |
 |---|---|---|
@@ -107,7 +109,8 @@ A tool that calls every day must be right, or it is switched off.
   as a package that the distribution built itself and publishes advisories about. Everything else on the host is
   compared as on any other host: programs in containers, and packages from other repositories such as nginx.org or
   Grafana's own. When the distribution has reached its own end of life, its list no longer decides either. A scan that
-  did not log in uses the list of another scan of the same host.
+  did not log in uses the list of another scan of the same host. What a list has decided is kept, and is no news later
+  either: not when the list is ninety days old, and not when its source is missing.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
@@ -125,7 +128,8 @@ A tool that calls every day must be right, or it is switched off.
   again.
 - **A CVE that is taken back.** When a CVE is rejected or its versions are corrected, the match ends: it leaves the
   output, the report and the host's mark. When a whole source is missing, after the database was made again for
-  example, nothing ends: the output says that the source was there before, and what it said stands.
+  example, nothing that came from it ends: the output says that the source was there before, and what it said stands.
+- **A scan that is resumed.** Hosts it read after its findings were computed wait until they are computed again.
 - **Old data.** After 90 days without a scan a host is no longer compared. That is said once in the list of notices and
   every time in the output.
 
@@ -164,11 +168,14 @@ added first, and the weekly real-world check now looks for the next such move
   says so. Nor is a folder that is not named after its engagement: a copy would tell everything twice.
 - **Silence is never an error.** A data folder that is missing or empty, a store that cannot be read and a notice that
   cannot be written are said, and the command ends with code 5. The news is then told again the next time. What is left
-  out on purpose, a client's closed window for example, is said and is no error.
+  out on purpose, a client's closed window for example, is said and is no error. An engagement whose stored copy no
+  longer parses is an error, with the reason. The list of notices has at most 50 lines from a run, and says how many it
+  left out.
 
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
 enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again.
-The schedule's own `min_severity` still holds for the rest.
+The schedule's own `min_severity` still holds for the rest. An exploited CVE that has no update yet is told by the daily
+comparison only, since it is no finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
 
 ## 6. Where it is shown
 
@@ -178,7 +185,8 @@ The schedule's own `min_severity` still holds for the rest.
 - **The report** of a scan has a section "Found after the scan" before the findings, with the day each was found. The
   scan's own findings are not changed: the report still says what the scan saw and when. A risk that was accepted after
   it was found is there too, marked as accepted. When a newer scan has read a host, what became known after that stands
-  with the newer scan, and the older report says so. JSON has `since_scan` ([`report-format.md`](report-format.md)); the
+  with the newer scan, and the older report says so. A quick scan of a few ports says how many more programs on its hosts
+  stand with an older scan. JSON has `since_scan` ([`report-format.md`](report-format.md)); the
   CSV file holds the scan's findings only.
 - **The mark for the host** counts both, with the number and the date beside the other reasons, in the report, `sussus
   verdict` and the web UI. An accepted risk counts, as one of the scan's own does; a false positive does not. What a
@@ -297,3 +305,19 @@ findings, all real. These were the ones that mattered most, and each has a test 
 
 One rule was made simpler than it had been built: a false positive on a package holds back everything found in it
 later, as answer 4 in section 12 says.
+
+A second round of three reviewers, over everything built on this branch, had 63 findings. 19 were about this note, and
+one was that `+checks` in two scans can stand for different ports, so that `diff` and `watch` called a port closed that
+the newer scan never asked. Those that mattered most:
+
+- An exploited package without an update left the report of a scan made without a database at the second comparison.
+- The daily run said "nothing new" about such a scan although an exploited program was in it.
+- An exploited CVE without an update was told by nobody when a scheduled scan came before the comparison.
+- What a package list had decided became urgent news the day the list stopped deciding.
+- A package with an old exploited CVE was announced as exploited each time it got another CVE, and the new one was not
+  named.
+- A schedule told about a Critical that the host's own package list had decided.
+- When the scan that held the news passed 90 days, a newer scan made without a database was told all of it again.
+
+**Not covered.** When one distribution's source has never been fetched, its packages are not compared, and the output
+names the source under "Never fetched". It does not say which hosts that concerns.

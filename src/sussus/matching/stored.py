@@ -193,7 +193,7 @@ def fingerprint() -> str:
     with different ones can differ although no vulnerability is new."""
     root = Path(sussus.__file__).parent
     digest = hashlib.sha256()
-    files = {root / "discovery" / "cpe.py"}
+    files = {root / "discovery" / "cpe.py", root / "watch" / "steps.py"}
     files.update(root.glob("vulndb/**/*.py"), root.glob("matching/*.py"))
     for path in sorted(files):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes())

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 import yaml
 
+from sussus.discovery.models import Service
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
 from sussus.plugins.loader import load_plugins
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
@@ -145,6 +146,21 @@ def test_an_older_scan_says_that_a_newer_one_has_read_the_host(world: World) -> 
     assert "What became known after the scan counts too" not in page
     data = report_to_dict(report(world, old))["since_scan"]
     assert data is not None and data["newer_scan"] == [HOST]
+
+
+def test_a_quick_scan_points_to_the_older_one_that_has_the_news(world: World) -> None:
+    full = grafana_scan(world)
+    quick = world.scan(1, web(Service(port=22, name="ssh")), info={"ports": "22"})
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.look(2)
+    said = "about 1 more program(s) on these hosts stands with the scan of 1 December 2026."
+    assert said in text_of(render_html(report(world, quick)))
+    assert "1 program til på disse vertene, står i rapporten til skanningen fra 1. desember" in (
+        text_of(render_html(report(world, quick, "nb")))
+    )
+    data = report_to_dict(report(world, quick))["since_scan"]
+    assert data is not None and data["programs"] == []
+    assert data["older_scans"] == [{"scan_id": full, "programs": 1}]
 
 
 def test_a_scan_that_is_too_old_was_compared_all_the_same(world: World) -> None:

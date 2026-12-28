@@ -97,11 +97,21 @@ _OWN_RELEASE = {
     "apk": re.compile(r"-r[0-9]+$"),
 }
 _FOREIGN_RELEASE = re.compile(
-    r"~(?!deb[0-9]+u|bpo|exp|ubuntu[0-9])[a-z]{3,}[^-]*$|pgdg|\+0~[0-9]{8}"
+    r"~(?!deb[0-9]+u|bpo|exp|esm[0-9]|build[0-9]|ubuntu[0-9])[a-z]{3,}[^-]*$|pgdg|\+0~[0-9]{8}"
     r"|\.(?:ngx|remi|ius|elrepo)\b",
     re.IGNORECASE,
 )
 _ENDED = re.compile(r"\bend-of-life since ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
+
+
+@dataclass(frozen=True, slots=True)
+class Stored:
+    """What is needed of a scan's own finding."""
+
+    cve: tuple[str, ...]
+    kev: bool
+    severity: Severity
+    epss: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,7 +328,7 @@ class Judge:
         return published is not None and added is not None and added - published > LONG_FIXED
 
     def known_then(
-        self, stored: Finding | None, now: Finding, day: date, kev_day: date
+        self, stored: Stored | None, now: Finding, day: date, kev_day: date
     ) -> dict[str, Step]:
         """What a scan of ``day`` said, for one made before the steps were kept (schema 9):
         ``stored`` is the finding as the scan left it, ``kev_day`` how new its copy of KEV
@@ -380,7 +390,8 @@ def steps_of(
     facts = {host.address: HostFacts.of(host, derived, components) for host in hosts}
     told: dict[str, Steps] = {}
     decided: dict[str, Steps] = {}
-    for finding in (*derived.findings, *derived.no_update):
+    # Not ``no_update``: a scan only counts those, so nobody has been told about them.
+    for finding in derived.findings:
         seen = facts.get(finding.host) or HostFacts()
         if items := judge.items(finding, seen):
             group = decided if seen.decided_by_packages(finding) else told

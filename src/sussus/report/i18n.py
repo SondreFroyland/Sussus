@@ -328,7 +328,11 @@ _EN: dict[str, str] = {
     "since_reads_more": "read by a newer Sussus from the same data",
     "since_accepted": "accepted risk: {reason}",
     "since_newer": (
-        "A newer scan has read {n} of the hosts: what became known after that stands with it."
+        "A newer scan has read {n} of the hosts: what became known after that about what it "
+        "read stands with that scan."
+    ),
+    "since_older": (
+        "What became known about {n} more program(s) on these hosts stands with the scan of {date}."
     ),
     "step_exploited": "Exploited",
     "step_serious": "Serious",
@@ -1040,7 +1044,12 @@ _NB: dict[str, str] = {
     "since_reads_more": "lest av en nyere Sussus ut fra de samme dataene",
     "since_accepted": "godkjent risiko: {reason}",
     "since_newer": (
-        "En nyere skanning har lest {n} av vertene: det som er kjent etter den, står der."
+        "En nyere skanning har lest {n} av vertene: det som er blitt kjent etter den om det den "
+        "leste, står i rapporten til den skanningen."
+    ),
+    "since_older": (
+        "Det som er blitt kjent om {n} program til på disse vertene, står i rapporten til "
+        "skanningen fra {date}."
     ),
     "step_exploited": "Utnyttes",
     "step_serious": "Alvorlig",

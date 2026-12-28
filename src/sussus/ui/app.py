@@ -49,7 +49,7 @@ from sussus.findings.verdict import LEVELS
 from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
-from sussus.report.html import since_rows
+from sussus.report.html import since_elsewhere, since_rows
 from sussus.report.i18n import t as report_t
 from sussus.report.i18n import verdict_reason_text
 from sussus.report.since import since_scan
@@ -1205,7 +1205,7 @@ class UiApp:
         return {
             "compared": since.compared_at.date().isoformat(),
             "rows": since_rows(since, "en"),
-            "newer": report_t("en", "since_newer", n=len(since.newer)) if since.newer else "",
+            "elsewhere": since_elsewhere(since, "en"),
         }
 
     def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:

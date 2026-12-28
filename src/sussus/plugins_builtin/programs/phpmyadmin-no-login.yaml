@@ -51,7 +51,12 @@ safe:
       - [not, [re, body, '  \([^<>]{1,200}\)</option>']]
   - - all
     - [at, /, [all, [status, 401], [has, body, 'auth_type:"http"']]]
-    - [status, 401]
-    - [has, body, 'auth_type:"http"']
+    - - any
+      - [all, [status, 401], [has, body, 'auth_type:"http"']]
+      - - all
+        - [status, 200]
+        - [has, body, "logged_in:false,is_https:"]
+        - [has, body, 'name="pma_username"']
+        - [not, [re, body, '  \([^<>]{1,200}\)</option>']]
 after_refusal: true
 secret: true

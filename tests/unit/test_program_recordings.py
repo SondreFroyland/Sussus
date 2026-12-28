@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import json
 import re
 from collections import Counter
@@ -95,6 +96,46 @@ async def test_one_program_with_three_names_is_one_finding() -> None:
     ((check, sites, found),) = observations(judged)
     assert check.meta.id == "heimdall-no-password"
     assert set(sites) == {"", "one.p3a.test", "two.p3a.test"} and found.discriminator == ""
+
+
+def answer_with(data: dict[str, Any], path: str, status: int, body: bytes, to: str = "") -> None:
+    """Let another server have given the answer to ``path``."""
+    (event,) = (e for e in data["events"] if e["path"] == path)
+    headers = [["Location", to]] if to else [["Content-Type", "text/html"]]
+    said = {"status": status, "headers": headers, "body": base64.b64encode(body).decode()}
+    event["response"] |= said
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "to"),
+    [
+        (401, b"", ""),
+        (403, b"Forbidden", ""),
+        (404, b"404 page not found", ""),
+        (502, b"Bad gateway", ""),
+        (200, b"<title>Sign in</title>", ""),
+        (302, b"", "https://login.example/?next=%2Fuser%2Fsign_up"),
+    ],
+)
+async def test_only_giteas_own_answer_says_that_it_was_set_up(
+    status: int, body: bytes, to: str
+) -> None:
+    """Before 1.14 the start page does not tell. A proxy that refuses the second page, or
+    another server that has it, is no reason to close a critical finding."""
+    data = copy.deepcopy(DATA[FIXTURES / "gitea-not-installed-1.13.json"])
+    answer_with(data, "/user/sign_up", status, body, to)
+    _, judged = await replay(data)
+    outcomes = {one.check.meta.id: one.outcome for one in judged}
+    assert outcomes["gitea-setup-open"] == Outcome.UNCLEAR
+
+
+async def test_a_second_database_server_with_a_login_form_is_closed_too() -> None:
+    """The first has auth_type http. Both pages are phpMyAdmin's own, of two servers."""
+    data = copy.deepcopy(DATA[FIXTURES / "phpmyadmin-second-server-open-http.json"])
+    form = DATA[FIXTURES / "phpmyadmin-login.json"]["events"][0]["response"]
+    answer_with(data, "/index.php?server=2", 200, base64.b64decode(form["body"]))
+    _, (judged,) = await replay(data)
+    assert judged.outcome == Outcome.SAFE
 
 
 def test_every_check_has_a_recording_of_the_weak_and_of_the_closed_state() -> None:
@@ -232,7 +273,9 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
     }
     tables = ROWS.read_text("utf-8").partition("## P3a")[2].partition("\n## Recognition")[0]
     rows = [row for row in tables.splitlines() if row.startswith("| ")]
-    letters = [row.split("|")[-2].split() for row in rows if not row.startswith("| Program ")]
+    cells = [re.split(r"(?<!\\)\|", row) for row in rows]
+    assert {len(row) for row in cells} == {8 + 2}, "a vertical bar in a cell is written \\|"
+    letters = [row[-2].split() for row in cells if row[1].strip() != "Program"]
     assert len(letters) == len(CHECKS)
     for letter, checks in marks.items():
         assert sum(letter in row for row in letters) == len(checks), letter

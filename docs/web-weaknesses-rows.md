@@ -59,7 +59,7 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 
 | Program | Weak when | Weak answer | Safe answer | Extra | Severity | As shipped | Marks |
 |---|---|---|---|---|---|---|---|
-| Gitea | set-up not finished | `/`: `page-content install` and `name="db_passwd"`; before 1.14 `/user/sign_up` redirects to `/install` | the ordinary start page, and no such redirect | 1 (shared) | Critical | set-up | S |
+| Gitea | set-up not finished | `/`: `page-content install` and `name="db_passwd"`; before 1.14 `/user/sign_up` redirects to `/install` | the ordinary start page, and Gitea's own page at `/user/sign_up` | 1 (shared) | Critical | set-up | S |
 | Gitea | no user yet: the first to register is administrator | `/user/sign_up` has `name="retype"`, and `/api/v1/users/search?limit=1&page=100000` has `X-Total-Count: 0` | registration is closed (`/user/sign_up` without `name="retype"` and without a link to `/user/oauth2/`, and 403 or 404 on `/user/openid/register`), or a count of 1 or more | 2 | Critical | set-up, when `INSTALL_LOCK` skips the installer | P S |
 | Forgejo | set-up not finished | as Gitea | as Gitea | 0 | Critical | set-up | S |
 | Forgejo | no user yet | as Gitea | as Gitea | 2 | Critical | as Gitea | P S |
@@ -96,7 +96,7 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | FreshRSS | lets everyone in without a login | `/i/`: `auth_type` `none`, or `http_auth` and the visitor is already somebody | `form` | 0 | High | closed | S |
 | Cacti | set-up not finished, default password likely in use | `/` redirects to `/install/` (not followed) | the login form (`loginBody`, `login_username`) | 0 | High | set-up | P |
 | WordPress | set-up not finished | `/` redirects to `/wp-admin/setup-config.php` or `install.php`, and so does `/wp-admin/` (in a sub folder the first is enough) | its generator tag, `Link` header or `X-Redirect-By`, or a redirect to `wp-login.php` | 1, only when weak | Critical | set-up | |
-| Drupal | set-up not finished | `/` redirects to `/core/install.php` (not followed) | a page with Drupal's generator or its cache headers, and a title that does not end in "| Drupal" | 0 | Critical | set-up | P |
+| Drupal | set-up not finished | `/` redirects to `/core/install.php` (not followed) | a page with Drupal's generator or its cache headers, and a title that does not end in "\| Drupal" | 0 | Critical | set-up | P |
 | Joomla | set-up not finished | `/` redirects to `/installation/index.php`, whose title is that of the installer | a page with Joomla's generator, or 403 with the installer's title | 0 | Critical | set-up | P |
 | GLPI | set-up not finished | a link to `install/install.php`; in 9.5 and 10.0 a redirect to it, and `/status.php` says that GLPI is not configured | a form to `/front/login.php` | 0 or 1 | Critical | set-up | P |
 
@@ -202,9 +202,12 @@ Seen while P3b was built (every program run in its newest version and an older o
   first) and `/netdata.conf` can still be read, and in 2.x `/api/v3/info` with the name of the machine. The advice
   names the setting that closes everything.
 - **Superset** writes a whole language file into its page, up to 700 KB before the part that counts. Sussus reads up to
-  1 MB of an answer and keeps the first 128 KB and the last 32 KB.
+  1 MB of an answer and keeps the first 128 KB and the last 32 KB. After the first 128 KB it waits five seconds more: a
+  page that is slower, or never ends, is cut there, and a condition about what is missing then says "cannot tell".
 - **OpenBao** got the two rows of Vault. From 2.2 it names itself; 2.0 and 2.1 were called Vault until their own page
-  without the web interface was known, and would have lost the findings with the new name.
+  without the web interface was known, and would have lost the findings with the new name. A store made by a build from
+  before that keeps an open finding of the Vault row on such a server: nothing closes it, and OpenBao's own is new
+  beside it. No released version did that.
 - **In a sub folder** (`/jupyter/`, `/git/`) only what `/` leads to is seen. A row that asks for a path of its own asks
   at the root, and says "cannot tell". The same goes for the rows of P3a.
 

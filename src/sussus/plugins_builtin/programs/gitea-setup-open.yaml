@@ -33,7 +33,8 @@ nb:
 access: setup
 summary: Gitea still shows its installation page.
 # Before 1.14 the start page of a server that is not set up is the ordinary one, and what needs an
-# account leads to the installer.
+# account leads to the installer. Only Gitea's own answer there tells that it is set up: a proxy
+# can have refused, and in a sub folder the path is somebody else's.
 ask: /user/sign_up
 weak:
   - any
@@ -44,5 +45,5 @@ safe:
   - - at
     - /
     - [all, [status, 200], [has, body, window.config], [not, [has, body, page-content install]]]
-  - [not, [re, location, "/install$"]]
+  - [all, [status, 200], [has, body, window.config]]
 secret: true

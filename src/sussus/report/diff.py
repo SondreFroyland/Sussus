@@ -236,7 +236,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_host import can_be_build, same_windows
-from sussus.plugins.api import NOT_SERVED
+from sussus.plugins.api import EXCLUDED, NOT_SERVED, plain_path
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -513,6 +513,8 @@ def _gone(
             by = "" if plugin_id in _VERSION_PLUGINS else site
             run = runs.get((f.host, f.proto, f.port, plugin_id, by))
             if run is None and by:
+                if any((r.host, r.port, r.site) == (f.host, f.port, by) for r in new.check_runs):
+                    return not_retested("check_not_run", f"{prefix}no run recorded as {by}")
                 return not_retested("name_not_checked", f"{prefix}{_not_asked(by, f, new)}")
             if run is None:
                 asked_again.append((plugin_id, by, run))
@@ -527,7 +529,7 @@ def _gone(
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
             return not_retested("check_not_run", prefix + "no run recorded")
-        if run.status != "ran":
+        if run.status != "ran" and not _asked_for(run, paths):
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
         answered = _ANSWERED_ON.fullmatch(run.detail)
@@ -594,8 +596,7 @@ def gaps_of(runs: list[CheckRun]) -> list[CheckRun]:
     ]
 
 
-# The paths in an ``evidence.request``, without query and path parameters.
-_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/[^\s?;]*)")
+_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/\S*)")
 
 
 def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
@@ -603,7 +604,7 @@ def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
     asked = {(r.host, r.port, r.site) for r in runs}
     return sorted(
         {
-            (r.host, r.port, url)
+            (r.host, r.port, "/".join(url.split("/")[:3]))
             for r in runs
             for url in r.moved_to.values()
             if r.port and (r.host, *_place(url)) not in asked
@@ -613,7 +614,7 @@ def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
 
 def _place(url: str) -> tuple[int, str]:
     """The port and the name of a ``CheckRun.moved_to`` URL."""
-    name, _, port = url.partition("://")[2].rpartition(":")
+    name, _, port = url.split("/")[2].rpartition(":")
     return int(port), name
 
 
@@ -626,7 +627,16 @@ def _paths_of(f: Finding, old: ScanSnapshot) -> set[str]:
         for g in (f, *old.findings)
         if g is f or (g.host, g.port, g.plugin_id, g.component) == source
     ]
-    return {path for request in seen for path in _REQUEST_PATH.findall(request)}
+    return {plain_path(path) for request in seen for path in _REQUEST_PATH.findall(request)}
+
+
+def _asked_for(run: CheckRun, paths: set[str]) -> bool:
+    """Whether a check asked for ``paths``, when it is a gap only because the engagement
+    excludes others. An exclusion stays, so this must not keep a finding open for good."""
+    held_back = run.detail.removesuffix(EXCLUDED)
+    if not paths or held_back == run.detail:
+        return False
+    return paths.isdisjoint(held_back.split(" ; "))
 
 
 def _follow(run: CheckRun, runs: _Runs, paths: Collection[str] = ()) -> list[CheckRun] | str:
@@ -643,6 +653,8 @@ def _follow(run: CheckRun, runs: _Runs, paths: Collection[str] = ()) -> list[Che
             out.append(here)
         for url in sorted({to.get(p, to.get(REST, "")) for p in paths or to} - {""}):
             to_port, name = _place(url)
+            if url.count("/") > 2:
+                return url  # a page there that no check asks for
             for port in (to_port, here.port):
                 there = runs.get((run.host, run.proto, port, run.plugin_id, name))
                 if there is None:  # not in scope or not scanned; or more than MAX_SITES
@@ -660,9 +672,14 @@ def _places(f: Finding) -> set[tuple[int | None, str]]:
 
 def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
     """Where a check that was sent on found what ``f`` says: it has moved, it is not gone."""
-    what = (f.host, f.plugin_id, f.title, f.evidence.request)
+
+    def what(g: Finding) -> tuple[str, str, str, str]:
+        # Of the paths only the first: "/" can lead to "/login" on the one site alone.
+        first = _REQUEST_PATH.search(g.evidence.request)
+        return g.host, g.plugin_id, g.title, first[1] if first else g.evidence.request
+
     for g in new.findings:
-        if (g.host, g.plugin_id, g.title, g.evidence.request) == what:
+        if what(g) == what(f):
             for run in there:
                 if (run.port, run.site) in _places(g):
                     return f"{run.site or run.host}:{run.port}"

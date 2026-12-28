@@ -55,6 +55,8 @@ SILENT_PORT_LIMIT = 3
 # Sites (a port asked by a name) per host. A redirect is the target's choice, and each one
 # costs as many requests as the port did by address.
 MAX_SITES = 6
+# The check whose finding holds for a redirect too: the cookie is set, whatever comes after.
+ON_A_REDIRECT = frozenset({"http-insecure-cookie"})
 NO_SITE = "the site of this name did not answer"
 
 NO_ANSWER_DETAIL = (
@@ -191,25 +193,42 @@ class _Round:
     service: Service
     site: str
     pointers: list[Pointer] = field(default_factory=list)
-    moved: dict[str, dict[str, str]] = field(default_factory=dict)  # check -> its moved_to
-    itself: bool = False  # some check got an answer that is neither 401, 403 nor a pointer
+    moved: dict[str, dict[str, Pointer]] = field(default_factory=dict)  # check -> path -> site
+    home: Pointer | None = None  # where the start page is
+    # "/" led to another page of a name that is not the host's: check -> it, and whether that
+    # was all it asked for. ``_send_on`` tells a start page from a login service.
+    start: dict[str, tuple[Pointer, bool]] = field(default_factory=dict)
+    answered: bool = False  # some check got an HTTP answer
+    itself: bool = False  # some check got one that was the service's own (``Trail.own``)
     refused: set[str] = field(default_factory=set)  # got a 401 or 403
     no_answer: set[str] = field(default_factory=set)
     only_moved: set[str] = field(default_factory=set)  # every answer led to a name
     not_http: set[str] = field(default_factory=set)  # sent no HTTP request
 
     def add(self, check: str, trail: Trail) -> None:
-        self.pointers += [p for p in trail.pointers if p not in self.pointers]
-        self.itself |= bool(trail.own - trail.moved.keys())
+        trail.follow()
+        own = trail.own - trail.moved.keys()
+        if trail.start is not None and "/" in own:
+            own -= {"/"}
+            self.start[check] = trail.start, trail.paths == {"/"}
+        self.answered |= trail.answers > 0
+        self.itself |= bool(own)
         if trail.moved:
-            whole = trail.moved.keys() == trail.paths and len(set(trail.moved.values())) == 1
-            self.moved[check] = {REST: trail.pointers[0].url} if whole else trail.moved
+            self.lead_on(check, trail.moved, trail.moved.keys() == trail.paths)
         if trail.refused:
             self.refused.add(check)
         if trail.only_pointed:
             self.only_moved.add(check)
         if not trail.paths:
             self.not_http.add(check)
+
+    def lead_on(self, check: str, moved: dict[str, Pointer], alone: bool) -> None:
+        """Note where the paths of a check led; ``alone``: these were all it asked for."""
+        sites = list(dict.fromkeys(moved.values()))
+        self.pointers += [p for p in (s.site for s in sites) if p not in self.pointers]
+        if self.home is None and "/" in moved:
+            self.home = moved["/"].site
+        self.moved[check] = {REST: sites[0]} if alone and len(sites) == 1 else moved
 
 
 def _sites(
@@ -233,35 +252,55 @@ def _sites(
             yield first[port], name, "asked in an earlier scan"
 
 
-def _send_on(result: HostResult, rounds: list[_Round]) -> None:
-    """Note on each run where the site is that it could not see.
+def _shut_out(run: CheckRun, done: _Round, rounds: list[_Round]) -> dict[str, Pointer]:
+    """Where a check that a service shut out has to ask instead, path -> site.
 
-    A check is sent on by a redirect. One that got 401, 403 or no answer is too, when the
-    port has no answer of its own for any check and redirects other requests, or a redirect
-    leads to the port: the default server of a site that wants to be asked by name. A port
-    that serves something speaks for itself, and so does a site of which the redirects lead
-    to one that was asked.
+    Where the service sends visitors of its start page. When it sends them nowhere, where the
+    other ports send visitors of theirs, if that is this port, and per path where they sent
+    this check. Failing that, where the service sends anyone.
+    """
+    if done.home and done.home.name != run.site:
+        return {REST: done.home}
+    here = (done.service.tls, done.service.port)
+    others = [other for other in rounds if other is not done]
+    leading = [p for other in others for p in other.pointers if (p.tls, p.port) == here]
+    homes = [other.home for other in others if other.home and other.home in leading]
+    out = {REST: home for home in (homes or done.pointers)[:1]}  # noqa: B035
+    for other in others:
+        moved = other.moved.get(run.plugin_id, {})
+        if sent := {path: to for path, to in moved.items() if to.site in leading}:
+            out |= sent
+            break
+    return {path: to for path, to in out.items() if to.name != run.site}
+
+
+def _send_on(result: HostResult, rounds: list[_Round]) -> None:
+    """Note on each run where the site is that it could not see (``CheckRun.moved_to``).
+
+    A check is sent on by a redirect. One that was shut out is too, by a service that shows
+    nobody anything without the name: a 401 or 403 where no check got an answer of the
+    service's own, or silence where none got any answer at all.
     """
     where = {(done.service.port, done.site): done for done in rounds}
+    for done in rounds:
+        names = {p.name for p in done.pointers}
+        for check, (to, alone) in done.start.items():
+            if to.name in names:  # other paths lead to that name too: its start page
+                done.lead_on(check, done.moved.get(check, {}) | {"/": to}, alone)
+            else:  # a login service: this server has no page of its own there
+                done.itself = True
     for i, run in enumerate(result.checks):
-        done = where.get((run.port or 0, run.site))
-        if done is None or run.proto != "tcp" or run.plugin_id in done.not_http:
+        at = where.get((run.port or 0, run.site))
+        if at is None or run.proto != "tcp" or run.plugin_id in at.not_http:
             continue
-        to = done.moved.get(run.plugin_id, {})
-        if REST not in to and not done.itself and run.plugin_id in done.refused | done.no_answer:
-            here = (done.service.tls, done.service.port)
-            elsewhere = (
-                p.url
-                for other in rounds
-                for p in other.pointers
-                if (other is done or (p.tls, p.port) == here)
-                and p.name != run.site
-                and not (run.site and (p.port, p.name) in where)
-            )
-            if url := next(elsewhere, ""):
-                to = {REST: url, **to}
-        if to:
-            result.checks[i] = run.model_copy(update={"moved_to": to})
+        moved = at.moved.get(run.plugin_id, {})
+        silent = run.plugin_id in at.no_answer and not at.answered
+        refused = run.plugin_id in at.refused and run.status == "ran" and not at.itself
+        if REST not in moved and (silent or refused):
+            moved = _shut_out(run, at, rounds) | moved
+        if moved:
+            urls = {path: to.url for path, to in moved.items()}
+            result.checks[i] = run.model_copy(update={"moved_to": urls})
 
 
 def _weight(f: Finding) -> tuple[float, bool]:
@@ -272,13 +311,18 @@ def _weight(f: Finding) -> tuple[float, bool]:
 def _add_round(result: HostResult, second: HostResult, site: str, by_address: _Round) -> None:
     """Add what a service showed when it was asked as ``site``."""
     port = by_address.service.port
-    answers = {r.plugin_id for r in second.checks if r.status == "ran"} & by_address.only_moved
-    # What the address showed of these is the redirect: the site is what visitors get. But
-    # software that named itself there does run there.
+    ran = {r.plugin_id for r in second.checks if r.status == "ran"}
+    # What the address showed of these is the redirect to this site: the site is what visitors
+    # get. But software that named itself there does run there.
+    replaced = {
+        check
+        for check in (ran & by_address.only_moved) - ON_A_REDIRECT
+        if any(to.name == site for to in by_address.moved[check].values())
+    }
     result.findings[:] = [
         f
         for f in result.findings
-        if f.port != port or f.sites or f.component or not answers & {f.plugin_id, f.via}
+        if f.port != port or f.sites or f.component or not replaced & {f.plugin_id, f.via}
     ]
     at = {f.id: i for i, f in enumerate(result.findings)}
     for found in second.findings:

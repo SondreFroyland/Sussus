@@ -442,6 +442,15 @@ def shown_path(path: str) -> str:
     return _PATH_PARAMETER.sub("", shown) + mark + query
 
 
+def plain_path(path: str) -> str:
+    """``path`` as ``CheckRun.moved_to`` names it: :func:`shown_path` without the query. The
+    same for a path that was asked for and for one read in an ``evidence.request``."""
+    return shown_path(path).partition("?")[0]
+
+
+EXCLUDED = " is excluded by the engagement"  # after the paths, in a check run's detail
+
+
 async def landing(
     ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
 ) -> tuple[list[tuple[str, HttpResponse]], str]:

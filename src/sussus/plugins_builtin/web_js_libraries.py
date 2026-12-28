@@ -152,6 +152,7 @@ class WebJsLibraries(Plugin):
         if page.status != 200:
             return []
         found: dict[tuple[str, str], tuple[str, Confidence]] = {}
+        read: dict[tuple[str, str], str] = {}  # the script whose banner told
         inline = from_banner(page.text)
         if inline:
             found[inline] = ("a licence banner in the page itself", Confidence.CONFIRMED)
@@ -170,9 +171,9 @@ class WebJsLibraries(Plugin):
                     script = None
                 banner = from_banner(script.text) if script and script.status == 200 else None
                 if banner:
-                    found.setdefault(
-                        banner, (f"the licence banner of {path}", Confidence.CONFIRMED)
-                    )
+                    if banner not in found:
+                        read[banner] = path.partition("?")[0]
+                        found[banner] = (f"the licence banner of {path}", Confidence.CONFIRMED)
                     continue
             named = from_path(src)
             if named:
@@ -181,13 +182,14 @@ class WebJsLibraries(Plugin):
             Observation(
                 summary=f"The page at / loads {name} {version} (identified by {how}).",
                 excerpt=how,
-                request="GET /",
+                request="GET /" + (f" ; GET {read[lib]}" if lib in read else ""),
                 confidence=confidence,
                 discriminator=f"{name}@{version}",
                 title=f"JavaScript library {name} {version}",
                 component=Component("npm", name, version, how.rsplit(" ", 1)[-1]),
             )
-            for (name, version), (how, confidence) in sorted(found.items())
+            for lib, (how, confidence) in sorted(found.items())
+            for name, version in (lib,)
         ]
         if gap:
             raise NoResult(gap, observations)

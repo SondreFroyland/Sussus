@@ -12,7 +12,7 @@ import asyncio
 import base64
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from sussus.audit.log import AuditError
@@ -21,12 +21,14 @@ from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult, redirect_target
 from sussus.net.session import TlsResult
 from sussus.plugins.api import (
+    EXCLUDED,
+    NOT_SERVED,
     REDIRECTS,
     HttpResponse,
     Session,
     http_gap,
     path_refusal,
-    shown_path,
+    plain_path,
 )
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
@@ -89,33 +91,41 @@ class Pointer:
     port: int
     name: str
     own: bool  # one of the names in scope that the address was resolved from
+    # The page there, when it is the path asked for with something in front ("/app/.env"). The
+    # checks ask the site for their fixed paths, so none of them looks at it.
+    path: str = ""
+
+    @property
+    def site(self) -> Pointer:
+        return replace(self, path="")
 
     @property
     def url(self) -> str:
-        return f"{'https' if self.tls else 'http'}://{self.name}:{self.port}"
+        return f"{'https' if self.tls else 'http'}://{self.name}:{self.port}{self.path}"
 
 
 @dataclass(slots=True)
 class Trail:
     """What the HTTP requests of one check met, for the engine's rounds by name. The paths
-    are without query, as a finding's ``evidence.request`` is compared with them."""
+    are those of ``api.plain_path``."""
 
     paths: set[str] = field(default_factory=set)  # asked for
-    own: set[str] = field(default_factory=set)  # answered with anything but 401 or 403
-    moved: dict[str, str] = field(default_factory=dict)  # sent on to a pointer: its URL
-    via: dict[str, str] = field(default_factory=dict)  # path -> the one that redirected to it
-    pointers: list[Pointer] = field(default_factory=list)
+    own: set[str] = field(default_factory=set)  # answered, and not with 401, 403 or NOT_SERVED
+    moved: dict[str, Pointer] = field(default_factory=dict)  # sent on
+    via: dict[str, str] = field(default_factory=dict)  # sent to another path of the service
+    start: Pointer | None = None  # "/" led to another page of a name that is not the host's
     answers: int = 0
     pointed: int = 0  # answers that were redirects to an own name
     refused: bool = False  # an answer was 401 or 403
 
-    def send_on(self, path: str, to: Pointer) -> None:
-        """``path`` leads to ``to``, and so does what redirected to ``path`` on the service."""
-        self.pointers.append(to)
-        at: str | None = path
-        while at is not None and at not in self.moved:
-            self.moved[at] = to.url
-            at = self.via.get(at)
+    def follow(self) -> None:
+        """What led to another path of the service was sent on if that path was."""
+        for path in self.via:
+            at, seen = path, {path}
+            while at not in self.moved and (at := self.via.get(at, path)) not in seen:
+                seen.add(at)
+            if at in self.moved:
+                self.moved[path] = self.moved[at]
 
     @property
     def only_pointed(self) -> bool:
@@ -123,12 +133,9 @@ class Trail:
         return self.answers > 0 and self.pointed == self.answers
 
 
-MAX_NAME = 253  # the longest name DNS has; the target can write a longer one
-
-
-def _plain(path: str) -> str:
-    """The path alone, as a check's ``evidence.request`` shows it, without its query."""
-    return shown_path(path).partition("?")[0]
+# The target can write longer ones.
+MAX_NAME = 253  # the longest DNS has
+MAX_PATH = 500
 
 
 def _b64(data: bytes) -> str:
@@ -184,11 +191,12 @@ class LiveProbeContext:
         self._check = check
         self._hostname = hostname
         self._statuses: list[int] = []
-        self._excluded = ""
+        self._excluded: dict[str, None] = {}  # an ordered set
 
     @property
     def http_gap(self) -> str:
-        return http_gap(self._statuses) or self._excluded
+        held_back = " ; ".join(self._excluded)
+        return http_gap(self._statuses) or (held_back and held_back + EXCLUDED)
 
     @property
     def address(self) -> str:
@@ -220,11 +228,14 @@ class LiveProbeContext:
         scheme = "https" if self._service.tls else "http"
         authority = f"[{self._address}]" if ":" in self._address else self._address
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
-        self.trail.paths.add(_plain(path))
-        if self.site and path_refusal(self, path) == "excluded":
+        asked, _, query = path.partition("?")
+        shown = plain_path(asked)
+        self.trail.paths.add(shown)
+        # Without the query: one that cannot be read must not hide the exclusion.
+        if self.site and path_refusal(self, asked) == "excluded":
             # The engagement wrote ``exclude`` for the application behind this name. The
             # stand-in is one of ``api.NOT_SERVED``: not the application's answer.
-            self._excluded = f"{shown_path(path)} is excluded by the engagement"
+            self._excluded[shown] = None
             return HttpResponse(url, 503, (), b"")
         try:
             result = await self._http.request(
@@ -246,12 +257,12 @@ class LiveProbeContext:
         self.trail.answers += 1
         if result.status in (401, 403):
             self.trail.refused = True
-        else:
-            self.trail.own.add(_plain(path))
-        self._read_redirect(result, path)
+        elif result.status not in NOT_SERVED:
+            self.trail.own.add(shown)
+        self._read_redirect(result, asked, query)
         return _response(result)
 
-    def _read_redirect(self, result: HttpResult, path: str) -> None:
+    def _read_redirect(self, result: HttpResult, asked: str, asked_query: str) -> None:
         """Note the site a redirect names. The target chose the text, so what is sent later is
         the name of the host that it equals, never the text itself."""
         location = result.header("location")
@@ -263,18 +274,22 @@ class LiveProbeContext:
         tls, name, port, there, query = target
         same_port = (tls, port) == (self._service.tls, self._service.port)
         if same_port and name in (self.site, self._address):  # a relative one has the address
-            self.trail.via.setdefault(_plain(there or "/"), _plain(path))
+            self.trail.via[plain_path(asked)] = plain_path(there or "/")
             return
         if is_address(name) or len(name) > MAX_NAME:
             return
         own = name in self._names
         self.trail.pointed += own
-        asked, _, asked_query = path.partition("?")
+        to = Pointer(tls, port, name, own)
         # Under another's name only the page asked for, or its start page, is this server's
         # own site: a login service gets another path, or a query with the way back.
         same = there in ("", "/") or f"{name}{there}".endswith(asked.lstrip("/"))
-        if own or (same and query in ("", asked_query)):
-            self.trail.send_on(_plain(path), Pointer(tls, port, name, own))
+        if asked == "/" and there not in ("", "/") and not own:
+            self.trail.start = None if query else to
+        elif own or (same and query in ("", asked_query)):
+            if asked not in ("/", there) and there.endswith(asked):
+                to = replace(to, path=plain_path(there)[:MAX_PATH])
+            self.trail.moved[plain_path(asked)] = to
 
     async def tls(self) -> TlsResult:
         return await self._net.tls_handshake(

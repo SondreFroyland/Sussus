@@ -4086,3 +4086,54 @@ Everything else raises `NoResult` with the reason. What counts as a finding is u
 - A missing row in the table is read as a refusal. That holds for the script of Nmap 7.94, which ends with an error text when a request gets no readable answer. Other versions were not read.
 
 **Checked.** Unit tests, with three new recordings of the stand-ins; the new tests fail on the old code. `sussus scan` with Nmap 7.94, old and new code against the same six stand-ins (the lab's Windows 6.1.7601 replay on port 445 gave the BlueKeep guess): the four above went from `ran` to `no_result`, each with its reason in the report's Coverage gaps and in the note, while the one that requires NLA and the one that accepts TLS came out as before. The three RDP lab hosts (.102-.104), built from the lab's Dockerfiles in a scratch network and scanned from the host: both xrdp servers are found, and FreeRDP with NLA only is `ran` without a finding. The lab job passed on GitHub's runner (25808f3, 2026-12-27: 30 passed, 4 skipped, pytest 29 minutes). It requires the findings on .102 and .103 and none on .104, but it does not look at the status of the check, and no RDP host in the lab is silent. Not verified: a Windows host.
+
+### GET links that create something or log in (2026-12-27)
+
+**Why.** Rule 3 forbids both, and the deny list knew them only by words such as `logout` and `delete`. A passive crawl of HedgeDoc 1.12.3 followed the start page's link to `/new` and left an empty note. The entry "GET requests that change something without saying so" above was written on another branch the same day and reached main first. This one keeps its list and adds what it left open: HedgeDoc below a path of its own, and one rule that every part of the web stage asks. The list (`web/urls.py`, reason `deny_list`):
+
+| Product | GET | Effect | Seen |
+|---|---|---|---|
+| HedgeDoc 1.12.3 | `/new` | an empty note | by scan |
+| Jellyfin 10.10.7, set-up not finished | `/Startup/User`, `/Startup/FirstUser` | the user `root`, administrator, without a password | by request, and by a page's own script in the contained browser |
+| FreshRSS 1.26.3, set-up not finished | `/i/?step=5` | marks the set-up as done; `/i/` answers only with an error from then on | by request |
+| ActiveMQ 6.1.6 | `/api/message/<queue>`, `/api/message?destination=...` | takes a message off the queue | by request |
+| n8n 1.20.0 without an owner | `/rest/login` | sets the owner's session cookie | by request; 1.70.0 answers 401 |
+| TeamCity | `/guestLogin.html?guest=1`, `/guestAuth/...` | logs in as guest | reported, not run again for this change |
+
+Two of these were not in the report that started this. `/Startup/FirstUser` is a second route to the same action. ActiveMQ takes the queue's name in the parameter `destination` too.
+
+**Whole paths, not words.** `user`, `message`, `login` and `step` are ordinary words, so a word rule would cost much of a normal site. The paths match by whole segments below any prefix, in lower case, as written and as a lenient server reads them, as the debug endpoints do (`DENY_SEQUENCES`). `/startup/users`, `/api/messages/7`, `/login`, `/guestbook` and `/setup?step=5` are still fetched. FreshRSS is refused for every `step`: PHP reads `05` and `5.0` as 5, and without a session the other steps only redirect to step 0.
+
+**`/new`.** The same path creates a note in one application and shows an empty form in most others. What was weighed:
+
+- **Refuse every last segment `new`.** Safest, but `/posts/new` is where Rails, Symfony and Gitea keep the form that creates a post. Level `full` finds the forms it may submit by crawling, so stored XSS in such applications would go untested, and `/session/new` is Rails' login page.
+- **Judge by the segment before it** (a plural is a list with a form). Symfony names its lists in the singular, and `/notes/new` may be HedgeDoc served below `/notes/`.
+- **Refuse only `/new` at the root.** HedgeDoc is often one application among several behind a reverse proxy (`CMD_URL_PATH`), and then the link is `/pad/new`.
+
+**Chosen:** `new` is refused directly below the target's base path, always, and as `X/new` when the page at `X/` has HedgeDoc or CodiMD in its title; both put their name in the title of every page. To know that in time, the crawler reads `X/` before `X/new` when it has not read `X` already. Without this, a portal whose only link was `/pad/new` still got its empty note (seen in a test). What it costs:
+
+- a list or form at exactly `/new` (Discourse's list of new topics) is not crawled; the report lists it as skipped;
+- one GET of `X/` for a link to `X/new` that is found before `X` is read. `X/` is a URL that no page linked to; it passes the same rules as a link.
+
+**One rule for everyone.** `CrawlTarget.refusal` carries the target's `exclude`, its base path and the applications the crawl recognised. The crawler (links, redirects, robots.txt, sitemaps), the probes and the form submitter ask it; the contained browser gets the same values through `request_refusal`. The report's texts say "could change data or log in" now, in both languages.
+
+**HedgeDoc's help pages: accepted.** `/features`, `/release-notes`, `/yaml-metadata` and `/slide-example` are copied into the database the first time anyone opens them. Refusing them would mean refusing ordinary names such as `/features` everywhere, or a list of one product's documentation. The text is HedgeDoc's own, any visitor causes it, and it happens once per installation.
+
+**Known limits.**
+
+- With `CMD_ALLOW_FREEURL=true` (off by default) HedgeDoc creates a note for any path that does not exist. The crawl's own `/sitemap.xml` did so in a test, and the fixed paths of the per-service checks would too. Nothing in a URL tells this in advance.
+- Another product that creates something at `X/new`, or a HedgeDoc whose page at `X/` cannot be read (an error, a login in front, the page limit), is not recognised. A listed target has `exclude` for that; an auto target must be listed first.
+- The contained browser knows only the applications the crawl read. A script elsewhere that requests `/pad/new` is let through when no page below `/pad/` was crawled.
+- The list is of known cases. A GET that changes something under an ordinary name still gets through.
+
+**Checked.** Unit tests for each path, its spellings and the near misses. `tests/scope/test_web_deny_scope.py` runs level `full` against a host that notes every effect, with links, a redirect, GET and POST forms and a page's script in a real Chromium; both tests fail on the old rules. Real containers, connect engine, old and new code:
+
+| Target | Old | New |
+|---|---|---|
+| HedgeDoc 1.12.3, passive, auto target | 5 notes, 1 empty | 4 help pages, none empty |
+| The same behind nginx at `/pad/`, linked only as `/pad/new` | 1 empty note | none; `/posts/new` beside it fetched |
+| Jellyfin's set-up page, one long visit in the contained browser | administrator created | refused, no user |
+
+Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
+
+The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.

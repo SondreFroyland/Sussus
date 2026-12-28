@@ -254,3 +254,102 @@ def test_invalid_links_are_counted_not_kept(raw: str) -> None:
     f = Frontier(target())
     assert f.offer(raw, "http://10.20.0.5/", 1) == "invalid"
     assert f.skips == []
+
+
+HEDGEDOC = "<title>HedgeDoc - Ideas grow better together</title>"
+
+
+async def test_links_that_create_something_or_log_in_are_not_followed() -> None:
+    """By link, by redirect and by a GET form's action; each is in the skip list."""
+    site = Site(
+        {
+            "/": html(
+                '<a href="/new">new note</a><a href="/guestLogin.html?guest=1">guest</a>'
+                '<a href="/i/?step=5">finish</a><a href="/posts">posts</a><a href="/go">go</a>'
+                '<form action="/rest/login"><input name="u"></form>'
+            ),
+            "/posts": html('<a href="/posts/new">write one</a>'),
+            "/posts/new": html('<form method="post" action="/posts"><input name="t"></form>'),
+            "/go": (302, "text/html", "", {"location": "/new"}),
+        }
+    )
+    skips: list[Skip] = []
+    result = await run(site, target(), skips)
+    assert site.fetched[2:] == ["/", "/posts", "/go", "/posts/new"]
+    assert sorted((s.url, s.reason) for s in skips) == [
+        ("http://10.20.0.5/guestLogin.html?guest=<1>", "deny_list"),
+        ("http://10.20.0.5/i/?step=<1>", "deny_list"),
+        ("http://10.20.0.5/new", "deny_list"),
+        ("http://10.20.0.5/rest/login", "deny_list"),
+    ]
+    assert not result.target.creators
+
+
+async def test_new_is_refused_where_the_page_above_is_hedgedoc() -> None:
+    """HedgeDoc below a path of the target: the portal links to its /pad/new
+    before any page of it is read, and its own pages link there again."""
+    site = Site(
+        {
+            "/": html(
+                '<a href="/pad/">pad</a><a href="/pad/new">note</a><a href="/posts/new">p</a>'
+            ),
+            "/pad/": html(HEDGEDOC + '<a href="/pad/new">new</a><a href="/pad/features">f</a>'),
+            "/posts/new": html(""),
+            "/pad/features": html("<title>Features - HedgeDoc</title>"),
+        }
+    )
+    skips: list[Skip] = []
+    result = await run(site, target(), skips)
+    assert site.fetched[2:] == ["/", "/pad/", "/posts/", "/posts/new", "/pad/features"]
+    assert [(s.url, s.reason) for s in skips] == [("http://10.20.0.5/pad/new", "deny_list")]
+    assert result.frontier.skip_counts["deny_list"] == 1  # counted once
+    assert result.target.creators == {"/pad/", "/pad/features"} and result.frontier_left == 0
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        '<a href="/pad/new">note</a>',  # a portal that links nowhere else
+        '<a href="/pad/new">note</a><a href="/pad/">pad</a>',
+        '<a href="/pad">pad</a><a href="/pad/new/">note</a>',  # /pad redirects to /pad/
+    ],
+)
+async def test_the_page_above_a_new_is_read_before_it(links: str) -> None:
+    pages = {
+        "/": html(links),
+        "/pad": (301, "text/html", "", {"location": "/pad/"}),
+        "/pad/": html(HEDGEDOC),
+    }
+    site = Site(pages)
+    skips: list[Skip] = []
+    await run(site, target(), skips)
+    assert "/pad/" in site.fetched and not any("new" in p for p in site.fetched)
+    assert [s.reason for s in skips] == ["deny_list"]
+
+    # robots.txt names it before any page is read.
+    pages = {"/": html(""), "/pad/": html(HEDGEDOC)}
+    site = Site(pages | {"/robots.txt": (200, "text/plain", "Disallow: /pad/new", {})})
+    await run(site, target())
+    assert site.fetched == ["/robots.txt", "/sitemap.xml", "/", "/pad/"]
+
+
+async def test_an_ordinary_new_costs_no_request_when_its_list_was_read() -> None:
+    site = Site(
+        {
+            "/": html('<a href="/posts">p</a><a href="/users/new">u</a>'),
+            "/posts": html('<a href="/posts/new">n</a>'),
+        }
+    )
+    await run(site, target())
+    assert site.fetched[2:] == ["/", "/posts", "/users/", "/users/new", "/posts/new"]
+
+
+async def test_an_ordinary_title_teaches_the_crawl_nothing() -> None:
+    site = Site(
+        {
+            "/": html('<title>Hedge documents</title><a href="/posts/new">n</a>'),
+            "/posts/new": html(""),
+        }
+    )
+    result = await run(site, target())
+    assert "/posts/new" in site.fetched and not result.target.creators

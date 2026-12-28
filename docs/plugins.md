@@ -64,7 +64,9 @@ negotiable:
     pages, and says why when it did not reach the last one; `own_path(ctx, url, base)` gives
     the path of a URL from an answer when it leads to the same service. Ask
     `path_refusal(ctx, path)` before you request such a path: it refuses what the web stage
-    refuses, the engagement's `exclude` included. In a YAML check:
+    refuses, the engagement's `exclude` included. When it says `"excluded"` for a page the
+    check would have read, end with `NoResult(excluded_gap([path]), found)`: otherwise
+    `diff` closes what that page showed before. In a YAML check:
     `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
     and host that were asked.
   - **A check can run more than once on a port.** When the server sends it to a name of the

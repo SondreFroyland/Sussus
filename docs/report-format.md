@@ -169,7 +169,9 @@ finding is evidence of absence. `site` is the name the service was asked by, and
 it was asked by its address: a check that a redirect sent to a name of the host has one run
 for each. `moved_to` is an object, empty when no answer sent the check anywhere: from a path
 the check asked for to the site it was sent to, such as
-`{"/login": "https://www.example.org:443"}`. The key `*` stands for every path not named.
+`{"/login": "https://www.example.org:443"}`. The key `*` stands for every path not named. A
+site followed by a path (`{"/.env": "https://www.example.org:443/app/.env"}`) is a page
+there that no check asks for. Paths are without query and without path parameters.
 `status` and `detail` are this service's own answer and hold for the paths that were not
 sent on. For the others the run with that name and port tells, and if there is none, nobody
 asked.

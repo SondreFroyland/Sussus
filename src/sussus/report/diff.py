@@ -138,9 +138,9 @@ brackets):
      the matches from its component) see less without it: the same when the name
      the older scan had is no longer the one;
    - a finding is judged by every name of the host it was seen by (``Finding.sites``),
-     and a run whose answer was a redirect to a site by name (``CheckRun.moved_to``) by
+     and a path of it that was redirected to a site by name (``CheckRun.moved_to``) by
      the runs that asked there. A name nobody asked, for whatever reason -> not re-tested
-     [``name_not_checked``];
+     [``name_not_checked``]. The same finding there -> [``check_not_run``]: it moved;
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];
@@ -216,7 +216,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Confidence, Finding
+from sussus.findings.models import REST, CheckRun, Confidence, Finding
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
     ADVISORY_SOURCES,
@@ -504,8 +504,8 @@ def _gone(
         checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
     else:
         checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
-    sites = f.sites or ("",)
-    asked_again: list[tuple[str, CheckRun | None]] = []
+    sites, paths = f.sites or ("",), _paths_of(f, old)
+    asked_again: list[tuple[str, str, CheckRun | None]] = []
     for plugin_id in checked:
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         for site in sites:
@@ -514,14 +514,16 @@ def _gone(
             run = runs.get((f.host, f.proto, f.port, plugin_id, by))
             if run is None and by:
                 return not_retested("name_not_checked", f"{prefix}{_not_asked(by, f, new)}")
-            if run is None or not run.moved_to:
-                asked_again.append((plugin_id, run))
+            if run is None:
+                asked_again.append((plugin_id, by, run))
                 continue
-            there = _follow(run, runs)
+            there = _follow(run, runs, paths)
             if isinstance(there, str):
                 return not_retested("name_not_checked", f"{prefix}sent to {there}, not asked there")
-            asked_again += [(plugin_id, r) for r in there]
-    for plugin_id, run in asked_again:
+            asked_again += [(plugin_id, by, r) for r in there]
+            if elsewhere := _still_shown(f, [r for r in there if r is not run], new):
+                return not_retested("check_not_run", f"{prefix}still reported at {elsewhere}")
+    for plugin_id, _, run in asked_again:
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
             return not_retested("check_not_run", prefix + "no run recorded")
@@ -553,19 +555,21 @@ def _gone(
         # finding from it means no version was matched this time (unless that
         # silence shows the component itself is gone).
         if f.via not in _SILENCE_MEANS_GONE:
-            if (f.host, f.proto, f.port, f.via) not in found:
-                return not_retested("check_not_run", f"{f.via}: no version reported")
-            if f.component and not all(
-                any(
-                    (g.host, g.proto, g.port, g.plugin_id) == (f.host, f.proto, f.port, f.via)
-                    and g.component == f.component
-                    and (site in g.sites or not site)
+            for plugin_id, site, run in asked_again:
+                if plugin_id != f.via or run is None:
+                    continue
+                # Where it was sent, or on the redirect itself (``X-Powered-By``).
+                places = {(run.port, run.site), (f.port, site)}
+                shown = {
+                    g.component
                     for g in new.findings
-                )
-                for site in sites
-            ):
-                missing = f"{f.via}: no version of {f.component} reported"
-                return not_retested("check_not_run", missing)
+                    if (g.host, g.plugin_id) == (f.host, f.via) and _places(g) & places
+                }
+                if not shown:
+                    return not_retested("check_not_run", f"{f.via}: no version reported")
+                if f.component and f.component not in shown:
+                    missing = f"{f.via}: no version of {f.component} reported"
+                    return not_retested("check_not_run", missing)
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
@@ -586,41 +590,83 @@ def gaps_of(runs: list[CheckRun]) -> list[CheckRun]:
     return [
         r
         for r in runs
-        if r.status != "ran" and not (r.moved_to and isinstance(_follow(r, by_key), list))
+        if r.status != "ran" and not (REST in r.moved_to and isinstance(_follow(r, by_key), list))
     ]
 
 
+# The paths in an ``evidence.request``, without query and path parameters.
+_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/[^\s?;]*)")
+
+
 def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
-    """(host, port, URL) for each site that a port sent the checks to and nobody asked."""
-    by_key = _by_key(runs)
-    found = {
-        (r.host, r.port, there)
-        for r in runs
-        if r.moved_to and r.port and isinstance(there := _follow(r, by_key), str)
-    }
-    return sorted(found)
+    """(host, port, URL) for each site that a port sent checks to and no check asked."""
+    asked = {(r.host, r.port, r.site) for r in runs}
+    return sorted(
+        {
+            (r.host, r.port, url)
+            for r in runs
+            for url in r.moved_to.values()
+            if r.port and (r.host, *_place(url)) not in asked
+        }
+    )
 
 
-def _follow(run: CheckRun, runs: _Runs) -> list[CheckRun] | str:
-    """The runs that answered where ``run`` was sent: for the name on the port the redirect
-    named, and on the port that sent it. The URL when nobody asked there."""
+def _place(url: str) -> tuple[int, str]:
+    """The port and the name of a ``CheckRun.moved_to`` URL."""
+    name, _, port = url.partition("://")[2].rpartition(":")
+    return int(port), name
+
+
+def _paths_of(f: Finding, old: ScanSnapshot) -> set[str]:
+    """The paths a finding rests on, from the request its check wrote down ("GET / ; GET
+    /login"). A version's CVE has none of its own: those of the check that saw the version."""
+    source = (f.host, f.port, f.via, f.component)
+    seen = [
+        g.evidence.request
+        for g in (f, *old.findings)
+        if g is f or (g.host, g.port, g.plugin_id, g.component) == source
+    ]
+    return {path for request in seen for path in _REQUEST_PATH.findall(request)}
+
+
+def _follow(run: CheckRun, runs: _Runs, paths: Collection[str] = ()) -> list[CheckRun] | str:
+    """The runs that answered for ``run``: itself, unless it was sent on for every path, and
+    those where it was sent for one of ``paths`` (none given: for any path). Those are the
+    runs for the name on the port the redirect named, and on the port that sent it. The site
+    when nobody asked there."""
     out: list[CheckRun] = []
     seen, todo = {(run.port, run.site)}, [run]
     while todo:
         here = todo.pop()
-        name, _, port = here.moved_to.partition("://")[2].rpartition(":")
-        key = (run.host, run.proto, int(port), run.plugin_id, name)
-        if key not in runs:
-            return here.moved_to
-        for there in (runs[key], runs.get((run.host, run.proto, here.port, run.plugin_id, name))):
-            if there is None or (there.port, there.site) in seen:
-                continue
-            seen.add((there.port, there.site))
-            if there.moved_to:
-                todo.append(there)
-            else:
-                out.append(there)
-    return out or run.moved_to  # a loop of redirects answers nothing
+        to = here.moved_to
+        if REST not in to:
+            out.append(here)
+        for url in sorted({to.get(p, to.get(REST, "")) for p in paths or to} - {""}):
+            to_port, name = _place(url)
+            for port in (to_port, here.port):
+                there = runs.get((run.host, run.proto, port, run.plugin_id, name))
+                if there is None:  # not in scope or not scanned; or more than MAX_SITES
+                    return url if port == to_port else f"{name}:{port}"
+                if (port, name) not in seen:
+                    seen.add((port, name))
+                    todo.append(there)
+    return out or run.moved_to[REST]  # a loop of redirects answers nothing
+
+
+def _places(f: Finding) -> set[tuple[int | None, str]]:
+    """The port and each name that showed ``f`` ("" for the address)."""
+    return {(f.port, site) for site in f.sites or ("",)}
+
+
+def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
+    """Where a check that was sent on found what ``f`` says: it has moved, it is not gone."""
+    what = (f.host, f.plugin_id, f.title, f.evidence.request)
+    for g in new.findings:
+        if (g.host, g.plugin_id, g.title, g.evidence.request) == what:
+            for run in there:
+                if (run.port, run.site) in _places(g):
+                    return f"{run.site or run.host}:{run.port}"
+    return ""
 
 
 def _not_asked(site: str, f: Finding, new: ScanSnapshot) -> str:

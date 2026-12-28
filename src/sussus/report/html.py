@@ -496,7 +496,8 @@ def _sites_not_asked(report: ReportData) -> list[str]:
         if more > 0:
             shown = t(lang, "gaps_site_more", urls=shown, n=more)
         lines.append(t(lang, "gaps_site", target=_target(host, port, "tcp"), urls=shown))
-    if lines:
+    listed = report.info.get("resolved_names") or {}
+    if any(urlsplit(url).hostname not in listed for _, _, url in report.sites_not_asked):
         lines.append(t(lang, "gaps_site_scope"))
     return lines
 

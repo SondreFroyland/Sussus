@@ -5,33 +5,45 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from fnmatch import fnmatch
 from html import unescape
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.engagement.web import WebConfig
-from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import REST, CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
-from sussus.plugins.api import Plugin, landing, own_path
+from sussus.plugins.api import (
+    AppliesTo,
+    Component,
+    Observation,
+    Plugin,
+    PluginMeta,
+    ProbeContext,
+    landing,
+    own_path,
+)
 from sussus.plugins.context import LiveProbeContext, RecordingContext, port_answers
-from sussus.plugins.engine import MAX_SITES, NO_SITE, CheckEngine, HostResult
+from sussus.plugins.engine import MAX_SITES, NO_SITE, CheckEngine, ComponentHook, HostResult
 from sussus.plugins.loader import load_plugins
 from sussus.plugins.replay import ReplayContext, transcript
 from sussus.plugins_builtin.prometheus_no_auth import route_prefix
+from sussus.ratelimit.limiter import HostDegradedError
 from sussus.report.diff import (
     Change,
     DiffEntry,
     ScanSnapshot,
     diff_scans,
     gaps_of,
+    render_diff_text,
     sites_not_asked,
 )
 from sussus.report.exports import report_to_dict, to_csv
@@ -45,6 +57,7 @@ UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@
 A = "10.20.0.5"
 WWW, APEX, OTHER = "www.site.test", "site.test", "blog.site.test"
 IDN = "xn--blbr-roah.test"
+UNASKED = "www.elsewhere.test"
 HTTP = Service(port=80, name="http")
 HTTPS = Service(port=443, name="http", tls=True)
 GIT = "ref: refs/heads/main\n"
@@ -66,6 +79,10 @@ def fixed_site(request: httpx.Request) -> httpx.Response:
 
 def gone(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404)
+
+
+def open_page(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, text="<html>")
 
 
 def silent(request: httpx.Request) -> httpx.Response:
@@ -106,9 +123,14 @@ async def scan(
     web: Mapping[str, Any] | None = None,
     known: tuple[tuple[int, str], ...] = (),
     told: list[tuple[int, str, str]] | None = None,
+    extra: tuple[Plugin, ...] = (),
+    on_component: ComponentHook | None = None,
+    nets: list[GuardedNet] | None = None,
 ) -> tuple[HostResult, ScanSnapshot]:
     guard = make_guard([A, WWW, APEX, OTHER, IDN])
     net = make_net(guard, FakeBackend(handler=server))
+    if nets is not None:
+        nets.append(net)
     http = GuardedHttpClient(net, UA)
     exclusions = WebConfig.model_validate(web or {})
 
@@ -133,10 +155,11 @@ async def scan(
             told.append((service.port, name, skipped or why))
 
     engine = CheckEngine(
-        [p for p in PLUGINS if any(fnmatch(p.meta.id, check) for check in checks)],
+        [*(p for p in PLUGINS if any(fnmatch(p.meta.id, check) for check in checks)), *extra],
         context,
         nmap_available=False,
         clock=lambda: NOW,
+        on_component=on_component,
         port_answers=answers,
         known_sites=lambda host: known,
         on_site=on_site,
@@ -166,6 +189,61 @@ def entry(old: ScanSnapshot, new: ScanSnapshot, port: int, check: str = CHECKS[0
     return one
 
 
+type Run = Callable[[ProbeContext], Awaitable[list[Observation]]]
+
+
+def custom(id: str, run: Run, services: tuple[str, ...] = ("http",), **meta: Any) -> Plugin:
+    """A check of an operator's own."""
+
+    class Custom(Plugin):
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            return await run(ctx)
+
+    Custom.meta = PluginMeta(
+        id=id,
+        name="Custom check",
+        category=meta.pop("category", "web"),
+        severity=Severity.INFO,
+        description="A custom check for this test.",
+        remediation="Nothing to do here.",
+        applies_to=AppliesTo(services=services),
+        **meta,
+    )
+    return Custom()
+
+
+def forbidden(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(403)
+
+
+def paths(sites: Mapping[str, Site], rest: Site) -> Site:
+    """A site with an answer of its own for some paths."""
+    return lambda request: sites.get(request.url.path, rest)(request)
+
+
+def listing(request: httpx.Request) -> httpx.Response:
+    text = "<title>Index of /uploads/</title><h1>Index of /uploads/</h1>"
+    return httpx.Response(200, text=text + '<hr><pre><a href="../">../</a><a href="a">a</a>')
+
+
+def finding(id: str, **values: Any) -> Finding:
+    plain: dict[str, Any] = {
+        "host": A,
+        "port": 80,
+        "proto": "tcp",
+        "plugin_id": "c1",
+        "title": "t",
+        "severity": Severity.HIGH,
+        "severity_source": "plugin",
+        "confidence": Confidence.CONFIRMED,
+        "evidence": Evidence(summary="s"),
+        "first_seen": NOW,
+        "last_seen": NOW,
+    }
+    return Finding(id=id, **{**plain, **values})
+
+
+LISTING = "http-directory-listing"
 BY_ADDRESS = Server({(80, ""): open_site, (443, ""): open_site})
 
 
@@ -191,7 +269,7 @@ async def test_the_site_is_asked_by_its_name(location: str) -> None:
     # The redirect is not the site: what it lacks says nothing about what visitors get.
     assert {f.sites for f in result.findings} == {(WWW,)}
     by_address = [r for r in result.checks if not r.site]
-    assert {(r.status, r.moved_to) for r in by_address} == {("ran", f"https://{WWW}:443")}
+    assert all((r.status, r.moved_to) == ("ran", {REST: f"https://{WWW}:443"}) for r in by_address)
     assert {(r.plugin_id, r.status) for r in result.checks if r.site == WWW} == {
         (check, "ran") for check in CHECKS
     }
@@ -302,6 +380,141 @@ async def test_a_site_an_earlier_scan_asked_is_asked_again() -> None:
     assert git(result) == {80: (WWW,)}
 
 
+async def test_the_limit_is_a_note_and_costs_no_check_its_run() -> None:
+    ports = tuple(Service(port=8000 + n, name="http") for n in range(MAX_SITES + 1))
+    server = Server(
+        {(p.port, ""): to(f"http://{WWW}:{p.port}$uri") for p in ports}
+        | {(p.port, WWW): open_site for p in ports}
+    )
+    result, _ = await scan(server, services=ports, checks=CHECKS[:1])
+    last = f"{A}:{ports[-1].port}"
+    assert result.notes == [f"{last}: {WWW} not asked: more than {MAX_SITES} sites on the host"]
+    assert result.runs == len(ports) + MAX_SITES
+
+
+async def test_only_checks_that_send_http_ask_again() -> None:
+    ran: list[str] = []
+
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        ran.append(ctx.site)
+        return []
+
+    redis = Service(port=6379, name="redis")
+    server = Server(
+        {
+            (80, ""): paths({"/": to(f"http://{WWW}:6379/")}, to(f"http://{WWW}$uri")),
+            (80, WWW): open_site,
+        }
+    )
+    told: list[tuple[int, str, str]] = []
+    raw = custom("acme-raw", run, ("http", "redis"))
+    await scan(server, services=(HTTP, redis), told=told, extra=(raw,))
+    assert ran == ["", ""]
+    assert [(port, name) for port, name, _ in told] == [(80, WWW)]
+
+
+async def test_a_tls_check_that_sends_http_asks_again() -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        response = await ctx.http("GET", "/")
+        return [Observation(summary="open")] if response.status == 200 else []
+
+    server = Server({(443, ""): to(f"https://{WWW}$uri"), (443, WWW): open_site})
+    check = custom("acme-tls", run, category="tls")
+    result, _ = await scan(server, services=(HTTPS,), checks=(), extra=(check,))
+    assert [(f.plugin_id, f.sites) for f in result.findings] == [("acme-tls", (WWW,))]
+
+
+async def test_a_plain_redirect_to_a_tls_port_is_not_the_site_there() -> None:
+    told: list[tuple[int, str, str]] = []
+    server = Server({(80, ""): to(f"http://{WWW}:443$uri"), (443, ""): gone})
+    await scan(server, told=told)
+    assert [(port, name) for port, name, _ in told] == [(80, WWW)]
+
+
+async def test_dead_sites_leave_the_host_usable() -> None:
+    dead = tuple(Service(port=port, name="http") for port in (7001, 7002))
+    live = tuple(Service(port=8000 + n, name="http") for n in range(6))
+    server = Server(
+        {(p.port, ""): silent for p in dead}
+        | {(p.port, ""): to(f"http://{WWW}:{p.port}$uri") for p in live}
+        | {(p.port, WWW): silent for p in live}
+    )
+    nets: list[GuardedNet] = []
+    await scan(server, services=(*dead, *live), checks=("http-*",), nets=nets)
+    assert not nets[0].limiter.is_degraded(A)
+
+
+async def test_a_site_that_goes_silent_is_given_up_like_a_port() -> None:
+    asked = 0
+
+    def dies(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += 1
+        return open_site(request) if asked <= 3 else silent(request)
+
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): dies})
+    await scan(server, services=(HTTP,), checks=("http-*", "elmah*", "web-*"))
+    assert asked <= 8
+
+
+async def test_a_site_that_drops_head_is_asked() -> None:
+    def get_only(request: httpx.Request) -> httpx.Response:
+        return silent(request) if request.method == "HEAD" else open_site(request)
+
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): get_only})
+    result, _ = await scan(server, services=(HTTP,))
+    assert git(result) == {80: (WWW,)}
+
+
+async def test_an_excluded_path_is_no_answer_of_the_site() -> None:
+    target = {"url": f"https://{WWW}/", "environment": "test", "exclude": ["/"]}
+    server = Server({(443, ""): to(f"https://{WWW}$uri"), (443, WWW): open_site})
+    result, _ = await scan(server, services=(HTTPS,), web={"targets": [target]})
+    assert not [f for f in result.findings if f.sites]
+    named = {(r.status, r.detail) for r in result.checks if r.site and r.plugin_id != CHECKS[0]}
+    assert named == {("no_result", "/ is excluded by the engagement")}
+
+
+async def test_the_address_is_asked_for_a_path_that_only_the_site_excludes() -> None:
+    target = {"url": f"http://{WWW}/", "environment": "test", "exclude": ["/.git/config"]}
+    server = Server({(80, ""): gone})
+    await scan(server, services=(HTTP,), web={"targets": [target]})
+    assert (80, A, "/.git/config") in server.asked
+
+
+async def test_a_redirect_is_not_followed_by_name() -> None:
+    """The client would look the name up; the site it leads to is asked in its own round."""
+
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        response = await ctx.http("GET", "/", follow_redirects=bool(ctx.site))
+        return [Observation(summary=f"status {response.status}")] if ctx.site else []
+
+    login = paths({"/": to("/login", 302)}, open_site)
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): login})
+    result, _ = await scan(
+        server, services=(HTTP,), checks=(), extra=(custom("acme-follows", run),)
+    )
+    assert [f.evidence.summary for f in result.findings] == ["status 302"]
+
+
+async def test_a_name_too_long_for_dns_is_not_kept() -> None:
+    long = ".".join(["a" * 60] * 5)
+    result, _ = await scan(Server({(80, ""): to(f"http://{long}$uri")}), services=(HTTP,))
+    assert sites_not_asked(result.checks) == []
+
+
+async def test_notes_and_runs_of_a_site_name_it() -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        await ctx.http("GET", "/")
+        if ctx.site:
+            raise RuntimeError("bug")
+        return []
+
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): open_site})
+    result, _ = await scan(server, services=(HTTP,), extra=(custom("acme-bug", run),))
+    assert result.notes == [f"acme-bug on {A}:80 as {WWW}: plugin error (RuntimeError)"]
+
+
 # --- what both show ---------------------------------------------------------
 
 
@@ -347,9 +560,109 @@ async def test_the_worse_of_two_is_reported() -> None:
         assert max(c.base_score for c in cors.cvss) > 6
 
 
-# --- a name nobody asked ----------------------------------------------------
+async def test_what_the_address_shows_itself_stays() -> None:
+    mixed = paths({"/.git/HEAD": open_site}, to(f"http://{WWW}$uri"))
+    server = Server({(80, ""): mixed, (80, WWW): fixed_site})
+    result, _ = await scan(server, services=(HTTP,))
+    assert git(result) == {80: ()}
 
-UNASKED = "www.elsewhere.test"
+
+async def test_a_redirect_to_another_party_is_an_answer() -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        await ctx.http("GET", "/")
+        login = (await ctx.http("GET", "/x")).header("location") or ""
+        return [Observation(summary="open redirect")] if "login.idp.test" in login else []
+
+    sends = paths({"/": to(f"http://{WWW}/")}, to("https://login.idp.test/auth"))
+    server = Server({(80, ""): sends, (80, WWW): open_site})
+    result, _ = await scan(server, services=(HTTP,), checks=(), extra=(custom("acme-idp", run),))
+    assert [(f.plugin_id, f.sites) for f in result.findings] == [("acme-idp", ())]
+
+
+async def test_the_redirect_stands_for_a_dead_site() -> None:
+    server = Server({(443, ""): to(f"https://{WWW}$uri"), (443, WWW): silent})
+    result, _ = await scan(server, services=(HTTPS,))
+    assert [f.plugin_id for f in result.findings] == ["https-hsts-missing"]
+
+
+async def test_a_clean_site_removes_nothing_from_other_sites_and_ports() -> None:
+    server = Server(
+        {
+            (80, ""): to(f"http://{APEX}$uri"),
+            (80, APEX): open_site,
+            (80, WWW): fixed_site,
+            (443, ""): open_site,
+        }
+    )
+    result, _ = await scan(server, known=((80, WWW),))
+    assert git(result) == {80: (APEX,), 443: ()}
+
+
+async def test_software_that_named_itself_on_the_redirect_is_reported() -> None:
+    def match(host: Host, service: Service, part: Component) -> list[Finding]:
+        found = finding("m", plugin_id=MATCH_PLUGIN_ID, hostname=host.hostnames[0])
+        return [found.model_copy(update={"port": service.port})]
+
+    def php(site: Site) -> Site:
+        def answer(request: httpx.Request) -> httpx.Response:
+            response = site(request)
+            response.headers["X-Powered-By"] = "PHP/7.0.1"
+            return response
+
+        return answer
+
+    async def found(
+        sites: Mapping[tuple[int, str], Site],
+    ) -> set[tuple[str, str | None, tuple[str, ...]]]:
+        result, _ = await scan(
+            Server(sites), services=(HTTP,), checks=("web-app-versions",), on_component=match
+        )
+        return {(f.plugin_id, f.hostname, f.sites) for f in result.findings}
+
+    sends = to(f"http://{APEX}$uri")
+    both = ("web-app-versions", MATCH_PLUGIN_ID)
+    # On the redirect alone: the site hides it, or did not answer.
+    for site in (fixed_site, silent):
+        assert await found({(80, ""): php(sends), (80, APEX): site}) == {
+            (check, WWW, ()) for check in both
+        }
+    # What is derived from a finding is about the same name as the finding.
+    assert await found({(80, ""): sends, (80, APEX): php(fixed_site)}) == {
+        (check, APEX, (APEX,)) for check in both
+    }
+
+
+async def test_the_confirmed_one_of_two_is_kept_and_a_site_is_named_once() -> None:
+    def check(confirmed_by: str) -> Plugin:
+        async def run(ctx: ProbeContext) -> list[Observation]:
+            await ctx.http("GET", "/")
+            sure = Confidence.CONFIRMED if ctx.site == confirmed_by else Confidence.PROBABLE
+            seen = Observation(summary=f"as {ctx.site}", confidence=sure)
+            return [seen] * (2 if ctx.site else 1)
+
+        return custom("acme-both", run)
+
+    server, known = Server({(80, ""): open_site}), ((80, WWW),)
+    for confirmed_by in ("", WWW):
+        extra = (check(confirmed_by),)
+        result, _ = await scan(server, services=(HTTP,), checks=(), extra=extra, known=known)
+        assert {(f.confidence, f.evidence.summary, f.sites) for f in result.findings} == {
+            (Confidence.CONFIRMED, f"as {confirmed_by}", ("", WWW))
+        }
+
+
+async def test_a_check_that_answers_once_per_host_asks_the_site_too() -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        await ctx.http("GET", "/")
+        return [Observation(summary="seen")]
+
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): open_site})
+    extra = (custom("acme-host", run, per_host=True),)
+    result, _ = await scan(server, services=(HTTP,), checks=(), extra=extra)
+    assert [f.sites for f in result.findings] == [(WWW,)]
+
+
+# --- a name nobody asked ----------------------------------------------------
 
 
 def dotfiles_denied(request: httpx.Request) -> httpx.Response:
@@ -396,6 +709,171 @@ async def test_a_port_that_refuses_what_another_port_sends_there() -> None:
     # Nothing leads there: a plain 403 is what it was, an answer.
     new = (await scan(Server({(80, ""): gone, (443, ""): forbidden})))[1]
     assert entry(old, new, 443).change is Change.CLOSED
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_port_that_refuses_everything_speaks_for_no_site(status: int) -> None:
+    old = (await scan(BY_ADDRESS))[1]
+    sites: dict[tuple[int, str], Site] = {
+        (80, ""): to(f"https://{UNASKED}$uri"),
+        (443, ""): lambda request: httpx.Response(status),
+    }
+    new = (await scan(Server(sites)))[1]
+    assert entry(old, new, 443).reason == "name_not_checked"
+    # With one answer of its own it speaks for itself: a refusal is the usual fix.
+    sites[443, ""] = paths({"/": open_site}, sites[443, ""])
+    new = (await scan(Server(sites)))[1]
+    assert entry(old, new, 443).change is Change.CLOSED
+    assert {port for _, port, _ in sites_not_asked(new.check_runs)} == {80}
+
+
+@pytest.mark.parametrize("has_pages", [True, False])
+@pytest.mark.parametrize("refusal", [forbidden, silent])
+async def test_a_site_speaks_for_itself_where_redirects_to_it_lead_elsewhere(
+    refusal: Site, has_pages: bool
+) -> None:
+    """The address sends one path to a clean site, and the rest to one that refuses."""
+    sends = paths({"/.env": to(f"http://{APEX}$uri")}, to(f"http://{WWW}$uri"))
+    sites: dict[tuple[int, str], Site] = {(80, ""): sends, (80, APEX): fixed_site}
+    checks = (*CHECKS, "http-exposed-env")
+    old = (await scan(Server({**sites, (80, WWW): open_site}), services=(HTTP,), checks=checks))[1]
+    dotfiles = {"/.git/HEAD": refusal, "/.git/config": refusal}
+    denies = paths(dotfiles, open_site if has_pages else forbidden)
+    new = (await scan(Server({**sites, (80, WWW): denies}), services=(HTTP,), checks=checks))[1]
+    changed = entry(old, new, 80)
+    if refusal is forbidden:
+        assert changed.change is Change.CLOSED
+    else:
+        assert (changed.reason, changed.detail) == ("check_not_run", "no_result: ConnectionError")
+        assert [(r.plugin_id, r.site) for r in gaps_of(new.check_runs)] == [(CHECKS[0], WWW)]
+    assert sites_not_asked(new.check_runs) == []
+
+
+async def test_a_site_that_refuses_a_path_before_it_sends_visitors_to_https() -> None:
+    """Only port 80 is scanned: what it refuses under its own name was not sent on."""
+    sends = to(f"http://{WWW}$uri")
+    old = (await scan(Server({(80, ""): sends, (80, WWW): open_site}), services=(HTTP,)))[1]
+    dotfiles = {"/.git/HEAD": forbidden, "/.git/config": forbidden}
+    denies = paths(dotfiles, to(f"https://{WWW}$uri"))
+    new = (await scan(Server({(80, ""): sends, (80, WWW): denies}), services=(HTTP,)))[1]
+    assert entry(old, new, 80).change is Change.CLOSED
+
+
+async def test_a_site_renamed_to_a_name_nobody_asked_is_not_gone() -> None:
+    sends = to(f"https://{WWW}$uri")
+    old = (await scan(Server({(80, ""): sends, (443, ""): sends, (443, WWW): open_site})))[1]
+    renamed = Server({(80, ""): to(f"https://{UNASKED}$uri"), (443, ""): forbidden})
+    new = (await scan(renamed, known=((443, WWW),)))[1]
+    assert entry(old, new, 443).reason == "name_not_checked"
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        to(f"http://{UNASKED}$uri", 404),
+        to(f"http://{UNASKED}$uri", 200),
+        to("http://10.20.0.9$uri"),
+        to("http://[2001:db8::1]$uri"),
+        to(f"ftp://{UNASKED}$uri"),
+    ],
+)
+async def test_what_is_no_redirect_to_a_name_is_an_answer(site: Site) -> None:
+    old = (await scan(BY_ADDRESS, services=(HTTP,)))[1]
+    result, new = await scan(Server({(80, ""): site}), services=(HTTP,))
+    assert entry(old, new, 80).change is Change.CLOSED
+    assert sites_not_asked(result.checks) == []
+
+
+# --- some paths only --------------------------------------------------------
+
+
+@pytest.mark.parametrize("elsewhere", [f"https://{UNASKED}$uri", f"http://{WWW}$uri"])
+@pytest.mark.parametrize("status", [404, 503])
+async def test_one_path_that_leads_elsewhere_says_nothing_of_the_others(
+    elsewhere: str, status: int
+) -> None:
+    async def seen(uploads: Site) -> ScanSnapshot:
+        site = paths({"/uploads/": uploads, "/static/": to(elsewhere)}, fixed_site)
+        server = Server({(80, ""): site, (80, WWW): fixed_site})
+        return (await scan(server, services=(HTTP,), checks=(LISTING,)))[1]
+
+    old, new = await seen(listing), await seen(lambda request: httpx.Response(status))
+    changed = entry(old, new, 80, LISTING)
+    if status == 404:
+        assert changed.change is Change.CLOSED
+    else:
+        assert changed.detail == "no_result: HTTP 503 to 1 of 6 requests"
+        assert [r.plugin_id for r in gaps_of(new.check_runs)] == [LISTING]
+
+
+async def test_each_path_is_followed_to_its_own_site() -> None:
+    old = (await scan(Server({(80, ""): listing}), services=(HTTP,), checks=(LISTING,)))[1]
+    sends = paths({"/uploads/": to(f"https://{UNASKED}$uri")}, to(f"http://{WWW}$uri"))
+    server = Server({(80, ""): sends, (80, WWW): fixed_site})
+    new = (await scan(server, services=(HTTP,), checks=(LISTING,)))[1]
+    by_request = {
+        e.finding.evidence.request: (e.change, e.reason) for e in diff_scans(old, new).entries
+    }
+    assert by_request["GET /uploads/"] == (Change.NOT_RETESTED, "name_not_checked")
+    assert by_request["GET /files/"] == (Change.CLOSED, "check_ran")
+
+
+@pytest.mark.parametrize("had_login", [True, False])
+async def test_a_page_whose_login_moved_to_another_name_is_not_fixed(had_login: bool) -> None:
+    def seen(login: Site) -> Server:
+        return Server({(80, ""): paths({"/": to("/login", 302), "/login": login}, gone)})
+
+    check = "http-security-headers"
+    before = seen(open_page) if had_login else Server({(80, ""): open_page})
+    old = (await scan(before, services=(HTTP,)))[1]
+    new = (await scan(seen(to(f"https://{UNASKED}/")), services=(HTTP,)))[1]
+    changed = entry(old, new, 80, check)
+    assert (changed.reason, changed.detail) == (
+        "name_not_checked",
+        f"sent to https://{UNASKED}:443, not asked there",
+    )
+
+
+async def test_a_redirect_is_told_by_the_path_without_its_query() -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        response = await ctx.http("GET", "/x?wt=json")
+        await ctx.http("GET", "/y")
+        found = Observation(summary="open", request="GET /x?wt=json")
+        return [found] if response.status == 200 else []
+
+    extra = (custom("acme-query", run),)
+
+    async def seen(x: Site) -> ScanSnapshot:
+        server = Server({(80, ""): paths({"/x": x}, fixed_site)})
+        return (await scan(server, services=(HTTP,), checks=(), extra=extra))[1]
+
+    old, new = await seen(open_page), await seen(to(f"https://{UNASKED}$uri"))
+    assert entry(old, new, 80, "acme-query").reason == "name_not_checked"
+
+
+# --- a host that stops answering --------------------------------------------
+
+
+@pytest.mark.parametrize("dies_as", ["", WWW])
+async def test_a_host_that_stops_keeps_where_it_was_sent(dies_as: str) -> None:
+    async def run(ctx: ProbeContext) -> list[Observation]:
+        await ctx.http("GET", "/")
+        if ctx.site == dies_as:
+            raise HostDegradedError("gone")
+        return []
+
+    last = f"http://{WWW if dies_as else UNASKED}:80"
+    server = Server({(80, ""): to(f"{last}$uri"), (80, WWW): to(f"http://{UNASKED}:80$uri")})
+    old = (await scan(BY_ADDRESS, services=(HTTP,)))[1]
+    result, new = await scan(server, services=(HTTP,), extra=(custom("zz-dies", run),))
+    assert result.degraded
+    by_address = [r for r in result.checks if not r.site and r.plugin_id in CHECKS]
+    assert {r.moved_to[REST] for r in by_address} == {last}
+    changed = entry(old, new, 80)
+    assert (changed.reason, changed.detail) == (
+        "name_not_checked",
+        f"sent to http://{UNASKED}:80, not asked there",
+    )
 
 
 # --- diff -------------------------------------------------------------------
@@ -445,14 +923,124 @@ async def test_a_version_is_read_again_by_the_same_name(
     assert (changed.change is Change.CLOSED) is closes, changed
 
 
+async def test_a_version_is_read_again_where_the_site_moved() -> None:
+    def shows(version: str) -> Site:
+        page = f'<html><meta name="generator" content="WordPress {version}">'
+        return lambda request: httpx.Response(200 if request.url.path == "/" else 404, text=page)
+
+    check = "web-app-versions"
+    sends = to(f"http://{WWW}$uri")
+    server = Server({(80, ""): sends, (80, WWW): shows("6.3.1")})
+    result, snap = await scan(server, services=(HTTP,), checks=(check,))
+    (seen,) = result.findings
+    match = seen.model_copy(update={"id": "m", "plugin_id": MATCH_PLUGIN_ID, "via": check})
+    matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
+    old = snapshot([seen, match], [*result.checks, matched], snap.hosts[0])
+    moved = Server({(80, ""): sends, (80, WWW): to(f"http://{APEX}$uri"), (80, APEX): shows("6.8")})
+    now, snap = await scan(moved, services=(HTTP,), checks=(check,))
+    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0])
+    assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+
+
+async def test_a_version_on_the_redirect_is_read_again_there() -> None:
+    def sends(version: str) -> Server:
+        headers = {"Location": f"http://{WWW}/", "X-Powered-By": f"PHP/{version}"}
+        redirect = httpx.Response(301, headers=headers)
+        return Server({(80, ""): lambda request: redirect, (80, WWW): fixed_site})
+
+    check = "web-app-versions"
+    matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
+    before, snap = await scan(sends("7.0.1"), services=(HTTP,), checks=(check,))
+    (seen,) = before.findings
+    match = seen.model_copy(update={"id": "m", "plugin_id": MATCH_PLUGIN_ID, "via": check})
+    old = snapshot([seen, match], [*before.checks, matched], snap.hosts[0])
+    now, snap = await scan(sends("8.3.1"), services=(HTTP,), checks=(check,))
+    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0])
+    assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+
+
+async def test_a_weakness_that_moved_with_the_site_is_not_fixed() -> None:
+    old = (await scan(BY_ADDRESS, services=(HTTP,)))[1]
+    sites = {(80, ""): to(f"https://{WWW}$uri"), (443, ""): gone, (443, WWW): open_site}
+    new = (await scan(Server(sites)))[1]
+    changed = entry(old, new, 80)
+    assert (changed.change, changed.detail) == (
+        Change.NOT_RETESTED,
+        f"still reported at {WWW}:443",
+    )
+
+
+async def test_the_port_that_sent_it_on_has_to_answer_too() -> None:
+    old = (await scan(BY_ADDRESS))[1]
+    sends = to(f"https://{WWW}$uri")
+    sites = {(80, ""): sends, (443, ""): sends, (443, WWW): fixed_site}
+    new = (await scan(Server({**sites, (80, WWW): silent})))[1]
+    assert entry(old, new, 80).change is Change.NOT_RETESTED
+    # Over the limit, the sending port was never asked by the name.
+    runs = [r for r in new.check_runs if (r.port, r.site) != (80, WWW)]
+    changed = entry(old, snapshot(new.findings, runs, new.hosts[0]), 80)
+    assert (changed.reason, changed.detail) == (
+        "name_not_checked",
+        f"sent to {WWW}:80, not asked there",
+    )
+
+
+async def test_a_site_that_sends_everyone_to_its_login_has_answered() -> None:
+    login = paths({"/login": open_page}, to(f"https://{WWW}/login", 302))
+    sends = {(443, ""): to(f"https://{WWW}$uri")}
+    old = (await scan(Server({**sends, (443, WWW): open_site}), services=(HTTPS,)))[1]
+    new = (await scan(Server({**sends, (443, WWW): login}), services=(HTTPS,)))[1]
+    assert entry(old, new, 443).change is Change.CLOSED
+    assert sites_not_asked(new.check_runs) == []
+
+
+async def test_a_site_that_a_check_does_not_apply_to_was_asked_all_the_same() -> None:
+    """https-hsts-missing has no run on a port without TLS, and other checks have."""
+    server = Server({(443, ""): to(f"http://{WWW}$uri"), (80, WWW): fixed_site})
+    result, _ = await scan(server)
+    assert sites_not_asked(result.checks) == []
+
+
+async def test_the_text_of_a_new_finding_names_the_site() -> None:
+    clean = (await scan(Server({(80, ""): gone}), services=(HTTP,)))[1]
+    server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): open_site})
+    seen = (await scan(server, services=(HTTP,)))[1]
+    assert f"(as {WWW})" in render_diff_text(diff_scans(clean, seen))
+
+
+def test_a_gap_that_the_site_answered_is_none(tmp_path: Path) -> None:
+    runs = [
+        CheckRun(
+            host=A,
+            port=443,
+            plugin_id="c0",
+            status="no_result",
+            moved_to={REST: f"https://{WWW}:443"},
+        ),
+        CheckRun(host=A, port=443, plugin_id="c0", status="ran", site=WWW),
+    ]
+    with closing(EngagementStore(tmp_path / "e.sqlite")) as store:
+        scan_id = store.create_scan(
+            engagement_id="LAB", engagement_sha256="sha", operator="t", engine="nmap"
+        )
+        store.save_host(scan_id, Host(address=A, services=(HTTPS,)))
+        store.save_check_runs(scan_id, runs)
+        report = build_report(store, scan_id, lang="en", plugins={}, now=NOW)
+    assert t("en", "gaps_none") in unescape(render_html(report))
+    assert report.verdicts[0].suggested.level == "likely_not_vulnerable"
+
+
 def test_runs_by_name_are_stored_apart_from_those_by_address(tmp_path: Path) -> None:
-    def run(site: str, status: Any = "ran", moved_to: str = "", check: str = "c") -> CheckRun:
+    def run(
+        site: str, status: Any = "ran", moved_to: Mapping[str, str] = {}, check: str = "c"
+    ) -> CheckRun:
         return CheckRun(
-            host=A, port=80, plugin_id=check, status=status, site=site, moved_to=moved_to
+            host=A, port=80, plugin_id=check, status=status, site=site, moved_to=dict(moved_to)
         )
 
     url = f"http://{WWW}:80"
-    runs = [run("", moved_to=url), run("", check="plain"), run(WWW, "no_result")]
+    some = {"/": f"http://{APEX}:80", "/x": f"https://{APEX}:443"}
+    runs = [run("", moved_to={REST: url}), run("", check="plain"), run(WWW, "no_result", some)]
     with closing(EngagementStore(tmp_path / "e.sqlite")) as store:
         scan_id = store.create_scan(
             engagement_id="LAB", engagement_sha256="sha", operator="t", engine="nmap"
@@ -463,7 +1051,7 @@ def test_runs_by_name_are_stored_apart_from_those_by_address(tmp_path: Path) -> 
         assert store.asked_sites("10.20.0.6") == []
         # Other runs of the host leave them, the same check again replaces them.
         store.save_check_runs(scan_id, [run("", check="later")])
-        assert run(WWW, "no_result") in store.check_runs(scan_id)
+        assert run(WWW, "no_result", some) in store.check_runs(scan_id)
         store.save_check_runs(scan_id, [run("")])
         assert store.check_runs(scan_id) == [
             run(""),
@@ -475,29 +1063,16 @@ def test_runs_by_name_are_stored_apart_from_those_by_address(tmp_path: Path) -> 
 @pytest.mark.parametrize("lang", ["nb", "en"])
 def test_the_report_names_the_sites(lang: Lang, tmp_path: Path) -> None:
     sent = [
-        CheckRun(host=A, port=80, plugin_id=f"c{n}", status="ran", moved_to=f"http://{name}:80")
+        CheckRun(
+            host=A, port=80, plugin_id=f"c{n}", status="ran", moved_to={REST: f"http://{name}:80"}
+        )
         for n, name in enumerate(("a.test", "b.test", "c.test", "d.test", "e.test"))
     ]
     refused = CheckRun(
-        host=A, port=443, plugin_id="c0", status="no_result", moved_to=f"https://{WWW}:443"
+        host=A, port=443, plugin_id="c0", status="no_result", moved_to={REST: f"https://{WWW}:443"}
     )
     named = CheckRun(host=A, port=443, plugin_id="c0", status="no_result", detail="x", site=WWW)
-    found = Finding(
-        id="f",
-        host=A,
-        hostname=WWW,
-        port=443,
-        proto="tcp",
-        plugin_id="c1",
-        title="t",
-        severity=Severity.HIGH,
-        severity_source="plugin",
-        confidence=Confidence.CONFIRMED,
-        evidence=Evidence(summary="s"),
-        sites=("", WWW),
-        first_seen=NOW,
-        last_seen=NOW,
-    )
+    found = finding("f", hostname=WWW, port=443, sites=("", WWW))
     with closing(EngagementStore(tmp_path / "e.sqlite")) as store:
         scan_id = store.create_scan(
             engagement_id="LAB", engagement_sha256="sha", operator="t", engine="nmap"
@@ -506,11 +1081,17 @@ def test_the_report_names_the_sites(lang: Lang, tmp_path: Path) -> None:
         store.save_check_runs(scan_id, [*sent, refused, named])
         store.save_findings(scan_id, [found])
         report = build_report(store, scan_id, lang=lang, plugins={}, now=NOW)
+        # In scope all of them, and over the limit of sites: no advice to list them.
+        store.update_scan_info(
+            scan_id, resolved_names={f"{letter}.test": [A] for letter in "abcde"}
+        )
+        listed = unescape(render_html(build_report(store, scan_id, lang=lang, plugins={}, now=NOW)))
     page = unescape(render_html(report))
     urls = "http://a.test:80, http://b.test:80, http://c.test:80"
     shown = t(lang, "gaps_site_more", urls=urls, n=2)
     assert t(lang, "gaps_site", target=f"{A}:80/tcp", urls=shown) in page
-    assert t(lang, "gaps_site_scope") in page
+    assert shown in listed
+    assert t(lang, "gaps_site_scope") in page and t(lang, "gaps_site_scope") not in listed
     assert "d.test" not in page.partition(t(lang, "gaps_site_scope"))[0]
     # The one gap is the site's. The address refused, and that site was asked.
     assert t(lang, "risk_gaps", n=1) in page
@@ -531,6 +1112,38 @@ def context(server: Server, site: str, service: Service = HTTP) -> LiveProbeCont
     net = make_net(make_guard([A, WWW]), FakeBackend(handler=server))
     http = GuardedHttpClient(net, UA)
     return LiveProbeContext(net, http, A, service, "c", hostname=WWW, names=(WWW,), site=site)
+
+
+async def test_tls_keeps_the_hosts_own_name() -> None:
+    asked: list[object] = []
+
+    class Net:
+        async def tls_handshake(
+            self, address: str, port: int, *, hostname: str, check: str
+        ) -> None:
+            asked.append(hostname)
+
+    names = (WWW, APEX)
+    ctx = LiveProbeContext(
+        cast(GuardedNet, Net()),
+        cast(GuardedHttpClient, None),
+        A,
+        HTTPS,
+        "c",
+        hostname=APEX,
+        names=names,
+        site=WWW,
+    )
+    await ctx.tls()
+    assert asked == [APEX]
+
+
+async def test_prometheus_follows_its_prefix_on_the_site() -> None:
+    site = paths({"/": to(f"http://{WWW}:9090/prom/", 302)}, gone)
+    server = Server({(9090, WWW): site})
+    (check,) = [p for p in PLUGINS if p.meta.id == "prometheus-no-auth"]
+    await check.run(context(server, WWW, Service(port=9090, name="http")))
+    assert any(path.startswith("/prom/") for _, _, path in server.asked)
 
 
 async def test_the_start_page_is_followed_on_the_site_that_was_asked() -> None:

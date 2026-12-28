@@ -318,6 +318,9 @@ def whole_scan(
     backend: FakeBackend,
     include: tuple[str, ...] = (NAME,),
     options: tuple[str, ...] = (),
+    *,
+    targets: tuple[dict[str, Any], ...] = (),
+    nmap_saw: str = "",
 ) -> list[dict[str, Any]]:
     """``sussus scan`` of the name alone, through the composition root: Nmap, checks over
     HTTP and over NSE, and the web stage. Returns the audit records."""
@@ -326,7 +329,8 @@ def whole_scan(
         if "-sn" in command.options:
             return everything_is_up(command, run_targets)
         ports = open_port(80) + open_port(3389, name="ms-wbt-server")
-        body = f"<ports>{ports}</ports>"
+        saw = f'<hostname name="{nmap_saw}" type="PTR"/>' if nmap_saw else ""
+        body = f"<hostnames>{saw}</hostnames><ports>{ports}</ports>"
         return ok(nmap_xml([host_element(run_targets[0], reason="user-set", body=body)]))
 
     script_db = tmp_path / "script.db"
@@ -340,7 +344,9 @@ def whole_scan(
     backend.nmap_handler = nmap
     monkeypatch.setattr("sussus.service.scan.LiveBackend", lambda guard: backend)
     monkeypatch.setattr("sussus.service.scan.find_nmap", found)
-    data = engagement_dict(list(include), [EXCLUDED], web={"level": "passive"})
+    data = engagement_dict(
+        list(include), [EXCLUDED], web={"level": "passive", "targets": list(targets)}
+    )
     now = datetime.now(UTC)
     data["limits"] = {"per_host_rps": 100, "global_rps": 1000}
     data["engagement"]["window"] = {
@@ -455,3 +461,64 @@ def test_a_whole_scan_asks_the_site_that_the_address_sends_everyone_to(
         for scan_id in scans:
             (found,) = [f for f in store.findings(scan_id) if f.plugin_id == "http-exposed-git"]
             assert (found.sites, found.hostname) == ((SITE,), SITE)
+
+
+def test_a_site_of_an_earlier_scan_is_asked_only_while_it_is_the_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"].split(":")[0] == SITE:
+            return httpx.Response(404)
+        return httpx.Response(301, headers={"Location": f"http://{SITE}{request.url.path}"})
+
+    def asked_here(records: list[dict[str, Any]]) -> int:
+        told = [r["data"] for r in records if r["event"] == "check_site"]
+        return len([d for d in told if d["ip"] == ADDRESS and not d["not_asked"]])
+
+    dns = {NAME: [ADDRESS], SITE: [ADDRESS]}
+    both = (SITE, NAME)
+    records = whole_scan(tmp_path, monkeypatch, FakeBackend(dns=dns, handler=server), both)
+    assert asked_here(records) == 1
+    # The audit log holds every scan: the site left the scope, then it leads elsewhere.
+    moved = {NAME: [ADDRESS], SITE: ["10.20.0.6"]}
+    for names, include in ((dns, (NAME,)), (moved, both)):
+        backend = FakeBackend(dns=names, handler=server)
+        assert asked_here(whole_scan(tmp_path, monkeypatch, backend, include)) == 1
+
+
+def test_a_name_that_only_nmap_saw_is_not_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = "seen.elsewhere.test"
+    asked: list[str] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers["host"])
+        return httpx.Response(301, headers={"Location": f"http://{seen}{request.url.path}"})
+
+    backend = FakeBackend(dns={NAME: [ADDRESS]}, handler=server)
+    records = whole_scan(tmp_path, monkeypatch, backend, nmap_saw=seen)
+    assert asked and not [name for name in asked if seen in name]
+    assert not [r for r in records if r["event"] == "check_site"]
+
+
+@pytest.mark.parametrize("excluded", ["/.git/config", "/"])
+def test_an_excluded_path_is_not_requested_by_name_on_any_port(
+    excluded: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = {"url": f"https://{SITE}/", "environment": "test", "exclude": [excluded]}
+    asked: list[tuple[str, str]] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        name = request.headers["host"].split(":")[0]
+        asked.append((name, request.url.path))
+        if name == SITE:
+            return httpx.Response(404)
+        return httpx.Response(301, headers={"Location": f"http://{SITE}{request.url.path}"})
+
+    backend = FakeBackend(dns={NAME: [ADDRESS], SITE: [ADDRESS]}, handler=server)
+    whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME), targets=(target,))
+    # The crawler reads robots.txt whatever the target excludes; no check asks for it.
+    paths = {path for name, path in asked if name == SITE} - {"/robots.txt"}
+    assert ("/.git/HEAD" in paths) is (excluded != "/")
+    assert not [path for path in paths if path.startswith(excluded)]

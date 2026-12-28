@@ -12,7 +12,16 @@ import structlog
 
 from sussus.audit.log import AuditError
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, CheckStatus, CvssMetric, Evidence, Finding, Reference
+from sussus.findings.models import (
+    REST,
+    CheckRun,
+    CheckStatus,
+    Confidence,
+    CvssMetric,
+    Evidence,
+    Finding,
+    Reference,
+)
 from sussus.plugins.api import (
     Component,
     NoResult,
@@ -182,7 +191,8 @@ class _Round:
     service: Service
     site: str
     pointers: list[Pointer] = field(default_factory=list)
-    moved: dict[str, Pointer] = field(default_factory=dict)  # check -> where it was sent
+    moved: dict[str, dict[str, str]] = field(default_factory=dict)  # check -> its moved_to
+    itself: bool = False  # some check got an answer that is neither 401, 403 nor a pointer
     refused: set[str] = field(default_factory=set)  # got a 401 or 403
     no_answer: set[str] = field(default_factory=set)
     only_moved: set[str] = field(default_factory=set)  # every answer led to a name
@@ -190,13 +200,15 @@ class _Round:
 
     def add(self, check: str, trail: Trail) -> None:
         self.pointers += [p for p in trail.pointers if p not in self.pointers]
-        if trail.pointers:
-            self.moved[check] = trail.pointers[0]
+        self.itself |= bool(trail.own - trail.moved.keys())
+        if trail.moved:
+            whole = trail.moved.keys() == trail.paths and len(set(trail.moved.values())) == 1
+            self.moved[check] = {REST: trail.pointers[0].url} if whole else trail.moved
         if trail.refused:
             self.refused.add(check)
         if trail.only_pointed:
             self.only_moved.add(check)
-        if not trail.asked:
+        if not trail.paths:
             self.not_http.add(check)
 
 
@@ -225,39 +237,48 @@ def _send_on(result: HostResult, rounds: list[_Round]) -> None:
     """Note on each run where the site is that it could not see.
 
     A check is sent on by a redirect. One that got 401, 403 or no answer is too, when the
-    port redirects other requests, or a redirect leads to the port: the default server of a
-    site that wants to be asked by name.
+    port has no answer of its own for any check and redirects other requests, or a redirect
+    leads to the port: the default server of a site that wants to be asked by name. A port
+    that serves something speaks for itself, and so does a site of which the redirects lead
+    to one that was asked.
     """
     where = {(done.service.port, done.site): done for done in rounds}
     for i, run in enumerate(result.checks):
         done = where.get((run.port or 0, run.site))
         if done is None or run.proto != "tcp" or run.plugin_id in done.not_http:
             continue
-        to = done.moved.get(run.plugin_id)
-        if to is None and run.plugin_id in done.refused | done.no_answer:
+        to = done.moved.get(run.plugin_id, {})
+        if REST not in to and not done.itself and run.plugin_id in done.refused | done.no_answer:
             here = (done.service.tls, done.service.port)
-            to = next(
-                (
-                    p
-                    for other in rounds
-                    for p in other.pointers
-                    if (other is done or (p.tls, p.port) == here) and p.name != run.site
-                ),
-                None,
+            elsewhere = (
+                p.url
+                for other in rounds
+                for p in other.pointers
+                if (other is done or (p.tls, p.port) == here)
+                and p.name != run.site
+                and not (run.site and (p.port, p.name) in where)
             )
-        if to is not None:
-            result.checks[i] = run.model_copy(update={"moved_to": to.url})
+            if url := next(elsewhere, ""):
+                to = {REST: url, **to}
+        if to:
+            result.checks[i] = run.model_copy(update={"moved_to": to})
+
+
+def _weight(f: Finding) -> tuple[float, bool]:
+    score = max((c.base_score for c in f.cvss), default=0.0)
+    return score, f.confidence is Confidence.CONFIRMED
 
 
 def _add_round(result: HostResult, second: HostResult, site: str, by_address: _Round) -> None:
     """Add what a service showed when it was asked as ``site``."""
     port = by_address.service.port
     answers = {r.plugin_id for r in second.checks if r.status == "ran"} & by_address.only_moved
-    # What the address showed of these is the redirect: the site is what visitors get.
+    # What the address showed of these is the redirect: the site is what visitors get. But
+    # software that named itself there does run there.
     result.findings[:] = [
         f
         for f in result.findings
-        if f.port != port or f.sites or not answers & {f.plugin_id, f.via}
+        if f.port != port or f.sites or f.component or not answers & {f.plugin_id, f.via}
     ]
     at = {f.id: i for i, f in enumerate(result.findings)}
     for found in second.findings:
@@ -266,9 +287,10 @@ def _add_round(result: HostResult, second: HostResult, site: str, by_address: _R
             result.findings.append(found.model_copy(update={"sites": (site,)}))
             continue
         before = result.findings[i]
-        # The worse of the two, and the site's own when they are as bad.
-        kept = max(found, before, key=lambda f: max((c.base_score for c in f.cvss), default=0.0))
-        result.findings[i] = kept.model_copy(update={"sites": (*(before.sites or ("",)), site)})
+        # The worse of the two, then the confirmed one, then the site's own.
+        kept = max(found, before, key=_weight)
+        sites = dict.fromkeys((*(before.sites or ("",)), site))
+        result.findings[i] = kept.model_copy(update={"sites": tuple(sites)})
     result.runs += second.runs
     result.notes += second.notes
     result.checks += second.checks
@@ -322,7 +344,7 @@ class CheckEngine:
         rounds: list[_Round] = []
         try:
             for service in host.services:
-                rounds.append(await self._round(host, service, "", self._plugins, result, answered))
+                await self._round(host, service, "", self._plugins, result, answered, rounds)
             await self._ask_by_name(host, result, rounds, answered)
         finally:
             _send_on(result, rounds)
@@ -349,9 +371,7 @@ class CheckEngine:
             plugins = [
                 p
                 for p in self._plugins
-                if p.applies(service)
-                and p.meta.category != "tls"
-                and p.meta.id not in by_address.not_http
+                if p.applies(service) and p.meta.id not in by_address.not_http
             ]
             if not plugins:
                 continue
@@ -365,7 +385,7 @@ class CheckEngine:
             second = HostResult()
             try:
                 if self._port_answers is None or await self._port_answers(host, service, name):
-                    rounds.append(await self._round(host, service, name, plugins, second, answered))
+                    await self._round(host, service, name, plugins, second, answered, rounds)
                 else:
                     # A dead site must not cost the host: one request that the address
                     # answers settles the circuit breaker.
@@ -385,10 +405,13 @@ class CheckEngine:
         plugins: Sequence[Plugin],
         result: HostResult,
         answered: dict[str, int],
-    ) -> _Round:
+        rounds: list[_Round],
+    ) -> None:
         """Run the applicable ``plugins`` on one service, asked by its address or, with
-        ``site``, by that name."""
+        ``site``, by that name. ``rounds`` gets what they met, also when the host stops
+        answering on the way."""
         done = _Round(service, site)
+        rounds.append(done)
         by_name = (site,) if site else ()
         record = partial(_record, result.checks, host, service, site)
         silent = 0  # consecutive checks on this port without an answer
@@ -396,7 +419,7 @@ class CheckEngine:
         for plugin in plugins:
             if not plugin.applies(service):
                 continue
-            if plugin.meta.id in answered:
+            if plugin.meta.id in answered and not site:
                 record(plugin, "ran", _answered_on(answered[plugin.meta.id]))
                 done.not_http.add(plugin.meta.id)
                 continue
@@ -485,7 +508,11 @@ class CheckEngine:
                     continue
                 result.findings.append(finding)
                 if obs.component is not None and self._on_component is not None:
-                    via = {"via": plugin.meta.id, "component": finding.component}
+                    via = {
+                        "via": plugin.meta.id,
+                        "component": finding.component,
+                        "hostname": finding.hostname,
+                    }
                     result.findings += [
                         f.model_copy(update=via)
                         for f in self._on_component(host, service, obs.component)
@@ -499,4 +526,3 @@ class CheckEngine:
                 answered[plugin.meta.id] = service.port
                 _settle_earlier_ports(result, plugin, host, service.port)
             record(plugin, "no_result" if gap else "ran", gap or detail)
-        return done

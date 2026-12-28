@@ -99,8 +99,8 @@ CREATE TABLE IF NOT EXISTS check_runs (
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
 );
 
--- Schema 7. A check asked by a name of the host (``site``), and where an answer sent a
--- check (``moved_to``; ``site`` is empty for one asked by address, which is in
+-- Schema 7. A check asked by a name of the host (``site``), and where answers sent a check
+-- (``moved_to``, path -> site; ``site`` is empty for one asked by address, which is in
 -- ``check_runs`` as well).
 CREATE TABLE IF NOT EXISTS site_runs (
     scan_id TEXT NOT NULL REFERENCES scans(id),
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS site_runs (
     site TEXT NOT NULL,
     status TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
-    moved_to TEXT NOT NULL DEFAULT '',
+    moved_to TEXT NOT NULL,  -- JSON object
     PRIMARY KEY (scan_id, host, port, plugin_id, site)
 );
 
@@ -423,7 +423,10 @@ class EngagementStore:
         self._db.executemany(
             "INSERT OR REPLACE INTO site_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (scan_id, r.host, r.port or 0, r.plugin_id, r.site, r.status, r.detail, r.moved_to)
+                (
+                    *(scan_id, r.host, r.port or 0, r.plugin_id, r.site, r.status, r.detail),
+                    json.dumps(r.moved_to),
+                )
                 for r in runs
                 if r.site or r.moved_to
             ],
@@ -450,7 +453,7 @@ class EngagementStore:
             "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
             (scan_id,),
         ).fetchall()
-        moved = {(h, port, i): to for h, port, i, site, _, _, to in named if not site}
+        moved = {(h, port, i): json.loads(to) for h, port, i, site, _, _, to in named if not site}
         return [
             CheckRun(
                 host=h,
@@ -459,11 +462,19 @@ class EngagementStore:
                 plugin_id=i,
                 status=s,
                 detail=d,
-                moved_to=moved.get((h, port, i), "") if p == "tcp" else "",
+                moved_to=moved.get((h, port, i), {}) if p == "tcp" else {},
             )
             for h, p, port, i, s, d in rows
         ] + [
-            CheckRun(host=h, port=port, plugin_id=i, site=site, status=s, detail=d, moved_to=to)
+            CheckRun(
+                host=h,
+                port=port,
+                plugin_id=i,
+                site=site,
+                status=s,
+                detail=d,
+                moved_to=json.loads(to),
+            )
             for h, port, i, site, s, d, to in named
             if site
         ]

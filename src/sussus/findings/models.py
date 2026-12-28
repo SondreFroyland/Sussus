@@ -54,6 +54,9 @@ class Reference(_Model):
 type CheckStatus = Literal["ran", "no_result", "error", "not_run"]
 
 
+REST = "*"  # in ``CheckRun.moved_to``
+
+
 class CheckRun(_Model):
     """One check against one service, and whether it gave an answer.
 
@@ -69,10 +72,11 @@ class CheckRun(_Model):
     detail: str = ""
     # The name the service was asked by; empty: its address (``plugins/engine.py``).
     site: str = ""
-    # Where the answer sent the check instead, when the site itself is there
-    # ("https://www.example.org:443"); empty: nowhere. The run for that name and port, if
-    # there is one, tells what this one could not.
-    moved_to: str = ""
+    # Where answers sent the check instead, when the site itself is there: path asked for ->
+    # "https://www.example.org:443", with ``REST`` for every path not named. The run for that
+    # name and port, if there is one, tells what this one could not. ``status`` is this
+    # service's own answer, so it stands for the paths that were not sent on.
+    moved_to: dict[str, str] = Field(default_factory=dict)
 
 
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:

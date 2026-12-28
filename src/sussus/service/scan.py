@@ -15,7 +15,6 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -1013,6 +1012,12 @@ class ScanSession:
                         return windows_findings(vdb, host, service, part, utc_now(), scanned)
                     return component_findings(vdb, host, service, part, utc_now())
 
+            async def answers(host: Host, service: Service, site: str = "") -> bool:
+                names = {host.address, *host.hostnames}
+                if site and "/" in eng.web.excluded_at(names, service.port, site):
+                    return True  # not even its start page is asked for: each check says so
+                return await port_answers(net, http, host, service, site)
+
             engine_ = CheckEngine(
                 plugins,
                 context,
@@ -1020,7 +1025,7 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
-                port_answers=partial(port_answers, net, http),
+                port_answers=answers,
                 known_sites=asked_before,
                 on_site=on_site,
             )

@@ -59,7 +59,7 @@ async def port_answers(
             scheme = "https" if service.tls else "http"
             authority = f"[{host.address}]" if ":" in host.address else host.address
             await http.request(
-                "HEAD",
+                "GET" if site else "HEAD",  # some sites drop every HEAD
                 f"{scheme}://{authority}:{service.port}/",
                 follow_redirects=False,
                 max_body=0,
@@ -97,18 +97,38 @@ class Pointer:
 
 @dataclass(slots=True)
 class Trail:
-    """What the HTTP requests of one check met, for the engine's rounds by name."""
+    """What the HTTP requests of one check met, for the engine's rounds by name. The paths
+    are without query, as a finding's ``evidence.request`` is compared with them."""
 
-    asked: int = 0
+    paths: set[str] = field(default_factory=set)  # asked for
+    own: set[str] = field(default_factory=set)  # answered with anything but 401 or 403
+    moved: dict[str, str] = field(default_factory=dict)  # sent on to a pointer: its URL
+    via: dict[str, str] = field(default_factory=dict)  # path -> the one that redirected to it
+    pointers: list[Pointer] = field(default_factory=list)
     answers: int = 0
     pointed: int = 0  # answers that were redirects to an own name
     refused: bool = False  # an answer was 401 or 403
-    pointers: list[Pointer] = field(default_factory=list)
+
+    def send_on(self, path: str, to: Pointer) -> None:
+        """``path`` leads to ``to``, and so does what redirected to ``path`` on the service."""
+        self.pointers.append(to)
+        at: str | None = path
+        while at is not None and at not in self.moved:
+            self.moved[at] = to.url
+            at = self.via.get(at)
 
     @property
     def only_pointed(self) -> bool:
         """Every answer sent the check on to a name of the host: none is the site's own."""
         return self.answers > 0 and self.pointed == self.answers
+
+
+MAX_NAME = 253  # the longest name DNS has; the target can write a longer one
+
+
+def _plain(path: str) -> str:
+    """The path alone, as a check's ``evidence.request`` shows it, without its query."""
+    return shown_path(path).partition("?")[0]
 
 
 def _b64(data: bytes) -> str:
@@ -200,17 +220,19 @@ class LiveProbeContext:
         scheme = "https" if self._service.tls else "http"
         authority = f"[{self._address}]" if ":" in self._address else self._address
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
-        self.trail.asked += 1
+        self.trail.paths.add(_plain(path))
         if self.site and path_refusal(self, path) == "excluded":
-            # The engagement wrote ``exclude`` for the application behind this name.
+            # The engagement wrote ``exclude`` for the application behind this name. The
+            # stand-in is one of ``api.NOT_SERVED``: not the application's answer.
             self._excluded = f"{shown_path(path)} is excluded by the engagement"
-            return HttpResponse(url, 403, (), b"")
+            return HttpResponse(url, 503, (), b"")
         try:
             result = await self._http.request(
                 method,
                 url,
                 headers=headers,
-                follow_redirects=follow_redirects,
+                # A site's own redirects lead to its name, which the client would look up.
+                follow_redirects=follow_redirects and not self.site,
                 max_body=max_body,
                 check=self._check,
                 scope_name=self._hostname,
@@ -222,7 +244,10 @@ class LiveProbeContext:
             raise ConnectionError(type(exc).__name__) from exc
         self._statuses.append(result.status)
         self.trail.answers += 1
-        self.trail.refused |= result.status in (401, 403)
+        if result.status in (401, 403):
+            self.trail.refused = True
+        else:
+            self.trail.own.add(_plain(path))
         self._read_redirect(result, path)
         return _response(result)
 
@@ -236,8 +261,11 @@ class LiveProbeContext:
         if target is None:
             return
         tls, name, port, there, query = target
-        here = (self._service.tls, self._service.port, self.site)
-        if not name or is_address(name) or (tls, port, name) == here:
+        same_port = (tls, port) == (self._service.tls, self._service.port)
+        if same_port and name in (self.site, self._address):  # a relative one has the address
+            self.trail.via.setdefault(_plain(there or "/"), _plain(path))
+            return
+        if is_address(name) or len(name) > MAX_NAME:
             return
         own = name in self._names
         self.trail.pointed += own
@@ -246,7 +274,7 @@ class LiveProbeContext:
         # own site: a login service gets another path, or a query with the way back.
         same = there in ("", "/") or f"{name}{there}".endswith(asked.lstrip("/"))
         if own or (same and query in ("", asked_query)):
-            self.trail.pointers.append(Pointer(tls, port, name, own))
+            self.trail.send_on(_plain(path), Pointer(tls, port, name, own))
 
     async def tls(self) -> TlsResult:
         return await self._net.tls_handshake(

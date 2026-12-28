@@ -15,6 +15,7 @@ from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, StageGap, assess
+from sussus.report.diff import gaps_of
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
@@ -185,9 +186,9 @@ def assess_hosts(
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
 ) -> list[HostVerdict]:
-    counted = open_findings(findings, triage)
+    counted, gaps = open_findings(findings, triage), gaps_of(runs)
     return [
-        HostVerdict(host, assess(host, counted, runs, stages, ssh), overrides.get(host.address))
+        HostVerdict(host, assess(host, counted, gaps, stages, ssh), overrides.get(host.address))
         for host in hosts
     ]
 

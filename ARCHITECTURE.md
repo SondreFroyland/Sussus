@@ -3842,22 +3842,35 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Checked.** The stored scan of 45 addresses again, with the data of two days: nothing new the first day, 3 lines the next, none the second time. The names of the programs were compared with 10,500 source packages of Debian, Ubuntu, Alpine and AlmaLinux from a real `db sync`. The printed command lines were read back by a shell. Not run: anything on Windows.
 
-### 58 more checks of recognised web programs, P3b and P3c (2026-12-28)
+### The review of P3b, P3c and P4 (2026-12-28)
 
-**What.** 38 weaknesses in 28 development, operations and office programs, and 20 where anyone may make an account or read something that can be public on purpose. 91 checks for 53 programs, 148 in all. Rows, recordings and limits: `docs/web-weaknesses-rows.md`; what running them changed: `docs/web-weaknesses.md`, section 15.
+**Why.** Three reviewers tried to break everything built on the branch since P3a, and one more checked each finding: 63, nearly all by running them, and none was rejected. Each is fixed, or is a limit named in the docs. What mattered most is in `docs/web-weaknesses.md`, section 15, and `docs/new-cves.md`, section 13.
+
+- **A login that covers every path closes a finding only by the program's own 401** (`own_401` beside `login_covers_all` in a row). A proxy's 401 on `/` closed the finding of an Alertmanager whose API was still open.
+- **`diff` and `watch` go by the port numbers a scan stored.** `top-1000+checks` in two scans can stand for different ports: with another profile, or another version of Sussus. The same words then closed findings on ports nobody had asked. A resume with other checks is refused for the same reason (`check_ports` in `scan_info`).
+- **An answer of up to 1 MB is read, and its first 128 KB and last 32 KB are kept** (`MAX_VISIT_BODY`). Superset's page has what tells who the visitor is behind a language file of up to 700 KB. The rows still search 160 KB at most.
+- **The limit of two pages stays.** Where three would have told more (a Gitea with a login through GitHub, and OpenID), the answer is "cannot tell". Three pages would need the owner's yes.
+- **OpenBao has two rows of its own.** Its 2.0 and 2.1 were called Vault, and had Vault's findings.
+- **What the comparison knows and does not tell is stored too** (`decided` in `finding_steps`). Otherwise a CVE that the package list had decided was news the day the list was too old.
+- **A resumed scan is compared by what it had read when its findings were computed** (`matched_at` in `scan_info`).
+- **Schedules made before this with the profile `basic` or `infrastructure` must be confirmed again**, since the profile's ports changed. The refusal says how.
+
+### 60 more checks of recognised web programs, P3b and P3c (2026-12-28)
+
+**What.** 40 weaknesses in 29 development, operations and office programs, and 20 where anyone may make an account or read something that can be public on purpose. 93 checks for 54 programs, 150 in all. Rows, recordings and limits: `docs/web-weaknesses-rows.md`; what running them changed: `docs/web-weaknesses.md`, section 15.
 
 - **Registration and public pages are Info** (the owner's choice), so they do not change the mark for the host. TeamCity and File Browser are High: a new account there gets at what others have.
 - **Closed must be the program's own word.** A 401 or 403 on one path is a proxy's unless it carries a sign of the program. Alertmanager, Mailpit and Redis Insight have no such sign and therefore no safe answer.
-- **Closing the form does not close registration** in Gitea and Forgejo: their installers turn on registration with an OpenID as well. The row asks for both.
+- **Closing the form does not close registration** in Gitea and Forgejo: registration with an OpenID has a setting of its own, which older installers turned on. The row asks for both.
 - **Joomla's unfinished set-up is Critical**, not High as in the approved plan: its container images switch off the proof of access, and nothing shows which kind it is.
 - **Two more pages for each program and name** is a limit in the engine now (`MAX_ASKED` in `plugins/programs.py`), not only a property of the rows. A page that only a settled part of a condition is about is not asked for.
-- **The weekly job** starts 56 programs, 35 of them weak as they start.
+- **The weekly job** starts 57 images of 56 programs, 36 of them weak as they start.
 
 ### NVD gives programs new names (2026-12-27)
 
 **Why.** Under the names Sussus used, nginx had no CVE after February 2025, and MySQL none of the 155 that `oracle:mysql_server` got in a year. NVD had moved them, and Keycloak too. Nothing failed: a name without new CVEs looks like a program without new CVEs. The new names are in `discovery/cpe.py`.
 
-**`lab/realworld/names.py`** looks for the next one every week (job `names` in `realworld.yml`): the newest CVE under a program's names against the newest under names like them, that is the same words, or the same vendor and more words. It fails the job when such a name has gone on for 120 days longer. With the old names it finds all three; with today's, none of 95 programs has moved. It cannot see a move to a name with other words.
+**`lab/realworld/names.py`** looks for the next one every week (job `names` in `realworld.yml`): the newest CVE under a program's names against the newest under names like them, that is the same words, or the same vendor and more words. It fails the job when such a name has gone on for 120 days longer. With the old names it finds all three; with today's, none of 96 programs has moved. A move to a name with other words shows only when NVD has taken every older CVE along; that fails the job too.
 
 ### The default scan asks on the ports the checks are for (2026-12-28)
 

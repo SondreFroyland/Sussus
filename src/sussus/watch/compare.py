@@ -12,7 +12,7 @@ at a lower step (``steps.py``).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -157,11 +157,15 @@ class Read:
         return max(self.services, self.checks, self.login)
 
 
-def _stage(finding: Finding) -> _Stage:
-    if finding.plugin_id in _BY_LOGIN:
+def _stage(plugin_id: str, via: str) -> _Stage:
+    """The stage that read what a finding is made of."""
+    if plugin_id in _BY_LOGIN:
         return "login"
-    by_check = finding.via or finding.plugin_id not in MATCHED_PLUGIN_IDS
-    return "checks" if by_check else "services"
+    return "checks" if via or plugin_id not in MATCHED_PLUGIN_IDS else "services"
+
+
+def _stage_of(finding: Finding) -> _Stage:
+    return _stage(finding.plugin_id, finding.via)
 
 
 @dataclass(slots=True)
@@ -171,6 +175,7 @@ class _View:
     snapshot: ScanSnapshot
     read: Read
     facts: HostFacts
+    waits: Set[_Stage]  # read after the scan's findings were computed: left out of it
 
 
 @dataclass(slots=True)
@@ -193,6 +198,9 @@ class _Known:
     with_data: bool  # ... or its data was compared before now
     stored: dict[str, Stored]  # as the scan left them
     rows: dict[str, list[StepsRecord]] = field(default_factory=dict)
+
+    def has(self, finding_id: str) -> bool:
+        return finding_id in self.stored or finding_id in self.rows
 
     def told(self, finding_id: str, cve: str) -> Step:
         steps = (from_steps(row.steps).get(cve, Step.NONE) for row in self.rows.get(finding_id, ()))
@@ -262,6 +270,7 @@ def compare(
     silent: dict[str, datetime] = {}  # addresses a scan asked and got no answer from
     views: dict[str, list[_View]] = {}
     newest: dict[str, datetime] = {}
+    waiting: dict[tuple[str, _Stage], list[str]] = {}  # address and stage -> scans
     for scan in store.scans(engagement_id):
         info = store.scan_info(scan.id)
         started = when(scan.started_at) or now
@@ -275,23 +284,25 @@ def compare(
             for task in store.tasks(scan.id, "done")
             if task.stage == "discovery" and task.target not in read
         }
-        # A resumed scan reads on: the hosts it read after its findings were computed wait for
-        # the next time they are.
-        done = when(info.get("matched_at"))
-        later = {a for a, one in read.items() if done is not None and one.last > done}
-        if later:
+        # A resumed scan reads on: what it read after its findings were computed waits for the
+        # next time they are. What it had read of the same host before is compared.
+        late = _late(read, when(info.get("matched_at")))
+        for address, stages in late.items():
             out.unfinished[scan.id] = started
-            read = {address: one for address, one in read.items() if address not in later}
+            for stage in stages:
+                waiting.setdefault((address, stage), []).append(scan.id)
+        read = {a: one for a, one in read.items() if "services" not in late.get(a, ())}
         for address, one in read.items():
             newest[address] = max(one.services, newest.get(address, one.services))
-        if all(one.services < now - MAX_AGE for one in read.values()):
+        if not late and all(one.services < now - MAX_AGE for one in read.values()):
             continue
         snapshot = ScanSnapshot.from_store(store, scan.id)
         known[scan.id] = _known(store, snapshot, started, scan.id in watched)
         had |= {name for name, at in _scan_sources(info).items() if at}
         for host in snapshot.hosts:
             if host.address in read and read[host.address].services >= now - MAX_AGE:
-                view = _view(db, now, snapshot, host, read[host.address], memo)
+                waits = late.get(host.address, frozenset[_Stage]())
+                view = _view(db, now, snapshot, host, read[host.address], memo, waits)
                 views.setdefault(host.address, []).append(view)
                 start, count = out.scans.get(scan.id, (started, 0))
                 out.scans[scan.id] = (start, count + 1)
@@ -300,6 +311,7 @@ def compare(
         address: moment
         for address, moment in newest.items()
         if address not in views and silent.get(address, moment) <= moment
+        if (address, "services") not in waiting
     }
     out.missing = [name for name in out.never_synced if name in had]
     out.never_synced = [name for name in out.never_synced if name not in had]
@@ -310,6 +322,10 @@ def compare(
         _coverage(out, ordered[-1])
         _share_package_list(ordered)
         held = _fold_by_stage(ordered)
+        for key, it in held.items():  # what those scans told counts all the same
+            scans = waiting.get((address, _stage_of(it.finding)), ())
+            told = ((scan_id, key) for scan_id in scans if known[scan_id].has(key))
+            it.seen_in = tuple(dict.fromkeys((*it.seen_in, *told)))
         after = {
             one.finding.id
             for one in held.values()
@@ -363,6 +379,17 @@ def _read_at(store: EngagementStore, scan_id: str, fallback: datetime) -> dict[s
     return read
 
 
+def _late(read: Mapping[str, Read], done: datetime | None) -> dict[str, frozenset[_Stage]]:
+    """The stages of each host that were read after ``done``. The later ones go with the
+    port scan: a target is redone as a whole."""
+    late: dict[str, frozenset[_Stage]] = {}
+    for address, one in read.items():
+        stages = frozenset(s for s in _STAGES if done is not None and one.by(s) > done)
+        if stages:
+            late[address] = frozenset(_STAGES) if "services" in stages else stages
+    return late
+
+
 def _known(
     store: EngagementStore, snapshot: ScanSnapshot, started: datetime, watched: bool
 ) -> _Known:
@@ -383,16 +410,24 @@ def _known(
 
 
 def _view(
-    db: VulnDb, now: datetime, whole: ScanSnapshot, host: Host, read: Read, memo: Memo
+    db: VulnDb,
+    now: datetime,
+    whole: ScanSnapshot,
+    host: Host,
+    read: Read,
+    memo: Memo,
+    waits: Set[_Stage] = frozenset(),
 ) -> _View:
     address = host.address
-    components = [c for c in whole.components if c.host == address]
-    runs = [r for r in whole.check_runs if r.host == address]
-    record = whole.ssh_hosts.get(address)
+    checked = "checks" not in waits
+    components = [c for c in whole.components if checked and c.host == address]
+    runs = [r for r in whole.check_runs if checked and r.host == address]
+    record = whole.ssh_hosts.get(address) if "login" not in waits else None
     seen = [
         f
         for f in whole.findings
-        if f.host == address and not f.web_target and f.plugin_id not in MATCHED_PLUGIN_IDS
+        if checked and f.host == address and not f.web_target
+        if f.plugin_id not in MATCHED_PLUGIN_IDS
     ]
     derived = derive(
         db,
@@ -420,9 +455,14 @@ def _view(
         check_runs=[*(r for r in runs if r.plugin_id not in MATCHED_PLUGIN_IDS), *matched],
         ssh_hosts={} if record is None else {address: record},
         components=components,
-        programs=[p for p in whole.programs if p.host == address],
+        programs=[p for p in whole.programs if checked and p.host == address],
     )
-    return _View(snapshot, read, HostFacts.of(host, derived, components))
+    read = Read(
+        read.services,
+        checks=read.checks if checked else read.services,
+        login=read.login if "login" not in waits else read.services,
+    )
+    return _View(snapshot, read, HostFacts.of(host, derived, components), waits)
 
 
 def _ports(snapshot: ScanSnapshot) -> frozenset[int] | None:
@@ -445,7 +485,7 @@ def _fold_by_stage(views: list[_View]) -> dict[str, _Held]:
         key = tuple(id(view) for view in order)
         if key not in folded:
             folded[key] = _fold(order)
-        held |= {i: one for i, one in folded[key].items() if _stage(one.finding) == stage}
+        held |= {i: one for i, one in folded[key].items() if _stage_of(one.finding) == stage}
     return held
 
 
@@ -549,12 +589,13 @@ def _tell(
     if not items:
         return False
     history = _heard(held, judge, known)
+    scanned = known[view.snapshot.scan.id]
     if view.facts.decided_by_packages(finding):
-        fresh = [i for i in items if i.step > (history.get(i.cve) or _Heard()).scan]
+        # Kept with this scan, also when an older one has it: that is left out one day.
+        fresh = [i for i in items if i.step > scanned.told(finding.id, i.cve)]
         if fresh:
             out.decided[view.snapshot.scan.id, finding.id] = fresh
         return False
-    scanned = known[view.snapshot.scan.id]
     decision = decision_on(finding, decisions)
     updating = view.facts.updates_itself(finding)
     told: list[Told] = []
@@ -589,7 +630,7 @@ def _tell(
         still = decision is None or _still_told(decision, item, heard)
         (told if still else held_back).append(Told(item, why, at, heard.found or at, new, since))
     told.sort(key=lambda one: (not one.new, -one.item.step, one.item.cve))
-    scan_id, read = view.snapshot.scan.id, view.read.by(_stage(finding))
+    scan_id, read = view.snapshot.scan.id, view.read.by(_stage_of(finding))
     out.silenced += bool(held_back)
     if held_back and decision is not None and decision.state == "accepted_risk":
         out.accepted.append(Found(finding, scan_id, read, tuple(held_back)))
@@ -654,6 +695,8 @@ def _gone(
             said = row.data.get("finding", {})
             if said.get("host") != host or row.finding_id in there:
                 continue
+            if _stage(said.get("plugin_id", ""), said.get("via", "")) in view.waits:
+                continue
             if said.get("plugin_id") in _BY_LOGIN:
                 may_say = missing & (DISTRIBUTIONS | {"kev", "eol", "nvd", "cvelist"})
             else:
@@ -683,17 +726,26 @@ def _worst_first(found: Found) -> tuple[object, ...]:
 
 
 def told_before(
-    store: EngagementStore, engagement_id: str, old: str, new: str
+    store: EngagementStore, engagement_id: str, old: str, new: ScanSnapshot
 ) -> tuple[dict[str, dict[str, Step]], set[str]]:
     """What was told about each finding from scan ``old`` until scan ``new``, by scans and by
-    comparisons, and the findings that a comparison told about."""
+    comparisons, and the findings that a comparison told about.
+
+    What a host's package list decided was told to nobody. It counts as told only while the
+    new scan has no list to go by: with one it knows better, and the program may come from
+    somewhere else now."""
     known: dict[str, dict[str, Step]] = {}
     compared = set()
+    ended = {f.host for f in new.findings if f.plugin_id == OS_EOL_PLUGIN_ID}
+    listed = {host for host, one in new.ssh_hosts.items() if _package_list(one)} - ended
+    decides = {f.id for f in new.findings if f.host in listed}
     scans = [scan.id for scan in store.scans(engagement_id)]
     for scan_id in scans[scans.index(old) :]:
-        if scan_id != new:
+        if scan_id != new.scan.id:
             for row in store.steps(scan_id):
                 if row.why == FIRST:  # nobody told the operator more than a number
+                    continue
+                if row.why == DECIDED and row.finding_id in decides:
                     continue
                 if row.why not in (SCAN, DECIDED):
                     compared.add(row.finding_id)
@@ -701,6 +753,13 @@ def told_before(
                 for cve, step in from_steps(row.steps).items():
                     steps[cve] = max(step, steps.get(cve, Step.NONE))
     return known, compared
+
+
+def _package_list(login: Mapping[str, Any]) -> bool:
+    """``HostFacts.package_list`` of a stored login."""
+    matching = login.get("matching")
+    data = isinstance(matching, dict) and matching.get("data")
+    return bool(data and login.get("inventory_complete"))
 
 
 def told_by(store: EngagementStore, scan_id: str) -> dict[str, dict[str, Step]]:

@@ -110,7 +110,8 @@ A tool that calls every day must be right, or it is switched off.
   compared as on any other host: programs in containers, and packages from other repositories such as nginx.org or
   Grafana's own. When the distribution has reached its own end of life, its list no longer decides either. A scan that
   did not log in uses the list of another scan of the same host. What a list has decided is kept, and is no news later
-  either: not when the list is ninety days old, and not when its source is missing.
+  either: not when the list is ninety days old, and not when its source is missing. It is told when a newer list no
+  longer has the program, because it comes from nginx.org now for example.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
@@ -129,7 +130,9 @@ A tool that calls every day must be right, or it is switched off.
 - **A CVE that is taken back.** When a CVE is rejected or its versions are corrected, the match ends: it leaves the
   output, the report and the host's mark. When a whole source is missing, after the database was made again for
   example, nothing that came from it ends: the output says that the source was there before, and what it said stands.
-- **A scan that is resumed.** Hosts it read after its findings were computed wait until they are computed again.
+- **A scan that is resumed.** What it reads after its findings were computed waits until they are computed again. That
+  goes for each stage by itself: when the resume has got to the checks or the login of a host, what the port scan had
+  read of it before is still compared. What the scan told counts all the time.
 - **Old data.** After 90 days without a scan a host is no longer compared. That is said once in the list of notices and
   every time in the output.
 
@@ -318,6 +321,16 @@ the newer scan never asked. Those that mattered most:
   named.
 - A schedule told about a Critical that the host's own package list had decided.
 - When the scan that held the news passed 90 days, a newer scan made without a database was told all of it again.
+
+The fixes of that round were checked by three reviewers more, who had ten findings. Four were here:
+
+- A host that had been compared was left out as soon as a resume got to its checks or its login. With an older scan of
+  the host the same news came twice; without one, and with a resume that died, it never came.
+- An exploited package without an update, in a scan made before Sussus kept what was told, became news when that scan
+  passed 90 days. It is told by the first comparison now, as after any other scan.
+- A schedule was silent about a program that the package list had decided before, also after the program had been
+  replaced by one from another repository.
+- What the list had decided was not kept with a newer scan made without a login and a database.
 
 **Not covered.** When one distribution's source has never been fetched, its packages are not compared, and the output
 names the source under "Never fetched". It does not say which hosts that concerns.

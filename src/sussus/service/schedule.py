@@ -417,7 +417,7 @@ def _compare(
         comparison = None if old is None else diff_scans(old, new)
         urgency = None
         if previous is not None:
-            told, compared = told_before(store, eng.info.id, previous, scan_id)
+            told, compared = told_before(store, eng.info.id, previous, new)
             kept = "matching" in store.scan_info(previous)
             urgency = notice.Urgency(
                 told, told_by(store, scan_id), compared, decided_by(store, scan_id), kept

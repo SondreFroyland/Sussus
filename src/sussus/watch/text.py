@@ -21,6 +21,7 @@ RECENT = timedelta(days=7)  # an older reading gets its age beside the date
 _NAME, _PLACE = 30, 22
 _NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
 _NEW = "new: "  # before the new ones when more urgent, known ones are named
+_IS_NEW = " (new)"
 _PLACES = 5  # and hosts, in a notice
 
 type Lang = Literal["nb", "en"]
@@ -160,12 +161,12 @@ def _what(line: Line) -> str:
         return "no longer gets security updates" if ended else "a security update without a CVE"
     worst = [one for one in cves if one.item.step is cves[0].item.step]
     parts = []
+    mixed = line.new and not all(one.new for one in worst[:_NAMED])
     for one in worst[:_NAMED]:
         since = one.in_kev_since
         kev = "" if since is None else ", in KEV"
-        parts.append(
-            one.item.cve + kev + (f" since {day(since)}" if since and _dated(since) else "")
-        )
+        kev += f" since {day(since)}" if since and _dated(since) else ""
+        parts.append(one.item.cve + kev + (_IS_NEW if mixed and one.new else ""))
     if len(worst) > _NAMED:
         parts.append(f"{len(worst) - _NAMED} more")
     if less := len(cves) - len(worst):
@@ -190,7 +191,8 @@ def _line_text(line: Line, now: datetime, with_ids: bool) -> list[str]:
     places = line.places[0] + (f" and {len(line.places) - 1} more" if line.places[1:] else "")
     head = f"{line.step.name:<10} {_shorten(line.name, _NAME):<{_NAME}} {places:<{_PLACE}} "
     what = _what(line)
-    mark = " (new)" if line.new and _NEW not in what else ""
+    said = _NEW in what or _IS_NEW in what
+    mark = _IS_NEW if line.new and not said else ""
     out = [f"{head}{what}{mark}".rstrip()]
     age = (now - line.read).days
     seen = f"seen {day(line.read)}"
@@ -315,7 +317,8 @@ def _notes(c: Comparison) -> list[str]:
         more = f" and {len(old) - 10} more" if len(old) > 10 else ""
         notes.append(f"Not compared: {', '.join(sorted(old)[:10])}{more}.")
     for scan, start in c.unfinished.items():
-        notes.append(f"Not used: scan {scan} of {day(start)} was not finished.")
+        late = "what it read after its findings were computed is" if scan in c.scans else "it is"
+        notes.append(f"Scan {scan} of {day(start)} was not finished: {late} not used.")
     uncovered = []
     if c.versions_unread:
         uncovered.append(f"{c.versions_unread} program(s) without a version (only what enters KEV)")

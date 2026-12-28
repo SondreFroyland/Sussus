@@ -348,9 +348,9 @@ class Judge:
                 known[cve] = self.rated(cve)
         if stored is not None and not stored.cve:
             known[""] = Step.EXPLOITED
-        # Not findings of a scan, but its report said the first and counted the second.
-        unsaid = now.cve if now.plugin_id == NO_UPDATE_PLUGIN_ID else now.exploited_versions
-        known |= {cve: Step.EXPLOITED for cve in unsaid if in_kev_then(cve)}
+        # Its report counted these. A package without an update is told once, as after any
+        # other scan: see ``steps_of``.
+        known |= {cve: Step.EXPLOITED for cve in now.exploited_versions if in_kev_then(cve)}
         if stored is None and now.condition == "edition":
             # The scan knew the program's edition and ruled these out, but did not keep it.
             for cve in now.cve:

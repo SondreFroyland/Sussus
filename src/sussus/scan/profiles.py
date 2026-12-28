@@ -68,7 +68,7 @@ class ScanProfile(_Model):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     translations: Mapping[Literal["nb"], ProfileText] = Field(default_factory=dict)
-    ports: str = "top-1000"
+    ports: str = "top-1000+checks"  # as the default profile
     checks: CheckSelection = CheckSelection()
     skip_discovery: bool = False
     # Web application testing: the highest level this profile allows. The

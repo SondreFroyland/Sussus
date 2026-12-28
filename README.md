@@ -183,6 +183,7 @@ Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 ```sh
 sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
 sussus db status   # what is loaded, how old it is, and the source notices
+sussus db sync --watch               # then compare every stored scan with the new data
 ```
 
 The database holds public data only (CVE List, NVD, CISA KEV, EPSS,

@@ -400,13 +400,25 @@ class Ctx:
     async def http(
         self, method: str, path: str, *, max_body: int = 0, hostname: str | None = None
     ) -> HttpResponse:
-        assert method == "GET" and max_body <= MAX_PAGE
+        assert method == "GET" and max_body <= api.MAX_VISIT_BODY
         self.asked.append((hostname or "") + path)
         found = self.site.get((hostname or "") + path, answer(status=404))
         if isinstance(found, Exception):
             raise found
         url = self.origin.format(hostname or self.address) + path
         return HttpResponse(url, found.status, found.headers, found.body, False, None)
+
+
+async def test_the_end_of_a_long_answer_is_kept_and_its_middle_is_not() -> None:
+    whole = b"start" + b"x" * 300_000 + b"middle" + b"x" * 300_000 + b"end"
+    ctx = Ctx({"/": HttpResponse(URL, 200, (), whole, False, None)})
+    said = await WebVisit().ask(ctx, "/", None)  # type: ignore[arg-type]
+    assert said.truncated and len(said.body) == MAX_PAGE
+    assert said.body.startswith(b"start") and said.body.endswith(b"xend")
+    assert b"middle" not in said.body
+    short = Ctx({"/": HttpResponse(URL, 200, (), whole[:MAX_PAGE], False, None)})
+    kept = await WebVisit().ask(short, "/", None)  # type: ignore[arg-type]
+    assert (kept.body, kept.truncated) == (whole[:MAX_PAGE], False)
 
 
 def to(path: str) -> HttpResponse:
@@ -426,10 +438,10 @@ async def test_the_check_leaves_a_redirect_loop_and_moves_an_icon_once() -> None
 
 
 async def test_the_check_goes_by_the_start_page_when_the_rest_fails() -> None:
-    page = answer('<title>InfluxDB</title><link rel="icon" href="/i.png">')
+    page = answer('<title>Uptime Kuma</title><link rel="icon" href="/i.png">')
     ctx = Ctx({"/": page, "/i.png": ConnectionResetError()})
     (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
-    assert found.title == "InfluxDB recognised" and found.discriminator == "influxdb"
+    assert found.title == "Uptime Kuma recognised" and found.discriminator == "uptime kuma"
     assert ctx.asked == ["/", "/i.png"]
     # A server that sends an icon byte by byte runs into the client's deadline.
     slow = Ctx({"/": page, "/i.png": TimeoutError()})
@@ -763,10 +775,10 @@ async def test_a_version_path_without_an_answer_is_not_asked_for_again() -> None
 async def test_a_service_that_stops_answering_keeps_what_was_found() -> None:
     names = ("a.test", "b.test", "c.test")
     down = {f"{n}/": ConnectionResetError() for n in names}
-    ctx = Ctx({"/": answer("<title>InfluxDB</title>"), **down}, *names)
+    ctx = Ctx({"/": answer("<title>Uptime Kuma</title>"), **down}, *names)
     with pytest.raises(NoResult) as raised:
         await PLUGIN.run(ctx)  # type: ignore[arg-type]
-    assert [o.title for o in raised.value.observations] == ["InfluxDB recognised"]
+    assert [o.title for o in raised.value.observations] == ["Uptime Kuma recognised"]
     assert ctx.asked == ["/", "/favicon.ico", "a.test/", "b.test/"]
     assert raised.value.detail == (
         "asked by name: a.test (ConnectionResetError), b.test (ConnectionResetError), "
@@ -786,7 +798,7 @@ async def test_the_names_that_were_not_looked_at_are_a_gap(
     monkeypatch: pytest.MonkeyPatch, limit: str, value: object, said: str | None
 ) -> None:
     names = ("a.test", "b.test")
-    ctx = Ctx({f"{n}/": answer(f"<title>InfluxDB</title>{n}") for n in ("", *names)}, *names)
+    ctx = Ctx({f"{n}/": answer(f"<title>Uptime Kuma</title>{n}") for n in ("", *names)}, *names)
     monkeypatch.setattr(web_product if limit == "MAX_NAMES" else api, limit, value)
     with pytest.raises(NoResult) as raised:
         await PLUGIN.run(ctx)  # type: ignore[arg-type]

@@ -229,7 +229,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.10:3000/user/sign_up",
     "status": 200,
@@ -341,9 +341,9 @@
   },
   "checks": {
    "": {
+    "gitea-setup-open": "safe",
     "gitea-no-user": "setup",
-    "gitea-registration-open": "not_applicable",
-    "gitea-setup-open": "safe"
+    "gitea-registration-open": "not_applicable"
    }
   },
   "note": "Gitea 28.5.0, registration open and its only user is private: it says that it has none"

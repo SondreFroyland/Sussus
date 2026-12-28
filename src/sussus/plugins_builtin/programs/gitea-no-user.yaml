@@ -10,8 +10,8 @@ description: >-
   whether you have users.
 remediation: >-
   Create the administrator now, on the registration page or with "gitea admin user create --admin".
-  Then set DISABLE_REGISTRATION = true under [service] in app.ini if others are not meant to
-  register.
+  Then, if others are not meant to register, set DISABLE_REGISTRATION = true under [service] and
+  ENABLE_OPENID_SIGNUP = false under [openid] in app.ini, and restart.
 references:
   - https://docs.gitea.com/administration/config-cheat-sheet
   - https://docs.gitea.com/administration/command-line
@@ -23,12 +23,14 @@ nb:
     skjult profilen sin, så sjekk om du har brukere.
   remediation: >-
     Opprett administratoren nå, på registreringssiden eller med "gitea admin user create --admin".
-    Sett deretter DISABLE_REGISTRATION = true under [service] i app.ini hvis andre ikke skal kunne
-    registrere seg.
+    Skal ikke andre kunne registrere seg, setter du deretter DISABLE_REGISTRATION = true under
+    [service] og ENABLE_OPENID_SIGNUP = false under [openid] i app.ini, og starter på nytt.
 access: setup
 summary: Gitea lets anyone register and says that it has no users.
-# The second path asks for a page that is always empty: a page with users holds their names.
-ask: [/user/sign_up, "/api/v1/users/search?limit=1&page=100000"]
+# With the form closed the second path says whether registration with an OpenID is too. The last
+# one asks for a page that is always empty: a page with users holds their names. Only two of the
+# three are ever asked for.
+ask: [/user/sign_up, /user/openid/register, "/api/v1/users/search?limit=1&page=100000"]
 weak:
   - all
   - [status, 200]
@@ -44,6 +46,7 @@ safe:
     - [has, body, window.config]
     - [not, [has, body, 'name="retype"']]
     - [not, [has, body, /user/oauth2/]]
+    - [at, /user/openid/register, [status, 403, 404]]
   - - at
     - "/api/v1/users/search?limit=1&page=100000"
     - [all, [status, 200], [re, header, "(?m)^X-Total-Count: [1-9]"]]

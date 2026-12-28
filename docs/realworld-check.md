@@ -184,7 +184,7 @@ words. It fails when such a name has at least two CVEs in the last year and has 
 Sussus's own. The table names it. Then either add the name in `src/sussus/discovery/cpe.py`, after checking that its CVEs
 are for the same program with the same versions, or list it under `OTHER_PROGRAMS` in the script.
 
-Run on a real database (data of 2026-12-26): 95 programs, none has moved; with the names from before the correction it
+Run on a real database (data of 2026-12-26): 96 programs, none has moved; with the names from before the correction it
 finds all three. A move to a
 name with other words shows only when NVD has taken every older CVE along: then none is left under Sussus's names,
 and that fails the job as well.

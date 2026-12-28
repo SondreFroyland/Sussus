@@ -64,8 +64,8 @@ _HOST = re.compile(r"https?://(\[[^\]]+\]|[^/:?#]+)")
 MAX_PRODUCTS = 3
 MAX_NAMES = 10
 KNOWN_LOGIN = (
-    "It comes with a default password. Sussus does not try passwords. Check that the default "
-    "one was changed."
+    "It comes with a default password, at least in some versions. Sussus does not try "
+    "passwords. Check that the default one was changed."
 )
 
 

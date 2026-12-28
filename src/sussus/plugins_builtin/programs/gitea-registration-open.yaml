@@ -6,8 +6,9 @@ description: >-
   Gitea lets visitors ask for a new account, with a form or with an OpenID, an old way to log in
   through another website. An account can see what is open to all users, make repositories of its
   own, and run jobs on an Actions runner that the whole server shares. Gitea can still ask an
-  administrator or an e-mail to approve it, which the page does not show. Its container image leaves
-  the form open unless you close it.
+  administrator or an e-mail to approve it, which the page does not show. If Gitea has no users yet,
+  the first one to register becomes its administrator. Its container image leaves the form open
+  unless you close it.
 remediation: >-
   If it is not meant that way, set DISABLE_REGISTRATION = true under [service] and
   ENABLE_OPENID_SIGNUP = false under [openid] in app.ini, and restart. The first one closes the form
@@ -22,8 +23,9 @@ nb:
     Gitea lar besøkende be om en ny konto, med et skjema eller med en OpenID, en gammel måte å logge
     inn på via et annet nettsted. En konto kan se det som er åpent for alle brukere, lage egne
     repoer og kjøre jobber på en Actions-runner som hele serveren deler. Gitea kan likevel kreve
-    godkjenning av en administrator eller på e-post, og det viser ikke siden. Containeren til Gitea
-    lar skjemaet stå åpent til du stenger det.
+    godkjenning av en administrator eller på e-post, og det viser ikke siden. Har Gitea ingen
+    brukere ennå, blir den første som registrerer seg, administrator. Containeren til Gitea lar
+    skjemaet stå åpent til du stenger det.
   remediation: >-
     Er det ikke meningen, setter du DISABLE_REGISTRATION = true under [service] og
     ENABLE_OPENID_SIGNUP = false under [openid] i app.ini, og starter på nytt. Den første stenger

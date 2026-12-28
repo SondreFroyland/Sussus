@@ -15,7 +15,7 @@ from sussus.plugins_builtin.web_product import PLUGIN
 from sussus.scope.guard import OutOfScopeError
 from tests.helpers import NOW, FakeBackend, fast_limiter, make_guard, program_check
 
-ICON = '<title>InfluxDB</title><link rel="icon" href="{}">'
+ICON = '<title>Uptime Kuma</title><link rel="icon" href="{}">'
 
 
 async def asked(
@@ -152,7 +152,7 @@ async def test_a_host_in_scope_only_through_a_name_is_asked_by_name_too() -> Non
 async def test_the_checks_of_a_program_stay_at_the_address_it_was_seen_at() -> None:
     def site(request: httpx.Request) -> httpx.Response:
         if request.url.raw_path == b"/":
-            return httpx.Response(200, html=f"<title>InfluxDB</title>{request.headers['host']}")
+            return httpx.Response(200, html=f"<title>Uptime Kuma</title>{request.headers['host']}")
         return httpx.Response(302, headers={"location": "http://10.20.0.6/key"})
 
     backend = FakeBackend(dns={"www.lab.test": ["10.20.0.99"]}, handler=site)
@@ -160,7 +160,7 @@ async def test_the_checks_of_a_program_stay_at_the_address_it_was_seen_at() -> N
     net = GuardedNet(guard, fast_limiter(), backend, None)
     http = GuardedHttpClient(net, "test")
     row = program_check(
-        program="InfluxDB",
+        program="Uptime Kuma",
         ask=["/config", "HEAD /metrics"],
         weak=["any", ["status", 200], ["at", "HEAD /metrics", ["status", 200]]],
         safe=["status", 401],

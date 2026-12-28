@@ -197,7 +197,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.7:3000/user/sign_up",
     "status": 200,

@@ -5,28 +5,31 @@ severity: critical
 cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306, CWE-1188]
 description: >-
-  Node-RED's editor opens without a login. Anyone who reaches it can change the flows, and a flow
-  can run commands on the server. Node-RED is open like this until a login is written into its
-  settings file. It is also open with a login there, if the "default" user may write.
+  Node-RED's editor opens without a login. Anyone who reaches it can change the flows or install
+  nodes, and both can run commands on the server. Node-RED is open like this until a login is
+  written into its settings file. It is also open with a login there, if the "default" user may
+  write.
 remediation: >-
   Set adminAuth in settings.js with a user and a password hash from "node-red admin hash-pw", and
   restart. Leave out the "default" user, or give it "read" only: what it may do, everyone may do
-  without a login.
+  without a login. Then look through the flows and remove what you did not make, and change the
+  passwords and keys that the flows use.
 references:
   - https://nodered.org/docs/user-guide/runtime/securing-node-red
 nb:
   name: Node-RED ber ikke om innlogging
   description: >-
-    Redigeringssiden til Node-RED åpner uten innlogging. Den som når den, kan endre flytene, og en
-    flyt kan kjøre kommandoer på serveren. Node-RED står åpent slik til en innlogging er skrevet inn
-    i innstillingsfilen. Det er også åpent med innlogging der, hvis brukeren "default" har lov til å
-    skrive.
+    Redigeringssiden til Node-RED åpner uten innlogging. Den som når den, kan endre flytene eller
+    installere noder, og begge deler kan kjøre kommandoer på serveren. Node-RED står åpent slik til
+    en innlogging er skrevet inn i innstillingsfilen. Det er også åpent med innlogging der, hvis
+    brukeren "default" har lov til å skrive.
   remediation: >-
     Sett adminAuth i settings.js med en bruker og en passord-hash fra "node-red admin hash-pw", og
     start på nytt. Utelat brukeren "default", eller gi den bare "read": det den har lov til, har
-    alle lov til uten innlogging.
+    alle lov til uten innlogging. Se så gjennom flytene og fjern det du ikke har laget selv, og bytt
+    passordene og nøklene som flytene bruker.
 access: open
-summary: Node-RED lets a visitor who is not logged in change its flows.
+summary: Node-RED lets a visitor who is not logged in change its flows or install nodes.
 ask: /settings
 weak:
   - all
@@ -38,7 +41,7 @@ weak:
       - [json, user.anonymous, true]
       - - any
         - [json, user.permissions, "*"]
-        - [item, user.permissions, [json, "", "*", write, "*.write", flows.write]]
+        - [item, user.permissions, [json, "", "*", write, "*.write", flows.write, nodes.write]]
 # Its own 401, not that of a proxy in front of it.
 safe:
   - any

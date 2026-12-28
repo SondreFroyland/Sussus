@@ -197,7 +197,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.3:3000/user/sign_up",
     "status": 200,
@@ -246,7 +246,7 @@
    "path": "/user/openid/register",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-registration-open",
+   "check": "gitea-no-user",
    "response": {
     "url": "http://172.18.0.3:3000/user/openid/register",
     "status": 403,

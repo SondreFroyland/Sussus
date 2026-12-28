@@ -28,5 +28,5 @@ nb:
     sikkerhetskopi og starter på nytt. Fjern serveren hvis den ikke er i bruk.
 access: setup
 summary: Gogs sent the visitor to its installation page.
-weak: [all, [redirect, '/install$'], [has, set-cookie, i_like_gogs=]]
-safe: [all, [status, 200], [has, set-cookie, i_like_gogs=]]
+weak: [all, [redirect, '/install$'], [re, set-cookie, '(?m)^i_like_gog(s|its)=']]
+safe: [all, [status, 200], [re, set-cookie, '(?m)^i_like_gog(s|its)=']]

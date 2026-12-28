@@ -11,7 +11,8 @@ description: >-
 remediation: >-
   Upgrade n8n, and create the owner account when it asks for one. From n8n 1.0 the login can no
   longer be switched off. Until then let no one else reach it. If N8N_USER_MANAGEMENT_DISABLED is
-  set, you can also remove it, restart, and create the owner account.
+  set, you can also remove it, restart, and create the owner account. Then change the passwords and
+  keys that are stored in n8n, and remove workflows you did not make: others can have used them.
 references:
   - https://docs.n8n.io/deploy/host-n8n/configure-n8n/user-management
 nb:
@@ -25,7 +26,8 @@ nb:
     Oppgrader n8n, og opprett eierkontoen når programmet ber om det. Fra og med n8n 1.0 kan
     innloggingen ikke lenger slås av. Sørg for at ingen andre når serveren inntil da. Er
     N8N_USER_MANAGEMENT_DISABLED satt, kan du også fjerne den, starte på nytt og opprette
-    eierkontoen.
+    eierkontoen. Bytt deretter passordene og nøklene som er lagret i n8n, og fjern arbeidsflyter du
+    ikke har laget selv: andre kan ha brukt dem.
 access: open
 summary: n8n answered a visitor without a login, and says that it has none.
 ask: /rest/settings

@@ -26,12 +26,32 @@ nb:
     databasepassordet, og se etter databasebrukere du ikke har laget selv.
 access: open
 summary: phpMyAdmin says that a visitor who gave no password is logged in.
-weak: [all, [status, 200], [has, body, "logged_in:true,is_https:"]]
-# With a login in its settings that the database refuses it also says false: that is no answer.
+# A page is about one server. The list on the login page names the user that a server has in its
+# settings, and with auth_type "http" nothing says that there are others: then the second is asked.
+ask: "/index.php?server=2"
+weak:
+  - any
+  - [at, /, [all, [status, 200], [has, body, "logged_in:true,is_https:"]]]
+  - - all
+    - - at
+      - /
+      - - any
+        - [re, body, '  \([^<>]{1,200}\)</option>']
+        - [all, [status, 401], [has, body, 'auth_type:"http"']]
+    - [status, 200]
+    - [has, body, "logged_in:true,is_https:"]
 safe:
-  - all
-  - [has, body, "logged_in:false,is_https:"]
-  - - any
-    - [all, [status, 200], [has, body, 'name="pma_username"']]
-    - [all, [status, 401], [has, body, 'auth_type:"http"']]
+  - any
+  - - at
+    - /
+    - - all
+      - [status, 200]
+      - [has, body, "logged_in:false,is_https:"]
+      - [has, body, 'name="pma_username"']
+      - [not, [re, body, '  \([^<>]{1,200}\)</option>']]
+  - - all
+    - [at, /, [all, [status, 401], [has, body, 'auth_type:"http"']]]
+    - [status, 401]
+    - [has, body, 'auth_type:"http"']
+after_refusal: true
 secret: true

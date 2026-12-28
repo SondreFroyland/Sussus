@@ -229,7 +229,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.11:3000/user/sign_up",
     "status": 200,
@@ -341,9 +341,9 @@
   },
   "checks": {
    "": {
+    "gitea-setup-open": "safe",
     "gitea-no-user": "cannot_tell",
-    "gitea-registration-open": "cannot_tell",
-    "gitea-setup-open": "safe"
+    "gitea-registration-open": "cannot_tell"
    }
   },
   "note": "Gitea 28.5.0, no user; only people signed in at GitHub can register"

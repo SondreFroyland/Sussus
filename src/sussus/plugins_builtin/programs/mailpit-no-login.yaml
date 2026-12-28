@@ -32,4 +32,6 @@ weak: [all, [status, 200], [field, MessageRelay.Enabled]]
 # this path alone is that of a proxy.
 safe: null
 login_covers_all: {since: "0", unread: true}
+# "Unauthorised." up to 1.29.0.
+own_401: [all, [re, www-authenticate, '^Basic realm="Login"$'], [re, body, '^Unauthori[sz]ed\.\s*$']]
 secret: true

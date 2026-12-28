@@ -1,0 +1,151 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.14",
+ "hostnames": [],
+ "service": {
+  "port": 19999,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:19999/",
+    "status": 403,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "server",
+      "NetData Embedded HTTP Server v1.29.0"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:33:27 UTC"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "Mon, 28 Dec 2026 14:33:28 UTC"
+     ],
+     [
+      "content-length",
+      "44"
+     ]
+    ],
+    "body": "WW91IGFyZSBub3QgYWxsb3dlZCB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZS4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:19999/favicon.ico",
+    "status": 403,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "server",
+      "NetData Embedded HTTP Server v1.29.0"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:33:27 UTC"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "Mon, 28 Dec 2026 14:33:28 UTC"
+     ],
+     [
+      "content-length",
+      "44"
+     ]
+    ],
+    "body": "WW91IGFyZSBub3QgYWxsb3dlZCB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZS4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Netdata",
+     "1.29.0"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "netdata-no-login": "safe"
+   }
+  },
+  "note": "Netdata 1.29.0, dashboard allowed from localhost only"
+ }
+}

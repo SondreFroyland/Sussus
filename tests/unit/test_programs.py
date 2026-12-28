@@ -500,7 +500,7 @@ async def test_the_engine_stores_each_site_and_the_finding_names_its_own() -> No
     by_name = site(("/", answer("page", 200)), name="a.test", version="1.2")
     nothing = SiteSeen(None, [("/", answer(status=401))])
     ctx = Ctx({"a.test GET /api/auth": answer('{"valid": true}')})
-    row = check(**API, login_covers_all={"below": "2"})
+    row = check(**API, login_covers_all={"below": "2"}, own_401=["has", "body", "Example"])
     result = await scan(Recognises(nothing, by_name), [row], ctx)
     (finding,) = result.findings
     assert (finding.sites, finding.hostname) == (("a.test",), "a.test")
@@ -530,6 +530,26 @@ async def test_the_engine_stores_each_site_and_the_finding_names_its_own() -> No
         ("web-product", "ran"),
         ("example-no-login", "ran"),
     ]
+
+
+async def test_only_the_programs_own_401_covers_its_other_paths() -> None:
+    login = {"login_covers_all": {"below": "2"}, "own_401": ["re", "www-authenticate", "^Basic$"]}
+    checks = [check(**login), check(id="example-other", **API)]
+    own = SiteSeen("a.test", [("/", answer("x", 401, www_authenticate="Basic"))])
+    proxy = SiteSeen("b.test", [("/", answer("x", 401, www_authenticate='Basic realm="Lab"'))])
+    page = SiteSeen("c.test", [("/", answer("x", 200, www_authenticate="Basic"))])
+    result = await scan(Recognises(own, proxy, page), checks, Ctx())
+    assert [(p.site, p.login_covers_all) for p in result.programs] == [
+        ("a.test", ("example-no-login",)),
+        ("b.test", ()),
+        ("c.test", ()),
+    ]
+
+
+def test_a_login_that_covers_all_says_how_the_program_refuses() -> None:
+    for half in ({"login_covers_all": {"below": "2"}}, {"own_401": ["status", 401]}):
+        with pytest.raises(ValueError, match="go together"):
+            check(**half)
 
 
 async def test_what_web_product_saw_counts_when_it_ends_in_a_gap() -> None:
@@ -576,7 +596,7 @@ async def test_checks_that_take_too_long_end_in_a_gap_and_the_next_check_runs() 
 async def test_a_check_for_another_version_leaves_no_run_and_covers_nothing() -> None:
     seen = site(("/", answer("<title>Example</title>")), version="2.1")
     old = check(id="example-old", versions={"below": "2"})
-    covers = check(login_covers_all={"below": "2"})
+    covers = check(login_covers_all={"below": "2"}, own_401=["status", 401])
     result = await scan(Recognises(seen), [old, covers], Ctx())
     assert [r.plugin_id for r in result.checks] == ["web-product", "example-no-login"]
     (program,) = result.programs
@@ -642,7 +662,7 @@ def test_a_transcript_keeps_no_cookie_and_no_token_of_a_redirect() -> None:
 @pytest.mark.parametrize(
     ("changes", "said"),
     [
-        ({"ask": ["/a", "/b", "/c"]}, "at most 2"),
+        ({"ask": ["/a", "/b", "/c", "/d"]}, "at most 3"),
         ({"ask": "/"}, "not a path to ask for"),
         ({"ask": "POST /a"}, "not a path to ask for"),
         ({"ask": "/logout"}, "does not ask for"),

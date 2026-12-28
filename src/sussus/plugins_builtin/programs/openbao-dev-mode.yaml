@@ -1,0 +1,50 @@
+id: openbao-dev-mode
+program: OpenBao
+name: OpenBao seems to run in development mode
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+cwe: [CWE-1188]
+description: >-
+  OpenBao keeps its secrets in memory only. That is what its development mode does, which its own
+  documentation says must never be used in production: it is open from the start, normally uses no
+  encryption on the network, and loses everything at a restart. The root token can be easy to guess:
+  OpenBao's own examples set it to "root". The container image starts like this unless it is told
+  otherwise.
+remediation: >-
+  Start OpenBao with "bao server" (with the container image: the word "server" after its name) and a
+  configuration file that has storage on disk and TLS. Move the secrets there, and change those that
+  were kept here. If this is a test, make sure that only the machine itself can reach it.
+references:
+  - https://openbao.org/docs/concepts/dev-server/
+  - https://openbao.org/docs/commands/server/
+nb:
+  name: OpenBao ser ut til å kjøre i utviklingsmodus
+  description: >-
+    OpenBao holder hemmelighetene bare i minnet. Det gjør utviklingsmodusen, som OpenBaos egen
+    dokumentasjon sier aldri må brukes i produksjon: den er åpen fra start, bruker normalt ikke
+    kryptering på nettverket, og mister alt ved omstart. Root-tokenet kan være lett å gjette:
+    OpenBaos egne eksempler setter det til "root". Container-imaget starter slik hvis det ikke får
+    beskjed om noe annet.
+  remediation: >-
+    Start OpenBao med "bao server" (med container-imaget: ordet "server" etter navnet) og en
+    konfigurasjonsfil som har lagring på disk og TLS. Flytt hemmelighetene dit, og bytt dem som lå
+    her. Er dette en test, må du sørge for at bare maskinen selv når den.
+access: open
+summary: OpenBao says that it keeps its secrets in memory only.
+ask: /v1/sys/seal-status
+weak:
+  - all
+  - [status, 200]
+  - [json, storage_type, inmem, inmem_ha, inmem_transactional, inmem_transactional_ha]
+# Development mode has one key. It can also store on disk: the container image of 2.1 started
+# without "server" does, if its configuration names a folder. So another storage alone is not enough.
+safe:
+  - all
+  - [status, 200]
+  - [field, storage_type]
+  - [field, t]
+  - - not
+    - [json, storage_type, inmem, inmem_ha, inmem_transactional, inmem_transactional_ha]
+  - [not, [json, t, 1]]
+unless: [openbao-not-initialised]
+confidence: probable

@@ -17,7 +17,7 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Protocol
 
@@ -274,7 +274,11 @@ class SiteSeen:
     same_as: SiteSeen | None = None
 
 
-MAX_VISIT_BODY = 131072
+MAX_VISIT_BODY = 1024 * 1024
+# Kept of a longer answer. Superset 3 and 4 write a whole language file into their page, and
+# what tells who the visitor is comes after it.
+VISIT_BODY_START = 128 * 1024
+VISIT_BODY_END = 32 * 1024
 # After these, nothing more is asked of the service. Three failures in a row are one trip
 # of the host's circuit breaker; the plugin timeout is 60 seconds.
 MAX_VISIT_FAILURES = 2
@@ -299,6 +303,10 @@ class WebVisit:
         self.failures += 1
         answer = await ctx.http(method, path, max_body=MAX_VISIT_BODY, hostname=name)
         self.failures = 0
+        body = answer.body
+        if len(body) > VISIT_BODY_START + VISIT_BODY_END:
+            body = body[:VISIT_BODY_START] + body[-VISIT_BODY_END:]
+            answer = replace(answer, body=body, truncated=True)
         return answer
 
     def enough(self) -> str:

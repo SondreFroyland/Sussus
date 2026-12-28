@@ -486,7 +486,9 @@ def _program_gone(
         if not now:
             return not_retested("site_not_asked", where)
         covers = {check for p in before for check in p.login_covers_all}
-        if f.plugin_id in covers and all(p.status == 401 and not p.program for p in now):
+        if f.plugin_id in covers and all(
+            p.status == 401 and not p.program and f.plugin_id in p.login_covers_all for p in now
+        ):
             reason = "login_required"
             continue
         program = next((p.program for p in before if f.plugin_id in p.checks), "")
@@ -662,10 +664,11 @@ def certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host:
     except PlanError:
         return False
     # A port list names TCP ports only: it says nothing about a UDP service.
-    if f.proto == "tcp" and (
-        f.port in spec.ports or f.port in _port_numbers(new.info, new_host.engine)
-    ):
+    numbers = _port_numbers(new.info, new_host.engine)
+    if f.proto == "tcp" and (f.port in spec.ports or f.port in numbers):
         return True
+    if f.proto == "tcp" and (numbers or spec.checks):
+        return False  # the same words can stand for another list: "+checks" follows the checks
     if old_raw.strip().lower() != new_raw.strip().lower():
         return False
     # Per host, not the scan record's engine: a resume can switch engines, and

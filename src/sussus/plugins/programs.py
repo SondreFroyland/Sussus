@@ -70,6 +70,7 @@ PRODUCT_CHECK = "web-product"  # recognises the programs; the checks here depend
 START = "/"
 # Paths the checks of one program may ask for at one name, besides what web-product asks for.
 MAX_ASKED = 2
+MAX_NAMED = 3  # and that one row may name: an answer can decide which it needs next
 _STOP = (OutOfScopeError, AuditError, PermitError, HostDegradedError)
 _PLACE = re.compile(r"(?:HEAD )?(/.*)")
 
@@ -331,7 +332,7 @@ class ProgramSpec(BaseModel):
     summary: Annotated[str, StringConstraints(min_length=10, max_length=300)]
     # What is asked for besides the start page, the first being what the conditions are
     # about unless they say ``at``. "HEAD /path" for a HEAD.
-    ask: tuple[str, ...] = Field(default=(), max_length=MAX_ASKED)
+    ask: tuple[str, ...] = Field(default=(), max_length=MAX_NAMED)
     weak: list[Any]
     safe: list[Any] | None  # null: no closed state exists, or none that can be trusted
     # Checks that must not have found the program weak: they say the same, or say more.
@@ -347,6 +348,9 @@ class ProgramSpec(BaseModel):
     # The program's login covers every path, in these versions. A 401 on the start page
     # then says that it was turned on, though nothing names the program any more.
     login_covers_all: Versions | None = None
+    # How the program itself refuses on the start page. Any other 401 is that of a proxy, which
+    # can leave the other paths open.
+    own_401: list[Any] | None = None
 
     @field_validator("ask", mode="before")
     @classmethod
@@ -370,6 +374,10 @@ class ProgramSpec(BaseModel):
         for condition in (self.weak, self.safe):
             if condition is not None:
                 _check_condition(condition, (START, *self.ask))
+        if self.own_401 is not None:
+            _check_condition(self.own_401, (START,))
+        if (self.own_401 is None) != (self.login_covers_all is None):
+            raise ValueError("login_covers_all and own_401 go together")
         if self.safe is not None and self.safe == self.weak:
             raise ValueError("weak and safe are the same")
         return self
@@ -626,9 +634,21 @@ def programs_seen(
     """What the store keeps of one site: a record for each program, or one that says none
     was recognised. A check that was not reached cannot tell."""
     checks, out = list(checks), []
+    status = site.pages[-1][1].status
+    # Where nothing names a program: those that would refuse a visitor with just this answer.
+    refused = tuple(
+        c.meta.id
+        for c in checks
+        if c.spec.own_401 and status == 401 and judge(c.spec.own_401, _View(site))
+    )
     for program in site.programs or (ProgramAt(""),):
         results = judged.get((id(site), program.name), {})
         missed = [c.meta.id for c in checks if c.spec.program == program.name]
+        covered = tuple(
+            key
+            for key, one in results.items()
+            if (covers := one.check.spec.login_covers_all) and covers.hold(program.version)
+        )
         out.append(
             ProgramSeen(
                 host=host,
@@ -638,14 +658,10 @@ def programs_seen(
                 program=program.name,
                 product=program.product,
                 version=program.version,
-                status=site.pages[-1][1].status,
+                status=status,
                 checks=dict.fromkeys(missed, Outcome.UNCLEAR.value)
                 | {key: one.outcome.value for key, one in results.items()},
-                login_covers_all=tuple(
-                    key
-                    for key, one in results.items()
-                    if (covers := one.check.spec.login_covers_all) and covers.hold(program.version)
-                ),
+                login_covers_all=covered if program.name else refused,
             )
         )
     return out

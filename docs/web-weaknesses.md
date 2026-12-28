@@ -258,8 +258,8 @@ have no safe answer, so their finding closes only when the scanner can no longer
 
 **One new rule in `diff`.** When you turn on a login in Alertmanager, Mailpit or Syncthing 1.23, every page answers
 401. Sussus then no longer recognises the program, and the finding would stay "not re-tested" for ever. For these
-three only, a 401 on the start page at the same port and name closes it. For other programs a 401 there proves
-nothing: a proxy can guard the pages and leave the API open. Traefik with a login is no longer recognised either.
+three only, a 401 on the start page at the same port and name closes it, when its words are the ones that program
+uses. Any other 401 proves nothing: a proxy can guard the pages and leave the API open. Traefik with a login is no longer recognised either.
 Its finding stays "not re-tested", and the report says that the start page no longer shows the program.
 
 ## 8. The rules in ARCHITECTURE section 2
@@ -438,9 +438,11 @@ listed under "Limits". The worst:
 - The weekly job said "ok" for a program whose closed state its check no longer understood.
 
 **What a scan leaves behind.** Before and after ten rounds of requests, the files and tables of the programs marked C
-were the same, but for these: Heimdall makes a session file for each request, and logs it. A Nextcloud that was
-never installed but has a complete `config/autoconfig.php` installs itself at the first visit by anyone, a scan
-included (read, not run). A scan adds about 9 KB to the traffic statistics of a Plex whose network needs no login.
+were the same, but for these: Heimdall makes a session file for each request, and logs it. A Nextcloud or an ownCloud
+that was never installed but has a complete `config/autoconfig.php` installs itself at the first visit by anyone, a scan
+included. A Cacti 1.2 whose login method is still `None`, which 1.2 no longer has, turns its login on at the first visit
+and empties the administrator's password (read, not run). A scan adds about 9 KB to the traffic statistics of a Plex
+whose network needs no login.
 
 **Limits:**
 
@@ -467,10 +469,10 @@ and not used. Portainer ran without the Docker socket. Versions between those th
 
 ## 15. P3b and P3c as built (2026-12-28)
 
-**58 more checks**: 38 weaknesses in 28 development, operations and office programs, and 20 where anyone may make an
-account or read something that can be public on purpose. That makes 91 checks for 53 programs. The rows are in
-[`web-weaknesses-rows.md`](web-weaknesses-rows.md), and were made in the same way as those of P3a: 601 recordings now,
-393 more than before.
+**60 more checks**: 40 weaknesses in 29 development, operations and office programs, and 20 where anyone may make an
+account or read something that can be public on purpose. That makes 93 checks for 54 programs. The rows are in
+[`web-weaknesses-rows.md`](web-weaknesses-rows.md), and were made in the same way as those of P3a: 654 recordings now,
+446 more than before.
 
 **Different from the plan:**
 
@@ -482,12 +484,16 @@ account or read something that can be public on purpose. That makes 91 checks fo
   as well.
 - **FreshRSS and Calibre-Web** (P3a and P3b) said "cannot tell" when anyone may read them. The rows of P3c say that part
   now, so the login and the set-up are called what they are.
+- **OpenBao has the two rows of Vault.** The plan had none for it. OpenBao 2.0 and 2.1 were called Vault and got them
+  that way, and would have lost them when they got their right name.
+- **Sussus reads up to 1 MB of a page** instead of 128 KB, and keeps the first 128 KB and the last 32 KB of it. Superset
+  writes a language file into its page before the part that tells who the visitor is.
 
 **The first drafts were wrong here too.** The worst:
 
 | Program | The draft said | In fact |
 |---|---|---|
-| Gitea and Forgejo with the form for new accounts closed | closed | open: their installers also turn on registration with an OpenID, and a stranger made an account that way |
+| Gitea and Forgejo with the form for new accounts closed | closed | open: registration with an OpenID has a setting of its own, which older installers turned on, and a stranger made an account that way |
 | Gitea with no user, where GitHub logs people in | closed | the first of them becomes administrator: now "cannot tell" |
 | n8n in preview mode, without an owner | closed | open: it says that its set-up is done all the same |
 | Vault in development mode with a folder as its storage | closed | nothing can be told: it looks like any small Vault |
@@ -498,6 +504,25 @@ account or read something that can be public on purpose. That makes 91 checks fo
 | File Browser behind a login proxy, with registration on | open | an account made there cannot log in |
 | Superset with LDAP and registration on | open | closed: there is no form |
 | FreshRSS where anyone may read, with registration on | cannot tell | open: that page has no link to the form, so the form is asked for |
+
+**Reviewed (2026-12-28).** Three reviewers went through the rows, their texts and the engine, and one more checked each
+of their 36 findings, nearly all by running the program. Each led to a change, or to a limit named in the rows file. The
+states they found are recordings now. Those that mattered most:
+
+- FreshRSS whose web server or proxy names one user for everyone was called closed, while every visitor was
+  administrator.
+- phpMyAdmin with several servers was called closed when only the first one asked for a login.
+- A Gitea before 1.14 that was never set up was called safe.
+- A 401 from a proxy on the start page closed the finding of Alertmanager, Mailpit and Syncthing, also when the API was
+  still open.
+- WordPress behind a proxy that sends visitors of `/wp-admin/` to its own login, or answers 404, was called open.
+- Superset 3 and 4 always gave "cannot tell", and no version.
+- Advice left a stranger's way in after it was followed: InfluxDB 1's administrator, FreshRSS's user, Alertmanager's
+  silences. For ActiveMQ it named a version with a hole that is being used.
+- The page of an ownCloud can show two passwords, and `--record-dir` kept them.
+
+One thing stays as approved: a role for visitors in Superset that may write is still Info, as every page that can be
+public on purpose. The check cannot tell how much a right allows, and its text says so now.
 
 **Limits** are in the rows file, under each part. The ones that matter most: a program in a sub folder is asked at the
 root only; TeamCity that was left halfway through its first start, Keycloak before 26.1 and a Vault without its web

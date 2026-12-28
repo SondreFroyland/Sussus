@@ -233,7 +233,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.9:81/user/sign_up",
     "status": 200,
@@ -333,9 +333,9 @@
   },
   "checks": {
    "": {
+    "gitea-setup-open": "safe",
     "gitea-no-user": "cannot_tell",
-    "gitea-registration-open": "sign_up",
-    "gitea-setup-open": "safe"
+    "gitea-registration-open": "sign_up"
    }
   },
   "note": "Gitea 1.20.0 without a user, behind a proxy that asks for a login on /api/ only"

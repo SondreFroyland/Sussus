@@ -39,7 +39,17 @@ ask: /wp-admin/
 weak:
   - all
   - [at, /, [redirect, '/wp-admin/(setup-config|install)\.php(\?|$)']]
-  - [not, [status, 401, 403]]
+  # Where the start page led to setup-config.php, that page itself: a proxy can refuse it. Sussus
+  # does not follow the redirect to install.php, which is then the last answer.
+  - - at
+    - /
+    - - any
+      - [status, 200]
+      - [re, location, '^[^?]{0,300}/wp-admin/(setup-config|install)\.php(\?|$)']
+  - - any
+    - [re, location, '/wp-admin/(setup-config|install)\.php(\?|$)']
+    # In a sub folder the path at the root is not WordPress's.
+    - [at, /, [redirect, '^/[^?]{1,200}/wp-admin/(setup-config|install)\.php(\?|$)']]
 # All of these come from a WordPress that has found its tables. The last is its own address: asked
 # by another name it sends the visitor there.
 safe:

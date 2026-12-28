@@ -33,6 +33,10 @@ safe:
   - all
   - [not, [redirect, '/core/install\.php']]
   - [not, [re, location, '/core/install\.php']]
+  # Left at its last page, where the administrator is made, the installer has made a site that is
+  # still called "Drupal" and has the page "Welcome!", or no page. In 10.1 anyone could go on there.
+  - [re, title, '.']
+  - [not, [re, title, '\| Drupal$']]
   - - any
     - [has, generator, Drupal]
     - [re, header, "(?m)^X-Generator: Drupal"]

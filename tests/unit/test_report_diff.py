@@ -222,6 +222,18 @@ class TestCoverageRules:
             )
             assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
 
+    def test_the_same_words_can_stand_for_another_list(self) -> None:
+        """The ports of ``+checks`` follow the checks, and Nmap's list its version."""
+        for words, numbers in (
+            ("top-1000+checks", None),
+            ("top-1000+checks", {"nmap": "1,3-4"}),
+            ("top-1000", {"nmap": "1,3-4"}),
+        ):
+            info = {"checks_enabled": True, "ports": words, "port_numbers": numbers}
+            old = snapshot("old", findings=[finding()], info=info)
+            entry = gone(old, snapshot("new", hosts=[host(22)], info=info))
+            assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
     def test_port_gone_without_port_info_is_not_retested(self) -> None:
         old = snapshot("old", findings=[finding()], info={"checks_enabled": True})
         new = snapshot("new", hosts=[host(22)], info={"checks_enabled": True})
@@ -1103,18 +1115,21 @@ def test_a_program_weakness_closes_only_by_its_own_answer_at_its_own_name(
 
 
 @pytest.mark.parametrize(
-    ("status", "program", "change", "reason"),
+    ("status", "program", "own", "change", "reason"),
     [
-        (401, "", Change.CLOSED, "login_required"),
-        (403, "", Change.NOT_RETESTED, "program_not_seen"),  # a proxy or an address list
-        (401, "Grafana", Change.NOT_RETESTED, "program_not_seen"),
+        (401, "", (CHECK,), Change.CLOSED, "login_required"),
+        # A proxy's 401 on the start page can leave the program's other paths open.
+        (401, "", (), Change.NOT_RETESTED, "program_not_seen"),
+        (401, "", ("other-no-login",), Change.NOT_RETESTED, "program_not_seen"),
+        (403, "", (), Change.NOT_RETESTED, "program_not_seen"),
+        (401, "Grafana", (), Change.NOT_RETESTED, "program_not_seen"),
     ],
 )
-def test_a_login_that_covers_every_path_closes_by_a_401(
-    status: int, program: str, change: Change, reason: str
+def test_a_login_that_covers_every_path_closes_by_the_programs_own_401(
+    status: int, program: str, own: tuple[str, ...], change: Change, reason: str
 ) -> None:
     before = seen(version="1.23.1", checks={CHECK: "open"}, login_covers_all=(CHECK,))
-    entry = program_entry(before, seen(program=program, status=status))
+    entry = program_entry(before, seen(program=program, status=status, login_covers_all=own))
     assert (entry.change, entry.reason) == (change, reason)
 
 
@@ -1139,8 +1154,10 @@ def test_a_weakness_at_two_names_closes_when_both_say_so(
     ]
     now = []
     for site, said in (("a.test", a), ("b.test", b)):
-        if said in ("login", "gone"):
-            now.append(seen(site, program="", status=401 if said == "login" else 502))
+        if said == "login":
+            now.append(seen(site, program="", status=401, login_covers_all=(CHECK,)))
+        elif said == "gone":
+            now.append(seen(site, program="", status=502))
         elif said is not None:
             now.append(seen(site, checks={CHECK: said}))
     entry = programs_entry(before, *now)

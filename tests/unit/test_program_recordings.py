@@ -42,6 +42,12 @@ CHECKS = [plugin for plugin in PLUGINS.values() if isinstance(plugin, ProgramChe
 RECORDINGS = sorted(FIXTURES.glob("*.json"))
 DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in RECORDINGS}
 SECRET = re.compile(rb"(?i)api_?key\W{1,8}(?!0{32})[0-9a-f]{32}")
+# What was made for one visitor or tells about the machine they were recorded on.
+LEFT = re.compile(
+    rb"phc_[A-Za-z0-9]{20}|-fc-v\d|Intel\(R\) Xeon"
+    rb"|\"theme_token\":\"(?!removed)|name=\"_signup_form\" value=\"(?!removed)"
+    rb"|\"(?:uid|guid|machine_guid|mg|nd)\"\s*:\s*\"(?!0{8}-)[0-9a-f]{8}-?[0-9a-f]{4}"
+)
 
 
 def said() -> dict[str, set[str]]:
@@ -107,7 +113,13 @@ def test_the_checks_are_of_programs_that_are_recognised_and_ask_for_little() -> 
         assert spec.program in known, spec.id
         of_program = {c.meta.id for c in CHECKS if c.spec.program == spec.program}
         assert set(spec.unless) <= of_program
-    # As many as the owner approved (docs/web-weaknesses.md, section 4), for each name.
+    # As many as the owner approved (docs/web-weaknesses.md, section 4), for each name. The
+    # rows of these name three together: the engine then leaves one out ("cannot tell").
+    paths: dict[str, set[str]] = {}
+    for check in CHECKS:
+        paths.setdefault(check.spec.program, set()).update(check.spec.ask)
+    more = {program for program, asked in paths.items() if len(asked - {START}) > MAX_ASKED}
+    assert more == {"Forgejo", "Gitea", "WordPress"}
     assert MAX_ASKED == MAX_VERSION_PATHS == 2
     for path, data in DATA.items():
         asked = Counter(e.get("hostname", "") for e in data["events"] if e.get("check"))
@@ -146,6 +158,7 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "drupal-registration-open",
             "freshrss-registration-open",
             "node-red-public-read",
+            "phpmyadmin-no-login",
             "pi-hole-5-no-password",
             "pi-hole-no-password",
             "teamcity-guest-login",
@@ -166,6 +179,7 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "gitea-no-user",
             "glpi-setup-open",
             "joomla-setup-open",
+            "openbao-dev-mode",
             "plex-no-login",
             "roundcube-installer-open",
             "vault-dev-mode",
@@ -192,6 +206,7 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "grafana-anonymous-admin",
             "grafana-anonymous-read",
             "grafana-registration-open",
+            "jupyter-no-login",
             "keycloak-master-registration-open",
             "keycloak-no-admin",
             "mailpit-no-login",
@@ -199,6 +214,7 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "netdata-no-login",
             "nextcloud-setup-open",
             "nexus-anonymous-read",
+            "owncloud-setup-open",
             "phpmyadmin-no-login",
             "plex-no-login",
             "plex-unclaimed",
@@ -229,7 +245,9 @@ def test_the_recordings_hold_no_keys() -> None:
     for path, data in DATA.items():
         for event in data["events"]:
             response = event.get("response", {})
-            assert not SECRET.search(base64.b64decode(response.get("body", ""))), path.name
+            body = base64.b64decode(response.get("body", ""))
+            assert not SECRET.search(body), path.name
+            assert (left := LEFT.search(body)) is None, f"{path.name}: {left and left[0]!r}"
             for name, value in response.get("headers", ()):
                 if name.lower() == "set-cookie":
                     assert re.match(r"[^=]+=removed(;|$)", value), path.name

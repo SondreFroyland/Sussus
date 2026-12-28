@@ -4,8 +4,9 @@ name: Superset gives visitors without a login some rights
 severity: info
 description: >-
   Superset has a role for visitors who are not logged in, normally called Public. On this server it
-  has been given rights. That is how a dashboard is made public. Which data a visitor can read
-  depends on the rights, and Sussus does not list them.
+  has been given rights. A public dashboard needs a few. A role like Alpha lets every visitor read
+  all data that Superset is connected to. Which data a visitor can read depends on the rights, and
+  Sussus does not list them.
 remediation: >-
   Look at the role Public under Security > List Roles, and take away what is not meant for everyone.
   Look in superset_config.py too. PUBLIC_ROLE_LIKE copies rights into the role, and they stay there
@@ -16,8 +17,9 @@ nb:
   name: Superset gir besøkende uten innlogging noen rettigheter
   description: >-
     Superset har en rolle for besøkende som ikke er logget inn, og den heter vanligvis Public. På
-    denne serveren har den fått rettigheter. Slik gjøres et dashbord offentlig. Hvilke data en
-    besøkende kan lese, avhenger av rettighetene, og Sussus lister dem ikke.
+    denne serveren har den fått rettigheter. Et offentlig dashbord trenger noen få. En rolle som
+    Alpha lar alle besøkende lese alle data Superset er koblet til. Hvilke data en besøkende kan
+    lese, avhenger av rettighetene, og Sussus lister dem ikke.
   remediation: >-
     Se på rollen Public under Security > List Roles, og ta bort det som ikke er ment for alle. Se
     også i superset_config.py. PUBLIC_ROLE_LIKE kopierer rettigheter inn i rollen, og de blir der

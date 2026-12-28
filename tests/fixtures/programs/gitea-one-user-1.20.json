@@ -197,7 +197,7 @@
    "path": "/user/sign_up",
    "headers": {},
    "follow_redirects": false,
-   "check": "gitea-no-user",
+   "check": "gitea-setup-open",
    "response": {
     "url": "http://172.18.0.11:3000/user/sign_up",
     "status": 200,
@@ -305,9 +305,9 @@
   },
   "checks": {
    "": {
+    "gitea-setup-open": "safe",
     "gitea-no-user": "safe",
-    "gitea-registration-open": "sign_up",
-    "gitea-setup-open": "safe"
+    "gitea-registration-open": "sign_up"
    }
   },
   "note": "Gitea 1.20.0, installed on its installation page with an administrator, registration open"

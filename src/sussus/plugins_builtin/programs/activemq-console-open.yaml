@@ -2,28 +2,32 @@ id: activemq-console-open
 program: Apache ActiveMQ
 name: ActiveMQ's web console asks for no login
 severity: critical
-cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:L
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306]
 description: >-
   ActiveMQ's web console opens without a login. Anyone who reaches it can read, send and delete the
-  messages in every queue, and so give orders to the programs that act on them.
+  messages in every queue, and so give orders to the programs that act on them. In versions before
+  6.2.6 and 5.19.7 they can also run commands on the server.
 remediation: >-
   Turn the login on again in conf/jetty.xml: set "authenticate" to true in both places, and restart.
   Change the passwords in conf/users.properties (older versions: conf/jetty-realm.properties), since
   the default ones are known to everyone. Where only the machine itself needs the console, set
-  "host" in jetty.xml to 127.0.0.1, or publish the container's port on 127.0.0.1 only.
+  "host" in jetty.xml to 127.0.0.1, or publish the container's port on 127.0.0.1 only. Upgrade to
+  the newest version as well.
 references:
   - https://activemq.apache.org/components/classic/documentation/web-console
 nb:
   name: Webkonsollen til ActiveMQ ber ikke om innlogging
   description: >-
     Webkonsollen til ActiveMQ åpner uten innlogging. Den som når den, kan lese, sende og slette
-    meldingene i alle køer, og kan slik gi ordre til programmene som handler på dem.
+    meldingene i alle køer, og kan slik gi ordre til programmene som handler på dem. I versjoner før
+    6.2.6 og 5.19.7 kan de også kjøre kommandoer på serveren.
   remediation: >-
     Slå på innloggingen igjen i conf/jetty.xml: sett "authenticate" til true begge steder, og start
     på nytt. Bytt passordene i conf/users.properties (eldre versjoner: conf/jetty-realm.properties),
     for standardpassordene kjenner alle. Der bare maskinen selv trenger konsollen, setter du "host"
-    i jetty.xml til 127.0.0.1, eller publiserer porten til containeren bare på 127.0.0.1.
+    i jetty.xml til 127.0.0.1, eller publiserer porten til containeren bare på 127.0.0.1. Oppgrader
+    også til nyeste versjon.
 access: open
 summary: ActiveMQ opened its web console without a login.
 # Not /admin/: 6.1.0 as shipped answers that without a login, and this with one.

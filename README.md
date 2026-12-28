@@ -18,7 +18,7 @@ Sussus detects and reports; it never exploits.
 
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
-database, 148 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+database, 150 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
 and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`),
 a terminal wizard (`sussus new`) and web application testing in three levels
 (crawl, inert probes, form submission; see below). How each acceptance
@@ -209,11 +209,11 @@ distributions back-port fixes without changing the version. Sources:
 
 Nmap names servers such as nginx, but not the program behind them. The check
 `web-product` recognises programs from their start page (Grafana, Nextcloud, a
-router's login page) with a library of about 3,500 recognisers and, for 46 of
+router's login page) with a library of about 3,500 recognisers and, for 50 of
 them, reads the version that the program gives to anyone;
 [docs/web-products.md](docs/web-products.md).
 
-For 53 programs, 91 checks then look for a login that is off or missing and for a set-up
+For 54 programs, 93 checks then look for a login that is off or missing and for a set-up
 nobody finished: a Sonarr or Node-RED open to everyone, a Portainer or Gitea whose first
 visitor becomes administrator. Where anyone may make an account, or read something that is
 often public on purpose, the report has a note about it. They read the

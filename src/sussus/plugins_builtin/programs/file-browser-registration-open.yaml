@@ -2,7 +2,7 @@ id: file-browser-registration-open
 program: File Browser
 name: Anyone can make an account in File Browser
 severity: high
-cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N
+cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306]
 description: >-
   File Browser's login page lets a visitor make an account. As it is delivered, this is off. Unless
@@ -10,7 +10,8 @@ description: >-
   owner, and can change and delete them. The page does not show whether that is set.
 remediation: >-
   Turn off "Allow users to signup" under Settings, Global Settings, or stop File Browser and run
-  "filebrowser config set --signup=false". Then remove the users you did not make.
+  "filebrowser config set --signup=false". Then remove the users you did not make. By its own log,
+  File Browser gets no more security fixes after 2026-09-01: plan to replace it.
 references:
   - https://github.com/filebrowser/filebrowser
 nb:
@@ -21,7 +22,9 @@ nb:
     samme filene som eieren, og kan endre og slette dem. Siden viser ikke om det er satt opp slik.
   remediation: >-
     Slå av "Allow users to signup" under Settings, Global Settings, eller stopp File Browser og kjør
-    "filebrowser config set --signup=false". Fjern så brukere du ikke har laget selv.
+    "filebrowser config set --signup=false". Fjern så brukere du ikke har laget selv. Ifølge sin
+    egen logg får ikke File Browser flere sikkerhetsrettinger etter 1. september 2026, så planlegg å
+    bytte det ut.
 access: sign_up
 summary: File Browser says that visitors may sign up.
 # Versions before 2.17 write the list with a space after the colon. Without a login page of its own

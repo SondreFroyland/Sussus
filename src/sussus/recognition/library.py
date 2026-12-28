@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 DATA_FILE: Final = Path(__file__).with_name("library.jsonl")
-MAX_PAGE: Final = 128 * 1024  # characters of a page that are looked at
+MAX_PAGE: Final = 160 * 1024  # characters of a page that are looked at
 MAX_REDIRECT_PAGE: Final = 8 * 1024  # and of the page that comes with a redirect
 WHOLE_PARTS: Final = frozenset({"body", "generator", "header", "response", "title"})
 WORD_PARTS: Final = frozenset({"generator", "title"})

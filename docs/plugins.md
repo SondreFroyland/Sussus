@@ -153,13 +153,14 @@ program: Syncthing            # the name in src/sussus/recognition/products.py
 # name, severity, cvss_v31, cwe, description, remediation, references, nb: as in any check
 access: open                  # or setup, sign_up, public: what the report calls the program
 summary: Syncthing treats a visitor without a password as logged in.
-ask: /meta.js                 # at most two paths besides "/"; "HEAD /path" for a HEAD. All the
-                              # checks of the program together get two at each name
+ask: /meta.js                 # at most three paths besides "/"; "HEAD /path" for a HEAD. All the
+                              # checks of the program together get two of them at each name
 weak: [all, [status, 200], [re, body, '...']]
 safe: [all, [status, 401, 403], [re, body, '...']]  # null when it has no closed state
 unless: [other-check]         # does not apply where that check found the program weak
 versions: {below: "6"}        # with unread: true also where the version was not read
-login_covers_all: {below: "1.26"}  # a 401 on "/" means that it now has a login
+login_covers_all: {below: "1.26"}  # the program's own 401 on "/" means that it now has a login
+own_401: [re, body, '...']    # and this is how to know it from a proxy's; the two go together
 secret: true                  # an answer can hold a password, a key or private names
 ```
 

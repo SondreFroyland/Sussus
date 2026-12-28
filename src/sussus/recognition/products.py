@@ -198,14 +198,24 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "File Browser",
         "filebrowser:filebrowser",
         versions=(Version(rf'"Version": ?"v?{NUMBER}"'),),  # the space: before 2.17
+        default_password=True,  # older ones: a new one makes a random password
     ),
     Product(
         "Forgejo",
         "forgejo:forgejo",
         (),
-        ["has", "body", "Powered by Forgejo"],
+        # The text is in the site's language, and can be turned off. Its files are asked for with
+        # its version and that of the Gitea it is made from: ?v=11.0.16~gitea-1.22.0.
+        [
+            "any",
+            ["has", "body", "Powered by Forgejo"],
+            ["re", "body", r"\?v=[0-9][\w.+-]{0,40}~gitea-[0-9]"],
+        ],
         ("gitea",),  # its cookie is still Gitea's
-        versions=(Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),),
+        versions=(
+            Version(rf"\bVersion:\s{{1,40}}{NUMBER}"),
+            Version(rf"\?v={NUMBER}[\w.+-]{{0,40}}~gitea-[0-9]"),
+        ),
         secret=("/",),  # as for Gitea
     ),
     Product(
@@ -240,7 +250,12 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         when=["re", "location", r"^install/install\.php$"],  # 10.0 before it is set up
         default_password=True,
     ),
-    Product("Gogs", "gogs:gogs", (), ["has", "set-cookie", "i_like_gogs="]),
+    Product(
+        "Gogs",
+        "gogs:gogs",
+        (),
+        ["re", "set-cookie", r"(?m)^i_like_gog(?:s|its)="],  # the second before 0.11
+    ),
     Product(
         "Grafana",
         "grafana:grafana",
@@ -311,8 +326,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "InfluxDB",
         "influxdata:influxdb",
         ("influxdatainfluxdb",),
-        ["has", "body", "<title>InfluxDB</title>"],
-        versions=(Version(rf"^X-Influxdb-Version: {NUMBER}", part="header"),),
+        ["re", "body", r"<title>InfluxDB(?: 2\.0)?</title>"],
+        versions=(
+            Version(rf"^X-Influxdb-Version: {NUMBER}", part="header"),
+            Version(rf'"version": ?"v?{NUMBER}', path="/health", shows='"name":"influxdb"'),
+        ),
     ),
     Product(
         "Jellyfin",
@@ -349,12 +367,24 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         "Jupyter",
         "jupyter:jupyter_server",
         ("jupyternotebook", "jupyterlab"),
+        # Its own refusal of a name or an address that is not local. Notebook 7 gives that page no
+        # title: the header tells.
+        [
+            "any",
+            ["has", "body", "<title>Jupyter Server</title>"],
+            [
+                "all",
+                ["status", 403],
+                ["re", "header", r"report-uri [^\s;]{0,200}/api/security/csp-report"],
+            ],
+        ],
         versions=(  # Notebook 4 to 6 has a server of its own; 7 runs on Jupyter Server 2.
             Version(
                 rf'^\{{"version": "(?=[4-6]\.){NUMBER}"\}}', path="/api", cpe="jupyter:notebook"
             ),
             Version(rf'^\{{"version": "(?=[0-3]\.){NUMBER}"\}}', path="/api"),
         ),
+        secret=("/",),  # its token, to whoever is logged in: by a proxy, that is everyone
     ),
     Product(
         "Keycloak",
@@ -441,11 +471,11 @@ PRODUCTS: Final[tuple[Product, ...]] = (
         ("netdatadashboard",),
         [
             "any",
-            ["has", "server", "Netdata Embedded HTTP Server"],
+            ["re", "server", "^Net[Dd]ata Embedded HTTP Server"],
             # Behind a proxy that writes its own name there.
             ["all", ["has", "body", "<title>Netdata</title>"], ["has", "body", "netdata-splash"]],
         ],
-        versions=(Version(rf"^Netdata Embedded HTTP Server {NUMBER}", part="server"),),
+        versions=(Version(rf"^Net[Dd]ata Embedded HTTP Server {NUMBER}", part="server"),),
     ),
     Product(
         "Nextcloud",
@@ -492,9 +522,9 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     # Vault under another name, with the same page around another program.
     Product(
         "OpenBao",
-        "",
+        "openbao:openbao",
         ("openbaowebui",),
-        ["has", "title", "OpenBao"],
+        ["any", ["has", "title", "OpenBao"], ["has", "body", "<h1>OpenBao UI is not"]],
         instead_of=("hashicorpvault", "vault"),
         versions=(Version(rf'"version":"{NUMBER}', path="/v1/sys/health", shows='"sealed"'),),
     ),
@@ -509,6 +539,7 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             ),
         ),
         default_password=True,
+        secret=("/",),  # its installation form can hold two passwords
     ),
     Product(
         "pgAdmin 4",

@@ -242,7 +242,7 @@
   },
   "checks": {
    "": {
-    "freshrss-no-login": "safe",
+    "freshrss-no-login": "cannot_tell",
     "freshrss-public-read": "safe",
     "freshrss-registration-open": "safe",
     "freshrss-setup-open": "safe"

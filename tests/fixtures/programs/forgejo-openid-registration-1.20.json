@@ -246,7 +246,7 @@
    "path": "/user/openid/register",
    "headers": {},
    "follow_redirects": false,
-   "check": "forgejo-registration-open",
+   "check": "forgejo-no-user",
    "response": {
     "url": "http://172.18.0.3:3000/user/openid/register",
     "status": 303,
@@ -306,7 +306,7 @@
   "checks": {
    "": {
     "forgejo-setup-open": "safe",
-    "forgejo-no-user": "safe",
+    "forgejo-no-user": "cannot_tell",
     "forgejo-registration-open": "sign_up"
    }
   },

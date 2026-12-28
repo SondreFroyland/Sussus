@@ -6,9 +6,9 @@ cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 cwe: [CWE-306, CWE-1188]
 description: >-
   n8n still waits for someone to create the owner account. The first visitor to do so controls every
-  workflow and every stored login. Before n8n 2.0 a workflow can also run programs on the server. A
-  new server holds nothing yet. One that was in use is in this state too if its users were reset, or
-  if it was upgraded from an old version that ran without users.
+  workflow and every stored login. Before n8n 3.0 that person can also run programs of their own on
+  the server. A new server holds nothing yet. One that was in use is in this state too if its users
+  were reset, or if it was upgraded from an old version that ran without users.
 remediation: >-
   Open n8n and create the owner account with a strong password. If the server is not in use, remove
   it.
@@ -18,10 +18,10 @@ nb:
   name: n8n har ingen eier ennå
   description: >-
     n8n venter fortsatt på at noen oppretter eierkontoen. Den første som gjør det, styrer alle
-    arbeidsflyter og alle lagrede innlogginger. Før n8n 2.0 kan en arbeidsflyt også kjøre programmer
-    på serveren. En ny server har ingenting i seg ennå. En som var i bruk, er også i denne
-    tilstanden hvis brukerne er nullstilt, eller hvis den ble oppgradert fra en gammel versjon som
-    kjørte uten brukere.
+    arbeidsflyter og alle lagrede innlogginger. Før n8n 3.0 kan vedkommende også kjøre egne
+    programmer på serveren. En ny server har ingenting i seg ennå. En som var i bruk, er også i
+    denne tilstanden hvis brukerne er nullstilt, eller hvis den ble oppgradert fra en gammel versjon
+    som kjørte uten brukere.
   remediation: >-
     Åpne n8n og opprett eierkontoen med et sterkt passord. Fjern serveren hvis den ikke er i bruk.
 access: setup

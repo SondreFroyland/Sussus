@@ -32,6 +32,17 @@ nb:
     serveren hvis den ikke er i bruk.
 access: setup
 summary: Gitea still shows its installation page.
-weak: [all, [has, body, page-content install], [has, body, 'name="db_passwd"']]
-safe: [all, [status, 200], [has, body, window.config], [not, [has, body, page-content install]]]
+# Before 1.14 the start page of a server that is not set up is the ordinary one, and what needs an
+# account leads to the installer.
+ask: /user/sign_up
+weak:
+  - any
+  - [at, /, [all, [has, body, page-content install], [has, body, 'name="db_passwd"']]]
+  - [re, location, "/install$"]
+safe:
+  - all
+  - - at
+    - /
+    - [all, [status, 200], [has, body, window.config], [not, [has, body, page-content install]]]
+  - [not, [re, location, "/install$"]]
 secret: true

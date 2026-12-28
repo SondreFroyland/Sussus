@@ -133,7 +133,7 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
   records each file's SHA-256.
 - `tests/unit/test_plugin_recordings.py`: every built-in check has a positive
   and a negative lab recording, replayed offline.
-- `tests/unit/test_program_recordings.py`: the same for the 91 checks of one web
+- `tests/unit/test_program_recordings.py`: the same for the 93 checks of one web
   program, weak and closed, recorded from the programs (`ollama-no-login` has no
   closed state, so no such recording).
 
@@ -141,4 +141,4 @@ Design: [web-app-testing.md](web-app-testing.md). Unit tests per module are in
 
 `.github/workflows/ci.yml`: `quality` (Ruff lint and format, mypy strict,
 pytest), `lab` (the integration tests above) and `package` (the built wheel,
-installed on its own outside the checkout, lists 148 checks and runs a dry run).
+installed on its own outside the checkout, lists 150 checks and runs a dry run).

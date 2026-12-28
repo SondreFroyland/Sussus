@@ -251,6 +251,15 @@ async def test_what_a_cut_page_does_not_show_is_not_known_to_be_missing(
 
 
 @pytest.mark.parametrize("end_read", [True, False])
+async def test_a_cut_page_is_no_reason_to_ask_for_another(end_read: bool) -> None:
+    page, ctx = replace(answer("mine"), truncated=True, end_read=end_read), Ctx()
+    both = ["all", ["at", "/", WEAK_SIGN], ["at", "/api/auth", ["status", 200]]]
+    row = check(ask="/api/auth", weak=["at", "/", WEAK_SIGN], safe=["not", both])
+    outcome = (await one(row, site(("/", page)), ctx=ctx)).outcome
+    assert (outcome, ctx.asked) == (Outcome.SAFE if end_read else Outcome.UNCLEAR, [])
+
+
+@pytest.mark.parametrize("end_read", [True, False])
 async def test_nor_what_a_cut_json_answer_does_not_say(end_read: bool) -> None:
     page = replace(answer('{"auth": false}'), truncated=True, end_read=end_read)
     row = check(weak=["status", 500], safe=["not", ["json", "auth", False]])

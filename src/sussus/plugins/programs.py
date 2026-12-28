@@ -182,7 +182,12 @@ def judge(c: Condition, view: _View, place: str = START) -> Truth:
         return judge(c[2], view, c[1])
     if op == "not":
         inner = judge(c[1], view, place)
-        return None if inner is None else not inner and not _may_hold(c[1], view, place)
+        if inner is not False:
+            return None if inner is None else False
+        needs = view.needs
+        unseen = _may_hold(c[1], view, place)
+        view.needs = needs  # nothing is asked for on account of a cut page
+        return not unseen
     if op in ("all", "any"):
         # One False settles "all" and one True settles "any", whatever is not known yet.
         settles: bool = op == "any"
@@ -216,9 +221,11 @@ def _may_hold(c: Condition, view: _View, place: str) -> bool:
         return not judge(c[1], view, place)
     if judge(c, view, place):
         return True
-    answer = None if op == "redirect" else view.answer(place)
-    if answer is None:
+    if op == "redirect":
         return False
+    answer = view.answer(place)
+    if answer is None:  # a page that was not asked for
+        return True
     if op in _JSON_OPS:
         return answer.truncated
     return not answer.end_read and c[1] in ("body", "response")

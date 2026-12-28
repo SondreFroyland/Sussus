@@ -347,10 +347,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - A server that sends everyone to its own name (2026-12-27, branch `claude/site-by-its-name`, on top of
   the two entries above): every HTTP check runs again by a name the server points to
   (`CheckEngine._ask_by_name`, `request(ask_as=)`, `ctx.site`; at most `MAX_SITES` per host), at the same
-  address. One `CheckRun` per name (`site`, `moved_to`), `Finding.sites`, store schema 7 (`site_runs`);
-  `diff` follows `moved_to`, `sites_not_asked` in the report. Checked with real nginx in network
-  namespaces, before and after; no lab host redirects to a name. TLS checks still use the first name
-  (decision log entry of that name).
+  address. One `CheckRun` per name (`site`, `moved_to`: path -> site), `Finding.sites`, store schema 7
+  (`site_runs`); `diff` follows `moved_to` for the paths in a finding's `evidence.request`,
+  `sites_not_asked` in the report. Reviewed adversarially (34 findings fixed). Checked with real nginx in
+  network namespaces, before and after; no lab host redirects to a name. TLS checks still use the first
+  name (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s

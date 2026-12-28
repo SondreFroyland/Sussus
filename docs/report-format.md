@@ -167,9 +167,12 @@ its address. It is empty when only the address did, as in scans an earlier versi
 `status` is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
 finding is evidence of absence. `site` is the name the service was asked by, and empty when
 it was asked by its address: a check that a redirect sent to a name of the host has one run
-for each. `moved_to` is where an answer sent the check, as `https://www.example.org:443`,
-and empty otherwise. Such a run says nothing about the site: the run with that name and port
-does, and if there is none, nobody asked.
+for each. `moved_to` is an object, empty when no answer sent the check anywhere: from a path
+the check asked for to the site it was sent to, such as
+`{"/login": "https://www.example.org:443"}`. The key `*` stands for every path not named.
+`status` and `detail` are this service's own answer and hold for the paths that were not
+sent on. For the others the run with that name and port tells, and if there is none, nobody
+asked.
 
 `incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
 status is not `done`. An empty list means the scan did all its work.

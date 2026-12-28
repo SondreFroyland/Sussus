@@ -201,12 +201,13 @@ def assess_hosts(
     ``since``: what became known after the scan. It counts, and its number and date stand
     beside the other reasons (docs/new-cves.md section 6)."""
     later = [] if since is None else since.later()
+    answered = [*findings, *later, *(() if since is None else since.dismissed)]
     now = counted(open_findings(findings, triage), later)
     logins = {str(record.get("host")): record for record in ssh_hosts}
     rows = []
     for host in hosts:
         # Of all findings, also those set aside: a decision answers what a check could not.
-        untold = windows_gaps(host, logins.get(host.address), [*findings, *later])
+        untold = windows_gaps(host, logins.get(host.address), answered)
         assessment = assess(host, now, runs, stages, ssh, untold)
         after = sum(any(f is one for one in later) for f in weighed(host, now))
         if since is not None and after:

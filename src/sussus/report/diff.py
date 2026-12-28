@@ -252,6 +252,7 @@ from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
+from sussus.watch.steps import thing
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
 from sussus.web.probes import INCLUSION, TRAVERSAL
 
@@ -296,7 +297,8 @@ class ScanSnapshot:
     components: list[ComponentSeen] = field(default_factory=list)
     # What each web service showed under each name, and the checks of it (schema 8).
     programs: list[ProgramSeen] = field(default_factory=list)
-    # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
+    # finding id, or what the finding is about where the id changes with the data (``thing``)
+    # -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
     told: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
@@ -304,11 +306,12 @@ class ScanSnapshot:
         scan = store.get_scan(scan_id)
         if scan is None:
             raise KeyError(scan_id)
+        findings = store.findings(scan_id)
         return cls(
             scan=scan,
             info=store.scan_info(scan_id),
             hosts=store.hosts(scan_id),
-            findings=store.findings(scan_id),
+            findings=findings,
             check_runs=store.check_runs(scan_id),
             web_targets={str(t.get("label")): t for t in store.web_targets(scan_id)},
             web_pages={
@@ -320,7 +323,7 @@ class ScanSnapshot:
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
             components=store.components(scan_id),
             programs=store.programs(scan_id),
-            told=store.watch_told(),
+            told=_told_about(store, findings),
         )
 
 
@@ -353,10 +356,20 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
+def _told_about(store: EngagementStore, findings: Iterable[Finding]) -> dict[str, list[str]]:
+    told = store.watch_told()
+    if any(thing(f) != f.id for f in findings):
+        for one in store.watch_made():
+            finding = Finding.model_validate(one)
+            if (what := thing(finding)) != finding.id and finding.id in told:
+                told[what] = sorted([*told.get(what, ()), *told[finding.id]])
+    return told
+
+
 def _told(finding: Finding, old: ScanSnapshot, new: ScanSnapshot) -> datetime | None:
     try:
         first, last = (datetime.fromisoformat(scan.scan.started_at) for scan in (old, new))
-        told = (datetime.fromisoformat(one) for one in new.told.get(finding.id, ()))
+        told = (datetime.fromisoformat(one) for one in new.told.get(thing(finding), ()))
         return next((one for one in told if first <= one < last), None)
     except (TypeError, ValueError):  # a date that is none
         return None

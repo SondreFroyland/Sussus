@@ -190,21 +190,25 @@ def windows_gaps(
     host: Host, record: Mapping[str, Any] | None, findings: Iterable[Finding]
 ) -> tuple[str, ...]:
     """The checks that could not tell, as ``findings/verdict.py`` names them. ``findings``:
-    all the scan made, also those the operator set aside."""
+    all that were made of the scan, then or later (``report/since.py``), also those the
+    operator set aside."""
+    findings = list(findings)
     gaps = [f"{OPENSSH_PLUGIN_ID} ({port})" for port in openssh_untold(host, record, findings)]
     if record is None or record.get("platform") != "windows" or record.get("status") != LOGGED_IN:
         return tuple(gaps)
     matching = _dict(record.get("matching"))
     updates, dotnet = _dict(matching.get("updates")), _dict(matching.get("dotnet"))
     undecided = [_dict(u) for u in updates.get("undecided") or []]
+    # Matched later only: the record is that of a scan without a vulnerability database.
+    told = {f.plugin_id for f in findings if f.host == host.address}
     if (
-        not updates.get("checked")
+        (not updates.get("checked") and UPDATE_PLUGIN_ID not in told)
         or updates.get("undecided_exploited")
         or updates.get("data_ends")
         or any(u.get("why") in _NOT_READ for u in undecided)
     ):
         gaps.append(UPDATE_PLUGIN_ID)
-    checked = dotnet.get("checked") and not dotnet.get("undecided")
-    if not checked and dotnet.get("reason") != "in_windows":
+    checked = dotnet.get("checked") or DOTNET_PLUGIN_ID in told
+    if (dotnet.get("undecided") or not checked) and dotnet.get("reason") != "in_windows":
         gaps.append(DOTNET_PLUGIN_ID)
     return tuple(gaps)

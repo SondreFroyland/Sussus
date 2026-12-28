@@ -767,6 +767,13 @@ class EngagementStore:
                 told.setdefault(finding_id, []).append(at)
         return told
 
+    def watch_made(self) -> list[dict[str, Any]]:
+        """Every finding that ``sussus watch`` made after a scan, once, as JSON."""
+        query = "SELECT data FROM watch_findings GROUP BY finding_id"
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 9
+            return [json.loads(data)["finding"] for (data,) in self._db.execute(query)]
+        return []
+
     def watch_found(self, finding_id: str) -> bool:
         """Whether ``sussus watch`` found this one after a scan."""
         query = "SELECT 1 FROM watch_findings WHERE finding_id = ? LIMIT 1"

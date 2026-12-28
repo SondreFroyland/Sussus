@@ -777,11 +777,16 @@ def _gone(
         scan_id, host = view.snapshot.scan.id, view.snapshot.hosts[0].address
         there = {f.id for f in view.snapshot.findings}
         there -= {key for key, one in held.items() if one.view is view and key not in after}
+        now = {thing(f): f for f in view.snapshot.findings if f.id in there}
         for row in store.watch_findings(scan_id):
             said = row.data.get("finding", {})
             if said.get("host") != host or row.finding_id in there:
                 continue
             if _stage(said.get("plugin_id", ""), said.get("via", "")) in view.waits:
+                continue
+            newer = now.get(thing(Finding.model_validate(said)))
+            if newer is not None and newer.kev >= said["kev"] and {*said["cve"]} <= {*newer.cve}:
+                out.gone.append((scan_id, row.finding_id))  # the same, under another id
                 continue
             plugin_id = said.get("plugin_id")
             may_say = missing - DISTRIBUTIONS - {"msrc"}

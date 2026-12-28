@@ -18,6 +18,7 @@ from sussus.matching.windows_host import has_esu
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_update import update_line
+from sussus.report.diff import Change, ScanSnapshot, diff_scans
 from sussus.report.since import SinceScan, counted, since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.runner import ScanSummary
@@ -30,7 +31,7 @@ from sussus.vulndb.sources.kev import parse_catalog
 from sussus.vulndb.sources.msrc import parse_document
 from sussus.watch.compare import Comparison
 from sussus.watch.steps import Doubt, Judge, Step
-from sussus.watch.text import headline, lines, render
+from sussus.watch.text import Lang, headline, lines, render, table
 from tests.unit.test_matcher import nvd
 from tests.unit.test_watch import World, noticed
 from tests.unit.test_windows_missing import (
@@ -49,6 +50,7 @@ from tests.unit.test_windows_missing import (
 )
 
 DECEMBER = "2026-Dec"
+LANGUAGES: tuple[Lang, ...] = ("nb", "en")
 FAILED = SshHostResult(ADDRESS, "auth_failed")
 HOST = Host(address=ADDRESS, services=(Service(port=22, name="ssh"), SMB))
 SEEN = ComponentSeen(
@@ -515,6 +517,110 @@ def test_a_scan_without_a_database_leaves_no_gap_that_was_filled_later(world: Wo
     assert gaps() == [f"{OPENSSH_PLUGIN_ID} (22)"]
     world.look(2)
     assert gaps() == []
+    # Whatever the operator decides about it: the check has answered.
+    (found,) = since(world, scan).later()
+    for state in ("false_positive", "accepted_risk"):
+        world.triage(found.id, state)
+        assert gaps() == []
+
+
+def test_updates_that_were_found_later_are_no_gap(world: World) -> None:
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),), with_data=False)
+
+    def gaps() -> tuple[str, ...]:
+        store = world.store()
+        (verdict,) = host_verdicts(store, scan, world.now.date())
+        store.close()
+        assert verdict.suggested is not None
+        return next(r.examples for r in verdict.suggested.reasons if r.key == "check_gaps")
+
+    assert gaps() == (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)
+    world.look(2)
+    assert gaps() == (DOTNET_PLUGIN_ID,)  # its files say nothing of what is missing
+
+
+def test_a_sure_flaw_beside_a_later_update_leaves_the_mark(world: World) -> None:
+    """All the updates a host lacks are one finding: December's two exploited flaws may have
+    been fixed since, one that the scan named is sure and not exploited."""
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
+    before = finding_of(world, scan)
+    assert before is not None
+    cve = next(c for c in before.cve if world.db.kev(c) is None)
+    world.now = world.now.replace(day=9)
+    with world.db.transaction():
+        world.db.replace_epss([(cve, 0.12, 0.95)])
+    world.synced("epss")
+    december(world)
+    said = told(world.look(9))
+    assert said[cve] == (Step.SERIOUS, None)
+    assert {said[one] for one in EXPLOITED} == {(Step.LISTED, Doubt.LATER_UPDATE)}
+    store = world.store()
+    (verdict,) = host_verdicts(store, scan, world.now.date())
+    store.close()
+    assert verdict.suggested is not None
+    assert verdict.suggested.level == "somewhat_vulnerable"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_diff_says_when_watch_told_of_updates_whose_id_has_changed(
+    world: World, again: bool
+) -> None:
+    old = world.scan(1, HOST, ssh=(login(revision=5870),))
+    world.now = world.now.replace(day=9)
+    december(world)
+    (found,) = world.look(9).news
+    day = world.now
+    cve = next(c for c in found.finding.cve if world.db.kev(c) is None)
+    exploited(world, *EXPLOITED, cve)
+    if again:
+        world.look(12)
+    new = world.scan(13, HOST, ssh=(login(revision=5870),))
+    store = world.store()
+    diff = diff_scans(ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, new))
+    store.close()
+    (entry,) = [e for e in diff.entries if e.finding.plugin_id == UPDATE_PLUGIN_ID]
+    assert entry.change is Change.NEW and entry.finding.id != found.finding.id
+    assert entry.told == day
+
+
+def test_missing_updates_stand_once_when_their_id_changes_and_a_source_is_missing(
+    world: World,
+) -> None:
+    scan = world.scan(1, HOST, ssh=(login(revision=5870),))
+    world.now = world.now.replace(day=9)
+    december(world)
+    world.synced("epss")
+    (first,) = world.look(9).news
+    cve = next(c for c in first.finding.cve if world.db.kev(c) is None)
+    fresh = VulnDb(world.path.parent / "fresh.sqlite")
+    fill(fresh)
+    world.db.close()
+    world.db = fresh
+    december(world)
+    exploited(world, *EXPLOITED, cve)
+    result = world.look(10)
+    assert "epss" in result.missing
+    assert result.gone == [(scan, first.finding.id)]
+    (left,) = since(world, scan).found
+    assert left.finding.id != first.finding.id and left.finding.kev
+    # The other way, when CISA's catalogue is what is missing: what it said stands.
+    last = VulnDb(world.path.parent / "last.sqlite")
+    fill(last, kev=False)
+    world.db.close()
+    world.db = last
+    with last.transaction():
+        path = FIXTURES / "msrc" / f"{DECEMBER}.json"
+        last.replace_windows_fixes(DECEMBER, parse_document(DECEMBER, path.read_bytes()).fixes)
+    assert "kev" in world.look(11).missing
+    assert left.finding.id in {one.finding.id for one in since(world, scan).found}
+
+
+def test_the_names_of_updates_are_translated(world: World) -> None:
+    world.scan(1, HOST, ssh=(login(revision=5761),), with_data=False)
+    world.look(2)
+    found = [one for some in world.look(3).first.values() for one in some]
+    named = {lang: [row["name"] for row in table(found, lang)] for lang in LANGUAGES}
+    assert named == {"nb": ["Windows-oppdateringer"], "en": ["Windows updates"]}
 
 
 # -- the notice of a scheduled scan --------------------------------------------------------

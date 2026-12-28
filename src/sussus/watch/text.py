@@ -26,6 +26,11 @@ _NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
 _NEW = "new: "  # before the new ones when more urgent, known ones are named
 _IS_NEW = " (new)"
 _PLACES = 5  # and hosts, in a notice
+# Of the names below, those that are no product's: their keys in ``report/i18n.py``.
+_IN_WORDS = {
+    "Windows updates": "since_windows_updates",
+    ".NET Framework updates": "since_dotnet_updates",
+}
 _WINDOWS_NAMES = {
     WINDOWS_KEV_PLUGIN_ID: "Windows",
     UPDATE_PLUGIN_ID: "Windows updates",
@@ -411,11 +416,12 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
         notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
         if all(one.reads_more for one in line.told):
             notes.append(t(lang, "since_reads_more"))
+        words = _IN_WORDS.get(line.name)
         rows.append(
             {
                 "step": line.step.name.lower(),
                 "step_text": t(lang, f"step_{line.step.name.lower()}"),
-                "name": sanitize_text(line.name, 100),
+                "name": t(lang, words) if words else sanitize_text(line.name, 100),
                 "places": list(line.places),
                 "what": what,
                 "fix": line.fix_text(lang),

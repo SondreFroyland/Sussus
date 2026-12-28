@@ -235,6 +235,9 @@ def finding() -> Finding:
         ([told(Step.LISTED, Doubt.NOT_SEEN)], None),
         ([told(Step.LISTED, Doubt.LATER_UPDATE)], Confidence.POSSIBLE),
         ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.EXPLOITED)], Confidence.PROBABLE),
+        ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.SERIOUS)], Confidence.PROBABLE),
+        ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.LISTED)], Confidence.POSSIBLE),
+        ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.LISTED, Doubt.NOT_SEEN)], "possible"),
         ([told(Step.LISTED, Doubt.NOT_SEEN), told(Step.SERIOUS)], Confidence.PROBABLE),
     ],
 )
@@ -250,6 +253,22 @@ def test_what_has_probably_passed_counts_less(items: list[Told], counts: Confide
     ]
     unsure = finding().model_copy(update={"confidence": Confidence.POSSIBLE})
     assert [f.confidence for f in counted([unsure], later)] == [counts or Confidence.POSSIBLE]
+
+
+@pytest.mark.parametrize(
+    ("beside", "kev"),
+    [(told(Step.EXPLOITED), [True]), (told(Step.SERIOUS), [False]), (told(Step.LISTED), [True])],
+)
+def test_an_update_after_the_login_makes_no_sure_one_exploited(
+    beside: Told, kev: list[bool]
+) -> None:
+    exploited = finding().model_copy(update={"kev": True})
+    one = Found(exploited, "s1", NOW, (told(Step.LISTED, Doubt.LATER_UPDATE), beside))
+    later = SinceScan(NOW, (one,)).later()
+    assert [f.kev for f in later] == kev
+    # What the scan itself knew to be exploited still counts as that.
+    scanned = counted([exploited], later)
+    assert any(f.kev and f.confidence is Confidence.PROBABLE for f in scanned)
 
 
 def test_what_is_stored_can_be_read_back() -> None:

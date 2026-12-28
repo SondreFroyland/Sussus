@@ -345,6 +345,8 @@ _EN: dict[str, str] = {
     "since_end_of_life": "No longer gets security updates",
     "since_update": "A security update that names no CVE",
     "since_openssh": "No update since October 2024",
+    "since_windows_updates": "Windows updates",
+    "since_dotnet_updates": ".NET Framework updates",
     "since_reads_more": "read by a newer Sussus from the same data",
     "since_accepted": "accepted risk: {reason}",
     "since_newer": (
@@ -1176,6 +1178,8 @@ _NB: dict[str, str] = {
     "since_end_of_life": "Får ikke lenger sikkerhetsoppdateringer",
     "since_update": "En sikkerhetsoppdatering som ikke navngir noen CVE",
     "since_openssh": "Ingen oppdatering siden oktober 2024",
+    "since_windows_updates": "Windows-oppdateringer",
+    "since_dotnet_updates": "Oppdateringer til .NET Framework",
     "since_reads_more": "lest av en nyere Sussus ut fra de samme dataene",
     "since_accepted": "godkjent risiko: {reason}",
     "since_newer": (

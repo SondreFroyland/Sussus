@@ -92,7 +92,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | `older_scans` | `[{scan_id, programs}]`: how many more programs on these hosts stand with an older scan, because this one did not ask there (a scan of a few ports) |
 | `programs` | one object per program or package and host, most urgent first; empty when nothing was found. Not those under a triage decision, but an accepted risk that was exploited after the decision is here |
 | `accepted` | those accepted since (`sussus triage`): objects as in `programs`, each with `triage`, `{state, reason, until, operator, decided_at}`. They count in `suggested`, as an accepted finding of the scan does. False positives are left out |
-| `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true |
+| `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true. For `windows-update-missing`, `windows-dotnet-missing` and `windows-openssh-outdated` the later copy can have another id, because the id names the exploited flaws: match those by `host`, `proto`, `port` and `plugin_id` |
 
 Each object in `programs`:
 

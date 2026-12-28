@@ -40,6 +40,9 @@ class SinceScan:
     newer: tuple[str, ...] = ()
     # What stands with an older scan, because this one did not ask there.
     older: tuple[OlderScan, ...] = ()
+    # Those the operator has called false positives: not weaknesses, but the checks they come
+    # from did answer (``matching/windows_gaps.py``).
+    dismissed: tuple[Finding, ...] = ()
 
     def later(self) -> list[Finding]:
         """What was found after the scan, as it counts in a host's assessment."""
@@ -57,6 +60,7 @@ def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Findin
         for f in scanned
         if (newer := now.get(thing(f))) is None
         or _FIRMNESS[newer.confidence] < _FIRMNESS[f.confidence]
+        or (f.kev and not newer.kev)
     ]
     return [*kept, *now.values()]
 
@@ -66,12 +70,20 @@ def as_counted(one: Found) -> Finding | None:
 
     A machine that installs its updates itself has probably done so by now: its finding
     counts only when it is exploited, and then as possible. A Windows host says nothing of
-    that, so an update that came out after the login always counts as possible. What a newer
-    scan did not see is never more than listed, and does not count."""
+    that, so an update that came out after the login always counts as possible, and makes no
+    sure finding beside it an exploited one: all the updates a host lacks are one finding.
+    What a newer scan did not see is never more than listed, and does not count."""
     doubts = {told.item.doubt for told in one.told}
-    if not doubts <= _PASSED | {Doubt.LATER_UPDATE}:
+    sure = [told.item for told in one.told if told.item.doubt not in {*_PASSED, Doubt.LATER_UPDATE}]
+    if Doubt.LATER_UPDATE in doubts:
+        step = max((item.step for item in sure), default=Step.NONE)
+        if step is Step.SERIOUS:
+            return one.finding.model_copy(update={"kev": False})
+        if step is not Step.EXPLOITED:
+            return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
+    if sure:
         return one.finding
-    if one.step is not Step.EXPLOITED and Doubt.LATER_UPDATE not in doubts:
+    if one.step is not Step.EXPLOITED:
         return None
     return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
 
@@ -85,7 +97,7 @@ def since_scan(
     dates = [moment for text in texts if (moment := when(text)) is not None]
     if not dates:
         return None
-    found, accepted = [], []
+    found, accepted, dismissed = [], [], []
     for row in rows:
         one = from_data(scan_id, row.data)
         decision = decision_on(one.finding, decisions)
@@ -93,12 +105,15 @@ def since_scan(
             found.append(still)
         elif decision is not None and decision.state == "accepted_risk":
             accepted.append((one, decision))
+        else:
+            dismissed.append(one.finding)
     return SinceScan(
         max(dates),
         tuple(found),
         tuple(accepted),
         _read_again(store, scan_id),
         _with_older(store, scan_id, decisions),
+        tuple(dismissed),
     )
 
 

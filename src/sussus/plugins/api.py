@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
@@ -53,12 +53,15 @@ __all__ = [
     "band",
     "debug_endpoint",
     "denied_name",
+    "excluded_gap",
     "fingerprint",
     "landing",
     "own_path",
     "path_refusal",
+    "plain_path",
     "redact_pairs",
     "request_refusal",
+    "shown_path",
 ]
 
 Category = Literal["tls", "ssh", "web", "service", "smb", "rdp", "dns", "other"]
@@ -451,6 +454,14 @@ def plain_path(path: str) -> str:
 EXCLUDED = " is excluded by the engagement"  # after the paths, in a check run's detail
 
 
+def excluded_gap(paths: Iterable[str]) -> str:
+    """The detail of :class:`NoResult` for pages the check left out because
+    :func:`path_refusal` said "excluded"; empty without any. ``sussus diff`` still closes the
+    findings of the check that rest on other paths."""
+    shown = " ; ".join(dict.fromkeys(plain_path(path) for path in paths))
+    return shown and shown + EXCLUDED
+
+
 async def landing(
     ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
 ) -> tuple[list[tuple[str, HttpResponse]], str]:
@@ -480,7 +491,9 @@ async def landing(
         if target is None:
             return answers, ""
         there = shown_path(target)
-        if path_refusal(ctx, target) is not None:
+        if (refusal := path_refusal(ctx, target)) is not None:
+            if refusal == "excluded":
+                return answers, excluded_gap([target])
             return answers, f"GET {shown} redirects to {there}, which a check does not request"
         if target in asked:
             return answers, f"GET {shown} redirects back to {there}"

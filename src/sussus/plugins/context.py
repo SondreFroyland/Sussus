@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -21,11 +22,11 @@ from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult, redirect_target
 from sussus.net.session import TlsResult
 from sussus.plugins.api import (
-    EXCLUDED,
     NOT_SERVED,
     REDIRECTS,
     HttpResponse,
     Session,
+    excluded_gap,
     http_gap,
     path_refusal,
     plain_path,
@@ -91,8 +92,8 @@ class Pointer:
     port: int
     name: str
     own: bool  # one of the names in scope that the address was resolved from
-    # The page there, when it is the path asked for with something in front ("/app/.env"). The
-    # checks ask the site for their fixed paths, so none of them looks at it.
+    # The page there, when it is the path asked for with something in front ("/app/.env", or
+    # "/app/" for "/"). The checks ask the site for their fixed paths, so none looks at it.
     path: str = ""
 
     @property
@@ -110,13 +111,13 @@ class Trail:
     are those of ``api.plain_path``."""
 
     paths: set[str] = field(default_factory=set)  # asked for
-    own: set[str] = field(default_factory=set)  # answered, and not with 401, 403 or NOT_SERVED
+    own: set[str] = field(default_factory=set)  # answered, and not SHUT_OUT or NOT_SERVED
     moved: dict[str, Pointer] = field(default_factory=dict)  # sent on
     via: dict[str, str] = field(default_factory=dict)  # sent to another path of the service
     start: Pointer | None = None  # "/" led to another page of a name that is not the host's
     answers: int = 0
     pointed: int = 0  # answers that were redirects to an own name
-    refused: bool = False  # an answer was 401 or 403
+    refused: bool = False  # an answer was one of SHUT_OUT
 
     def follow(self) -> None:
         """What led to another path of the service was sent on if that path was."""
@@ -132,6 +133,11 @@ class Trail:
         """Every answer sent the check on to a name of the host: none is the site's own."""
         return self.answers > 0 and self.pointed == self.answers
 
+
+# What a server answers to a request without the name it wants, next to 401: 400 (IIS,
+# Django), 403, 421.
+SHUT_OUT = (400, 401, 403, 421)
+_SLASHES = re.compile(r"/{2,}")
 
 # The target can write longer ones.
 MAX_NAME = 253  # the longest DNS has
@@ -191,12 +197,11 @@ class LiveProbeContext:
         self._check = check
         self._hostname = hostname
         self._statuses: list[int] = []
-        self._excluded: dict[str, None] = {}  # an ordered set
+        self._excluded: list[str] = []
 
     @property
     def http_gap(self) -> str:
-        held_back = " ; ".join(self._excluded)
-        return http_gap(self._statuses) or (held_back and held_back + EXCLUDED)
+        return http_gap(self._statuses) or excluded_gap(self._excluded)
 
     @property
     def address(self) -> str:
@@ -235,7 +240,7 @@ class LiveProbeContext:
         if self.site and path_refusal(self, asked) == "excluded":
             # The engagement wrote ``exclude`` for the application behind this name. The
             # stand-in is one of ``api.NOT_SERVED``: not the application's answer.
-            self._excluded[shown] = None
+            self._excluded.append(asked)
             return HttpResponse(url, 503, (), b"")
         try:
             result = await self._http.request(
@@ -255,7 +260,7 @@ class LiveProbeContext:
             raise ConnectionError(type(exc).__name__) from exc
         self._statuses.append(result.status)
         self.trail.answers += 1
-        if result.status in (401, 403):
+        if result.status in SHUT_OUT:
             self.trail.refused = True
         elif result.status not in NOT_SERVED:
             self.trail.own.add(shown)
@@ -281,13 +286,17 @@ class LiveProbeContext:
         own = name in self._names
         self.trail.pointed += own
         to = Pointer(tls, port, name, own)
+        # "//x" is "/x" to a web server, and "/x/" without its last slash the same page.
+        there = _SLASHES.sub("/", there)
+        page, wanted = there.rstrip("/"), asked.rstrip("/")
+        if page and not wanted and not own:
+            self.trail.start = None if query else to
+            return
         # Under another's name only the page asked for, or its start page, is this server's
         # own site: a login service gets another path, or a query with the way back.
-        same = there in ("", "/") or f"{name}{there}".endswith(asked.lstrip("/"))
-        if asked == "/" and there not in ("", "/") and not own:
-            self.trail.start = None if query else to
-        elif own or (same and query in ("", asked_query)):
-            if asked not in ("/", there) and there.endswith(asked):
+        same = not page or f"{name}{page}".endswith(wanted.lstrip("/"))
+        if own or (same and query in ("", asked_query)):
+            if page != wanted and page.endswith(wanted):
                 to = replace(to, path=plain_path(there)[:MAX_PATH])
             self.trail.moved[plain_path(asked)] = to
 

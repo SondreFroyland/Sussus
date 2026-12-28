@@ -23,6 +23,7 @@ from sussus.findings.models import (
     Reference,
 )
 from sussus.plugins.api import (
+    EXCLUDED,
     Component,
     NoResult,
     NothingFound,
@@ -31,6 +32,7 @@ from sussus.plugins.api import (
     Plugin,
     ProbeContext,
     band,
+    excluded_gap,
 )
 from sussus.plugins.context import Pointer, Trail
 from sussus.plugins.cvss import base_score
@@ -186,6 +188,20 @@ def _settle_earlier_ports(result: HostResult, plugin: Plugin, host: Host, port: 
     ]
 
 
+def _page(path: str) -> str:
+    return path.rstrip("/")
+
+
+def _whole_gap(detail: str, met: str) -> str:
+    """What a check says it left open, with what its requests ``met``. An exclusion alone
+    lets ``diff`` close findings on the other paths, so it must not hide more than that."""
+    if not detail.endswith(EXCLUDED) or not met:
+        return detail or "no result"
+    if not met.endswith(EXCLUDED):
+        return met
+    return excluded_gap(p for gap in (met, detail) for p in gap.removesuffix(EXCLUDED).split(" ; "))
+
+
 @dataclass(slots=True)
 class _Round:
     """What the checks met on one service, by its address or by one name (``site``)."""
@@ -195,17 +211,22 @@ class _Round:
     pointers: list[Pointer] = field(default_factory=list)
     moved: dict[str, dict[str, Pointer]] = field(default_factory=dict)  # check -> path -> site
     home: Pointer | None = None  # where the start page is
+    front: set[str] = field(default_factory=set)  # where "/" leads on this service itself
     # "/" led to another page of a name that is not the host's: check -> it, and whether that
     # was all it asked for. ``_send_on`` tells a start page from a login service.
     start: dict[str, tuple[Pointer, bool]] = field(default_factory=dict)
     answered: bool = False  # some check got an HTTP answer
     itself: bool = False  # some check got one that was the service's own (``Trail.own``)
-    refused: set[str] = field(default_factory=set)  # got a 401 or 403
+    refused: set[str] = field(default_factory=set)  # got one of ``context.SHUT_OUT``
     no_answer: set[str] = field(default_factory=set)
     only_moved: set[str] = field(default_factory=set)  # every answer led to a name
     not_http: set[str] = field(default_factory=set)  # sent no HTTP request
 
     def add(self, check: str, trail: Trail) -> None:
+        front, at = set[str](), "/"
+        while (at := trail.via.get(at, "/")) not in {"/", *front}:
+            front.add(at)
+        self.front |= {_page(path) for path in front}
         trail.follow()
         own = trail.own - trail.moved.keys()
         if trail.start is not None and "/" in own:
@@ -252,12 +273,15 @@ def _sites(
             yield first[port], name, "asked in an earlier scan"
 
 
-def _shut_out(run: CheckRun, done: _Round, rounds: list[_Round]) -> dict[str, Pointer]:
+def _shut_out(
+    run: CheckRun, done: _Round, rounds: list[_Round], judged: Callable[[Pointer], int]
+) -> dict[str, Pointer]:
     """Where a check that a service shut out has to ask instead, path -> site.
 
     Where the service sends visitors of its start page. When it sends them nowhere, where the
     other ports send visitors of theirs, if that is this port, and per path where they sent
-    this check. Failing that, where the service sends anyone.
+    this check. Failing that, where the service sends anyone. When they name two sites, the
+    one that says least counts (``judged``).
     """
     if done.home and done.home.name != run.site:
         return {REST: done.home}
@@ -265,12 +289,16 @@ def _shut_out(run: CheckRun, done: _Round, rounds: list[_Round]) -> dict[str, Po
     others = [other for other in rounds if other is not done]
     leading = [p for other in others for p in other.pointers if (p.tls, p.port) == here]
     homes = [other.home for other in others if other.home and other.home in leading]
-    out = {REST: home for home in (homes or done.pointers)[:1]}  # noqa: B035
-    for other in others:
-        moved = other.moved.get(run.plugin_id, {})
-        if sent := {path: to for path, to in moved.items() if to.site in leading}:
-            out |= sent
-            break
+    out: dict[str, Pointer] = {}
+    if at_all := homes or done.pointers:
+        out[REST] = min(at_all, key=judged)
+    sent = [
+        {path: to for path, to in other.moved.get(run.plugin_id, {}).items() if to.site in leading}
+        for other in others
+    ]
+    for path in dict.fromkeys(path for moved in sent for path in moved):
+        led = [to for moved in sent if (to := moved.get(path, moved.get(REST)))]
+        out[path] = min(led, key=judged)
     return {path: to for path, to in out.items() if to.name != run.site}
 
 
@@ -278,34 +306,53 @@ def _send_on(result: HostResult, rounds: list[_Round]) -> None:
     """Note on each run where the site is that it could not see (``CheckRun.moved_to``).
 
     A check is sent on by a redirect. One that was shut out is too, by a service that shows
-    nobody anything without the name: a 401 or 403 where no check got an answer of the
-    service's own, or silence where none got any answer at all.
+    nobody anything without the name: a refusal (``context.SHUT_OUT``) where no check got an
+    answer of the service's own, or silence where none got any answer at all. Silence of a
+    site that was asked by its name is its own.
     """
-    where = {(done.service.port, done.site): done for done in rounds}
+    where = {(d.service.port, d.site): d for d in rounds if d.service.proto == "tcp"}
+    names = {p.name for done in rounds for p in done.pointers}
     for done in rounds:
-        names = {p.name for p in done.pointers}
         for check, (to, alone) in done.start.items():
             if to.name in names:  # other paths lead to that name too: its start page
                 done.lead_on(check, done.moved.get(check, {}) | {"/": to}, alone)
             else:  # a login service: this server has no page of its own there
                 done.itself = True
+    status = {(r.plugin_id, r.port, r.site): r.status for r in result.checks if r.proto == "tcp"}
+
+    def url(to: Pointer) -> str:
+        there = where.get((to.port, to.name))
+        # The checks asked the site for "/", and that leads to this page.
+        return (to.site if there and _page(to.path) in there.front else to).url
+
     for i, run in enumerate(result.checks):
         at = where.get((run.port or 0, run.site))
         if at is None or run.proto != "tcp" or run.plugin_id in at.not_http:
             continue
+
+        def judged(to: Pointer, check: str = run.plugin_id) -> int:
+            """0 when nobody asked the site, 1 when it gave no answer, 2 when it did."""
+            return {None: 0, "ran": 2}.get(status.get((check, to.port, to.name)), 1)
+
         moved = at.moved.get(run.plugin_id, {})
-        silent = run.plugin_id in at.no_answer and not at.answered
+        silent = run.plugin_id in at.no_answer and not at.answered and not at.site
         refused = run.plugin_id in at.refused and run.status == "ran" and not at.itself
         if REST not in moved and (silent or refused):
-            moved = _shut_out(run, at, rounds) | moved
+            moved = _shut_out(run, at, rounds, judged) | moved
         if moved:
-            urls = {path: to.url for path, to in moved.items()}
+            urls = {path: url(to) for path, to in moved.items()}
             result.checks[i] = run.model_copy(update={"moved_to": urls})
 
 
 def _weight(f: Finding) -> tuple[float, bool]:
     score = max((c.base_score for c in f.cvss), default=0.0)
     return score, f.confidence is Confidence.CONFIRMED
+
+
+def _requests(kept: Finding, *copies: Finding) -> str:
+    """The requests that showed a finding by any name: ``diff`` looks at each path again."""
+    each = [r for f in (kept, *copies) for r in f.evidence.request.split(" ; ") if r]
+    return " ; ".join(dict.fromkeys(each))
 
 
 def _add_round(result: HostResult, second: HostResult, site: str, by_address: _Round) -> None:
@@ -334,7 +381,8 @@ def _add_round(result: HostResult, second: HostResult, site: str, by_address: _R
         # The worse of the two, then the confirmed one, then the site's own.
         kept = max(found, before, key=_weight)
         sites = dict.fromkeys((*(before.sites or ("",)), site))
-        result.findings[i] = kept.model_copy(update={"sites": tuple(sites)})
+        evidence = kept.evidence.model_copy(update={"request": _requests(kept, before, found)})
+        result.findings[i] = kept.model_copy(update={"sites": tuple(sites), "evidence": evidence})
     result.runs += second.runs
     result.notes += second.notes
     result.checks += second.checks
@@ -517,8 +565,8 @@ class CheckEngine:
                 observations, detail = [], exc.detail
             except NoResult as exc:
                 # The port answered, but the check cannot vouch for "not found".
-                result.notes.append(f"{where}: no result ({exc.detail})")
-                gap = exc.detail or "no result"
+                gap = _whole_gap(exc.detail, getattr(ctx, "http_gap", ""))
+                result.notes.append(f"{where}: no result ({gap})")
                 observations = list(exc.observations)
             except (OSError, TimeoutError) as exc:
                 # Refused, reset, timed out, TLS failed: the check got no answer.

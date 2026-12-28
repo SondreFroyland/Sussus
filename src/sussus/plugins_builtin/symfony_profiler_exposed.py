@@ -45,11 +45,13 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     Severity,
+    excluded_gap,
     path_refusal,
 )
 
@@ -83,9 +85,12 @@ def debug_headers(response: HttpResponse) -> tuple[bool, str | None]:
     return True, profiler_prefix(response.header("x-debug-token-link"))
 
 
-def may_ask(ctx: ProbeContext, prefix: str) -> bool:
+def may_ask(ctx: ProbeContext, prefix: str, held_back: list[str]) -> bool:
     """Not when the engagement excludes the path (a profiler is a debug endpoint anyway)."""
-    return path_refusal(ctx, prefix + "/") != "excluded"
+    if path_refusal(ctx, prefix + "/") != "excluded":
+        return True
+    held_back.append(prefix + "/")
+    return False
 
 
 def is_profiler_home(status: int, location: str | None, prefix: str) -> bool:
@@ -158,17 +163,24 @@ class SymfonyProfilerExposed(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
+        held_back: list[str] = []
+        found = await self.look(ctx, held_back)
+        if held_back:
+            raise NoResult(excluded_gap(held_back), found)
+        return found
+
+    async def look(self, ctx: ProbeContext, held_back: list[str]) -> list[Observation]:
         seen, asked = "/", "GET /"  # where the headers were read, and what was requested
         page = await ctx.http("GET", "/", max_body=4096)
         collecting, named = debug_headers(page)
-        prefix = named if named and may_ask(ctx, named) else DEFAULT_PREFIX
+        prefix = named if named and may_ask(ctx, named, held_back) else DEFAULT_PREFIX
         home = await ctx.http("GET", prefix + "/", max_body=4096)
         asked += f" ; GET {prefix}/"
         if not collecting:
             collecting, named = debug_headers(home)
             if collecting:
                 seen = f"{prefix}/"
-            if named and named != prefix and may_ask(ctx, named):
+            if named and named != prefix and may_ask(ctx, named, held_back):
                 prefix = named
                 home = await ctx.http("GET", prefix + "/", max_body=4096)
                 asked += f" ; GET {prefix}/"

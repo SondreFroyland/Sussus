@@ -639,11 +639,13 @@ def _asked_for(run: CheckRun, paths: set[str]) -> bool:
     return paths.isdisjoint(held_back.split(" ; "))
 
 
-def _follow(run: CheckRun, runs: _Runs, paths: Collection[str] = ()) -> list[CheckRun] | str:
+def _follow(
+    run: CheckRun, runs: _Runs, paths: Collection[str] | None = None
+) -> list[CheckRun] | str:
     """The runs that answered for ``run``: itself, unless it was sent on for every path, and
-    those where it was sent for one of ``paths`` (none given: for any path). Those are the
-    runs for the name on the port the redirect named, and on the port that sent it. The site
-    when nobody asked there."""
+    those where it was sent for one of ``paths`` (empty: for any path). Those are the runs
+    for the name on the port the redirect named, and on the port that sent it. The site when
+    nobody asked there, or the page of it. Without ``paths`` only the sites matter."""
     out: list[CheckRun] = []
     seen, todo = {(run.port, run.site)}, [run]
     while todo:
@@ -653,7 +655,7 @@ def _follow(run: CheckRun, runs: _Runs, paths: Collection[str] = ()) -> list[Che
             out.append(here)
         for url in sorted({to.get(p, to.get(REST, "")) for p in paths or to} - {""}):
             to_port, name = _place(url)
-            if url.count("/") > 2:
+            if paths is not None and url.count("/") > 2:
                 return url  # a page there that no check asks for
             for port in (to_port, here.port):
                 there = runs.get((run.host, run.proto, port, run.plugin_id, name))

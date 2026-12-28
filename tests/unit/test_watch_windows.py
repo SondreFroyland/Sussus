@@ -522,6 +522,12 @@ def test_a_scan_without_a_database_leaves_no_gap_that_was_filled_later(world: Wo
     for state in ("false_positive", "accepted_risk"):
         world.triage(found.id, state)
         assert gaps() == []
+    # Decided before the comparison too: nothing is shown, and the check has answered.
+    world.triage(found.id, "false_positive")
+    scan = world.scan(3, ssh_host("for_Windows_8.1"), with_data=False)
+    world.look(4)
+    assert gaps() == []
+    assert since(world, scan).later() == []
 
 
 def test_updates_that_were_found_later_are_no_gap(world: World) -> None:
@@ -537,28 +543,48 @@ def test_updates_that_were_found_later_are_no_gap(world: World) -> None:
     assert gaps() == (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)
     world.look(2)
     assert gaps() == (DOTNET_PLUGIN_ID,)  # its files say nothing of what is missing
+    # A false positive does not say what else could not be told of the updates.
+    (found,) = since(world, scan).later()
+    world.triage(found.id, "false_positive")
+    assert gaps() == (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)
 
 
-def test_a_sure_flaw_beside_a_later_update_leaves_the_mark(world: World) -> None:
-    """All the updates a host lacks are one finding: December's two exploited flaws may have
-    been fixed since, one that the scan named is sure and not exploited."""
-    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
-    before = finding_of(world, scan)
+@pytest.mark.parametrize(
+    ("named", "level"),
+    [
+        ("epss", "somewhat_vulnerable"),  # told as serious, but it is not rated
+        ("high", "likely_vulnerable"),
+        ("in KEV at the scan", "likely_vulnerable"),
+    ],
+)
+def test_a_flaw_beside_a_later_update_counts_as_what_it_is(
+    world: World, named: str, level: str
+) -> None:
+    """All the updates a host lacks are one finding. December's flaws, exploited and High, may
+    have been fixed since. One that the scan named is sure."""
+    before = finding_of(world, world.scan(0, HOST, ssh=(login(revision=5761),)))
     assert before is not None
     cve = next(c for c in before.cve if world.db.kev(c) is None)
+    kev = (cve,) if named == "in KEV at the scan" else ()
+    exploited(world, *kev)
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
     world.now = world.now.replace(day=9)
     with world.db.transaction():
         world.db.replace_epss([(cve, 0.12, 0.95)])
     world.synced("epss")
     december(world)
+    exploited(world, *EXPLOITED, *kev)
+    for one in (EXPLOITED[0], *((cve,) if named == "high" else ())):
+        world.cve(one, score=8.8)
     said = told(world.look(9))
-    assert said[cve] == (Step.SERIOUS, None)
+    if not kev:
+        assert said[cve] == (Step.SERIOUS, None)
     assert {said[one] for one in EXPLOITED} == {(Step.LISTED, Doubt.LATER_UPDATE)}
     store = world.store()
     (verdict,) = host_verdicts(store, scan, world.now.date())
     store.close()
     assert verdict.suggested is not None
-    assert verdict.suggested.level == "somewhat_vulnerable"
+    assert verdict.suggested.level == level
 
 
 @pytest.mark.parametrize("again", [False, True])
@@ -592,27 +618,80 @@ def test_missing_updates_stand_once_when_their_id_changes_and_a_source_is_missin
     world.synced("epss")
     (first,) = world.look(9).news
     cve = next(c for c in first.finding.cve if world.db.kev(c) is None)
-    fresh = VulnDb(world.path.parent / "fresh.sqlite")
-    fill(fresh)
-    world.db.close()
-    world.db = fresh
-    december(world)
+    fresh_database(world)
     exploited(world, *EXPLOITED, cve)
-    result = world.look(10)
-    assert "epss" in result.missing
-    assert result.gone == [(scan, first.finding.id)]
+    assert world.look(10).missing == ["epss"]
     (left,) = since(world, scan).found
     assert left.finding.id != first.finding.id and left.finding.kev
-    # The other way, when CISA's catalogue is what is missing: what it said stands.
-    last = VulnDb(world.path.parent / "last.sqlite")
-    fill(last, kev=False)
+
+
+def fresh_database(world: World, **without: bool) -> None:
+    """The database is made again, with December's updates."""
     world.db.close()
-    world.db = last
-    with last.transaction():
-        path = FIXTURES / "msrc" / f"{DECEMBER}.json"
-        last.replace_windows_fixes(DECEMBER, parse_document(DECEMBER, path.read_bytes()).fixes)
-    assert "kev" in world.look(11).missing
-    assert left.finding.id in {one.finding.id for one in since(world, scan).found}
+    world.db = VulnDb(world.path.parent / "fresh.sqlite")
+    fill(world.db, **without)
+    path = FIXTURES / "msrc" / f"{DECEMBER}.json"
+    with world.db.transaction():
+        world.db.replace_windows_fixes(DECEMBER, parse_document(DECEMBER, path.read_bytes()).fixes)
+    world.synced()
+
+
+def test_without_cisas_catalogue_an_exploited_flaw_stays_one(world: World) -> None:
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
+    before = finding_of(world, scan)
+    assert before is not None
+    cve = next(c for c in before.cve if world.db.kev(c) is None)
+    exploited(world, cve)
+    assert told(world.look(3)) == {cve: (Step.EXPLOITED, None)}
+    fresh_database(world, kev=False)
+    # December's updates make a finding again, under the id without an exploited flaw.
+    assert world.look(10).missing == ["kev"]
+    (left,) = since(world, scan).found
+    assert left.finding.kev and left.step is Step.EXPLOITED
+    store = world.store()
+    (verdict,) = host_verdicts(store, scan, world.now.date())
+    store.close()
+    assert verdict.suggested is not None and verdict.suggested.level == "likely_vulnerable"
+
+
+def test_without_epss_a_serious_flaw_stays_one_under_a_new_id(world: World) -> None:
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
+    before = finding_of(world, scan)
+    assert before is not None
+    serious, worse = [c for c in before.cve if world.db.kev(c) is None][:2]
+    with world.db.transaction():
+        world.db.replace_epss([(serious, 0.12, 0.95)])
+    world.synced("epss")
+    assert told(world.look(3)) == {serious: (Step.SERIOUS, None)}
+    fresh_database(world)
+    with world.db.transaction():
+        world.db.replace_epss([])
+    exploited(world, *EXPLOITED, worse)
+    assert world.look(10).missing == ["epss"]
+    (left,) = since(world, scan).found
+    steps = {one.item.cve: one.item.step for one in left.told}
+    assert (steps[serious], steps[worse]) == (Step.SERIOUS, Step.EXPLOITED)
+
+
+def test_diff_gives_no_date_to_updates_that_watch_did_not_tell_of(world: World) -> None:
+    """It told of November's. The host has got those, and lacks December's now."""
+    path = FIXTURES / "msrc" / "2026-Nov.json"
+    with world.db.transaction():
+        world.db.replace_windows_fixes("2026-Nov", ())
+    old = world.scan(1, HOST, ssh=(login(revision=5761),))
+    with world.db.transaction():
+        fixes = parse_document("2026-Nov", path.read_bytes()).fixes
+        world.db.replace_windows_fixes("2026-Nov", fixes)
+    world.synced("msrc")
+    assert told(world.look(3))
+    world.now = world.now.replace(day=9)
+    december(world)
+    new = world.scan(13, HOST, ssh=(login(revision=5870),))
+    store = world.store()
+    diff = diff_scans(ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, new))
+    store.close()
+    updates = [e for e in diff.entries if e.finding.plugin_id == UPDATE_PLUGIN_ID]
+    assert [(e.change, e.told) for e in updates if e.change is Change.NEW] == [(Change.NEW, None)]
 
 
 def test_the_names_of_updates_are_translated(world: World) -> None:

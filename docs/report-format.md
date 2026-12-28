@@ -179,7 +179,9 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at, sites}`, see "Triage" below |
 
 The finding id is stable: the same issue on the same service has the same id in
-every scan. `first_seen`/`last_seen` describe this scan's record of it.
+every scan. Three are named after what the data says too, the build or version and the
+exploited flaws: `windows-update-missing`, `windows-dotnet-missing` and
+`windows-openssh-outdated`. `first_seen`/`last_seen` describe this scan's record of it.
 
 `component` is the product a finding is about, as `vendor:product` in NVD or `npm:<package>`;
 empty for a finding about something else, and in scans made before 2026-12-26. `matched` is

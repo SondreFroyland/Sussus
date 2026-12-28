@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sussus.findings.models import Confidence, Finding
+from sussus.findings.models import Confidence, Finding, Severity
 from sussus.store.db import EngagementStore, TriageRecord, decision_on
 from sussus.watch.compare import Found, from_data, when
 from sussus.watch.steps import Doubt, Step, thing
@@ -60,7 +60,6 @@ def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Findin
         for f in scanned
         if (newer := now.get(thing(f))) is None
         or _FIRMNESS[newer.confidence] < _FIRMNESS[f.confidence]
-        or (f.kev and not newer.kev)
     ]
     return [*kept, *now.values()]
 
@@ -70,20 +69,18 @@ def as_counted(one: Found) -> Finding | None:
 
     A machine that installs its updates itself has probably done so by now: its finding
     counts only when it is exploited, and then as possible. A Windows host says nothing of
-    that, so an update that came out after the login always counts as possible, and makes no
-    sure finding beside it an exploited one: all the updates a host lacks are one finding.
-    What a newer scan did not see is never more than listed, and does not count."""
+    that, so an update that came out after the login always counts as possible. All the
+    updates a host lacks are one finding, though: when it is serious or exploited without
+    those, it counts as what it is then. What a newer scan did not see is never more than
+    listed, and does not count."""
     doubts = {told.item.doubt for told in one.told}
-    sure = [told.item for told in one.told if told.item.doubt not in {*_PASSED, Doubt.LATER_UPDATE}]
-    if Doubt.LATER_UPDATE in doubts:
-        step = max((item.step for item in sure), default=Step.NONE)
-        if step is Step.SERIOUS:
-            return one.finding.model_copy(update={"kev": False})
-        if step is not Step.EXPLOITED:
-            return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
-    if sure:
+    if Doubt.LATER_UPDATE in doubts and one.step is not Step.EXPLOITED:
+        severity, kev = one.sure or (Severity.UNRATED, False)
+        if kev or severity in (Severity.CRITICAL, Severity.HIGH):
+            return one.finding.model_copy(update={"severity": severity, "kev": kev})
+    elif not doubts <= _PASSED | {Doubt.LATER_UPDATE}:
         return one.finding
-    if one.step is not Step.EXPLOITED:
+    elif one.step is not Step.EXPLOITED:
         return None
     return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
 

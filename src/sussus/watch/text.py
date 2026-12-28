@@ -26,15 +26,14 @@ _NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
 _NEW = "new: "  # before the new ones when more urgent, known ones are named
 _IS_NEW = " (new)"
 _PLACES = 5  # and hosts, in a notice
-# Of the names below, those that are no product's: their keys in ``report/i18n.py``.
+# Those that are no product's name: their keys in ``report/i18n.py``.
 _IN_WORDS = {
-    "Windows updates": "since_windows_updates",
-    ".NET Framework updates": "since_dotnet_updates",
+    UPDATE_PLUGIN_ID: "since_windows_updates",
+    DOTNET_PLUGIN_ID: "since_dotnet_updates",
 }
 _WINDOWS_NAMES = {
     WINDOWS_KEV_PLUGIN_ID: "Windows",
-    UPDATE_PLUGIN_ID: "Windows updates",
-    DOTNET_PLUGIN_ID: ".NET Framework updates",
+    **{plugin_id: t("en", words) for plugin_id, words in _IN_WORDS.items()},
 }
 # The update that a finding of matching/windows_missing.py asks for: "At least KB5143584 (...".
 _KB = re.compile(r"\bKB[0-9]{6,8}\b")
@@ -59,6 +58,7 @@ class Line:
     # vulnerabilities.
     program: tuple[object, ...] = ()
     without_cve: str = "update"  # what an entry without a CVE is: also ``end_of_life``, ``openssh``
+    words: str = ""  # the name's key in ``report/i18n.py``, when it is one to translate
 
     @property
     def new(self) -> bool:
@@ -115,6 +115,7 @@ def lines(found: Iterable[Found]) -> list[Line]:
                 ids=tuple(one.finding.id for one in group),
                 program=_program(first.finding),
                 without_cve=_without_cve(first.finding),
+                words=_IN_WORDS.get(first.finding.plugin_id, ""),
             )
         )
     return sorted(out, key=lambda line: (-line.step, not line.new, line.places, line.name))
@@ -416,12 +417,11 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
         notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
         if all(one.reads_more for one in line.told):
             notes.append(t(lang, "since_reads_more"))
-        words = _IN_WORDS.get(line.name)
         rows.append(
             {
                 "step": line.step.name.lower(),
                 "step_text": t(lang, f"step_{line.step.name.lower()}"),
-                "name": t(lang, words) if words else sanitize_text(line.name, 100),
+                "name": t(lang, line.words) if line.words else sanitize_text(line.name, 100),
                 "places": list(line.places),
                 "what": what,
                 "fix": line.fix_text(lang),

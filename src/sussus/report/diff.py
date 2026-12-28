@@ -297,8 +297,8 @@ class ScanSnapshot:
     components: list[ComponentSeen] = field(default_factory=list)
     # What each web service showed under each name, and the checks of it (schema 8).
     programs: list[ProgramSeen] = field(default_factory=list)
-    # finding id, or what the finding is about where the id changes with the data (``thing``)
-    # -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
+    # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9).
+    # Where the id changes with the data: what the finding is about (``_told_of``).
     told: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
@@ -358,18 +358,25 @@ _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 def _told_about(store: EngagementStore, findings: Iterable[Finding]) -> dict[str, list[str]]:
     told = store.watch_told()
-    if any(thing(f) != f.id for f in findings):
+    if any(_told_of(f) != f.id for f in findings):
         for one in store.watch_made():
             finding = Finding.model_validate(one)
-            if (what := thing(finding)) != finding.id and finding.id in told:
+            if (what := _told_of(finding)) != finding.id and finding.id in told:
                 told[what] = sorted([*told.get(what, ()), *told[finding.id]])
     return told
+
+
+def _told_of(finding: Finding) -> str:
+    """Its ``thing``, with the title where the id changes with the data: that names the build,
+    the updates or the version that the host had when it was told."""
+    what = thing(finding)
+    return what if what == finding.id else f"{what}/{finding.title}"
 
 
 def _told(finding: Finding, old: ScanSnapshot, new: ScanSnapshot) -> datetime | None:
     try:
         first, last = (datetime.fromisoformat(scan.scan.started_at) for scan in (old, new))
-        told = (datetime.fromisoformat(one) for one in new.told.get(thing(finding), ()))
+        told = (datetime.fromisoformat(one) for one in new.told.get(_told_of(finding), ()))
         return next((one for one in told if first <= one < last), None)
     except (TypeError, ValueError):  # a date that is none
         return None

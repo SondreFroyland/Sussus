@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.matching.distro import OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -105,6 +105,9 @@ class Found:
     scan_id: str
     read: datetime  # when the scan read the host
     told: tuple[Told, ...]
+    # For a finding with updates that came after the login (``Doubt.LATER_UPDATE``): the
+    # severity without those, and whether anything else in it is in KEV.
+    sure: tuple[Severity, bool] | None = None
 
     @property
     def new(self) -> tuple[Told, ...]:
@@ -124,6 +127,8 @@ class Comparison:
     # What scans made without a database had already: told as a number, by scan.
     first: dict[str, list[Found]] = field(default_factory=dict)
     accepted: list[Found] = field(default_factory=list)  # held back: a report shows them
+    # False positives: not shown, but their checks have answered (``report/since.py``).
+    dismissed: list[Found] = field(default_factory=list)
     scans: dict[str, tuple[datetime, int]] = field(default_factory=dict)  # used: start, hosts
     unfinished: dict[str, datetime] = field(default_factory=dict)  # newer than those used
     too_old: dict[str, datetime] = field(default_factory=dict)  # host -> last seen
@@ -672,6 +677,7 @@ def _tell(
     told: list[Told] = []
     held_back: list[Told] = []
     any_after = False
+    later_updates = set()
     for item in items:
         heard = history.get(item.cve) or _Heard()
         if held.not_seen:
@@ -681,6 +687,7 @@ def _tell(
             item = replace(item, step=step, doubt=Doubt.SELF_UPDATING)
         elif not heard.reported and _update_came_after(judge, finding, item.cve, view):
             item = replace(item, step=min(item.step, Step.LISTED), doubt=Doubt.LATER_UPDATE)
+            later_updates.add(item.cve)
         by_a_scan = item.step <= heard.scan
         if by_a_scan and scanned.matched:
             continue
@@ -704,14 +711,19 @@ def _tell(
         (told if still else held_back).append(Told(item, why, at, heard.found or at, new, since))
     told.sort(key=lambda one: (not one.new, -one.item.step, one.item.cve))
     scan_id, read = view.snapshot.scan.id, view.read.by(_stage_of(finding))
+    sure = None
+    if later_updates:
+        sure = judge.rating(cve for cve in finding.cve if cve not in later_updates)
     out.silenced += bool(held_back)
-    if held_back and decision is not None and decision.state == "accepted_risk":
-        out.accepted.append(Found(finding, scan_id, read, tuple(held_back)))
+    if held_back and decision is not None:
+        accepted = decision.state == "accepted_risk"
+        some = out.accepted if accepted else out.dismissed
+        some.append(Found(finding, scan_id, read, tuple(held_back), sure))
     # What a scan without a database had from the start is a number, also later.
     if later := tuple(one for one in told if one.why != FIRST):
-        out.found.append(Found(finding, scan_id, read, later))
+        out.found.append(Found(finding, scan_id, read, later, sure))
     if first := tuple(one for one in told if one.why == FIRST):
-        out.first.setdefault(scan_id, []).append(Found(finding, scan_id, read, first))
+        out.first.setdefault(scan_id, []).append(Found(finding, scan_id, read, first, sure))
     return any_after
 
 
@@ -777,16 +789,11 @@ def _gone(
         scan_id, host = view.snapshot.scan.id, view.snapshot.hosts[0].address
         there = {f.id for f in view.snapshot.findings}
         there -= {key for key, one in held.items() if one.view is view and key not in after}
-        now = {thing(f): f for f in view.snapshot.findings if f.id in there}
         for row in store.watch_findings(scan_id):
             said = row.data.get("finding", {})
             if said.get("host") != host or row.finding_id in there:
                 continue
             if _stage(said.get("plugin_id", ""), said.get("via", "")) in view.waits:
-                continue
-            newer = now.get(thing(Finding.model_validate(said)))
-            if newer is not None and newer.kev >= said["kev"] and {*said["cve"]} <= {*newer.cve}:
-                out.gone.append((scan_id, row.finding_id))  # the same, under another id
                 continue
             plugin_id = said.get("plugin_id")
             may_say = missing - DISTRIBUTIONS - {"msrc"}
@@ -888,7 +895,7 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
     whole: dict[tuple[str, str], Found] = {}
     steps: dict[tuple[str, str], dict[str, dict[str, list[str]]]] = {}
     told_now = [*comparison.found, *(f for some in comparison.first.values() for f in some)]
-    for found in (*told_now, *comparison.accepted):
+    for found in (*told_now, *comparison.accepted, *comparison.dismissed):
         key = (found.scan_id, found.finding.id)
         before = whole.get(key)
         whole[key] = found if before is None else replace(found, told=before.told + found.told)
@@ -897,9 +904,12 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
             rows = steps.setdefault((found.scan_id, why), {})
             rows[found.finding.id] = as_steps(one.item for one in found.new if one.why == why)
     for (scan_id, finding_id), found in whole.items():
+        other_ids: list[str] = []
         if comparison.missing:  # what it said with more data stands
-            found = _with_stored(store, found)
+            found, other_ids = _with_stored(store, found)
         store.save_watch_finding(scan_id, finding_id, at, as_data(found))
+        for other in other_ids:
+            store.end_watch_finding(scan_id, other, at)
     for (scan_id, finding_id), items in comparison.decided.items():
         steps.setdefault((scan_id, DECIDED), {})[finding_id] = as_steps(items)
     for (scan_id, why), told in steps.items():
@@ -928,12 +938,23 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
     )
 
 
-def _with_stored(store: EngagementStore, found: Found) -> Found:
-    """With what was stored about it, where that says more."""
-    rows = {row.finding_id: row for row in store.watch_findings(found.scan_id)}
-    if (row := rows.get(found.finding.id)) is None:
-        return found
-    before, now_said = from_data(found.scan_id, row.data), found.finding
+def _with_stored(store: EngagementStore, found: Found) -> tuple[Found, list[str]]:
+    """With what was stored about it, where that says more, and the other ids that was
+    stored under (``thing``)."""
+    other_ids, what = [], thing(found.finding)
+    for row in store.watch_findings(found.scan_id):
+        if row.finding_id != found.finding.id:
+            if row.data["finding"]["plugin_id"] != found.finding.plugin_id:
+                continue
+            if thing(Finding.model_validate(row.data["finding"])) != what:
+                continue
+            other_ids.append(row.finding_id)
+        found = _both(from_data(found.scan_id, row.data), found)
+    return found, other_ids
+
+
+def _both(before: Found, found: Found) -> Found:
+    now_said, sure = found.finding, found.sure
     more = {
         "kev": now_said.kev or before.finding.kev,
         "cve": tuple(dict.fromkeys((*now_said.cve, *before.finding.cve))),
@@ -944,8 +965,11 @@ def _with_stored(store: EngagementStore, found: Found) -> Found:
         if now is None or now.item.step < one.item.step:
             told[one.item.cve] = one
     ordered = sorted(told.values(), key=lambda one: (-one.item.step, one.item.cve))
+    if sure is not None and before.sure is not None:
+        worst = min(sure[0], before.sure[0], key=list(Severity).index)
+        sure = (worst, sure[1] or before.sure[1])
     finding = now_said.model_copy(update=more)
-    return replace(found, finding=finding, told=tuple(ordered))
+    return replace(found, finding=finding, told=tuple(ordered), sure=sure or before.sure)
 
 
 def as_data(found: Found) -> dict[str, Any]:
@@ -953,6 +977,7 @@ def as_data(found: Found) -> dict[str, Any]:
     return {
         "finding": found.finding.model_dump(mode="json"),
         "read": found.read.isoformat(),
+        "sure": None if found.sure is None else [found.sure[0].value, found.sure[1]],
         "items": [
             {
                 "cve": one.item.cve,
@@ -991,4 +1016,6 @@ def from_data(scan_id: str, data: Mapping[str, Any]) -> Found:
         )
         for row in data["items"]
     )
-    return Found(Finding.model_validate(data["finding"]), scan_id, moment(data["read"]), told)
+    sure = None if (one := data.get("sure")) is None else (Severity(one[0]), bool(one[1]))
+    finding = Finding.model_validate(data["finding"])
+    return Found(finding, scan_id, moment(data["read"]), told, sure)

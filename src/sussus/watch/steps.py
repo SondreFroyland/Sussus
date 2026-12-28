@@ -306,6 +306,11 @@ class Judge:
         published = _day(record.published) if record is not None else None
         return published >= read if published is not None else not month
 
+    def rating(self, cves: Iterable[str]) -> tuple[Severity, bool]:
+        """Of several together: the severity, and whether any of them is in KEV."""
+        rating = rate(self._db, cves)
+        return rating.severity, rating.kev
+
     def rated(self, cve: str) -> Step:
         """By its score and its EPSS, whether it is exploited or not."""
         if cve not in self._rated:

@@ -187,13 +187,19 @@ def openssh_untold(
 
 
 def windows_gaps(
-    host: Host, record: Mapping[str, Any] | None, findings: Iterable[Finding]
+    host: Host,
+    record: Mapping[str, Any] | None,
+    findings: Iterable[Finding],
+    dismissed: Iterable[Finding] = (),
 ) -> tuple[str, ...]:
     """The checks that could not tell, as ``findings/verdict.py`` names them. ``findings``:
-    all that were made of the scan, then or later (``report/since.py``), also those the
-    operator set aside."""
+    all that the scan made, also those the operator set aside, and what was found after it
+    (``report/since.py``). ``dismissed``: later ones that are false positives. Such a one
+    answers for the OpenSSH server, which is right or wrong as a whole. Of a host's updates
+    it does not say what else could not be told."""
     findings = list(findings)
-    gaps = [f"{OPENSSH_PLUGIN_ID} ({port})" for port in openssh_untold(host, record, findings)]
+    answered = [*findings, *dismissed]
+    gaps = [f"{OPENSSH_PLUGIN_ID} ({port})" for port in openssh_untold(host, record, answered)]
     if record is None or record.get("platform") != "windows" or record.get("status") != LOGGED_IN:
         return tuple(gaps)
     matching = _dict(record.get("matching"))

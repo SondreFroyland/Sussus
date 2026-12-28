@@ -235,7 +235,6 @@ def finding() -> Finding:
         ([told(Step.LISTED, Doubt.NOT_SEEN)], None),
         ([told(Step.LISTED, Doubt.LATER_UPDATE)], Confidence.POSSIBLE),
         ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.EXPLOITED)], Confidence.PROBABLE),
-        ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.SERIOUS)], Confidence.PROBABLE),
         ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.LISTED)], Confidence.POSSIBLE),
         ([told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.LISTED, Doubt.NOT_SEEN)], "possible"),
         ([told(Step.LISTED, Doubt.NOT_SEEN), told(Step.SERIOUS)], Confidence.PROBABLE),
@@ -256,19 +255,25 @@ def test_what_has_probably_passed_counts_less(items: list[Told], counts: Confide
 
 
 @pytest.mark.parametrize(
-    ("beside", "kev"),
-    [(told(Step.EXPLOITED), [True]), (told(Step.SERIOUS), [False]), (told(Step.LISTED), [True])],
+    ("sure", "counts"),
+    [
+        # The finding is High and in KEV. What it is without the updates after the login:
+        (None, (Confidence.POSSIBLE, Severity.HIGH, True)),
+        ((Severity.UNRATED, False), (Confidence.POSSIBLE, Severity.HIGH, True)),
+        ((Severity.MEDIUM, False), (Confidence.POSSIBLE, Severity.HIGH, True)),
+        ((Severity.HIGH, False), (Confidence.PROBABLE, Severity.HIGH, False)),
+        ((Severity.MEDIUM, True), (Confidence.PROBABLE, Severity.MEDIUM, True)),
+    ],
 )
-def test_an_update_after_the_login_makes_no_sure_one_exploited(
-    beside: Told, kev: list[bool]
+def test_an_update_after_the_login_makes_nothing_else_worse(
+    sure: tuple[Severity, bool] | None, counts: tuple[Confidence, Severity, bool]
 ) -> None:
     exploited = finding().model_copy(update={"kev": True})
-    one = Found(exploited, "s1", NOW, (told(Step.LISTED, Doubt.LATER_UPDATE), beside))
-    later = SinceScan(NOW, (one,)).later()
-    assert [f.kev for f in later] == kev
-    # What the scan itself knew to be exploited still counts as that.
-    scanned = counted([exploited], later)
-    assert any(f.kev and f.confidence is Confidence.PROBABLE for f in scanned)
+    items = (told(Step.LISTED, Doubt.LATER_UPDATE), told(Step.SERIOUS))
+    one = Found(exploited, "s1", NOW, items, sure)
+    assert from_data("s1", json.loads(json.dumps(as_data(one)))) == one
+    (later,) = SinceScan(NOW, (one,)).later()
+    assert (later.confidence, later.severity, later.kev) == counts
 
 
 def test_what_is_stored_can_be_read_back() -> None:

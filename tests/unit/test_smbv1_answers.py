@@ -241,13 +241,28 @@ async def test_an_accepting_server_is_found_whatever_it_does_next(
     replay.finish()
 
 
-@pytest.mark.parametrize("check", [SMBV1, MS17], ids=lambda c: c.meta.id)
+STOPPED = "the answer to an SMBv1 negotiate request stopped after 36 of 69 bytes"
+
+
+@pytest.mark.parametrize(
+    ("check", "sent", "detail"),
+    [
+        (SMBV1, ACCEPTS[:40], STOPPED),
+        (MS17, ACCEPTS[:40], STOPPED),
+        # Only the length arrived, so there is nothing to count.
+        (SMBV1, ACCEPTS[:4], "ConnectionResetError"),
+        (
+            MS17,
+            ACCEPTS[:4],
+            "the connection was reset inside the answer to an SMBv1 negotiate request",
+        ),
+    ],
+)
 async def test_a_reset_inside_the_answer_is_a_gap(
-    check: Plugin, monkeypatch: pytest.MonkeyPatch
+    check: Plugin, sent: bytes, detail: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with server(says(ACCEPTS[:40], reset_later)) as (port, _):
+    async with server(says(sent, reset_later)) as (port, _):
         result, _ = await scan(port, monkeypatch, check)
-    detail = "the answer to an SMBv1 negotiate request stopped after 36 of 69 bytes"
     assert [(r.status, r.detail) for r in result.checks] == [("no_result", detail)]
 
 

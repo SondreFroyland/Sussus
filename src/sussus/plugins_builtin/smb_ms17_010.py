@@ -213,7 +213,13 @@ async def read_negotiate_reply(session: Session) -> bytes:
             "the answer to an SMBv1 negotiate request is not an SMB message "
             f"(starts {prefix.hex(' ')})"
         )
-    reply = await session.read_exactly(size, wait=WAIT)
+    try:
+        reply = await session.read_exactly(size, wait=WAIT)
+    except ConnectionResetError:
+        # The reason ends up in the evidence of the guesses that stay.
+        raise NoResult(
+            "the connection was reset inside the answer to an SMBv1 negotiate request"
+        ) from None
     if len(reply) < size:
         raise NoResult(
             f"the answer to an SMBv1 negotiate request stopped after {len(reply)} of {size} bytes"

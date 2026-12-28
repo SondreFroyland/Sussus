@@ -1,0 +1,220 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.14",
+ "hostnames": [],
+ "service": {
+  "port": 19999,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:19999/",
+    "status": 451,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "server",
+      "Netdata Embedded HTTP Server v2.13.0-925-nightly"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-length",
+      "49"
+     ],
+     [
+      "x-transaction-id",
+      "00000000000000000000000000000000"
+     ]
+    ],
+    "body": "WW91IG5lZWQgdG8gYmUgYXV0aG9yaXplZCB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:19999/favicon.ico",
+    "status": 451,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "server",
+      "Netdata Embedded HTTP Server v2.13.0-925-nightly"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-length",
+      "49"
+     ],
+     [
+      "x-transaction-id",
+      "00000000000000000000000000000000"
+     ]
+    ],
+    "body": "WW91IG5lZWQgdG8gYmUgYXV0aG9yaXplZCB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/v1/info",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "netdata-no-login",
+   "response": {
+    "url": "http://172.18.0.14:19999/api/v1/info",
+    "status": 451,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "server",
+      "Netdata Embedded HTTP Server v2.13.0-925-nightly"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 11:56:55 GMT"
+     ],
+     [
+      "content-length",
+      "49"
+     ],
+     [
+      "x-transaction-id",
+      "00000000000000000000000000000000"
+     ]
+    ],
+    "body": "WW91IG5lZWQgdG8gYmUgYXV0aG9yaXplZCB0byBhY2Nlc3MgdGhpcyByZXNvdXJjZQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Netdata",
+     "2.13.0"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "netdata-no-login": "safe"
+   }
+  },
+  "note": "Netdata, newest image, dashboard allowed from localhost only"
+ }
+}

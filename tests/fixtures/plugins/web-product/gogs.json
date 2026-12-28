@@ -1,0 +1,146 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.46",
+ "hostname": null,
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.46:3000/",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install"
+     ],
+     [
+      "set-cookie",
+      "lang=en-US; Path=/; Max-Age=2147483647"
+     ],
+     [
+      "set-cookie",
+      "i_like_gogs=e3cfeaefd2bb68c8; Path=/; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "_csrf=61Niu5mQdt6ouF4XXh2nBG37HXo6MTc5ODI5NzQ5ODM3MDE4MzUxNA; Path=/; Domain=localhost; Expires=Sun, 27 Dec 2026 15:04:58 GMT; HttpOnly"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwiPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.46:3000/favicon.ico",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install"
+     ],
+     [
+      "set-cookie",
+      "lang=en-US; Path=/; Max-Age=2147483647"
+     ],
+     [
+      "set-cookie",
+      "i_like_gogs=2be9c123d2042661; Path=/; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "_csrf=DH0spik2yN6qpMZmz0ALYWbhWLs6MTc5ODI5NzQ5ODQ4MTE4MzUwMw; Path=/; Domain=localhost; Expires=Sun, 27 Dec 2026 15:04:58 GMT; HttpOnly"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwiPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Gogs",
+  "component": [
+   "gogs:gogs",
+   "",
+   "",
+   "/"
+  ],
+  "note": "gogs/gogs:0.12.10"
+ }
+}

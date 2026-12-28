@@ -27,7 +27,7 @@ from sussus.discovery.connect_scanner import (
     port_scan_limiter,
 )
 from sussus.discovery.models import Host, Service
-from sussus.discovery.nmap_scanner import NmapScanner
+from sussus.discovery.nmap_scanner import NmapScanner, top_port_numbers
 from sussus.discovery.nmap_xml import parse_script_output
 from sussus.engagement.confirm import (
     AuthorizationNotConfirmedError,
@@ -37,11 +37,11 @@ from sussus.engagement.confirm import (
 from sussus.engagement.models import LoadedEngagement
 from sussus.engagement.ssh import SshPlan, single_address
 from sussus.engagement.web import WebPlan
-from sussus.findings.models import CheckRun, Finding
-from sussus.matching.distro import host_findings as ssh_host_findings
+from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.matcher import component_findings, exploit_data, findings_for_host
+from sussus.matching.matcher import component_findings
+from sussus.matching.stored import derive, fingerprint
 from sussus.matching.windows import correlate, windows_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
@@ -50,7 +50,13 @@ from sussus.net.forms import GuardedFormSubmitter
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
-from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
+from sussus.net.nmap import (
+    NmapInfo,
+    NmapOptionError,
+    build_command,
+    find_nmap,
+    list_top_ports,
+)
 from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError, SshFailure
 from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import (
@@ -61,7 +67,8 @@ from sussus.plugins.context import (
 )
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins.loader import PluginError, load_plugins
-from sussus.plugins.replay import transcript
+from sussus.plugins.programs import PRODUCT_CHECK, ProgramCheck, secret_paths
+from sussus.plugins.replay import transcript, without_answers
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scan.plan import PlanError, PortSpec, ScanPlan, build_plan, parse_ports
 from sussus.scan.profiles import ProfileError, ScanProfile, select_plugins
@@ -69,12 +76,14 @@ from sussus.scan.runner import ScanRunner, ScanSummary
 from sussus.scope.addresses import AddressClass, IPAddress, classify_ip, normalize_ip
 from sussus.scope.guard import OutOfScopeError, ScopeDecision, ScopeGuard
 from sussus.scope.targets import HostnameTarget, parse_target
+from sussus.service.report import write_private
 from sussus.ssh.credentials import Credentials
-from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.watch.compare import DECIDED, SCAN
+from sussus.watch.steps import steps_of
 from sussus.web.session import SessionCookie
 from sussus.web.stage import WebStage
 
@@ -137,7 +146,9 @@ def plan_scan(
         # applied, so the plan is refused instead of being built without it.
         raise ScanRefused(f"cannot list this machine's network addresses: {exc}") from exc
     try:
-        port_spec = parse_ports(ports)
+        port_spec = parse_ports(ports).with_check_ports(
+            port for check in checks or () for port in check.meta.applies_to.ports
+        )
         guard = ScopeGuard(eng, loaded.sha256, own_addresses=own_addresses)
         plan = build_plan(
             guard,
@@ -192,12 +203,17 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         f"on {t.label}" + ("" if t.port == 22 else f", port {t.port}")
         for t in plan.targets
     ]
+    # The engagement does not say which hosts are Windows, so both lists are shown.
     commands = "os-release, uname, dpkg-query | rpm -qa | apk"
     if plan.level == "config":
         commands += ", sshd_config, world-writable system paths"
     if plan.sudo:
         commands += "; sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
+    lines.append(
+        "           a Windows host instead gets only: reg.exe query, eight times (build, "
+        "revision, type, edition, update packages, .NET version, OpenSSH, pending restart)"
+    )
     return lines
 
 
@@ -451,6 +467,8 @@ class ScanRequest:
     plugins: list[Plugin] | None = None
     plugin_files: list[tuple[str, str]] = field(default_factory=list)
     record_dir: Path | None = None
+    # Keep the answers that can hold a password or a key: for our own lab only.
+    record_secrets: bool = False
     resume: str | None = None
     accept_scope_change: bool = False
     profile: ScanProfile | None = None
@@ -576,6 +594,7 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
         raise ScanRefused("--engine nmap was requested, but Nmap was not found on PATH")
 
     ports = request.planned.ports
+    check_ports = list(ports.ports) if ports.checks else None
     store = EngagementStore(request.store_path)
     try:
         resume = request.resume
@@ -608,6 +627,12 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             if started_with is not None and started_with != ports.raw:
                 raise ScanRefused(
                     f"scan {resume} started with --ports {started_with}; resume it with the same"
+                )
+            # "+checks" stands for the ports of the checks chosen then, not of those of now.
+            if started.get("check_ports", check_ports) != check_ports:
+                raise ScanRefused(
+                    f"scan {resume} started with other checks, so with another port list; resume "
+                    "it with the same checks and version of Sussus, or start a new scan"
                 )
             started_profile = (started.get("profile") or {}).get("id")
             if (
@@ -659,9 +684,15 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
             engagement_yaml=loaded.raw.decode("utf-8", "replace"),
             engagement_sha256=loaded.sha256,
             ports=ports.raw,
+            check_ports=check_ports,
             sussus_version=__version__,
             checks_enabled=request.plugins is not None,
-            checks=[{"id": p.meta.id, "name": p.meta.name} for p in request.plugins or ()],
+            checks=[
+                {"id": p.meta.id, "name": p.meta.name}
+                | ({"program": p.meta.program} if p.meta.program else {})
+                | ({"note_only": True} if _note_only(p) else {})
+                for p in request.plugins or ()
+            ],
             profile=None if request.profile is None else request.profile.record(),
             skip_discovery=request.skip_discovery,
             web=request.web.record(),
@@ -671,6 +702,12 @@ def open_scan(request: ScanRequest, confirmed_by: str) -> ScanSession:
         # The scan opens its own connection: it may run in another thread.
         store.close()
     return ScanSession(request, scan_id, info, confirmed_by)
+
+
+def _note_only(plugin: Plugin) -> bool:
+    """A check of one program whose finding is a note, such as open registration. That it
+    could not tell says no more about the host than the finding would."""
+    return isinstance(plugin, ProgramCheck) and plugin.meta.severity is Severity.INFO
 
 
 def start_scan(
@@ -839,10 +876,18 @@ class ScanSession:
             connect_timeout=limits.connect_timeout_s,
         )
         scanner: Scanner
+        spec, top_ports = request.planned.ports, tuple[int, ...]()
+        if info is not None and spec.top is not None and spec.ports:
+            top_ports = top_port_numbers(await list_top_ports(info.path, spec.top))
         exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
         if info is not None:
             scanner = NmapScanner(
-                net, info, limits, exclusions, port_rate=request.planned.plan.port_rate
+                net,
+                info,
+                limits,
+                exclusions,
+                port_rate=request.planned.plan.port_rate,
+                top_ports=top_ports,
             )
         else:
             # Port scanning has its own budget and no circuit breaker: an
@@ -935,26 +980,37 @@ class ScanSession:
                 nse = run_scripts
 
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                name = guard.listed_name(host.hostnames)
+                names = tuple(h for h in host.hostnames if guard.listed_name((h,)))
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostname=name, nse=nse
+                    net, http, host.address, service, plugin.meta.id, hostnames=names, nse=nse
                 )
                 return live if record_dir is None else RecordingContext(live)
+
+            program_checks = [p for p in plugins if isinstance(p, ProgramCheck)]
+            # The paths of each service whose answer can hold a secret (None: any of them);
+            # web-product, which says what runs there, is the first check on every service.
+            secret: dict[tuple[str, int], frozenset[str] | None] = {}
 
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
                     return
-                record_dir.mkdir(parents=True, exist_ok=True)
                 port = ctx.service.port
-                safe = ctx.address.replace(":", "_")
-                data = transcript(
-                    plugin.meta.id, ctx.address, ctx.hostname, ctx.service, ctx.events
-                )
-                (record_dir / f"{plugin.meta.id}__{safe}_{port}.json").write_text(
-                    json.dumps(data, indent=1), encoding="utf-8"
-                )
+                where = (ctx.address, port)
+                events = ctx.events
+                if not request.record_secrets:
+                    if plugin.meta.id == PRODUCT_CHECK:
+                        secret[where] = secret_paths(ctx.visit, program_checks)
+                    paths = secret.get(where, frozenset())
+                    # A program can show such a page at any path: of the other checks'
+                    # answers from its port only the status is kept.
+                    ours = plugin.meta.id == PRODUCT_CHECK or not paths
+                    events = without_answers(events, paths if ours else None)
+                data = transcript(plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, events)
+                record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"
+                (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
+                write_private(record_dir / name, json.dumps(data, indent=1).encode())
 
-            spec = request.planned.ports
             # The TCP ports the port list names; a top-N list is not known here.
             scanned = frozenset(spec.ports) if spec.top is None else None
 
@@ -1025,29 +1081,34 @@ def finalize_findings(
         store = EngagementStore(store_path)
         try:
             store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
+            runs = store.check_runs(scan_id)
             if vulndb_path.is_file():
                 ssh_records = store.ssh_hosts(scan_id)
                 with VulnDb(vulndb_path, read_only=True) as db:
                     result.stale = stale_sources(db, now)
                     states = db.all_sync_states()
-                    matched = [f for h in summary.hosts for f in findings_for_host(db, h, now)]
-                    # Authenticated hosts: packages, kernel and OS end of life
-                    # (docs/ssh-auth-scanning.md 6.1, 6.2). The host record keeps
-                    # what matching did, for the report and the diff.
-                    for record in ssh_records:
-                        ssh_result = SshHostResult.load(record)
-                        if not ssh_result.logged_in:
-                            continue  # nothing to match: the record's status says why
-                        ssh_match = ssh_host_findings(db, ssh_result, now)
-                        matched += ssh_match.findings
-                        store.save_ssh_host(
-                            scan_id, record["host"], record | {"matching": ssh_match.record()}
-                        )
-                    store.save_findings(scan_id, matched)
-                    # The checks' own CVE findings (smb-ms17-010): KEV and EPSS, so
-                    # that a confirmed flaw ranks with the exploited ones
-                    # (findings/priority.py).
-                    store.save_findings(scan_id, exploit_data(db, store.findings(scan_id)))
+                    components = store.components(scan_id)
+                    derived = derive(
+                        db,
+                        now,
+                        hosts=summary.hosts,
+                        findings=store.findings(scan_id),
+                        components=components,
+                        runs=runs,
+                        ssh_records=ssh_records,
+                    )
+                    steps, decided = steps_of(db, summary.hosts, derived, components)
+                # The host record keeps what matching did, for the report and the diff.
+                for record in ssh_records:
+                    match = derived.ssh.get(record["host"])
+                    if match is not None:
+                        kept = record | {"matching": match.record()}
+                        store.save_ssh_host(scan_id, record["host"], kept)
+                store.delete_findings(scan_id, derived.dropped)
+                store.save_findings(scan_id, derived.findings)
+                # What this scan tells is not news to ``sussus watch`` later.
+                store.save_steps(scan_id, SCAN, now.isoformat(), steps)
+                store.save_steps(scan_id, DECIDED, now.isoformat(), decided)
                 # Matching ran on every service found: absent matches are "not affected".
                 store.save_check_runs(
                     scan_id,
@@ -1067,16 +1128,18 @@ def finalize_findings(
                         for s in states
                     ],
                     vulndb_stale=result.stale,
+                    matching=fingerprint(),
+                    matched_at=now.isoformat(),
                 )
             else:
-                store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[])
+                store.update_scan_info(
+                    scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat()
+                )
                 result.vulndb_missing = True
-            # Direct tests replace version guesses about the same Windows flaw.
-            correlated = correlate(
-                store.findings(scan_id), store.check_runs(scan_id), store.hosts(scan_id)
-            )
-            store.delete_findings(scan_id, correlated.dropped)
-            store.save_findings(scan_id, correlated.changed)
+                # Direct tests replace version guesses about the same Windows flaw.
+                correlated = correlate(store.findings(scan_id), runs, store.hosts(scan_id))
+                store.delete_findings(scan_id, correlated.dropped)
+                store.save_findings(scan_id, correlated.changed)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

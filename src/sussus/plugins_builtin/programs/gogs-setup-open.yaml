@@ -1,0 +1,32 @@
+id: gogs-setup-open
+program: Gogs
+name: Gogs' set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Gogs still sends every visitor to its installation page. The first one to submit it chooses the
+  database and becomes the administrator. A new server holds nothing yet. One that was in use also
+  ends up here if it loses the file app.ini, and whoever submits the page can then become
+  administrator of the old database, with every repository in it.
+remediation: >-
+  Finish the installation and create the administrator on the same page: without one, the first
+  person to register becomes administrator. If Gogs was in use, put app.ini back from a backup and
+  restart it instead. If the server is not in use, remove it.
+references:
+  - https://gogs.io/getting-started/installation
+nb:
+  name: Oppsettet av Gogs ble aldri fullført
+  description: >-
+    Gogs sender fortsatt alle besøkende til installasjonssiden. Den første som sender den inn,
+    velger databasen og blir administrator. En ny server har ingenting i seg ennå. En som var i
+    bruk, havner også her hvis den mister filen app.ini, og den som sender inn siden, kan da bli
+    administrator i den gamle databasen, med alle repositoriene i den.
+  remediation: >-
+    Fullfør installasjonen, og opprett administratoren på samme side: uten den blir den første som
+    registrerer seg, administrator. Var Gogs i bruk, legger du i stedet app.ini tilbake fra en
+    sikkerhetskopi og starter på nytt. Fjern serveren hvis den ikke er i bruk.
+access: setup
+summary: Gogs sent the visitor to its installation page.
+weak: [all, [redirect, '/install$'], [re, set-cookie, '(?m)^i_like_gog(s|its)=']]
+safe: [all, [status, 200], [re, set-cookie, '(?m)^i_like_gog(s|its)=']]

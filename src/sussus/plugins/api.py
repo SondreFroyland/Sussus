@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -26,9 +27,13 @@ from sussus.discovery.models import Service
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
+from sussus.recognition.pages import icon_path, redirect_path
+from sussus.recognition.products import MAX_VERSION_PATHS, Recognised, recognise
+from sussus.recognition.version import read as read_version
 from sussus.web.urls import debug_endpoint, denied_name, request_refusal
 
 __all__ = [
+    "MAX_VERSION_PATHS",
     "AppliesTo",
     "Component",
     "Confidence",
@@ -39,15 +44,23 @@ __all__ = [
     "Plugin",
     "PluginMeta",
     "ProbeContext",
+    "ProgramAt",
+    "Recognised",
     "Service",
     "Session",
     "Severity",
+    "SiteSeen",
     "TlsResult",
+    "WebVisit",
     "band",
     "debug_endpoint",
     "denied_name",
     "fingerprint",
+    "icon_path",
+    "read_version",
+    "recognise",
     "redact_pairs",
+    "redirect_path",
     "request_refusal",
 ]
 
@@ -116,7 +129,10 @@ class PluginMeta(BaseModel):
     description: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
     remediation: Annotated[str, StringConstraints(min_length=10, max_length=2000)]
     references: tuple[Url, ...] = ()
-    applies_to: AppliesTo
+    applies_to: AppliesTo = AppliesTo()
+    # Set for a check of one web program (``plugins/programs.py``): it runs where
+    # ``web-product`` recognised the program of this name, whatever the port.
+    program: Annotated[str, StringConstraints(max_length=80)] = ""
     requires: tuple[Literal["nmap"], ...] = ()
     # The check is about the host, not one port (e.g. SMB over 139 and 445):
     # the engine runs it on the first applicable service that gives an answer, and
@@ -139,8 +155,8 @@ class PluginMeta(BaseModel):
                 )
         elif self.severity is not Severity.INFO:
             raise ValueError("cvss_v31 is required for every severity except 'info'")
-        if not self.applies_to.services and not self.applies_to.ports:
-            raise ValueError("applies_to must name at least one service or port")
+        if bool(self.applies_to.services or self.applies_to.ports) == bool(self.program):
+            raise ValueError("applies_to must name at least one service or port, or program one")
         return self
 
     @property
@@ -159,13 +175,18 @@ class Component:
     # matched by release (matching/windows.py), not by CPE.
     ecosystem: Literal["npm", "cpe", "windows"]
     name: str
-    version: str
+    version: str  # "": the product was recognised, its version was not read
     seen_at: str  # where it was found, e.g. "/js/jquery.min.js"
     # The CPE sw_edition when the check knows it ("community", "enterprise"); ""
     # when unknown. NVD lists some versions as affected for one edition only.
     edition: str = ""
     # How the report names the product ("Apache CouchDB"); "" uses the CPE product.
     display_name: str = ""
+
+    @property
+    def key(self) -> str:
+        """The product in the store and on its findings: "grafana:grafana", "npm:jquery"."""
+        return self.name if self.ecosystem == "cpe" else f"{self.ecosystem}:{self.name}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +201,7 @@ class Observation:
     title: str = ""  # overrides the plugin name when set
     redacted: bool = False
     component: Component | None = None  # also matched against known vulnerabilities
+    parts: tuple[Component, ...] = ()  # parts of it with their own versions, matched too
     # A CVSS 3.1 vector for this case when it differs from the plugin's
     # (an open Tomcat Manager is worse than a status page); severity follows it.
     cvss_v31: str = ""
@@ -192,11 +214,15 @@ class NoResult(Exception):
     with ``detail``, so the report lists it as a coverage gap instead of "not found",
     and a per-host check is tried again on the host's next applicable port. If it
     answers there, that answer stands for the host and the gap is gone.
+
+    ``observations`` are what the check did find before it had to stop. They become
+    findings; the check stays a gap for what it did not get to.
     """
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
         self.detail = detail[:200]
+        self.observations = tuple(observations)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +233,9 @@ class HttpResponse:
     body: bytes
     truncated: bool = False
     blocked_redirect: str | None = None  # where an out-of-scope redirect pointed
+    # Set by ``WebVisit.ask``, which leaves the middle of a long answer out (``truncated``):
+    # False when the answer went on after what was read.
+    end_read: bool = True
 
     def header(self, name: str) -> str | None:
         wanted = name.lower()
@@ -219,6 +248,82 @@ class HttpResponse:
     @property
     def text(self) -> str:
         return self.body.decode("utf-8", "replace")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramAt:
+    """A program ``web-product`` recognised at one site."""
+
+    name: str
+    version: str = ""  # "": not read
+    product: str = ""  # as in ``Component.key``; "" when it has no CPE name
+
+
+@dataclass(slots=True)
+class SiteSeen:
+    """What ``web-product`` saw of a web service under one name (None: by address)."""
+
+    name: str | None
+    # "/" and what its redirects led to, as (path, answer). The last one is the start page.
+    pages: list[tuple[str, HttpResponse]] = field(default_factory=list)
+    # What else was asked for, by path ("HEAD /path" for a HEAD); None: it got no answer.
+    answers: dict[str, HttpResponse | None] = field(default_factory=dict)
+    icons: tuple[bytes, ...] = ()
+    programs: tuple[ProgramAt, ...] = ()
+    # Whether it was looked at to the end: ``programs`` then names all there are.
+    known: bool = False
+    # The first site that showed the same start page, and the same programs. What a program
+    # makes anew for each visitor (tokens), and the name asked, do not make it another page.
+    same_as: SiteSeen | None = None
+
+
+MAX_VISIT_BODY = 1024 * 1024
+# Kept of a longer answer. Superset 3 and 4 write a whole language file into their page, and
+# what tells who the visitor is comes after it.
+VISIT_BODY_START = 128 * 1024
+VISIT_BODY_END = 32 * 1024
+# After these, nothing more is asked of the service. Three failures in a row are one trip
+# of the host's circuit breaker; the plugin timeout is 60 seconds.
+MAX_VISIT_FAILURES = 2
+MAX_VISIT_REQUESTS = 60
+MAX_VISIT_TIME = timedelta(seconds=30)
+
+
+@dataclass(slots=True)
+class WebVisit:
+    """What ``web-product``, and the checks of the programs it recognised, have asked of
+    one service over all its names, and what they saw."""
+
+    requests: int = 0
+    failures: int = 0  # in a row
+    started: datetime = field(default_factory=lambda: datetime.now(UTC))
+    sites: list[SiteSeen] = field(default_factory=list)
+
+    async def ask(
+        self, ctx: ProbeContext, path: str, name: str | None, method: Literal["GET", "HEAD"] = "GET"
+    ) -> HttpResponse:
+        self.requests += 1
+        self.failures += 1
+        answer = await ctx.http(
+            method, path, max_body=MAX_VISIT_BODY, enough=VISIT_BODY_START, hostname=name
+        )
+        self.failures = 0
+        body = answer.body
+        answer = replace(answer, end_read=not answer.truncated)
+        if len(body) > VISIT_BODY_START + VISIT_BODY_END:
+            body = body[:VISIT_BODY_START] + body[-VISIT_BODY_END:]
+            answer = replace(answer, body=body, truncated=True)
+        return answer
+
+    def enough(self) -> str:
+        """Why nothing more is asked for; "" while there is no reason."""
+        if self.failures >= MAX_VISIT_FAILURES:
+            return "the service stopped answering"
+        if self.requests >= MAX_VISIT_REQUESTS:
+            return f"{self.requests} requests sent"
+        if datetime.now(UTC) - self.started >= MAX_VISIT_TIME:
+            return f"{MAX_VISIT_TIME.seconds} seconds spent"
+        return ""
 
 
 class Session(Protocol):
@@ -248,7 +353,21 @@ class ProbeContext(Protocol):
     def hostname(self) -> str | None: ...
 
     @property
+    def hostnames(self) -> tuple[str, ...]:
+        """Every name of this host that is listed in scope; ``hostname`` is the first."""
+        ...
+
+    @property
     def service(self) -> Service: ...
+
+    @property
+    def visit(self) -> WebVisit:
+        """Filled in by ``web-product``, for the checks of the programs it recognises."""
+        ...
+
+    def for_check(self, check: str) -> ProbeContext:
+        """This context for the check with id ``check``: the audit log names it."""
+        ...
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         """A TCP session to the service's port."""
@@ -262,8 +381,14 @@ class ProbeContext(Protocol):
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
-        """One read-only request to the service (https when the service is TLS)."""
+        """One read-only request to the service (https when the service is TLS).
+
+        ``hostname``, one of ``hostnames``, asks for the site of that name (Host
+        header and SNI); the address contacted is the same. When the first ``enough``
+        bytes have come, a slow or endless rest is cut (``truncated``), not a failure."""
         ...
 
     async def tls(self) -> TlsResult:

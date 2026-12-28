@@ -10,6 +10,7 @@ import shutil
 import signal
 import sqlite3
 import sys
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -34,10 +35,18 @@ from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import Level
 from sussus.logging import add_secrets, configure_logging
-from sussus.net.desktop import desktop_notice, on_wsl, register_task, task_arguments
+from sussus.net.desktop import (
+    desktop_notice,
+    on_wsl,
+    register_task,
+    shell_line,
+    task_arguments,
+    windows_line,
+)
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_diff_text
 from sussus.report.model import LANGUAGES
 from sussus.report.verdict import host_verdicts
@@ -88,6 +97,8 @@ from sussus.service.schedule import (
     remove_schedule,
     run_schedule,
 )
+from sussus.service.watch import WatchError, last_compared, watch_folder
+from sussus.service.watch import watch as watch_engagement
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -100,6 +111,7 @@ from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS
 
@@ -410,8 +422,20 @@ def scan(
     ] = False,
     record_dir: Annotated[
         Path | None,
-        typer.Option("--record-dir", help="Save a replayable transcript of every check run."),
+        typer.Option(
+            "--record-dir",
+            help="Save a replayable transcript of every check run, for making tests. It holds "
+            "what the services answered, also a password in a file that a check found open. "
+            "Left out: cookies, and the pages of recognised programs known to hold keys.",
+        ),
     ] = None,
+    record_secrets: Annotated[
+        bool,
+        typer.Option(
+            "--record-secrets",
+            help="With --record-dir: keep those too. For a lab of your own only.",
+        ),
+    ] = False,
     skip_discovery: Annotated[
         bool, typer.Option("--skip-discovery", help="Port-scan every target without pinging.")
     ] = False,
@@ -455,6 +479,21 @@ def scan(
     except ScanRefused as exc:
         _fail(exc.message, exc.code)
 
+    if record_secrets and record_dir is None:
+        _fail("--record-secrets goes with --record-dir")
+    if record_dir is not None and not dry_run:
+        kept = (
+            "also cookies and keys"
+            if record_secrets
+            else "but not cookies, or pages of web programs known to hold keys"
+        )
+        if not record_secrets and PRODUCT_CHECK not in {p.meta.id for p in plugins or ()}:
+            kept = f"also keys, because {PRODUCT_CHECK} (which knows where they are) does not run"
+        typer.echo(
+            f"Note: {record_dir} will hold what the services answer, {kept}. Keep it private.",
+            err=True,
+        )
+
     if not dry_run:
         web_session = None
         if web_session_file is not None:
@@ -477,6 +516,7 @@ def scan(
             plugins=plugins,
             plugin_files=plugin_files,
             record_dir=record_dir,
+            record_secrets=record_secrets,
             resume=resume,
             accept_scope_change=accept_scope_change,
             profile=profile,
@@ -663,7 +703,8 @@ def ssh_fingerprints_command(
         typer.echo(f"{where}  {row.key_line}  {row.fingerprint}  ({state})")
     typer.echo(
         "Compare each fingerprint with the server's own before pinning it: "
-        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub "
+        "(on Windows C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub)"
     )
 
 
@@ -975,16 +1016,28 @@ def db_sync(
         typer.Option("--source", help=f"Sync only this source ({', '.join(SOURCE_ORDER)})."),
     ] = None,
     db_path: DbOption = DEFAULT_VULNDB,
+    compare: Annotated[
+        bool,
+        typer.Option("--watch", help="Then compare every engagement's scans with the new data."),
+    ] = False,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet",
+            help="With --watch: print counts only. For a timer, whose output the system keeps.",
+        ),
+    ] = False,
+    data_dir: DataDirOption = Path("engagements"),
 ) -> None:
     """Download public vulnerability data into the local database.
 
     Whole datasets only: nothing about any scanned target is ever sent. The
     first run downloads about 1 GB.
     """
-    names = source or list(SOURCE_ORDER)
-    unknown = sorted(set(names) - set(SOURCE_ORDER))
-    if unknown:
-        _fail(f"unknown source(s): {', '.join(unknown)}. Choose from: {', '.join(SOURCE_ORDER)}")
+    names = _sources_or_fail(source)
+    if compare and db_path.is_file():
+        # What a newer Sussus reads out of the old data, apart from what is new in the data.
+        _watch_all(data_dir, db_path, quiet, code_changed_only=True)
     # The key is read here and handed to the adapter; it is never printed or stored.
     sources = default_sources(os.environ.get("SUSSUS_NVD_API_KEY") or None)
     client = SyncClient(f"Sussus/{__version__} (vulnerability data sync)")
@@ -995,9 +1048,47 @@ def db_sync(
         _fail(f"cannot use vulnerability database {db_path}: {exc}")
     finally:
         client.close()
+    complete = _watch_all(data_dir, db_path, quiet) if compare else True
     failed = [outcome.source for outcome in outcomes if isinstance(outcome, SyncFailure)]
     if failed:
         _fail(f"sync failed for: {', '.join(failed)} (their previous data is kept)", EXIT_SYNC)
+    if not complete:
+        raise typer.Exit(EXIT_INCOMPLETE)
+
+
+def _sources_or_fail(chosen: list[str] | None) -> list[str]:
+    names = chosen or list(SOURCE_ORDER)
+    unknown = sorted(set(names) - set(SOURCE_ORDER))
+    if unknown:
+        _fail(f"unknown source(s): {', '.join(unknown)}. Choose from: {', '.join(SOURCE_ORDER)}")
+    return names
+
+
+def _watch_all(
+    data_dir: Path, db_path: Path, quiet: bool, *, code_changed_only: bool = False
+) -> bool:
+    """Compare every engagement, and show one desktop notice for all of them. False: one
+    that should have been compared was not."""
+    compared, complete = [], True
+    for one in watch_folder(data_dir, db_path, _utc_now(), code_changed_only=code_changed_only):
+        typer.echo("")
+        if one.comparison is None:
+            typer.echo(f"{one.engagement_id}: not compared: {one.skipped}", err=True)
+            complete &= not one.failed
+            continue
+        compared.append(one.comparison)
+        complete &= not one.comparison.unwritten
+        if quiet:
+            typer.echo(watch_text.summary(one.comparison))
+        else:
+            typer.echo(watch_text.render(one.comparison), nl=False)
+    if body := watch_text.headline(compared):
+        shown = desktop_notice(
+            "Sussus: new since your scans", f"{body}. See: sussus notices <engagement.yaml>"
+        )
+        if not shown and on_wsl():
+            typer.echo("the desktop notice could not be shown", err=True)
+    return complete
 
 
 @db_app.command("status")
@@ -1068,7 +1159,9 @@ def plugins_list(
     for plugin in plugins:
         meta = plugin.meta
         score = f"{meta.score:4.1f}" if meta.score is not None else "  - "
-        applies = ",".join(meta.applies_to.services + tuple(map(str, meta.applies_to.ports)))
+        applies = meta.program or ",".join(
+            meta.applies_to.services + tuple(map(str, meta.applies_to.ports))
+        )
         typer.echo(
             f"{meta.id:<34} {meta.category:<8} {meta.severity.value:<8} {score}  "
             f"{meta.name[:50]:<50} [{applies[:40]}]"
@@ -1258,6 +1351,57 @@ def diff(
         typer.echo(render_diff_text(result, decisions))
 
 
+@app.command()
+def watch(
+    file: Annotated[
+        Path | None, typer.Argument(help="Path to engagement.yaml", show_default=False)
+    ] = None,
+    everything: Annotated[
+        bool, typer.Option("--all", help="Also what is less urgent, with the finding ids.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+    install: Annotated[
+        str | None,
+        typer.Option(
+            "--install",
+            metavar="HH:MM",
+            help="Print the task that fetches new data and compares every engagement each day.",
+        ),
+    ] = None,
+    apply: Annotated[
+        bool, typer.Option("--apply", help="With --install: create it with schtasks.exe now.")
+    ] = False,
+    source: Annotated[
+        list[str] | None,
+        typer.Option("--source", help="With --install: fetch only this source each day."),
+    ] = None,
+    db_path: DbOption = DEFAULT_VULNDB,
+    data_dir: DataDirOption = Path("engagements"),
+) -> None:
+    """What has become known about the scanned hosts since they were scanned.
+
+    Compares the stored scans with the local vulnerability database. Contacts nothing;
+    run "sussus db sync" first for today's data, or --install to have both done every day.
+    """
+    if install is not None:
+        _install_watch(install, apply, source, db_path, data_dir)
+        return
+    if file is None:
+        _fail("give the engagement file, or --install HH:MM")
+    loaded = _load(file)
+    store_path = store_path_for(data_dir, loaded.engagement.info.id)
+    try:
+        result = watch_engagement(loaded, store_path, db_path, _utc_now())
+    except WatchError as exc:
+        _fail(str(exc))
+    if as_json:
+        typer.echo(json.dumps(watch_text.to_dict(result), indent=2, ensure_ascii=False))
+    else:
+        typer.echo(watch_text.render(result, everything=everything), nl=False)
+    if result.unwritten:
+        raise typer.Exit(EXIT_INCOMPLETE)
+
+
 # -- triage -------------------------------------------------------------------
 #
 # A decision belongs to the engagement, not to a scan: it is keyed by finding
@@ -1334,7 +1478,7 @@ def _decide(
     expiry = _until_or_fail(until, now.date())
     loaded, store = _triage_store(file, data_dir)
     try:
-        if not store.first_seen([finding_id]):
+        if not store.first_seen([finding_id]) and not store.watch_found(finding_id):
             eid = loaded.engagement.info.id
             _fail(f"no finding {finding_id!r} in the scans of engagement {eid}")
         record = TriageRecord(
@@ -1344,6 +1488,7 @@ def _decide(
             until=expiry,
             operator=operator or _os_user(),
             decided_at=now.isoformat(),
+            sites=store.finding_sites(finding_id),
         )
         store.set_triage(record)
     except sqlite3.Error as exc:
@@ -1362,10 +1507,13 @@ def _decide(
             "until": record.until,
             "operator": record.operator,
             "os_user": _os_user(),
-        },
+        }
+        | ({"sites": list(record.sites)} if record.sites else {}),
     )
     end = "no end date" if record.until is None else f"through {record.until}"
     typer.echo(f"{finding_id}: {state} ({end}). Reports list it as suppressed, with the reason.")
+    if record.sites:
+        typer.echo(f"It holds for: {_names(record.sites)}. At another name it is open again.")
 
 
 @triage_app.command("accept")
@@ -1450,6 +1598,7 @@ def triage_list(
             "active": r.active(today),
             "operator": r.operator,
             "decided_at": r.decided_at,
+            "sites": list(r.sites),
             "target": _triage_target(targets.get(r.finding_id)),
         }
         for r in sorted(records.values(), key=lambda r: (r.decided_at, r.finding_id))
@@ -1466,7 +1615,13 @@ def triage_list(
             end += " (expired: it counts as open again)"
         typer.echo(f"{row['finding_id']}  {row['state']}  {end}")
         typer.echo(f"    {row['target']}  decided by {row['operator']} on {row['decided_at']}")
+        if sites := records[str(row["finding_id"])].sites:
+            typer.echo(f"    holds for: {_names(sites)}")
         typer.echo(f"    {row['reason']}")
+
+
+def _names(sites: Iterable[str]) -> str:
+    return ", ".join(site or "by address" for site in sites)
 
 
 def _triage_target(target: tuple[str, int | None, str] | None) -> str:
@@ -1808,6 +1963,8 @@ def schedule_run(
     if item.scan_id:
         typer.echo(f"Scan id    : {item.scan_id} ({item.status})")
     typer.echo(f"Notice     : {item.headline()}")
+    if result.shown is False and on_wsl():
+        typer.echo("the desktop notice could not be shown", err=True)
     if item.report:
         typer.echo(f"Report     : {item.report}")
     if item.audit_head:
@@ -1831,29 +1988,61 @@ def schedule_install(
         schedule = schedule_model.load(path)
     except ScheduleError as exc:
         _fail(str(exc))
-    distro = os.environ.get("WSL_DISTRO_NAME", "")
+    cadence = schedule.cadence
+    run = ["schedule", "run", str(path.resolve())]
+    _install_task(_task_name(schedule), cadence.days, f"{cadence.at:%H:%M}", run, apply)
+
+
+def _install_watch(
+    at: str, apply: bool, source: list[str] | None, db_path: Path, data_dir: Path
+) -> None:
+    names = _sources_or_fail(source) if source else []
+    if not data_dir.is_dir():
+        _fail(
+            f"there is no folder {data_dir.resolve()}: give the one the scans are in (--data-dir)"
+        )
+    run = ["db", "sync", "--watch", "--quiet", "--db", str(db_path.resolve())]
+    run += ["--data-dir", str(data_dir.resolve())]
+    run += [part for name in names for part in ("--source", name)]
+    _install_task("Sussus\\watch", (), at, run, apply)
+    typer.echo(
+        "Each day it fetches what has changed. NVD, the CVE List, KEV, EPSS, end of life and "
+        "JavaScript are about 10 MB a day; the Linux distributions publish whole files, up to "
+        "310 MB on a day when all of them have changed. --source limits it."
+    )
+
+
+def _install_task(
+    name: str, days: Sequence[str], at: str, arguments: list[str], apply: bool
+) -> None:
+    """Print, or with ``apply`` create, the task that runs ``sussus`` with ``arguments``."""
     program = Path(sys.argv[0]).resolve()
     if program.name != "sussus":
         found = shutil.which("sussus")
         program = Path(found).resolve() if found else program
-    run = [str(program), "schedule", "run", str(path.resolve())]
+    run = [str(program), *arguments]
+    distro = os.environ.get("WSL_DISTRO_NAME", "")
     command = ["wsl.exe", *(["-d", distro] if distro else []), "--", *run] if on_wsl() else run
-    cadence = schedule.cadence
     try:
-        arguments = task_arguments(
-            _task_name(schedule), cadence.days, f"{cadence.at:%H:%M}", command
-        )
+        task = task_arguments(name, days, at, command)
     except ValueError as exc:
         _fail(f"cannot build the task: {exc}")
-    typer.echo("schtasks.exe " + " ".join(f'"{a}"' if " " in a else a for a in arguments))
+
+    typer.echo(windows_line(["schtasks.exe", *task]))
+    if len(task[-1]) > 260:
+        # Microsoft documents 262 for the path in /TR and nothing for the arguments.
+        typer.echo("The command is over 260 characters: Windows may refuse it. Use shorter paths.")
     typer.echo(
         "Then, in Task Scheduler, tick 'Wake the computer to run this task' and 'Run task as "
-        "soon as possible after a scheduled start is missed' (not set by this command)."
+        "soon as possible after a scheduled start is missed' (not set by this command, and "
+        "probably cleared when it replaces a task)."
     )
     if not on_wsl():
-        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {' '.join(run)}")
+        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {shell_line(run)}")
+        if any("%" in word for word in run):
+            typer.echo("Write each % as \\% in a crontab, and as %% in a systemd unit.")
     if apply:
-        ok, output = register_task(arguments)
+        ok, output = register_task(task)
         typer.echo(output)
         if not ok:
             _fail("the task was not created")
@@ -1865,9 +2054,18 @@ def notices(
     last: Annotated[int, typer.Option("--last", help="How many to show.")] = 10,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
-    """The notices scheduled runs left (newest last). They stay on this machine."""
+    """The notices scheduled runs and "sussus watch" left (newest last), on this machine only."""
     loaded = _load(file)
-    items = schedule_notice.read(schedule_notice.notices_path(data_dir, loaded.engagement.info.id))
+    engagement_id = loaded.engagement.info.id
+    try:
+        compared = last_compared(data_dir / engagement_id / "engagement.sqlite")
+        items = schedule_notice.read(schedule_notice.notices_path(data_dir, engagement_id))
+    except (OSError, WatchError) as exc:
+        _fail(str(exc))
+    if compared is None:
+        typer.echo("the scans have never been compared with newer data (sussus watch)")
+    else:
+        typer.echo(f"scans last compared with newer data: {compared.date().isoformat()}")
     if not items:
         typer.echo("no notices")
     for item in items[-last:]:
@@ -1875,6 +2073,17 @@ def notices(
         for finding in item.get("new_findings") or []:
             typer.echo(f"    new {finding.get('severity')}: {finding.get('where')} "
                        f"{finding.get('title')}")  # fmt: skip
+        for finding in item.get("worse_findings") or []:
+            why = "exploited now" if finding.get("exploited") else "new vulnerabilities"
+            typer.echo(f"    {why}: {finding.get('where')} {finding.get('title')}"
+                       f" ({', '.join(finding.get('cves') or [])})")  # fmt: skip
+        for row in item.get("after_scan") or []:
+            places = " ".join(row.get("places") or [])
+            if more := row.get("more_places"):
+                places += f" and {more} more"
+            notes = [row.get("fix"), f"seen {row.get('seen')}", *(row.get("doubts") or [])]
+            typer.echo(f"    {row.get('step')}: {row.get('name')} {places}  {row.get('what')}")
+            typer.echo("        " + "; ".join(str(note) for note in notes if note))
         for service in item.get("new_services") or []:
             typer.echo(f"    new open port: {service}")
         for host in item.get("new_hosts") or []:

@@ -596,6 +596,78 @@ class TestEveryRequestIsAuditedOnce:
         assert events(tmp_path / "audit.jsonl", "http_request") == []
 
 
+class Slow(httpx.AsyncByteStream):
+    """A body that goes on after its first chunk, until ``ends`` says how."""
+
+    def __init__(self, first: bytes, ends: Exception | None = None) -> None:
+        self._first, self._ends = first, ends
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self._first
+        if self._ends is not None:
+            raise self._ends
+        while True:
+            await asyncio.sleep(0.01)
+            yield b"."
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class TestEnough:
+    """A start page is read to 1 MB for what stands at its end, but one that never ends (a
+    camera's picture) or is slow must not be lost for it."""
+
+    @pytest.fixture(autouse=True)
+    def fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("sussus.net.http.REST_TIMEOUT", 0.2)
+
+    @pytest.mark.parametrize(
+        "ends", [None, httpx.RemoteProtocolError("incomplete"), httpx.ReadTimeout("silent")]
+    )
+    async def test_what_was_read_is_kept(self, ends: Exception | None) -> None:
+        body = Slow(b"<title>Example</title>", ends)
+        backend = FakeBackend(handler=lambda r: httpx.Response(200, stream=body))
+        client, limiter = spied(backend, total_timeout=30)
+        async with asyncio.timeout(5):
+            result = await client.request("GET", "http://10.20.0.5/", enough=20)
+        assert result.body.startswith(b"<title>Example</title>") and result.truncated
+        assert body.closed and [outcome for outcome, _ in limiter.outcomes] == ["success"]
+
+    async def test_a_page_with_less_is_waited_for_as_before(self) -> None:
+        backend = FakeBackend(handler=lambda r: httpx.Response(200, stream=Slow(b"<title>")))
+        client, limiter = spied(backend, total_timeout=0.3)
+        with pytest.raises(HttpDeadlineError):
+            await client.request("GET", "http://10.20.0.5/", enough=10_000)
+        assert [outcome for outcome, _ in limiter.outcomes] == ["failure"]
+
+    async def test_the_total_deadline_is_never_moved_back(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sussus.net.http.REST_TIMEOUT", 60)
+        backend = FakeBackend(handler=lambda r: httpx.Response(200, stream=Slow(b"<title>")))
+        client, _ = spied(backend, total_timeout=0.2)
+        async with asyncio.timeout(5):
+            result = await client.request("GET", "http://10.20.0.5/", enough=5)
+        assert result.truncated
+
+    async def test_a_whole_answer_is_whole(self) -> None:
+        backend = FakeBackend(handler=lambda r: httpx.Response(200, stream=Chunks(b"ab", b"cd")))
+        client, _ = spied(backend)
+        result = await client.request("GET", "http://10.20.0.5/", enough=1)
+        assert (result.body, result.truncated) == (b"abcd", False)
+
+    async def test_being_stopped_is_no_answer(self) -> None:
+        backend = FakeBackend(handler=lambda r: httpx.Response(200, stream=Slow(b"<title>")))
+        client, _ = spied(backend)
+        task = asyncio.create_task(client.request("GET", "http://10.20.0.5/", enough=1))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 class TestBodyCap:
     async def test_cap_bounds_memory_when_the_server_compresses_anyway(self) -> None:
         # The client asks for "identity"; a hostile server answers with gzip

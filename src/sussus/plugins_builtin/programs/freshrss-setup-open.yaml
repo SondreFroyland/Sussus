@@ -1,0 +1,34 @@
+id: freshrss-setup-open
+program: FreshRSS
+name: FreshRSS' set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  FreshRSS still shows its installation page. The first visitor to go through it becomes the
+  administrator. A new server holds nothing yet. One that was in use also ends up here if it loses
+  its data folder.
+remediation: >-
+  Finish the installation and choose a strong password. If the server was in use, restore its data
+  folder instead. If it is not in use, remove it.
+references:
+  - https://freshrss.github.io/FreshRSS/en/admins/03_Installation.html
+nb:
+  name: Oppsettet av FreshRSS ble aldri fullført
+  description: >-
+    FreshRSS viser fortsatt installasjonssiden. Den første som går gjennom den, blir administrator.
+    En ny server har ingenting i seg ennå. En som var i bruk, havner også her hvis den mister
+    datamappen sin.
+  remediation: >-
+    Fullfør installasjonen og velg et sterkt passord. Var serveren i bruk, gjenoppretter du
+    datamappen i stedet. Fjern den hvis den ikke er i bruk.
+access: setup
+summary: FreshRSS still shows its installation page.
+# The installer's own list of steps: its title follows the visitor's language.
+weak:
+  - all
+  - [status, 200]
+  - [has, body, 'name="apple-mobile-web-app-title" content="FreshRSS"']
+  - [has, body, '<a href="?step=0"']
+  - [not, [has, body, '"auth_type":']]
+safe: [has, body, '"auth_type":']

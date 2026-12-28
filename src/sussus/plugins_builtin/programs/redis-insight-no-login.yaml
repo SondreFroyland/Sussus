@@ -1,0 +1,36 @@
+id: redis-insight-no-login
+program: Redis Insight
+name: Redis Insight can be used by anyone
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N
+cwe: [CWE-306]
+description: >-
+  Redis Insight has no login of its own. Nothing is saved in it, but anyone who reaches it can use
+  it to connect to Redis servers that only this machine can reach, and databases that are saved in
+  it later will be open to everyone.
+remediation: >-
+  Publish the container's port on 127.0.0.1 only, or put Redis Insight behind a proxy with a login.
+  If it is not in use, remove it.
+references:
+  - https://redis.io/docs/latest/operate/redisinsight/configuration/
+nb:
+  name: Redis Insight kan brukes av hvem som helst
+  description: >-
+    Redis Insight har ingen egen innlogging. Det er ingenting lagret i den, men den som når den, kan
+    bruke den til å koble seg til Redis-servere som bare denne maskinen når, og databaser som lagres
+    i den senere, vil stå åpne for alle.
+  remediation: >-
+    Publiser porten til containeren bare på 127.0.0.1, eller sett Redis Insight bak en proxy med
+    innlogging. Fjern den hvis den ikke er i bruk.
+access: open
+summary: Redis Insight answered a visitor who is not logged in, and has no database saved in it.
+# The second path is that of version 1, which answers 404 on the first.
+ask: [/api/databases, /api/instance/]
+weak:
+  - any
+  - [all, [status, 200], [json, "", []]]
+  - - all
+    - [status, 404]
+    - [at, /api/instance/, [all, [status, 200], [json, dbs, []]]]
+safe: null
+unless: [redis-insight-databases]

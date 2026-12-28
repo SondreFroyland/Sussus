@@ -174,28 +174,35 @@ requests:
   boundaries;
 - a URL whose query has a parameter named `action`, `cmd`, `do`, `op` or `method` with a
   value that matches the list above;
-- a path known to change something or log in, below any prefix (`_denied_path` in
-  `web/urls.py`):
+- a request known to change something or log in without such a word, below any prefix
+  (`DENY_SEQUENCES` and `_changes_by_get` in `web/urls.py`; seen on the servers themselves,
+  `docs/web-weaknesses.md` section 6):
 
   | Path | What a GET does |
   |---|---|
   | `/Startup/User`, `/Startup/FirstUser` | Jellyfin creates the administrator, without a password, while its set-up is not finished |
   | `/rest/login` | n8n without an owner account hands out the owner's session |
-  | `/api/message/<queue>`, `/api/message?destination=...` | ActiveMQ takes a message off the queue |
+  | `/api/message` and everything below it | ActiveMQ takes a message off the queue |
   | `/i/` or `/i/index.php` with a parameter `step` | FreshRSS ends its set-up at step 5, done or not |
+  | a path segment `wizard` | a set-up wizard, like `install`; SABnzbd's stores a language on Windows |
 
 - a last segment `new`, in two places only (below).
 
 **`new`.** HedgeDoc and CodiMD create an empty note for every GET of `/new`; in most other
-applications `/posts/new` shows an empty form. Refused are:
+applications `/posts/new` shows an empty form, and the forms are worth testing. Refused are:
 
-- `new` directly below the target's base path (`/new`; `/app/new` for a target `/app/`);
+- `new` directly below the target's base path (`/new`; `/app/new` for a target `/app/`). The
+  cost is a page `/new` that only lists new things;
 - `<path>/new` when the page at `<path>/` has HedgeDoc or CodiMD in its title. When a link to
   `<path>/new` is found and `<path>` has not been read, the crawler reads `<path>/` first.
   That costs one request, and it catches a portal whose only link is `/pad/new`.
 
 Every other `new` is fetched. ARCHITECTURE.md, "GET links that create something or log in",
 says why. An application that creates something at another `.../new` needs an `exclude`.
+
+HedgeDoc also copies four help pages (`/features` and so on) into its database the first time
+anyone opens them. They are ordinary pages with its own text, and the crawl does open them.
+That is accepted.
 
 The rules hold wherever a URL is chosen (`CrawlTarget.refusal`, `request_refusal`): links,
 redirects, robots.txt and sitemaps in the crawler, the probes' parameters, the form

@@ -570,7 +570,7 @@ class WebStage:
                 refuse=functools.partial(
                     request_refusal,
                     exclude=target.exclude,
-                    base_path=target.base_path,
+                    base=target.base_path,
                     creators=target.creators,
                 ),
             ) as session:

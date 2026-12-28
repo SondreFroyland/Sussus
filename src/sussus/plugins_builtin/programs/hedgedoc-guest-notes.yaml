@@ -1,0 +1,44 @@
+id: hedgedoc-guest-notes
+program: HedgeDoc
+name: Anyone can write notes in HedgeDoc
+severity: info
+description: >-
+  HedgeDoc lets visitors write notes and store pictures without an account, and does so until you
+  turn it off. This is often meant that way.
+remediation: >-
+  If it is not meant that way, set allowAnonymous to false in config.json, or
+  CMD_ALLOW_ANONYMOUS=false for the container, and restart. Leave allowAnonymousEdits off as well:
+  it lets visitors change notes that allow it. Notes that are shared with everyone can still be read
+  by anyone who knows their address.
+references:
+  - https://docs.hedgedoc.org/configuration/
+nb:
+  name: Hvem som helst kan skrive notater i HedgeDoc
+  description: >-
+    HedgeDoc lar besøkende skrive notater og lagre bilder uten konto, og gjør det til du slår det
+    av. Dette er ofte meningen.
+  remediation: >-
+    Er det ikke meningen, setter du allowAnonymous til false i config.json, eller
+    CMD_ALLOW_ANONYMOUS=false for containeren, og starter på nytt. La også allowAnonymousEdits være
+    av: den lar besøkende endre notater som tillater det. Notater som er delt med alle, kan fortsatt
+    leses av alle som vet adressen.
+access: public
+summary: HedgeDoc's start page offers a visitor to write a note without an account.
+# The link itself is never followed: it makes a note. Every page has another link to it, hidden, for
+# those who are logged in. So what counts is what comes first in the part for visitors.
+weak:
+  - all
+  - [status, 200]
+  - - re
+    - body
+    - 'ui-signin" style="float: right;[^>]{0,40}>\s{0,99}<a type="button" href="[^">]{0,200}/new"'
+# There the way to log in comes first, or nothing. With allowAnonymousEdits visitors can still
+# change notes that allow it, which no page shows.
+safe:
+  - all
+  - [status, 200]
+  - - any
+    - [re, body, 'ui-signin" style="float: right;[^>]{0,40}>\s{0,99}(<button |</div>)']
+    - - re
+      - body
+      - 'ui-signin" style="float: right;[^>]{0,40}>\s{0,99}<a type="button" href="[^">]{0,99}/auth/'

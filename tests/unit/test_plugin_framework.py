@@ -26,6 +26,7 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Session,
+    WebVisit,
     redact_pairs,
 )
 from sussus.plugins.cvss import base_score
@@ -271,8 +272,13 @@ class FakeContext:
         self.service = service
         self.address = "10.20.0.5"
         self.hostname: str | None = None
+        self.hostnames: tuple[str, ...] = ()
         self._responses = responses
         self.requests: list[tuple[str, str]] = []
+        self.visit = WebVisit()
+
+    def for_check(self, check: str) -> FakeContext:
+        return self
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         raise ConnectionRefusedError
@@ -285,6 +291,8 @@ class FakeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         self.requests.append((method, path))
         return self._responses[path]
@@ -446,6 +454,41 @@ async def test_engine_builds_findings_from_metadata() -> None:
     assert result.runs == 1
 
 
+async def test_engine_keeps_every_component_and_matches_the_ones_with_a_version() -> None:
+    class Parts(Finds):
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            return [
+                Observation(
+                    summary="seen",
+                    confidence=Confidence.PROBABLE,
+                    discriminator=version,
+                    component=Component("cpe", "grafana:grafana", version, "/"),
+                )
+                for version in ("9.5.2", "")
+            ]
+
+    matched: list[str] = []
+
+    def on_component(host: Host, service: Service, component: Component) -> list[Finding]:
+        matched.append(component.version)
+        return []
+
+    checks = CheckEngine(
+        [Parts()],
+        lambda host, service, plugin: FakeContext(service, {}),
+        nmap_available=False,
+        clock=lambda: NOW,
+        on_component=on_component,
+    )
+    result = await checks.check_host(Host(address="10.20.0.5", services=(HTTP,)))
+    assert matched == ["9.5.2"]
+    assert [(c.port, c.product, c.version, c.plugin_id) for c in result.components] == [
+        (80, "grafana:grafana", "9.5.2", "test-plugin"),
+        (80, "grafana:grafana", "", "test-plugin"),
+    ]
+    assert {f.component for f in result.findings} == {"grafana:grafana"}
+
+
 async def test_engine_notes_failures_and_continues() -> None:
     host = Host(address="10.20.0.5", services=(HTTP,))
     result = await engine(
@@ -572,6 +615,23 @@ async def test_a_plugin_error_on_an_earlier_port_stays_visible() -> None:
     result = await engine(Buggy()).check_host(Host(address="10.20.0.5", services=smb))
     assert [(r.port, r.status) for r in result.checks] == [(139, "error"), (445, "ran")]
     assert result.notes == ["per-host on 10.20.0.5:139: plugin error (KeyError)"]
+
+
+async def test_what_a_check_found_before_it_had_to_stop_is_kept() -> None:
+    class Stops(Finds):
+        meta = meta(id="stops", per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            raise NoResult("two names left", await super().run(ctx))
+
+    again = HTTP.model_copy(update={"port": 8080})
+    host = Host(address="10.20.0.5", services=(HTTP, again))
+    result = await engine(Stops()).check_host(host)
+    assert [f.port for f in result.findings] == [80, 8080]  # not answered: the next port too
+    assert [(r.port, r.status, r.detail) for r in result.checks] == [
+        (80, "no_result", "two names left"),
+        (8080, "no_result", "two names left"),
+    ]
 
 
 async def test_no_result_does_not_count_as_a_silent_port() -> None:

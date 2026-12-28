@@ -1,0 +1,182 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.22",
+ "hostname": null,
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.22:3000/",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/login.html"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:05:16 GMT"
+     ],
+     [
+      "content-length",
+      "34"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2xvZ2luLmh0bWwiPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/login.html",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.22:3000/login.html",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "1137"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:05:17 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSxzaHJpbmstdG8tZml0PW5vIj48bWV0YSBuYW1lPSJnb29nbGUiIGNvbnRlbnQ9Im5vdHJhbnNsYXRlIj48bGluayByZWw9ImFwcGxlLXRvdWNoLWljb24iIHNpemVzPSIxODB4MTgwIiBocmVmPSJhc3NldHMvYXBwbGUtdG91Y2gtaWNvbi0xODB4MTgwLnBuZyIvPjxtZXRhIG5hbWU9Im1vYmlsZS13ZWItYXBwLWNhcGFibGUiIGNvbnRlbnQ9InllcyIvPjxtZXRhIG5hbWU9ImFwcGxlLW1vYmlsZS13ZWItYXBwLWNhcGFibGUiIGNvbnRlbnQ9InllcyIvPjxtZXRhIG5hbWU9ImFwcGxlLW1vYmlsZS13ZWItYXBwLXN0YXR1cy1iYXItc3R5bGUiIGNvbnRlbnQ9ImRlZmF1bHQiPjxsaW5rIHJlbD0ibWFzay1pY29uIiBocmVmPSJhc3NldHMvc2FmYXJpLXBpbm5lZC10YWIuc3ZnIiBjb2xvcj0iIzY3QjI3OSI+PGxpbmsgcmVsPSJpY29uIiB0eXBlPSJpbWFnZS9wbmciIGhyZWY9ImFzc2V0cy9mYXZpY29uLnBuZyIgc2l6ZXM9IjQ4eDQ4Ij48dGl0bGU+TG9naW48L3RpdGxlPjxsaW5rIGhyZWY9ImxvZ2luLjJjZGUzNGU5OTlkZDljM2VkZmEwLmNzcyIgcmVsPSJzdHlsZXNoZWV0Ij48L2hlYWQ+PGJvZHk+PG5vc2NyaXB0PllvdSBuZWVkIHRvIGVuYWJsZSBKYXZhU2NyaXB0IHRvIHJ1biB0aGlzIGFwcC48L25vc2NyaXB0PjxkaXYgaWQ9InJvb3QiPjwvZGl2PjxzY3JpcHQ+KGZ1bmN0aW9uKCkgewogICAgICAgICAgICAgICAgdmFyIHByZWZlcnNEYXJrID0gd2luZG93Lm1hdGNoTWVkaWEgJiYgd2luZG93Lm1hdGNoTWVkaWEoJyhwcmVmZXJzLWNvbG9yLXNjaGVtZTogZGFyayknKS5tYXRjaGVzOwogICAgICAgICAgICAgICAgdmFyIGN1cnJlbnRUaGVtZSA9IHByZWZlcnNEYXJrID8gJ2RhcmsnIDogJ2xpZ2h0JzsKICAgICAgICAgICAgICAgIGRvY3VtZW50LmJvZHkuZGF0YXNldC50aGVtZSA9IGN1cnJlbnRUaGVtZTsKICAgICAgICAgICAgfSkoKTs8L3NjcmlwdD48c2NyaXB0IHNyYz0ibG9naW4uMmNkZTM0ZTk5OWRkOWMzZWRmYTAuanMiPjwvc2NyaXB0PjwvYm9keT48L2h0bWw+",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/assets/favicon.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.22:3000/assets/favicon.png",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "1296"
+     ],
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:05:17 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAE10lEQVR4AdWZBZDjNhSGU26HygNlZu5QuUNlhsEy2V6snVvbOWZmZma+i71or3PMsMzMDGFUFU1nyQeO5Sxo5l80vC+S3nt6z/Txv1/oUowy4SkyhYslRXYrkcxdIkSugRD5dkLgnISV9/1j5YOE1RIiJdoD1QxVSsr0BfhdgTpIScyiGIkmSCnpvdgz/L167dB00byT8+6gUrhEaOQpaGQHMu6wBWgRmUEDUrq+KIluIiXGRsnMzFjF/OGq86tuwQKg0i0fkMnsdvTJHraEoIAeQaOgaD2yQ6hDpMxQ1DH+CU0A8MK74XJYT8JloNVA/BnQPEMXIcwf9En6DhVAnGR5jxDZs6qlYQgAmgEDxbTB73PijpgfRwCkwDZiLBENS4iOloJwVqwmHOPw9wC+TBifPv4ewFfQRFijDRDVGfBAAD44cgGYtjCAL7p7gI6mSk2EwNlHMMBZEylwLcMFYNrpuaC0oxzYvXYw9vgULcEt1USIXPlw2APzzi8Fbr8bhIdQnqYVequJSGbloQZYcmk18Aa8yPjLzTmRpBfjwwCzhxJgdfZGEAgGkPF19gaQqPDal10m/b0pLo39dKgANuXtAMFQEBnv8DnA2BNTI9ozcQrznCk+Of42jGisG2Bn4T4QCoUAHAhi4YXlkXog7wRlws0oGyWsvFurQXHCOLDuwi5wri4LFLaUArnsBBidMTsigIOlIug7dhXt1xPEsnvSaULk8rUCXG7IBwOH0+cCs4+t1ASQWiH1u/dE3Wm954NVPQBkKjtfK4A5dSposDdfEWKSsvCaALaaY/3uKeusAHHyKH0AMvNjDwAj8s9Esg/49Jmgzdmhguh0d8HlNEsFQEkMOFV/rt+1He4OwB4drzsLZRTmvn5HSlRRiGBzjpPngi6PXQXRaG8Jz1LPdbFSErjYlNXvGl/AB2acmY+TQiiqMzE6wEfoYabYFqGlM3BUdtSCBHECiBPHg9zWAtX/1+duxcuBZIZSARCS5QU97nTWsRXA6/eqjCyAHqq4tVz197RKGTeB88UftdyvAvjfG1Xq8fULT60D/qAfXG/ktuYDCvOIScnMjquXVdL4f/QGrFXntqGAdLXR6GwCtA1lp7gAb1+zsAVLKw69EJsu7UXRdeBw+V1gwskZRuT/565bmSNFdhxO6rA7V+hnPJwVlG0aYDyIUehPNJUWSYHvxIEQiuQegP3FVmMqczJ9VHNtFO0FzAQvs/wEOFN72ahDfQit/UiKu0Qyn4+bicYKYw0CYFZHXJ1OODbhEcJqCQyDskp9ojLhLl39AUpkZw51VYKSmG+wGhyo+zJEAOEuDm6HBnVnCIHrHoIldBJ1aYxoMVGC+U1C4AODCNBAS/SDRvXIkMhU7ntUR41+dbqDkka9YmSTr0dUShL5D6pmRw3AGZc56h0ju5RqiFR2DApyxjc43OpUwXgApHB/GC0n4wA6wv1ivX1iXaLS2e8gRMAAN1oXa6NfNr7RrW05vQ0hXLq9kExnJRzjHsGxAQugp7cs8oWRbmJKptdMUCbcjp6DD4AvUuRWEof5kIY94CBl88/47zQWAInK4D4nBb5f1B6QGpyibOzz6PphCID0I/jxJlJM2oVmoxegC85E7AQw4UZ03RADaE8/RL4uJtN8QJUWGKj/AG+1KfrQDNFeAAAAAElFTkSuQmCC",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.22:3000/favicon.ico",
+    "status": 403,
+    "headers": [
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:05:17 GMT"
+     ],
+     [
+      "content-length",
+      "9"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "Rm9yYmlkZGVu",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "AdGuard Home",
+  "component": [
+   "adguard:adguardhome",
+   "",
+   "",
+   "/"
+  ],
+  "note": "adguard/adguardhome:v0.107.30, set up"
+ }
+}

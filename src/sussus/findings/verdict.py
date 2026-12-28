@@ -17,15 +17,18 @@ The suggestion, first rule that applies:
    stopped early, a check reached a service but could not tell (``no_result``)
    or failed (``error``), the checks or a web application's tests did not run to
    their end or the checks were turned off (``report.verdict.scan_stage_gaps``), or
-   the engagement's ``ssh`` section names the host and the login did not happen or
-   the run did not finish (``ssh.inventory.ssh_gaps``).
+   the engagement's ``ssh`` section names the host and the login did not happen,
+   the run did not finish, or the host runs Windows, where nothing judges yet
+   which updates are missing (``ssh.inventory.ssh_gaps``).
    A host that could not be fully checked is never called "most likely not
    vulnerable".
 3. **likely_not_vulnerable**: nothing above; only low and informational
    findings, or none, on a host checked to the end.
 
 Checks that did not run because they do not apply (``not_run``: needs Nmap,
-no web stage) are not gaps here: the report's coverage section lists them.
+no web stage) are not gaps here: the report's coverage section lists them. The same
+goes for a check of one web program whose finding is a note, such as open
+registration, when it could not tell (``report.verdict.counted_runs``).
 """
 
 from __future__ import annotations
@@ -63,6 +66,9 @@ class Reason:
         "web_incomplete",
         "ssh_no_login",
         "ssh_incomplete",
+        # Of the findings counted, those made after the scan (report/since.py), with the
+        # day of the newest comparison.
+        "since_scan",
     ]
     count: int
     examples: tuple[str, ...] = ()
@@ -115,6 +121,26 @@ def _stage_reasons(gaps: list[StageGap]) -> list[Reason]:
     return reasons
 
 
+def _firm(mine: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    serious = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
+    return serious, [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious]
+
+
+def _uncertain(mine: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    serious = [f for f in mine if f.severity in _SERIOUS]
+    return serious, [f for f in mine if f.severity in _NOTABLE and f not in serious]
+
+
+def weighed(host: Host, findings: Iterable[Finding]) -> list[Finding]:
+    """The findings that the reasons of :func:`assess` count."""
+    mine = [f for f in findings if f.host == host.address]
+    serious, exploited = _firm(mine)
+    if serious or exploited:
+        return serious + exploited
+    serious, notable = _uncertain(mine)
+    return serious + notable
+
+
 def assess(
     host: Host,
     findings: Iterable[Finding],
@@ -129,8 +155,7 @@ def assess(
     ``stages`` (checks and web applications not run to the end) and ``ssh``
     (the scan's SSH gaps)."""
     mine = [f for f in findings if f.host == host.address]
-    serious_firm = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
-    kev_firm = [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious_firm]
+    serious_firm, kev_firm = _firm(mine)
     if serious_firm or kev_firm:
         reasons = []
         if serious_firm:
@@ -139,8 +164,7 @@ def assess(
             reasons.append(Reason("kev_firm", len(kev_firm), _examples(kev_firm)))
         return Assessment("likely_vulnerable", tuple(reasons))
 
-    serious_possible = [f for f in mine if f.severity in _SERIOUS]
-    notable = [f for f in mine if f.severity in _NOTABLE and f not in serious_possible]
+    serious_possible, notable = _uncertain(mine)
     gaps = [r for r in runs if r.host == host.address and r.status in ("no_result", "error")]
     reasons = []
     if serious_possible:

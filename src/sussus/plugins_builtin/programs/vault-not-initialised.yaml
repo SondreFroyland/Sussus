@@ -1,0 +1,35 @@
+id: vault-not-initialised
+program: HashiCorp Vault
+name: Vault was never initialised
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Vault runs, but nobody has initialised it. The first visitor to do so is given the root token and
+  the keys that open it, and controls everything that is stored in it from then on. A server that
+  was in use answers the same if it was started without its storage. So does a machine that waits to
+  join a cluster, and it can be initialised by a stranger too.
+remediation: >-
+  Initialise it with "vault operator init" and keep the keys safe, or join it to its cluster. If the
+  answer is that Vault is already initialized, someone else was first: empty its storage and start
+  again. If Vault was in use, stop it and give it its storage back. If it is not in use, remove it.
+references:
+  - https://developer.hashicorp.com/vault/api-docs/system/init
+  - https://developer.hashicorp.com/vault/api-docs/system/health
+nb:
+  name: Vault ble aldri initialisert
+  description: >-
+    Vault kjører, men ingen har initialisert den. Den første som gjør det, får root-tokenet og
+    nøklene som åpner den, og styrer alt som lagres i den siden. En server som var i bruk, svarer
+    det samme hvis den ble startet uten lagringen sin. Det gjør også en maskin som venter på å bli
+    med i en klynge, og den kan også initialiseres av en fremmed.
+  remediation: >-
+    Initialiser den med "vault operator init" og ta godt vare på nøklene, eller koble den til
+    klyngen sin. Er svaret at Vault allerede er initialisert ("already initialized"), var noen andre
+    først: tøm lagringen og begynn på nytt. Var Vault i bruk, må du stoppe den og gi den lagringen
+    tilbake. Fjern den hvis den ikke er i bruk.
+access: setup
+summary: Vault says that it was not initialised.
+ask: /v1/sys/health
+weak: [json, initialized, false]
+safe: [json, initialized, true]

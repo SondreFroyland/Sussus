@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from sussus.discovery.nmap_scanner import top_port_numbers
 from sussus.net import nmap
 from sussus.net.backend import NmapCommand
 from sussus.net.nmap import (
@@ -741,12 +742,12 @@ class TestFindNmap:
         assert await find_nmap() is None
 
     async def test_found(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        async def fake_version(executable: str) -> str | None:
-            assert executable == "/usr/bin/nmap"
+        async def fake_version(executable: str, *options: str) -> str | None:
+            assert (executable, options) == ("/usr/bin/nmap", ("--version",))
             return "Nmap version 7.95 ( https://nmap.org )\nPlatform: x86_64-pc-linux-gnu\n"
 
         monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nmap")
-        monkeypatch.setattr(nmap, "_version_output", fake_version)
+        monkeypatch.setattr(nmap, "_local_output", fake_version)
         monkeypatch.setattr(nmap, "is_privileged", lambda: True)
         monkeypatch.setattr(nmap, "locate_script_db", lambda executable: None)
         monkeypatch.setattr(nmap, "is_wsl", lambda: False)
@@ -765,6 +766,32 @@ class TestFindNmap:
     ) -> None:
         monkeypatch.setattr(shutil, "which", lambda name: str(tmp_path / "missing-nmap"))
         assert await find_nmap() is None
+
+    async def test_the_most_common_ports_are_asked_for_without_a_target(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        given: list[tuple[str, ...]] = []
+
+        async def fake(executable: str, *options: str) -> str | None:
+            given.append(options)
+            return "<nmaprun/>"
+
+        assert await nmap.list_top_ports(str(tmp_path / "missing-nmap"), 1000) == ""
+        monkeypatch.setattr(nmap, "_local_output", fake)
+        assert await nmap.list_top_ports("/usr/bin/nmap", 1000) == "<nmaprun/>"
+        # Nothing that is not an option or an option's value: that would be a target.
+        assert given == [("--top-ports", "1000", "-sT", "-n", "-Pn", "-oX", "-")]
+        with pytest.raises(nmap.NmapOptionError):
+            await nmap.list_top_ports("/usr/bin/nmap", 0)
+
+    @pytest.mark.skipif(shutil.which("nmap") is None, reason="needs Nmap")
+    async def test_nmap_says_which_ports_its_most_common_are(self) -> None:
+        """Runs Nmap without a target; no network involved."""
+        path = shutil.which("nmap")
+        assert path is not None
+        numbers = top_port_numbers(await nmap.list_top_ports(path, 100))
+        assert len(numbers) == 100
+        assert {22, 80, 443} <= set(numbers)
 
     def test_privilege_detection_never_fails(self) -> None:
         assert nmap.is_privileged() in (True, False)

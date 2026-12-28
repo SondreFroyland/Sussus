@@ -1,0 +1,38 @@
+id: jupyter-no-login
+program: Jupyter
+name: Jupyter asks for no password or token
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  Jupyter opens without a password or a token. Running code is what Jupyter is for, so anyone who
+  reaches it can run programs on the server, and read and change every file its user can. Jupyter
+  asks for a token unless someone has switched that off.
+remediation: >-
+  Remove the empty token and the empty password from the start command or from
+  jupyter_server_config.py (jupyter_notebook_config.py in Notebook 6), and restart. Jupyter then
+  asks for a token. To have a password instead, run "jupyter server password" ("jupyter notebook
+  password" in Notebook 6). Let Jupyter listen on 127.0.0.1 where only the machine itself needs it.
+  Look for files and programs you did not put there, and change passwords and keys that lie in the
+  notebooks or elsewhere on the server: others can have read them.
+references:
+  - https://jupyter-server.readthedocs.io/en/latest/operators/security.html
+nb:
+  name: Jupyter ber ikke om passord eller token
+  description: >-
+    Jupyter åpner uten passord eller token. Jupyter er laget for å kjøre kode, så den som når den,
+    kan kjøre programmer på serveren, og lese og endre alle filer som brukeren den kjører som, har
+    tilgang til. Jupyter ber om et token hvis ikke noen har slått det av.
+  remediation: >-
+    Fjern det tomme tokenet og det tomme passordet fra startkommandoen eller fra
+    jupyter_server_config.py (jupyter_notebook_config.py i Notebook 6), og start på nytt. Da ber
+    Jupyter om et token. Vil du heller ha et passord, kjører du "jupyter server password" ("jupyter
+    notebook password" i Notebook 6). La Jupyter lytte på 127.0.0.1 der bare maskinen selv trenger
+    den. Se etter filer og programmer du ikke har lagt der selv, og bytt passord og nøkler som
+    ligger i notatbøkene eller andre steder på serveren: andre kan ha lest dem.
+access: open
+summary: Jupyter answered a visitor who gave no password or token.
+ask: /api/status
+weak: [all, [status, 200], [field, kernels], [field, started]]
+# Its own refusal: a proxy in front of it may say "Forbidden" too, without the second field.
+safe: [all, [status, 403], [json, message, Forbidden], [field, reason]]

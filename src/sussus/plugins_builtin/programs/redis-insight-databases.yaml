@@ -1,0 +1,43 @@
+id: redis-insight-databases
+program: Redis Insight
+name: Redis Insight gives anyone the databases saved in it
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  Redis Insight has no login of its own, and Redis databases are saved in it. Anyone who reaches it
+  can open them with the stored passwords, and read, change and delete what they hold. Version 1
+  also shows the passwords themselves.
+remediation: >-
+  Publish the container's port on 127.0.0.1 only, or put Redis Insight behind a proxy with a login.
+  Change the passwords of the saved databases if others can have reached it.
+references:
+  - https://redis.io/docs/latest/operate/redisinsight/configuration/
+nb:
+  name: Redis Insight gir alle tilgang til databasene som er lagret i den
+  description: >-
+    Redis Insight har ingen egen innlogging, og det er lagret Redis-databaser i den. Den som når
+    den, kan åpne dem med de lagrede passordene, og lese, endre og slette det som ligger der.
+    Versjon 1 viser også selve passordene.
+  remediation: >-
+    Publiser porten til containeren bare på 127.0.0.1, eller sett Redis Insight bak en proxy med
+    innlogging. Bytt passordene til de lagrede databasene hvis andre kan ha nådd den.
+access: open
+summary: Redis Insight lists the databases saved in it to a visitor who is not logged in.
+# The answer holds their addresses, and in version 1 the passwords as well. The second path is
+# that of version 1, which answers 404 on the first.
+ask: [/api/databases, /api/instance/]
+weak:
+  - any
+  - [all, [status, 200], [item, "", [field, host]]]
+  - - all
+    - [status, 404]
+    - [at, /api/instance/, [all, [status, 200], [item, dbs, [field, host]]]]
+# It is still open then, but there is nothing in it: redis-insight-no-login says so.
+safe:
+  - any
+  - [all, [status, 200], [json, "", []]]
+  - - all
+    - [status, 404]
+    - [at, /api/instance/, [all, [status, 200], [json, dbs, []]]]
+secret: true

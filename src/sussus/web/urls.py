@@ -58,8 +58,8 @@ DENY_WORDS = frozenset(
     }
 )
 # Two-word forms: with a separator ("log-out", "sign_out") or in camel case.
-# TeamCity logs a visitor in as guest at /guestLogin.html?guest=1, and for
-# every path below /guestAuth/.
+# A guest login is a login: TeamCity's /guestLogin.html?guest=1 (linked from its login
+# page) and /guestAuth/ give the visitor a guest session.
 DENY_PAIRS = frozenset(
     {
         ("log", "out"),
@@ -70,29 +70,18 @@ DENY_PAIRS = frozenset(
         ("guest", "auth"),
     }
 )
-# GET paths that change something or log in although no single word says so: the
-# last two segments, below any prefix. Seen on the servers themselves
-# (ARCHITECTURE.md, "GET links that create something or log in").
-DENY_ENDINGS = frozenset(
-    {
-        # Jellyfin: creates the administrator, without a password, while the
-        # set-up wizard is not finished. One action, two routes.
-        ("startup", "user"),
-        ("startup", "firstuser"),
-        # n8n without an owner account (1.20): the answer sets the owner's session.
-        ("rest", "login"),
-    }
+# Whole segments, one after the other, of GET requests that were seen to change something
+# or log in (docs/web-app-testing.md section 3.3). Compared in lower case, without an
+# extension, as written and as a lenient server reads the path.
+DENY_SEQUENCES: tuple[tuple[str, ...], ...] = (
+    ("startup", "user"),  # Jellyfin before its set-up: makes an administrator
+    ("startup", "firstuser"),  # the same handler
+    ("api", "message"),  # ActiveMQ: takes a message off the queue
+    ("rest", "login"),  # n8n before 2.x without an owner: hands out the owner's session
+    ("wizard",),  # a set-up wizard, like "install"; SABnzbd's stores a language on Windows
 )
-# ActiveMQ's REST servlet takes the next message off the queue that the rest of
-# the path, or the parameter "destination", names.
-QUEUE_SERVLET = ("api", "message")
-QUEUE_PARAM = "destination"
-# FreshRSS's set-up page: ?step=5 marks the installation as done, whether or not
-# it is. PHP reads "05" and "5.0" as 5 too, so no step is requested.
-SETUP_PAGES = (("i",), ("i", "index.php"))
-SETUP_PARAM = "step"
 # The last segment "new" usually shows an empty form (/posts/new), but HedgeDoc
-# and CodiMD create a note for every GET of it. See deny_reason.
+# and CodiMD create a note for every GET of it. See _creates_new.
 NEW_SEGMENT = "new"
 # Skip reasons that are audited one by one and listed in the report.
 AUDITED_SKIPS = frozenset({"deny_list", "excluded", "debug_endpoint"})
@@ -469,49 +458,50 @@ def debug_endpoint(path: str) -> bool:
     return False
 
 
-def _denied_path(url: WebUrl) -> bool:
-    """Whether ``url`` is a known GET that changes something or logs in, by its
-    whole path (``DENY_ENDINGS``, ``QUEUE_SERVLET``, ``SETUP_PAGES``)."""
-    params = {k.lower() for k, _ in url.query}
-    for segments in _readings(url.path):
-        if tuple(segments[-2:]) in DENY_ENDINGS:
-            return True
-        for i in range(len(segments) - 1):
-            named = segments[i + 2 :] or QUEUE_PARAM in params
-            if tuple(segments[i : i + 2]) == QUEUE_SERVLET and named:
-                return True
-        if SETUP_PARAM in params and any(
-            tuple(segments[-len(page) :]) == page for page in SETUP_PAGES
-        ):
-            return True
-    return False
-
-
 def ends_in_new(path: str) -> bool:
     return any(segments[-1:] == [NEW_SEGMENT] for segments in _readings(path))
 
 
-def _creates_new(path: str, base_path: str, creators: Iterable[str]) -> bool:
+def _creates_new(path: str, base: str, creators: Iterable[str]) -> bool:
     """Whether ``path`` is a ``new`` that no part of the web stage requests:
-    directly below the base path or below one of ``creators``. The base path
-    itself is the operator's choice and never one."""
+    directly below ``base`` or below one of ``creators``. Deeper ("/users/new")
+    it is a form by convention, and worth crawling. ``base`` itself is the
+    operator's choice and never one."""
     if not ends_in_new(path):
         return False
-    *_, base = _readings(base_path)
+    *_, below = _readings(base)
     apps = [segments for creator in creators for segments in _readings(creator)]
     return any(
         segments[-1:] == [NEW_SEGMENT]
-        and segments != base
-        and (len(segments) <= len(base) + 1 or segments[:-1] in apps)
+        and segments != below
+        and (len(segments) <= len(below) + 1 or segments[:-1] in apps)
         for segments in _readings(path)
     )
+
+
+def _changes_by_get(
+    path: str, query: Iterable[tuple[str, str]], base: str, creators: Iterable[str]
+) -> bool:
+    """The known GET requests that change something and have no telling word in them."""
+    if _creates_new(path, base, creators):
+        return True
+    for decoded in _readings(path):
+        segments = [_names(d) for d in decoded]
+        for sequence in DENY_SEQUENCES:
+            for start in range(len(segments) - len(sequence) + 1):
+                if all(w in segments[start + i] for i, w in enumerate(sequence)):
+                    return True
+        # FreshRSS's installer (/i/?step=5 removes what marks it as unfinished, for good).
+        at = segments[-2:] if segments and "index" in segments[-1] else segments[-1:]
+        if at and "i" in at[0] and any(key.lower() == "step" for key, _ in query):
+            return True
+    return False
 
 
 def deny_reason(
     url: WebUrl,
     exclude: Iterable[str] = (),
-    *,
-    base_path: str = "/",
+    base: str = "/",
     creators: Iterable[str] = (),
 ) -> str | None:
     """Why the crawler must not request ``url``, or ``None``.
@@ -519,11 +509,11 @@ def deny_reason(
     ``excluded``: under a path prefix the engagement excludes.
     ``debug_endpoint``: a debug or diagnostics endpoint (``debug_endpoint``).
     ``deny_list``: a path segment or parameter name names an action that
-    changes something or logs in, or an action parameter's value does; a path
-    known to do so (``_denied_path``); or a last segment ``new`` directly below
-    ``base_path``, the web target's, or below one of ``creators``: the paths of
-    applications the crawl saw that create something there. For a target of a
-    scan, ask ``CrawlTarget.refusal``.
+    changes something or logs in, an action parameter's value does, or the
+    request is one that is known to change something (``_changes_by_get``).
+    ``base`` is the path the application lives under, ``creators`` the paths of
+    applications the crawl saw that create something at ``new``. For a target of
+    a scan, ask ``CrawlTarget.refusal``.
     """
     lenient = _lenient(url.path)
     for prefix in exclude:
@@ -546,16 +536,13 @@ def deny_reason(
             return "deny_list"
         if key.lower() in ACTION_PARAMS and _denied_words(value):
             return "deny_list"
-    if _denied_path(url) or _creates_new(url.path, base_path, creators):
-        return "deny_list"
-    return None
+    return "deny_list" if _changes_by_get(url.path, url.query, base, creators) else None
 
 
 def request_refusal(
     raw: str,
     exclude: Iterable[str] = (),
-    *,
-    base_path: str = "/",
+    base: str = "/",
     creators: Iterable[str] = (),
 ) -> str | None:
     """``deny_reason`` for a URL a page asks for in the contained browser.
@@ -563,19 +550,27 @@ def request_refusal(
     The browser forwards the URL as the page wrote it, so a URL ``normalize``
     cannot read even without the length cap (invalid UTF-8 in the query, say)
     is refused as ``invalid``, and the path as written is held against the
-    debug endpoints too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS). The
-    browser's origin lock stays in ``sussus.net.browser``."""
+    debug endpoints too (``/trace.%u0061xd`` is ``/trace.axd`` to IIS), and against
+    the excludes and the deny list: ``/logout/%2e%2e/x`` is ``/x`` once normalised,
+    but a server that routes by prefix sees ``/logout/``. The browser's origin
+    lock stays in ``sussus.net.browser``."""
     url = normalize(raw, max_target=None)
     if url is None:
         return "invalid"
-    reason = deny_reason(url, exclude, base_path=base_path, creators=creators)
+    reason = deny_reason(url, exclude, base, creators)
     if reason is not None:
         return reason
     try:
         written = urlsplit(raw).path
     except ValueError:
         return "invalid"
-    return "debug_endpoint" if debug_endpoint(written) else None
+    if debug_endpoint(written):
+        return "debug_endpoint"
+    if any(written.startswith(prefix) for prefix in exclude):
+        return "excluded"
+    if any(_denied_words(unquote(segment)) for segment in written.split("/")):
+        return "deny_list"
+    return "deny_list" if _changes_by_get(written, url.query, base, creators) else None
 
 
 def skipped_extension(url: WebUrl) -> bool:

@@ -1,0 +1,92 @@
+# Check family "programs" (the checks of recognised web programs in
+# src/sussus/plugins_builtin/programs/), range 172.28.0.206-211. The makers' own images,
+# pinned. Of the products family, .200, .202 and .203 are closed and must give no finding of
+# these checks; anyone can ask for an account in the Gitea at .201.
+#
+#   .206 program-grafana      Grafana 9.5.2 (3000), every visitor is an administrator
+#   .207 program-nextcloud    Nextcloud 26.0.1 (80), never installed: the form is shown
+#   .208 program-node-red     Node-RED 3.0.2 (1880) without a login; it asks for one while
+#                             /data/login exists (lab/products/node-red-settings.js)
+#   .209 program-syncthing    Syncthing 1.23.4 (8384) without a login, announcements off;
+#                             "sh /syncthing.sh login" gives it one, and then even the start
+#                             page answers 401 (lab/products/syncthing.sh)
+#   .210 program-filebrowser  File Browser 2.63.23 (80) as shipped: it asks for a login
+#   .211 program-gitea        Gitea 1.20.0 (3000), never set up: the form is shown
+#
+# Paths are relative to lab/, the directory of the first compose file.
+# No ports are published; nothing here touches the Docker host.
+
+services:
+  program-grafana:
+    image: grafana/grafana:9.5.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.206 }
+
+  program-nextcloud:
+    image: nextcloud:26.0.1  # without NEXTCLOUD_ADMIN_USER it copies its files and waits
+    mem_limit: 512m
+    healthcheck:
+      # Its first visitor makes it write an instance id into its empty configuration.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ | grep -q core-install.js"]
+      interval: 5s
+      start_period: 60s
+      retries: 60
+    networks:
+      labnet: { ipv4_address: 172.28.0.207 }
+
+  program-node-red:
+    image: nodered/node-red:3.0.2
+    volumes:
+      - ./products/node-red-settings.js:/data/settings.js:ro
+    mem_limit: 256m
+    healthcheck:
+      # Any answer will do: with the login on it is a 401.
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:1880/settings"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.208 }
+
+  program-syncthing:
+    image: syncthing/syncthing:1.23.4
+    entrypoint: ["sh", "/syncthing.sh"]
+    volumes:
+      - ./products/syncthing.sh:/syncthing.sh:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8384/rest/noauth/health"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.209 }
+
+  program-filebrowser:
+    image: filebrowser/filebrowser:v2.63.23
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.210 }
+
+  program-gitea:
+    image: gitea/gitea:1.20.0
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ | grep -q 'name=\"db_type\"'"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.211 }

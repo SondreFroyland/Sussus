@@ -54,6 +54,10 @@ class SyncHttpError(Exception):
     """Transport failure, disallowed host or redirect, or a body over the size cap."""
 
 
+class SyncNotModified(SyncHttpError):
+    """The file is still the one the caller has (304)."""
+
+
 @dataclass(frozen=True, slots=True)
 class SyncResponse:
     url: str  # final URL after allowed redirects
@@ -278,7 +282,8 @@ class SyncClient:
         A partial download is kept as ``dest`` + ".part" and continued with a
         Range request when the server supports it; ``dest`` appears only when
         the file is complete. Raises :class:`SyncHttpError` on any status other
-        than 200/206, and for the same reasons as :meth:`get`.
+        than 200/206, and for the same reasons as :meth:`get`; :class:`SyncNotModified`
+        when ``headers`` held a condition and the server answered 304.
 
         A resumed part is not checked against the remote file (no If-Range), so
         ``dest`` must name one version of it and the caller must verify the
@@ -302,6 +307,8 @@ class SyncClient:
                 if status == 200:
                     offset = 0  # no Range was sent, or the server ignored it
                     expected = response.headers.get("content-length", "*")
+                elif status == 304 and headers:
+                    raise SyncNotModified(f"{url}: not modified")
                 elif status != 206:
                     raise SyncHttpError(f"{url}: HTTP {status}")
                 elif not offset or span is None or int(span[1]) != offset:

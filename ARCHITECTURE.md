@@ -203,6 +203,9 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
   defensively, and only the parsed facts are stored. The report lists the commands that
   ran and says that the login left records in the target's logs.
+  A server that identifies itself as OpenSSH for Windows gets only commands marked for Windows,
+  and no other server gets those. Its default shell runs the string: `/c "<string>"` for cmd,
+  `-c` for PowerShell (`docs/ssh-windows.md`).
   With `ssh.sudo: true`, the two `sudo`-level commands of the table run as `sudo -n`;
   Sussus never sends a sudo password, and the target's own sudoers rule
   (`docs/ssh-sudo.md`) limits the account to exactly those commands.
@@ -3530,6 +3533,40 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Not verified.** Cygwin's and Bitvise's servers: the rule is tested on made-up answers only.
 
+### web-product names the program behind a web port (2026-12-26)
+
+**Why.** Behind most web ports Sussus saw "http" and nothing more, so its CVE database had no product to look up. Design, approved by the owner the same day: `docs/web-products.md`. This is phase P1, names only: no version, no CVE matching, no `Component`.
+
+- **Library.** `recognition/library.jsonl`, made by `tools/import_nuclei.py` from the Nuclei templates (MIT, commit in the file's first line) and committed. It holds conditions on an answer and **no path**, so it cannot cause a request. An update is a pull request.
+- **Narrower, never wider.** The importer drops ways to match that say too little, holds a bare name against the page's title only and as a whole word, does not count links, vague paths or a vendor's name, and puts an upper bound on every repeat in a regular expression. An icon that several products have proves only what their names have in common.
+- **Own rows** (`recognition/products.py`) name what the library misses, and win where it is wrong: Vaultwarden serves Bitwarden's pages, Alertmanager has Prometheus's icon.
+- **Requests.** `GET /`, three redirects and two icons at most, all on the same service and through `request_refusal`; eight requests at most.
+- **Evidence** is the ids of the recognisers, never the page or where it redirected to. "No result" when the service answers 429 or 5xx, and when more than three programs fit.
+- **`request_refusal` is stricter for everyone.** The path as written is held against the deny list and the excludes too: `/logout/%2e%2e/x` was approved and sent as it stood. This also covers `web-js-libraries` and the contained browser.
+- **The report** adds the program to the title in both languages; the translated title alone did not say which program it was.
+
+**Checked** against 58 programs in containers, recorded in `tests/fixtures/plugins/web-product`. Of the 34 in the design, 33 get their name and none a wrong one. Of 25 programs chosen before anything was known about them, the first answer was right for 12, missing for 11 and wrong for 2; one of the 12 also got a wrong name beside the right one. The causes are fixed, and those programs have rows now. An adversarial review found about 45 pages and headers that only say a name and were taken for the program, 12 shared icons, and the `%2e%2e` path; all are fixed and in the tests, and the blind sets were not run again afterwards. HTTPS was tried once (Portainer, 9443). Not verified: real appliances, Windows.
+
+### Windows hosts over SSH: login, eight commands, end of life (2026-12-26)
+
+**Why.** Phase W1 of `docs/ssh-windows.md`: Sussus logs in to Microsoft's OpenSSH server and reads which Windows it is. Which updates are missing comes with W2; until then the report says that this is not checked.
+
+**Decided.**
+
+- **The platform is part of the command table.** Each command names the kind of server it is for, and a session refuses the other kind. The kind is what the server called itself before the login. The eight `win-*` commands are `C:\Windows\System32\reg.exe query` on constant keys, with `/reg:64`.
+- **`account_refused` is a result of its own.** Windows drops the connection for an account that is disabled, or that may not log on over the network. It counts as done, so a resumed scan does not try the login again.
+- **The end of support is judged for the edition**, from the registry's `EditionID` and a table with its sources. An unknown edition gives a finding only when support has ended for every edition. When it has ended for some, a note says so and nothing counts as checked.
+- **The login's finding replaces the network's** when the two builds can be one machine. Versions that share system files count as one: Windows 10 22H2 (19045) presumably shows 19041 over the network, as 20H2 and 21H1 do (`docs/data-sources.md`), and that reads as version 2004, ended in 2021.
+- **The finding's id names the release**, not the edition's end date, so an accepted risk survives a scan that could not read the edition.
+- **Windows Server's channel releases** (1709 to 20H2, 23H2) get their end of life too. Azure Local uses the same builds with other dates and is not judged.
+- **The confirmation names the Windows commands**, because the engagement does not say which hosts are Windows.
+- **A Windows host is a coverage gap also after a whole login** (`ssh_incomplete` with `windows_updates`), because nothing judges yet which updates are missing. So it is never "most likely not vulnerable" on the login's word alone.
+- `administrator` needs `allow_root_login: true`, as `root` does.
+
+**Reviewed adversarially**, four readers, each finding checked by a second one. What held was fixed: the confirmation listed the Linux commands only; an open question about the edition was called judged, and a diff then called the old finding fixed; a Windows 10 22H2 host kept a false finding with the note that the SSH port may lead to another machine; and a report on Windows hosts alone said that Sussus had run two commands as root.
+
+**Run on real machines.** GitHub's Windows Server 2022, Windows Server 2025 and Windows 11 25H2 (ARM64), with the account guide's own blocks cut out of the document and run in order, then `sussus scan` over SSH: the build, revision and edition equalled the machine's own on all three, with cmd and with PowerShell as the server's shell. Windows 11 25H2 says build 26100 over the network and 26200 in the registry, so the rule about shared system files is needed. The recordings are in `tests/fixtures/ssh/windows`. What the runs changed: the guide deleted the account's profile right after the last login, which Windows refuses, because its SSH server never unloads a profile; the account is now switched off at once and removed after a restart. `New-LocalUser` also leaves "Password required: No"; the guide sets it. Not run: Windows 10, Windows Server 2016 and 2019 (their registry was read from Microsoft's images), domain members, the lab (no Windows host there before W3).
+
 ### A missing SSH login is a coverage gap (2026-12-26)
 
 **Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.
@@ -3537,7 +3574,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
-- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases (a fifth, a Windows host after a whole login, is in the entry above):
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
@@ -3705,6 +3742,22 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
 
+### web-product reads versions, and their CVEs follow (2026-12-26)
+
+**Why.** Phase P2 of `docs/web-products.md` (section 12, "P2 as built"): a name without a version matches nothing.
+
+- **Only the version leaves the reader** (`recognition/version.py`). The answer that holds it can hold secrets too: Sonarr's has its API key.
+- **Fixed paths, after recognition only.** At most two per program and three programs, GET, each through `request_refusal`. A path is never tried to see whether a program is there.
+- **By name at the same address.** `ctx.http(..., hostname=)` takes only names of the host that are listed in scope, and the client connects to the address that was scanned (`request(..., address=)`), whatever DNS says at that moment. The name in the URL never puts the address in scope: the address must be listed, or covered by `scope_name` (entry "A host in scope only through a name").
+- **Store schema 7**, table `components`: what was named, in which version, by which check. A component without a version is stored too; that is how a diff knows that a program is still there and its version hidden.
+- **Diff.** A match on a component closes only when the newer scan read a version of the same product on that port (rule for every `via` check that hands over a component). With two sites of a program on the port, both versions must have been read.
+- **`NoResult` can carry observations.** A check that must stop (the service no longer answers, 60 requests, 30 seconds) reports what it found and stays a coverage gap for the rest.
+- **KEV without a version** is a sentence in the Info finding, not a finding per guess: the Windows work had to undo those.
+- **The report** sums up version matches per program, with the lowest later version none of them is listed for. "Lowest clean version" is computed from the versions the sources name, never guessed; "> X" when they only name the last affected one, and nothing when a range cannot be compared.
+- **A weekly check** starts the newest image of 33 programs and compares (`lab/realworld/programs.py`). Its first run found three stale rows.
+
+**Checked and not verified:** section 12 of the note. In short: the lab test and the comparison were run in a cloud session, not yet by CI; no real appliance, no scan from Windows. Reviewed adversarially by two agents; what they found is fixed and listed there.
+
 ### The unit and scope tests run in parallel (2026-12-26)
 
 **Why.** The suite took 162 s on four CPUs and used 61 s of CPU; the rest was waiting, one test at a time. On `wsl-lab` the Tests step takes about 173 s, twice per run (Python 3.12 and 3.13).
@@ -3718,6 +3771,128 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **CI's `quality` and `package` run on GitHub's runners again**, unless `CI_RUNNER` names another. They followed `LAB_RUNNER` while the repository was private and out of Actions minutes. On the one WSL runner they queued behind the lab, up to 45 minutes. Only the lab job uses `LAB_RUNNER` now.
 
 **Checked.** Two whole suites at the same time on four CPUs (16 processes) passed. A test that hangs still prints its stack with `faulthandler_timeout` under xdist. Eight processes were faster than 6, 12 and 16 on four CPUs. Not measured: `wsl-lab`, Windows.
+
+### GET requests that change something without saying so (2026-12-27)
+
+**Why.** The research for `docs/web-weaknesses.md` found GET requests that break rule 3 and that the deny list let through. A crawl at level `passive` followed HedgeDoc's `/new` link and left an empty note.
+
+- **Refused now:** `/new` directly below the application's own path, a guest login, and the requests of Jellyfin, ActiveMQ, FreshRSS and n8n that were seen to change something (`DENY_SEQUENCES` and `_changes_by_get` in `web/urls.py`, listed in `docs/web-app-testing.md` section 3.3). It holds for the crawler, the probes, the form submitter, the contained browser, `web-js-libraries` and the redirects `web-product` follows.
+- **Not every `new`.** `/users/new` shows an empty form in most applications, and refusing it would cost the forms on it. `/new` right below the base path is rare, and where it exists it often makes something.
+- **`wizard` is refused as a whole segment**, like `install`. On Windows, SABnzbd's set-up page stores the installer's language when it is opened (read in its source). The cost: `web-product` no longer reads the version of an SABnzbd that is not set up, because that page held it. It is still named, by its icon.
+- **Accepted:** HedgeDoc stores its own help pages on first view.
+
+**Checked.** A passive crawl of HedgeDoc 1.12.3 leaves no empty note, and `/new` is in the audit log as skipped (`deny_list`). Not run: a crawl of TeamCity, Jellyfin, ActiveMQ, FreshRSS or n8n; their paths are unit tests.
+
+### Programs that NVD lists under several names (2026-12-27)
+
+**Why.** Sussus looked up one name per web program. RabbitMQ is `vmware:rabbitmq` in 6 CVEs and `broadcom:rabbitmq_server` in 80. CVE-2026-21589 (KEV) names only the Data Center editions of Confluence, Jira and Bitbucket.
+
+- **`WEB_PRODUCT_NAMES`** (`discovery/cpe.py`) lists the names of 18 programs, next to the ones for nginx and others. A match keeps the program's first name, so findings, triage and `diff` see one product. It holds for what Nmap names as well.
+- **Only one program with one line of versions.** Nextcloud's old name also covers its phone apps, and Pivotal's RabbitMQ also a Cloud Foundry tile with a CVE for "all versions". Both are left out.
+- **A part with its own version** (`Observation.parts`): Pi-hole's core is matched next to its web interface, which finds CVE-2020-8816 (KEV) in 4.3.2.
+- **Three versions more:** n8n 3 (Base64 on its start page), RabbitMQ 4 and Alertmanager.
+
+**Checked.** All names exist in a synced database (`test_vulndb_real.py`, run in a cloud session). The newest n8n, RabbitMQ, Alertmanager, Nexus, ownCloud, Roundcube, Traefik, File Browser and pgAdmin get no match under their new names. Still missed: CVE-2023-49103 (KEV), in an ownCloud app whose version ownCloud does not show.
+
+### Checks of one recognised web program each, P3a (2026-12-27)
+
+**Why.** 21 installations of 16 programs were scanned. 17 stood open to a stranger, and the report called 15 of those "most likely not vulnerable". Design and the owner's answers: `docs/web-weaknesses.md`; the rows: `docs/web-weaknesses-rows.md`.
+
+- **A check is a YAML row** in `plugins_builtin/programs/`, run by `plugins/programs.py`. It belongs to the category `web` and runs by default. 33 rows for 24 programs, so 90 checks.
+- **`weak` and `safe` are both written down.** An answer that fits neither, or both, is "cannot tell" and a coverage gap. Only a safe answer closes an older finding.
+- **A second round after `web-product`**, on the pages it fetched, once per name the program was seen at. At most two more fixed paths, GET or HEAD, each through `request_refusal`; a 401 or 403 stops further ones unless the row says that its path has a login of its own. The limits of `web-product` (60 requests, 30 seconds) cover both rounds.
+- **The evidence is Sussus's own words**: which sign fitted, never a piece of the answer. Sonarr's start page holds its API key, Vaultwarden's admin page the SMTP password. `--record-dir` leaves out the answers of such paths (`secret` in the rows and in `recognition/products.py`), and keeps only the status of what other checks fetched on such a port, unless `--record-secrets` is given. Its files are readable by the user only. Without `web-product` nothing tells which pages hold keys, so everything is left out.
+- **The name asked is part of the finding's id.** Two programs behind one port differ only by it, and a safe answer from one must not close the finding of the other. Names that show one page share a finding: its id holds the first of them all, `Finding.sites` those that are weak, and `diff` closes it only when every one of them is safe.
+- **Store schema 8**, table `web_programs`: the program, the status of its start page and what every check answered, per name. The report's table of programs lists every recognised program with its access.
+- **Diff rule "401 on the start page"** for Syncthing before 1.26 (`login_covers_all`; Alertmanager and Mailpit follow in P3b): with a login, every page answers 401, the program is no longer recognised, and the finding would never close. For others a 401 proves nothing: a proxy can guard the pages and leave the API open.
+- **A set-up that was never finished is Critical** (the owner's choice), and the text says that a new program holds nothing yet.
+- **Programs with a published default password** get a line in the Info finding. Sussus never tries it.
+- **`http-security-headers` kept cookies.** Its evidence quoted every header of the answer, so the session cookie of an open Syncthing or Grafana was in the store and the report. `excerpt: headers` in a YAML check now lists header names, and values only of the headers the check asks about, never a cookie's. Older stores keep what they have.
+- **A triage decision holds for the names the finding had** (table `triage_sites`). Two servers of one program show the same page and share a finding: accepting the one that is open on purpose hid the other when it opened. `diff` calls a finding with a new name new (`weak_at_new_name`).
+- **`http://` from a page over HTTPS is the same service** when name and port fit (`recognition/pages.py`): programs behind a proxy that ends HTTPS answer that way, and their login page was never seen.
+- **Reviewed adversarially** in two rounds of four and three reviewers; what they found and what is left: `docs/web-weaknesses.md`, section 14.
+
+### New vulnerabilities without a new scan, P4 (2026-12-27)
+
+**Why.** A scan's report is right on the day of the scan. 34 programs that nobody updated since 27 June had 495 new matches in 23 of them by 26 December, and 15 had entered KEV; a report from June shows none. Design, figures and the owner's answers: `docs/new-cves.md`.
+
+- **`sussus watch`** matches the stored scans of the last 90 days again (`matching/stored.py`, `watch/`), with the matching a scan uses. It sends nothing to a target. `db sync --watch` does it for every engagement after a sync; `watch --install` puts that in Task Scheduler, or prints the line for systemd and cron.
+- **The step belongs to each CVE on each thing:** listed, serious, exploited. News is a CVE that appears or moves up. The table `finding_steps` holds what has been told, so scheduled scans and `watch` share it.
+- **What a version cannot show is not told as serious:** a distribution's package by its banner, a Windows release, a CVE that needs another component or edition, an update on a machine that installs updates by itself.
+- **Store schema 9:** `finding_steps`, `watch_findings` and `watch_runs`, and three columns in `components` that matching needs and the scan threw away. The scan's own findings are never changed.
+- **A changed Sussus is not news.** A hash of the matching code is kept per run. When it differs, `db sync --watch` compares with the old data first, and what appears then has a heading of its own.
+- **A scan counts until a newer one closes the match**, with the rules of `diff`.
+- **The report** shows what came later in a section of its own, and the host's mark counts it, with the date.
+- **Ubuntu's file is fetched only when it has changed** (`SyncNotModified` in `net/sync_client.py`): 2 minutes and 7 seconds the first time, 0.9 seconds after.
+
+**Checked.** A store of 45 addresses and the real database: compared with the data it was scanned with, nothing is new; with the data of the next day, 4 to 6 lines, and nothing the second time. A run with one day of NVD, KEV and EPSS took 7 seconds. Not run: the desktop notice and Task Scheduler on Windows, and two syncs of every source a day apart.
+
+### What the review of `sussus watch` changed (2026-12-28)
+
+**Why.** Three reviewers tried to break P4, and one more ran each finding: 45, all real. Before its first use, `watch` was silent about some of what matters most and loud about what does not. The findings that mattered most: `docs/new-cves.md`, section 13.
+
+- **What the scan could read is judged per part** (services, checks, login), not per scan. A scan without a login no longer turns packaged services into news: it uses the package list of the scan beside it.
+- **A package list decides only for what the distribution builds and publishes about**, in the same version, and only while the distribution gets updates.
+- **Told is told, and nothing is lost.** The notice is written first and the news is stored after it, in one transaction (`store.whole`). When the notice cannot be written, nothing is stored, and the next run tells it.
+- **A missing source ends nothing.** An empty NVD table after a rebuilt database used to look like an NVD that had taken back every CVE.
+- **A false positive is final**, on a package too, as the owner answered. As built first, a new CVE in the package was told anyway.
+- **An unread store, folder or notice file gives exit code 5**, and `--quiet` keeps findings out of the system's log.
+- **`schtasks /Create /F`**, also in `schedule install`: without `/F` it asks before it replaces a task, and nobody sees the question.
+- **Milestones ("10.1.0-M1") sort between beta and rc.** Tomcat's CVE records start their ranges at one, so Tomcat 10.1.58 was called free of two CVEs that it has, and 10.1.34 had 11 CVEs nobody mentioned. Every version of that form in the CVE data is a milestone.
+
+**Checked.** The stored scan of 45 addresses again, with the data of two days: nothing new the first day, 3 lines the next, none the second time. The names of the programs were compared with 10,500 source packages of Debian, Ubuntu, Alpine and AlmaLinux from a real `db sync`. The printed command lines were read back by a shell. Not run: anything on Windows.
+
+### The review of P3b, P3c and P4 (2026-12-28)
+
+**Why.** Three reviewers tried to break everything built on the branch since P3a, and one more checked each finding: 63, nearly all by running them, and none was rejected. Each is fixed, or is a limit named in the docs. What mattered most is in `docs/web-weaknesses.md`, section 15, and `docs/new-cves.md`, section 13.
+
+- **A login that covers every path closes a finding only by the program's own 401** (`own_401` beside `login_covers_all` in a row). A proxy's 401 on `/` closed the finding of an Alertmanager whose API was still open.
+- **`diff` and `watch` go by the port numbers a scan stored.** `top-1000+checks` in two scans can stand for different ports: with another profile, or another version of Sussus. The same words then closed findings on ports nobody had asked. A resume with other checks is refused for the same reason (`check_ports` in `scan_info`).
+- **An answer of up to 1 MB is read, and its first 128 KB and last 32 KB are kept** (`MAX_VISIT_BODY`). Superset's page has what tells who the visitor is behind a language file of up to 700 KB. The rows still search 160 KB at most.
+- **The limit of two pages stays.** Where three would have told more (a Gitea with a login through GitHub, and OpenID), the answer is "cannot tell". Three pages would need the owner's yes.
+- **OpenBao has two rows of its own.** Its 2.0 and 2.1 were called Vault, and had Vault's findings.
+- **What the comparison knows and does not tell is stored too** (`decided` in `finding_steps`). Otherwise a CVE that the package list had decided was news the day the list was too old.
+- **A resumed scan is compared by what it had read when its findings were computed** (`matched_at` in `scan_info`), each stage of a host by itself.
+- **Schedules made before this with the profile `basic` or `infrastructure` must be confirmed again**, since the profile's ports changed. The refusal says how.
+
+**The fixes were checked too**, by three reviewers who ran them: ten findings, one of them serious (a host left out of the comparison during a resume; `docs/new-cves.md`, section 13). That one was also tried with a real scan of two containers: stopped after the ports, compared, resumed, killed during the checks, compared, and resumed to its end. Each new CVE was told once. Three findings were about rows and reading:
+
+- **"Safe" needs the program's own page.** A Gitea older than 1.14 that was never set up counted as set up when a proxy, or another server's 404, answered for its second page.
+- **A start page that is slow or never ends is cut, not lost.** Reading up to 1 MB made a camera's endless picture run into the 30-second deadline. After the first 128 KB the rest is waited for five seconds (`enough` in `GuardedHttpClient.request`). Measured on 127.0.0.1 at 25 KB/s: 10 seconds and a page, before that 30 seconds and none.
+- **What a cut page does not show is not known to be missing** (`HttpResponse.end_read`, `_may_hold` in `plugins/programs.py`). "Safe" often means that a sign is not there, and the sign may stand after what was read: the answer is "cannot tell".
+- **phpMyAdmin with two servers**, the first with HTTP Basic and the second with the login form, is closed and not "cannot tell".
+
+**Lab and weekly job.** The whole lab job passed with everything on this branch on GitHub's runner (52b155f: 33 passed, 4 skipped, pytest 35 minutes), and the weekly job with its 57 images and eight virtual machines (run 52325230004). No lab host shows the rows of P3b and P3c: the weekly job and the recordings do.
+
+**Maven Central answered 429** to GitHub's runner for ten minutes, so the lab did not start. After two refusals the build of the Spring image takes the same files from the mirror that Google hosts (`lab/debug/spring/mirror.xml`). It is not an officially supported product, and only the lab uses it.
+
+### 60 more checks of recognised web programs, P3b and P3c (2026-12-28)
+
+**What.** 40 weaknesses in 29 development, operations and office programs, and 20 where anyone may make an account or read something that can be public on purpose. 93 checks for 54 programs, 150 in all. Rows, recordings and limits: `docs/web-weaknesses-rows.md`; what running them changed: `docs/web-weaknesses.md`, section 15.
+
+- **Registration and public pages are Info** (the owner's choice), so they do not change the mark for the host. TeamCity and File Browser are High: a new account there gets at what others have.
+- **Closed must be the program's own word.** A 401 or 403 on one path is a proxy's unless it carries a sign of the program. Alertmanager, Mailpit and Redis Insight have no such sign and therefore no safe answer.
+- **Closing the form does not close registration** in Gitea and Forgejo: registration with an OpenID has a setting of its own, which older installers turned on. The row asks for both.
+- **Joomla's unfinished set-up is Critical**, not High as in the approved plan: its container images switch off the proof of access, and nothing shows which kind it is.
+- **Two more pages for each program and name** is a limit in the engine now (`MAX_ASKED` in `plugins/programs.py`), not only a property of the rows. A page that only a settled part of a condition is about is not asked for.
+- **The weekly job** starts 57 images of 56 programs, 36 of them weak as they start.
+
+### NVD gives programs new names (2026-12-27)
+
+**Why.** Under the names Sussus used, nginx had no CVE after February 2025, and MySQL none of the 155 that `oracle:mysql_server` got in a year. NVD had moved them, and Keycloak too. Nothing failed: a name without new CVEs looks like a program without new CVEs. The new names are in `discovery/cpe.py`.
+
+**`lab/realworld/names.py`** looks for the next one every week (job `names` in `realworld.yml`): the newest CVE under a program's names against the newest under names like them, that is the same words, or the same vendor and more words. It fails the job when such a name has gone on for 120 days longer. With the old names it finds all three; with today's, none of 96 programs has moved. A move to a name with other words shows only when NVD has taken every older CVE along; that fails the job too.
+
+### The default scan asks on the ports the checks are for (2026-12-28)
+
+**Why.** The default profile scanned Nmap's 1000 most common TCP ports and ran every check. 31 of the ports the checks are for are not among the thousand: 6379 (Redis), 27017 (MongoDB), 2375 (Docker), 11211 (memcached), 2379 (etcd), 10250 (kubelet), and those of Jellyfin, Sonarr, Radarr, Home Assistant, Plex, Ollama and other home programs. Their checks never ran in a default scan, and the report did not say so. Found while the ports of the checks in P3 were gone through; the lab had not shown it because its scans name their ports.
+
+- **`top-N+checks`** is the N most common ports and every port in `applies_to.ports` of the scan's checks. The profiles `basic` and `infrastructure` use it. `top-1000` and any list given by hand are exactly that, as before. `quick` is still the 100 most common.
+- **One Nmap run.** `--top-ports` takes no other ports beside it. Nmap is therefore started once without a target (`list_top_ports`: no packet), says which ports its thousand are, and the sweep gets one list. If it does not say, the thousand are scanned alone and the scan warns.
+- **Cost:** 1031 ports for 1000.
+- The first scan after the change can show services as new in `diff` that have been there all along.
+
+**Checked.** A Redis without a password on its usual port, Nmap 7.94 as root: no finding with `top-1000`, one Critical with the new default. Not run on a real network.
 
 ### A silent SMB server has not refused SMBv1 (2026-12-26)
 
@@ -3748,6 +3923,7 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
+- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses.
 
 **Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 
@@ -3784,7 +3960,7 @@ The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its
 
 ### GET links that create something or log in (2026-12-27)
 
-**Why.** Rule 3 forbids both, and the deny list knew them only by words such as `logout` and `delete`. A passive crawl of HedgeDoc 1.12.3 followed the start page's link to `/new` and left an empty note. The list now covers these as well (`web/urls.py`, reason `deny_list`):
+**Why.** Rule 3 forbids both, and the deny list knew them only by words such as `logout` and `delete`. A passive crawl of HedgeDoc 1.12.3 followed the start page's link to `/new` and left an empty note. The entry "GET requests that change something without saying so" above was written on another branch the same day and reached main first. This one keeps its list and adds what it left open: HedgeDoc below a path of its own, and one rule that every part of the web stage asks. The list (`web/urls.py`, reason `deny_list`):
 
 | Product | GET | Effect | Seen |
 |---|---|---|---|
@@ -3797,7 +3973,7 @@ The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its
 
 Two of these were not in the report that started this. `/Startup/FirstUser` is a second route to the same action. ActiveMQ takes the queue's name in the parameter `destination` too.
 
-**Whole paths, not words.** `user`, `message`, `login` and `step` are ordinary words, so a word rule would cost much of a normal site. The paths match by whole segments below any prefix, in lower case, as written and as a lenient server reads them, as the debug endpoints do. `/startup/users`, `/api/messages/7`, `/api/message` without a queue (ActiveMQ answers 500), `/login`, `/guestbook` and `/setup?step=5` are still fetched. FreshRSS is refused for every `step`: PHP reads `05` and `5.0` as 5, and without a session the other steps only redirect to step 0.
+**Whole paths, not words.** `user`, `message`, `login` and `step` are ordinary words, so a word rule would cost much of a normal site. The paths match by whole segments below any prefix, in lower case, as written and as a lenient server reads them, as the debug endpoints do (`DENY_SEQUENCES`). `/startup/users`, `/api/messages/7`, `/login`, `/guestbook` and `/setup?step=5` are still fetched. FreshRSS is refused for every `step`: PHP reads `05` and `5.0` as 5, and without a session the other steps only redirect to step 0.
 
 **`/new`.** The same path creates a note in one application and shows an empty form in most others. What was weighed:
 
@@ -3829,4 +4005,6 @@ Two of these were not in the report that started this. `/Startup/FirstUser` is a
 | The same behind nginx at `/pad/`, linked only as `/pad/new` | 1 empty note | none; `/posts/new` beside it fetched |
 | Jellyfin's set-up page, one long visit in the contained browser | administrator created | refused, no user |
 
-Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity, the lab.
+Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
+
+The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.

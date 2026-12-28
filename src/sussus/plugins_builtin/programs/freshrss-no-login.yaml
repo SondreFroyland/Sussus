@@ -1,0 +1,46 @@
+id: freshrss-no-login
+program: FreshRSS
+name: FreshRSS lets everyone in without a login
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:L
+cwe: [CWE-306]
+description: >-
+  FreshRSS runs without a login, or the web server or a proxy logs every visitor in as the same
+  user. Without a login every visitor is the administrator, who can read and change the feeds, the
+  users and the settings. If a login page stands in front of FreshRSS, the scan got past it.
+remediation: >-
+  Open Administration, Authentication, choose "Web form" and save. If your user has no password, set
+  one first with "./cli/update-user.php --user NAME --password PASSWORD" in the folder of FreshRSS.
+  If a proxy handles the login, choose "HTTP" there instead, let the proxy ask for a password, and
+  let nothing else reach FreshRSS. Then remove the users you did not make, under Administration,
+  Manage users: a visitor can have made one with a password, also as administrator.
+references:
+  - https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html
+nb:
+  name: FreshRSS slipper alle inn uten innlogging
+  description: >-
+    FreshRSS kjører uten innlogging, eller så logger webserveren eller en proxy inn alle besøkende
+    som den samme brukeren. Uten innlogging er alle besøkende administrator, som kan lese og endre
+    strømmene, brukerne og innstillingene. Står det en innloggingsside foran FreshRSS, kom
+    skanningen forbi den.
+  remediation: >-
+    Åpne Administration, Authentication, velg "Web form" og lagre. Har brukeren din ikke noe
+    passord, setter du ett først med "./cli/update-user.php --user NAVN --password PASSORD" i mappen
+    til FreshRSS. Håndterer en proxy innloggingen, velger du "HTTP" der i stedet, lar proxyen be om
+    passord og sørger for at ingenting annet når FreshRSS. Fjern så brukere du ikke har laget selv,
+    under Administration, Manage users: en besøkende kan ha laget en med passord, også som
+    administrator.
+access: open
+summary: FreshRSS lets a visitor in as one of its users without a login.
+# With "HTTP" as its login the web server or a proxy names the user. A visitor who is somebody then
+# got in without a login; one who is nobody may still name themselves: cannot tell.
+weak:
+  - all
+  - [status, 200]
+  - - any
+    - [has, body, '"auth_type":"none"']
+    - [all, [has, body, '"auth_type":"http_auth"'], [has, body, '"context":{"anonymous":false']]
+# With a login the owner may still let everyone read the articles: freshrss-public-read.
+safe: [has, body, '"auth_type":"form"']
+unless: [freshrss-setup-open]
+secret: true

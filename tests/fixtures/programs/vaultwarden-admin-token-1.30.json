@@ -1,0 +1,352 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.15",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Rocket",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK Server: Rocket",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.15/",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "cache-control",
+      "public, max-age=600"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 08:23:54 GMT"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.addy.io/api/ https://api.fastmail.com/ https://api.forwardemail.net ;"
+     ],
+     [
+      "content-length",
+      "1241"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:13:54 GMT"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgY2xhc3M9InRoZW1lX2xpZ2h0Ij48aGVhZD48bWV0YSBjaGFyc2V0PSJ1dGYtOCIvPjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD0xMDEwIi8+PG1ldGEgbmFtZT0idGhlbWUtY29sb3IiIGNvbnRlbnQ9IiMxNzVEREMiLz48dGl0bGUgcGFnZS10aXRsZT5WYXVsdHdhcmRlbiBXZWI8L3RpdGxlPjxsaW5rIHJlbD0iYXBwbGUtdG91Y2gtaWNvbiIgc2l6ZXM9IjE4MHgxODAiIGhyZWY9ImltYWdlcy9hcHBsZS10b3VjaC1pY29uLnBuZyIvPjxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBzaXplcz0iMzJ4MzIiIGhyZWY9ImltYWdlcy9mYXZpY29uLTMyeDMyLnBuZyIvPjxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBzaXplcz0iMTZ4MTYiIGhyZWY9ImltYWdlcy9mYXZpY29uLTE2eDE2LnBuZyIvPjxsaW5rIHJlbD0ibWFzay1pY29uIiBocmVmPSJpbWFnZXMvc2FmYXJpLXBpbm5lZC10YWIuc3ZnIiBjb2xvcj0iIzE3NUREQyIvPjxsaW5rIHJlbD0ibWFuaWZlc3QiIGhyZWY9ImNjYTU2OTcxZTQzOGQyMjgxOGQ2Lmpzb24iLz48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSJ0aGVtZV9oZWFkLjFkZjExZjYwM2ZkYTQwMDc2MmI3LmpzIj48L3NjcmlwdD48bGluayBocmVmPSJhcHAvbWFpbi5hNWQzYTNhOTEyNWZjZjA3ZjI4Ni5jc3MiIHJlbD0ic3R5bGVzaGVldCI+PC9oZWFkPjxib2R5IGNsYXNzPSJsYXlvdXRfZnJvbnRlbmQiPjxhcHAtcm9vdD48ZGl2IGNsYXNzPSJtdC01IGQtZmxleCBqdXN0aWZ5LWNvbnRlbnQtY2VudGVyIj48ZGl2PjxpbWcgY2xhc3M9Im1iLTQgbG9nbyBsb2dvLXRoZW1lZCIgYWx0PSJWYXVsdHdhcmRlbiBsb2dvIi8+PHAgY2xhc3M9InRleHQtY2VudGVyIj48aSBjbGFzcz0iYndpIGJ3aS1zcGlubmVyIGJ3aS1zcGluIGJ3aS0yeCB0ZXh0LW11dGVkIiB0aXRsZT0iTG9hZGluZyIgYXJpYS1oaWRkZW49InRydWUiPjwvaT48L3A+PC9kaXY+PC9kaXY+PC9hcHAtcm9vdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSJhcHAvcG9seWZpbGxzLjQyNzVhN2YyNzk4YjYzN2E2NjEzLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSJhcHAvdmVuZG9yLjM1MWJmOTM4ZGRmZDVlMjAyZTk5LmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSJhcHAvbWFpbi5iMTkzZjI0NzMwMWNjMzdiZjYwYi5qcyI+PC9zY3JpcHQ+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/images/favicon-32x32.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.15/images/favicon-32x32.png",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "cache-control",
+      "public, immutable, max-age=604800"
+     ],
+     [
+      "expires",
+      "Sun, 3 Jan 2027 08:13:54 GMT"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.addy.io/api/ https://api.fastmail.com/ https://api.forwardemail.net ;"
+     ],
+     [
+      "content-length",
+      "886"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:13:54 GMT"
+     ]
+    ],
+    "body": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAADPUlEQVR42pSVU7Q1RxSE95nz27ZtWxexbdu2beM5r7Ft27admWvzS62enllzuZKql961qy1LwGiO4XlCWugGyka8yPGMtSwI2IpXaSSDOv4APhfhD0VZyPkG2xJYDHIcxD/ZTt4l4knW8Qxbi8+o9CSR1OzgJBzhm2Ar/sajQXoFmyhmM4yh9BaHYmwmblImoiHbxPbx3F8hxQes5yhGYo55LhTzPhrJ0ayXI4M3GW8cmzT6F69yPwOcOWA8WzOby8XZbK0ocPoAOV6V06OJU4zn8HiZkYxwxiFczlc08jpLxNdpVHSFm0ogx0g5U7xmhPHcP+T+dOij+JgY34oxPmdsOpX75fbDrjCaASLW048A87yB9rgtzQVyrifCodXijavmaIwcS/wabC4li1q28WuwRC6Tu8pvqgG8S4Eb/nTeZK0zDuUtsnifEU5fK8d0N40C3k0bIGQzerJI/JZLMMdLyeIqr14ih3xyb0aYNFDHUxSykp/ZkQt5m6HOup5yElRS4Mf1thw7yrlSylPUAQZ/st4l92I+N1LD5s48kBdJ8CqD45VR9iYWyDnUdfFnMoWnnbDJ7TiymONZJDg/VpSBJrk2uQ6fTqbwBVuTx7iGGJ8yxtmX+RtWwkoXj1HGQU4jz9Z80XkDDeyKiX15nHh8/VAstaHTBtIpnEaCO/yROg6Ak105kOohZzqFdBHFbaknxvdMdcpc/uBvFrryVKkx6uU0v4jpNm6GMYEv0yflYGfpyYM8Sm9XPlhqjC/lNDZLtxEI/dZdQ4L76OWUQzgME3tJSXCN39Kw41GezdfE+IMF8b0UTVwgxUGO2e2PcnqZxP0J+YvfpJyMZXiylN+UCeWwdpcpc51z9GIla1jKlzxPf8yzv6Ivpa5mpRy57HXGiNo+KIt5mc24i0rWYJ5rqJSymTKL2z8olcYL2SdtGDO4nYUcwHecg3meo+gAqbcrO6ztk/aGcQKNnT2qE1lA4MsLFHXxqJ5ujOX1zp/19hypTLtn/R0mmhnbEbX/WDYTjWH0FId19bGUskvyMx5Byf/+2so4lnz6ubI9b9H0nz/XJt5lZ/KWBeM5hdeo4N8RAp+ANXMJ0O9QAAA1nBZwby3z1gAAAABJRU5ErkJggg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.15/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "image/x-icon"
+     ],
+     [
+      "cache-control",
+      "public, immutable, max-age=604800"
+     ],
+     [
+      "expires",
+      "Sun, 3 Jan 2027 08:13:54 GMT"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.addy.io/api/ https://api.fastmail.com/ https://api.forwardemail.net ;"
+     ],
+     [
+      "content-length",
+      "1150"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:13:54 GMT"
+     ]
+    ],
+    "body": "AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAD///8A////Kf///57////t//////39/f/u7u7/5eXl/+Xl5f/u7u7//f39///////////u////oP///yr///8A////KP///7j////9+vr6/97e3v+Wlpb/X19f/0hISP9ISEj/X19f/5aWlv/e3t7/+vr6//////3///+6////Kv///5z////89vb2/7a2tv9LS0v/GRkZ/xwcHP8DAwP/AwMD/xwcHP8ZGRn/S0tL/7a2tv/29vb//////P///6D////q+/v7/7a2tv8rKyv/RUVF/2xsbP99fX3/BgYG/wYGBv99fX3/bGxs/0VFRf8rKyv/tra2//v7+//////t/////t/f3/9BQUH/KCgo/4+Pj/+4uLj/Wlpa/wAAAP8AAAD/Wlpa/7i4uP+Pj4//KCgo/0FBQf/f39////////7+/v+Wlpb/FhYW/5aWlv//////0dHR/x8fH/8gICD/ICAg/x8fH//R0dH//////5aWlv8WFhb/lpaW//7+/v/v7+//X19f/y0tLf/e3t7//////5GRkf8EBAT/cXFx/3Nzc/8EBAT/kZGR///////e3t7/LS0t/19fX//v7+//5eXl/0VFRf9KSkr/9PT0//Ly8v9KSkr/DQ0N/7u7u/+9vb3/Dg4O/0pKSv/y8vL/9PT0/0pKSv9FRUX/5eXl/+Xl5f9FRUX/PDw8/9vb2//FxcX/FRUV/zo6Ov/q6ur/6+vr/zw8PP8VFRX/xcXF/9vb2/88PDz/RUVF/+Xl5f/v7+//YmJi/0VFRf+Ghob/enp6/wMDA/9+fn7//v7+//7+/v+AgID/BAQE/3p6ev+Ghob/RUVF/2JiYv/v7+///v7+/5eXl/8lJSX/aGho/zs7O/8SEhL/wcHB////////////w8PD/xQUFP87Ozv/aGho/yUlJf+Xl5f//v7+//////7f39//QkJC/xMTE/8GBgb/RkZG/+/v7/////////////Dw8P9JSUn/BQUF/xMTE/9CQkL/39/f///////////q+/v7/7a2tv8pKSn/AAAA/1dXV//b29v/tbW1/7W1tf/b29v/WVlZ/wAAAP8pKSn/tra2//v7+//////s////mv////v29vb/tra2/0NDQ/8XFxf/KCgo/0hISP9ISEj/KCgo/xcXF/9DQ0P/tra2//b29v/////8////nv///yb///+1/////Pr6+v/e3t7/lpaW/15eXv9PT0//T09P/15eXv+Wlpb/3t7e//r6+v/////8////t////yj///8A////J////5r////q/////v39/f/u7u7/5OTk/+Tk5P/u7u7//f39//////7////r////nP///yj///8AgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAEAAA==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.15/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.addy.io/api/ https://api.fastmail.com/ https://api.forwardemail.net ;"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, max-age=0"
+     ],
+     [
+      "content-length",
+      "8"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:13:54 GMT"
+     ]
+    ],
+    "body": "IjEuMzAuMSI=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "vaultwarden-admin-open",
+   "response": {
+    "url": "http://172.18.0.15/admin",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "server",
+      "Rocket"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "permissions-policy",
+      "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-xss-protection",
+      "0"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; child-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; frame-ancestors 'self' chrome-extension://nngceckbapebfimnlniiiahkandclblb chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh moz-extension://* ; img-src 'self' data: https://haveibeenpwned.com ; connect-src 'self' https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/ https://app.addy.io/api/ https://api.fastmail.com/ https://api.forwardemail.net ;"
+     ],
+     [
+      "cache-control",
+      "no-cache, no-store, max-age=0"
+     ],
+     [
+      "content-length",
+      "4723"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:13:54 GMT"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIiBkYXRhLWJzLXRoZW1lPSJhdXRvIj4KPGhlYWQ+CiAgICA8bWV0YSBjaGFyc2V0PSJVVEYtOCI+CiAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEiIC8+CiAgICA8bWV0YSBuYW1lPSJyb2JvdHMiIGNvbnRlbnQ9Im5vaW5kZXgsbm9mb2xsb3ciIC8+CiAgICA8bGluayByZWw9Imljb24iIHR5cGU9ImltYWdlL3BuZyIgaHJlZj0iL3Z3X3N0YXRpYy92YXVsdHdhcmRlbi1mYXZpY29uLnBuZyI+CiAgICA8dGl0bGU+VmF1bHR3YXJkZW4gQWRtaW4gUGFuZWw8L3RpdGxlPgogICAgPGxpbmsgcmVsPSJzdHlsZXNoZWV0IiBocmVmPSIvdndfc3RhdGljL2Jvb3RzdHJhcC5jc3MiIC8+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9Ii92d19zdGF0aWMvYWRtaW4uY3NzIiAvPgogICAgPHNjcmlwdCBzcmM9Ii92d19zdGF0aWMvYWRtaW4uanMiPjwvc2NyaXB0Pgo8L2hlYWQ+Cjxib2R5PgogICAgPG5hdiBjbGFzcz0ibmF2YmFyIG5hdmJhci1leHBhbmQtbWQgbmF2YmFyLWRhcmsgYmctZGFyayBtYi00IHNoYWRvdyBmaXhlZC10b3AiPgogICAgICAgIDxkaXYgY2xhc3M9ImNvbnRhaW5lci14bCI+CiAgICAgICAgICAgIDxhIGNsYXNzPSJuYXZiYXItYnJhbmQiIGhyZWY9Ii9hZG1pbiI+PGltZyBjbGFzcz0idmF1bHR3YXJkZW4taWNvbiIgc3JjPSIvdndfc3RhdGljL3ZhdWx0d2FyZGVuLWljb24ucG5nIiBhbHQ9IlYiPmF1bHR3YXJkZW4gQWRtaW48L2E+CiAgICAgICAgICAgIDxidXR0b24gY2xhc3M9Im5hdmJhci10b2dnbGVyIiB0eXBlPSJidXR0b24iIGRhdGEtYnMtdG9nZ2xlPSJjb2xsYXBzZSIgZGF0YS1icy10YXJnZXQ9IiNuYXZiYXJDb2xsYXBzZSIKICAgICAgICAgICAgICAgIGFyaWEtY29udHJvbHM9Im5hdmJhckNvbGxhcHNlIiBhcmlhLWV4cGFuZGVkPSJmYWxzZSIgYXJpYS1sYWJlbD0iVG9nZ2xlIG5hdmlnYXRpb24iPgogICAgICAgICAgICAgICAgPHNwYW4gY2xhc3M9Im5hdmJhci10b2dnbGVyLWljb24iPjwvc3Bhbj4KICAgICAgICAgICAgPC9idXR0b24+CiAgICAgICAgICAgIDxkaXYgY2xhc3M9ImNvbGxhcHNlIG5hdmJhci1jb2xsYXBzZSIgaWQ9Im5hdmJhckNvbGxhcHNlIj4KICAgICAgICAgICAgICAgIDx1bCBjbGFzcz0ibmF2YmFyLW5hdiBtZS1hdXRvIj4KICAgICAgICAgICAgICAgICAgICA8bGkgY2xhc3M9Im5hdi1pdGVtIj4KICAgICAgICAgICAgICAgICAgICAgICAgPGEgY2xhc3M9Im5hdi1saW5rIiBocmVmPSIvIiB0YXJnZXQ9Il9ibGFuayIgcmVsPSJub3JlZmVycmVyIj5WYXVsdDwvYT4KICAgICAgICAgICAgICAgICAgICA8L2xpPgogICAgICAgICAgICAgICAgPC91bD4KCiAgICAgICAgICAgICAgICA8dWwgY2xhc3M9Im5hdmJhci1uYXYiPgogICAgICAgICAgICAgICAgICAgIDxsaSBjbGFzcz0ibmF2LWl0ZW0gZHJvcGRvd24iPgogICAgICAgICAgICAgICAgICAgICAgICA8YnV0dG9uCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBjbGFzcz0iYnRuIGJ0bi1saW5rIG5hdi1saW5rIHB5LTAgcHgtMCBweC1tZC0yIGRyb3Bkb3duLXRvZ2dsZSBkLWZsZXggYWxpZ24taXRlbXMtY2VudGVyIgogICAgICAgICAgICAgICAgICAgICAgICAgICAgaWQ9ImJkLXRoZW1lIiB0eXBlPSJidXR0b24iIGFyaWEtZXhwYW5kZWQ9ImZhbHNlIiBkYXRhLWJzLXRvZ2dsZT0iZHJvcGRvd24iCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBkYXRhLWJzLWRpc3BsYXk9InN0YXRpYyIgYXJpYS1sYWJlbD0iVG9nZ2xlIHRoZW1lIChhdXRvKSI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzcz0ibXktMSBmcy00IHRoZW1lLWljb24tYWN0aXZlIj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8dXNlPiYjOTc3NTs8L3VzZT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvc3Bhbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzPSJkLW1kLW5vbmUgbXMtMiIgaWQ9ImJkLXRoZW1lLXRleHQiPlRvZ2dsZSB0aGVtZTwvc3Bhbj4KICAgICAgICAgICAgICAgICAgICAgICAgPC9idXR0b24+CiAgICAgICAgICAgICAgICAgICAgICAgIDx1bCBjbGFzcz0iZHJvcGRvd24tbWVudSBkcm9wZG93bi1tZW51LWVuZCIgYXJpYS1sYWJlbGxlZGJ5PSJiZC10aGVtZS10ZXh0Ij4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxsaT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8YnV0dG9uIHR5cGU9ImJ1dHRvbiIgY2xhc3M9ImRyb3Bkb3duLWl0ZW0gZC1mbGV4IGFsaWduLWl0ZW1zLWNlbnRlciIKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgZGF0YS1icy10aGVtZS12YWx1ZT0ibGlnaHQiIGFyaWEtcHJlc3NlZD0iZmFsc2UiPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzcz0ibWUtMiBmcy00IHRoZW1lLWljb24iPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPHVzZT4mIzk3Mjg7PC91c2U+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvc3Bhbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgTGlnaHQKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L2J1dHRvbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvbGk+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bGk+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPGJ1dHRvbiB0eXBlPSJidXR0b24iIGNsYXNzPSJkcm9wZG93bi1pdGVtIGQtZmxleCBhbGlnbi1pdGVtcy1jZW50ZXIiCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGRhdGEtYnMtdGhlbWUtdmFsdWU9ImRhcmsiIGFyaWEtcHJlc3NlZD0iZmFsc2UiPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzcz0ibWUtMiBmcy00IHRoZW1lLWljb24iPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPHVzZT4mc3RhcmY7PC91c2U+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvc3Bhbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgRGFyawogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvYnV0dG9uPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPC9saT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxsaT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8YnV0dG9uIHR5cGU9ImJ1dHRvbiIgY2xhc3M9ImRyb3Bkb3duLWl0ZW0gZC1mbGV4IGFsaWduLWl0ZW1zLWNlbnRlciBhY3RpdmUiCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGRhdGEtYnMtdGhlbWUtdmFsdWU9ImF1dG8iIGFyaWEtcHJlc3NlZD0idHJ1ZSI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzPSJtZS0yIGZzLTQgdGhlbWUtaWNvbiI+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8dXNlPiYjOTc3NTs8L3VzZT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPC9zcGFuPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBBdXRvCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPC9idXR0b24+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L2xpPgogICAgICAgICAgICAgICAgICAgICAgICA8L3VsPgogICAgICAgICAgICAgICAgICAgIDwvbGk+CiAgICAgICAgICAgICAgICA8L3VsPgoKCiAgICAgICAgICAgIDwvZGl2PgogICAgICAgIDwvZGl2PgogICAgPC9uYXY+CgogICAgPG1haW4gY2xhc3M9ImNvbnRhaW5lci14bCI+CgogICAgICAgIDxkaXYgY2xhc3M9ImFsaWduLWl0ZW1zLWNlbnRlciBwLTMgbWItMyB0ZXh0LW9wYWNpdHktNzUgdGV4dC1saWdodCBiZy1kYW5nZXIgcm91bmRlZCBzaGFkb3ciPgogICAgICAgICAgICA8ZGl2PgogICAgICAgICAgICAgICAgPGg2IGNsYXNzPSJtYi0wIHRleHQtbGlnaHQiPkF1dGhlbnRpY2F0aW9uIGtleSBuZWVkZWQgdG8gY29udGludWU8L2g2PgogICAgICAgICAgICAgICAgPHNtYWxsPlBsZWFzZSBwcm92aWRlIGl0IGJlbG93Ojwvc21hbGw+CiAgICAKICAgICAgICAgICAgICAgIDxmb3JtIGNsYXNzPSJmb3JtLWlubGluZSIgbWV0aG9kPSJwb3N0IiBhY3Rpb249Ii9hZG1pbiI+CiAgICAgICAgICAgICAgICAgICAgPGlucHV0IHR5cGU9InBhc3N3b3JkIiBhdXRvY29tcGxldGU9InBhc3N3b3JkIiBjbGFzcz0iZm9ybS1jb250cm9sIHctNTAgbXItMiIgbmFtZT0idG9rZW4iIHBsYWNlaG9sZGVyPSJFbnRlciBhZG1pbiB0b2tlbiIgYXV0b2ZvY3VzPSJhdXRvZm9jdXMiPgogICAgICAgICAgICAgICAgPGJ1dHRvbiB0eXBlPSJzdWJtaXQiIGNsYXNzPSJidG4gYnRuLXByaW1hcnkgbXQtMiI+RW50ZXI8L2J1dHRvbj4KICAgICAgICAgICAgICAgIDwvZm9ybT4KICAgICAgICAgICAgPC9kaXY+CiAgICAgICAgPC9kaXY+CiAgICA8L21haW4+CgogICAgPCEtLSBUaGlzIHNjcmlwdCBuZWVkcyB0byBiZSBhdCB0aGUgYm90dG9tLCBlbHNlIGl0IHdpbGwgZmFpbCEgLS0+CiAgICA8c2NyaXB0IHNyYz0iL3Z3X3N0YXRpYy9ib290c3RyYXAuYnVuZGxlLmpzIj48L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Vaultwarden",
+     "1.30.1"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "vaultwarden-admin-open": "safe"
+   }
+  },
+  "note": "Vaultwarden 1.30.1 with ADMIN_TOKEN: the admin page asks for the token."
+ }
+}

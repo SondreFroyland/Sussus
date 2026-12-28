@@ -1,0 +1,255 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.30",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.27.5",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 302 Found Server: nginx/1.27.5",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx_open_source:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:f5:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.27.5:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.27.5:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30/",
+    "status": 302,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:38:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.3.38"
+     ],
+     [
+      "expires",
+      "Wed, 11 Jan 1984 05:00:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-cache, must-revalidate, max-age=0, no-store, private"
+     ],
+     [
+      "x-redirect-by",
+      "WordPress"
+     ],
+     [
+      "location",
+      "http://172.18.0.30/wp-admin/install.php"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30/favicon.ico",
+    "status": 302,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:38:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.3.38"
+     ],
+     [
+      "expires",
+      "Wed, 11 Jan 1984 05:00:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-cache, must-revalidate, max-age=0, no-store, private"
+     ],
+     [
+      "x-redirect-by",
+      "WordPress"
+     ],
+     [
+      "location",
+      "http://172.18.0.30/wp-admin/install.php"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/wp-admin/",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "wordpress-setup-open",
+   "response": {
+    "url": "http://172.18.0.30/wp-admin/",
+    "status": 302,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:38:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "145"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "location",
+      "https://auth.example.com/?rd=http://172.18.0.30/wp-admin/"
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+MzAyIEZvdW5kPC90aXRsZT48L2hlYWQ+DQo8Ym9keT4NCjxjZW50ZXI+PGgxPjMwMiBGb3VuZDwvaDE+PC9jZW50ZXI+DQo8aHI+PGNlbnRlcj5uZ2lueC8xLjI3LjU8L2NlbnRlcj4NCjwvYm9keT4NCjwvaHRtbD4NCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/wp-login.php?action=register",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "wordpress-registration-open",
+   "response": {
+    "url": "http://172.18.0.30/wp-login.php?action=register",
+    "status": 302,
+    "headers": [
+     [
+      "server",
+      "nginx/1.27.5"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:38:54 GMT"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.3.38"
+     ],
+     [
+      "expires",
+      "Wed, 11 Jan 1984 05:00:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-cache, must-revalidate, max-age=0, no-store, private"
+     ],
+     [
+      "x-redirect-by",
+      "WordPress"
+     ],
+     [
+      "location",
+      "http://172.18.0.30/wp-admin/install.php"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "WordPress",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "wordpress-setup-open": "cannot_tell",
+    "wordpress-registration-open": "cannot_tell"
+   }
+  },
+  "note": "WordPress 7.2 with a wp-config.php and a database without its tables, behind an nginx that sends every visitor of /wp-admin/ to a login service (302 to https://auth.example.com/)."
+ }
+}

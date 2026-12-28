@@ -148,7 +148,18 @@ _EN: dict[str, str] = {
     "schedule_expires": "Expires",
     "schedule_last_run": "Last run",
     "never": "never",
-    "notices": "Notices from scheduled runs",
+    "notices": "Notices",
+    "last_compared": "Scans last compared with newer vulnerability data",
+    "last_compared_help": "sussus db sync --watch does it; sussus watch --install every day.",
+    "last_seen": "seen",
+    "since": "Found after the scan",
+    "since_help": (
+        "What the scan read, compared with newer vulnerability data, last on {date}. The hosts "
+        "were not contacted again: a program may have been updated since."
+    ),
+    "since_none": "Nothing new.",
+    "exploited_now": "exploited now",
+    "new_vulnerabilities": "new vulnerabilities",
     "back_to_scan": "Back to the scan",
     "back_to_engagement": "Back to the engagement",
     "download": "Download",
@@ -232,12 +243,16 @@ _EN: dict[str, str] = {
     "ssh_section_help": (
         "Log in to the listed hosts with an account set up for scanning, and read the OS, "
         "the packages and (level config) the SSH configuration. Read-only commands only. "
-        "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md. "
+        "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md "
+        "(on Windows: docs/ssh-scan-account-windows.md). "
         "With an agreement, the logins must be covered by it."
     ),
     "ssh_level_off": "off",
-    "ssh_level_inventory": "inventory (OS, kernel, packages)",
-    "ssh_level_config": "config (also the SSH configuration and world-writable paths)",
+    "ssh_level_inventory": (
+        "inventory (OS, kernel, packages; on Windows the version, the edition and the names of "
+        "installed updates)"
+    ),
+    "ssh_level_config": "config (on Linux also the SSH configuration and world-writable paths)",
     "ssh_sudo_label": (
         "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "
         "the sudoers rule from docs/ssh-scan-account.md)"
@@ -251,7 +266,8 @@ _EN: dict[str, str] = {
     "ssh_port": "Port",
     "ssh_keys": "Host keys (one public-key line each)",
     "ssh_root_label": (
-        "Allow root login: only if the authoriser agreed to it. A separate scan account is safer."
+        "Allow login as root or administrator: only if the authoriser agreed to it. A separate "
+        "scan account is safer."
     ),
     "ssh_add_row": "Add a login",
     "ssh_fetch": "Fetch host keys",
@@ -263,8 +279,9 @@ _EN: dict[str, str] = {
     ),
     "ssh_compare": (
         "Compare each fingerprint with the one on the server (ssh-keygen -lf "
-        "/etc/ssh/ssh_host_ed25519_key.pub) before you tick it. A key seen over the network "
-        "is only as trustworthy as the network."
+        "/etc/ssh/ssh_host_ed25519_key.pub, on Windows "
+        "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub) before you tick it. A key seen over the "
+        "network is only as trustworthy as the network."
     ),
     "ssh_no_key": "no key: {problem}",
     "ssh_already_pinned": "already in the form",

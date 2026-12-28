@@ -1,0 +1,38 @@
+id: teamcity-registration-open
+program: TeamCity
+name: Anyone can make an account in TeamCity
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:L
+cwe: [CWE-306]
+description: >-
+  TeamCity's login page lets a visitor make an account. In newer versions this is off until someone
+  turns it on. Unless you have changed the group "All Users", a new account is a developer in every
+  project: it can see build settings, logs and finished files, and start builds.
+remediation: >-
+  Go to Admin, Authentication (Administration in older versions), choose Edit next to "Built-in",
+  turn off "Allow user registration from the login page", and save. Then remove the users you did
+  not make, and look at what the group "All Users" may do.
+references:
+  - https://www.jetbrains.com/help/teamcity/configuring-authentication-settings.html
+  - https://www.jetbrains.com/help/teamcity/security-notes.html
+nb:
+  name: Hvem som helst kan lage en konto i TeamCity
+  description: >-
+    Innloggingssiden til TeamCity lar en besøkende lage en konto. I nyere versjoner er dette av til
+    noen slår det på. Hvis du ikke har endret gruppen "All Users", er en ny konto utvikler i alle
+    prosjekter: den kan se byggeoppsett, logger og ferdige filer, og starte bygg.
+  remediation: >-
+    Gå til Admin, Authentication (Administration i eldre versjoner), velg Edit ved "Built-in", slå
+    av "Allow user registration from the login page" og lagre. Fjern så brukere du ikke har laget
+    selv, og se på hva gruppen "All Users" har lov til.
+access: sign_up
+summary: TeamCity's login page offers to make an account.
+ask: /login.html
+weak: [all, [status, 200], [re, body, 'href="[^"<>]{0,200}/registerUser\.html']]
+safe:
+  - all
+  - [status, 200]
+  - [has, title, Log in to TeamCity]
+  - [not, [has, body, registerUser]]
+unless: [teamcity-setup-open]
+after_refusal: true

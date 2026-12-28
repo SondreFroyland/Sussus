@@ -74,7 +74,7 @@ class CrawlTarget:
     def refusal(self, url: WebUrl) -> str | None:
         """``deny_reason`` for this target: the one rule for every part of the
         web stage that chooses a URL (the crawler, the probes, the forms)."""
-        return deny_reason(url, self.exclude, base_path=self.base_path, creators=self.creators)
+        return deny_reason(url, self.exclude, self.base_path, self.creators)
 
     @classmethod
     def listed(cls, target: WebTarget) -> CrawlTarget:

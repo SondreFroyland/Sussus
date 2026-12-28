@@ -172,13 +172,18 @@ def live_engine(
 ) -> tuple[CheckEngine, GuardedHttpClient, RateLimiter]:
     """The check engine as ``sussus scan`` builds it, with every built-in check."""
     limiter = quick_breaker()
-    guard = make_guard(["127.0.0.1"])
+    guard = make_guard(["127.0.0.1", *([hostname] if hostname else [])])
     net = GuardedNet(guard, limiter, LiveBackend(guard), connect_timeout=2)
     client = GuardedHttpClient(net, UA, read_timeout=2)
 
     def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
         return LiveProbeContext(
-            net, client, host.address, service, plugin.meta.id, hostname=hostname
+            net,
+            client,
+            host.address,
+            service,
+            plugin.meta.id,
+            hostnames=(hostname,) if hostname else (),
         )
 
     checks = CheckEngine(

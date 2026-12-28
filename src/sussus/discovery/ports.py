@@ -253,8 +253,9 @@ def resolve_ports(spec: PortSpec) -> tuple[int, ...]:
 
     An explicit list is honoured exactly. ``top-N`` is the first N entries of
     the curated list, or all of it when N is larger: the scanner does not
-    pretend to know more "common" ports than it does.
+    pretend to know more "common" ports than it does. The ports the checks are
+    for come after them.
     """
     if spec.top is not None:
-        return COMMON_TCP_PORTS[: spec.top]
+        return tuple(dict.fromkeys((*COMMON_TCP_PORTS[: spec.top], *spec.ports)))
     return spec.ports

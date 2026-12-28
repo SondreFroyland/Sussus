@@ -22,6 +22,7 @@ import re
 import string
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Final
 
@@ -32,6 +33,7 @@ __all__ = [
     "NMAP_CPE_ALIASES",
     "PRODUCT_CPES",
     "UPDATE_SPLIT_RULES",
+    "WEB_PRODUCT_NAMES",
     "Cpe",
     "UpdateSplitRule",
     "apply_update_split",
@@ -41,6 +43,7 @@ __all__ = [
     "quote_value",
     "service_cpes",
     "split_version_update",
+    "with_siblings",
 ]
 
 # The two logical values in their formatted-string spelling (6.2: a lone
@@ -267,6 +270,7 @@ def _split_fs_fields(body: str) -> list[str]:
     return parts
 
 
+@lru_cache(maxsize=65536)  # a program's few thousand rows are read again for every service
 def parse_cpe23(text: str) -> Cpe:
     """Parse a CPE 2.3 formatted string (6.2.3 unbinding).
 
@@ -490,17 +494,25 @@ def apply_update_split(cpe: Cpe) -> Cpe:
 # test has passed.
 #
 # A product lists more than one pair when NVD has named it under different
-# vendors over time (nginx: igor_sysoev, then nginx, now f5). All candidates
+# vendors over time (nginx: igor_sysoev, then nginx, then f5). All candidates
 # are returned, the name NVD uses for current entries first; the matcher
-# decides which ones exist in the database.
+# decides which ones exist in the database. NVD's names change: in a database
+# of 2026-12-26 "f5:nginx" had its newest CVE from February 2025, and the 39 CVEs
+# since then stand under "f5:nginx_open_source"; MySQL's stand under
+# "oracle:mysql_server" since 2025.
 _OPENSSH: Final = (("openbsd", "openssh"),)
 _APACHE_HTTPD: Final = (("apache", "http_server"),)
-_NGINX: Final = (("f5", "nginx"), ("nginx", "nginx"), ("igor_sysoev", "nginx"))
+_NGINX: Final = (
+    ("f5", "nginx_open_source"),
+    ("f5", "nginx"),
+    ("nginx", "nginx"),
+    ("igor_sysoev", "nginx"),
+)
 _VSFTPD: Final = (("vsftpd_project", "vsftpd"), ("beasts", "vsftpd"))
 _PROFTPD: Final = (("proftpd", "proftpd"),)
 _PURE_FTPD: Final = (("pureftpd", "pure-ftpd"),)
 _REDIS: Final = (("redis", "redis"), ("redislabs", "redis"))
-_MYSQL: Final = (("oracle", "mysql"), ("mysql", "mysql"))
+_MYSQL: Final = (("oracle", "mysql_server"), ("oracle", "mysql"), ("mysql", "mysql"))
 _MARIADB: Final = (("mariadb", "mariadb"),)
 _POSTGRESQL: Final = (("postgresql", "postgresql"),)
 _IIS: Final = (
@@ -605,6 +617,64 @@ NMAP_CPE_ALIASES: Final[Mapping[tuple[str, str], tuple[tuple[str, str], ...]]] =
     }
 )
 
+# Web programs that NVD lists under several names, the one in recognition/products.py
+# first. One program and one line of version numbers each: Nextcloud's apps and Pi-hole's
+# core (which has its own version) are other products. The Red Hat build of Keycloak has
+# Keycloak's own numbers, and NVD lists Keycloak's CVEs under it since 2026: of five CVEs
+# with versions both there and in Keycloak's own advisories, four had the same fix version
+# and one was a release apart (2026-12-27).
+# "pivotal_software:rabbitmq" is left out: it also names the Cloud Foundry tile, with a
+# CVE for all its versions (CVE-2018-1279).
+# Compared with the names in a synced database of 2026-12-26: "vmware:rabbitmq" had 6
+# CVEs, "broadcom:rabbitmq_server" 80, and CVE-2026-21589 (KEV) names only the Data
+# Center editions of Confluence, Jira and Bitbucket.
+WEB_PRODUCT_NAMES: Final[tuple[tuple[tuple[str, str], ...], ...]] = (
+    (("adguard", "adguardhome"), ("adguard", "adguard_home")),
+    (
+        ("atlassian", "bamboo"),
+        ("atlassian", "bamboo_server"),
+        ("atlassian", "bamboo_data_center"),
+    ),
+    (
+        ("atlassian", "bitbucket"),
+        ("atlassian", "bitbucket_server"),
+        ("atlassian", "bitbucket_data_center"),
+    ),
+    (
+        ("atlassian", "confluence_server"),
+        ("atlassian", "confluence"),
+        ("atlassian", "confluence_data_center"),
+    ),
+    (
+        ("atlassian", "jira_server"),
+        ("atlassian", "jira"),
+        ("atlassian", "jira_data_center"),
+        ("atlassian", "jira_software_data_center"),
+        ("atlassian", "jira_server_and_data_center"),
+    ),
+    (("cacti", "cacti"), ("the_cacti_group", "cacti")),
+    (("filebrowser", "filebrowser"), ("filebrowser_project", "filebrowser")),
+    (("gogs", "gogs"), ("gogits", "gogs")),
+    (("netdata", "netdata"), ("my-netdata", "netdata")),
+    (("owncloud", "owncloud_server"), ("owncloud", "owncloud")),
+    (("pgadmin", "pgadmin_4"), ("pgadmin", "pgadmin")),
+    (("redhat", "keycloak"), ("redhat", "build_of_keycloak"), ("keycloak", "keycloak")),
+    (
+        ("roundcube", "webmail"),
+        ("roundcube", "roundcube_webmail"),
+        ("roundcube", "roundcube"),
+    ),
+    (("sonatype", "nexus_repository_manager"), ("sonatype", "nexus")),
+    (("traefik", "traefik"), ("containous", "traefik")),
+    (("ui", "unifi_network_application"), ("ui", "unifi_controller")),
+    (
+        ("uptime-kuma_project", "uptime-kuma"),
+        ("uptime.kuma", "uptime_kuma"),
+        ("uptime_kuma_project", "uptime_kuma"),
+    ),
+    (("vmware", "rabbitmq"), ("broadcom", "rabbitmq_server")),
+)
+
 # vendor:product -> every NVD name the same product goes by. Nmap's own CPE
 # for nginx still uses the oldest vendor (igor_sysoev) while current NVD
 # entries use f5, so a converted Nmap CPE alone would miss them.
@@ -612,6 +682,7 @@ _SIBLINGS: Final[Mapping[tuple[str, str], tuple[tuple[str, str], ...]]] = Mappin
     {
         **NMAP_CPE_ALIASES,
         **{pair: group for group in PRODUCT_CPES.values() for pair in group},
+        **{pair: group for group in WEB_PRODUCT_NAMES for pair in group},
     }
 )
 
@@ -708,8 +779,8 @@ def _names_one_product(cpe: Cpe) -> bool:
     )
 
 
-def _with_siblings(cpe: Cpe) -> Iterator[Cpe]:
-    """The name itself, then the same product under its other known vendors."""
+def with_siblings(cpe: Cpe) -> Iterator[Cpe]:
+    """The name itself, then the same product under its other known names."""
     own = (cpe.vendor, cpe.product)
     yield apply_update_split(cpe)
     for vendor, product in _SIBLINGS.get(own, ()):
@@ -723,6 +794,14 @@ def _with_siblings(cpe: Cpe) -> Iterator[Cpe]:
             # the sibling is skipped so that service_cpes never raises.
             continue
         yield sibling
+
+
+def same_product(one: Cpe, other: Cpe) -> bool:
+    """Whether ``other`` is ``one`` under that name or another vendor's
+    (``igor_sysoev:nginx`` is ``f5:nginx``)."""
+    named = (other.vendor, other.product)
+    own = (one.vendor, one.product)
+    return named == own or named in _SIBLINGS.get(own, ())
 
 
 def service_cpes(nmap_cpes: Sequence[str], product: str, version: str) -> tuple[str, ...]:
@@ -749,7 +828,7 @@ def service_cpes(nmap_cpes: Sequence[str], product: str, version: str) -> tuple[
         cpe = _unbind_uri(uri)
         if cpe is None or not _names_one_product(cpe):
             continue
-        found.extend(candidate.format() for candidate in _with_siblings(cpe))
+        found.extend(candidate.format() for candidate in with_siblings(cpe))
     if not found:
         version_value = _version_value(version)
         for vendor, name in lookup_product(product):

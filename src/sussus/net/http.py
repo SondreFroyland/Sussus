@@ -91,6 +91,10 @@ class ForbiddenMethodError(ValueError):
 TRANSPORT_ERRORS: tuple[type[Exception], ...] = (httpx.TransportError,)
 
 
+# How long the rest of an answer is waited for, when the caller has ``enough`` of it.
+REST_TIMEOUT = 5.0
+
+
 class HttpDeadlineError(TimeoutError):
     """The total deadline for one request (send and body read) expired."""
 
@@ -419,7 +423,9 @@ class GuardedHttpClient:
         follow_redirects: bool = True,
         max_redirects: int = 5,
         max_body: int = DEFAULT_MAX_BODY,
+        enough: int | None = None,
         check: str = "",
+        address: str | None = None,
         scope_name: str | None = None,
     ) -> HttpResult:
         """Send one read request and follow in-scope redirects.
@@ -429,10 +435,20 @@ class GuardedHttpClient:
         host or port, or between https and http, gets our own headers and
         nothing else.
 
-        ``scope_name``: the in-scope name that the address in ``url`` was
-        resolved from, for a host in scope only through that name. It counts
-        for that address alone, so a redirect cannot carry it to another one,
-        and it changes neither ``Host`` nor SNI.
+        ``address`` contacts that address instead of resolving the name in
+        ``url``, which goes into ``Host`` and SNI: one of several sites on a server
+        that was scanned by address. The name must be listed in scope, and the
+        address in scope by itself or through ``scope_name``; nothing is resolved,
+        and no redirect is followed.
+
+        ``scope_name``: the in-scope name that the address (in ``url``, or
+        ``address``) was resolved from, for a host in scope only through that name.
+        It counts for that address alone, so a redirect cannot carry it to another
+        one, and it changes neither ``Host`` nor SNI.
+
+        ``enough``: once this many bytes of the body are read, the rest is waited for
+        ``REST_TIMEOUT`` seconds. An answer that is slower, never ends or breaks off
+        then is cut there (``truncated``) and not lost.
 
         Raises ``ValueError`` (before any traffic) for a URL or header this
         client refuses. The message never repeats the URL.
@@ -442,6 +458,8 @@ class GuardedHttpClient:
             raise ForbiddenMethodError(f"{method} is not allowed: Sussus only sends read requests")
         if max_body < 0:
             raise ValueError("max_body must not be negative")
+        if address is not None and follow_redirects:
+            raise ValueError("a request to a given address follows no redirect")
         caller_headers = _checked_caller_headers(headers)
         try:
             current = httpx.URL(url)
@@ -463,7 +481,7 @@ class GuardedHttpClient:
             # named. The target decides where a redirect goes, we do not.
             same_origin = (current.scheme, endpoint.host, endpoint.port) == origin
             try:
-                ip = await self._resolve(endpoint)
+                ip = await self._resolve(endpoint, address)
                 result = await self._send(
                     method,
                     current,
@@ -472,6 +490,7 @@ class GuardedHttpClient:
                     caller_headers if same_origin else (),
                     max_body,
                     check,
+                    enough=enough,
                 )
             except (OutOfScopeError, UnresolvableHostError) as exc:
                 if last is None:
@@ -556,8 +575,14 @@ class GuardedHttpClient:
         )
         return replace(last, blocked_redirect=BlockedRedirect(location, reason))
 
-    async def _resolve(self, endpoint: _Endpoint) -> IPAddress:
+    async def _resolve(self, endpoint: _Endpoint, address: str | None = None) -> IPAddress:
         """Pick the address to contact. Raises before queueing when out of scope."""
+        if address is not None:
+            # In scope without the name in the URL: nothing here says that it leads there.
+            # And the rule for a name sent to a resolver: listed in scope, or not sent.
+            self._net.authorize(address, endpoint.port, hostname=endpoint.scope_name)
+            name = self._net.guard.authorize_lookup(endpoint.host)
+            return self._net.authorize(address, endpoint.port, hostname=name).ip
         if endpoint.literal is not None:
             return self._net.authorize(
                 endpoint.literal, endpoint.port, hostname=endpoint.authorised_by
@@ -617,6 +642,7 @@ class GuardedHttpClient:
         max_body: int,
         check: str,
         form: tuple[bytes, SubmissionPermit] | None = None,
+        enough: int | None = None,
     ) -> HttpResult:
         ip = str(address)
         handled_by_caller = sys.exception()
@@ -635,7 +661,7 @@ class GuardedHttpClient:
             # From here the request is in the transport's hands, so every way
             # out (also cancellation) writes exactly one audit record.
             try:
-                exchange = await self._exchange(request, max_body)
+                exchange = await self._exchange(request, max_body, enough)
             except BaseException as exc:
                 refused = isinstance(
                     exc, httpx.ConnectError | ConnectionRefusedError
@@ -667,11 +693,14 @@ class GuardedHttpClient:
             truncated=exchange.truncated,
         )
 
-    async def _exchange(self, request: httpx.Request, max_body: int) -> _Exchange:
+    async def _exchange(
+        self, request: httpx.Request, max_body: int, enough: int | None = None
+    ) -> _Exchange:
         """Send ``request`` and read at most ``max_body`` raw body bytes."""
         # The httpx timeouts are per socket operation, so a server dripping
         # one byte at a time would hold a host slot for days without this.
         deadline = asyncio.timeout(self._total_timeout)
+        has_enough = False
         try:
             async with deadline:
                 response = await self._client.send(request, stream=True)
@@ -692,14 +721,21 @@ class GuardedHttpClient:
                             break
                         chunks.append(chunk)
                         size += len(chunk)
+                        if enough is not None and size >= enough and not has_enough:
+                            has_enough = True
+                            rest = asyncio.get_running_loop().time() + REST_TIMEOUT
+                            deadline.reschedule(min(rest, deadline.when() or rest))
                 finally:
                     await response.aclose()
-        except TimeoutError as exc:
-            if deadline.expired():
+        except (TimeoutError, httpx.TransportError) as exc:
+            if has_enough:
+                truncated = True
+            elif deadline.expired():
                 raise HttpDeadlineError(
                     f"no complete response within {self._total_timeout:g} s"
                 ) from exc
-            raise
+            else:
+                raise
         headers: _HeaderList = response.extensions.get(
             _HEADERS_KEY, tuple(response.headers.multi_items())
         )

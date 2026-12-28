@@ -167,8 +167,10 @@ async def test_a_check_reaches_the_host_every_way_it_can() -> None:
 
     name = net.guard.listed_name(HOST.hostnames)
     assert name == NAME  # not the first name, which is not in scope
-    ctx = LiveProbeContext(net, http, ADDRESS, WEB, "check", hostname=name, nse=nse)
+    ctx = LiveProbeContext(net, http, ADDRESS, WEB, "check", hostnames=(name,), nse=nse)
     assert (await ctx.http("GET", "/")).status == 200
+    assert (await ctx.http("GET", "/", hostname=NAME)).status == 200
+    assert [r.headers["host"] for r in backend.http_requests] == [ADDRESS, NAME]
     await ctx.nse(("http-title",))
     assert scripts == [(ADDRESS, 80, NAME)]
     for attempt in (ctx.tls, ctx.tcp().__aenter__):
@@ -199,7 +201,7 @@ async def test_a_check_sends_nothing_to_an_excluded_address_behind_the_name(
     backend = FakeBackend(dns={NAME: [EXCLUDED]})
     net = net_for(backend)
     http = GuardedHttpClient(net, UA)
-    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostname=NAME)
+    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostnames=(NAME,))
     attempts: list[Callable[[], Awaitable[object]]] = [
         lambda: ctx.http("GET", "/"),
         ctx.tls,

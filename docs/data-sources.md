@@ -752,7 +752,9 @@ Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball)
   (`["CVE-2024-48916", "UBUNTU-CVE-2024-48916"]`) and fills `related`; Canonical's
   `upstream` has only `UBUNTU-CVE-*`, so the adapter derives `CVE-x` from `UBUNTU-CVE-x`.
   Decision: the Canonical tarball (70 MB instead of 932 MB), with a lag of up to about two
-  days, recorded as the Ubuntu data date.
+  days, recorded as the Ubuntu data date. The server honours `If-Modified-Since` (checked
+  2026-12-27: 304 and no body for the file's own `last-modified`), so the file is fetched
+  only when it has changed.
 - **Ubuntu ecosystems.** Plain releases (`Ubuntu:22.04:LTS`, `Ubuntu:24.04:LTS`,
   `Ubuntu:25.10`, `Ubuntu:26.04:LTS`, ...) and Pro/FIPS/Realtime/BlueField variants
   (`Ubuntu:Pro:20.04:LTS`, `Ubuntu:Pro:FIPS-updates:22.04:LTS`, ...). v1 reads the plain
@@ -1092,6 +1094,7 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | Feature added later | Server 2022 at 20348.6019: adding `OpenSSH.Server` gives sshd 8.1.0.1 and the package `OpenSSH-Server-Package~...~10.0.20348.1`; `UBR` unchanged. Microsoft's update agent then offers KB5143584 again; installing it (328 s, no restart) gives 9.5.5.4. On Windows 11 the feature came with 9.5.6.5 | `windows-2022`, `windows-11-arm` |
 | Defaults after adding the feature | The service is stopped and manual. The firewall rule `OpenSSH-Server-In-TCP` is on, for any sender: all network profiles on Server 2022, Private only on Windows 11 and in Microsoft's Server 2025 image. GitHub's Server 2025 machine is set up differently (running, automatic, all profiles) | `windows-2022`, `windows-11-arm`, image |
 | First login | Creates the profile: 13 to 20 s before the first answer, 0.1 to 0.2 s from the second login on | three machines |
+| After the login | sshd loads the profile (`LoadUserProfileW`) and never unloads it: `Loaded` stays true and SYSTEM holds `NTUSER.DAT`, two minutes after the last login and after a restart of the service. Deleting the profile then fails (0x80070020). So does `reg.exe unload` (access is denied) | `spawn-ext.c`, tags v7.7.2.0 to v10.0.0.0 (the development branch `latestw_all` unloads it); `windows-2025` |
 | Key without a profile | `Match User sussus-scan` with `AuthorizedKeysFile __PROGRAMDATA__/ssh/<file>`, the file writable for Administrators and SYSTEM only | `windows-2022`, `windows-2025` |
 | `restrict,from=` | Terminal and port forwarding refused, commands run, SFTP still allowed. Another key: refused | same |
 | Account settings | The key login works with interactive, RDP, batch and service logon denied, and with "must change password". Disabled or expired account, or network logon denied: the connection drops, and the log `OpenSSH/Admin` says `ga_init, unable to resolve user` | same |
@@ -1112,6 +1115,29 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | Update agent, online | On the three machines Microsoft's agent offers no Windows or .NET Framework update, and the rule finds none missing | `Microsoft.Update.Session` |
 | Update agent, offline | With `wsusscn2.cab` (705,394,480 bytes, signed by Microsoft) in Server Core images, 104 to 351 s each. 26100.32995 and 26100.7462: KB5143580 and KB5137282 (.NET). 20348.5256: KB5143584 and KB5139776 (.NET, the collective number of KB5137284 and KB5137287). 20348.3207: **KB5122882 (September 2026)** and KB5139776 | `Microsoft.Update.ServiceManager` offline scan in process-isolated containers |
 | Older update first | "You must have the Windows update released on or after July 8, 2025 (such as KB5062572) installed before installing this update" | `https://support.microsoft.com/help/5143584` |
+
+## Windows editions and channel releases
+
+Checked 2026-12-26 for `matching/windows_host.py`. "Hive" is the `SOFTWARE` registry file in one of
+Microsoft's container images (`mcr.microsoft.com/windows...`), key
+`Microsoft\Windows NT\CurrentVersion`. Microsoft publishes no list of the values `EditionID` can have.
+
+| Fact | Value | How checked |
+|---|---|---|
+| Read in a hive | `Enterprise`, `EnterpriseS` (LTSC), `ServerDatacenter`, `ServerDatacenterACor`, `NanoServer`, `ServerDatacenterNano` | images from 2016 to 2025 |
+| `ServerRdsh` | Enterprise multi-session, a **client** for many users: `InstallationType` `Client` in one user's dump of the key, though its `ProductType` is 3 as on a server | a script in Microsoft's `Azure/RDS-Templates` tests this registry value; the dump is in a GitHub issue |
+| `Core`, `Professional`, `ProfessionalEducation`, `ProfessionalWorkstation(N)`, `Education(N)`, `CoreSingleLanguage`, `EnterpriseN` | Home, Pro, Pro Education, Pro for Workstations, Education, Home Single Language, Enterprise N | dumps of the key or of `Get-ComputerInfo` (which reads it) that users posted in GitHub issues; for some also an answer by Microsoft's support staff |
+| `IoTEnterprise`, `IoTEnterpriseS` | IoT Enterprise and its LTSC. Before version 1903 such a machine says `Enterprise` or `EnterpriseS`; an LTSC one says `EnterpriseS` until its product key is in | Microsoft's IoT Enterprise FAQ and volume-license guide; for `IoTEnterpriseS` also Microsoft's own code that reads the value |
+| The other names in the table | from the edition lists in the images (`EditionMappings.xml`, `EditionMatrix.xml`, `pkeyconfig.xrm-ms`) and Intune's list of SKUs (which has two N names wrong); **not seen in a registry** | the files; `https://learn.microsoft.com/en-us/intune/fundamentals/filters/ref-device-properties` |
+| What the name cannot tell | A device that moves from Pro to Enterprise by subscription may change its value between scans, and an administrator can edit it. `ProductName` says "Windows 10" on many Windows 11 machines, so it is not used | the same dumps |
+| Which end date | Windows 11: 24 months for Home, Pro, Pro Education, Pro for Workstations and SE; 36 for Enterprise, Education, IoT Enterprise and multi-session. LTSC has its own dates, and IoT Enterprise LTSC later ones for 21H2 and 24H2 (2032-01-13, 2034-10-10). endoflife.date's cycles follow this: `-w`, `-e`, `-e-lts`, `-iot-lts`, no suffix when all editions share a date | `https://learn.microsoft.com/en-us/lifecycle/faq/windows`; `products/windows.md` of endoflife.date |
+| Without a support kind in the table | Evaluation editions; Microsoft's lifecycle pages do not mention them. Not in the table at all: Enterprise G, IoT Enterprise subscription (`...K`; the name is from third-party lists) and Windows 365 Link: no source for their dates. Windows 10 Team ended 2025-10-14 (Microsoft's lifecycle page `windows-10-team-surface-hub`); endoflife.date has no cycle for it | same |
+| `InstallationType` | `Client`, `Server` (with desktop), `Server Core`, `Nano Server`. In these images the monthly updates changed neither it, `EditionID` nor the build. On clients a version that an update switches on does change the build (last row) | hives and update layers of 12 server images |
+| Server names with less behind them | `ServerStandard`, `ServerStandardACor`, `ServerStandardEval` and `ServerHyper` (Microsoft Hyper-V Server 2019, build 17763, supported to 2029-01-09 as Server 2019 is) were seen only in host output that users posted in GitHub issues. `ServerTurbine` (Azure Edition), `ServerSolution` (Essentials) and `ServerAzureStackHCICor` are Microsoft's edition names, seen in no registry | GitHub issue search; edition lists in the images |
+| Windows Server's channel releases | 1709 (16299), 1803 (17134), 1809 (17763), 1903 (18362), 1909 (18363), 2004 (19041), 20H2 (19042): `EditionID` `ServerDatacenterACor`, `Server Core`. **17763 is also Server 2019**; only the edition tells them apart | hives; end dates equal on Microsoft's lifecycle page and endoflife.date |
+| Version 23H2 (25398) | `Server Core`, `ProductName` "Windows Server 2022 Datacenter". Support ended 2026-05-12. Its `EditionID` was not found | release notes in Microsoft's `Azure/AgentBaker`; Microsoft's end-of-updates statement |
+| Azure Local, once Azure Stack HCI | Uses Windows Server's builds 20348, 25398 and 26100 with other end dates; endoflife.date has no product named `azure-local` or `azure-stack-hci`. The edition name `ServerAzureStackHCICor` is in the images' edition lists | Microsoft's `Azure/azure-powershell`; Azure Local's release pages |
+| Versions with the same system files | One update covers each group: 18362 and 18363; 19041 to 19045; 22621 and 22631; 26100, 26200 and 26300 (KB5143899). Over NTLM the versions 1903 and 1909 both say 18362, and 2004, 20H2, 21H1 and preview builds of 21H2 all say 19041 (runZero). Windows 10 22H2 (19045) and Windows 11 23H2 (22631) are assumed to do the same. Windows 11 25H2 does: a host at 26200.10251 said 26100 (measured) | the KB articles' titles; `https://www.runzero.com/blog/fingerprinting-windows-smb/` |
 
 ## EUVD (ENISA)
 

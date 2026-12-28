@@ -157,6 +157,14 @@ def test_allowed_links(raw: str) -> None:
     assert deny_reason(url) is None
 
 
+def test_new_is_judged_below_the_applications_own_path() -> None:
+    url = normalize("https://app.lab.test/pad/new")
+    assert url is not None
+    assert deny_reason(url) is None
+    assert deny_reason(url, base="/pad/") == "deny_list"
+    assert request_refusal("https://app.lab.test/pad/new", base="/pad/") == "deny_list"
+
+
 def test_exclude_prefixes() -> None:
     url = normalize("/app/admin/users", BASE)
     assert url is not None
@@ -288,6 +296,11 @@ def test_the_browser_judges_the_path_as_written_too() -> None:
     # normalize escapes "%u" to "%25u"; IIS decodes %u0061 as "a" in the raw URL
     # the browser forwards.
     assert request_refusal("https://app.lab.test/trace.%u0061xd") == "debug_endpoint"
+    # "/x" once normalised, but a server that routes by prefix sees the first segment.
+    assert request_refusal("https://app.lab.test/logout/%2e%2e/x") == "deny_list"
+    hidden = "https://app.lab.test/admin/%2e%2e/x"
+    assert request_refusal(hidden, exclude=("/admin/",)) == "excluded"
+    assert request_refusal(hidden) is None
     assert request_refusal("https://app.lab.test/%u005Fprofiler/") == "debug_endpoint"
     assert request_refusal("https://app.lab.test/%u0061pp") is None
 
@@ -495,12 +508,15 @@ def test_an_odd_exclude_never_excludes_the_whole_target(exclude: str) -> None:
         "/new?x=1",
         "/x/..;/new",
         "/%2Fnew",
+        "/a/%2e%2e/new",
         # TeamCity: logs in as guest
         "/guestLogin.html?guest=1",
         "/guestLogin.html",
         "/teamcity/guestLogin.html?guest=1",
         "/guestAuth/",
         "/guestAuth/app/rest/builds",
+        "/guestAuth/overview.html",
+        "/tc/guestLogin.html?guest=1",
         "/guest-login",
         "/guestlogin",
         # Jellyfin: creates the administrator during set-up
@@ -509,7 +525,10 @@ def test_an_odd_exclude_never_excludes_the_whole_target(exclude: str) -> None:
         "/jellyfin/Startup/User",
         "/Startup/FirstUser",  # the same action's other route
         "/Startup%2FUser",
+        "/startup/user/7",
+        "/jellyfin/startup/firstuser",
         # ActiveMQ: takes a message off the queue
+        "/api/message",
         "/api/message/orders",
         "/api/message/orders?type=queue",
         "/api/message/a/b",
@@ -524,10 +543,15 @@ def test_an_odd_exclude_never_excludes_the_whole_target(exclude: str) -> None:
         "/i/index.php?step=5",
         "/i?step=5",
         "/FreshRSS/p/i/?step=5",
+        "/rss/i/index.php?step=1",
         # n8n without an owner: the owner's session
         "/rest/login",
         "/rest/login/",
         "/n8n/rest/login",
+        "/rest;x=1/login",  # as Tomcat reads it
+        # SABnzbd: its set-up page stores a language on Windows
+        "/wizard/",
+        "/sabnzbd/wizard/one",
     ],
 )
 def test_links_that_create_something_or_log_in(raw: str) -> None:
@@ -541,8 +565,10 @@ def test_links_that_create_something_or_log_in(raw: str) -> None:
     "raw",
     [
         "/posts/new",  # an empty form in most applications
+        "/users/new",
         "/session/new",  # Rails' login page
         "/new/arrivals",
+        "/new/shoes",
         "/news",
         "/new-features",
         "/new.html",
@@ -553,26 +579,32 @@ def test_links_that_create_something_or_log_in(raw: str) -> None:
         "/guest",
         "/guestbook",
         "/guests/7",
+        "/guests/login-help",
         "/guest-authors",
         "/a?guest=1",
         "/startup",
         "/startup/users",
-        "/startup/user/7",
         "/Startup/Configuration",  # Jellyfin: only reads
         "/user/startup",
         "/api/messages/7",
-        "/api/message",  # ActiveMQ answers 500: no queue is named
+        "/api/messages",
         "/message/7",
+        "/api/v1/message",
         "/api/v1/message/7",
         "/a?destination=oslo",
         "/i/",
         "/i/?c=feed",
+        "/i/?get=a",
         "/setup?step=5",
+        "/survey?step=2",
         "/i/x?step=5",
         "/rest/logins",
         "/rest/users",
+        "/rest/api/login",
         "/api/login",
         "/login/rest",
+        "/wizards",
+        "/how-to/wizard-guide",
     ],
 )
 def test_pages_near_those_links_are_fetched(raw: str) -> None:
@@ -583,7 +615,7 @@ def test_pages_near_those_links_are_fetched(raw: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "base_path", "creators", "refused"),
+    ("path", "base", "creators", "refused"),
     [
         ("/app/new", "/app/", (), True),  # directly below the target
         ("/app/new", "/", (), False),
@@ -603,11 +635,11 @@ def test_pages_near_those_links_are_fetched(raw: str) -> None:
     ],
 )
 def test_new_is_judged_by_where_it_is(
-    path: str, base_path: str, creators: tuple[str, ...], refused: bool
+    path: str, base: str, creators: tuple[str, ...], refused: bool
 ) -> None:
     url = normalize(path, "https://app.lab.test/")
     assert url is not None
     expected = "deny_list" if refused else None
-    assert deny_reason(url, base_path=base_path, creators=creators) == expected
+    assert deny_reason(url, base=base, creators=creators) == expected
     raw = "https://app.lab.test" + path
-    assert request_refusal(raw, base_path=base_path, creators=creators) == expected
+    assert request_refusal(raw, base=base, creators=creators) == expected

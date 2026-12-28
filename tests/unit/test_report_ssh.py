@@ -8,9 +8,12 @@ from typing import Any
 
 import asyncssh
 import pytest
+from markupsafe import escape
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun
+from sussus.matching.distro import HostMatch
+from sussus.matching.windows_host import host_name
 from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
@@ -20,6 +23,8 @@ from sussus.scan.profiles import BUILTIN_PROFILES
 from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
+from sussus.ssh.stage import CONFIG_IS_FOR_LINUX
+from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore, VerdictRecord
 from tests.helpers import load
 
@@ -224,6 +229,78 @@ def test_every_login_result_has_a_text(lang: Lang) -> None:
         assert label(lang, "ssh_status", status) not in ("", status), status
 
 
+@pytest.mark.parametrize(
+    ("lang", "updates", "refused"),
+    [
+        ("en", "missing updates are not checked on Windows yet", "Windows dropped the login"),
+        ("nb", "manglende oppdateringer kontrolleres ikke", "Windows brøt innloggingen"),
+    ],
+)
+def test_a_windows_host_in_the_report(
+    tmp_path: Path, lang: Lang, updates: str, refused: str
+) -> None:
+    store, scan = _store(tmp_path)
+    linux = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert updates not in linux
+    info = WindowsInfo(20348, 6019, "Server", "ServerStandard", ("Package_for_RollupFix~~1",))
+    windows = SshHostResult(
+        "10.20.0.7",
+        "ok",
+        os=OsRelease("windows", "20348.6019", "", (), host_name(info), "Windows"),
+        platform="windows",
+        windows=info,
+        commands=[CommandRun(c, 0) for c in ("win-build", "win-ubr")],
+    )
+    matching = HostMatch("windows:server-2022", False, eol_checked=True).record()
+    store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
+    dropped = SshHostResult("10.20.0.8", "account_refused")
+    store.save_ssh_host(scan, dropped.host, dropped.record())
+    report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+    page = render_html(report)
+    assert "Windows Server 2022 Standard, build 20348.6019" in page
+    assert page.count(f'<span class="flag">{updates}') == 1 and refused in page
+    # No count of packages (Sussus read names, not an inventory) and no claim about data.
+    row = page[page.index("10.20.0.7</", page.index('id="ssh"')) :].split("</tr>")[0]
+    assert '<td class="num"></td>' in row and label(lang, "ssh_no", "data") not in row
+    hosts = {h["host"]: h for h in report_to_dict(report)["ssh_hosts"]}
+    assert hosts["10.20.0.7"]["windows"]["build"] == 20348
+    assert hosts["10.20.0.7"]["matching"]["eol_checked"] is True
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_report_on_windows_only_does_not_tell_of_linux_commands(
+    tmp_path: Path, lang: Lang
+) -> None:
+    """What was read on Linux hosts, and as root, is told only when there was one."""
+    linux = ("ssh_matching", "ssh_config_text", "ssh_sudo_text")
+    store = EngagementStore(tmp_path / "w.sqlite")
+    scan = store.create_scan(
+        engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
+    )
+    part = {"checked": False, "reason": CONFIG_IS_FOR_LINUX}
+    refused = SshHostResult("10.20.0.7", "account_refused", platform="windows")
+    config = {"sshd": part, "world_writable": part, "sudo": {"sshd": part, "sudoers": part}}
+    windows = SshHostResult(
+        "10.20.0.7", "ok", platform="windows", windows=WindowsInfo(20348), config=config
+    )
+    store.save_ssh_host(scan, windows.host, windows.record())
+
+    def shown() -> list[str]:
+        page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+        keys = (*linux, "ssh_windows_text", "ssh_windows_eol")
+        return [key for key in keys if str(escape(t(lang, key))) in page]
+
+    assert shown() == ["ssh_windows_text"]
+    matched = windows.record() | {"matching": HostMatch(eol_checked=True).record()}
+    store.save_ssh_host(scan, windows.host, matched)
+    assert shown() == ["ssh_windows_text", "ssh_windows_eol"]
+    store.save_ssh_host(scan, refused.host, refused.record())
+    assert shown() == []  # it said it is Windows, and nothing was read there
+    other = SshHostResult("10.20.0.5", "ok", platform="posix", config=config)
+    store.save_ssh_host(scan, other.host, other.record())
+    assert shown() == list(linux)
+
+
 # -- a missing or unfinished login is a coverage gap ------------------------------------
 
 DONE, FAILED, STOPPED, UNRECORDED = "10.20.0.5", "10.20.0.6", "10.20.0.7", "10.20.0.8"
@@ -299,6 +376,34 @@ def test_html_shows_missing_and_unfinished_logins_as_gaps(
     row = _part(verdicts, DONE, "</tr>")
     assert t(lang, "level_likely_not_vulnerable") in row
     assert t(lang, "verdict_reason_none") in row
+
+
+@pytest.mark.parametrize(
+    ("lang", "whole", "reason"),
+    [
+        ("en", True, "<td>Sussus logged in, but missing Windows updates are not checked yet</td>"),
+        ("nb", True, "<td>Sussus logget inn, men manglende Windows-oppdateringer kontrolleres"),
+        ("en", False, "the Windows version or the list of updates not read in full"),
+        ("nb", False, "Windows-versjonen eller listen over oppdateringer ble ikke lest"),
+    ],
+)
+def test_a_windows_login_is_a_gap_while_nothing_judges_the_updates(
+    tmp_path: Path, lang: Lang, whole: bool, reason: str
+) -> None:
+    store, scan = _coverage_store(tmp_path, DONE)
+    info = WindowsInfo(20348, 6019, "Server", "ServerStandard", ("Package_for_RollupFix~~1",))
+    if not whole:
+        info.packages = None
+    record = SshHostResult(DONE, "ok", platform="windows", windows=info).record()
+    assert record["inventory_complete"] is whole
+    store.save_ssh_host(scan, DONE, record)
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+    row = _part(_part(page, 'id="verdicts"', t(lang, "top_heading")), DONE, "</tr>")
+    assert reason in gaps and reason.removeprefix("<td>").removesuffix("</td>") in row
+    # The sentence above the table holds for a run that was read to its end, too.
+    assert {"en": "does not check everything yet", "nb": "kontrollerer ikke alt ennå"}[lang] in gaps
+    assert t(lang, "level_somewhat_vulnerable") in row
 
 
 @pytest.mark.parametrize("network", ["no_result", "none"])

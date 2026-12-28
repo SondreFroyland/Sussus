@@ -184,7 +184,8 @@ def judge(c: Condition, view: _View, place: str = START) -> Truth:
         return None if inner is None else not inner
     if op in ("all", "any"):
         # One False settles "all" and one True settles "any", whatever is not known yet.
-        settles, needs = op == "any", view.needs
+        settles: bool = op == "any"
+        needs = view.needs
         parts = [judge(x, view, place) for x in c[1:]]
         if settles in parts:
             view.needs = needs  # so a page that another part is about is not needed for this
@@ -539,7 +540,8 @@ async def run_checks(
                     into.append(Judged(check, site, program, Outcome.NOT_APPLICABLE))
                     continue
                 try:
-                    one = await _judge_one(check, site, program, own, asked, visit, context(spec.id))
+                    ctx = context(spec.id)
+                    one = await _judge_one(check, site, program, own, asked, visit, ctx)
                 except _STOP:
                     raise
                 except Exception as error:  # one broken check must not stop the others

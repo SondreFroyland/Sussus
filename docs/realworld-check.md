@@ -165,7 +165,7 @@ changed their start pages, and Sonarr 4 had moved its version to `/initialize.js
 scanned by hand: its image needs IPv6, which that machine does not have. The same holds for
 Heimdall's image, which joined on 2026-12-27 and has not been run by this script yet.
 
-On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and 28 programs were run again in a cloud
+On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and 27 programs were run again in a cloud
 session: all as listed, among them HedgeDoc 1.12.3, WordPress 7.2, Drupal 12.0.1, Joomla 6.2.2, GLPI 12.0.3, Forgejo
 17.0.5, Netdata 2.13.0, Redis Insight 3.12.0 and InfluxDB 1.11.8.
 

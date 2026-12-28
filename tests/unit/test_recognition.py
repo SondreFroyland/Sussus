@@ -320,9 +320,7 @@ def test_every_own_row_has_one_name_and_a_cpe_that_can_be_looked_up() -> None:
     names = [p.name.lower() for p in PRODUCTS]
     assert len(set(names)) == len(names)
     for product in PRODUCTS:
-        assert product.cpe == "" or re.fullmatch(
-            r"[a-z0-9_.-]+:[a-z0-9_.-]+(\\!)?", product.cpe
-        )
+        assert product.cpe == "" or re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_.-]+(\\!)?", product.cpe)
 
 
 # --- what may be fetched -----------------------------------------------------------------

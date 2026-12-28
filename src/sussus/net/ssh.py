@@ -3,8 +3,8 @@
 Three barriers, each in one place:
 
 * ``COMMANDS`` is the whole list of what may run on a target: constant
-  strings, chosen by id and level. Nothing from the target or the operator is
-  ever put into one. The live connection runs only an object that *is* an
+  strings, chosen by id, level and platform. Nothing from the target or the
+  operator is ever put into one. The live connection runs only an object that *is* an
   entry of this table (identity, not equality), so a command built anywhere
   else is refused. ``tests/unit/test_ssh_net.py`` pins the table by hash.
 * A login needs a :class:`~sussus.scope.guard.LoginPermit` (one per host per
@@ -15,8 +15,8 @@ Three barriers, each in one place:
 * The host key is checked against the engagement's pins and the known_hosts
   file before any credential is sent. There is no accept-any mode.
 
-A server that names itself OpenSSH for Windows is left before the login:
-every command in the table is written for Linux (docs/ssh-windows.md).
+A server that names itself OpenSSH for Windows gets only the commands marked
+``windows``, and no other server gets those (docs/ssh-windows.md 3.1).
 
 Every failure leaves this module as a fixed reason code (:data:`REASONS`):
 asyncssh's own messages can quote paths, key comments or server banners, so
@@ -52,6 +52,7 @@ from sussus.engagement.ssh import (
     HostKey,
     SshLevel,
     SshPlan,
+    SshPlatform,
     SshTarget,
     level_rank,
     parse_host_key,
@@ -83,7 +84,9 @@ REASONS: Final = frozenset(
         "protocol_error",
         "credential_unavailable",  # the agent key was not in the agent
         "refused",  # no login permit (scope, window, a second attempt)
-        "windows_not_supported",  # OpenSSH for Windows: no user name or credential sent
+        # OpenSSH for Windows dropped the connection during the login: how it
+        # turns away an account Windows itself does not let in.
+        "account_refused",
     }
 )
 
@@ -96,6 +99,18 @@ class Command:
     max_output: int | None = None  # bytes kept; None: the engagement's limit
     # Runs as ``sudo -n`` and only with the plan's ``sudo`` switch (docs/ssh-sudo.md).
     sudo: bool = False
+    platform: SshPlatform = "posix"  # the only kind of server that gets it
+
+
+def _windows(command_id: str, key: str, search: str = "", max_output: int = 64 * 1024) -> Command:
+    """``reg.exe query`` of one constant registry key (docs/ssh-windows.md 3.2): in the
+    64-bit view, whatever shell the server starts."""
+    text = rf"C:\Windows\System32\reg.exe query {key}{search} /reg:64"
+    return Command(command_id, "inventory", text, max_output, platform="windows")
+
+
+_NT = r'"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"'
+_CBS = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing"
 
 
 def _table(*commands: Command) -> Mapping[str, Command]:
@@ -157,13 +172,27 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
         4 * 1024 * 1024,
         sudo=True,
     ),
+    # docs/ssh-windows.md 3.2: named values and key names only. The whole
+    # CurrentVersion key also holds the product key.
+    _windows("win-build", _NT, " /v CurrentBuildNumber"),
+    _windows("win-ubr", _NT, " /v UBR"),
+    _windows("win-type", _NT, " /v InstallationType"),
+    _windows("win-edition", _NT, " /v EditionID"),
+    _windows("win-packages", rf'"{_CBS}\Packages"', " /f Package_for_ /k", 1024 * 1024),
+    _windows(
+        "win-dotnet",
+        r'"HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"',
+        " /v Release",
+    ),
+    _windows("win-openssh", rf'"{_CBS}\Packages"', " /f OpenSSH-Server-Package /k", 1024 * 1024),
+    _windows("win-restart", rf'"{_CBS}\RebootPending"', "", 64 * 1024),
 )
 
 
 def table_digest() -> str:
     """SHA-256 over the table, for the test that pins it."""
     text = "\n".join(
-        f"{c.id}|{c.level}|{c.max_output}|{c.text}" + ("|sudo" if c.sudo else "")
+        f"{c.id}|{c.platform}|{c.level}|{c.max_output}|{c.text}" + ("|sudo" if c.sudo else "")
         for c in COMMANDS.values()
     )
     return hashlib.sha256(text.encode()).hexdigest()
@@ -171,7 +200,10 @@ def table_digest() -> str:
 
 class SshFailure(Exception):
     """A login or command failed. ``code`` is one of :data:`REASONS`; the
-    message is fixed text, never the library's."""
+    message is fixed text, never the library's. ``platform`` is what the server's
+    name said, when the login had begun."""
+
+    platform: SshPlatform | None = None
 
     def __init__(self, code: str, detail: str = "") -> None:
         assert code in REASONS
@@ -209,6 +241,7 @@ class CommandOutput:
 
 class SshConnection(Protocol):
     host_key: str  # fingerprint of the key the server proved
+    platform: SshPlatform
 
     async def run(self, command: Command, seconds: float, max_output: int) -> CommandOutput: ...
 
@@ -266,30 +299,28 @@ def password_credential(name: str, password: str) -> SshAuth:
 # -- the live connection (LiveBackend.ssh_connect) ------------------------------------
 
 
-class _WindowsServer(asyncssh.DisconnectError):
-    def __init__(self) -> None:
-        super().__init__(asyncssh.DISC_BY_APPLICATION, "Windows is not supported")
+def _platform(conn: asyncssh.SSHClientConnection | None) -> SshPlatform:
+    """What the name the server sent before the login says it is."""
+    version = "" if conn is None else str(conn.get_extra_info("server_version") or "")
+    name = version.split("-", 2)[-1]  # "SSH-2.0-<name>"
+    return "windows" if name.startswith(WINDOWS_SERVER) else "posix"
 
 
 class _Client(asyncssh.SSHClient):
-    """Remembers the key a server offered when it was not trusted, and ends the
-    connection to a Windows server before the login."""
+    """Remembers the key a server offered when it was not trusted, and what kind of
+    server the login began at (None: it did not begin)."""
 
     def __init__(self) -> None:
         self.offered = ""
+        self.platform: SshPlatform | None = None
         self._conn: asyncssh.SSHClientConnection | None = None
 
     def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
         self._conn = conn
 
     def begin_auth(self, username: str) -> None:
-        # Called when the host key is verified and the encryption is on, before
-        # the first message that names the user. A login would be for nothing,
-        # and the first one creates a profile on the host.
-        assert self._conn is not None
-        version = str(self._conn.get_extra_info("server_version") or "")  # "SSH-2.0-<name>"
-        if version.split("-", 2)[-1].startswith(WINDOWS_SERVER):
-            raise _WindowsServer
+        # Called when the host key is verified, before the user name is sent.
+        self.platform = _platform(self._conn)
 
     def validate_host_public_key(self, host: str, addr: str, port: int, key: Any) -> bool:
         self.offered = _fingerprint(key)
@@ -300,6 +331,7 @@ class _LiveConnection:
     def __init__(self, conn: Any, host_key: str) -> None:
         self._conn = conn
         self.host_key = host_key
+        self.platform = _platform(conn)
 
     async def run(self, command: Command, seconds: float, max_output: int) -> CommandOutput:
         # Identity, not equality: only an object from the table itself runs.
@@ -464,23 +496,30 @@ async def open_ssh(
         # server that hung up. This one starts first, so a silent host is a timeout.
         async with asyncio.timeout(login_timeout):
             conn = await asyncssh.connect(sock=sock, client_factory=lambda: client, **options)
-    except asyncssh.HostKeyNotVerifiable:
-        raise SshFailure("host_key_mismatch", client.offered) from None
-    except _WindowsServer:
-        raise SshFailure("windows_not_supported") from None
-    except asyncssh.PermissionDenied:
-        raise SshFailure("auth_failed") from None
-    except TimeoutError:
-        raise SshFailure("timeout", "login") from None
-    except asyncssh.Error as exc:
-        raise SshFailure("protocol_error", type(exc).__name__) from None
-    except (OSError, ValueError) as exc:
-        raise SshFailure("connect_failed", type(exc).__name__) from None
+    except (asyncssh.Error, OSError, ValueError) as exc:  # TimeoutError is an OSError
+        failure = _login_failure(exc, client)
+        failure.platform = client.platform
+        raise failure from None
     finally:
         if agent is not None:
             agent.close()
     host_key = conn.get_server_host_key()
     return _LiveConnection(conn, _fingerprint(host_key) if host_key is not None else "")
+
+
+def _login_failure(exc: Exception, client: _Client) -> SshFailure:
+    """What ``asyncssh.connect`` or the login timeout raised, as one of our results."""
+    if isinstance(exc, asyncssh.HostKeyNotVerifiable):
+        return SshFailure("host_key_mismatch", client.offered)
+    if isinstance(exc, asyncssh.PermissionDenied):
+        return SshFailure("auth_failed")
+    if isinstance(exc, TimeoutError):
+        return SshFailure("timeout", "login")
+    if client.platform == "windows" and isinstance(exc, asyncssh.ConnectionLost | ConnectionError):
+        return SshFailure("account_refused", "login")
+    if isinstance(exc, asyncssh.Error):
+        return SshFailure("protocol_error", type(exc).__name__)
+    return SshFailure("connect_failed", type(exc).__name__)
 
 
 async def fetch_host_key(permit: Permit, *, connect_timeout: float) -> HostKey:
@@ -590,11 +629,14 @@ class SshSession:
         self._plan = plan
         self._check = check
         self.host_key = conn.host_key
+        self.platform = conn.platform
 
     async def run(self, command_id: str) -> CommandOutput:
         command = COMMANDS.get(command_id)
         if command is None:
             raise SshFailure("refused", f"unknown command {command_id[:40]!r}")
+        if command.platform != self.platform:
+            raise SshFailure("refused", f"{command.id} is not for a {self.platform} server")
         if level_rank(command.level) > level_rank(self._plan.level):
             raise SshFailure("refused", f"{command.id} needs level {command.level}")
         if command.sudo and not self._plan.sudo:
@@ -697,10 +739,15 @@ class GuardedSsh:
                 else:
                     self._net.limiter.record_success(host)
                 extra = {"offered": exc.detail} if exc.code == "host_key_mismatch" else {}
+                if exc.platform is not None:
+                    extra["platform"] = exc.platform
                 self._net.audit("ssh_login", {**record, "result": exc.code, **extra})
                 raise
             self._net.limiter.record_success(host)
-            self._net.audit("ssh_login", {**record, "result": "ok", "host_key": conn.host_key})
+            self._net.audit(
+                "ssh_login",
+                {**record, "result": "ok", "host_key": conn.host_key, "platform": conn.platform},
+            )
             try:
                 yield SshSession(
                     self._net, conn, host, target.port, permit.hostname, self._plan, check

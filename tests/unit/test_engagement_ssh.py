@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from sussus.engagement.models import EngagementError
 from sussus.engagement.ssh import fingerprint, parse_host_key
+from sussus.net.ssh import COMMANDS
 from sussus.scope.addresses import normalize_ip
 from tests.helpers import load
 
@@ -73,6 +74,7 @@ def test_profile_cap_lowers_the_level() -> None:
         ({"level": "inventory", "targets": []}, "at least one entry"),
         (ssh(target(host_keys=[])), "host_keys or ssh.known_hosts"),
         (ssh(target(user="root")), "allow_root_login"),
+        (ssh(target(user="administrator")), "allow_root_login"),  # Windows' built-in one
         (ssh(target(user="Bad User")), "user"),
         (ssh(target(credential="../x")), "credential"),
         (
@@ -93,9 +95,10 @@ def test_refusals(section: dict[str, Any], message: str) -> None:
         load(["10.20.0.0/24"], ["10.20.0.99"], ssh=section)
 
 
-def test_root_with_the_flag_is_allowed() -> None:
-    eng = load(["10.20.0.0/24"], ssh=ssh(target(user="root", allow_root_login=True))).engagement
-    assert eng.ssh.targets[0].user == "root"
+@pytest.mark.parametrize("user", ["root", "administrator"])
+def test_root_with_the_flag_is_allowed(user: str) -> None:
+    eng = load(["10.20.0.0/24"], ssh=ssh(target(user=user, allow_root_login=True))).engagement
+    assert eng.ssh.targets[0].user == user
 
 
 def test_known_hosts_replaces_pins() -> None:
@@ -138,10 +141,13 @@ def test_confirmation_names_the_sudo_commands() -> None:
     from sussus.service.scan import ssh_confirmation_lines
 
     eng = load(["10.20.0.0/24"], ssh=ssh(target(), level="config", sudo=True)).engagement
-    lines = ssh_confirmation_lines(eng.ssh.plan())
-    assert lines[-1].endswith(
+    *_, linux, windows = ssh_confirmation_lines(eng.ssh.plan())
+    assert linux.endswith(
         "sshd_config, world-writable system paths; sudo -n: sshd -T, "
         "cvtsudoers -f json /etc/sudoers (read-only; listed in the report)"
     )
     plain = load(["10.20.0.0/24"], ssh=ssh(target(), level="config")).engagement
-    assert "sudo" not in ssh_confirmation_lines(plain.ssh.plan())[-1]
+    assert "sudo" not in "".join(ssh_confirmation_lines(plain.ssh.plan()))
+    # The engagement does not say which hosts are Windows: their commands are named too.
+    count = sum(c.platform == "windows" for c in COMMANDS.values())
+    assert count == 8 and "Windows host" in windows and "reg.exe query, eight times" in windows

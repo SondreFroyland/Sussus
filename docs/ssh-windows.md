@@ -1,9 +1,9 @@
 # Authenticated SSH: Windows hosts (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question in section 10 as recommended, and
-with that the two rule texts in 3.5. Built so far: the first step of phase W1 (section 8). Sussus
-recognises a Windows host and stops: before the login when the server is Microsoft's, after `uname`
-otherwise. Nothing is read from Windows yet.
+with that the two rule texts in 3.5. Phase W1 (section 8) is built: Sussus logs in to Microsoft's
+SSH server, runs the eight commands, and judges the end of support for the edition. Which updates
+are missing comes with W2; until then the report says that it is not checked.
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -51,8 +51,8 @@ customer's own update server. Ordinary updates, hotpatches and baselines are exp
 
 **Releases.** The rule was tested on eight: Server 2016, 2019, 2022 and 2025, Windows 10 22H2, and
 Windows 11 24H2, 25H2 and 26H2. Windows 10 LTSC, Windows 11 23H2 and 26H1 use the same data and
-are tested in W2. Server 2012 R2 and older get end of life only. For any other build, such as
-Server 23H2, the report says that the release is not covered.
+are tested in W2. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
+releases (1709 to 20H2, and 23H2). For any other build the report says that the release is not known.
 
 **Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server of
 its own, only Microsoft's download from GitHub, and it leaves support on 2027-01-12 (ESU until
@@ -125,13 +125,14 @@ Measured with an unprivileged local account and a key login:
 
 Windows checks the account itself, not only the key. When the account is disabled or expired, or a
 policy keeps it from logging in over the network, the server drops the connection instead of
-refusing the login (measured). Before the first step of W1 Sussus reported that as
-`connect_failed` or `protocol_error`; now it stops before the login.
+refusing the login (measured). Before W1 Sussus reported that as `connect_failed` or
+`protocol_error`.
 
 It gets its own result, `account_refused`, used only when the name says OpenSSH for Windows, the
 host key was accepted, the login had begun and the connection then ended. The text says
 "probably", lists the causes, and names the line to look for in the server's log ("unable to
-resolve user"). It is not retried.
+resolve user"). It is not retried. A login that did not finish within the login timeout is
+`timeout`, also when the connection ended then.
 
 ### 3.5 Rule text
 
@@ -354,8 +355,8 @@ Windows 11 24H2 share a build). It stays when:
 - the update is not enough. A short list in the code: CVE-2021-34527, CVE-2021-36942 and
   CVE-2022-26925 (Microsoft asks for further settings), CVE-2021-36934 (old shadow copies must be
   deleted; LTSC 2019) and CVE-2013-3900 (a setting). The text says so;
-- the network and the login show different builds. Port 22 then leads to another machine, and the
-  report says so.
+- the network and the login show builds that cannot be one machine (versions that share system files
+  can: "W1 as built"). The SSH port may then lead to another machine, and the report says so.
 
 A direct test (`smb-ms17-010`) keeps its own finding. If it disagrees with the login, the report
 says so.
@@ -380,7 +381,7 @@ says so.
 
 ## 7. The account
 
-`docs/ssh-scan-account.md` gets a Windows part. Its main points:
+The guide is `docs/ssh-scan-account-windows.md`. Its main points:
 
 1. Add the OpenSSH server (on Server 2025 it is there but off), and **do not start it yet**.
    Adding it also creates a firewall rule that is switched on for every sender. **Change that
@@ -395,7 +396,8 @@ says so.
    `restrict,from="<scanner>"`, chosen by a `Match User` block.
 5. **Log in once from the scanner at set-up.** The first login creates the account's profile: a
    folder under `C:\Users` and registry entries (13 to 20 s). Apart from log entries that is all a
-   login changes, and it should not happen during a scan (question 4).
+   login changes, and it should not happen during a scan (question 4). The profile stays loaded
+   until the machine restarts, because the server never unloads it; removing the account has to.
 6. Tell those who watch the logs. A public detection rule matches four of the commands.
 
 The user name `administrator` gets the same guard as `root` in the engagement file
@@ -425,6 +427,27 @@ sent.
 minutes each: set up the account as the guide says, scan, and compare with Microsoft's update
 agent. Older images are read in containers, without SSH, so that there is always something missing
 to find.
+
+### W1 as built
+
+- **Edition names** come from a table in `matching/windows_host.py`, not from Windows'
+  `ProductName` (3.2; sources in `docs/data-sources.md`, "Windows editions and channel releases").
+  An edition that is not in the table is judged as if every edition of the release were possible.
+  When support has ended for some of them only, nothing is claimed: a note says so, and a diff does
+  not call the older finding fixed.
+- **The network's `windows-eol` is replaced only when both can be the same machine.** Versions that
+  share system files count as one: over the network a Windows 10 22H2 host (19045) presumably shows 19041.
+  Any other build means that the SSH port may lead to another machine: both findings stay, with a
+  note.
+- **The confirmation before a scan names both lists of commands**, because the engagement does not
+  say which hosts are Windows.
+- **An accepted risk on the network's finding does not carry over** to the login's: they are
+  different findings to `sussus triage`, though a diff treats them as one.
+- **`restart_pending`** is stored but not judged; that comes with the update rule.
+- **The package names are stored**, ready for W2's rule.
+- **Run on GitHub's Windows machines** (Server 2022, Server 2025, Windows 11 25H2), with the account
+  guide's own blocks: build, revision and edition were the machine's own. What was checked and what was
+  not is in the guide's last section.
 
 ## 9. Not verified
 

@@ -203,6 +203,9 @@ refuses to continue if the hash changed, unless `--accept-scope-change` is given
   string is fixed and reviewed. Output is attacker-controlled input: size-capped, parsed
   defensively, and only the parsed facts are stored. The report lists the commands that
   ran and says that the login left records in the target's logs.
+  A server that identifies itself as OpenSSH for Windows gets only commands marked for Windows,
+  and no other server gets those. Its default shell runs the string: `/c "<string>"` for cmd,
+  `-c` for PowerShell (`docs/ssh-windows.md`).
   With `ssh.sudo: true`, the two `sudo`-level commands of the table run as `sudo -n`;
   Sussus never sends a sudo password, and the target's own sudoers rule
   (`docs/ssh-sudo.md`) limits the account to exactly those commands.
@@ -3530,6 +3533,26 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **Not verified.** Cygwin's and Bitvise's servers: the rule is tested on made-up answers only.
 
+### Windows hosts over SSH: login, eight commands, end of life (2026-12-26)
+
+**Why.** Phase W1 of `docs/ssh-windows.md`: Sussus logs in to Microsoft's OpenSSH server and reads which Windows it is. Which updates are missing comes with W2; until then the report says that this is not checked.
+
+**Decided.**
+
+- **The platform is part of the command table.** Each command names the kind of server it is for, and a session refuses the other kind. The kind is what the server called itself before the login. The eight `win-*` commands are `C:\Windows\System32\reg.exe query` on constant keys, with `/reg:64`.
+- **`account_refused` is a result of its own.** Windows drops the connection for an account that is disabled, or that may not log on over the network. It counts as done, so a resumed scan does not try the login again.
+- **The end of support is judged for the edition**, from the registry's `EditionID` and a table with its sources. An unknown edition gives a finding only when support has ended for every edition. When it has ended for some, a note says so and nothing counts as checked.
+- **The login's finding replaces the network's** when the two builds can be one machine. Versions that share system files count as one: Windows 10 22H2 (19045) presumably shows 19041 over the network, as 20H2 and 21H1 do (`docs/data-sources.md`), and that reads as version 2004, ended in 2021.
+- **The finding's id names the release**, not the edition's end date, so an accepted risk survives a scan that could not read the edition.
+- **Windows Server's channel releases** (1709 to 20H2, 23H2) get their end of life too. Azure Local uses the same builds with other dates and is not judged.
+- **The confirmation names the Windows commands**, because the engagement does not say which hosts are Windows.
+- **A Windows host is a coverage gap also after a whole login** (`ssh_incomplete` with `windows_updates`), because nothing judges yet which updates are missing. So it is never "most likely not vulnerable" on the login's word alone.
+- `administrator` needs `allow_root_login: true`, as `root` does.
+
+**Reviewed adversarially**, four readers, each finding checked by a second one. What held was fixed: the confirmation listed the Linux commands only; an open question about the edition was called judged, and a diff then called the old finding fixed; a Windows 10 22H2 host kept a false finding with the note that the SSH port may lead to another machine; and a report on Windows hosts alone said that Sussus had run two commands as root.
+
+**Run on real machines.** GitHub's Windows Server 2022, Windows Server 2025 and Windows 11 25H2 (ARM64), with the account guide's own blocks cut out of the document and run in order, then `sussus scan` over SSH: the build, revision and edition equalled the machine's own on all three, with cmd and with PowerShell as the server's shell. Windows 11 25H2 says build 26100 over the network and 26200 in the registry, so the rule about shared system files is needed. The recordings are in `tests/fixtures/ssh/windows`. What the runs changed: the guide deleted the account's profile right after the last login, which Windows refuses, because its SSH server never unloads a profile; the account is now switched off at once and removed after a restart. `New-LocalUser` also leaves "Password required: No"; the guide sets it. Not run: Windows 10, Windows Server 2016 and 2019 (their registry was read from Microsoft's images), domain members, the lab (no Windows host there before W3).
+
 ### A missing SSH login is a coverage gap (2026-12-26)
 
 **Why.** A code review found that two parts of the report ignored the SSH stage. For a host listed in the `ssh` section where the login failed, the assessment could be "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". The rule in `findings/verdict.py` and section 8.2 of `docs/ssh-auth-scanning.md` say otherwise. It held for every failed login since S1.
@@ -3537,7 +3560,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
-- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases (a fifth, a Windows host after a whole login, is in the entry above):
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
@@ -3748,6 +3771,7 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
+- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses.
 
 **Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 

@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from sussus.discovery.models import Host, Service
@@ -164,6 +164,22 @@ _CLIENT_HINT = re.compile(r"windows (?:xp|vista|7|8|8\.1|10|11)\b", re.IGNORECAS
 _REMOTE = re.compile(r"(?:^|/)AV:N(?:/|$)")
 _NO_UI = re.compile(r"(?:^|/)UI:N(?:/|$)")
 _BUILD = re.compile(r"^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,5})(?:\.[0-9]{1,6})?$")
+
+
+# Windows versions Microsoft makes by switching on parts of the same system files. The
+# registry has each version's own build; over the network a host can show the first
+# one's (docs/data-sources.md, "Windows editions and channel releases").
+_SHARED_FILES: tuple[frozenset[int], ...] = (
+    frozenset({18362, 18363}),
+    frozenset({19041, 19042, 19043, 19044, 19045}),
+    frozenset({22621, 22631}),
+    frozenset({26100, 26200, 26300}),
+)
+
+
+def same_files(build: int, other: int) -> bool:
+    """Whether two builds can be one host, seen over the network and in its registry."""
+    return build == other or any({build, other} <= group for group in _SHARED_FILES)
 
 
 def build_of(version: str) -> str | None:
@@ -514,6 +530,42 @@ def _eol_cycles(product: EolProduct, release: Release) -> list[EolRelease]:
     return [c for c in product.releases if c.name in release.eol_cycles]
 
 
+@dataclass(frozen=True, slots=True)
+class EolText:
+    since: str
+    description: str
+    remediation: str
+    references: tuple[Reference, ...]
+
+
+def eol_text(product: EolProduct, cycle: EolRelease, name: str, today: date) -> EolText:
+    """What an end-of-life finding says of ``name``, whose support is that of ``cycle``."""
+    since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
+    description = f"{name} is end-of-life {since} according to endoflife.date: "
+    extended = _date(cycle.eoes_from)
+    if extended is not None and extended >= today:
+        description += (
+            "Microsoft publishes security updates for it only to customers who pay for Extended "
+            f"Security Updates, until {cycle.eoes_from}. Sussus did not check whether this host "
+            "has them."
+        )
+    else:
+        description += "Microsoft no longer publishes security updates for it."
+        if extended is not None:
+            description += f" Extended Security Updates ended {cycle.eoes_from} as well."
+    newer = _newest_supported(product, cycle, today)
+    remediation = "Upgrade to a supported Windows release"
+    if newer is not None:
+        remediation += f", for example {newer.label or newer.name}"
+    link = product.link if product.link.startswith("https://") else ""
+    return EolText(
+        since,
+        description,
+        remediation + ".",
+        (Reference(url=link, title=f"endoflife.date: {product.label}"),) if link else (),
+    )
+
+
 def _eol_finding(
     db: VulnDb,
     host: Host,
@@ -537,22 +589,7 @@ def _eol_finding(
         return None
     product, cycle = hits[0]
     label = cycle.label or f"{product.label} {cycle.name}"
-    since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
-    description = (
-        f"{labels} is end-of-life {since} according to endoflife.date: Microsoft no longer "
-        "publishes security updates for it."
-    )
-    extended = _date(cycle.eoes_from)
-    if extended is not None:
-        if extended >= today:
-            description += f" Paid Extended Security Updates are listed until {cycle.eoes_from}."
-        else:
-            description += f" Extended Security Updates ended {cycle.eoes_from} as well."
-    newer = _newest_supported(product, cycle, today)
-    remediation = "Upgrade to a supported Windows release"
-    if newer is not None:
-        remediation += f", for example {newer.label or newer.name}"
-    link = product.link if product.link.startswith("https://") else ""
+    text = eol_text(product, cycle, labels, today)
     return Finding(
         # On the port the version was read from, like the KEV findings, so that
         # ``diff`` can tell whether the newer scan read it again.
@@ -569,11 +606,11 @@ def _eol_finding(
         severity_source=EOL_SEVERITY_SOURCE,
         confidence=Confidence.CONFIRMED if len(releases) == 1 else Confidence.PROBABLE,
         evidence=Evidence(
-            summary=f"{seen} ({labels}); endoflife.date lists it as end-of-life {since}."
+            summary=f"{seen} ({labels}); endoflife.date lists it as end-of-life {text.since}."
         ),
-        description=description,
-        remediation=remediation + ".",
-        references=(Reference(url=link, title=f"endoflife.date: {product.label}"),) if link else (),
+        description=text.description,
+        remediation=text.remediation,
+        references=text.references,
         first_seen=now,
         last_seen=now,
     )

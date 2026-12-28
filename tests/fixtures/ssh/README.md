@@ -61,3 +61,9 @@ after against the live repositories.
 | `tumbleweed` | `opensuse/tumbleweed@sha256:5f17437a9fade81a4a216cacf1996430daf83d62ea1bd55ed290bac0f5dff7ac` (snapshot 20261206) | stock; no `zypper-security-cves` (Tumbleweed is updated with `zypper dup`, not patches) |
 | `sle156` | `registry.suse.com/suse/sle15@sha256:c4bd6f1a43a3d80e9345e75a0e115e9a34daee55120ad4ba2f14d71bd29ba1eb` (SLES 15 SP6) | stock; zypper found no patch (empty file) |
 | `lab187` | lab image `sshauth-suse` (.187, `lab/sshauth/suse.Dockerfile`) | `packages` and `os-release` only, for the slices |
+
+`windows/` (2026-12-26, `docs/ssh-windows.md`): the eight `win-*` commands, one JSON file per
+release: `commands.<id>` holds `exit` and `stdout`, `source` says where the answers come from.
+`server2016-image` and `server2019-image` are DERIVED from the registry of Microsoft's container
+images, without the names that the update layer marks as deleted; the others were recorded over SSH
+on GitHub's machines, as the account that `docs/ssh-scan-account-windows.md` makes.

@@ -200,6 +200,7 @@
   },
   "checks": {
    "": {
+    "wordpress-registration-open": "not_applicable",
     "wordpress-setup-open": "setup"
    }
   },

@@ -155,7 +155,8 @@
   },
   "checks": {
    "": {
-    "file-browser-no-login": "safe"
+    "file-browser-no-login": "safe",
+    "file-browser-registration-open": "safe"
    }
   },
   "note": "File Browser 2.23.0 as shipped: its login is on."

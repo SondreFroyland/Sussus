@@ -172,7 +172,8 @@
   "checks": {
    "": {
     "grafana-anonymous-admin": "open",
-    "grafana-anonymous-read": "not_applicable"
+    "grafana-anonymous-read": "not_applicable",
+    "grafana-registration-open": "not_applicable"
    }
   },
   "note": "Grafana 13.4.1, anonymous access on with the role Editor"

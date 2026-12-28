@@ -383,7 +383,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "open"
+    "superset-public-admin": "open",
+    "superset-public-rights": "not_applicable",
+    "superset-registration-open": "not_applicable"
    }
   },
   "note": "Superset 4.1.1, AUTH_ROLE_PUBLIC is Admin"

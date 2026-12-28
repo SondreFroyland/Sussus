@@ -305,8 +305,9 @@
   },
   "checks": {
    "": {
-    "forgejo-setup-open": "safe",
-    "forgejo-no-user": "safe"
+    "forgejo-no-user": "safe",
+    "forgejo-registration-open": "sign_up",
+    "forgejo-setup-open": "safe"
    }
   },
   "note": "Forgejo 1.20.6, installed on its installation page with an administrator, which left registration open"

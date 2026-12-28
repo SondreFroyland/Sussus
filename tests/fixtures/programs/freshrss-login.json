@@ -261,8 +261,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "safe",
-    "freshrss-no-login": "safe"
+    "freshrss-no-login": "safe",
+    "freshrss-public-read": "safe",
+    "freshrss-registration-open": "safe",
+    "freshrss-setup-open": "safe"
    }
   },
   "note": "FreshRSS, newest: installed, login by form"

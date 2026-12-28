@@ -289,8 +289,9 @@
   },
   "checks": {
    "": {
-    "forgejo-setup-open": "safe",
-    "forgejo-no-user": "safe"
+    "forgejo-no-user": "safe",
+    "forgejo-registration-open": "sign_up",
+    "forgejo-setup-open": "safe"
    }
   },
   "note": "Forgejo 17.0.5, one user and registration open"

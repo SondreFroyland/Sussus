@@ -431,7 +431,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "cannot_tell"
+    "superset-public-admin": "cannot_tell",
+    "superset-public-rights": "cannot_tell",
+    "superset-registration-open": "cannot_tell"
    }
   },
   "note": "Superset 6.1, just started: its database was not made yet"

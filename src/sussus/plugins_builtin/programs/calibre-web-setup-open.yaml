@@ -40,5 +40,9 @@ weak:
 safe:
   - all
   - [not, [redirect, '/(admin/dbconfig|basicconfig)(\?|$)']]
-  - [any, [redirect, '/login(\?|$)'], [all, [status, 200], [has, body, "<title>Calibre-Web |"]]]
+  - - any
+    - [redirect, '/login(\?|$)']
+    - - all
+      - [status, 200]
+      - [any, [has, body, "<title>Calibre-Web |"], [has, body, '<body class="newest ']]
 confidence: probable

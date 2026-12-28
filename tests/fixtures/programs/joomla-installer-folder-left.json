@@ -273,6 +273,7 @@
   },
   "checks": {
    "": {
+    "joomla-registration-open": "not_asked",
     "joomla-setup-open": "safe"
    }
   },

@@ -225,6 +225,7 @@
   },
   "checks": {
    "": {
+    "cacti-guest-access": "not_applicable",
     "cacti-setup-open": "setup"
    }
   },

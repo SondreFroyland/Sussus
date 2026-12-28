@@ -135,8 +135,9 @@
   },
   "checks": {
    "": {
-    "teamcity-setup-open": "setup",
-    "teamcity-guest-login": "not_applicable"
+    "teamcity-guest-login": "not_applicable",
+    "teamcity-registration-open": "not_applicable",
+    "teamcity-setup-open": "setup"
    }
   },
   "note": "TeamCity 2022.10.2, the container just started, nobody has confirmed the first start"

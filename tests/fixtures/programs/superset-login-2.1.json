@@ -279,7 +279,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "safe"
+    "superset-public-admin": "safe",
+    "superset-public-rights": "cannot_tell",
+    "superset-registration-open": "safe"
    }
   },
   "note": "Superset 2.1.0, a visitor has no rights"

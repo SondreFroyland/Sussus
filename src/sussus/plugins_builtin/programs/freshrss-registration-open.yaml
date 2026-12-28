@@ -1,0 +1,65 @@
+id: freshrss-registration-open
+program: FreshRSS
+name: Anyone can make an account in FreshRSS
+severity: info
+description: >-
+  FreshRSS lets a visitor make an account. It gets feeds of its own, which the server fetches, and
+  does not see what others follow. This can be meant that way. In versions before 1.27.0 it is
+  serious, since the visitor can become administrator (CVE-2025-54875).
+remediation: >-
+  If it is not meant that way, choose "Disabled: No registration form" under Administration, System
+  configuration. Then remove the users you did not make. If it is, use version 1.27.0 or newer, and
+  check that no user you do not know is an administrator.
+references:
+  - https://freshrss.github.io/FreshRSS/en/admins/12_User_management.html
+  - https://github.com/FreshRSS/FreshRSS/security/advisories/GHSA-h625-ghr3-jppq
+nb:
+  name: Hvem som helst kan lage en konto i FreshRSS
+  description: >-
+    FreshRSS lar en besøkende lage en konto. Den får sine egne kilder, som serveren henter, og ser
+    ikke hva andre følger. Dette kan være meningen. I versjoner før 1.27.0 er det alvorlig, fordi
+    den besøkende kan bli administrator (CVE-2025-54875).
+  remediation: >-
+    Er det ikke meningen, velger du "Disabled: No registration form" under Administration, System
+    configuration. Fjern så brukere du ikke har laget selv. Er det meningen, bruker du versjon
+    1.27.0 eller nyere, og sjekker at ingen bruker du ikke kjenner, er administrator.
+access: sign_up
+summary: FreshRSS lets a visitor make an account.
+# The login page links to the form when it is open. Where everyone may read the articles the start
+# page is another one, without that link, and the form itself is asked for.
+ask: "/i/?c=auth&a=register"
+weak:
+  - any
+  - - at
+    - /
+    - - all
+      - [status, 200]
+      - [has, body, '<body class="formLogin"']
+      - [re, body, '\?c=auth&(amp;)?a=register']
+  - - all
+    - - at
+      - /
+      - [all, [has, body, '"auth_type":"form"'], [not, [has, body, 'class="formLogin"']]]
+    - [status, 200]
+    - [has, body, 'name="new_user_name"']
+    - [re, body, 'action="[^"<>]{0,200}\?c=user&(amp;)?a=create"']
+safe:
+  - any
+  - - at
+    - /
+    - - all
+      - [status, 200]
+      - [has, body, '<body class="formLogin"']
+      - [not, [re, body, '\?c=auth&(amp;)?a=register']]
+  # Its own ways to refuse the form: a page of its own with 403, or in 1.23 a redirect.
+  - - all
+    - - at
+      - /
+      - [all, [re, body, '"auth_type":"(form|http_auth)"'], [not, [has, body, 'class="formLogin"']]]
+    - - any
+      - [all, [status, 403], [re, body, '\?c=error&(amp;)?code=403']]
+      - [all, [status, 302], [re, location, '/i/\?c=error(&|$)']]
+unless: [freshrss-setup-open, freshrss-no-login]
+# With "HTTP" as its login, FreshRSS itself refuses a visitor that the web server did not log in.
+after_refusal: true
+secret: true

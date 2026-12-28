@@ -240,8 +240,9 @@
   },
   "checks": {
    "": {
-    "teamcity-setup-open": "cannot_tell",
-    "teamcity-guest-login": "cannot_tell"
+    "teamcity-guest-login": "cannot_tell",
+    "teamcity-registration-open": "cannot_tell",
+    "teamcity-setup-open": "cannot_tell"
    }
   },
   "note": "TeamCity 2026.3.1 started on the data of 2022.10.2, before an administrator let it upgrade them"

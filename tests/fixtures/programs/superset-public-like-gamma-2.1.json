@@ -235,7 +235,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "cannot_tell"
+    "superset-public-admin": "cannot_tell",
+    "superset-public-rights": "public",
+    "superset-registration-open": "cannot_tell"
    }
   },
   "note": "Superset 2.1.0, the role Public has the rights of Gamma"

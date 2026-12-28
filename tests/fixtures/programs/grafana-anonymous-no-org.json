@@ -276,7 +276,8 @@
   "checks": {
    "": {
     "grafana-anonymous-admin": "safe",
-    "grafana-anonymous-read": "safe"
+    "grafana-anonymous-read": "safe",
+    "grafana-registration-open": "safe"
    }
   },
   "note": "Grafana 13.4.1, anonymous access on for an organisation that does not exist: everyone is sent to the login page"

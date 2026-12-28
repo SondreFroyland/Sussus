@@ -261,8 +261,9 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "safe",
-    "freshrss-no-login": "cannot_tell"
+    "freshrss-no-login": "safe",
+    "freshrss-public-read": "public",
+    "freshrss-setup-open": "safe"
    }
   },
   "note": "FreshRSS, newest: login by form, reading allowed without it"

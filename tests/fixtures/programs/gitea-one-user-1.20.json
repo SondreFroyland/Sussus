@@ -305,8 +305,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "safe",
-    "gitea-no-user": "safe"
+    "gitea-no-user": "safe",
+    "gitea-registration-open": "sign_up",
+    "gitea-setup-open": "safe"
    }
   },
   "note": "Gitea 1.20.0, installed on its installation page with an administrator, registration open"

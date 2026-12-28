@@ -1,0 +1,44 @@
+id: node-red-public-read
+program: Node-RED
+name: Anyone can read the flows in Node-RED
+severity: info
+description: >-
+  Node-RED has a login, but its settings file lets visitors without one read the flows. Flows can
+  hold addresses, and keys that were typed straight into a node. A password that a node keeps as a
+  credential is not shown. This can be meant that way.
+remediation: >-
+  If it is not meant that way, remove "default" from adminAuth in settings.js and restart. Change
+  keys that are written in the flows.
+references:
+  - https://nodered.org/docs/user-guide/runtime/securing-node-red
+nb:
+  name: Hvem som helst kan lese flytene i Node-RED
+  description: >-
+    Node-RED har en innlogging, men innstillingsfilen lar besøkende uten innlogging lese flytene.
+    Flyter kan inneholde adresser, og nøkler som er skrevet rett inn i en node. Et passord som en
+    node har lagret som påloggingsdata, vises ikke. Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, fjerner du "default" fra adminAuth i settings.js og starter på nytt. Bytt
+    nøkler som står i flytene.
+access: public
+summary: Node-RED lets a visitor who is not logged in read its flows.
+# Reading the settings is a permission of its own. A visitor who may read the flows but not the
+# settings gets a 401 without the header that asks for a login, and only then is the second asked.
+ask: [/settings, HEAD /flows]
+after_refusal: true
+weak:
+  - any
+  - - all
+    - [status, 200]
+    - [json, user.anonymous, true]
+    - - any
+      - [json, user.permissions, read, "*.read"]
+      - [item, user.permissions, [json, "", read, "*.read", flows.read]]
+  - - all
+    - [status, 401]
+    - [not, [re, www-authenticate, "."]]
+    - [at, HEAD /flows, [all, [status, 200], [has, content-type, application/json]]]
+# Its own 401, not that of a proxy in front of it. It asks for a login only when no user is set for
+# visitors.
+safe: [all, [status, 401], [has, www-authenticate, 'Bearer realm="Users"']]
+unless: [node-red-no-login]

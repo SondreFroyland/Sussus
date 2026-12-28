@@ -137,6 +137,7 @@
   },
   "checks": {
    "": {
+    "drupal-registration-open": "not_applicable",
     "drupal-setup-open": "setup"
    }
   },

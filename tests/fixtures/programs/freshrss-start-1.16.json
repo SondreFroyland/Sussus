@@ -137,8 +137,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "cannot_tell",
-    "freshrss-no-login": "cannot_tell"
+    "freshrss-no-login": "cannot_tell",
+    "freshrss-public-read": "cannot_tell",
+    "freshrss-registration-open": "cannot_tell",
+    "freshrss-setup-open": "cannot_tell"
    }
   },
   "note": "FreshRSS 1.16.0: the start page only points to the folder i"

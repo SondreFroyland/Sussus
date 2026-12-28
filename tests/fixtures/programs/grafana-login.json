@@ -276,7 +276,8 @@
   "checks": {
    "": {
     "grafana-anonymous-admin": "safe",
-    "grafana-anonymous-read": "safe"
+    "grafana-anonymous-read": "safe",
+    "grafana-registration-open": "safe"
    }
   },
   "note": "Grafana 13.4.1, as first started: anonymous access off"

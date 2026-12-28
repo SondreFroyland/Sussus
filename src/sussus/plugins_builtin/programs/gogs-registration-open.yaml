@@ -1,0 +1,38 @@
+id: gogs-registration-open
+program: Gogs
+name: Anyone can make an account in Gogs
+severity: info
+description: >-
+  Gogs shows visitors a form for a new account. Up to version 0.14 the form is open unless you close
+  it. An account can make repositories of its own. If Gogs has no users yet, the first one to use
+  the form becomes its administrator.
+remediation: >-
+  If it is not meant that way, set DISABLE_REGISTRATION = true under [auth] in custom/conf/app.ini
+  (in the container it is /data/gogs/conf/app.ini), and restart. Look through the list of users, and
+  make the administrator yourself if there is none.
+references:
+  - https://github.com/gogs/gogs/blob/main/conf/app.ini
+nb:
+  name: Hvem som helst kan lage en konto i Gogs
+  description: >-
+    Gogs viser besøkende et skjema for en ny konto. Til og med versjon 0.14 er skjemaet åpent til du
+    stenger det. En konto kan lage egne repoer. Har Gogs ingen brukere ennå, blir den første som
+    bruker skjemaet, administrator.
+  remediation: >-
+    Er det ikke meningen, setter du DISABLE_REGISTRATION = true under [auth] i custom/conf/app.ini
+    (i containeren er det /data/gogs/conf/app.ini), og starter på nytt. Se gjennom listen over
+    brukere, og lag administratoren selv hvis det ikke finnes noen.
+access: sign_up
+summary: Gogs shows a form where a visitor can make an account.
+ask: /user/sign_up
+weak:
+  - all
+  - [status, 200]
+  - [re, body, 'action="[^"<>]{0,200}/user/sign_up"']
+  - [has, body, 'name="retype"']
+safe:
+  - all
+  - [status, 200]
+  - [re, body, 'action="[^"<>]{0,200}/user/sign_up"']
+  - [not, [has, body, 'name="retype"']]
+unless: [gogs-setup-open]

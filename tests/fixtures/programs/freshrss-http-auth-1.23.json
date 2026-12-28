@@ -185,8 +185,9 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "safe",
-    "freshrss-no-login": "cannot_tell"
+    "freshrss-no-login": "safe",
+    "freshrss-public-read": "safe",
+    "freshrss-setup-open": "safe"
    }
   },
   "note": "FreshRSS 1.23.0: login left to the web server, asked past it"

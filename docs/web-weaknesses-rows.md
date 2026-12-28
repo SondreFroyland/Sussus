@@ -1,6 +1,6 @@
 # The rows for the weakness checks (P3)
 
-Status: **approved 2026-12-27**. P3a and P3b are built, and their tables say what the checks do now; the exact conditions are
+Status: **approved 2026-12-27**, and all three parts are built. The tables say what the checks do now; the exact conditions are
 in `src/sussus/plugins_builtin/programs/`. The design, and the questions for the owner, are
 in [`web-weaknesses.md`](web-weaknesses.md).
 
@@ -91,12 +91,40 @@ has opened it. "Not signed in" always means that Sussus sends no cookie and no l
 | pgAdmin 4 | desktop mode, no login | `/` redirects to `/browser/`, which answers 200 | redirect to `/login` | 0 | Critical | closed | |
 | Roundcube | installer left on: it shows the passwords | the login page has `id="login-addon"` with the warning | the login page without it | 0 | High | closed | P |
 | FreshRSS | set-up not finished | `/i/`: the installer's list of steps, and no `auth_type` | `/i/` has `auth_type` | 0 | Critical | set-up | S |
-| FreshRSS | login switched off | `/i/`: `auth_type` `none` | `form`, and the page is the login form | 0 | High | closed | S |
+| FreshRSS | login switched off | `/i/`: `auth_type` `none` | `form` or `http_auth` | 0 | High | closed | S |
 | Cacti | set-up not finished, default password likely in use | `/` redirects to `/install/` (not followed) | the login form (`loginBody`, `login_username`) | 0 | High | set-up | P |
 | WordPress | set-up not finished | `/` redirects to `/wp-admin/setup-config.php` or `install.php`, and `/wp-admin/` is not 401 or 403 | its generator tag, `Link` header or `X-Redirect-By`, or a redirect to `wp-login.php` | 1, only when weak | Critical | set-up | |
 | Drupal | set-up not finished | `/` redirects to `/core/install.php` (not followed) | a page with Drupal's generator or its cache headers | 0 | Critical | set-up | P |
 | Joomla | set-up not finished | `/` redirects to `/installation/index.php`, whose title is that of the installer | a page with Joomla's generator, or 403 with the installer's title | 0 | Critical | set-up | P |
 | GLPI | set-up not finished | a link to `install/install.php`; in 9.5 and 10.0 a redirect to it, and `/status.php` says that GLPI is not configured | a form to `/front/login.php` | 0 or 1 | Critical | set-up | P |
+
+## P3c: open registration, and pages that may be public on purpose (20)
+
+Info, so none of them changes the mark for the host. TeamCity and File Browser are High: there a new account gets at
+what others have.
+
+| Program | Weak when | Weak answer | Safe answer | Extra | Severity | As shipped | Marks |
+|---|---|---|---|---|---|---|---|
+| Gitea | anyone can ask for an account | `/user/sign_up` has `name="retype"`, or `/user/openid/register` leads to `/user/login/openid` | neither, 403 or 404 on the second, and no login through another service (`/user/oauth2/`) | 1 or 2 | Info | open (its image) | S |
+| Forgejo | the same | as Gitea | as Gitea | 1 or 2 | Info | closed in 17, open in 1.20 | S |
+| Gogs | anyone can make an account | `/user/sign_up` has `name="retype"` | the page without it | 1 | Info | open | |
+| TeamCity | the same | `/login.html` links to `registerUser.html` (never asked for) | `/login.html` without the link | 1 (shared) | High | closed | L |
+| File Browser | the same | `/`: `Signup` true and `LoginPage` true, and `AuthMethod` not `hook` | `Signup` false | 0 | High | closed | |
+| Calibre-Web | the same | `/` links to the form, and `/register` is the form without an error | no link, or the form says that there is no mail server | 0 or 1 | Info | closed | S |
+| Calibre-Web | anyone can look through the library | `/` is the list of books, without a login | `/` is the login page | 0 | Info | closed | S |
+| FreshRSS | anyone can make an account | the login page links to the form; where anyone may read, `/i/?c=auth&a=register` is the form | the login page without the link, or FreshRSS refuses the form | 0 or 1 | Info | closed | L S |
+| FreshRSS | anyone can read the articles | `/i/`: a visitor who is `anonymous`, on a page that is not the login form | the login form, or its own 403 | 0 | Info | closed | S |
+| WordPress | anyone can make an account | `/wp-login.php?action=register` is the form, or for a network of sites `/wp-signup.php` is | `/wp-login.php?registration=disabled`, or the network's page says why not | 1 or 2 | Info | closed | |
+| Drupal | anyone can ask for an account | `/user/register` is the form (`/index.php/user/register` when the first is a 404) | Drupal's own 403, or a redirect to its login | 1 or 2 | Info | closed in 12, with approval in 7 and 9.4 | L |
+| Joomla | anyone can ask for an account | the form at `/?option=com_users&view=registration&tmpl=component` | Joomla's own 303 | 1 or 2 | Info | closed | |
+| Grafana | anyone can make an account | `/`: `disableUserSignUp` false | true | 0 | Info | closed | S |
+| Superset | anyone can make an account | `/`: registration true and `AUTH_TYPE` 1; before 6 the link after the login button | registration false, `AUTH_TYPE` 2 (LDAP), or the login form without the link | 0 | Info | closed | S |
+| Superset | visitors have some rights | `/`: the visitor's role has rights; before 6 a menu that is not empty | a role without rights (6 and later) | 0 | Info | closed | S |
+| Keycloak | anyone can register among its administrators | the realm `master`'s list `prompt_values_supported` has `create` | the list without it | 1 | Info | closed | S |
+| Cacti | anyone can see graphs | `/graph_view.php` is the page of graphs | it is the login form | 1 | Info | closed | S |
+| Node-RED | anyone can read the flows | `/settings` 200 with the permission `read` or `flows.read`, or its own 401 there and HEAD `/flows` 200 | 401 with `Bearer realm="Users"` | 1 or 2 | Info | closed | L |
+| HedgeDoc | anyone can make an account | `/` has the button to `/register` | `/` without it, and no login through another service | 0 | Info | open | |
+| HedgeDoc | anyone can write notes | the part of `/` for visitors starts with the link to `/new` (never asked for) | it starts with the login, or is empty | 0 | Info | open | |
 
 Notes:
 
@@ -117,8 +145,8 @@ Notes:
 - **Gitea and Forgejo without a user** are `probable`: the count is also 0 when every user is private.
 - **File Browser behind a login proxy** (`AuthMethod` `proxy`) gives "cannot tell": whoever reaches the port past
   the proxy becomes administrator, and Sussus does not see whether that is possible.
-- **Superset and Node-RED:** a `Public` role with some rights, and permissions `read`, are often meant that way.
-  They belong to question 4 in the note.
+- **Superset and Node-RED:** a `Public` role with some rights, and permissions `read`, are often meant that way. P3c
+  has a row of its own for each.
 - **InfluxDB 2** answers 401 on `/query`. The version decides which of the two paths is asked.
 - **TeamCity** answers 401 on `/` when it is healthy, and its first start answers 503 or 401. The page is read
   whatever the status is.
@@ -154,6 +182,28 @@ Seen while P3b was built (every program run in its newest version and an older o
 - **Superset** 2.1 in another language than English has its menu past the 128 KB that Sussus reads: "cannot tell".
 - **In a sub folder** (`/jupyter/`, `/git/`) only what `/` leads to is seen. A row that asks for a path of its own asks
   at the root, and says "cannot tell". The same goes for the rows of P3a.
+
+Seen while P3c was built:
+
+- **Gitea, Forgejo:** closing the form does not close registration. Their installers turned on registration with an
+  OpenID, which the setting for the form does not touch: a stranger made an account in 1.20.6, 1.27.3, 17.0.5 and 28.5.0
+  with the form closed. That is why a second path is asked.
+- **A login through another service** (Gitea, Forgejo, HedgeDoc, Superset, Grafana that logs in by itself) gives "cannot
+  tell": who gets an account is up to that service. Version 1.20 of Gitea and Forgejo does not show such a login and is
+  called safe. A Gitea with only internal registration and an OpenID turned on is probably called open although it
+  refuses (read in the source, not run).
+- **FreshRSS** before 1.27.0 lets a stranger with an account become administrator (CVE-2025-54875; it worked in 1.23.0).
+  The check is Info like the others and says so in its text. The version is read, so the CVE gets a finding of its
+  own.
+- **Cacti, WordPress, Drupal, Joomla and Keycloak** need a path of their own. In a sub folder only Cacti (`/cacti/`) and
+  Keycloak (`/auth/`) are asked in the right place; the others give "cannot tell".
+- **Keycloak** before 26.1 always gives "cannot tell", and so does Superset before 6 for visitors' rights when there are
+  none to see.
+- **Superset** as its container image comes cannot send e-mail, so a registration there is never finished. The check
+  reports the setting.
+- **Cacti's guest user** works although the user is disabled.
+- **File Browser** gets no more security fixes: its owner archived it in 2026.
+- **Not built:** the public FAQ of GLPI, and sign-up in Vaultwarden, which no page tells.
 
 Seen while P3a was built:
 

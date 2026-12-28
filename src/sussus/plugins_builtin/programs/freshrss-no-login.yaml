@@ -28,7 +28,7 @@ nb:
 access: open
 summary: FreshRSS says that it uses no login.
 weak: [all, [status, 200], [has, body, '"auth_type":"none"']]
-# With "form", the owner may still let everyone read the articles: then there is no login page.
-safe: [all, [has, body, '"auth_type":"form"'], [has, body, '<body class="formLogin"']]
+# With either login the owner may still let everyone read the articles: freshrss-public-read.
+safe: [re, body, '"auth_type":"(form|http_auth)"']
 unless: [freshrss-setup-open]
 secret: true

@@ -423,7 +423,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "cannot_tell"
+    "superset-public-admin": "cannot_tell",
+    "superset-public-rights": "public",
+    "superset-registration-open": "safe"
    }
   },
   "note": "Superset 6.1, PUBLIC_ROLE_LIKE is Public: a visitor may look at dashboards"

@@ -299,6 +299,7 @@
   },
   "checks": {
    "": {
+    "keycloak-master-registration-open": "not_applicable",
     "keycloak-no-admin": "setup"
    }
   },

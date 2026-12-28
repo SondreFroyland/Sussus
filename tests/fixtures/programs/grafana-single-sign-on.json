@@ -1,0 +1,357 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.5",
+ "hostnames": [],
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/",
+    "status": 302,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/login"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:04 GMT"
+     ],
+     [
+      "content-length",
+      "29"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2xvZ2luIj5Gb3VuZDwvYT4uCgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/login",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/login",
+    "status": 307,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/login/generic_oauth?redirectTo="
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:04 GMT"
+     ],
+     [
+      "content-length",
+      "68"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2xvZ2luL2dlbmVyaWNfb2F1dGg/cmVkaXJlY3RUbz0iPlRlbXBvcmFyeSBSZWRpcmVjdDwvYT4uCgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/login/generic_oauth?redirectTo=",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/login/generic_oauth?redirectTo=",
+    "status": 302,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "http://sso.example.com/auth?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Flogin%2Fgeneric_oauth&response_type=code&scope=user%3Aemail&state=removed"
+     ],
+     [
+      "set-cookie",
+      "oauth_state=removed; Path=/; Max-Age=600; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "redirectTo=removed; Path=/; Max-Age=600; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:05 GMT"
+     ],
+     [
+      "content-length",
+      "236"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iaHR0cDovL3Nzby5leGFtcGxlLmNvbS9hdXRoP2NsaWVudF9pZD14JmFtcDtyZWRpcmVjdF91cmk9aHR0cCUzQSUyRiUyRmxvY2FsaG9zdCUzQTMwMDAlMkZsb2dpbiUyRmdlbmVyaWNfb2F1dGgmYW1wO3Jlc3BvbnNlX3R5cGU9Y29kZSZhbXA7c2NvcGU9dXNlciUzQWVtYWlsJmFtcDtzdGF0ZT1yZW1vdmVkIj5Gb3VuZDwvYT4uCgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/favicon.ico",
+    "status": 302,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/login?redirectTo=%2Ffavicon.ico"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:05 GMT"
+     ],
+     [
+      "content-length",
+      "55"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2xvZ2luP3JlZGlyZWN0VG89JTJGZmF2aWNvbi5pY28iPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/login?redirectTo=%2Ffavicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/login?redirectTo=%2Ffavicon.ico",
+    "status": 307,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/login/generic_oauth?redirectTo=%2Ffavicon.ico"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:05 GMT"
+     ],
+     [
+      "content-length",
+      "82"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2xvZ2luL2dlbmVyaWNfb2F1dGg/cmVkaXJlY3RUbz0lMkZmYXZpY29uLmljbyI+VGVtcG9yYXJ5IFJlZGlyZWN0PC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/health",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.5:3000/api/health",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json; charset=UTF-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "deny"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:55:05 GMT"
+     ],
+     [
+      "content-length",
+      "101"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "ewogICJkYXRhYmFzZSI6ICJvayIsCiAgInZlcnNpb24iOiAiMTMuNC4xIiwKICAiY29tbWl0IjogIjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiCn0=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Grafana",
+     "13.4.1"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "grafana-anonymous-admin": "safe",
+    "grafana-anonymous-read": "safe",
+    "grafana-registration-open": "cannot_tell"
+   }
+  },
+  "note": "Grafana 13.4.1, its login page sends every visitor to another login service"
+ }
+}

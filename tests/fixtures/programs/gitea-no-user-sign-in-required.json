@@ -333,8 +333,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "safe",
-    "gitea-no-user": "cannot_tell"
+    "gitea-no-user": "cannot_tell",
+    "gitea-registration-open": "sign_up",
+    "gitea-setup-open": "safe"
    }
   },
   "note": "Gitea 28.5.0, no user, registration open and sign-in required: its API does not say how many users there are"

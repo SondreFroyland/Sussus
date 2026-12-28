@@ -167,8 +167,18 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Calibre-Web",
         "janeczku:calibre-web",
-        (),
-        ["has", "body", "<title>Calibre-Web |"],
+        # Its owner can give it another title. The last one is a program of its own.
+        when=[
+            "any",
+            ["has", "body", "<title>Calibre-Web |"],
+            [
+                "all",
+                ["re", "body", '<body class="(?:login|newest) '],
+                ["has", "body", '/static/css/upload.css"'],
+                ["has", "body", 'id="main-nav"'],
+                ["not", ["has", "title", "Calibre-Web Automated"]],
+            ],
+        ],
         default_password=True,
     ),
     Product(
@@ -234,6 +244,17 @@ PRODUCTS: Final[tuple[Product, ...]] = (
     Product(
         "Grafana",
         "grafana:grafana",
+        # oauth_auto_login: its login page leads straight to the login service, by way of its
+        # own path for that. The path is named after the kind of service.
+        when=[
+            "all",
+            ["status", 307],
+            [
+                "re",
+                "location",
+                r"/login/(generic_oauth$|(azuread|generic_oauth|git(hub|lab)|google|okta)\?redirectTo=)",
+            ],
+        ],
         versions=(
             Version(
                 rf'"buildInfo":\{{[^{{}}]{{0,400}}"version":"{NUMBER}',
@@ -343,6 +364,16 @@ PRODUCTS: Final[tuple[Product, ...]] = (
             "any",
             # The way to its console, where "/" leads since 24 once it has an administrator.
             ["re", "location", r"/admin/master/console/$"],
+            # The same with a hostname in its settings, asked by another name or by address:
+            # its first answer leads to that name. Told by the headers it adds itself.
+            [
+                "all",
+                ["status", 302],
+                ["re", "location", r"^https?://[^/?#]{1,255}(/auth)?/admin/$"],
+                ["has", "header", "X-Robots-Tag: none"],
+                ["has", "header", "Referrer-Policy: no-referrer"],
+                ["has", "header", "X-Content-Type-Options: nosniff"],
+            ],
             [
                 "all",
                 ["status", 200],

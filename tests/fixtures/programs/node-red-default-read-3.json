@@ -163,7 +163,8 @@
   },
   "checks": {
    "": {
-    "node-red-no-login": "safe"
+    "node-red-no-login": "safe",
+    "node-red-public-read": "public"
    }
   },
   "note": "Node-RED 3.0.2 with adminAuth, and the default user has the permission list [\"read\"]."

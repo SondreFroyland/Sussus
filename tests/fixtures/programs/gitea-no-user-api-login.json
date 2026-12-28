@@ -333,8 +333,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "safe",
-    "gitea-no-user": "cannot_tell"
+    "gitea-no-user": "cannot_tell",
+    "gitea-registration-open": "sign_up",
+    "gitea-setup-open": "safe"
    }
   },
   "note": "Gitea 1.20.0 without a user, behind a proxy that asks for a login on /api/ only"

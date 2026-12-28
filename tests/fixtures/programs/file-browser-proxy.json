@@ -167,7 +167,8 @@
   },
   "checks": {
    "": {
-    "file-browser-no-login": "cannot_tell"
+    "file-browser-no-login": "cannot_tell",
+    "file-browser-registration-open": "safe"
    }
   },
   "note": "File Browser 2.63.23 with auth.method=proxy, reached past the proxy."

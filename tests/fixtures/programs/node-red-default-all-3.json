@@ -163,7 +163,8 @@
   },
   "checks": {
    "": {
-    "node-red-no-login": "open"
+    "node-red-no-login": "open",
+    "node-red-public-read": "not_applicable"
    }
   },
   "note": "Node-RED 3.0.2 with adminAuth, and the default user has the permissions \"*\": open."

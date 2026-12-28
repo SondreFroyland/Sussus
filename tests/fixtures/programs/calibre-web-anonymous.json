@@ -207,6 +207,8 @@
   },
   "checks": {
    "": {
+    "calibre-web-public-library": "public",
+    "calibre-web-registration-open": "safe",
     "calibre-web-setup-open": "safe"
    }
   },

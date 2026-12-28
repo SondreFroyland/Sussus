@@ -13,6 +13,7 @@ import base64
 import contextlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -100,17 +101,17 @@ def test_every_check_has_a_recording_of_the_weak_and_of_the_closed_state() -> No
 
 
 def test_the_checks_are_of_programs_that_are_recognised_and_ask_for_little() -> None:
-    known = {row.name: row for row in PRODUCTS}
-    asked: dict[str, set[str]] = {}
+    known = {row.name for row in PRODUCTS}
     for check in CHECKS:
         spec = check.spec
         assert spec.program in known, spec.id
         of_program = {c.meta.id for c in CHECKS if c.spec.program == spec.program}
         assert set(spec.unless) <= of_program
-        versions = {version.path for version in known[spec.program].versions}
-        asked.setdefault(spec.program, set()).update(set(spec.ask) - versions)
-    assert {name: paths for name, paths in asked.items() if len(paths) > MAX_ASKED} == {}
-    assert MAX_VERSION_PATHS == 2
+    # As many as the owner approved (docs/web-weaknesses.md, section 4), for each name.
+    assert MAX_ASKED == MAX_VERSION_PATHS == 2
+    for path, data in DATA.items():
+        asked = Counter(e.get("hostname", "") for e in data["events"] if e.get("check"))
+        assert max(asked.values(), default=0) <= MAX_ASKED, path.name
 
 
 def test_the_severity_follows_the_scale_of_the_design_note() -> None:
@@ -142,9 +143,13 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
         "L": {
             "activemq-api-open",
             "activemq-console-open",
+            "drupal-registration-open",
+            "freshrss-registration-open",
+            "node-red-public-read",
             "pi-hole-5-no-password",
             "pi-hole-no-password",
             "teamcity-guest-login",
+            "teamcity-registration-open",
         },
         "N": {
             "alertmanager-no-login",
@@ -169,22 +174,31 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "activemq-console-open",
             "adguard-home-no-login",
             "alertmanager-no-login",
+            "cacti-guest-access",
+            "calibre-web-public-library",
+            "calibre-web-registration-open",
             "dozzle-no-login",
             "dozzle-no-login-control",
             "forgejo-no-user",
+            "forgejo-registration-open",
             "forgejo-setup-open",
             "freshrss-no-login",
+            "freshrss-public-read",
+            "freshrss-registration-open",
             "freshrss-setup-open",
             "gitea-no-user",
+            "gitea-registration-open",
             "gitea-setup-open",
             "grafana-anonymous-admin",
             "grafana-anonymous-read",
+            "grafana-registration-open",
+            "keycloak-master-registration-open",
             "keycloak-no-admin",
             "mailpit-no-login",
             "metabase-setup-open",
             "netdata-no-login",
-            "nexus-anonymous-read",
             "nextcloud-setup-open",
+            "nexus-anonymous-read",
             "phpmyadmin-no-login",
             "plex-no-login",
             "plex-unclaimed",
@@ -193,6 +207,8 @@ def test_the_marks_of_the_rows_are_those_of_the_plan() -> None:
             "sabnzbd-no-password",
             "sabnzbd-setup-open",
             "superset-public-admin",
+            "superset-public-rights",
+            "superset-registration-open",
             "syncthing-no-password",
             "traefik-rest-open",
             "vaultwarden-admin-open",

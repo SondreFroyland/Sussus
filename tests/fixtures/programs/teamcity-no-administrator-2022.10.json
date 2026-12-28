@@ -183,8 +183,9 @@
   },
   "checks": {
    "": {
-    "teamcity-setup-open": "setup",
-    "teamcity-guest-login": "not_applicable"
+    "teamcity-guest-login": "not_applicable",
+    "teamcity-registration-open": "not_applicable",
+    "teamcity-setup-open": "setup"
    }
   },
   "note": "TeamCity 2022.10.2 after its first start, no administrator made yet"

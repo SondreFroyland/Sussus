@@ -172,7 +172,8 @@
   "checks": {
    "": {
     "grafana-anonymous-admin": "safe",
-    "grafana-anonymous-read": "cannot_tell"
+    "grafana-anonymous-read": "cannot_tell",
+    "grafana-registration-open": "safe"
    }
   },
   "note": "Grafana 13.4.1, anonymous access on with the role None"

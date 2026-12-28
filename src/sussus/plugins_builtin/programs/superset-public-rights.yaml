@@ -1,0 +1,43 @@
+id: superset-public-rights
+program: Apache Superset
+name: Superset gives visitors without a login some rights
+severity: info
+description: >-
+  Superset has a role for visitors who are not logged in, normally called Public. On this server it
+  has been given rights. That is how a dashboard is made public. Which data a visitor can read
+  depends on the rights, and Sussus does not list them.
+remediation: >-
+  Look at the role Public under Security > List Roles, and take away what is not meant for everyone.
+  Look in superset_config.py too. PUBLIC_ROLE_LIKE copies rights into the role, and they stay there
+  when the line is removed. AUTH_ROLE_PUBLIC gives visitors another role than Public.
+references:
+  - https://superset.apache.org/admin-docs/security/
+nb:
+  name: Superset gir besøkende uten innlogging noen rettigheter
+  description: >-
+    Superset har en rolle for besøkende som ikke er logget inn, og den heter vanligvis Public. På
+    denne serveren har den fått rettigheter. Slik gjøres et dashbord offentlig. Hvilke data en
+    besøkende kan lese, avhenger av rettighetene, og Sussus lister dem ikke.
+  remediation: >-
+    Se på rollen Public under Security > List Roles, og ta bort det som ikke er ment for alle. Se
+    også i superset_config.py. PUBLIC_ROLE_LIKE kopierer rettigheter inn i rollen, og de blir der
+    når linjen fjernes. AUTH_ROLE_PUBLIC gir besøkende en annen rolle enn Public.
+access: public
+summary: Superset gives a visitor who is not logged in some rights.
+# 6.x writes the visitor's role and its rights into its page. The role has the name Public unless
+# AUTH_ROLE_PUBLIC says otherwise. Before 6 only the visitor's menu tells, and it holds only what
+# there is a right to open: an empty one does not say that there are no rights at all.
+weak:
+  - all
+  - [status, 200]
+  - - any
+    - [re, body, '&#34;roles&#34;: \{&#34;[^&{}]{1,100}&#34;: \[\[']
+    - - all
+      - [not, [has, body, '&#34;roles&#34;: ']]
+      - [re, body, '&#34;menu_data&#34;: \{&#34;menu&#34;: \[\{']
+safe:
+  - all
+  - [status, 200]
+  - [re, body, '&#34;roles&#34;: \{&#34;[^&{}]{1,100}&#34;: \[\]\}']
+unless: [superset-public-admin]
+secret: true

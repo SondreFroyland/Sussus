@@ -240,8 +240,9 @@
   },
   "checks": {
    "": {
-    "teamcity-setup-open": "cannot_tell",
-    "teamcity-guest-login": "cannot_tell"
+    "teamcity-guest-login": "cannot_tell",
+    "teamcity-registration-open": "cannot_tell",
+    "teamcity-setup-open": "cannot_tell"
    }
   },
   "note": "TeamCity 2026.3.1, with an administrator, starting again"

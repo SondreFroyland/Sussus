@@ -289,8 +289,9 @@
   },
   "checks": {
    "": {
-    "forgejo-setup-open": "safe",
-    "forgejo-no-user": "setup"
+    "forgejo-no-user": "setup",
+    "forgejo-registration-open": "not_applicable",
+    "forgejo-setup-open": "safe"
    }
   },
   "note": "Forgejo 17.0.5, registration open and its only user is private: it says that it has none"

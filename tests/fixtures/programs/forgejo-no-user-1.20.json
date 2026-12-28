@@ -305,8 +305,9 @@
   },
   "checks": {
    "": {
-    "forgejo-setup-open": "safe",
-    "forgejo-no-user": "setup"
+    "forgejo-no-user": "setup",
+    "forgejo-registration-open": "not_applicable",
+    "forgejo-setup-open": "safe"
    }
   },
   "note": "Forgejo 1.20.6, INSTALL_LOCK=true given in the environment: no user, registration open"

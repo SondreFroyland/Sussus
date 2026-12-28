@@ -143,6 +143,7 @@
   },
   "checks": {
    "": {
+    "gogs-registration-open": "not_applicable",
     "gogs-setup-open": "setup"
    }
   },

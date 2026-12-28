@@ -382,9 +382,11 @@
   },
   "checks": {
    "": {
+    "wordpress-registration-open": "not_applicable",
     "wordpress-setup-open": "setup"
    },
    "wp-f.p3a.test": {
+    "wordpress-registration-open": "not_applicable",
     "wordpress-setup-open": "setup"
    }
   },

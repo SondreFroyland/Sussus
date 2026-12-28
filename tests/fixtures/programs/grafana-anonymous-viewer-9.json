@@ -172,7 +172,8 @@
   "checks": {
    "": {
     "grafana-anonymous-admin": "safe",
-    "grafana-anonymous-read": "open"
+    "grafana-anonymous-read": "open",
+    "grafana-registration-open": "safe"
    }
   },
   "note": "Grafana 9.5.2, anonymous access on with the role Viewer"

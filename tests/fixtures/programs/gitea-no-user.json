@@ -341,8 +341,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "safe",
-    "gitea-no-user": "setup"
+    "gitea-no-user": "setup",
+    "gitea-registration-open": "not_applicable",
+    "gitea-setup-open": "safe"
    }
   },
   "note": "Gitea 28.5.0, INSTALL_LOCK=true given in the environment: no user, registration open"

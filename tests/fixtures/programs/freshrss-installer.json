@@ -205,8 +205,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "setup",
-    "freshrss-no-login": "not_applicable"
+    "freshrss-no-login": "not_applicable",
+    "freshrss-public-read": "not_applicable",
+    "freshrss-registration-open": "not_applicable",
+    "freshrss-setup-open": "setup"
    }
   },
   "note": "FreshRSS, newest image just started: installer"

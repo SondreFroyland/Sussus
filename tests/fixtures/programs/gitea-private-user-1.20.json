@@ -305,8 +305,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "safe",
-    "gitea-no-user": "setup"
+    "gitea-no-user": "setup",
+    "gitea-registration-open": "not_applicable",
+    "gitea-setup-open": "safe"
    }
   },
   "note": "Gitea 1.20.0, registration open and its only user is private: it says that it has none"

@@ -423,7 +423,9 @@
   },
   "checks": {
    "": {
-    "superset-public-admin": "open"
+    "superset-public-admin": "open",
+    "superset-public-rights": "not_applicable",
+    "superset-registration-open": "not_applicable"
    }
   },
   "note": "Superset 6.1, the role Public has every right"

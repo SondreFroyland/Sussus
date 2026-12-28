@@ -185,8 +185,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "setup",
-    "freshrss-no-login": "not_applicable"
+    "freshrss-no-login": "not_applicable",
+    "freshrss-public-read": "not_applicable",
+    "freshrss-registration-open": "not_applicable",
+    "freshrss-setup-open": "setup"
    }
   },
   "note": "FreshRSS 1.23.0, image just started: installer"

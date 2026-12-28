@@ -151,7 +151,8 @@
   },
   "checks": {
    "": {
-    "node-red-no-login": "open"
+    "node-red-no-login": "open",
+    "node-red-public-read": "not_applicable"
    }
   },
   "note": "Node-RED 5.0.12 as shipped: no login."

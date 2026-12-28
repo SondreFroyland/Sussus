@@ -283,8 +283,9 @@
   },
   "checks": {
    "": {
-    "teamcity-setup-open": "cannot_tell",
-    "teamcity-guest-login": "cannot_tell"
+    "teamcity-guest-login": "cannot_tell",
+    "teamcity-registration-open": "cannot_tell",
+    "teamcity-setup-open": "cannot_tell"
    }
   },
   "note": "TeamCity 2022.10.2 half-way through its first start, at the licence agreement"

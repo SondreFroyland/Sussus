@@ -143,8 +143,9 @@
   },
   "checks": {
    "": {
-    "forgejo-setup-open": "setup",
-    "forgejo-no-user": "not_applicable"
+    "forgejo-no-user": "not_applicable",
+    "forgejo-registration-open": "not_applicable",
+    "forgejo-setup-open": "setup"
    }
   },
   "note": "Forgejo 17.0.5, installation page never submitted"

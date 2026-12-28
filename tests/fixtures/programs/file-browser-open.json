@@ -167,7 +167,8 @@
   },
   "checks": {
    "": {
-    "file-browser-no-login": "open"
+    "file-browser-no-login": "open",
+    "file-browser-registration-open": "not_applicable"
    }
   },
   "note": "File Browser 2.63.23 started with --noauth."

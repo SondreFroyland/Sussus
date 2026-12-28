@@ -1,0 +1,52 @@
+id: gitea-registration-open
+program: Gitea
+name: Anyone can ask for an account in Gitea
+severity: info
+description: >-
+  Gitea lets visitors ask for a new account, with a form or with an OpenID, an old way to log in
+  through another website. An account can see what is open to all users, make repositories of its
+  own, and run jobs on an Actions runner that the whole server shares. Gitea can still ask an
+  administrator or an e-mail to approve it, which the page does not show. Its container image leaves
+  the form open unless you close it.
+remediation: >-
+  If it is not meant that way, set DISABLE_REGISTRATION = true under [service] and
+  ENABLE_OPENID_SIGNUP = false under [openid] in app.ini, and restart. The first one closes the form
+  only. Older versions turned OpenID on when they were installed. For the container the same two are
+  GITEA__service__DISABLE_REGISTRATION=true and GITEA__openid__ENABLE_OPENID_SIGNUP=false. Look
+  through the list of users.
+references:
+  - https://docs.gitea.com/administration/config-cheat-sheet
+nb:
+  name: Hvem som helst kan be om en konto i Gitea
+  description: >-
+    Gitea lar besøkende be om en ny konto, med et skjema eller med en OpenID, en gammel måte å logge
+    inn på via et annet nettsted. En konto kan se det som er åpent for alle brukere, lage egne
+    repoer og kjøre jobber på en Actions-runner som hele serveren deler. Gitea kan likevel kreve
+    godkjenning av en administrator eller på e-post, og det viser ikke siden. Containeren til Gitea
+    lar skjemaet stå åpent til du stenger det.
+  remediation: >-
+    Er det ikke meningen, setter du DISABLE_REGISTRATION = true under [service] og
+    ENABLE_OPENID_SIGNUP = false under [openid] i app.ini, og starter på nytt. Den første stenger
+    bare skjemaet. Eldre versjoner slo på OpenID da de ble installert. For containeren er det
+    GITEA__service__DISABLE_REGISTRATION=true og GITEA__openid__ENABLE_OPENID_SIGNUP=false. Se
+    gjennom listen over brukere.
+access: sign_up
+summary: Gitea lets a visitor ask for an account.
+# The second path only leads on, to the login with an OpenID, when that can make an account.
+ask: [/user/sign_up, /user/openid/register]
+weak:
+  - any
+  - [all, [status, 200], [has, body, window.config], [has, body, 'name="retype"']]
+  - - at
+    - /user/openid/register
+    - [all, [status, 302, 303], [re, location, "/user/login/openid$"]]
+# With a login through another service, that service may let anyone in: cannot tell.
+# Gitea 1.20 and older do not show such a login here, and are taken for closed.
+safe:
+  - all
+  - [status, 200]
+  - [has, body, window.config]
+  - [not, [has, body, 'name="retype"']]
+  - [not, [has, body, /user/oauth2/]]
+  - [at, /user/openid/register, [status, 403, 404]]
+unless: [gitea-setup-open, gitea-no-user]

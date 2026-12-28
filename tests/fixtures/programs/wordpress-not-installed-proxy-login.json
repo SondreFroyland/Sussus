@@ -188,6 +188,7 @@
   },
   "checks": {
    "": {
+    "wordpress-registration-open": "not_asked",
     "wordpress-setup-open": "cannot_tell"
    }
   },

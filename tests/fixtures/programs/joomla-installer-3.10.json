@@ -297,6 +297,7 @@
   },
   "checks": {
    "": {
+    "joomla-registration-open": "not_applicable",
     "joomla-setup-open": "setup"
    }
   },

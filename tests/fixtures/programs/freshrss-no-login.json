@@ -261,8 +261,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "safe",
-    "freshrss-no-login": "open"
+    "freshrss-no-login": "open",
+    "freshrss-public-read": "not_applicable",
+    "freshrss-registration-open": "not_applicable",
+    "freshrss-setup-open": "safe"
    }
   },
   "note": "FreshRSS, newest: installed, login set to none"

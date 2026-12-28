@@ -147,7 +147,8 @@
   },
   "checks": {
    "": {
-    "node-red-no-login": "safe"
+    "node-red-no-login": "safe",
+    "node-red-public-read": "safe"
    }
   },
   "note": "Node-RED 5.0.12 with adminAuth: the editor asks for a login."

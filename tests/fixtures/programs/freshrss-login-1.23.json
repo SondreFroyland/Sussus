@@ -189,8 +189,10 @@
   },
   "checks": {
    "": {
-    "freshrss-setup-open": "safe",
-    "freshrss-no-login": "safe"
+    "freshrss-no-login": "safe",
+    "freshrss-public-read": "safe",
+    "freshrss-registration-open": "safe",
+    "freshrss-setup-open": "safe"
    }
   },
   "note": "FreshRSS 1.23.0: installed, login by form"

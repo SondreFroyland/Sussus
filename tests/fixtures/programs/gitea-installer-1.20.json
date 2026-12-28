@@ -151,8 +151,9 @@
   },
   "checks": {
    "": {
-    "gitea-setup-open": "setup",
-    "gitea-no-user": "not_applicable"
+    "gitea-no-user": "not_applicable",
+    "gitea-registration-open": "not_applicable",
+    "gitea-setup-open": "setup"
    }
   },
   "note": "Gitea 1.20.0, installation page never submitted"

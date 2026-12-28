@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +24,7 @@ from sussus.findings.models import Finding, Severity
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.diff import (
     Change,
+    DiffEntry,
     DiffResult,
     ScanSnapshot,
     diff_scans,
@@ -58,6 +59,8 @@ from sussus.ssh.windows import NEEDED
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
+from sussus.watch.compare import decided_by, told_before, told_by
+from sussus.watch.steps import thing
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -246,7 +249,7 @@ def remove_schedule(path: Path, identity: dict[str, str]) -> Schedule:
 class RunResult:
     notice: notice.Notice
     refused: str | None = None
-    shown: bool = False  # the desktop notification was shown
+    shown: bool | None = None  # the desktop notification; None: none was to be shown
     written: bool = False  # the notice was written to notices.jsonl
     lines: list[str] = field(default_factory=list)
     held_back: list[str] | None = None  # None: the run did not get as far as its notice
@@ -347,12 +350,17 @@ def _unfinished(
 
 
 def _news(
-    store: EngagementStore, engagement_id: str, name: str, diff: DiffResult, new: ScanSnapshot
+    store: EngagementStore,
+    engagement_id: str,
+    name: str,
+    diff: DiffResult,
+    new: ScanSnapshot,
+    judged_by: dict[str, str] | None = None,
 ) -> tuple[list[Finding], list[str]]:
     """The findings to tell, and the ids of those held back: a login that read less than an
     earlier one makes findings appear that may not be news. They are asked about again in the
     next run, against the last run that did not hold them back, so that a poor night delays
-    news and does not lose it."""
+    news and does not lose it. ``judged_by`` gets the run that had the answer, by finding id."""
     again = set(store.scan_info(diff.old.id).get(HELD_BACK) or ())
     asked = [
         e.finding
@@ -377,8 +385,60 @@ def _news(
         for f in left:
             if answer := _standing(f, new, views[f.host], held, due):
                 standing[f.id] = answer
+                if judged_by is not None:
+                    judged_by[f.id] = scan_id
     told = [f for f in asked if standing.get(f.id, "news") == "news"]
     return told, [f.id for f in asked if standing.get(f.id) == "held"]
+
+
+def _known(diff: DiffResult, news: list[Finding], held: list[str]) -> list[DiffEntry]:
+    """The new scan's findings that are no news, and not held back either."""
+    other = {f.id for f in news} | set(held)
+    return [
+        entry
+        for entry in diff.entries
+        if entry.change in (Change.NEW, Change.UNCHANGED) and entry.finding.id not in other
+    ]
+
+
+def _urgency(
+    store: EngagementStore,
+    engagement_id: str,
+    diff: DiffResult,
+    new: ScanSnapshot,
+    news: list[Finding],
+    known: list[DiffEntry],
+    judged_by: Mapping[str, str],
+) -> notice.Urgency:
+    """What was told of the new scan's findings until now (docs/new-cves.md section 5)."""
+    scans = [scan.id for scan in store.scans(engagement_id)]
+    infos = {scan_id: store.scan_info(scan_id) for scan_id in scans}
+    # A run that died before its notice told nobody anything, and no run told what it held back.
+    untold = {i: info[HELD_BACK] for i, info in infos.items() if HELD_BACK in info}
+    last = diff.old.id
+    told = {last: told_before(store, engagement_id, last, new, untold)}
+    now = told_by(store, new.scan.id)
+    before, compared = dict(told[last][0]), set(told[last][1])
+    absent = set()
+    for entry in known:
+        if entry.previous is None:
+            absent.add(entry.finding.id)
+        elif (was := thing(entry.previous)) != (what := thing(entry.finding)):
+            before[what] = before.get(was, {}) | before.get(what, {})  # it got another id
+    # The last run could not tell of these, because its login failed for example: what was
+    # told since the run that could counts.
+    for finding in [*news, *(entry.finding for entry in known if entry.previous is None)]:
+        run = judged_by.get(finding.id, scans[0])
+        if run == last:
+            continue
+        if run not in told:
+            told[run] = told_before(store, engagement_id, run, new, untold)
+        what, (steps, by_watch) = thing(finding), told[run]
+        before[what] = steps.get(what) or (now.get(what, {}) if finding.id in absent else {})
+        if what in by_watch:
+            compared.add(what)
+    kept = "matching" in infos[last]
+    return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept)
 
 
 def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:
@@ -586,7 +646,9 @@ def _compare(
         unfinished = _unfinished(store, eng.info.id, schedule.name, previous, scan_id)
         held: list[str] = []
         if old is not None and comparison is not None:
-            news, held = _news(store, eng.info.id, schedule.name, comparison, new)
+            judged_by: dict[str, str] = {}
+            news, held = _news(store, eng.info.id, schedule.name, comparison, new, judged_by)
+            known = _known(comparison, news, held)
             notice.changes(
                 result.notice,
                 news,
@@ -594,6 +656,8 @@ def _compare(
                 new.hosts,
                 store.active_triage(started.date()),
                 schedule.notify.min_severity,
+                _urgency(store, eng.info.id, comparison, new, news, known, judged_by),
+                [entry.finding for entry in known],
             )
         result.held_back = held
         incomplete = _not_to_the_end(store, new)

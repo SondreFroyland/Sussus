@@ -1,0 +1,37 @@
+id: calibre-web-public-library
+program: Calibre-Web
+name: Anyone can look through the library in Calibre-Web
+severity: info
+description: >-
+  Calibre-Web shows its books to visitors who are not logged in. What they can do follows the rights
+  of the user "Guest": as it is delivered, they see which books there are, but cannot read or
+  download them. This can be meant that way.
+remediation: >-
+  If it is not meant that way, turn off "Enable Anonymous Browsing" under Admin, Edit Basic
+  Configuration, Feature Configuration. If it is, check what the user "Guest" may do.
+references:
+  - https://github.com/janeczku/calibre-web/wiki/Configuration
+nb:
+  name: Hvem som helst kan se gjennom biblioteket i Calibre-Web
+  description: >-
+    Calibre-Web viser bøkene sine til besøkende som ikke er logget inn. Hva de kan gjøre, følger
+    rettighetene til brukeren "Guest": slik det leveres, ser de hvilke bøker som finnes, men kan
+    ikke lese eller laste dem ned. Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, slår du av "Enable Anonymous Browsing" under Admin, Edit Basic
+    Configuration, Feature Configuration. Er det meningen, sjekker du hva brukeren "Guest" har lov
+    til.
+access: public
+summary: Calibre-Web shows its library to a visitor who is not logged in.
+# "newest" is the list of books, in any language and under any title of its own.
+weak:
+  - all
+  - [status, 200]
+  - [has, body, '<body class="newest ']
+  - [has, body, 'id="top_user"']
+  - [not, [has, body, 'id="logout"']]
+# A login page with the menu "top_user" is that of a server where guests are let in, but which has
+# lost its library.
+safe: [all, [status, 200], [has, body, '<body class="login '], [not, [has, body, 'id="top_user"']]]
+unless: [calibre-web-setup-open]
+secret: true

@@ -38,6 +38,9 @@ class ScanTarget:
 
 class Scanner(Protocol):
     engine: Literal["nmap", "connect"]
+    # The TCP ports every host of the scan is asked on ("1,3-4,6-7"), "" until a host has
+    # been scanned: what "top-1000" stands for is the engine's to say.
+    tcp_ports: str
 
     def describe(self) -> str:
         """One line for the report and audit log: engine, version, scan type."""

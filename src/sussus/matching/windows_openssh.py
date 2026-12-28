@@ -27,7 +27,7 @@ from sussus.findings.models import (
     Reference,
     Severity,
 )
-from sussus.matching.distro import _rate
+from sussus.matching.distro import rate
 from sussus.matching.windows import VIA_PLUGIN_ID, Release, releases_for
 from sussus.matching.windows_host import host_release
 from sussus.matching.windows_missing import (
@@ -146,7 +146,7 @@ def _finding(
     cves = [] if github else _ranked(data.db, _listed(data, releases, arch))
     exploited = [c for c in cves if data.db.kev(c) is not None]
     shown = f"{version[0]}.{version[1]}"
-    rating = _rate(data.db, cves)
+    rating = rate(data.db, cves)
     unrated = not cves or rating.severity is Severity.UNRATED
     # Windows cannot replace the file while the service runs (docs/data-sources.md, "Windows over
     # SSH"): the update then waits for a restart of the host, and one of the service is not enough.

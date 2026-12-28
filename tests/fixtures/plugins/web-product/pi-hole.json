@@ -1,0 +1,101 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.43",
+ "hostname": null,
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "lighttpd",
+  "version": "1.4.59",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 403 Forbidden Server: lighttpd/1.4.59",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:lighttpd:lighttpd:1.4.59:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.43/",
+    "status": 403,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pgo8IURPQ1RZUEUgaHRtbCBQVUJMSUMgIi0vL1czQy8vRFREIFhIVE1MIDEuMCBUcmFuc2l0aW9uYWwvL0VOIgogICAgICAgICAiaHR0cDovL3d3dy53My5vcmcvVFIveGh0bWwxL0RURC94aHRtbDEtdHJhbnNpdGlvbmFsLmR0ZCI+CjxodG1sIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hodG1sIiB4bWw6bGFuZz0iZW4iIGxhbmc9ImVuIj4KIDxoZWFkPgogIDx0aXRsZT40MDMgRm9yYmlkZGVuPC90aXRsZT4KIDwvaGVhZD4KIDxib2R5PgogIDxoMT40MDMgRm9yYmlkZGVuPC9oMT4KIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.43/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "341"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:04:58 GMT"
+     ],
+     [
+      "server",
+      "lighttpd/1.4.59"
+     ]
+    ],
+    "body": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pgo8IURPQ1RZUEUgaHRtbCBQVUJMSUMgIi0vL1czQy8vRFREIFhIVE1MIDEuMCBUcmFuc2l0aW9uYWwvL0VOIgogICAgICAgICAiaHR0cDovL3d3dy53My5vcmcvVFIveGh0bWwxL0RURC94aHRtbDEtdHJhbnNpdGlvbmFsLmR0ZCI+CjxodG1sIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hodG1sIiB4bWw6bGFuZz0iZW4iIGxhbmc9ImVuIj4KIDxoZWFkPgogIDx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KIDwvaGVhZD4KIDxib2R5PgogIDxoMT40MDQgTm90IEZvdW5kPC9oMT4KIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "pihole/pihole:2023.03.1 answers 403 on / and shows nothing of itself there"
+ }
+}

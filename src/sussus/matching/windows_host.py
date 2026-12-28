@@ -188,20 +188,33 @@ def support_cycles(product: EolProduct, release: Release, edition: str) -> list[
     return []
 
 
-def has_esu(line: UpdateLine, cycle: EolRelease, revision: int) -> bool | None:
+def has_esu(
+    line: UpdateLine, cycle: EolRelease, revision: int, read: datetime | None = None
+) -> bool | None:
     """Whether a host has a monthly update from after the end of support: only Extended
-    Security Updates bring one. None when the data has no such update."""
+    Security Updates bring one. None when the data has no such update, or none from before
+    the month the host was ``read`` in: it could not have one then."""
     ended = cycle.eol_from[:7]
     last = max((m.revision for m in line.ordinary if m.month <= ended), default=0)
-    later = [m.revision for m in line.ordinary if m.month > ended and m.revision > last]
-    return revision >= min(later) if later else None
+    later = [m for m in line.ordinary if m.month > ended and m.revision > last]
+    if later and revision >= min(m.revision for m in later):
+        return True
+    if read is not None:
+        month = f"{read.astimezone(UTC):%Y-%m}"
+        later = [m for m in later if m.month < month]
+    return False if later else None
 
 
 def host_findings(
-    db: VulnDb, result: SshHostResult, now: datetime, line: UpdateLine | None = None
+    db: VulnDb,
+    result: SshHostResult,
+    now: datetime,
+    line: UpdateLine | None = None,
+    read: datetime | None = None,
 ) -> HostMatch:
     """End of support for one logged-in Windows host. ``line``: Microsoft's updates of the
-    release, when the database has them, which show whether the host has ESU."""
+    release, when the database has them, which show whether the host has ESU. ``read``: when
+    the host was logged in to, for a scan that is matched long afterwards."""
     match = HostMatch(eol_checked=False)
     info = result.windows
     if info is None:
@@ -237,7 +250,7 @@ def host_findings(
     name = edition_name(info)
     extended = _date(cycle.eoes_from)
     sold = extended is not None and extended >= today
-    esu = has_esu(line, cycle, info.revision) if sold and line and info.revision else None
+    esu = has_esu(line, cycle, info.revision, read) if sold and line and info.revision else None
     match.esu = esu if sold else False
     if esu:
         match.notes.append(

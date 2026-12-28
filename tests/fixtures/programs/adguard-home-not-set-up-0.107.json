@@ -1,0 +1,102 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.10",
+ "hostnames": [],
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 302 Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.10:3000/",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install.html"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:02:55 GMT"
+     ],
+     [
+      "content-length",
+      "36"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwuaHRtbCI+Rm91bmQ8L2E+LgoK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.10:3000/favicon.ico",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/install.html"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:02:55 GMT"
+     ],
+     [
+      "content-length",
+      "36"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2luc3RhbGwuaHRtbCI+Rm91bmQ8L2E+LgoK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": []
+  },
+  "checks": {},
+  "note": "AdGuard Home 0.107.52 just started, its installer never finished."
+ }
+}

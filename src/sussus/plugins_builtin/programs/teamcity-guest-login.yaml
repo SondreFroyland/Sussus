@@ -1,0 +1,46 @@
+id: teamcity-guest-login
+program: TeamCity
+name: TeamCity lets guests in without a password
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+cwe: [CWE-306]
+description: >-
+  TeamCity's login page offers to log in as a guest, without a password. A guest can see the
+  projects and their builds, with build logs and finished files. That is every project, unless
+  per-project permissions are on and the guest was given less. Such files and logs can hold source
+  code and passwords. JetBrains advises against guest login on a server that is open to the
+  internet.
+remediation: >-
+  Turn off "Allow login as guest user" under Admin, Authentication, unless everything in TeamCity is
+  meant to be public. To give guests only some of the projects, turn on "Enable per-project
+  permissions" on the same page (in newer versions it cannot be turned off again), and then change
+  the roles of the guest user.
+references:
+  - https://www.jetbrains.com/help/teamcity/guest-user.html
+  - https://www.jetbrains.com/help/teamcity/enabling-guest-login.html
+  - https://www.jetbrains.com/help/teamcity/security-notes.html
+nb:
+  name: TeamCity slipper inn gjester uten passord
+  description: >-
+    Innloggingssiden til TeamCity tilbyr innlogging som gjest, uten passord. En gjest kan se
+    prosjektene og byggene i dem, med byggelogger og ferdige filer. Det gjelder alle prosjekter, med
+    mindre tilgang styres per prosjekt og gjesten har fått mindre. Slike filer og logger kan
+    inneholde kildekode og passord. JetBrains fraråder gjesteinnlogging på en server som er åpen mot
+    internett.
+  remediation: >-
+    Slå av "Allow login as guest user" under Admin, Authentication, med mindre alt i TeamCity skal
+    være offentlig. Skal gjester bare se noen av prosjektene, slår du på "Enable per-project
+    permissions" på samme side (i nyere versjoner kan det ikke slås av igjen) og endrer deretter
+    rollene til gjestebrukeren.
+access: open
+summary: TeamCity's login page offers to log in as a guest.
+# The link itself is never followed: it logs in.
+ask: /login.html
+weak: [all, [status, 200], [re, body, 'href="[^"<>]{0,200}/guestLogin\.html']]
+safe:
+  - all
+  - [status, 200]
+  - [has, title, Log in to TeamCity]
+  - [not, [has, body, guestLogin]]
+unless: [teamcity-setup-open]
+after_refusal: true

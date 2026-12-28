@@ -341,8 +341,6 @@ RDP_XRDP = (
         ),
         ("Security layer CredSSP (NLA): SUCCESS RDP Protocol Version: RDP 5.x", None, ""),
         ("Security layer CredSSP (NLA): SUCCESS CredSSP with Early User Auth: SUCCESS", None, ""),
-        ("Security layer", None, ""),
-        ("", None, ""),
     ],
 )
 async def test_rdp_layers(text: str, confidence: Confidence | None, contains: str) -> None:
@@ -353,6 +351,28 @@ async def test_rdp_layers(text: str, confidence: Confidence | None, contains: st
     else:
         [obs] = observations
         assert obs.confidence is confidence and contains in obs.summary
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (None, "rdp-enum-encryption printed nothing"),
+        ("", "rdp-enum-encryption printed nothing"),
+        ("Security layer", "(no protocol accepted)"),
+        ("Security layer RDP Encryption level: Unknown", "(no protocol accepted)"),
+        ("Security layer RDSTLS: SUCCESS", "(RDSTLS: SUCCESS)"),
+        ("Security layer CredSSP (NLA): Unknown", "(CredSSP (NLA): Unknown)"),
+        # CredSSP itself was refused: not the answer of a server that asks for NLA.
+        ("Security layer CredSSP with Early User Auth: SUCCESS", "(CredSSP with Early User Auth"),
+        ("Security layer CredSSP (NLA): SUCCESS SSL: Unknown", "SSL: Unknown)"),
+    ],
+)
+async def test_rdp_table_that_shows_neither_state_is_no_result(text: str | None, said: str) -> None:
+    ctx = nse_ctx("rdp-no-nla", 3389, "ms-wbt-server", "rdp-enum-encryption", text)
+    with pytest.raises(NoResult) as raised:
+        await PLUGINS["rdp-no-nla"].run(ctx)
+    ctx.finish()  # and no connection of its own
+    assert said in raised.value.detail
 
 
 RDP = module("rdp-no-nla")
@@ -405,22 +425,6 @@ def test_rdp_request_is_the_documented_one() -> None:
             "standard RDP security only",
         ),
         (CONFIRM_HYBRID_REQUIRED, None, ""),
-        (bytes.fromhex("030000130ed000000000000300080001000000"), None, ""),  # SSL_REQUIRED
-        (bytes.fromhex("030000130ed000000000000200080002000000"), None, ""),  # HYBRID selected
-        (bytes.fromhex("030000130ed000000000000200080008000000"), None, ""),  # HYBRID_EX
-        (bytes.fromhex("030000130ee000000000000200080001000000"), None, ""),  # CR, not CC
-        (bytes.fromhex("030000130ed000000000000400080001000000"), None, ""),  # unknown type
-        (bytes.fromhex("030000130ed000000000000200090001000000"), None, ""),  # length 9
-        (bytes.fromhex("030000130fd000000000000200080001000000"), None, ""),  # LI 15
-        (bytes.fromhex("020000130ed000000000000200080001000000"), None, ""),  # TPKT version 2
-        (bytes.fromhex("030100130ed000000000000200080001000000"), None, ""),  # reserved set
-        (bytes.fromhex("030000140ed00000000000020008000100000000"), None, ""),  # LI vs length
-        (bytes.fromhex("030000130ed0000000000002000800010000"), None, ""),  # truncated body
-        (bytes.fromhex("0300ffff"), None, ""),  # length beyond the cap: body never read
-        (bytes.fromhex("03000005"), None, ""),  # length too short
-        (b"SSH-2.0-OpenSSH\r\n"[:4], None, ""),  # not TPKT
-        (b"\x03\x00", None, ""),  # connection closed
-        (b"", None, ""),
     ],
 )
 async def test_rdp_x224_fallback(
@@ -436,9 +440,54 @@ async def test_rdp_x224_fallback(
         assert obs.confidence is confidence and contains in obs.summary
 
 
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [
+        (b"", "closed the connection or did not answer"),
+        # The failure codes that do not ask for CredSSP (MS-RDPBCGR 2.2.1.2.2).
+        ("030000130ed000000000000300080001000000", "code 1 (SSL_REQUIRED_BY_SERVER)"),
+        ("030000130ed000000000000300080003000000", "code 3 (SSL_CERT_NOT_ON_SERVER)"),
+        ("030000130ed000000000000300080004000000", "code 4 (INCONSISTENT_FLAGS)"),
+        (
+            "030000130ed000000000000300080006000000",
+            "code 6 (SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER)",
+        ),
+        ("030000130ed000000000000300080007000000", "code 7 (ENTRA_AUTH_REQUIRED_BY_SERVER)"),
+        ("030000130ed000000000000300080000000000", "code 0 (not a documented code)"),
+        ("030000130ed0000000000003000800ffffffff", "not a documented code"),
+        # A protocol the request did not offer.
+        ("030000130ed000000000000200080002000000", "selected protocol 0x00000002"),  # HYBRID
+        ("030000130ed000000000000200080008000000", "selected protocol 0x00000008"),  # HYBRID_EX
+        # Not a well-formed confirm.
+        ("030000130ee000000000000200080001000000", "starts 03 00 00 13 0e e0 00 00"),  # CR, not CC
+        ("030000130ed000000000000400080001000000", "not a readable"),  # unknown type
+        ("030000130ed000000000000500080005000000", "not a readable"),  # unknown type, value 5
+        ("030000130ed000000000000200090001000000", "not a readable"),  # length 9
+        ("030000130ed000000000000300090005000000", "not a readable"),  # length 9, code 5
+        ("030000130fd000000000000200080001000000", "not a readable"),  # LI 15
+        ("020000130ed000000000000200080001000000", "not a readable"),  # TPKT version 2
+        ("030100130ed000000000000200080001000000", "not a readable"),  # reserved set
+        ("030000140ed00000000000020008000100000000", "not a readable"),  # LI vs length
+        ("030000130ed0000000000002000800010000", "not a readable"),  # truncated body
+        ("0300ffff", "not a readable"),  # length beyond the cap: body never read
+        ("03000005", "not a readable"),  # length too short
+        (b"SSH-2.0-OpenSSH\r\n"[:4], "starts 53 53 48 2d"),  # not TPKT
+        (b"\x03\x00", "starts 03 00)"),  # connection closed inside the header
+    ],
+)
+async def test_rdp_answer_that_shows_neither_state_is_no_result(
+    reply: bytes | str, said: str
+) -> None:
+    ctx = rdp_fallback_ctx(bytes.fromhex(reply) if isinstance(reply, str) else reply)
+    with pytest.raises(NoResult) as raised:
+        await PLUGINS["rdp-no-nla"].run(ctx)
+    ctx.finish()
+    assert said in raised.value.detail
+
+
 async def test_rdp_fallback_only_when_the_script_table_is_missing() -> None:
-    # Empty output (script did not run) and a real table never open a connection.
-    for text in (None, "", RDP_XRDP, "Security layer", "Security layer CredSSP (NLA): SUCCESS"):
+    # A real table never opens a connection (empty output: the test for tables above).
+    for text in (RDP_XRDP, "Security layer CredSSP (NLA): SUCCESS"):
         ctx = nse_ctx("rdp-no-nla", 3389, "ms-wbt-server", "rdp-enum-encryption", text)
         await PLUGINS["rdp-no-nla"].run(ctx)
         ctx.finish()

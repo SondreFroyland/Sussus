@@ -1,0 +1,47 @@
+id: prowlarr-no-login
+program: Prowlarr
+name: Prowlarr asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Prowlarr opens without a login. Its pages hand out the API key, and with it anyone can read and
+  change every setting and set a login of their own. Prowlarr also holds the accounts for the
+  indexers it searches and the API keys of the programs it serves; version 1.8.6 hands out those
+  keys as well. A new Prowlarr is open like this until someone chooses a login. It looks the same
+  when a login is asked for on other networks only ("Disabled for Local Addresses"), or when a
+  proxy is meant to ask for it ("External") and was passed by.
+remediation: >-
+  Under Settings, General, Security, set Authentication to Forms (Login Page) and Authentication
+  Required to Enabled. Then choose Reset API Key there, since others can have read the old one.
+  Programs that use the key need the new one. If a proxy asks for the login, let nothing but the
+  proxy reach Prowlarr's own port.
+references:
+  - https://wiki.servarr.com/prowlarr/faq#forced-authentication
+nb:
+  name: Prowlarr ber ikke om innlogging
+  description: >-
+    Prowlarr åpner uten innlogging. Sidene gir fra seg API-nøkkelen, og med den kan hvem som
+    helst lese og endre alle innstillinger og lage sin egen innlogging. Prowlarr har også
+    kontoene til indekserne det søker i, og API-nøklene til programmene det betjener; versjon
+    1.8.6 gir fra seg de nøklene også. Et nytt Prowlarr står åpent slik til noen velger en
+    innlogging. Det ser likt ut når innlogging bare kreves på andre nettverk ("Disabled for
+    Local Addresses"), eller når en proxy skulle ha bedt om den ("External") og er omgått.
+  remediation: >-
+    Under Settings, General, Security: sett Authentication til Forms (Login Page) og Authentication
+    Required til Enabled. Velg deretter Reset API Key samme sted, for andre kan ha lest den gamle
+    nøkkelen. Programmer som bruker nøkkelen, må få den nye. Hvis en proxy står for innloggingen, må
+    bare proxyen nå porten til Prowlarr.
+access: open
+summary: Prowlarr opened its own pages without a login.
+# The login page has another title. Older versions have window.Prowlarr in a file of its own.
+weak:
+  - all
+  - [status, 200]
+  - [has, body, "<title>Prowlarr</title>"]
+  - [any, [has, body, "window.Prowlarr = {"], [has, body, '/initialize.js"']]
+# The login page, or Basic.
+safe:
+  - any
+  - [redirect, '/login(\?|$)']
+  - [all, [status, 401], [hasi, www-authenticate, 'realm="prowlarr"']]

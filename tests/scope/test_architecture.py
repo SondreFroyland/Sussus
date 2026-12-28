@@ -175,7 +175,7 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # The db-sync client reaches a fixed list of public data hosts with GET
     # only; it cannot be pointed at a scan target.
     "sussus.net.sync_client": frozenset(
-        {"Download", "SyncClient", "SyncHttpError", "SyncResponse"}
+        {"Download", "SyncClient", "SyncHttpError", "SyncNotModified", "SyncResponse"}
     ),
     "sussus.net.nmap": frozenset(
         {
@@ -195,9 +195,10 @@ COMPOSITION_ROOT_NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"DryRunBackend", "LiveBackend"}),
 }
 # Not backends, but still for the composition root only: ``find_nmap`` starts
-# a process ("nmap --version") to learn what is installed.
+# a process ("nmap --version") to learn what is installed, and ``list_top_ports`` one
+# without a target, to learn which ports "top-1000" is.
 COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
-    "sussus.net.nmap": frozenset({"find_nmap"}),
+    "sussus.net.nmap": frozenset({"find_nmap", "list_top_ports"}),
     # The web UI's listener (127.0.0.1 only) and the browser launcher: started
     # by the CLI, never by code that handles requests.
     "sussus.net.ui_server": frozenset({"UiServer", "open_browser"}),
@@ -215,7 +216,14 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     # Local processes only, never toward a target; service.schedule gets the notifier
     # as a callable from the CLI.
     "sussus.net.desktop": frozenset(
-        {"desktop_notice", "on_wsl", "register_task", "task_arguments"}
+        {
+            "desktop_notice",
+            "on_wsl",
+            "register_task",
+            "shell_line",
+            "task_arguments",
+            "windows_line",
+        }
     ),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies
@@ -634,6 +642,22 @@ def test_the_scan_covers_the_package_and_the_composition_roots_exist() -> None:
     assert not any(_is_net(module) for module in scanned)
     # A root that no longer exists is a permission nobody is looking at.
     assert scanned >= COMPOSITION_ROOTS
+
+
+def test_comparing_stored_scans_names_nothing_from_net() -> None:
+    """``sussus watch`` reads two local databases (docs/new-cves.md section 8): it has no
+    scope guard and no confirmation, so it may not even name what could contact a host."""
+    files = [n for n in _scanned_files() if n.startswith("watch/") or n == "service/watch.py"]
+    assert len(files) >= 5
+    for name in files:
+        tree = ast.parse((PACKAGE_ROOT / name).read_text(encoding="utf-8"))
+        modules = {
+            alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import | ast.ImportFrom)
+            for alias in node.names
+        }
+        assert not any(_is_net(module) for module in modules), name
 
 
 def _offered_net_names() -> list[tuple[str, str]]:

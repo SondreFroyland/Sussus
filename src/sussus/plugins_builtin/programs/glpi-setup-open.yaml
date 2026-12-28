@@ -1,0 +1,50 @@
+id: glpi-setup-open
+program: GLPI
+name: GLPI's set-up looks unfinished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  GLPI says that it is not set up and sends visitors to its installer. The first one to go through
+  it chooses the database, which can be their own on another machine, and can then log in as
+  administrator with a published name and password. A new server holds nothing yet. One that was in
+  use also ends up here if it loses the file config_db.php. If the file install/install.php is gone,
+  nobody can go through the installer, though newer versions still link to it.
+remediation: >-
+  Finish the installation, change the passwords of the four users it creates (glpi, tech, normal and
+  post-only), and remove the file install/install.php. If the server was in use, restore
+  config_db.php instead. If it is not in use, remove it.
+references:
+  - https://glpi-install.readthedocs.io/en/latest/install/wizard.html
+nb:
+  name: Oppsettet av GLPI ser ikke ut til å være fullført
+  description: >-
+    GLPI sier at det ikke er satt opp, og sender besøkende til installasjonsprogrammet. Den første
+    som går gjennom det, velger databasen, som kan være en egen på en annen maskin, og kan så logge
+    inn som administrator med et offentlig kjent navn og passord. En ny server har ingenting i seg
+    ennå. En som var i bruk, havner også her hvis den mister filen config_db.php. Er filen
+    install/install.php borte, kan ingen gå gjennom installasjonsprogrammet, selv om nyere versjoner
+    fortsatt lenker til det.
+  remediation: >-
+    Fullfør installasjonen, bytt passordene til de fire brukerne den oppretter (glpi, tech, normal
+    og post-only), og fjern filen install/install.php. Var serveren i bruk, gjenoppretter du
+    config_db.php i stedet. Fjern den hvis den ikke er i bruk.
+access: setup
+summary: GLPI links to its installer and says that it is not set up.
+# 11 and later say it on the start page. 9.5 and 10.0 send the visitor to the installer from there,
+# which is a path that more programs have, and say it on every other page.
+ask: /status.php
+weak:
+  - any
+  - - at
+    - /
+    - [all, [status, 200], [re, body, "href=['\"][^'\"<>]{0,200}/install/install\\.php['\"]"]]
+  - - all
+    - [at, /, [redirect, '/install/install\.php$']]
+    - [status, 200]
+    - [has, body, "GLPI seems to not be configured properly"]
+safe:
+  - at
+  - /
+  - [all, [status, 200], [re, body, "action=['\"][^'\"<>]{0,200}/front/login\\.php['\"]"]]
+confidence: probable

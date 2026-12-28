@@ -63,11 +63,11 @@ other scanners. Version matching against the local vulnerability database always
 |---|---|---|---|
 | `discovery` | Host discovery | top-100 | none |
 | `quick` | Quick scan | top-100 | all |
-| `basic` (default) | Basic network scan | top-1000 | all |
+| `basic` (default) | Basic network scan | top-1000 and those of the checks | all |
 | `full` | Full scan | 1-65535 | all |
 | `web` | Web applications | 80, 443, 3000, 5000, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 9443 | web, tls |
 | `tls` | TLS/SSL | 443, 465, 636, 853, 990, 993, 995, 3389, 5986, 8443, 9443 | tls |
-| `infrastructure` | Infrastructure and services | top-1000 | ssh, smb, rdp, dns, service |
+| `infrastructure` | Infrastructure and services | top-1000 and those of the checks | ssh, smb, rdp, dns, service |
 
 ```sh
 sussus profiles list
@@ -99,7 +99,7 @@ hand. Example: [examples/profiles/web-and-ssh.yaml](../examples/profiles/web-and
 |---|---|
 | `id` | 2-40 characters, `a-z`, `0-9` and `-`; must match the file name and must not be a built-in id |
 | `name`, `description` | English text; `translations.nb.name` / `.description` for Norwegian |
-| `ports` | as `--ports`: `top-100`, `top-1000`, `1-65535` or a list such as `22,80,8000-8100` |
+| `ports` | as `--ports`: `top-100`, `top-1000`, `1-65535` or a list such as `22,80,8000-8100`. `top-1000+checks` adds every port that a chosen check is for: Nmap's thousand most common leave out Redis, MongoDB, the Docker API, Jellyfin, Plex and more |
 | `checks.enabled` | `false` runs no checks |
 | `checks.categories` | `all`, or a list of `web`, `tls`, `ssh`, `smb`, `rdp`, `dns`, `service` |
 | `checks.include` / `checks.exclude` | check ids to add to or remove from the categories |
@@ -127,7 +127,10 @@ updated every two seconds; Stop and Resume; once the scan has stopped, the asses
 host: Sussus's suggested level with its basis, and a form to set another level with a reason,
 written to the audit log with `"via": "ui"` and the operator name from the last form, or
 the OS account), the engagement page (rescan with another
-profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
+profile, reports, diff between two scans, notices, and when the scans were last compared with new
+vulnerability data), and *Profiles*. Once `sussus watch` has found something after a scan, its page
+lists it under "Found after the scan" ([`new-cves.md`](new-cves.md)); the UI itself does not sync or
+compare. A finished engagement file can
 also be pasted on the dashboard.
 
 The web UI and `sussus new` are in English only. The report language (Norwegian or English) is still a

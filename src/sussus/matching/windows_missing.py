@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Literal
 
 from sussus.findings.models import Confidence, Evidence, Finding, Reference
-from sussus.matching.distro import HostMatch, _rate
+from sussus.matching.distro import HostMatch, rate
 from sussus.matching.windows import (
     DIRECT_TESTS,
     KEV_OTHER_PLUGIN_ID,
@@ -141,6 +141,7 @@ class ReleaseData:
     # in ``line``. None on the releases where that never happens.
     dotnet_in_windows: ReleaseData | None = None
     dotnet_moved: frozenset[str] = frozenset()  # in that one: the .NET CVEs in ``line.fixes``
+    first_month: dict[str, str] = field(default_factory=dict)  # CVE -> of its first fix
 
 
 class MsrcData:
@@ -177,6 +178,8 @@ class MsrcData:
             dotnet_cves=frozenset(r.cve_id for r in rows if r.kind.startswith("dotnet")),
             openssh=tuple(sorted({r.cve_id for r in rows if r.component == OPENSSH_COMPONENT})),
         )
+        for r in rows:
+            found.first_month[r.cve_id] = min(r.month, found.first_month.get(r.cve_id, r.month))
         if key in _DOTNET_IN_WINDOWS:
             found.dotnet_in_windows = _with_dotnet(found, rows)
         return found
@@ -224,9 +227,10 @@ class HostUpdates:
 
 
 def windows_match(
-    data: MsrcData, result: SshHostResult, now: datetime
+    data: MsrcData, result: SshHostResult, now: datetime, read: datetime | None = None
 ) -> tuple[HostMatch, HostUpdates | None]:
-    """Everything the local database says of one logged-in Windows host."""
+    """Everything the local database says of one logged-in Windows host. ``read`` as in
+    ``host_findings``."""
     info = result.windows
     release = None if info is None else host_release(info)
     if info is None or release is None:
@@ -252,7 +256,7 @@ def windows_match(
         return match, None
     if found.dotnet_in_windows and dotnet_installed(info, release).reason == "in_windows":
         found = found.dotnet_in_windows
-    match = host_findings(data.db, result, now, found.line)
+    match = host_findings(data.db, result, now, found.line, read)
     match.data = True
     updates = HostUpdates(info, release, found, {})
     _updates(data, result, updates, match, now)
@@ -526,7 +530,7 @@ def _finding(
     remediation: str,
     references: tuple[Reference, ...],
 ) -> Finding:
-    rating = _rate(db, cves)
+    rating = rate(db, cves)
     return Finding(
         id=Finding.new_id(result.host, "tcp", None, plugin_id, discriminator),
         host=result.host,

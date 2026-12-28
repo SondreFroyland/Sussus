@@ -25,7 +25,7 @@ from sussus.report.model import ReportData, ReportFinding
 
 EPSS_OPEN = 0.1  # a package finding with at least this EPSS keeps its article open
 LISTED = 5  # package findings named in a host's summary
-_RATED = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
+RATED = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +104,7 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
                     )
                 ),
                 epss_high=sum(1 for i in packages if (i.finding.epss or 0) >= EPSS_OPEN),
-                highest=next((s for s in _RATED if s in ratings), None),
+                highest=next((s for s in RATED if s in ratings), None),
                 upstream=sum(1 for i in items if i.finding.plugin_id == UPSTREAM_PLUGIN_ID),
                 command=command,
                 security_only=security_only,
@@ -121,9 +121,9 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
 
 def keeps_article(item: ReportFinding, top_ids: set[str]) -> bool:
     """Whether a finding keeps its open article in the HTML findings section:
-    everything but a package finding that is not in KEV, has an EPSS below
-    EPSS_OPEN and is not in the report's top list."""
+    everything but a package finding or a version match that is not in KEV, has an
+    EPSS below EPSS_OPEN and is not in the report's top list."""
     f = item.finding
-    if f.plugin_id != PACKAGE_PLUGIN_ID:
+    if f.plugin_id != PACKAGE_PLUGIN_ID and f.matched is None:
         return True
     return f.kev or (f.epss or 0) >= EPSS_OPEN or f.id in top_ids

@@ -752,7 +752,9 @@ Checked for S2 (2026-12-06, downloads of the exports and of Canonical's tarball)
   (`["CVE-2024-48916", "UBUNTU-CVE-2024-48916"]`) and fills `related`; Canonical's
   `upstream` has only `UBUNTU-CVE-*`, so the adapter derives `CVE-x` from `UBUNTU-CVE-x`.
   Decision: the Canonical tarball (70 MB instead of 932 MB), with a lag of up to about two
-  days, recorded as the Ubuntu data date.
+  days, recorded as the Ubuntu data date. The server honours `If-Modified-Since` (checked
+  2026-12-27: 304 and no body for the file's own `last-modified`), so the file is fetched
+  only when it has changed.
 - **Ubuntu ecosystems.** Plain releases (`Ubuntu:22.04:LTS`, `Ubuntu:24.04:LTS`,
   `Ubuntu:25.10`, `Ubuntu:26.04:LTS`, ...) and Pro/FIPS/Realtime/BlueField variants
   (`Ubuntu:Pro:20.04:LTS`, `Ubuntu:Pro:FIPS-updates:22.04:LTS`, ...). v1 reads the plain

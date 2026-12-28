@@ -145,7 +145,7 @@ async def scan(
     result = await engine.check_host(Host(address="127.0.0.1", services=(SMB,)))
     await client.aclose()
     [ctx] = recorded
-    data = json.dumps(transcript(check.meta.id, ctx.address, None, SMB, ctx.events))
+    data = json.dumps(transcript(check.meta.id, ctx.address, (), SMB, ctx.events))
     return result, ReplayContext(json.loads(data))
 
 

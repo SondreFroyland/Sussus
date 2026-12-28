@@ -83,6 +83,7 @@ def test_accept_list_and_clear_round_trip(tmp_path: Path) -> None:
         "active": True,
         "operator": "kari",
         "decided_at": row["decided_at"],
+        "sites": [],
         "target": "10.20.0.5:6379 redis-no-auth",
     }
 

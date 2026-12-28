@@ -33,6 +33,8 @@ SOURCE_ORDER = (
     "cvelist",
     "nvd",
 )
+# Whose records are about packages, and nothing else.
+DISTRIBUTIONS = frozenset({"alpine", "debian", "ubuntu", "redhat", "rocky", "almalinux", "suse"})
 # Older than this and a scan warns that the vulnerability data is stale.
 STALE_AFTER = timedelta(days=7)
 

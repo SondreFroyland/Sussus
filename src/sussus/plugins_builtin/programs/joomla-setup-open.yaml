@@ -1,0 +1,49 @@
+id: joomla-setup-open
+program: Joomla
+name: Joomla's set-up looks unfinished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Joomla still shows its installer. The first visitor to go through it becomes the administrator.
+  Joomla's container image takes a database on any machine, so that visitor can use their own. A
+  Joomla that was installed in another way first asks for proof of access to the server's files if
+  the database is on another machine. A new site holds nothing yet. One that is set up also shows
+  its installer while the folder installation is there: in Joomla 3.10 and 4.4 anyone can then go
+  through it again and point the site to a database of their own.
+remediation: >-
+  Finish the installation, choose a strong password, and let Joomla remove the folder installation
+  on the last page. If the site is set up already, remove that folder, and restore configuration.php
+  if it is gone. If the site is not in use, remove it.
+references:
+  - https://guide.joomla.org/user-guide/getting-started/getting-started-installing-joomla
+nb:
+  name: Oppsettet av Joomla ser ikke ut til å være fullført
+  description: >-
+    Joomla viser fortsatt installasjonsprogrammet. Den første besøkende som går gjennom det, blir
+    administrator. I Joomlas containerbilde godtar det en database på hvilken som helst maskin, så
+    den besøkende kan bruke en egen. En Joomla som er installert på en annen måte, ber først om
+    bevis for tilgang til filene på serveren hvis databasen ligger på en annen maskin. Et nytt
+    nettsted har ingenting i seg ennå. Et som er satt opp, viser også installasjonsprogrammet så
+    lenge mappen installation er der: i Joomla 3.10 og 4.4 kan hvem som helst da gå gjennom det på
+    nytt og koble nettstedet til en egen database.
+  remediation: >-
+    Fullfør installasjonen, velg et sterkt passord, og la Joomla fjerne mappen installation på den
+    siste siden. Er nettstedet satt opp fra før, fjerner du den mappen, og gjenoppretter
+    configuration.php hvis den er borte. Fjern nettstedet hvis det ikke er i bruk.
+access: setup
+summary: Joomla sent the visitor to its installer.
+# Also after the set-up, until the folder installation is gone: 4.4 then lets everyone run the
+# installer again, and 5.4 and 6.2 answer 403 with the same title. The page "preinstall" lists what
+# the server lacks: nobody comes further, for example when Joomla may not write its files.
+weak:
+  - all
+  - [redirect, '/installation/(index\.php)?(\?|$)']
+  - [status, 200]
+  - [re, title, '^Joomla(! Web)? Installer$']  # the second: 3.10
+  - [not, [redirect, '[?&]view=preinstall(&|$)']]
+safe:
+  - any
+  - [all, [has, generator, "Joomla!"], [not, [redirect, '/installation/']]]
+  - [all, [status, 403], [has, title, "Joomla Installer"]]
+confidence: probable

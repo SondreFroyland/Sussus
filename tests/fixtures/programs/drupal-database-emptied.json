@@ -1,0 +1,146 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.4",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.72",
+  "extra_info": "",
+  "os_hint": "Debian",
+  "banner": "HTTP/1.0 302 Found Server: Apache/2.4.72 (Debian)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.72:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4/",
+    "status": 302,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:57:59 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.5.14"
+     ],
+     [
+      "cache-control",
+      "must-revalidate, no-cache, private"
+     ],
+     [
+      "location",
+      "/core/install.php"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "expires",
+      "Sun, 19 Nov 1978 05:00:00 GMT"
+     ],
+     [
+      "x-generator",
+      "Drupal 12 (https://www.drupal.org)"
+     ],
+     [
+      "content-length",
+      "314"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sPgogICAgPGhlYWQ+CiAgICAgICAgPG1ldGEgY2hhcnNldD0iVVRGLTgiIC8+CiAgICAgICAgPG1ldGEgaHR0cC1lcXVpdj0icmVmcmVzaCIgY29udGVudD0iMDt1cmw9Jy9jb3JlL2luc3RhbGwucGhwJyIgLz4KCiAgICAgICAgPHRpdGxlPlJlZGlyZWN0aW5nIHRvIC9jb3JlL2luc3RhbGwucGhwPC90aXRsZT4KICAgIDwvaGVhZD4KICAgIDxib2R5PgogICAgICAgIFJlZGlyZWN0aW5nIHRvIDxhIGhyZWY9Ii9jb3JlL2luc3RhbGwucGhwIj4vY29yZS9pbnN0YWxsLnBocDwvYT4uCiAgICA8L2JvZHk+CjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:57:59 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "content-length",
+      "312"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiAiaHR0cDovL3d3dy53My5vcmcvVFIvaHRtbDQvc3RyaWN0LmR0ZCI+CjxodG1sPjxoZWFkPgo8dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+CjwvaGVhZD48Ym9keT4KPGgxPk5vdCBGb3VuZDwvaDE+CjxwPlRoZSByZXF1ZXN0ZWQgVVJMIHdhcyBub3QgZm91bmQgb24gdGhpcyBzZXJ2ZXIuPC9wPgo8aHI+CjxhZGRyZXNzPkFwYWNoZS8yLjQuNzIgKERlYmlhbikgU2VydmVyIGF0IDE3Mi4xOC4wLjQgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Drupal",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "drupal-registration-open": "not_applicable",
+    "drupal-setup-open": "setup"
+   }
+  },
+  "note": "Drupal 12.0 that was in use, after its database was emptied."
+ }
+}

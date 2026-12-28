@@ -1,0 +1,48 @@
+id: uptime-kuma-no-login
+program: Uptime Kuma
+name: Uptime Kuma's login is turned off
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  Uptime Kuma runs with its login turned off ("Disable Auth"). Every visitor is logged in as the
+  administrator: they see what is monitored, passwords in the addresses included, and can change
+  the settings.
+remediation: >-
+  Under Settings, Security, turn the login on again ("Enable Auth"). Its administrator still has the
+  password from before; "npm run reset-password" on the server makes a new one. Change the passwords
+  and tokens that its monitors and notifications hold, since others can have read them. If a proxy
+  asks for the login, let nothing but the proxy reach Uptime Kuma's own port.
+references:
+  - https://github.com/louislam/uptime-kuma/wiki/Reset-Password-via-CLI
+nb:
+  name: Innloggingen i Uptime Kuma er slått av
+  description: >-
+    Uptime Kuma kjører med innloggingen slått av ("Disable Auth"). Alle besøkende er logget inn som
+    administrator: de ser hva som overvåkes, også passord som står i adressene, og kan endre
+    innstillingene.
+  remediation: >-
+    Slå på innloggingen igjen under Settings, Security ("Enable Auth"). Administratoren har fortsatt
+    passordet fra før; "npm run reset-password" på serveren lager et nytt. Bytt passordene og
+    tokenene som ligger i overvåkningene og varslene, for andre kan ha lest dem. Hvis en proxy står
+    for innloggingen, må bare proxyen nå porten til Uptime Kuma.
+access: open
+summary: Uptime Kuma offers its measurements to a visitor who is not logged in.
+# HEAD: the body would list every monitor, with the passwords in their addresses.
+ask: HEAD /metrics
+# Before its set-up it answers every path with a page of its own, so the type counts. A proxy
+# can show its own measurements at this path (Traefik does): Uptime Kuma's have this header.
+weak:
+  - all
+  - [status, 200]
+  - [has, content-type, 'text/plain; version=0.0.4']
+  - [has, header, 'X-Frame-Options:']
+# Before 1.13 /metrics asks for a login also when the login is turned off. No page gives the
+# version, but the start page of 1.17 and later has one of the two texts. A "Basic" with a realm
+# comes from a proxy in front of it.
+safe:
+  - all
+  - [status, 401]
+  - [re, www-authenticate, '^Basic$']
+  - [at, /, [any, [has, body, noscript-message], [has, body, window.__vite_is_]]]
+unless: [uptime-kuma-setup-open]

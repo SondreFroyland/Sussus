@@ -15,12 +15,13 @@ from sussus.discovery.models import Host
 from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
-from sussus.findings.verdict import Assessment, Level, StageGap, assess
+from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess, weighed
 from sussus.matching.windows_gaps import windows_gaps
+from sussus.report.since import SinceScan, counted, since_scan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
-from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord
+from sussus.store.db import EngagementStore, TaskRecord, TriageRecord, VerdictRecord, decision_on
 from sussus.web.stage import crawl_targets
 
 
@@ -59,7 +60,7 @@ def open_findings(findings: list[Finding], triage: dict[str, TriageRecord]) -> l
     return [
         f
         for f in findings
-        if (record := triage.get(f.id)) is None or record.state != "false_positive"
+        if (record := decision_on(f, triage)) is None or record.state != "false_positive"
     ]
 
 
@@ -178,6 +179,13 @@ def scan_ssh_gaps(
     return ssh_gaps(records, listed, missing)
 
 
+def counted_runs(runs: list[CheckRun], info: dict[str, Any]) -> list[CheckRun]:
+    """The check runs that say how well a host was looked at: not those of checks whose
+    finding is a note and never decides the level. The report lists their gaps as well."""
+    notes = {check["id"] for check in info.get("checks") or () if check.get("note_only")}
+    return [run for run in runs if run.plugin_id not in notes]
+
+
 def assess_hosts(
     hosts: list[Host],
     findings: list[Finding],
@@ -187,15 +195,26 @@ def assess_hosts(
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
     ssh_hosts: Iterable[dict[str, Any]] = (),
+    since: SinceScan | None = None,
 ) -> list[HostVerdict]:
-    counted = open_findings(findings, triage)
+    """``ssh_hosts``: the scan's records of its logins, for what one of Windows left open.
+    ``since``: what became known after the scan. It counts, and its number and date stand
+    beside the other reasons (docs/new-cves.md section 6)."""
+    later = [] if since is None else since.later()
+    now = counted(open_findings(findings, triage), later)
     logins = {str(record.get("host")): record for record in ssh_hosts}
-    verdicts = []
+    rows = []
     for host in hosts:
-        untold = windows_gaps(host, logins.get(host.address), findings)
-        suggested = assess(host, counted, runs, stages, ssh, untold)
-        verdicts.append(HostVerdict(host, suggested, overrides.get(host.address)))
-    return verdicts
+        # Of all findings, also those set aside: a decision answers what a check could not.
+        untold = windows_gaps(host, logins.get(host.address), [*findings, *later])
+        assessment = assess(host, now, runs, stages, ssh, untold)
+        after = sum(any(f is one for one in later) for f in weighed(host, now))
+        if since is not None and after:
+            day = since.compared_at.date().isoformat()
+            reason = Reason("since_scan", after, (day,))
+            assessment = Assessment(assessment.level, (*assessment.reasons, reason))
+        rows.append(HostVerdict(host, assessment, overrides.get(host.address)))
+    return rows
 
 
 def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[HostVerdict]:
@@ -204,13 +223,15 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
     hosts, tasks = store.hosts(scan_id), store.tasks(scan_id)
     info, ssh_hosts = store.scan_info(scan_id), store.ssh_hosts(scan_id)
     completed = scan is not None and scan.status == "completed"
+    decisions = store.active_triage(today)
     return assess_hosts(
         hosts,
         store.findings(scan_id),
-        store.check_runs(scan_id),
+        counted_runs(store.check_runs(scan_id), info),
         scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=completed),
         scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
-        store.active_triage(today),
+        decisions,
         store.verdicts(scan_id),
         ssh_hosts,
+        since_scan(store, scan_id, decisions),
     )

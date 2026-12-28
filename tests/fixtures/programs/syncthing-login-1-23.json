@@ -1,0 +1,126 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.13",
+ "hostnames": [],
+ "service": {
+  "port": 8384,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8384/",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Authorization Required\""
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:02:18 GMT"
+     ],
+     [
+      "content-length",
+      "15"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "Tm90IEF1dGhvcml6ZWQK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8384/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Authorization Required\""
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:02:18 GMT"
+     ],
+     [
+      "content-length",
+      "15"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "Tm90IEF1dGhvcml6ZWQK",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": []
+  },
+  "checks": {},
+  "note": "Syncthing 1.23.4 with a user name and a password set."
+ }
+}

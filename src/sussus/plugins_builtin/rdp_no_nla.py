@@ -18,7 +18,9 @@ shows SUCCESS for all of them):
 (Nmap 7.93; the scanner collapses whitespace.) "Unknown" means the server
 sent no negotiation data at all, which only a server older than RDP 5.2 does.
 A server that enforces NLA refuses "Native RDP" and "SSL" with
-HYBRID_REQUIRED_BY_SERVER, so they do not appear.
+HYBRID_REQUIRED_BY_SERVER, so they do not appear. A request that gets no
+readable answer ends the script with an error text (Nmap 7.94), so a protocol
+missing from a table was refused, not left unanswered.
 
 When the script output is not that table (Nmap 7.93's script fails with an
 asn1.lua error on xrdp in TLS mode, which accepts TLS without NLA, while it
@@ -29,9 +31,24 @@ Connection Confirm (2.2.1.2; layout as in the annotated dumps of 4.1.1 and
 4.1.2: TPKT header, X.224 TPDU, 8-byte negotiation data). An RDP_NEG_RSP
 selecting TLS or standard RDP security means NLA is not enforced (confirmed);
 no negotiation data or SSL_NOT_ALLOWED_BY_SERVER means standard RDP security
-only (probable). HYBRID_REQUIRED_BY_SERVER (an NLA-only server), any other
-answer, or bytes that are not a well-formed confirm give no finding. The
-connection is closed before any TLS or MCS data.
+only (probable). The connection is closed before any TLS or MCS data.
+
+"No finding" is a claim too: that the server enforces NLA
+(``matching.windows`` says so on the BlueKeep guess). Two answers show it:
+
+* the script's table has "CredSSP (NLA): SUCCESS" and neither "Native RDP" nor
+  "SSL";
+* the check's own request is refused with HYBRID_REQUIRED_BY_SERVER, failure
+  code 5: the server requires a client that supports CredSSP (MS-RDPBCGR
+  2.2.1.2.2).
+
+Everything else is ``NoResult``, a coverage gap: no script output (Nmap 7.94
+prints nothing when the server refuses every protocol), a table that shows
+neither state, a closed or silent connection, bytes that are not a
+well-formed confirm, a protocol that was not offered, and the other failure
+codes. Of those, 6 (SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER) asks for TLS with a
+client certificate and 7 (ENTRA_AUTH_REQUIRED_BY_SERVER) for Entra ID; neither
+is CredSSP.
 """
 
 from __future__ import annotations
@@ -43,6 +60,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -64,26 +82,40 @@ NO_NEGOTIATION = (
     "The RDP server sent no security negotiation data, which only servers that support "
     "standard RDP security alone do; NLA is not available."
 )
+HYBRID_REQUIRED_BY_SERVER = 5
+# The other RDP_NEG_FAILURE codes of MS-RDPBCGR 2.2.1.2.2, for the reason given.
+_FAILURES = {
+    1: "SSL_REQUIRED_BY_SERVER",
+    3: "SSL_CERT_NOT_ON_SERVER",
+    4: "INCONSISTENT_FLAGS",
+    6: "SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER",
+    7: "ENTRA_AUTH_REQUIRED_BY_SERVER",
+}
 
 
 def judge_confirm(pdu: bytes) -> tuple[str, Confidence] | None:
-    """(summary, confidence) for a Server X.224 Connection Confirm PDU, or None.
+    """(summary, confidence) for a Server X.224 Connection Confirm PDU.
 
-    None when NLA is enforced (RDP_NEG_FAILURE such as HYBRID_REQUIRED_BY_SERVER),
-    another protocol was selected, or the bytes are not a well-formed confirm.
+    None when the server enforces NLA (HYBRID_REQUIRED_BY_SERVER). ``NoResult``
+    when the bytes show neither state.
     """
+    if not pdu:
+        raise NoResult("the RDP server closed the connection or did not answer")
+    unreadable = NoResult(
+        f"the answer is not a readable X.224 Connection Confirm (starts {pdu[:8].hex(' ')})"
+    )
     if len(pdu) < 11 or pdu[0] != 3 or pdu[1] != 0 or struct.unpack("!H", pdu[2:4])[0] != len(pdu):
-        return None
+        raise unreadable
     indicator, code = pdu[4], pdu[5]
     if code & 0xF0 != 0xD0 or indicator != len(pdu) - 5:
-        return None
+        raise unreadable
     if indicator == 6:  # no rdpNegData: standard RDP security is implied
         return (NO_NEGOTIATION, Confidence.PROBABLE)
     if indicator != 14:
-        return None
+        raise unreadable
     kind, _, size, value = struct.unpack("<BBHI", pdu[11:19])
-    if size != 8:
-        return None
+    if size != 8 or kind not in (2, 3):
+        raise unreadable
     if kind == 2 and value in (0, 1):  # RDP_NEG_RSP: PROTOCOL_RDP or PROTOCOL_SSL
         chosen = "standard RDP security" if value == 0 else "TLS without CredSSP"
         return (
@@ -97,7 +129,15 @@ def judge_confirm(pdu: bytes) -> tuple[str, Confidence] | None:
             "only; NLA is not available.",
             Confidence.PROBABLE,
         )
-    return None
+    if kind == 3 and value == HYBRID_REQUIRED_BY_SERVER:
+        return None
+    if kind == 3:
+        name = _FAILURES.get(value, "not a documented code")
+        raise NoResult(
+            f"the RDP server refused TLS with failure code {value} ({name}), which does not "
+            "say whether it requires NLA"
+        )
+    raise NoResult(f"the RDP server selected protocol 0x{value:08x}, which was not offered")
 
 
 class RdpNoNla(Plugin):
@@ -163,11 +203,11 @@ class RdpNoNla(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         outputs = await ctx.nse((SCRIPT,))
         text = outputs.get(SCRIPT, "")
+        if not text:
+            raise NoResult(f"{SCRIPT} printed nothing")
         layers = self.parse(text)
-        if layers is None and text:
+        if layers is None:
             return await self.negotiate(ctx, text)
-        if not layers:
-            return []
         weak = [p for p in ("Native RDP", "SSL") if layers.get(p) == "SUCCESS"]
         level = _LEVEL.search(text)
         suffix = f" Encryption level: {level.group(1)}." if level else ""
@@ -181,8 +221,14 @@ class RdpNoNla(Plugin):
         elif layers.get("Native RDP") == "Unknown":
             summary = NO_NEGOTIATION + suffix
             confidence = Confidence.PROBABLE
+        elif layers.get("CredSSP (NLA)") == "SUCCESS" and not {"Native RDP", "SSL"} & set(layers):
+            return []  # CredSSP accepted, the two without it refused: NLA is enforced
         else:
-            return []
+            listed = ", ".join(f"{p}: {state}" for p, state in layers.items())
+            raise NoResult(
+                f"{SCRIPT} does not show whether NLA is required "
+                f"({listed or 'no protocol accepted'})"
+            )
         return [
             Observation(
                 summary=summary,

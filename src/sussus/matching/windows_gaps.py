@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from sussus.discovery.models import Host
 from sussus.findings.models import Finding
+from sussus.matching.distro import HostMatch
 from sussus.matching.windows import EOL_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import FIRST_UPDATED, server_version
@@ -135,6 +136,25 @@ def older_data(before: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
     ``before``."""
     months = [str(_dict(m.get("updates")).get("source_month") or "") for m in (before, now)]
     return months[1] < months[0]
+
+
+def judged_more(earlier: Mapping[str, Any], match: HostMatch) -> bool:
+    """Whether an earlier round of the scan judged something of a Windows host that this
+    one could not, with a database that has lost a source or has older data. Without CISA's
+    catalogue a finding would lose its exploited CVEs, and its id."""
+    if earlier.get("eol_checked") and not match.eol_checked:
+        return True
+    if older_data(earlier, match.record()):
+        return True
+    now = {"updates": match.updates or {}, "dotnet": match.dotnet or {}}
+    return any(
+        (earlier.get(part) or {}).get("checked")
+        and (
+            not judged.get("checked")
+            or (judged.get("exploited") is None and earlier[part].get("exploited") is not None)
+        )
+        for part, judged in now.items()
+    )
 
 
 def openssh_untold(

@@ -387,8 +387,100 @@ def test_bluekeep_follows_nla() -> None:
 
     [closed] = correlate([guess], [], [host()]).changed
     assert "No RDP port was open" in closed.evidence.summary
-    # RDP open but the check did not run: nothing to add.
-    assert correlate([guess], [check_run("rdp-no-nla", "not_run", 3389)], [host(RDP)]).changed == []
+    # RDP open and no record of the check at all: nothing to add.
+    assert correlate([guess], [], [host(RDP)]).changed == []
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "why"),
+    [
+        ("no_result", "the RDP server closed the connection or did not answer",
+         "could not tell: the RDP server closed the connection or did not answer"),
+        ("error", "ValueError", "failed: ValueError"),
+        ("not_run", "needs Nmap", "did not run: needs Nmap"),
+    ],
+)  # fmt: skip
+def test_bluekeep_does_not_claim_nla_the_check_did_not_see(
+    status: CheckStatus, detail: str, why: str
+) -> None:
+    guess = kev("CVE-2019-0708")
+    gap = check_run("rdp-no-nla", status, 3389, detail)
+    # A second RDP port that does require NLA does not answer for the first.
+    other = Service(port=3390, name="ms-wbt-server")
+    for runs in ([gap], [check_run("rdp-no-nla", "ran", 3390), gap]):
+        [open_guess] = correlate([guess], runs, [host(RDP, other)]).changed
+        assert open_guess.evidence.summary.endswith(
+            f"Whether RDP requires NLA is unknown (rdp-no-nla {why})."
+        )
+        assert "RDP requires NLA (" not in open_guess.evidence.summary
+        assert open_guess.confidence is Confidence.POSSIBLE
+        # Correlated again on what was saved: no second note.
+        assert correlate([open_guess], runs, [host(RDP, other)]).changed == []
+    # A port found to accept connections without NLA still decides.
+    found = correlate([guess, plain("rdp-no-nla", 3390)], [gap], [host(RDP, other)])
+    assert found.changed[0].confidence is Confidence.PROBABLE
+
+
+async def test_a_silent_rdp_port_is_a_gap_from_the_check_to_the_report(
+    db: VulnDb, tmp_path: Path
+) -> None:
+    """The check's own answers, through the engine, the store and the report: a server that
+    closes the connection is no proof of NLA, one that asks for CredSSP is."""
+    from sussus.plugins.engine import CheckEngine
+    from sussus.plugins.replay import ReplayContext
+    from sussus.report.html import render_html
+    from sussus.report.i18n import t
+    from sussus.report.model import build_report
+    from sussus.scan.runner import ScanSummary
+    from sussus.service.scan import finalize_findings
+    from sussus.store.db import EngagementStore
+    from tests.helpers import builtin_plugins
+
+    recordings = FIXTURES.parents[1] / "plugins" / "rdp-no-nla"
+    silent, nla = (
+        ReplayContext.load(recordings / name)
+        for name in ("127.0.0.11_3389-silent.json", "172.28.0.104_3389-x224.json")
+    )
+    contexts = {ctx.address: ctx for ctx in (silent, nla)}
+    engine = CheckEngine(
+        list(builtin_plugins("rdp_*.py").values()),
+        lambda host, service, plugin: contexts[host.address],
+        nmap_available=True,
+        clock=lambda: NOW,
+    )
+    store_path = tmp_path / "engagement.sqlite"
+    store = EngagementStore(store_path)
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="nmap")
+    hosts = [Host(address=a, services=(SMB, ctx.service)) for a, ctx in contexts.items()]
+    guess = kev("CVE-2019-0708")
+    for target in hosts:
+        store.save_host(scan, target)
+        checked = await engine.check_host(target)
+        assert checked.findings == []
+        store.save_check_runs(scan, checked.checks)
+        name = Finding.new_id(target.address, "tcp", 445, KEV_PLUGIN_ID, guess.title)
+        store.save_findings(scan, [guess.model_copy(update={"id": name, "host": target.address})])
+    summary = ScanSummary(scan_id=scan, status="completed", engine="nmap", hosts=hosts)
+    store.close()
+    result = finalize_findings(summary, scan, store_path, db.path)
+    assert result.error is None
+    notes = {f.host: f.evidence.summary for f in result.findings if f.cve == guess.cve}
+
+    reason = "the RDP server closed the connection or did not answer"
+    unknown = f"Whether RDP requires NLA is unknown (rdp-no-nla could not tell: {reason})."
+    assert notes[silent.address].endswith(unknown)
+    assert "RDP requires NLA (rdp-no-nla ran and found it enforced)" in notes[nla.address]
+
+    store = EngagementStore(store_path)
+    runs = {r.host: r for r in store.check_runs(scan) if r.plugin_id == "rdp-no-nla"}
+    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+    store.close()
+    assert (runs[silent.address].status, runs[silent.address].detail) == ("no_result", reason)
+    assert runs[nla.address].status == "ran"
+    start = page.index(f"<h3>{t('en', 'gaps_heading')}</h3>")
+    gaps = page[start : page.index(t("en", "vulndb_heading"), start)]
+    assert "rdp-no-nla" in gaps and reason in gaps
+    assert f"{silent.address}:3389" in gaps and nla.address not in gaps
 
 
 # -- the Print Spooler -------------------------------------------------------------------

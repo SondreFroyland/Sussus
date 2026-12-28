@@ -1,0 +1,171 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.18",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.18:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "2398"
+     ],
+     [
+      "cache-control",
+      "no-cache, must-revalidate, no-transform, no-store"
+     ],
+     [
+      "content-security-policy",
+      "frame-src 'self'; frame-ancestors 'self'; object-src 'none';"
+     ],
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KICA8aGVhZD4KICAgICAgICA8bWV0YSBjaGFyc2V0PSJ1dGYtOCI+CiAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEiPgogICAgPG1ldGEgbmFtZT0iY29sb3Itc2NoZW1lIiBjb250ZW50PSJsaWdodCBkYXJrIj4KICAgIDx0aXRsZT5XZWxjb21lIHRvIEtleWNsb2FrPC90aXRsZT4KICAgICAgPGxpbmsgcmVsPSJzaG9ydGN1dCBpY29uIiBocmVmPSJyZXNvdXJjZXMvamE2MHMvY29tbW9uL2tleWNsb2FrL2ltZy9mYXZpY29uLmljbyI+CiAgICAgIDxzY3JpcHQgdHlwZT0ibW9kdWxlIiBhc3luYyBibG9ja2luZz0icmVuZGVyIj4KICAgICAgICAgIGNvbnN0IERBUktfTU9ERV9DTEFTUyA9ICJwZi12NS10aGVtZS1kYXJrIjsKICAgICAgICAgIGNvbnN0IG1lZGlhUXVlcnkgPSB3aW5kb3cubWF0Y2hNZWRpYSgiKHByZWZlcnMtY29sb3Itc2NoZW1lOiBkYXJrKSIpOwoKICAgICAgICAgIHVwZGF0ZURhcmtNb2RlKG1lZGlhUXVlcnkubWF0Y2hlcyk7CiAgICAgICAgICBtZWRpYVF1ZXJ5LmFkZEV2ZW50TGlzdGVuZXIoImNoYW5nZSIsIChldmVudCkgPT4gdXBkYXRlRGFya01vZGUoZXZlbnQubWF0Y2hlcykpOwoKICAgICAgICAgIGZ1bmN0aW9uIHVwZGF0ZURhcmtNb2RlKGlzRW5hYmxlZCkgewogICAgICAgICAgICBjb25zdCB7IGNsYXNzTGlzdCB9ID0gZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50OwoKICAgICAgICAgICAgaWYgKGlzRW5hYmxlZCkgewogICAgICAgICAgICAgIGNsYXNzTGlzdC5hZGQoREFSS19NT0RFX0NMQVNTKTsKICAgICAgICAgICAgfSBlbHNlIHsKICAgICAgICAgICAgICBjbGFzc0xpc3QucmVtb3ZlKERBUktfTU9ERV9DTEFTUyk7CiAgICAgICAgICAgIH0KICAgICAgICAgIH0KICAgICAgPC9zY3JpcHQ+CiAgICAgICAgPGxpbmsgaHJlZj0icmVzb3VyY2VzL2phNjBzL2NvbW1vbi9rZXljbG9hay92ZW5kb3IvcGF0dGVybmZseS12NS9wYXR0ZXJuZmx5Lm1pbi5jc3MiIHJlbD0ic3R5bGVzaGVldCIgLz4KICAgICAgICA8bGluayBocmVmPSJyZXNvdXJjZXMvamE2MHMvY29tbW9uL2tleWNsb2FrL3ZlbmRvci9wYXR0ZXJuZmx5LXY1L3BhdHRlcm5mbHktYWRkb25zLmNzcyIgcmVsPSJzdHlsZXNoZWV0IiAvPgogICAgICAgIDxsaW5rIGhyZWY9InJlc291cmNlcy9qYTYwcy93ZWxjb21lL2tleWNsb2FrL2Nzcy93ZWxjb21lLmNzcyIgcmVsPSJzdHlsZXNoZWV0IiAvPgogIDwvaGVhZD4KICA8Ym9keSBkYXRhLXBhZ2UtaWQ9IndlbGNvbWUiPgogICAgPGRpdiBjbGFzcz0icGYtdjUtYy1iYWNrZ3JvdW5kLWltYWdlIiBzdHlsZT0iLS1wZi12NS1jLWJhY2tncm91bmQtaW1hZ2UtLUJhY2tncm91bmRJbWFnZTogdXJsKGh0dHA6Ly8xNzIuMTguMC4xODo4MDgwL3Jlc291cmNlcy9qYTYwcy93ZWxjb21lL2tleWNsb2FrL2JhY2tncm91bmQuc3ZnKSI+PC9kaXY+CiAgICA8ZGl2IGNsYXNzPSJwZi12NS1jLWxvZ2luIj4KICAgICAgPGRpdiBjbGFzcz0icGYtdjUtYy1sb2dpbl9fY29udGFpbmVyIj4KICAgICAgICA8aGVhZGVyIGNsYXNzPSJwZi12NS1jLWxvZ2luX19oZWFkZXIiPgogICAgICAgICAgPGRpdiBjbGFzcz0icGYtdjUtYy1icmFuZCI+CiAgICAgICAgICAgIDxpbWcgc3JjPSJyZXNvdXJjZXMvamE2MHMvd2VsY29tZS9rZXljbG9hay9sb2dvLnN2ZyIgYWx0PSJLZXljbG9hayBMb2dvIiBjbGFzcz0ia2MtYnJhbmQiPgogICAgICAgICAgPC9kaXY+CiAgICAgICAgPC9oZWFkZXI+CiAgICAgICAgICA8bWFpbiBjbGFzcz0icGYtdjUtYy1sb2dpbl9fbWFpbiI+CiAgICAgICAgICAgIDxoZWFkZXIgY2xhc3M9InBmLXY1LWMtbG9naW5fX21haW4taGVhZGVyIj4KICAgICAgICAgICAgICAgIDxoMSBjbGFzcz0icGYtdjUtYy10aXRsZSBwZi1tLTN4bCI+TG9jYWwgYWNjZXNzIHJlcXVpcmVkPC9oMT4KICAgICAgICAgICAgICAgIDxwIGNsYXNzPSJwZi12NS1jLWxvZ2luX19tYWluLWhlYWRlci1kZXNjIj5Zb3Ugd2lsbCBuZWVkIGxvY2FsIGFjY2VzcyB0byBjcmVhdGUgdGhlIGFkbWluaXN0cmF0aXZlIHVzZXIuPC9wPgogICAgICAgICAgICA8L2hlYWRlcj4KICAgICAgICAgICAgPGRpdiBjbGFzcz0icGYtdjUtYy1sb2dpbl9fbWFpbi1ib2R5Ij4KICAgICAgICAgICAgICAgICAgPHA+VG8gY3JlYXRlIHRoZSBhZG1pbmlzdHJhdGl2ZSB1c2VyLCBhY2Nlc3MgdGhlIEFkbWluaXN0cmF0aW9uIENvbnNvbGUgb3ZlciBsb2NhbGhvc3QsIG9yIHVzZSBhIDxjb2RlPmJvb3RzdHJhcC1hZG1pbjwvY29kZT4gY29tbWFuZC48L3A+CiAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgPC9tYWluPgogICAgICA8L2Rpdj4KICAgIDwvZGl2PgogIDwvYm9keT4KPC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/resources/ja60s/common/keycloak/img/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.18:8080/resources/ja60s/common/keycloak/img/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "content-length",
+      "627"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "cache-control",
+      "no-cache"
+     ],
+     [
+      "content-type",
+      "application/octet-stream"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-robots-tag",
+      "none"
+     ]
+    ],
+    "body": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACOklEQVQ4ja2TPUwTcRjGf/e/O+hB21BahFYBB6oBY0wIRnfnIxoHFYPG6KaDu3Fw0UQnY2KYTNFEFkxMbmAwDA4ODGI0okgNtSGtRaBUr+19tHfnQDCYGB3wmd4n75P3K88Lu4S0k+i6fh049Rf9F8MwLv6xgK7r+4G3QPQfTS8ZhpHZJmJH4hYQrYfCfOo/wvLACADfUwOUT5zF6Tu4rbuv63rHbxNkMplrtm0/UBSFSaudOUfBHRzhYX6Gie6jtHT10CrLnPkwQyzUgu/7n1VVLf4qMD8/byYSifBs7iuX5vJEknsZ6utlqrfJo03B3Q2Fw2GVk611TmsWrusiy/LWCtPT05OxWCwMMLFcJhJqxezq416Ph+u6nG+zSAifRrPJc6eNXEOgqiqStHU+kU6nxyRJ4snHFebWTMzUAOe0Oh2OiWmauK7L7U6LBctHCXzurMs4joNlWdi2jdgObNsmmj7EgT2dJEMtmKZJs9lElmUCs4KXW+R9tYEiBEIIPM/D931ENpt9DDCaitIdbeeb0+Sl10YZFU3TqFar3HhXJNYZpxZIXJXXsG2bcrlMrVZDjI+PXy4UCpVIJMLNeIOKB5uux5SSBODZqkXRE2xGu7gSMtmnBgRBAICiKMgAw8PDG7lcblSsFViXNRYlDdQQ3a9f8LRkUesfQlEVxvKvWF3JUyqVloB8qVTK7nTiJHChHomzMnicaMMm+WaWcixFcfAYyfwC8cISwA+g3zCMyn+x8q6fadf4CaUa9pUKnnXCAAAAAElFTkSuQmCC",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.18:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-length",
+      "58"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ]
+    ],
+    "body": "eyJlcnJvciI6IlVuYWJsZSB0byBmaW5kIG1hdGNoaW5nIHRhcmdldCByZXNvdXJjZSBtZXRob2QifQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Keycloak",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "keycloak-no-admin": "safe"
+   }
+  },
+  "note": "Keycloak 26.8, just started: no administrator, and only a visitor on the machine itself gets the form"
+ }
+}

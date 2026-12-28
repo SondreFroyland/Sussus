@@ -19,15 +19,22 @@ from sussus.discovery.models import Host
 from sussus.engagement.models import Engagement, EngagementError, parse_engagement
 from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import LEVELS, WebLevel, level_rank
-from sussus.findings.models import CheckRun, Finding, Severity
+from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult
-from sussus.report.verdict import HostVerdict, assess_hosts, scan_ssh_gaps, scan_stage_gaps
+from sussus.report.since import SinceScan, since_scan
+from sussus.report.verdict import (
+    HostVerdict,
+    assess_hosts,
+    counted_runs,
+    scan_ssh_gaps,
+    scan_stage_gaps,
+)
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import SshGap
-from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord
+from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord, decision_on
 from sussus.web.checks import page_check_metas
 from sussus.web.dom import DOM_META
 from sussus.web.intrusive import intrusive_metas
@@ -149,6 +156,12 @@ class ReportData:
     # One assessment per host (report/verdict.py): Sussus's suggestion and, where
     # set, the operator's level for this scan.
     verdicts: list[HostVerdict] = field(default_factory=list)
+    # The web programs recognised, at each name asked, and what their checks answered.
+    programs: list[ProgramSeen] = field(default_factory=list)
+    # The products read on each service, which matching looked up when there was a database.
+    components: list[ComponentSeen] = field(default_factory=list)
+    # What ``sussus watch`` found on this scan's data afterwards; None: never compared.
+    since: SinceScan | None = None
 
     def count(self, severity: Severity) -> int:
         """Open findings of this severity. Suppressed ones are counted apart."""
@@ -162,13 +175,29 @@ class ReportData:
         return [*self.findings, *self.suppressed]
 
 
+PRODUCT_PLUGIN_ID = "web-product"
+_PRODUCT_TITLE = " recognised"
+
+
+def with_product(finding: Finding, name: str) -> str:
+    """``name``, the check's name in the report's language, with the program a
+    ``web-product`` finding is about: "Webprogram gjenkjent" says nothing alone."""
+    if (
+        finding.plugin_id != PRODUCT_PLUGIN_ID
+        or name == finding.title
+        or not finding.title.endswith(_PRODUCT_TITLE)
+    ):
+        return name
+    return f"{name}: {finding.title.removesuffix(_PRODUCT_TITLE)}"
+
+
 def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
     if meta is None:
         return finding.title, finding.description, finding.remediation, lang == "en"
     if lang != "en" and lang in meta.translations:
         text = meta.translations[lang]
-        return text.name, text.description, text.remediation, True
-    return meta.name, finding.description, finding.remediation, lang == "en"
+        return with_product(finding, text.name), text.description, text.remediation, True
+    return with_product(finding, meta.name), finding.description, finding.remediation, lang == "en"
 
 
 def _texts_name(meta: PluginMeta, lang: Lang) -> str:
@@ -287,7 +316,7 @@ def build_report(
                 priority(f),
                 first.get(f.id, f.first_seen.isoformat()),
                 *_texts(f, plugins.get(f.plugin_id), lang),
-                triage=decisions.get(f.id),
+                triage=decision_on(f, decisions),
             )
         )
 
@@ -298,7 +327,11 @@ def build_report(
     gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
     stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
     overrides = store.verdicts(scan_id)
-    verdicts = assess_hosts(hosts, findings, runs, stages, gaps, decisions, overrides, ssh_hosts)
+    counted = counted_runs(runs, info)
+    since = since_scan(store, scan_id, decisions)
+    verdicts = assess_hosts(
+        hosts, findings, counted, stages, gaps, decisions, overrides, ssh_hosts, since
+    )
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -323,4 +356,7 @@ def build_report(
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
         web_reduced=_web_reduced(engagement, info),
         verdicts=verdicts,
+        programs=[seen for seen in store.programs(scan_id) if seen.program],
+        components=store.components(scan_id),
+        since=since,
     )

@@ -513,6 +513,12 @@ to find.
   the one that runs, as when a restart is pending.
 - **A resumed scan is matched again.** When the database has lost a source since the first round, or
   has older data, what the first round said stands.
+- **`sussus watch` judges the host again** with the data of the day ([`new-cves.md`](new-cves.md), section 4), by the same
+  code (`matching/stored.py`). It goes by the build and the packages of the last login, so an update that came out
+  on that day or later is listed with "Windows may have installed the update since". It never gives a desktop notice, and
+  counts in the assessment as `possible`. A flaw that the scan had named is told when it enters KEV. The guesses that a
+  login answered are not brought back, neither by that scan nor by a later one without a login. The updates a host
+  lacks are remembered by host and check, because the finding's id changes with the exploited flaws.
 - **A document that disappears from Microsoft's list** is kept, unless a new document for the same
   month has at least half of its rows. A list or a document much smaller than before is refused, and
   the older data stays.
@@ -536,6 +542,7 @@ to find.
 - A real login on Windows 10, Server 2016 and Server 2019. For the two servers the registry was
   read from container images.
 - Adding the OpenSSH server on a host that gets its updates from WSUS.
+- `sussus watch` on a real Windows host.
 - Azure Local, and Windows in other languages than English.
 
 ## 10. Questions for the owner (all answered as recommended, 2026-12-26)

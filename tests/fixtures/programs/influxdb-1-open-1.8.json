@@ -1,0 +1,181 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.14",
+ "hostnames": [],
+ "service": {
+  "port": 8086,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:8086/",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:12:57 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:8086/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:12:57 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/query",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "influxdb-1-no-login",
+   "response": {
+    "url": "http://172.18.0.14:8086/query",
+    "status": 400,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "request-id",
+      "d9ed3fa1-01ee-11f2-8003-ca06369043d2"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-error",
+      "missing required parameter \"q\""
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ],
+     [
+      "x-request-id",
+      "d9ed3fa1-01ee-11f2-8003-ca06369043d2"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:12:57 GMT"
+     ],
+     [
+      "content-length",
+      "45"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJlcnJvciI6Im1pc3NpbmcgcmVxdWlyZWQgcGFyYW1ldGVyIFwicVwiIn0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "InfluxDB",
+     "1.8.10"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "influxdb-1-no-login": "open",
+    "influxdb-2-setup-open": "not_applicable"
+   }
+  },
+  "note": "InfluxDB 1.8.10 as shipped: open"
+ }
+}

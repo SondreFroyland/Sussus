@@ -1,0 +1,54 @@
+id: superset-registration-open
+program: Apache Superset
+name: Anyone can make an account in Superset
+severity: info
+description: >-
+  Superset lets a visitor make an account. It works once the visitor has opened a link that Superset
+  sends by email. The account gets the role Public, the same as visitors without a login, unless
+  AUTH_USER_REGISTRATION_ROLE names another. This can be meant that way.
+remediation: >-
+  If it is not meant that way, set AUTH_USER_REGISTRATION = False in superset_config.py and restart.
+  Then look through Security > List Users: accounts that were made stay. If it is meant, check that
+  AUTH_USER_REGISTRATION_ROLE names a role with few rights.
+references:
+  - https://flask-appbuilder.readthedocs.io/en/latest/user_registration.html
+  - https://superset.apache.org/admin-docs/security/
+nb:
+  name: Hvem som helst kan lage en konto i Superset
+  description: >-
+    Superset lar en besøkende lage en konto. Den virker når den besøkende har åpnet en lenke som
+    Superset sender på e-post. Kontoen får rollen Public, den samme som besøkende uten innlogging,
+    hvis ikke AUTH_USER_REGISTRATION_ROLE nevner en annen. Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, setter du AUTH_USER_REGISTRATION = False i superset_config.py og starter
+    på nytt. Se så gjennom Security > List Users: kontoer som ble laget, blir værende. Er det
+    meningen, sjekker du at AUTH_USER_REGISTRATION_ROLE nevner en rolle med få rettigheter.
+access: sign_up
+summary: Superset says that visitors may register.
+# 6.x writes the setting into its page, and AUTH_TYPE with it: 1 is a password in Superset, 2 is
+# LDAP. The setting also lets LDAP and single sign-on make accounts; only with 1 is there a form
+# for visitors. Before 6 the login form has a link to it, right after its button.
+weak:
+  - all
+  - [status, 200]
+  - - any
+    - - all
+      - [has, body, 'AUTH_USER_REGISTRATION&#34;: true']
+      - [re, body, 'AUTH_TYPE&#34;: 1[,}]']
+    - - all
+      - [has, body, 'id="loginbox"']
+      - [re, body, 'type="submit" value="[^"]{1,100}">\s{0,200}<a href="[^"]{0,200}/register/form"']
+safe:
+  - all
+  - [status, 200]
+  - - any
+    - [has, body, 'AUTH_USER_REGISTRATION&#34;: false']
+    - - all
+      - [has, body, 'AUTH_USER_REGISTRATION&#34;: true']
+      - [re, body, 'AUTH_TYPE&#34;: 2[,}]']
+    - - all
+      - [has, body, 'id="loginbox"']
+      - [has, body, 'method="post" name="login">']
+      - [re, body, 'type="submit" value="[^"]{1,100}">\s{0,200}</div>']
+unless: [superset-public-admin]
+secret: true

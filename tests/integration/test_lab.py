@@ -461,6 +461,8 @@ PROGRAM_FILES = {
     "program-node-red": "/data ! -path */node_modules/*",
     "program-syncthing": "/var/syncthing/config/config.xml /var/syncthing/config/cert.pem",
     "program-filebrowser": "/database /config",
+    # Never set up, so without a database; the log is its own.
+    "program-gitea": "/data/gitea ! -path */log/*",
 }
 
 
@@ -1114,6 +1116,9 @@ WEAK_PROGRAMS = {
     "172.28.0.207": (80, "Nextcloud", "26.0.1", "setup", "nextcloud-setup-open"),
     "172.28.0.208": (1880, "Node-RED", "3.0.2", "open", "node-red-no-login"),
     "172.28.0.209": (8384, "Syncthing", "1.23.4", "open", "syncthing-no-password"),
+    "172.28.0.211": (3000, "Gitea", "1.20.0", "setup", "gitea-setup-open"),
+    # It has a user, but its image leaves the form for new ones open: only a note.
+    "172.28.0.201": (3000, "Gitea", "1.20.0", "sign_up", "gitea-registration-open"),
 }
 CLOSED_PROGRAMS = {
     "172.28.0.200": (3000, "Grafana", "9.5.2"),

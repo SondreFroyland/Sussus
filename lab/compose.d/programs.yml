@@ -1,6 +1,7 @@
 # Check family "programs" (the checks of recognised web programs in
-# src/sussus/plugins_builtin/programs/), range 172.28.0.206-210. The makers' own images,
-# pinned. The products family (.200-.204) is closed and must give no finding of these checks.
+# src/sussus/plugins_builtin/programs/), range 172.28.0.206-211. The makers' own images,
+# pinned. Of the products family, .200, .202 and .203 are closed and must give no finding of
+# these checks; anyone can ask for an account in the Gitea at .201.
 #
 #   .206 program-grafana      Grafana 9.5.2 (3000), every visitor is an administrator
 #   .207 program-nextcloud    Nextcloud 26.0.1 (80), never installed: the form is shown
@@ -10,6 +11,7 @@
 #                             "sh /syncthing.sh login" gives it one, and then even the start
 #                             page answers 401 (lab/products/syncthing.sh)
 #   .210 program-filebrowser  File Browser 2.63.23 (80) as shipped: it asks for a login
+#   .211 program-gitea        Gitea 1.20.0 (3000), never set up: the form is shown
 #
 # Paths are relative to lab/, the directory of the first compose file.
 # No ports are published; nothing here touches the Docker host.
@@ -78,3 +80,13 @@ services:
       retries: 40
     networks:
       labnet: { ipv4_address: 172.28.0.210 }
+
+  program-gitea:
+    image: gitea/gitea:1.20.0
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ | grep -q 'name=\"db_type\"'"]
+      interval: 3s
+      retries: 40
+    networks:
+      labnet: { ipv4_address: 172.28.0.211 }

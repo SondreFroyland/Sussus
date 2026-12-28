@@ -162,7 +162,8 @@ took away (section 7.1).
 
 A GET request can change state in a badly written application. The crawler never requests:
 
-- a path under any `exclude` prefix of the target;
+- a path under any `exclude` prefix of the target, `/robots.txt` and `/sitemap.xml` included (the
+  crawler asks for those two on its own; until 2026-12-28 it asked for an excluded `/robots.txt`);
 - a URL whose path or query parameter *names* match the built-in deny list: `logout`,
   `log-out`, `signout`, `sign-out`, `delete`, `remove`, `destroy`, `drop`, `purge`, `reset`,
   `unsubscribe`, `cancel`, `revoke`, `disable`, `approve`, `confirm`, `activate`, `install`,
@@ -207,7 +208,8 @@ lists skipped paths (counts per prefix), so the operator sees what was not teste
   the frontier would mean storing full URLs with their query values, which this design
   avoids.
 - `robots.txt` and `sitemap.xml` are read only when the target's base path is `/`: under a
-  narrower base path they lie outside the origin lock.
+  narrower base path they lie outside the origin lock. An `exclude` that covers one of them holds
+  (section 3.3).
 
 ### 3.5 Cookies
 

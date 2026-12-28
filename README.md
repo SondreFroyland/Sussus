@@ -18,7 +18,7 @@ Sussus detects and reports; it never exploits.
 
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
-database, 90 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+database, 148 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
 and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`),
 a terminal wizard (`sussus new`) and web application testing in three levels
 (crawl, inert probes, form submission; see below). How each acceptance
@@ -213,9 +213,10 @@ router's login page) with a library of about 3,500 recognisers and, for 46 of
 them, reads the version that the program gives to anyone;
 [docs/web-products.md](docs/web-products.md).
 
-For 24 of these programs, most of them common on home servers, 33 checks then look for a
-login that is off or missing and for a set-up nobody finished: a Sonarr or Node-RED open to
-everyone, a Portainer or Nextcloud whose first visitor becomes administrator. They read the
+For 53 programs, 91 checks then look for a login that is off or missing and for a set-up
+nobody finished: a Sonarr or Node-RED open to everyone, a Portainer or Gitea whose first
+visitor becomes administrator. Where anyone may make an account, or read something that is
+often public on purpose, the report has a note about it. They read the
 start page and at most two fixed pages more, with GET or HEAD, and never try a password
 ([docs/web-weaknesses.md](docs/web-weaknesses.md)). An answer that fits neither the open nor
 the closed state is reported as a gap, not as safe.

@@ -1,8 +1,8 @@
 # Weak settings in recognised web programs (design note, P3)
 
 Status: **approved by the owner on 2026-12-27**, with every recommendation in section 13. This is the note that
-[`web-products.md`](web-products.md) asked for before phase P3. **P3a is built** (section 14); P3b and P3c are not.
-Sections 1 to 13 are the note as approved.
+[`web-products.md`](web-products.md) asked for before phase P3. All of it is built: P3a (section 14), and P3b and P3c
+(section 15). Sections 1 to 13 are the note as approved.
 
 **One fault was fixed first** (2026-12-27). A web crawl (`web:` in the engagement, also at level `passive`) could
 change data in some programs: it left an empty note in HedgeDoc (section 11).
@@ -177,7 +177,7 @@ Not measured on a real network. From the table above and the code as it is today
   every accepted risk today. You can set the mark yourself with `sussus verdict`, for one scan at a time.
 - **The first `diff` says "new"** for weaknesses that were there all along, as for any new check. A scheduled scan
   sends a notice about them.
-- **A few more requests:** at most two for each program and name. A name that shows the same start page as an
+- **A few more requests:** at most two for each program and name. The engine keeps this limit whatever the rows ask. A name that shows the same start page as an
   earlier one costs one request today. There the version is asked for again too, so up to four more.
 
 ## 5. Why Nuclei's checks are not used
@@ -464,4 +464,46 @@ included (read, not run). A scan adds about 9 KB to the traffic statistics of a 
 **Not verified:** HTTPS, a real device, a scan from Windows, and most programs by name (the lab and the recordings ask by
 address). Plex with a real account: an account was only imitated. Dozzle's shell and actions were seen as switched on,
 and not used. Portainer ran without the Docker socket. Versions between those that were run.
+
+## 15. P3b and P3c as built (2026-12-28)
+
+**58 more checks**: 38 weaknesses in 28 development, operations and office programs, and 20 where anyone may make an
+account or read something that can be public on purpose. That makes 91 checks for 53 programs. The rows are in
+[`web-weaknesses-rows.md`](web-weaknesses-rows.md), and were made in the same way as those of P3a: 601 recordings now,
+393 more than before.
+
+**Different from the plan:**
+
+- **Joomla's unfinished set-up is Critical**, not High. Its container images switch off the proof of access that
+  Joomla otherwise asks for, and nothing shows a scan which of the two it is.
+- **The limit of two more pages** for each program and name was a property of the rows. It is now kept by the engine:
+  a third page is not asked for, and the check says "cannot tell".
+- **A check does not ask for a page that cannot change its answer.** Cacti in a folder was asked for a page at the root
+  as well.
+- **FreshRSS and Calibre-Web** (P3a and P3b) said "cannot tell" when anyone may read them. The rows of P3c say that part
+  now, so the login and the set-up are called what they are.
+
+**The first drafts were wrong here too.** The worst:
+
+| Program | The draft said | In fact |
+|---|---|---|
+| Gitea and Forgejo with the form for new accounts closed | closed | open: their installers also turn on registration with an OpenID, and a stranger made an account that way |
+| Gitea with no user, where GitHub logs people in | closed | the first of them becomes administrator: now "cannot tell" |
+| n8n in preview mode, without an owner | closed | open: it says that its set-up is done all the same |
+| Vault in development mode with a folder as its storage | closed | nothing can be told: it looks like any small Vault |
+| pgAdmin behind a proxy that names one user for everyone | closed | whoever sends that header is logged in: now "cannot tell" |
+| Alertmanager and Mailpit when a proxy guards only the API | closed or open | their own login covers every page, so no answer of theirs says closed |
+| WordPress with a login in front of `/wp-admin/` | open | closed: the installer cannot be reached |
+| SonarQube as shipped | not asked | closed: the pages were asked for in the wrong order |
+| File Browser behind a login proxy, with registration on | open | an account made there cannot log in |
+| Superset with LDAP and registration on | open | closed: there is no form |
+| FreshRSS where anyone may read, with registration on | cannot tell | open: that page has no link to the form, so the form is asked for |
+
+**Limits** are in the rows file, under each part. The ones that matter most: a program in a sub folder is asked at the
+root only; TeamCity that was left halfway through its first start, Keycloak before 26.1 and a Vault without its web
+page say nothing or "cannot tell"; and registration through another login service is "cannot tell", because that
+service decides who gets in.
+
+**Not verified:** HTTPS, a real device, and most programs by name. The settings were changed in files and databases, not
+by clicking through the menus that the advice names; the names of the menus were read in the programs' source.
 

@@ -3842,6 +3842,17 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Checked.** The stored scan of 45 addresses again, with the data of two days: nothing new the first day, 3 lines the next, none the second time. The names of the programs were compared with 10,500 source packages of Debian, Ubuntu, Alpine and AlmaLinux from a real `db sync`. The printed command lines were read back by a shell. Not run: anything on Windows.
 
+### 58 more checks of recognised web programs, P3b and P3c (2026-12-28)
+
+**What.** 38 weaknesses in 28 development, operations and office programs, and 20 where anyone may make an account or read something that can be public on purpose. 91 checks for 53 programs, 148 in all. Rows, recordings and limits: `docs/web-weaknesses-rows.md`; what running them changed: `docs/web-weaknesses.md`, section 15.
+
+- **Registration and public pages are Info** (the owner's choice), so they do not change the mark for the host. TeamCity and File Browser are High: a new account there gets at what others have.
+- **Closed must be the program's own word.** A 401 or 403 on one path is a proxy's unless it carries a sign of the program. Alertmanager, Mailpit and Redis Insight have no such sign and therefore no safe answer.
+- **Closing the form does not close registration** in Gitea and Forgejo: their installers turn on registration with an OpenID as well. The row asks for both.
+- **Joomla's unfinished set-up is Critical**, not High as in the approved plan: its container images switch off the proof of access, and nothing shows which kind it is.
+- **Two more pages for each program and name** is a limit in the engine now (`MAX_ASKED` in `plugins/programs.py`), not only a property of the rows. A page that only a settled part of a condition is about is not asked for.
+- **The weekly job** starts 56 programs, 35 of them weak as they start.
+
 ### NVD gives programs new names (2026-12-27)
 
 **Why.** Under the names Sussus used, nginx had no CVE after February 2025, and MySQL none of the 155 that `oracle:mysql_server` got in a year. NVD had moved them, and Keycloak too. Nothing failed: a name without new CVEs looks like a program without new CVEs. The new names are in `discovery/cpe.py`.

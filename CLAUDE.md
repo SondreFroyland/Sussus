@@ -359,9 +359,18 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   on such a finding holds for the names it had (`triage_sites`, `decision_on`); a new name is new in `diff`. Lab .206-.210
   (`lab/compose.d/programs.yml`): passed in the lab job on GitHub's runner (62ea259: 33 passed, 4
   skipped, pytest 35 minutes). The weekly job runs the checks too
-  (43 programs, 16 weak). P3b (38 rows) and P3c (open registration) are not built; rows in
-  `docs/web-weaknesses-rows.md`. Fixed first: the web stage followed GET links that change data
+  (43 programs, 16 weak). Fixed first: the web stage followed GET links that change data
   (HedgeDoc `/new`), also at `passive` (`DENY_SEQUENCES`, `_changes_by_get` in `web/urls.py`).
+- Web products, P3b and P3c (2026-12-28, same branch; `docs/web-weaknesses.md`, section 15): 58 more rows (148
+  checks, 91 of them for 53 programs), registration and public pages as Info except TeamCity and File Browser. The
+  engine keeps the limit of two more pages for each program and name (`MAX_ASKED`). Rows and limits:
+  `docs/web-weaknesses-rows.md`. Weekly job: 56 programs, 35 weak.
+- New vulnerabilities without a scan, P4 (2026-12-28, same branch; design `docs/new-cves.md`, approved, section 13 as
+  built): `sussus watch` (`watch/`, `matching/stored.py`, `service/watch.py`), `db sync --watch`, `watch --install`,
+  store schema 9, report section "Found after the scan" (`report/since.py`). Reviewed adversarially (45 findings, all
+  fixed). The desktop notice and Task Scheduler were never run on Windows.
+- Ports (2026-12-28): the default profile scans `top-1000+checks`, the ports of the checks included (31 were missing,
+  Redis and MongoDB among them). Weekly job `names` (`lab/realworld/names.py`) looks for programs NVD has renamed.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

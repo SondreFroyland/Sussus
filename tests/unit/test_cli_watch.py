@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
 from sussus.cli import main
-from sussus.cli.main import app
+from sussus.cli.main import EXIT_INCOMPLETE, app
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen
 from sussus.net.sync_client import SyncClient
@@ -22,6 +24,7 @@ from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import KevEntry, Metric
 from sussus.vulndb.source import SyncResult
 from sussus.vulndb.sync import SOURCE_ORDER
+from sussus.watch.compare import Comparison, compare, keep
 from tests.helpers import FakeSyncClient, engagement_dict
 from tests.unit.test_matcher import V31, add, nvd
 
@@ -76,7 +79,7 @@ def test_watch_tells_what_came_after_the_scan(tmp_path: Path) -> None:
     assert "was made without a database: 1 match(es) now" in first.output
     second = runner.invoke(app, command)
     assert "Nothing new since the scans." in second.output
-    assert "without a database" not in second.output
+    assert "without a database: 1 match(es) now" in second.output  # the number stays
     with VulnDb(tmp_path / "v.sqlite") as db:
         metric = Metric("nvd", "3.1", V31, 9.8)
         add(db, "CVE-2026-1002", nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
@@ -181,11 +184,15 @@ def test_sync_then_compares_every_engagement(
     sync = ["db", "sync", "--watch", *command[2:]]
     runner.invoke(app, command)  # what is known already is told as a number
 
+    (data_dir / "copy").mkdir()
+    shutil.copy(data_dir / own / "engagement.sqlite", data_dir / "copy" / "engagement.sqlite")
+
     first = runner.invoke(app, sync)
-    assert first.exit_code == 0, first.output
+    assert first.exit_code == EXIT_INCOMPLETE, first.output  # for the broken one
+    assert f"{own}: not compared: the folder copy is not named after it" in first.output
     assert "EXPLOITED  Grafana 9.5.2" in first.output and "CVE-2026-2001, in KEV" in first.output
     assert "client: not compared: its last scan kept no copy" in first.output
-    assert "broken: not compared: " in first.output
+    assert "broken: not compared: DatabaseError: " in first.output
     # Counts only, and one notice for all of them.
     assert desktop == [
         "1 program(s) with new vulnerabilities: 1 exploited. See: sussus notices <engagement.yaml>"
@@ -198,13 +205,122 @@ def test_sync_then_compares_every_engagement(
     # Nothing new: no notice, and none in the list.
     for feed in feeds.values():
         feed.syncs = 0
-    runner.invoke(app, sync)
+    (data_dir / "broken" / "engagement.sqlite").unlink()
+    counts = runner.invoke(app, [*sync, "--quiet"])
+    assert counts.exit_code == 0
+    assert f"{own}: nothing new. See: sussus notices" in counts.output
+    assert "10.0.0.5" not in counts.output and "Grafana" not in counts.output
     assert len(desktop) == 1
     assert len((data_dir / own / "notices.jsonl").read_text("utf-8").splitlines()) == len(notices)
     listed = runner.invoke(app, ["notices", command[1], *command[-2:]])
     today = datetime.now(UTC).date().isoformat()
     assert f"scans last compared with newer data: {today}" in listed.output
     assert "exploited: Grafana 9.5.2 10.0.0.5:3000  CVE-2026-2001, in KEV" in listed.output
+    assert f"update to 9.5.4 or later; seen {today}" in listed.output
+
+
+@pytest.mark.usefixtures("feeds")
+def test_a_wrong_folder_is_no_silence(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    (tmp_path / "empty").mkdir()
+    for folder, said in (("gone", "cannot read the folder"), ("empty", "there are no scans in")):
+        sync = ["db", "sync", "--watch", *command[2:-1], str(tmp_path / folder)]
+        result = runner.invoke(app, sync)
+        assert result.exit_code == EXIT_INCOMPLETE and said in result.output
+
+
+@pytest.mark.usefixtures("feeds")
+def test_a_notice_that_cannot_be_written_is_told_again(
+    tmp_path: Path, desktop: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+
+    def full(path: Path, item: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr("sussus.schedule.notice.append", full)
+        result = runner.invoke(app, ["db", "sync", "--watch", *command[2:]])
+    assert result.exit_code == EXIT_INCOMPLETE and "No space left on device" in result.output
+    assert len(desktop) == 1  # it is shown all the same
+    assert "CVE-2026-2001, in KEV since 1 December 2026 (new)" in result.output
+    assert "CVE-2026-2001, in KEV since 1 December 2026 (new)" in (
+        runner.invoke(app, command).output
+    )
+
+
+def test_another_run_at_the_same_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It told the news while this one was comparing."""
+    command = prepared(tmp_path)
+    runner.invoke(app, command)
+    (path,) = Path(command[-1]).glob("*/engagement.sqlite")
+    with VulnDb(tmp_path / "v.sqlite") as db:
+        metric = Metric("nvd", "3.1", V31, 9.8)
+        add(db, "CVE-2026-1002", nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
+    real, runs = compare, []
+
+    def slow(*args: Any, **more: Any) -> Comparison:
+        result = real(*args, **more)
+        runs.append(result)
+        if len(runs) == 1:  # meanwhile, the other one
+            other = EngagementStore(path)
+            keep(other, real(other, args[1], args[2] - timedelta(milliseconds=1), **more))
+            other.close()
+        return result
+
+    monkeypatch.setattr("sussus.service.watch.compare", slow)
+    output = runner.invoke(app, command).output
+    assert len(runs) == 2 and "CVE-2026-1002" in output and "(new)" not in output
+
+
+def test_old_data_is_said_once_although_sussus_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = prepared(tmp_path)
+    data_dir, db, now = Path(command[-1]), tmp_path / "v.sqlite", datetime.now(UTC)
+    list(watch_folder(data_dir, db, now + timedelta(days=8)))
+    monkeypatch.setattr("sussus.service.watch.fingerprint", lambda: "newer")
+    # The comparison before the sync says nothing of it, and the one after does not repeat it.
+    (before,) = watch_folder(data_dir, db, now + timedelta(days=9), code_changed_only=True)
+    assert before.comparison is not None and before.comparison.stale == []
+    list(watch_folder(data_dir, db, now + timedelta(days=9, minutes=1)))
+    (path,) = data_dir.glob("*/notices.jsonl")
+    assert path.read_text("utf-8").count("old data from nvd") == 1
+
+
+@pytest.mark.usefixtures("feeds")
+def test_a_scan_from_before_schema_9_is_compared_with_the_old_data_first(
+    tmp_path: Path, desktop: list[str]
+) -> None:
+    command = prepared(tmp_path)
+    (path,) = Path(command[-1]).glob("*/engagement.sqlite")
+    store = EngagementStore(path)
+    (scan,) = store.scans()
+    with VulnDb(tmp_path / "v.sqlite") as db:
+        states = [
+            {"source": s.source, "last_success": s.last_success} for s in db.all_sync_states()
+        ]
+    info = {k: v for k, v in store.scan_info(scan.id).items() if k != "matching"}
+    store._db.execute("UPDATE scan_info SET data = ?", (json.dumps(info | {"vulndb": states}),))
+    store._db.commit()
+    store.close()
+    before, _, after = runner.invoke(app, ["db", "sync", "--watch", *command[2:]]).output.partition(
+        "[kev] syncing"
+    )
+    assert "Sussus reads more than before" in before and "CVE-2026-1001" in before
+    assert "CVE-2026-2001, in KEV" in after
+    assert len(desktop) == 1
+
+
+def test_a_store_that_cannot_be_read_is_not_a_store_never_compared(tmp_path: Path) -> None:
+    command = prepared(tmp_path)
+    (path,) = Path(command[-1]).glob("*/engagement.sqlite")
+    path.write_text("not a database" * 100)
+    for words in (command, ["notices", command[1], *command[-2:]]):
+        result = runner.invoke(app, words)
+        assert result.exit_code == 2 and "file is not a database" in result.output
+        assert "never been compared" not in result.output
 
 
 @pytest.mark.usefixtures("feeds")
@@ -244,7 +360,7 @@ def test_what_stops_being_compared_is_said_once(tmp_path: Path) -> None:
     (path,) = data_dir.glob("*/notices.jsonl")
     (told,) = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
     assert told["kind"] == "problem"
-    assert "10.0.0.5 was last scanned 91 days ago and is not compared any more" in told["problems"]
+    assert "10.0.0.5 was last seen 91 days ago and is not compared any more" in told["problems"]
     assert any(problem.startswith("old data from nvd") for problem in told["problems"])
 
 
@@ -267,11 +383,17 @@ def test_install_prints_the_daily_task(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.chdir(tmp_path)
     install = ["watch", "--install", "06:40", "--source", "kev", "--source", "nvd"]
     result = runner.invoke(app, install)
+    assert result.exit_code == 2 and "there is no folder" in result.output
+    (tmp_path / "engagements").mkdir()
+    result = runner.invoke(app, install)
     assert result.exit_code == 0, result.output
-    assert "schtasks.exe /Create /TN Sussus\\watch" in result.output
+    assert 'schtasks.exe /Create /F /TN "Sussus\\watch"' in result.output
     assert "/SC DAILY /ST 06:40" in result.output
     assert f"--data-dir {tmp_path}/engagements --source kev --source nvd" in result.output
-    assert "wsl.exe -d Debian -- " in result.output and "db sync --watch --db /" in result.output
+    assert (
+        "wsl.exe -d Debian -- " in result.output
+        and "db sync --watch --quiet --db /" in result.output
+    )
     assert not made
     assert "SUCCESS" in runner.invoke(app, [*install, "--apply"]).output and len(made) == 1
 

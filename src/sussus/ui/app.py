@@ -49,6 +49,7 @@ from sussus.findings.verdict import LEVELS
 from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
+from sussus.report.html import since_rows
 from sussus.report.i18n import t as report_t
 from sussus.report.i18n import verdict_reason_text
 from sussus.report.since import since_scan
@@ -91,7 +92,7 @@ from sussus.service.scan import (
     web_plan,
     write_dry_run,
 )
-from sussus.service.watch import last_compared
+from sussus.service.watch import WatchError, last_compared
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -104,7 +105,6 @@ from sussus.ui.http import UiRequest, UiResponse, html, json_response, redirect
 from sussus.ui.i18n import Lang, t
 from sussus.ui.jobs import ScanJob, progress
 from sussus.ui.security import REPORT_CSP, Gate, harden
-from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 
 log = structlog.get_logger(__name__)
@@ -1076,10 +1076,13 @@ class UiApp:
                     "last": None if last is None else last.isoformat(timespec="minutes"),
                 }
             )
-        notices = schedule_notice.read(
-            schedule_notice.notices_path(self.config.data_dir, engagement_id)
-        )[-5:]
-        compared = last_compared(self.config.data_dir / engagement_id / "engagement.sqlite")
+        try:
+            notices = schedule_notice.read(
+                schedule_notice.notices_path(self.config.data_dir, engagement_id)
+            )[-5:]
+            compared = last_compared(self.config.data_dir / engagement_id / "engagement.sqlite")
+        except (OSError, WatchError) as exc:
+            return self._render("error.html.j2", 500, title=t("error"), message=str(exc))
         return self._render(
             "engagement.html.j2",
             compared=None if compared is None else compared.date().isoformat(),
@@ -1201,7 +1204,8 @@ class UiApp:
             return None
         return {
             "compared": since.compared_at.date().isoformat(),
-            "rows": watch_text.rows(since.found),
+            "rows": since_rows(since, "en"),
+            "newer": report_t("en", "since_newer", n=len(since.newer)) if since.newer else "",
         }
 
     def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:

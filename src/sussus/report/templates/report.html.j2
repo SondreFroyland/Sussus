@@ -503,7 +503,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <thead><tr><th>{{ t('since_col_step') }}</th><th>{{ t('prog_col_program') }}</th><th>{{ t('since_col_what') }}</th><th>{{ t('since_col_fix') }}</th><th>{{ t('since_col_found') }}</th></tr></thead>
     <tbody>
     {% for r in since.rows %}
-      <tr><td><span class="badge {{ r.css }}">{{ r.step }}</span></td><td>{{ r.name }}<br><span class="mono small muted">{{ r.places | join(', ') }}</span></td><td class="small">{% for w in r.what %}{{ w }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="small">{{ r.fix }}{% for n in r.notes %}{% if r.fix or not loop.first %}<br>{% endif %}<span class="muted">{{ n }}</span>{% endfor %}</td><td class="small nowrap">{{ r.found }}</td></tr>
+      <tr><td><span class="badge {{ r.css }}">{{ r.step_text }}</span></td><td>{{ r.name }}<br><span class="mono small muted">{{ r.places | join(', ') }}</span></td><td class="small">{% for w in r.what %}{{ w }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="small">{{ r.fix }}{% for n in r.notes %}{% if r.fix or not loop.first %}<br>{% endif %}<span class="muted">{{ n }}</span>{% endfor %}</td><td class="small nowrap">{{ r.found }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

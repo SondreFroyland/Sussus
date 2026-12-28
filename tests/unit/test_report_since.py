@@ -20,7 +20,7 @@ from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict, render_di
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.model import Lang, ReportData, build_report
-from sussus.report.since import SinceScan, since_scan
+from sussus.report.since import SinceScan, counted, since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.store.db import EngagementStore
 from sussus.ui.app import UiApp, UiConfig
@@ -132,6 +132,30 @@ def test_what_no_longer_holds_leaves_the_report(world: World) -> None:
     assert [v.level for v in report(world, scan).verdicts] == ["likely_not_vulnerable"]
 
 
+def test_an_older_scan_says_that_a_newer_one_has_read_the_host(world: World) -> None:
+    old = grafana_scan(world)
+    new = grafana_scan(world, 2)
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.look(3)
+    assert [v.level for v in report(world, new).verdicts] == ["somewhat_vulnerable"]
+    left = since(world, old)
+    assert left is not None and left.found == () and left.newer == (HOST,)
+    page = text_of(render_html(report(world, old)))
+    assert "A newer scan has read 1 of the hosts" in page
+    assert "What became known after the scan counts too" not in page
+    data = report_to_dict(report(world, old))["since_scan"]
+    assert data is not None and data["newer_scan"] == [HOST]
+
+
+def test_a_scan_that_is_too_old_was_compared_all_the_same(world: World) -> None:
+    scan = grafana_scan(world)
+    world.look(1)
+    compared = world.now
+    world.look(100)
+    left = since(world, scan)
+    assert left is not None and left.compared_at == compared
+
+
 def test_a_decision_holds_after_the_scan_too(world: World) -> None:
     scan = grafana_scan(world)
     world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
@@ -140,6 +164,17 @@ def test_a_decision_holds_after_the_scan_too(world: World) -> None:
         world.triage(found.finding.id, state)
         left = since(world, scan)
         assert left is not None and left.found == ()
+        accepted = [one.finding.id for one, _ in left.accepted]
+        assert accepted == ([found.finding.id] if state == "accepted_risk" else [])
+        # An accepted risk is still a weakness, as one of the scan's own is.
+        level = "somewhat_vulnerable" if accepted else "likely_not_vulnerable"
+        shown = report(world, scan)
+        assert [v.level for v in shown.verdicts] == [level]
+        assert ("accepted risk: why" in text_of(render_html(shown))) == bool(accepted)
+        data = report_to_dict(shown)["since_scan"]
+        assert data is not None and data["programs"] == []
+        states = [(p["name"], p["triage"]["state"]) for p in data["accepted"]]
+        assert states == ([("Grafana 9.5.2", "accepted_risk")] if accepted else [])
     # What was accepted has been exploited since: that is new. A decision made after that
     # knew about it.
     world.exploited("CVE-2026-1001")
@@ -153,8 +188,8 @@ def test_a_decision_holds_after_the_scan_too(world: World) -> None:
     assert left is not None and left.found == ()
 
 
-def told(step: Step, doubt: Doubt | None = None, **more: Any) -> Told:
-    return Told(Item("CVE-2026-1001", step, doubt), Step.NONE, new=False, **more)
+def told(step: Step, doubt: Doubt | None = None, why: str = "new", **more: Any) -> Told:
+    return Told(Item("CVE-2026-1001", step, doubt), why, NOW, NOW, new=False, **more)
 
 
 def finding() -> Finding:
@@ -181,29 +216,30 @@ def finding() -> Finding:
         ([told(Step.SERIOUS)], Confidence.PROBABLE),
         ([told(Step.SERIOUS, Doubt.SELF_UPDATING)], None),
         ([told(Step.EXPLOITED, Doubt.SELF_UPDATING)], Confidence.POSSIBLE),
-        ([told(Step.EXPLOITED, Doubt.NOT_SEEN)], Confidence.POSSIBLE),
+        ([told(Step.LISTED, Doubt.NOT_SEEN)], None),
         ([told(Step.LISTED, Doubt.NOT_SEEN), told(Step.SERIOUS)], Confidence.PROBABLE),
     ],
 )
 def test_what_has_probably_passed_counts_less(items: list[Told], counts: Confidence | None) -> None:
     one = Found(finding(), "s1", NOW, tuple(items))
-    later = SinceScan.as_counted(one)
-    assert (None if later is None else later.confidence) == counts
-    since = SinceScan(NOW, (one,), {"f1": NOW})
-    # The scan's own copy of it stands when the later one does not count.
+    later = SinceScan(NOW, (one,)).later()
+    assert [f.confidence for f in later] == ([] if counts is None else [counts])
+    # What the scan confirmed stays confirmed, beside a later one that is less sure.
     scanned = finding().model_copy(update={"confidence": Confidence.CONFIRMED})
-    (left,) = since.counted([scanned])
-    assert left.confidence == (Confidence.CONFIRMED if counts is None else counts)
-    assert since.notable(HOST) == (0 if counts is None else 1)
-    assert since.notable("10.0.0.99") == 0
+    assert [f.confidence for f in counted([scanned], later)] == [
+        Confidence.CONFIRMED,
+        *([] if counts is None else [counts]),
+    ]
+    unsure = finding().model_copy(update={"confidence": Confidence.POSSIBLE})
+    assert [f.confidence for f in counted([unsure], later)] == [counts or Confidence.POSSIBLE]
 
 
 def test_what_is_stored_can_be_read_back() -> None:
     items = (
         told(Step.EXPLOITED, Doubt.PACKAGED, in_kev_since=date(2026, 12, 17)),
-        replace(told(Step.SERIOUS), before=Step.LISTED),
-        told(Step.LISTED, reads_more=True),
-        Told(Item("", Step.SERIOUS, None), Step.NONE, new=False),
+        told(Step.SERIOUS, why="rated"),
+        told(Step.LISTED, why="reads_more"),
+        Told(Item("", Step.SERIOUS, None), "end_of_life", NOW, NOW, new=False),
     )
     found = Found(finding(), "s1", NOW, items)
     assert from_data("s1", json.loads(json.dumps(as_data(found)))) == found

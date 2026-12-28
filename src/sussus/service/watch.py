@@ -8,12 +8,14 @@ engagement's list of notices, and stays on this machine.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from contextlib import closing
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from sussus.engagement.models import EngagementError, LoadedEngagement, parse_engagement
+from sussus.engagement.models import LoadedEngagement, parse_engagement
 from sussus.matching.stored import fingerprint
 from sussus.schedule import notice as notices
 from sussus.store.db import EngagementStore
@@ -32,7 +34,8 @@ class WatchError(Exception):
 class Watched:
     engagement_id: str
     comparison: Comparison | None = None
-    skipped: str = ""
+    skipped: str = ""  # why it was not compared
+    failed: bool = False  # and it should have been: a closed window is no failure
 
 
 def _refuse_closed(loaded: LoadedEngagement, now: datetime) -> None:
@@ -52,18 +55,31 @@ def watch(
     """Compare one engagement, and remember what was told."""
     info = loaded.engagement.info
     _refuse_closed(loaded, now)
-    if not store_path.is_file():
-        raise WatchError(f"no scans for engagement {info.id} in {store_path}")
-    if not vulndb_path.is_file():
-        raise WatchError(f"no vulnerability database at {vulndb_path}; run: sussus db sync")
     try:
-        store = EngagementStore(store_path)
-        try:
+        if not _has_store(store_path):
+            raise WatchError(f"no scans for engagement {info.id} in {store_path}")
+        if not vulndb_path.is_file():
+            raise WatchError(f"no vulnerability database at {vulndb_path}; run: sussus db sync")
+        with closing(EngagementStore(store_path)) as store:
             return _compare(store, info.id, store_path, vulndb_path, now)
-        finally:
-            store.close()
-    except (sqlite3.Error, OSError, ValueError) as exc:
-        raise WatchError(f"cannot compare {info.id}: {exc}") from exc
+    except WatchError:
+        raise
+    except Exception as exc:
+        raise WatchError(f"cannot compare {info.id}: {_in_a_line(exc)}") from exc
+
+
+def _in_a_line(exc: Exception) -> str:
+    """A store that a newer Sussus wrote can fail in any way, so the kind is named too."""
+    return f"{type(exc).__name__}: {str(exc).partition(chr(10))[0]}"
+
+
+def _has_store(path: Path) -> bool:
+    """``OSError``: it cannot be told, because the folder is another user's."""
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
 
 
 def watch_folder(
@@ -73,38 +89,64 @@ def watch_folder(
 
     ``code_changed_only``: only where Sussus itself has changed since the last comparison.
     Done before new data is fetched, it keeps what a newer Sussus reads out of the old data
-    apart from what is new in the data.
-    """
-    for store_path in sorted(data_dir.glob("*/engagement.sqlite")):
-        name = store_path.parent.name
+    apart from what is new in the data. What could not be compared is then left to the
+    comparison after it."""
+    try:
+        folders = sorted(data_dir.iterdir())
+    except OSError as exc:
+        if not code_changed_only:
+            yield Watched(str(data_dir), skipped=f"cannot read the folder: {exc}", failed=True)
+        return
+    any_store = False
+    for folder in folders:
+        name, skipped, failed = folder.name, "", True
         try:
-            store = EngagementStore(store_path)
-            try:
+            if not _has_store(folder / "engagement.sqlite"):
+                continue
+            any_store = True
+            with closing(EngagementStore(folder / "engagement.sqlite")) as store:
                 scans = store.scans()
                 if not scans or (code_changed_only and not _code_changed(store)):
                     continue
                 name = scans[-1].engagement_id
+                failed = False
+                if name != folder.name:
+                    # Its news would be told twice, and in the original's list.
+                    raise WatchError(
+                        f"the folder {folder.name} is not named after it: a copy, or renamed"
+                    )
                 _refuse_closed(_as_scanned(store, scans[-1].id), now)
-                yield Watched(name, _compare(store, name, store_path, vulndb_path, now))
-            finally:
-                store.close()
-        except (sqlite3.Error, OSError, ValueError, EngagementError, WatchError) as exc:
-            yield Watched(name, skipped=str(exc).splitlines()[0])
+                failed = True
+                result = _compare(
+                    store,
+                    name,
+                    folder / "engagement.sqlite",
+                    vulndb_path,
+                    now,
+                    old_data=code_changed_only,
+                )
+            yield Watched(name, result)
+            continue
+        except WatchError as exc:
+            skipped = str(exc)
+        except Exception as exc:  # another engagement's news must not be lost with this one
+            any_store, skipped = True, _in_a_line(exc)
+        if not code_changed_only:
+            yield Watched(name, skipped=skipped, failed=failed)
+    if not any_store and not code_changed_only:
+        yield Watched(str(data_dir), skipped="there are no scans in this folder", failed=True)
 
 
 def last_compared(store_path: Path) -> datetime | None:
     """When an engagement's scans were last compared with the vulnerability data."""
-    if not store_path.is_file():
-        return None
     try:
-        store = EngagementStore(store_path)
-        try:
+        if not _has_store(store_path):
+            return None
+        with closing(EngagementStore.read_only(store_path)) as store:
             last = store.last_watch_run()
-        finally:
-            store.close()
-    except (sqlite3.Error, OSError, ValueError):
-        return None
-    return None if last is None else datetime.fromisoformat(last[0])
+        return None if last is None else datetime.fromisoformat(last[0])
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise WatchError(f"cannot read {store_path}: {exc}") from exc
 
 
 def _as_scanned(store: EngagementStore, scan_id: str) -> LoadedEngagement:
@@ -122,24 +164,55 @@ def _code_changed(store: EngagementStore) -> bool:
     last = store.last_watch_run()
     if last is not None:
         return last[1].get("matching") != fingerprint()
-    kept = [store.scan_info(scan.id).get("matching") for scan in store.scans()]
-    return any(one is not None and one != fingerprint() for one in kept)
+    # A scan from before schema 9 does not say what matched it: older code did.
+    infos = (store.scan_info(scan.id) for scan in store.scans())
+    return any(info.get("vulndb") and info.get("matching") != fingerprint() for info in infos)
 
 
 def _compare(
-    store: EngagementStore, engagement_id: str, store_path: Path, vulndb_path: Path, now: datetime
+    store: EngagementStore,
+    engagement_id: str,
+    store_path: Path,
+    vulndb_path: Path,
+    now: datetime,
+    *,
+    old_data: bool = False,
 ) -> Comparison:
-    last = store.last_watch_run()
-    before = {} if last is None else last[1]
+    """``old_data``: new data is about to be fetched, so nothing is said about its age."""
+    path = notices.notices_path(store_path.parent.parent, engagement_id)
     with VulnDb(vulndb_path, read_only=True) as db:
-        result = compare(store, db, now, engagement_id=engagement_id)
-    keep(store, result)
+        while True:
+            last = store.last_watch_run()
+            result = compare(store, db, now, engagement_id=engagement_id)
+            with store.whole():
+                if store.last_watch_run() != last:
+                    continue  # another process has told some of it meanwhile
+                before = {} if last is None else last[1]
+                told_stale = before.get("stale") or []
+                if old_data:
+                    result.stale = []
+                item = _notice(result, before, now, engagement_id)
+                try:
+                    # Before the comparison is marked as told: if the run is killed between
+                    # the two it is told twice, never not at all.
+                    if item.worth_telling:
+                        notices.append(path, item)
+                except OSError as exc:
+                    result.unwritten = f"{path}: {exc.strerror or exc}"
+                    return result
+                keep(store, replace(result, stale=told_stale) if old_data else result)
+                return result
+
+
+def _notice(
+    result: Comparison, before: Mapping[str, Any], now: datetime, engagement_id: str
+) -> notices.Notice:
     item = notices.Notice(now, engagement_id, NOTICE_NAME)
     item.after_scan = text.rows(result.news)
     item.after_scan_counts = text.counted(text.lines(result.news))
     # Said once, not every day.
     item.problems += [
-        f"{host} was last scanned {(now - at).days} days ago and is not compared any more"
+        f"{host} was last seen {(now - at).days} days ago and is not compared any more"
         for host, at in result.too_old.items()
         if host not in (before.get("too_old") or {})
     ]
@@ -148,7 +221,5 @@ def _compare(
         for source in result.stale
         if source not in (before.get("stale") or [])
     ]
-    if item.worth_telling:
-        item.kind = "changes" if item.after_scan else "problem"
-        notices.append(notices.notices_path(store_path.parent.parent, engagement_id), item)
-    return result
+    item.kind = "changes" if item.after_scan else "problem"
+    return item

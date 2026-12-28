@@ -104,18 +104,26 @@ def _since(report: ReportData) -> dict[str, Any] | None:
         return None
     return {
         "compared_at": since.compared_at.isoformat(),
-        "programs": [
-            {k: v for k, v in watch_text.program(line).items() if k != "vulnerabilities"}
-            | {
-                "found_at": min(since.days[key] for key in line.ids).isoformat(),
-                "vulnerabilities": [
-                    {k: v for k, v in one.items() if k != "new"}
-                    for one in watch_text.program(line)["vulnerabilities"]
-                ],
-            }
-            for line in watch_text.lines(since.found)
+        "newer_scan": list(since.newer),
+        "programs": [_program(line) for line in watch_text.lines(since.found)],
+        "accepted": [
+            _program(line) | {"triage": decision.record()}
+            for one, decision in since.accepted
+            for line in watch_text.lines([one])
         ],
-        "findings": [one.finding.model_dump(mode="json") for one in since.found],
+        "findings": [
+            one.finding.model_dump(mode="json")
+            for one in (*since.found, *(one for one, _ in since.accepted))
+        ],
+    }
+
+
+def _program(line: watch_text.Line) -> dict[str, Any]:
+    row = watch_text.program(line)
+    return row | {
+        "vulnerabilities": [
+            {k: v for k, v in one.items() if k != "new"} for one in row["vulnerabilities"]
+        ]
     }
 
 

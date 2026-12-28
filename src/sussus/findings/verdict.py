@@ -121,6 +121,26 @@ def _stage_reasons(gaps: list[StageGap]) -> list[Reason]:
     return reasons
 
 
+def _firm(mine: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    serious = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
+    return serious, [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious]
+
+
+def _uncertain(mine: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    serious = [f for f in mine if f.severity in _SERIOUS]
+    return serious, [f for f in mine if f.severity in _NOTABLE and f not in serious]
+
+
+def weighed(host: Host, findings: Iterable[Finding]) -> list[Finding]:
+    """The findings that the reasons of :func:`assess` count."""
+    mine = [f for f in findings if f.host == host.address]
+    serious, exploited = _firm(mine)
+    if serious or exploited:
+        return serious + exploited
+    serious, notable = _uncertain(mine)
+    return serious + notable
+
+
 def assess(
     host: Host,
     findings: Iterable[Finding],
@@ -135,8 +155,7 @@ def assess(
     ``stages`` (checks and web applications not run to the end) and ``ssh``
     (the scan's SSH gaps)."""
     mine = [f for f in findings if f.host == host.address]
-    serious_firm = [f for f in mine if f.severity in _SERIOUS and f.confidence in _FIRM]
-    kev_firm = [f for f in mine if f.kev and f.confidence in _FIRM and f not in serious_firm]
+    serious_firm, kev_firm = _firm(mine)
     if serious_firm or kev_firm:
         reasons = []
         if serious_firm:
@@ -145,8 +164,7 @@ def assess(
             reasons.append(Reason("kev_firm", len(kev_firm), _examples(kev_firm)))
         return Assessment("likely_vulnerable", tuple(reasons))
 
-    serious_possible = [f for f in mine if f.severity in _SERIOUS]
-    notable = [f for f in mine if f.severity in _NOTABLE and f not in serious_possible]
+    serious_possible, notable = _uncertain(mine)
     gaps = [r for r in runs if r.host == host.address and r.status in ("no_result", "error")]
     reasons = []
     if serious_possible:

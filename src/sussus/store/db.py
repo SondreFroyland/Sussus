@@ -22,7 +22,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -187,9 +187,6 @@ CREATE TABLE IF NOT EXISTS components (
     PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
 );
 
--- Schema 8. What a web service showed under each name it was asked by (site; '' by
--- address): the program recognised there ('' for none), the status of its start page and
--- what each check of that program answered. ``diff`` and the report's Access column read it.
 -- Schema 9. How urgent each vulnerability of a finding was when it was told, by the scan
 -- (why "scan") or by ``sussus watch`` afterwards: {"serious": ["CVE-...", ...], ...}.
 CREATE TABLE IF NOT EXISTS finding_steps (
@@ -216,6 +213,9 @@ CREATE TABLE IF NOT EXISTS watch_runs (
     data TEXT NOT NULL  -- JSON object
 );
 
+-- Schema 8. What a web service showed under each name it was asked by (site; '' by
+-- address): the program recognised there ('' for none), the status of its start page and
+-- what each check of that program answered. ``diff`` and the report's Access column read it.
 CREATE TABLE IF NOT EXISTS web_programs (
     scan_id TEXT NOT NULL REFERENCES scans(id),
     host TEXT NOT NULL,
@@ -350,6 +350,7 @@ class EngagementStore:
         file is missing or not a store.
         """
         store = cls.__new__(cls)
+        store._in_whole = False
         if not path.is_file():
             raise sqlite3.OperationalError(f"no engagement store at {path}")
         store._db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
@@ -367,10 +368,14 @@ class EngagementStore:
             # that does not exist yet would end up 0644. Create the target here.
             if path.is_symlink() and not path.exists():
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+        self._in_whole = False  # inside ``whole()``
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
+        # Another process can open the same older store at this moment (a daily comparison
+        # and the web UI): only one of them may add the columns.
+        self._db.execute("BEGIN IMMEDIATE")
         for table, columns in _NEW_COLUMNS.items():
             held = {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}
             for name in columns:
@@ -667,6 +672,25 @@ class EngagementStore:
         """The decisions that still hold on ``on``; an expired one changes nothing."""
         return {key: record for key, record in self.triage().items() if record.active(on)}
 
+    @contextlib.contextmanager
+    def whole(self) -> Iterator[None]:
+        """What a comparison keeps, all of it or nothing, while no other process writes."""
+        self._db.execute("BEGIN IMMEDIATE")
+        self._in_whole = True
+        try:
+            yield
+        except BaseException:
+            self._db.rollback()
+            raise
+        else:
+            self._db.commit()
+        finally:
+            self._in_whole = False
+
+    def _commit(self) -> None:
+        if not self._in_whole:
+            self._db.commit()
+
     def save_steps(
         self, scan_id: str, why: str, at: str, steps: Mapping[str, Mapping[str, Sequence[str]]]
     ) -> None:
@@ -675,7 +699,7 @@ class EngagementStore:
             "INSERT OR REPLACE INTO finding_steps VALUES (?, ?, ?, ?, ?)",
             [(scan_id, key, at, why, json.dumps(told)) for key, told in steps.items()],
         )
-        self._db.commit()
+        self._commit()
 
     def steps(self, scan_id: str) -> list[StepsRecord]:
         """Oldest first; empty before schema 9."""
@@ -700,7 +724,7 @@ class EngagementStore:
             "updated_at = excluded.updated_at, gone_at = NULL, data = excluded.data",
             (scan_id, finding_id, at, at, json.dumps(data, ensure_ascii=False)),
         )
-        self._db.commit()
+        self._commit()
 
     def end_watch_finding(self, scan_id: str, finding_id: str, at: str) -> None:
         self._db.execute(
@@ -708,7 +732,7 @@ class EngagementStore:
             "AND gone_at IS NULL",
             (at, scan_id, finding_id),
         )
-        self._db.commit()
+        self._commit()
 
     def watch_findings(self, scan_id: str) -> list[WatchFinding]:
         """Those that still hold; empty before schema 9."""
@@ -722,16 +746,17 @@ class EngagementStore:
             return []
         return [WatchFinding(key, found, at, json.loads(data)) for key, found, at, data in rows]
 
-    def watch_told(self) -> dict[str, str]:
-        """When ``sussus watch`` first found each finding, on any scan."""
-        try:
-            return dict(
-                self._db.execute(
-                    "SELECT finding_id, MIN(found_at) FROM watch_findings GROUP BY finding_id"
-                ).fetchall()
-            )
-        except sqlite3.OperationalError:
-            return {}
+    def watch_told(self) -> dict[str, list[str]]:
+        """Every time ``sussus watch`` told about each finding, oldest first. Not what it only
+        counted, of a scan without a database (``first``)."""
+        told: dict[str, list[str]] = {}
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 9
+            for finding_id, at in self._db.execute(
+                "SELECT finding_id, at FROM finding_steps "
+                "WHERE why NOT IN ('scan', 'decided', 'first') ORDER BY at"
+            ):
+                told.setdefault(finding_id, []).append(at)
+        return told
 
     def watch_found(self, finding_id: str) -> bool:
         """Whether ``sussus watch`` found this one after a scan."""
@@ -743,7 +768,7 @@ class EngagementStore:
             "INSERT OR REPLACE INTO watch_runs VALUES (?, ?)",
             (at, json.dumps(data, ensure_ascii=False)),
         )
-        self._db.commit()
+        self._commit()
 
     def last_watch_run(self) -> tuple[str, dict[str, Any]] | None:
         """When this engagement was last compared, and with what; None: never."""
@@ -754,6 +779,21 @@ class EngagementStore:
         except sqlite3.OperationalError:
             return None
         return None if row is None else (row[0], json.loads(row[1]))
+
+    def watched_scans(self) -> dict[str, str]:
+        """When each scan was last compared, whatever came of it. A comparison with an empty
+        database, after a first sync that failed, is none."""
+        try:
+            return dict(
+                self._db.execute(
+                    "SELECT scan.key, MAX(run.at) FROM watch_runs AS run, "
+                    "json_each(run.data, '$.scans') AS scan WHERE EXISTS (SELECT 1 FROM "
+                    "json_each(run.data, '$.sources') AS source WHERE source.value > '') "
+                    "GROUP BY scan.key"
+                ).fetchall()
+            )
+        except sqlite3.OperationalError:
+            return {}
 
     def set_verdict(self, record: VerdictRecord) -> None:
         """Store (or replace) the operator's level for one host of one scan."""

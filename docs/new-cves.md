@@ -1,7 +1,8 @@
 # New vulnerabilities without a new scan (design note, P4)
 
 Status: **approved by the owner on 2026-12-27** with every recommendation (section 12), and built the same day in three
-parts, P4a, P4b and P4c. What differs from the note as it was approved is in section 13. This is the note that
+parts, P4a, P4b and P4c. Three reviewers then tried to break it, and what they found was fixed on 28 December. What
+differs from the note as it was approved is in section 13. This is the note that
 [`web-products.md`](web-products.md) asked for before phase P4.
 
 A scan compares what it found with the vulnerability database of that day. The next day the database knows more, but
@@ -51,7 +52,7 @@ SERIOUS    openssl                        192.0.2.20             CVE-2026-1600 (
            seen 24 December 2026; apt-get update && apt-get install --only-upgrade libssl3 openssl
 LISTED     4 less urgent or less certain, 4 of them new: --all
 
-Not compared: 192.0.2.31 (last scan 94 days ago).
+Not compared: 192.0.2.31 (last seen 94 days ago).
 Not covered: 3 program(s) without a version (only what enters KEV), 6 web page(s) that Sussus does not recognise.
 ```
 
@@ -64,7 +65,8 @@ packages read over SSH, where the distribution's own advisories decide as they d
 
 **Each CVE on each thing** has one of three steps. You are told when the CVE first appears there, and again each time it
 moves up a step. A second exploited CVE in the same program or package is therefore news. Nothing is told twice at the
-same step, and nothing is told on the way down.
+same step, and nothing is told on the way down. A scan made without a vulnerability database had nothing to compare
+with: what the first comparison finds in it is told as a number, and is in the report of that scan.
 
 | Step | When | Told by |
 |---|---|---|
@@ -80,7 +82,7 @@ What a thing is, for each kind of data the store holds:
 | A program without a version | only a new KEV entry for that program: "check it by hand". Always *listed* |
 | Packages read over SSH | an update that fixes a CVE and is not installed, also when the package already had an open finding |
 | Packages read over SSH, no update yet | a CVE in KEV that the distribution lists as open for an installed package; again when the update is out |
-| A Windows version | a KEV entry for that release, one line for all the Windows machines. *Listed* only: Sussus cannot see whether this month's update is installed. A Windows 11 24H2 machine would have had 7 in six months, most of them on the day the update came out. For a release that no longer gets updates it is *exploited* |
+| A Windows version | a KEV entry for that release, one line for all the Windows machines. *Listed* only: Sussus cannot see whether this month's update is installed. A Windows 11 24H2 machine would have had 7 in six months, most of them on the day the update came out. For a release that no longer gets updates it is *exploited*, but only what entered KEV after the updates ended |
 | An operating system or program with an end-of-life date | the date has passed |
 
 Three of five new matches had no rating, and that is normal now: NVD gives many CVEs no score at all. Of 400
@@ -88,7 +90,9 @@ records from the CVE List, 389 had one.
 
 **Accepted and false positives.** A decision from `sussus triage` holds, also for what a scan never had: the id is
 printed with `--all`. One exception: a risk you accepted before it was exploited is told once when it enters KEV, since
-that changes what you accepted.
+that changes what you accepted. Accept it again after that, and it stays silent. The output says how many findings a
+decision holds back. A package has one finding, whatever is wrong with it, so a false positive on a package also holds
+back what is found in that package later.
 
 ## 4. How false news is kept out
 
@@ -99,9 +103,11 @@ A tool that calls every day must be right, or it is switched off.
   well. So where the version shows a distribution's package, a new CVE is only *listed*, unless it is in KEV, and the
   line says that the number does not show whether the fix is in. A CVE that entered KEV more than 90 days after it was
   published is only listed there too.
-- **A host with a package list.** The list decides for a service only when it has the same program in the same version.
-  Everything else on the host is compared as on any other host: programs in containers, and packages from other
-  repositories such as nginx.org.
+- **A host with a package list.** The list decides for a service only when it has the same program in the same version,
+  as a package that the distribution built itself and publishes advisories about. Everything else on the host is
+  compared as on any other host: programs in containers, and packages from other repositories such as nginx.org or
+  Grafana's own. When the distribution has reached its own end of life, its list no longer decides either. A scan that
+  did not log in uses the list of another scan of the same host.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
@@ -118,7 +124,8 @@ A tool that calls every day must be right, or it is switched off.
   was upgraded. "Not re-tested" keeps the match, with its date. A program that comes back in the old version is news
   again.
 - **A CVE that is taken back.** When a CVE is rejected or its versions are corrected, the match ends: it leaves the
-  output, the report and the host's mark.
+  output, the report and the host's mark. When a whole source is missing, after the database was made again for
+  example, nothing ends: the output says that the source was there before, and what it said stands.
 - **Old data.** After 90 days without a scan a host is no longer compared. That is said once in the list of notices and
   every time in the output.
 
@@ -135,7 +142,8 @@ added first, and the weekly real-world check now looks for the next such move
 
 `sussus db sync --watch` updates the database and then compares every engagement in the data folder.
 `sussus watch --install 06:40` prints the command for Windows Task Scheduler, and runs it with `--apply`, as
-`sussus schedule install` does. Outside WSL it prints the command for a systemd timer or cron.
+`sussus schedule install` does. Outside WSL it prints the command for a systemd timer or cron. The command has
+`--quiet`: counts only, because the system keeps what a timer prints.
 
 - **`db sync` stays the only command that talks to the internet**, and it still fetches whole data sets. Which sources
   are fetched is never chosen from what the scans found: fetching Alpine's data only when there is an Alpine host would
@@ -153,7 +161,10 @@ added first, and the weekly real-world check now looks for the next such move
   nobody can tell you, so the web UI and `sussus notices` show when the last one was.
 - **Which engagement file.** The daily run finds the engagements by their stores, and reads the basis and the window
   from the copy of the engagement that the last scan stored. A store without that copy is not compared, and the output
-  says so.
+  says so. Nor is a folder that is not named after its engagement: a copy would tell everything twice.
+- **Silence is never an error.** A data folder that is missing or empty, a store that cannot be read and a notice that
+  cannot be written are said, and the command ends with code 5. The news is then told again the next time. What is left
+  out on purpose, a client's closed window for example, is said and is no error.
 
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
 enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again.
@@ -165,11 +176,14 @@ The schedule's own `min_severity` still holds for the rest.
   desktop notice shows counts only: "3 program(s) with new vulnerabilities: 1 exploited, 2 serious". One notice for all
   the engagements of a run.
 - **The report** of a scan has a section "Found after the scan" before the findings, with the day each was found. The
-  scan's own findings are not changed: the report still says what the scan saw and when. JSON has `since_scan`
-  ([`report-format.md`](report-format.md)); the CSV file holds the scan's findings only.
+  scan's own findings are not changed: the report still says what the scan saw and when. A risk that was accepted after
+  it was found is there too, marked as accepted. When a newer scan has read a host, what became known after that stands
+  with the newer scan, and the older report says so. JSON has `since_scan` ([`report-format.md`](report-format.md)); the
+  CSV file holds the scan's findings only.
 - **The mark for the host** counts both, with the number and the date beside the other reasons, in the report, `sussus
-  verdict` and the web UI. What a machine has probably installed by itself, or a newer scan did not see, counts only
-  when it is exploited, and then as `possible`.
+  verdict` and the web UI. An accepted risk counts, as one of the scan's own does; a false positive does not. What a
+  machine has probably installed by itself counts only when it is exploited, and then as `possible`, beside what the
+  scan itself confirmed. What a newer scan did not see is only listed, and does not count.
 - **`diff`** marks a new finding that `watch` told about before the newer scan, with the date.
 - **The scan page** in the web UI has the same list as the report.
 
@@ -179,9 +193,9 @@ Store schema 9, in the engagement's own database:
 
 | Table | Content |
 |---|---|
-| `finding_steps` | per scan and finding: each CVE and the step it was told at, when, and why (`scan`, `new`, `exploited`, `rated`, `update`, `end_of_life`, `reads_more`, `first`) |
+| `finding_steps` | per scan and finding: each CVE and the step it was told at, when, and why (`scan`, `decided`, `new`, `exploited`, `rated`, `update`, `end_of_life`, `reads_more`, `first`). `decided`: the scan's own, but the host's package list says more. `first`: only counted, for a scan without a database |
 | `watch_findings` | a finding made after a scan, as it was the last time it held: the scan, the finding, when it was found and when it stopped holding |
-| `watch_runs` | time, sources and their dates, fingerprint of the matching code, scans used, counts, hosts that are too old |
+| `watch_runs` | time, sources and their dates, every source there has been, fingerprint of the matching code, scans used, counts, hosts that are too old |
 | `components`, three new columns | the program's name for people, its edition, and where the version was read |
 
 The three columns are needed because matching uses them and the scan threw them away. Without them 947 matches came
@@ -264,3 +278,22 @@ in section 12.
 - A changed Sussus is handled by comparing before the sync, not by the CVE's age, which would have hidden most real
   news.
 - nginx, Keycloak and MySQL got their new names in NVD.
+
+Three reviewers then tried to break what was built, and one more checked each of their findings by running it: 45
+findings, all real. These were the ones that mattered most, and each has a test now:
+
+- Programs from their makers' own package repositories (Grafana, nginx.org) were silent on every host Sussus logs in
+  to, also when they were exploited, and so was a program in a container when the host had a package of the same name.
+- A quick scan without a login, the day after a full one, turned every packaged service into urgent news.
+- The day Windows Server 2016 goes out of support, 12 January 2027, one server would have given a desktop notice about
+  82 exploited programs. All of them had been fixed by updates years before.
+- The matches of a scan made without a database left its report at the second comparison, and the host became "most
+  likely not vulnerable". The same happened when NVD was missing after the database had been made again, and when a
+  risk was accepted.
+- A daily run with the wrong data folder said nothing and ended with code 0.
+- A second `watch --install --apply` did not change the time: `schtasks` asks before it replaces a task, and nobody saw
+  the question.
+- The web page of an engagement failed when its list held a notice from before this change.
+
+One rule was made simpler than it had been built: a false positive on a package holds back everything found in it
+later, as answer 4 in section 12 says.

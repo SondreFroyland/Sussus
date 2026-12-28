@@ -3827,6 +3827,21 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Checked.** A store of 45 addresses and the real database: compared with the data it was scanned with, nothing is new; with the data of the next day, 4 to 6 lines, and nothing the second time. A run with one day of NVD, KEV and EPSS took 7 seconds. Not run: the desktop notice and Task Scheduler on Windows, and two syncs of every source a day apart.
 
+### What the review of `sussus watch` changed (2026-12-28)
+
+**Why.** Three reviewers tried to break P4, and one more ran each finding: 45, all real. Before its first use, `watch` was silent about some of what matters most and loud about what does not. The findings that mattered most: `docs/new-cves.md`, section 13.
+
+- **What the scan could read is judged per part** (services, checks, login), not per scan. A scan without a login no longer turns packaged services into news: it uses the package list of the scan beside it.
+- **A package list decides only for what the distribution builds and publishes about**, in the same version, and only while the distribution gets updates.
+- **Told is told, and nothing is lost.** The notice is written first and the news is stored after it, in one transaction (`store.whole`). When the notice cannot be written, nothing is stored, and the next run tells it.
+- **A missing source ends nothing.** An empty NVD table after a rebuilt database used to look like an NVD that had taken back every CVE.
+- **A false positive is final**, on a package too, as the owner answered. As built first, a new CVE in the package was told anyway.
+- **An unread store, folder or notice file gives exit code 5**, and `--quiet` keeps findings out of the system's log.
+- **`schtasks /Create /F`**, also in `schedule install`: without `/F` it asks before it replaces a task, and nobody sees the question.
+- **Milestones ("10.1.0-M1") sort between beta and rc.** Tomcat's CVE records start their ranges at one, so Tomcat 10.1.58 was called free of two CVEs that it has, and 10.1.34 had 11 CVEs nobody mentioned. Every version of that form in the CVE data is a milestone.
+
+**Checked.** The stored scan of 45 addresses again, with the data of two days: nothing new the first day, 3 lines the next, none the second time. The names of the programs were compared with 10,500 source packages of Debian, Ubuntu, Alpine and AlmaLinux from a real `db sync`. The printed command lines were read back by a shell. Not run: anything on Windows.
+
 ### NVD gives programs new names (2026-12-27)
 
 **Why.** Under the names Sussus used, nginx had no CVE after February 2025, and MySQL none of the 155 that `oracle:mysql_server` got in a year. NVD had moved them, and Keycloak too. Nothing failed: a name without new CVEs looks like a program without new CVEs. The new names are in `discovery/cpe.py`.

@@ -14,8 +14,8 @@ from sussus.discovery.models import Host
 from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
-from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess
-from sussus.report.since import SinceScan, since_scan
+from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess, weighed
+from sussus.report.since import SinceScan, counted, since_scan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.ssh.inventory import LOGGED_IN, SshGap, ssh_gaps
@@ -196,16 +196,15 @@ def assess_hosts(
 ) -> list[HostVerdict]:
     """``since``: what became known after the scan. It counts, and its number and date stand
     beside the other reasons (docs/new-cves.md section 6)."""
-    counted = open_findings(findings, triage)
-    if since is not None:
-        counted = since.counted(counted)
+    later = [] if since is None else since.later()
+    now = counted(open_findings(findings, triage), later)
     rows = []
     for host in hosts:
-        assessment = assess(host, counted, runs, stages, ssh)
-        later = 0 if since is None else since.notable(host.address)
-        if since is not None and later:
+        assessment = assess(host, now, runs, stages, ssh)
+        after = sum(any(f is one for one in later) for f in weighed(host, now))
+        if since is not None and after:
             day = since.compared_at.date().isoformat()
-            reason = Reason("since_scan", later, (day,))
+            reason = Reason("since_scan", after, (day,))
             assessment = Assessment(assessment.level, (*assessment.reasons, reason))
         rows.append(HostVerdict(host, assessment, overrides.get(host.address)))
     return rows

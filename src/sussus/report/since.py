@@ -7,17 +7,18 @@ the scan saw, and this apart from it, with the date.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
 
-from sussus.findings.models import Confidence, Finding, Severity
+from sussus.findings.models import Confidence, Finding
 from sussus.store.db import EngagementStore, TriageRecord, decision_on
 from sussus.watch.compare import Found, from_data, when
 from sussus.watch.steps import Doubt, Step
 
 # The host is probably not what the scan saw any more.
 _PASSED = frozenset({Doubt.SELF_UPDATING, Doubt.NOT_SEEN})
+_FIRMNESS = {Confidence.POSSIBLE: 0, Confidence.PROBABLE: 1, Confidence.CONFIRMED: 2}
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,37 +27,40 @@ class SinceScan:
 
     compared_at: datetime
     found: tuple[Found, ...] = ()
-    days: dict[str, datetime] = field(default_factory=dict)  # finding -> when it was found
+    # Those the operator has accepted since: still weaknesses, as in the scan's findings.
+    accepted: tuple[tuple[Found, TriageRecord], ...] = ()
+    # Hosts that a newer scan has read: what became known after that stands with that scan.
+    newer: tuple[str, ...] = ()
 
-    def on(self, host: str) -> list[Found]:
-        return [one for one in self.found if one.finding.host == host]
+    def later(self) -> list[Finding]:
+        """What was found after the scan, as it counts in a host's assessment."""
+        every = (*self.found, *(one for one, _ in self.accepted))
+        return [f for one in every if (f := as_counted(one)) is not None]
 
-    def counted(self, scanned: list[Finding]) -> list[Finding]:
-        """The scan's findings with what is known now, for the host's assessment."""
-        findings = {f.id: f for f in scanned}
-        for one in self.found:
-            if (later := self.as_counted(one)) is not None:
-                findings[later.id] = later
-        return list(findings.values())
 
-    @staticmethod
-    def as_counted(one: Found) -> Finding | None:
-        """How a finding made after the scan counts; None: it does not.
+def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Finding]:
+    """The scan's findings with what is known now. A package has one finding, which can be a
+    confirmed one of the scan and a possible one afterwards: then both count."""
+    now = {f.id: f for f in later}
+    kept = [
+        f
+        for f in scanned
+        if f.id not in now or _FIRMNESS[now[f.id].confidence] < _FIRMNESS[f.confidence]
+    ]
+    return [*kept, *now.values()]
 
-        A machine that installs its updates itself has probably done so by now, and what a
-        newer scan did not see is probably gone. Such a finding counts only when it is
-        exploited, and then as possible."""
-        if not all(told.item.doubt in _PASSED for told in one.told):
-            return one.finding
-        if one.step is not Step.EXPLOITED:
-            return None
-        return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
 
-    def notable(self, host: str) -> int:
-        """How many of them weigh in the host's assessment."""
-        counted = [f for one in self.on(host) if (f := self.as_counted(one)) is not None]
-        low = (Severity.LOW, Severity.INFO)
-        return sum(f.kev or f.severity not in low for f in counted)
+def as_counted(one: Found) -> Finding | None:
+    """How a finding made after the scan counts; None: it does not.
+
+    A machine that installs its updates itself has probably done so by now: its finding
+    counts only when it is exploited, and then as possible. What a newer scan did not see
+    is never more than listed, and does not count."""
+    if not all(told.item.doubt in _PASSED for told in one.told):
+        return one.finding
+    if one.step is not Step.EXPLOITED:
+        return None
+    return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
 
 
 def since_scan(
@@ -64,39 +68,42 @@ def since_scan(
 ) -> SinceScan | None:
     """None: the scan's data has not been compared after the scan."""
     rows = store.watch_findings(scan_id)
-    dates = [moment for row in rows if (moment := when(row.updated_at)) is not None]
-    last = store.last_watch_run()
-    if last is not None and scan_id in _scans(last[1]) and (at := when(last[0])) is not None:
-        dates.append(at)
+    texts = [store.watched_scans().get(scan_id), *(row.updated_at for row in rows)]
+    dates = [moment for text in texts if (moment := when(text)) is not None]
     if not dates:
         return None
-    found = []
-    days = {}
+    found, accepted = [], []
     for row in rows:
-        one = _undecided(from_data(scan_id, row.data), decisions)
-        if one is not None:
-            found.append(one)
-            days[one.finding.id] = when(row.found_at) or max(dates)
-    return SinceScan(max(dates), tuple(found), days)
+        one = from_data(scan_id, row.data)
+        decision = decision_on(one.finding, decisions)
+        if (still := one if decision is None else _undecided(one, decision)) is not None:
+            found.append(still)
+        elif decision is not None and decision.state == "accepted_risk":
+            accepted.append((one, decision))
+    return SinceScan(max(dates), tuple(found), tuple(accepted), _read_again(store, scan_id))
 
 
-def _scans(run: dict[str, Any]) -> dict[str, Any]:
-    scans = run.get("scans")
-    return scans if isinstance(scans, dict) else {}
-
-
-def _undecided(one: Found, decisions: dict[str, TriageRecord]) -> Found | None:
-    """A false positive is left out. Of an accepted risk only what has been exploited since
-    it was accepted is new."""
-    decision = decision_on(one.finding, decisions)
-    if decision is None:
-        return one
-    accepted = when(decision.decided_at)
-    if decision.state != "accepted_risk" or accepted is None:
+def _undecided(one: Found, decision: TriageRecord) -> Found | None:
+    """What a decision does not hold back, by the comparison's own rule (``_still_told`` in
+    watch/compare.py): an accepted risk that was exploited after the decision."""
+    decided = when(decision.decided_at)
+    if decision.state != "accepted_risk" or decided is None:
         return None
-    told = tuple(
-        told
-        for told in one.told
-        if told.in_kev_since is not None and told.in_kev_since >= accepted.date()
-    )
+    exploited = (told for told in one.told if told.item.step is Step.EXPLOITED)
+    told = tuple(one for one in exploited if one.at > decided)
     return replace(one, told=told) if told else None
+
+
+def _read_again(store: EngagementStore, scan_id: str) -> tuple[str, ...]:
+    scan = store.get_scan(scan_id)
+    if scan is None:
+        return ()
+    hosts = {host.address for host in store.hosts(scan_id)}
+    ids = [one.id for one in store.scans(scan.engagement_id)]
+    again: set[str] = set()
+    for newer in reversed(ids[ids.index(scan_id) + 1 :]):
+        if again == hosts:
+            break
+        if "vulndb" in store.scan_info(newer):  # it was finished
+            again |= hosts & {host.address for host in store.hosts(newer)}
+    return tuple(sorted(again))

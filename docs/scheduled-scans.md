@@ -194,11 +194,12 @@ overlap (section 3).
 
 As above, with these differences:
 
-- **`schedule install`** prints the `schtasks.exe /Create` command (daily or weekly, the
+- **`schedule install`** prints the `schtasks.exe /Create /F` command (daily or weekly, the
   start time, the action `wsl.exe -d <distro> -- <sussus> schedule run <file>`) and, with
   `--apply`, runs it (`sussus.net.desktop.register_task`). It does not write an XML task
   definition: "Wake the computer to run this task" and "Run task as soon as possible after
   a scheduled start is missed" are ticked by hand in Task Scheduler; the command says so.
+  `/F` replaces a task of the same name without asking, and probably clears the two ticks.
   Outside WSL it prints the `schedule run` command for a systemd timer or cron.
 - **One more refusal**: a web target with `session: cookie` (a session cookie expires).
 - **Profiles directory** is stored in the schedule (absolute), as the other paths: Task

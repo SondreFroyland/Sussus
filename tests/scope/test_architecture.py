@@ -216,7 +216,14 @@ COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
     # Local processes only, never toward a target; service.schedule gets the notifier
     # as a callable from the CLI.
     "sussus.net.desktop": frozenset(
-        {"desktop_notice", "on_wsl", "register_task", "task_arguments"}
+        {
+            "desktop_notice",
+            "on_wsl",
+            "register_task",
+            "shell_line",
+            "task_arguments",
+            "windows_line",
+        }
     ),
 }
 # ``NmapCommand`` names the executable to start and ``build_command`` copies

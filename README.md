@@ -189,7 +189,8 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    compared any more, and neither is a client engagement after its window.
 
 Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
-4 a data source could not be synced, 5 the scan stopped and can be resumed.
+4 a data source could not be synced, 5 the scan stopped and can be resumed, or `watch` or
+`db sync --watch` could not compare everything.
 
 ## Vulnerability data
 

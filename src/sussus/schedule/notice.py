@@ -162,7 +162,8 @@ def changes(
         worse = urgency.worse(finding.id)
         decision = decision_on(finding, triage)
         if decision is not None:
-            # What was accepted is exploited now (docs/new-cves.md section 3).
+            # As ``sussus watch`` does (docs/new-cves.md section 3): only what was accepted
+            # and is exploited now.
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
@@ -232,19 +233,25 @@ def notices_path(data_dir: Path, engagement_id: str) -> Path:
 def append(path: Path, notice: Notice) -> None:
     """Append one line (0600; the file holds target data)."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as out:
-        out.write(json.dumps(notice.record(), ensure_ascii=False) + "\n")
+    line = json.dumps(notice.record(), ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "ab+") as out:
+        if out.seek(0, os.SEEK_END):
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":  # a full disk or a power cut left a line without its end
+                line = b"\n" + line
+        out.write(line)
 
 
 def read(path: Path) -> list[dict[str, Any]]:
-    """Every notice, oldest first; unreadable lines are skipped."""
+    """Every notice, oldest first; unreadable lines are skipped. ``OSError``: there are
+    notices, and they cannot be read."""
     out: list[dict[str, Any]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
         return out
-    for line in lines:
+    for line in text.split("\n"):
         try:
             item = json.loads(line)
         except ValueError:

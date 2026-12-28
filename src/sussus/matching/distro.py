@@ -228,6 +228,9 @@ class HostMatch:
     # Rocky and AlmaLinux: sources Red Hat has fixed and the rebuild's own
     # advisories do not name (docs/ssh-rhel-fallback.md); None when not looked at.
     upstream_fixes: int | None = None
+    # Source packages that the advisory data says anything about. Not recorded: only for
+    # what is compared now (watch/steps.py).
+    covered: set[str] = field(default_factory=set)
     # Windows: whether the end of support was judged for the host's edition
     # (matching/windows_host.py); None on other systems.
     eol_checked: bool | None = None
@@ -623,6 +626,8 @@ def _rpm_host(
                 unchecked.add(name)
                 continue
             has_rows = has_rows or bool(rows)
+            if fixes:
+                match.covered.add(name)
             verdicts.append(judge("rpm", package.version, rows, ()))
         match.packages_matched += 1
         verdict = _merge(verdicts)
@@ -1221,8 +1226,10 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     for name, group in sorted(groups.items()):
         if name in kernel_sources:
             continue
-        fixes = db.distro_fixes(release, name)
-        verdict = judge(fmt, group.version, fixes, db.distro_open(release, name))
+        fixes, unfixed = db.distro_fixes(release, name), db.distro_open(release, name)
+        if fixes or unfixed:
+            match.covered.add(name)
+        verdict = judge(fmt, group.version, fixes, unfixed)
         match.packages_matched += 1
         _count_open(db, result, release, group, verdict, match, now)
         if verdict.missing or (verdict.unparsed and fixes):

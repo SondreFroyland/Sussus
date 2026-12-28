@@ -326,6 +326,10 @@ _EN: dict[str, str] = {
     "since_end_of_life": "No longer gets security updates",
     "since_update": "A security update that names no CVE",
     "since_reads_more": "read by a newer Sussus from the same data",
+    "since_accepted": "accepted risk: {reason}",
+    "since_newer": (
+        "A newer scan has read {n} of the hosts: what became known after that stands with it."
+    ),
     "step_exploited": "Exploited",
     "step_serious": "Serious",
     "step_listed": "Less urgent",
@@ -335,6 +339,8 @@ _EN: dict[str, str] = {
     "fix_command": "{value}",
     "fix_supported": "move to a release that still gets security updates",
     "fix_windows": "check that its updates are installed",
+    "fix_none_yet": "no update from the distribution yet: its security tracker says what helps",
+    "fix_own": "see the advice under the finding in the scan's report",
     "doubt_other_part": "listed only together with another component",
     "doubt_edition": "listed for one edition only, and yours is not known",
     "doubt_packaged": ("a distribution's package: its number does not show whether the fix is in"),
@@ -1032,6 +1038,10 @@ _NB: dict[str, str] = {
     "since_end_of_life": "Får ikke lenger sikkerhetsoppdateringer",
     "since_update": "En sikkerhetsoppdatering som ikke navngir noen CVE",
     "since_reads_more": "lest av en nyere Sussus ut fra de samme dataene",
+    "since_accepted": "godkjent risiko: {reason}",
+    "since_newer": (
+        "En nyere skanning har lest {n} av vertene: det som er kjent etter den, står der."
+    ),
     "step_exploited": "Utnyttes",
     "step_serious": "Alvorlig",
     "step_listed": "Haster mindre",
@@ -1041,6 +1051,9 @@ _NB: dict[str, str] = {
     "fix_command": "{value}",
     "fix_supported": "gå over til en utgave som fortsatt får sikkerhetsoppdateringer",
     "fix_windows": "sjekk at oppdateringene er installert",
+    "fix_none_yet": "ingen oppdatering fra distribusjonen ennå: sikkerhetssiden dens sier hva som "
+    "hjelper",
+    "fix_own": "se rådet under funnet i rapporten for skanningen",
     "doubt_other_part": "oppført bare sammen med en annen komponent",
     "doubt_edition": "oppført bare for én utgave, og hvilken du har, er ikke kjent",
     "doubt_packaged": ("en pakke fra distribusjonen: nummeret viser ikke om rettelsen er med"),

@@ -35,7 +35,14 @@ from sussus.findings.models import Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import Level
 from sussus.logging import add_secrets, configure_logging
-from sussus.net.desktop import desktop_notice, on_wsl, register_task, task_arguments
+from sussus.net.desktop import (
+    desktop_notice,
+    on_wsl,
+    register_task,
+    shell_line,
+    task_arguments,
+    windows_line,
+)
 from sussus.net.sync_client import SyncClient
 from sussus.net.ui_server import UiServer, open_browser
 from sussus.plugins.api import Plugin
@@ -1013,6 +1020,13 @@ def db_sync(
         bool,
         typer.Option("--watch", help="Then compare every engagement's scans with the new data."),
     ] = False,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet",
+            help="With --watch: print counts only. For a timer, whose output the system keeps.",
+        ),
+    ] = False,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
     """Download public vulnerability data into the local database.
@@ -1023,7 +1037,7 @@ def db_sync(
     names = _sources_or_fail(source)
     if compare and db_path.is_file():
         # What a newer Sussus reads out of the old data, apart from what is new in the data.
-        _watch_all(data_dir, db_path, code_changed_only=True)
+        _watch_all(data_dir, db_path, quiet, code_changed_only=True)
     # The key is read here and handed to the adapter; it is never printed or stored.
     sources = default_sources(os.environ.get("SUSSUS_NVD_API_KEY") or None)
     client = SyncClient(f"Sussus/{__version__} (vulnerability data sync)")
@@ -1034,11 +1048,12 @@ def db_sync(
         _fail(f"cannot use vulnerability database {db_path}: {exc}")
     finally:
         client.close()
-    if compare:
-        _watch_all(data_dir, db_path)
+    complete = _watch_all(data_dir, db_path, quiet) if compare else True
     failed = [outcome.source for outcome in outcomes if isinstance(outcome, SyncFailure)]
     if failed:
         _fail(f"sync failed for: {', '.join(failed)} (their previous data is kept)", EXIT_SYNC)
+    if not complete:
+        raise typer.Exit(EXIT_INCOMPLETE)
 
 
 def _sources_or_fail(chosen: list[str] | None) -> list[str]:
@@ -1049,20 +1064,29 @@ def _sources_or_fail(chosen: list[str] | None) -> list[str]:
     return names
 
 
-def _watch_all(data_dir: Path, db_path: Path, code_changed_only: bool = False) -> None:
-    """Compare every engagement, and show one desktop notice for all of them."""
-    compared = []
+def _watch_all(
+    data_dir: Path, db_path: Path, quiet: bool, *, code_changed_only: bool = False
+) -> bool:
+    """Compare every engagement, and show one desktop notice for all of them. False: one
+    that should have been compared was not."""
+    compared, complete = [], True
     for one in watch_folder(data_dir, db_path, _utc_now(), code_changed_only=code_changed_only):
         typer.echo("")
         if one.comparison is None:
             typer.echo(f"{one.engagement_id}: not compared: {one.skipped}", err=True)
+            complete &= not one.failed
+            continue
+        compared.append(one.comparison)
+        complete &= not one.comparison.unwritten
+        if quiet:
+            typer.echo(watch_text.summary(one.comparison))
         else:
             typer.echo(watch_text.render(one.comparison), nl=False)
-            compared.append(one.comparison)
     if body := watch_text.headline(compared):
         desktop_notice(
             "Sussus: new since your scans", f"{body}. See: sussus notices <engagement.yaml>"
         )
+    return complete
 
 
 @db_app.command("status")
@@ -1967,7 +1991,11 @@ def _install_watch(
     at: str, apply: bool, source: list[str] | None, db_path: Path, data_dir: Path
 ) -> None:
     names = _sources_or_fail(source) if source else []
-    run = ["db", "sync", "--watch", "--db", str(db_path.resolve())]
+    if not data_dir.is_dir():
+        _fail(
+            f"there is no folder {data_dir.resolve()}: give the one the scans are in (--data-dir)"
+        )
+    run = ["db", "sync", "--watch", "--quiet", "--db", str(db_path.resolve())]
     run += ["--data-dir", str(data_dir.resolve())]
     run += [part for name in names for part in ("--source", name)]
     _install_task("Sussus\\watch", (), at, run, apply)
@@ -1994,19 +2022,19 @@ def _install_task(
     except ValueError as exc:
         _fail(f"cannot build the task: {exc}")
 
-    def spelled(words: Iterable[str]) -> str:
-        return " ".join(f'"{word}"' if " " in word else word for word in words)
-
-    typer.echo("schtasks.exe " + spelled(task))
-    if len(spelled(command)) > 260:
+    typer.echo(windows_line(["schtasks.exe", *task]))
+    if len(task[-1]) > 260:
         # Microsoft documents 262 for the path in /TR and nothing for the arguments.
         typer.echo("The command is over 260 characters: Windows may refuse it. Use shorter paths.")
     typer.echo(
         "Then, in Task Scheduler, tick 'Wake the computer to run this task' and 'Run task as "
-        "soon as possible after a scheduled start is missed' (not set by this command)."
+        "soon as possible after a scheduled start is missed' (not set by this command, and "
+        "probably cleared when it replaces a task)."
     )
     if not on_wsl():
-        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {spelled(run)}")
+        typer.echo(f"Not on WSL: run from a systemd timer or cron instead: {shell_line(run)}")
+        if any("%" in word for word in run):
+            typer.echo("Write each % as \\% in a crontab, and as %% in a systemd unit.")
     if apply:
         ok, output = register_task(task)
         typer.echo(output)
@@ -2022,12 +2050,16 @@ def notices(
 ) -> None:
     """The notices scheduled runs and "sussus watch" left (newest last), on this machine only."""
     loaded = _load(file)
-    compared = last_compared(data_dir / loaded.engagement.info.id / "engagement.sqlite")
+    engagement_id = loaded.engagement.info.id
+    try:
+        compared = last_compared(data_dir / engagement_id / "engagement.sqlite")
+        items = schedule_notice.read(schedule_notice.notices_path(data_dir, engagement_id))
+    except (OSError, WatchError) as exc:
+        _fail(str(exc))
     if compared is None:
         typer.echo("the scans have never been compared with newer data (sussus watch)")
     else:
         typer.echo(f"scans last compared with newer data: {compared.date().isoformat()}")
-    items = schedule_notice.read(schedule_notice.notices_path(data_dir, loaded.engagement.info.id))
     if not items:
         typer.echo("no notices")
     for item in items[-last:]:
@@ -2041,8 +2073,11 @@ def notices(
                        f" ({', '.join(finding.get('cves') or [])})")  # fmt: skip
         for row in item.get("after_scan") or []:
             places = " ".join(row.get("places") or [])
-            typer.echo(f"    {row.get('step')}: {row.get('name')} {places}"
-                       f"  {row.get('what')}; {row.get('fix')}")  # fmt: skip
+            if more := row.get("more_places"):
+                places += f" and {more} more"
+            notes = [row.get("fix"), f"seen {row.get('seen')}", *(row.get("doubts") or [])]
+            typer.echo(f"    {row.get('step')}: {row.get('name')} {places}  {row.get('what')}")
+            typer.echo("        " + "; ".join(str(note) for note in notes if note))
         for service in item.get("new_services") or []:
             typer.echo(f"    new open port: {service}")
         for host in item.get("new_hosts") or []:

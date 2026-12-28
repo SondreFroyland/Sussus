@@ -242,7 +242,7 @@ class ScanSnapshot:
     # What each web service showed under each name, and the checks of it (schema 8).
     programs: list[ProgramSeen] = field(default_factory=list)
     # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
-    told: dict[str, str] = field(default_factory=dict)
+    told: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -298,11 +298,12 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
-def _told(finding: Finding, new: ScanSnapshot) -> datetime | None:
+def _told(finding: Finding, old: ScanSnapshot, new: ScanSnapshot) -> datetime | None:
     try:
-        told = datetime.fromisoformat(new.told[finding.id])
-        return told if told < datetime.fromisoformat(new.scan.started_at) else None
-    except (KeyError, TypeError, ValueError):  # not told, or a date that is none
+        first, last = (datetime.fromisoformat(scan.scan.started_at) for scan in (old, new))
+        told = (datetime.fromisoformat(one) for one in new.told.get(finding.id, ()))
+        return next((one for one in told if first <= one < last), None)
+    except (TypeError, ValueError):  # a date that is none
         return None
 
 
@@ -326,7 +327,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
         eol = [f for f in left if _same_end_of_life(f, finding)]
         previous = old_by_id.get(fid) or next(iter(same or eol), None)
         if previous is None:
-            entries.append(DiffEntry(Change.NEW, finding, told=_told(finding, new)))
+            entries.append(DiffEntry(Change.NEW, finding, told=_told(finding, old, new)))
             continue
         continued |= {previous.id, *(f.id for f in same)}
         before = {site for f in (previous, *same) for site in f.sites}

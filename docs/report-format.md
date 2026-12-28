@@ -77,18 +77,20 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, `windows_updates` when it did (nothing judges yet which ones are missing), or `no_result` when the host has no object in `ssh_hosts`), `since_scan` (of the findings counted, those made after the scan; the example is the day of the newest comparison, `YYYY-MM-DD`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, `windows_updates` when it did (nothing judges yet which ones are missing), or `no_result` when the host has no object in `ssh_hosts`), `since_scan` (of the findings that the reasons before it count, those made after the scan; the example is the day of the newest comparison, `YYYY-MM-DD`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `since_scan`
 
 `sussus watch` and `sussus db sync --watch` compare a stored scan with newer vulnerability data. The scan's
-`findings` never change; what came later is here. Findings under a triage decision are left out.
+`findings` never change; what came later is here.
 
 | Key | Content |
 |---|---|
 | `compared_at` | the newest comparison that used this scan |
-| `programs` | one object per program or package and host, most urgent first; empty when nothing was found |
+| `newer_scan` | the addresses that a newer scan has read: what became known after that stands with the newer scan |
+| `programs` | one object per program or package and host, most urgent first; empty when nothing was found. Not those under a triage decision, but an accepted risk that was exploited after the decision is here |
+| `accepted` | those accepted since (`sussus triage`): objects as in `programs`, each with `triage`, `{state, reason, until, operator, decided_at}`. They count in `suggested`, as an accepted finding of the scan does. False positives are left out |
 | `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true |
 
 Each object in `programs`:
@@ -97,10 +99,10 @@ Each object in `programs`:
 |---|---|
 | `step` | `exploited` (in KEV), `serious` (Critical, High, or EPSS 0.1 and up) or `listed` |
 | `name`, `places` | the program with its version, and the addresses it was seen at |
-| `read`, `found_at` | when the scan read the host, and when the first of the vulnerabilities was found |
+| `read`, `found_at` | when the scan read the host, and when the most urgent of the vulnerabilities was found |
 | `fix` | what to do, in English |
 | `finding_ids` | ids in `since_scan.findings` |
-| `vulnerabilities` | `[{cve, step, why, doubt, kev_since}]`. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life` or `reads_more` (a newer Sussus reads it from the same data). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
+| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life` `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
 
 ### `engagement`
 

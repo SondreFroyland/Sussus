@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from enum import IntEnum, StrEnum
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Finding, Severity
+from sussus.findings.models import ComponentSeen, Finding, Severity
 from sussus.matching.distro import (
     NO_UPDATE_PLUGIN_ID,
     OS_EOL_PLUGIN_ID,
@@ -71,16 +71,37 @@ _BY_SEVERITY = {
 }
 # Packages that install security updates by themselves.
 _UPDATERS = frozenset({"unattended-upgrades", "dnf-automatic", "yum-cron"})
-# A program's CPE name -> the source or binary package it comes in, where the two differ.
+# A program's CPE name -> the package it comes in without its number (``_stem``), where the
+# two differ. Compared with the source packages of Debian, Ubuntu, Alpine and AlmaLinux on
+# 2026-12-28 for every program Sussus can name on a web page, and the common other services.
 _PACKAGE_NAMES = {
-    "apache:http_server": ("apache2", "httpd"),
-    "isc:bind": ("bind9", "bind"),
-    "mysql:mysql": ("mysql", "mysql-8.0", "mysql-8.4"),
-    "oracle:mysql": ("mysql", "mysql-8.0", "mysql-8.4"),
-    "postgresql:postgresql": ("postgresql", *(f"postgresql-{n}" for n in range(9, 25))),
-    "samba:samba": ("samba",),
+    "apache:http_server": ("apache", "httpd"),
+    "cyrusimap:cyrus_imap": ("cyrus-imapd",),
+    "docker:docker": ("docker.io", "moby-engine"),
+    "dropbear_ssh_project:dropbear_ssh": ("dropbear",),
+    "icinga:icinga_web_2": ("icingaweb",),
+    "nodejs:node.js": ("nodejs",),
+    "roundcube:webmail": ("roundcube", "roundcubemail"),
+    "sabnzbd:sabnzbd": ("sabnzbdplus",),
+    "tt-rss:tiny_tiny_rss": ("tt-rss",),
 }
+# "exim4", "tomcat10", "mariadb-10.6", "php8.2", "proftpd-dfsg", "redis-server".
+_STEM = re.compile(r"(?:-(?:dfsg|server|daemon))?(?:-?[0-9][0-9.]*)?$")
 _NUMBERS = re.compile(r"(?:[0-9]+:)?([0-9]+(?:\.[0-9]+)*)")
+# The release of a package that the distribution built itself, by package format, and what
+# others put there: nginx.org ("1.26.1-1~bookworm", "1.26.1-1.el9.ngx"), Docker, PGDG,
+# MariaDB, Sury and Remi. Grafana's and Jenkins' packages have no release of any kind.
+_OWN_RELEASE = {
+    "dpkg": re.compile(r"-[^-]+$"),
+    "rpm": re.compile(r"\.(?:el|fc|module)|-(?:lp|bp)?1[0-9]{5}\."),
+    "apk": re.compile(r"-r[0-9]+$"),
+}
+_FOREIGN_RELEASE = re.compile(
+    r"~(?!deb[0-9]+u|bpo|exp|ubuntu[0-9])[a-z]{3,}[^-]*$|pgdg|\+0~[0-9]{8}"
+    r"|\.(?:ngx|remi|ius|elrepo)\b",
+    re.IGNORECASE,
+)
+_ENDED = re.compile(r"\bend-of-life since ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,19 +120,50 @@ class HostFacts:
     services: dict[tuple[str, int | None], Service] = field(default_factory=dict)
     login: SshHostResult | None = None
     match: HostMatch | None = None
-    windows_ended: bool = False
+    os_ended: bool = False  # its distribution no longer publishes fixes
+    windows_ended: date | None = None  # the day its Windows got its last ordinary updates
+    # The versions its checks read, by place and program.
+    versions: dict[tuple[str, int | None, str], str] = field(default_factory=dict)
 
     @classmethod
-    def of(cls, host: Host, derived: Derived) -> HostFacts:
+    def of(
+        cls, host: Host, derived: Derived, components: Iterable[ComponentSeen] = ()
+    ) -> HostFacts:
+        ended = [
+            _day(found[1])
+            for f in derived.findings
+            if f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
+            if (found := _ENDED.search(f.description))
+        ]
         return cls(
             services={(s.proto, s.port): s for s in host.services},
             login=derived.logins.get(host.address),
             match=derived.ssh.get(host.address),
-            windows_ended=any(
-                f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
-                for f in derived.findings
+            os_ended=any(
+                f.host == host.address and f.plugin_id == OS_EOL_PLUGIN_ID for f in derived.findings
             ),
+            windows_ended=max((one for one in ended if one is not None), default=None),
+            versions={
+                (c.proto, c.port, c.product): c.version
+                for c in components
+                if c.host == host.address and c.version
+            },
         )
+
+    @property
+    def package_list(self) -> bool:
+        """Whether the host's packages were read to the end and compared with its
+        distribution's advisories."""
+        return (
+            self.login is not None
+            and self.login.inventory_complete
+            and self.match is not None
+            and self.match.data
+        )
+
+    def read_packages_from(self, other: HostFacts) -> None:
+        """Another scan's login, for a scan without one."""
+        self.login, self.match, self.os_ended = other.login, other.match, other.os_ended
 
     def packaged(self, finding: Finding) -> bool:
         """Whether the program came from a distribution, which fixes without a new number."""
@@ -122,28 +174,46 @@ class HostFacts:
         return not finding.via or finding.component == "php:php"
 
     def decided_by_packages(self, finding: Finding) -> bool:
-        """Whether the host's package list has the program: then the distribution's advisories
-        say more than the number that the service shows. Another program of the same kind, in
-        a container for example, has another version and is compared as usual."""
-        if finding.plugin_id not in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID) or self.login is None:
+        """Whether the program is one of the distribution's packages on this host: then its
+        advisories say more than the number that the service shows.
+
+        A package from another repository (nginx.org, Grafana's) is none, and is compared as
+        on any other host: the distribution's data says nothing about it. Nor is a program
+        with another version than the package, in a container for example. Past the end of
+        life of the distribution itself, its silence says nothing either."""
+        if finding.plugin_id not in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
             return False
-        if self.match is None or not self.match.data or not self.login.inventory_complete:
+        if self.os_ended or not self.package_list:
             return False
-        service = self.services.get((finding.proto, finding.port))
-        program, shown = finding.component, finding.matched.version if finding.matched else ""
-        if finding.matched is None and service is not None:  # an end of life
-            cpe = next(versioned_cpes(service), None)
-            program, shown = f"{cpe.vendor}:{cpe.product}" if cpe else "", service.version
+        assert self.login is not None and self.match is not None  # package_list
+        program, shown = self._program(finding)
+        if not program or not shown:
+            return False
         product = program.partition(":")[2]
         names = {*_PACKAGE_NAMES.get(program, ()), product, product.replace("_", "-")}
-        for package in self.login.packages:
-            if names.isdisjoint({package.name, package.source}) and not (
-                product == "php" and re.fullmatch(r"php[0-9.]+", package.source or package.name)
-            ):
-                continue
-            if self.packaged(finding) or _numbers(package.version) == _numbers(shown):
-                return True
-        return False
+        own = _OWN_RELEASE.get(self.login.package_format or "")
+        return any(
+            _numbers(package.version) == _numbers(shown)
+            and not names.isdisjoint({_stem(package.name), _stem(package.source)})
+            and not self.match.covered.isdisjoint({package.name, package.source})
+            and own is not None
+            and own.search(package.version) is not None
+            and _FOREIGN_RELEASE.search(package.version) is None
+            for package in self.login.packages
+        )
+
+    def _program(self, finding: Finding) -> tuple[str, str]:
+        """The program a finding is about (its CPE's vendor and product) and its version."""
+        if finding.matched is not None:
+            return finding.component, finding.matched.version
+        if finding.via:  # an end of life of what a check read, behind the web server perhaps
+            place = (finding.proto, finding.port, finding.component)
+            return finding.component, self.versions.get(place, "")
+        service = self.services.get((finding.proto, finding.port))
+        cpe = None if service is None else next(versioned_cpes(service), None)
+        if service is None or cpe is None:
+            return "", ""
+        return f"{cpe.vendor}:{cpe.product}", service.version
 
     def updates_itself(self, finding: Finding) -> bool:
         """Whether a missing update is probably installed by now. Not the kernel's: that takes
@@ -154,6 +224,10 @@ class HostFacts:
         return finding_package(finding.title) not in kernels and not _UPDATERS.isdisjoint(
             p.name for p in self.login.packages
         )
+
+
+def _stem(package: str) -> str:
+    return _STEM.sub("", package)
 
 
 def _numbers(version: str) -> str:
@@ -229,7 +303,10 @@ class Judge:
                     limit = Step.LISTED
         elif finding.plugin_id == WINDOWS_KEV_PLUGIN_ID:
             doubt = Doubt.PATCH_LEVEL
-            limit = Step.EXPLOITED if facts.windows_ended else Step.LISTED
+            added, ended = self.in_kev_since(cve), facts.windows_ended
+            # Its updates can have fixed what was exploited while there were any.
+            unfixed = added is not None and ended is not None and added > ended
+            limit = Step.EXPLOITED if unfixed else Step.LISTED
         elif finding.plugin_id == UPSTREAM_PLUGIN_ID:
             doubt = Doubt.REBUILD
             limit = step if step is Step.EXPLOITED else Step.LISTED
@@ -240,13 +317,20 @@ class Judge:
         published = _day(record.published) if record is not None else None
         return published is not None and added is not None and added - published > LONG_FIXED
 
-    def known_then(self, stored: Finding | None, now: Finding, day: date) -> dict[str, Step]:
+    def known_then(
+        self, stored: Finding | None, now: Finding, day: date, kev_day: date
+    ) -> dict[str, Step]:
         """What a scan of ``day`` said, for one made before the steps were kept (schema 9):
-        ``stored`` is the finding as the scan left it."""
+        ``stored`` is the finding as the scan left it, ``kev_day`` how new its copy of KEV
+        was."""
+
+        def in_kev_then(cve: str) -> bool:
+            added = self.in_kev_since(cve)
+            return added is not None and added <= kev_day
+
         known: dict[str, Step] = {}
         for cve in stored.cve if stored is not None else ():
-            added = self.in_kev_since(cve)
-            if added is not None and added <= day:
+            if stored is not None and stored.kev and in_kev_then(cve):
                 known[cve] = Step.EXPLOITED
             elif stored is not None and len(stored.cve) == 1:
                 known[cve] = _step(stored.severity, stored.epss)
@@ -256,10 +340,14 @@ class Judge:
             known[""] = Step.EXPLOITED
         # Not findings of a scan, but its report said the first and counted the second.
         unsaid = now.cve if now.plugin_id == NO_UPDATE_PLUGIN_ID else now.exploited_versions
-        for cve in unsaid:
-            added = self.in_kev_since(cve)
-            if added is not None and added <= day:
-                known[cve] = Step.EXPLOITED
+        known |= {cve: Step.EXPLOITED for cve in unsaid if in_kev_then(cve)}
+        if stored is None and now.condition == "edition":
+            # The scan knew the program's edition and ruled these out, but did not keep it.
+            for cve in now.cve:
+                record = self._db.cve(cve)
+                published = _day(record.published) if record is not None else None
+                if published is not None and published <= day:
+                    known[cve] = Step.LISTED
         return known
 
 
@@ -282,13 +370,19 @@ def from_steps(steps: Mapping[str, Iterable[str]]) -> dict[str, Step]:
     return {cve: Step[name.upper()] for name, cves in steps.items() for cve in cves}
 
 
-def steps_of(db: VulnDb, hosts: Iterable[Host], derived: Derived) -> dict[str, Steps]:
-    """What a scan told, by finding id: what is not news later."""
+def steps_of(
+    db: VulnDb, hosts: Iterable[Host], derived: Derived, components: Iterable[ComponentSeen]
+) -> tuple[dict[str, Steps], dict[str, Steps]]:
+    """What a scan told, by finding id: what is not news later. The second are those that the
+    host's package list decides, which are no news now either."""
     judge = Judge(db)
-    facts = {host.address: HostFacts.of(host, derived) for host in hosts}
-    out = {}
+    components = list(components)
+    facts = {host.address: HostFacts.of(host, derived, components) for host in hosts}
+    told: dict[str, Steps] = {}
+    decided: dict[str, Steps] = {}
     for finding in (*derived.findings, *derived.no_update):
-        items = judge.items(finding, facts.get(finding.host) or HostFacts())
-        if items:
-            out[finding.id] = as_steps(items)
-    return out
+        seen = facts.get(finding.host) or HostFacts()
+        if items := judge.items(finding, seen):
+            group = decided if seen.decided_by_packages(finding) else told
+            group[finding.id] = as_steps(items)
+    return told, decided

@@ -10,15 +10,19 @@ from typing import Any, Literal
 
 from sussus.discovery.nmap_xml import sanitize_text
 from sussus.findings.models import Finding
-from sussus.matching.distro import finding_package
+from sussus.matching.distro import NO_UPDATE_PLUGIN_ID, finding_package
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
-from sussus.report.i18n import t
-from sussus.watch.compare import Comparison, Found, Told
+from sussus.report.i18n import format_date, t
+from sussus.watch.compare import END, Comparison, Found, Told
 from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 
 RECENT = timedelta(days=7)  # an older reading gets its age beside the date
 _NAME, _PLACE = 30, 22
+_NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
+_PLACES = 5  # and hosts, in a notice
+
+type Lang = Literal["nb", "en"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +36,9 @@ class Line:
     fix: tuple[str, str]  # a text's key in ``report/i18n.py`` (``fix_...``), and its value
     read: datetime
     ids: tuple[str, ...]  # the findings, for ``sussus triage``
+    # What it is counted as: Windows once, and a program once for its end of life and its
+    # vulnerabilities.
+    program: tuple[object, ...] = ()
 
     @property
     def new(self) -> bool:
@@ -40,7 +47,7 @@ class Line:
     @property
     def reads_more(self) -> bool:
         fresh = [one for one in self.told if one.new]
-        return bool(fresh) and all(one.reads_more for one in fresh)
+        return all(one.reads_more for one in fresh or self.told)
 
     @property
     def urgent(self) -> bool:
@@ -50,9 +57,14 @@ class Line:
     def doubts(self) -> list[Doubt]:
         return list(dict.fromkeys(d for one in self.told if (d := one.item.doubt) is not None))
 
-    def fix_text(self, lang: Literal["nb", "en"] = "en") -> str:
+    @property
+    def exploited(self) -> bool:
+        """Whether one of them is in KEV, whatever the line's step: a listed one can be."""
+        return any(one.in_kev_since is not None for one in self.told)
+
+    def fix_text(self, lang: Lang = "en") -> str:
         key, value = self.fix
-        return t(lang, f"fix_{key}", value=value) if key else ""
+        return t(lang, f"fix_{key}", value=value)
 
 
 def lines(found: Iterable[Found]) -> list[Line]:
@@ -67,7 +79,10 @@ def lines(found: Iterable[Found]) -> list[Line]:
                 kept = by_cve.get(told.item.cve)
                 if kept is None or (told.new, told.item.step) > (kept.new, kept.item.step):
                     by_cve[told.item.cve] = told
-        ordered = sorted(by_cve.values(), key=lambda t: (-t.item.step, not t.new, t.item.cve))
+        ordered = sorted(
+            by_cve.values(),
+            key=lambda t: (-t.item.step, not t.new, t.in_kev_since is None, t.item.cve),
+        )
         first = max(group, key=lambda one: one.step)
         out.append(
             Line(
@@ -78,6 +93,7 @@ def lines(found: Iterable[Found]) -> list[Line]:
                 fix=_fix(first.finding),
                 read=min(one.read for one in group),
                 ids=tuple(one.finding.id for one in group),
+                program=_program(first.finding),
             )
         )
     return sorted(out, key=lambda line: (-line.step, not line.new, line.places, line.name))
@@ -89,6 +105,12 @@ def _group(f: Finding) -> tuple[object, ...]:
     if f.plugin_id == MATCH_PLUGIN_ID:
         return (f.plugin_id, f.host, f.proto, f.port, f.component)
     return (f.id,)
+
+
+def _program(f: Finding) -> tuple[object, ...]:
+    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID:
+        return ("windows",)
+    return (f.host, f.proto, f.port, f.component or f.id)
 
 
 def _name(f: Finding) -> str:
@@ -120,7 +142,9 @@ def _fix(f: Finding) -> tuple[str, str]:
         return "command", command.partition(". If not,")[0].removesuffix(".")
     if f.plugin_id in END_OF_LIFE:
         return "supported", ""
-    return ("windows", "") if f.plugin_id == WINDOWS_KEV_PLUGIN_ID else ("", "")
+    if f.plugin_id == NO_UPDATE_PLUGIN_ID:
+        return "none_yet", ""
+    return "windows" if f.plugin_id == WINDOWS_KEV_PLUGIN_ID else "own", ""
 
 
 def day(moment: date) -> str:
@@ -128,21 +152,28 @@ def day(moment: date) -> str:
 
 
 def _what(line: Line) -> str:
-    """Of the line's vulnerabilities: the exploited one by name, the rest as a number."""
+    """Of the line's vulnerabilities: the most urgent by name, the rest as a number."""
     cves = [one for one in line.told if one.item.cve]
     if not cves:
-        if any(one.item.step is Step.LISTED for one in line.told):
-            return "a security update that names no CVE"
-        return "no longer gets security updates"
+        ended = any(one.why == END for one in line.told)
+        return "no longer gets security updates" if ended else "a security update without a CVE"
     worst = [one for one in cves if one.item.step is cves[0].item.step]
-    names = ", ".join(one.item.cve for one in worst[:3])
-    if len(worst) > 3:
-        names += f" and {len(worst) - 3} more"
-    since = worst[0].in_kev_since
-    if worst[0].item.step is Step.EXPLOITED and since is not None:
-        names += f", in KEV since {day(since)}" if since != date.min else ", in KEV"
-    less = len(cves) - len(worst)
-    return names + (f"; {less} less urgent" if less else "")
+    parts = []
+    for one in worst[:_NAMED]:
+        since = one.in_kev_since
+        kev = "" if since is None else ", in KEV"
+        parts.append(
+            one.item.cve + kev + (f" since {day(since)}" if since and _dated(since) else "")
+        )
+    if len(worst) > _NAMED:
+        parts.append(f"{len(worst) - _NAMED} more")
+    if less := len(cves) - len(worst):
+        parts.append(f"{less} less urgent")
+    return "; ".join(parts)
+
+
+def _dated(since: date) -> bool:
+    return since != date.min  # an entry whose date could not be read
 
 
 def _shorten(text: str, width: int) -> str:
@@ -167,25 +198,47 @@ def _line_text(line: Line, now: datetime, with_ids: bool) -> list[str]:
 
 def counted(found: Iterable[Line]) -> str:
     """Counts only, no host, program or CVE. Empty without lines."""
-    news: list[Step] = []
-    more = 0
+    fresh: list[Line] = []
+    more: list[Line] = []
     for line in found:
-        if line.reads_more and not line.urgent:
-            more += 1
-        else:
-            news.append(line.step)
+        (more if line.reads_more and not line.urgent else fresh).append(line)
+    news = [max(line.step for line in one) for one in _programs(fresh)]
     parts = []
     if news:
         by = [f"{news.count(s)} {s.name.lower()}" for s in reversed(Step) if s in news]
         parts.append(f"{len(news)} program(s) with new vulnerabilities: {', '.join(by)}")
     if more:
-        parts.append(f"{more} program(s) that Sussus reads more about than before")
+        parts.append(f"{len(_programs(more))} program(s) that Sussus reads more about than before")
     return "; ".join(parts)
+
+
+def _programs(found: Iterable[Line]) -> list[list[Line]]:
+    programs: dict[tuple[object, ...], list[Line]] = {}
+    for line in found:
+        programs.setdefault(line.program, []).append(line)
+    return list(programs.values())
+
+
+def tally(found: Iterable[Found]) -> tuple[int, int]:
+    """How many programs, and how many of them with something in KEV."""
+    programs = _programs(lines(found))
+    return len(programs), sum(any(line.exploited for line in one) for one in programs)
 
 
 def headline(comparisons: Iterable[Comparison]) -> str:
     """What a desktop notice shows. Empty when nothing is urgent."""
     return counted(line for one in comparisons for line in lines(one.news) if line.urgent)
+
+
+def summary(comparison: Comparison) -> str:
+    """One line with counts only, for output that somebody else keeps."""
+    c = comparison
+    parts = [counted(lines(c.news)) or "nothing new"]
+    if c.stale:
+        parts.append(f"old data from {len(c.stale)} source(s)")
+    if c.unwritten:
+        parts.append("the notice could not be written")
+    return f"{sanitize_text(c.engagement_id, 64)}: {'; '.join(parts)}. See: sussus notices"
 
 
 def render(comparison: Comparison, *, everything: bool = False) -> str:
@@ -227,6 +280,8 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
 
 def _notes(c: Comparison) -> list[str]:
     notes = [f"Never fetched: {', '.join(c.never_synced)}."] if c.never_synced else []
+    if c.unwritten:
+        notes.append(f"NOT KEPT, so it is told again next time: cannot write {c.unwritten}")
     notes += [
         f"The scan of {day(c.scans[scan][0])} was made without a database: {len(found)}"
         " match(es) now, told here as a number only (sussus report shows them)."
@@ -235,7 +290,7 @@ def _notes(c: Comparison) -> list[str]:
     if c.silenced:
         notes.append(f"Held back by a decision (sussus triage list): {c.silenced} finding(s).")
     if c.too_old:
-        old = [f"{host} (last scan {(c.at - at).days} days ago)" for host, at in c.too_old.items()]
+        old = [f"{host} (last seen {(c.at - at).days} days ago)" for host, at in c.too_old.items()]
         more = f" and {len(old) - 10} more" if len(old) > 10 else ""
         notes.append(f"Not compared: {', '.join(sorted(old)[:10])}{more}.")
     for scan, start in c.unfinished.items():
@@ -256,15 +311,51 @@ def rows(found: Iterable[Found]) -> list[dict[str, Any]]:
         {
             "step": line.step.name.lower(),
             "name": sanitize_text(line.name, 100),
-            "places": list(line.places[:5]),
+            "places": list(line.places[:_PLACES]),
+            "more_places": max(0, len(line.places) - _PLACES),
             "what": _what(line),
             "fix": sanitize_text(line.fix_text(), 300),
+            "doubts": [t("en", f"doubt_{doubt.value}") for doubt in line.doubts],
             "seen": line.read.date().isoformat(),
             "reads_more": line.reads_more,
             "ids": list(line.ids),
         }
         for line in lines(found)
     ]
+
+
+def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
+    """For the report and the scan page: one row per program and host, worst first."""
+    rows = []
+    for line in lines(found):
+        what = []
+        for one in line.told[:_NAMED]:
+            since = one.in_kev_since
+            if not one.item.cve:
+                what.append(t(lang, "since_end_of_life" if one.why == END else "since_update"))
+            elif since is not None and _dated(since):
+                kev = t(lang, "since_kev", date=format_date(lang, since))
+                what.append(f"{one.item.cve}, {kev}")
+            else:
+                what.append(one.item.cve + ("" if since is None else ", KEV"))
+        if len(line.told) > _NAMED:
+            what.append(t(lang, "since_more", n=len(line.told) - _NAMED))
+        notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
+        if all(one.reads_more for one in line.told):
+            notes.append(t(lang, "since_reads_more"))
+        rows.append(
+            {
+                "step": line.step.name.lower(),
+                "step_text": t(lang, f"step_{line.step.name.lower()}"),
+                "name": sanitize_text(line.name, 100),
+                "places": list(line.places),
+                "what": what,
+                "fix": line.fix_text(lang),
+                "notes": notes,
+                "found": format_date(lang, line.told[0].found.date()),
+            }
+        )
+    return rows
 
 
 def program(line: Line) -> dict[str, Any]:
@@ -274,6 +365,7 @@ def program(line: Line) -> dict[str, Any]:
         "name": line.name,
         "places": list(line.places),
         "read": line.read.isoformat(),
+        "found_at": line.told[0].found.isoformat(),
         "fix": line.fix_text(),
         "finding_ids": list(line.ids),
         "vulnerabilities": [
@@ -281,6 +373,7 @@ def program(line: Line) -> dict[str, Any]:
                 "cve": one.item.cve,
                 "step": one.item.step.name.lower(),
                 "why": one.why,
+                "found_at": one.found.isoformat(),
                 "new": one.new,
                 "doubt": None if one.item.doubt is None else one.item.doubt.value,
                 "kev_since": one.in_kev_since.isoformat() if one.in_kev_since else None,

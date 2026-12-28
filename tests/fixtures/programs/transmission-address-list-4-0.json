@@ -1,0 +1,111 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.3",
+ "hostnames": [],
+ "service": {
+  "port": 9091,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.3:9091/",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:07:13 GMT"
+     ],
+     [
+      "content-length",
+      "23"
+     ],
+     [
+      "content-type",
+      "text/html; charset=ISO-8859-1"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGgxPjQwMzogRm9yYmlkZGVuPC9oMT4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.3:9091/favicon.ico",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:07:13 GMT"
+     ],
+     [
+      "content-length",
+      "23"
+     ],
+     [
+      "content-type",
+      "text/html; charset=ISO-8859-1"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGgxPjQwMzogRm9yYmlkZGVuPC9oMT4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Transmission",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "transmission-no-password": "safe"
+   }
+  },
+  "note": "Transmission 4.0.6 without a password, with an address list that the scanner is not on."
+ }
+}

@@ -13,6 +13,7 @@ import pytest
 
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
+from sussus.vulndb.source import Source
 from sussus.vulndb.sources.distro import (
     OSV_BASE,
     UBUNTU_URL,
@@ -238,6 +239,47 @@ def test_sources_replace_only_their_own_releases(tmp_path: Path) -> None:
     client.routes[alpine + "all.zip"] = zipped("ALPINE-CVE-2023-4863")
     AlpineSource().sync(client, db, tmp_path / "alpine", lambda line: None)
     assert db.distro_fixes("debian:12", "firefox-esr") == before
+
+
+def test_a_file_that_has_not_changed_is_not_fetched_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the time of the sync moves, so the data does not become stale."""
+    clock = ["2026-12-05T06:00:00+00:00"]
+    monkeypatch.setattr("sussus.vulndb.db._now", lambda: clock[0])
+    db = VulnDb(tmp_path / "v.sqlite")
+    base = f"{OSV_BASE}Debian/"
+    stamp = "Fri, 04 Dec 2026 20:01:50 GMT"
+    name = "USN-6369-1.json"
+    usn = f"osv/usn/{name}"
+    client = FakeSyncClient(
+        {
+            base + "modified_id.csv": index("2026-12-06T17:00:00Z,DSA-5496-1"),
+            base + "all.zip": zipped("DSA-5496-1"),
+            UBUNTU_URL: (
+                200,
+                {"Last-Modified": stamp},
+                tarball({usn: (SAMPLES / name).read_bytes()}),
+            ),
+        }
+    )
+    sources: list[Source] = [DebianSource(), UbuntuSource()]
+    first = [source.sync(client, db, tmp_path / "c", lambda line: None) for source in sources]
+    assert [result.changed for result in first] == [True, True]
+    assert client.requests[-1] == (UBUNTU_URL, {})
+    before = [db.sync_state(source.name) for source in sources]
+
+    clock[0] = "2026-12-06T06:00:00+00:00"
+    del client.routes[base + "all.zip"]
+    client.routes[UBUNTU_URL] = (304, {}, b"")
+    again = [source.sync(client, db, tmp_path / "c", lambda line: None) for source in sources]
+    assert [result.changed for result in again] == [False, False]
+    assert client.requests[-1] == (UBUNTU_URL, {"If-Modified-Since": stamp})
+    for old, source in zip(before, sources, strict=True):
+        new = db.sync_state(source.name)
+        assert new.last_success == clock[0]
+        assert (new.cursor, new.records, new.detail) == (old.cursor, old.records, old.detail)
+    assert db.distro_fixes("ubuntu:20.04", "libwebp")
 
 
 def test_an_export_without_known_releases_keeps_the_old_data(tmp_path: Path) -> None:

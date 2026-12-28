@@ -1,0 +1,49 @@
+id: gitea-setup-open
+program: Gitea
+name: Gitea's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Gitea still shows its installation page. The first visitor to submit it chooses the database and
+  becomes the administrator. If a database password was given to Gitea beforehand, the page shows it
+  to every visitor. A new server holds nothing yet. One that was in use also ends up here if it
+  loses the file app.ini, and whoever submits the page can then take over the repositories on its
+  disk.
+remediation: >-
+  Finish the installation and create the administrator on the same page: without one, the first
+  person to register becomes administrator. If Gitea was in use, put app.ini back from a backup and
+  restart it instead. Change the database password if it was filled in on the page. If the server is
+  not in use, remove it.
+references:
+  - https://docs.gitea.com/installation/install-with-docker
+  - https://docs.gitea.com/administration/config-cheat-sheet
+nb:
+  name: Oppsettet av Gitea ble aldri fullført
+  description: >-
+    Gitea viser fortsatt installasjonssiden. Den første som sender den inn, velger databasen og blir
+    administrator. Er et databasepassord gitt til Gitea på forhånd, viser siden det til alle. En ny
+    server har ingenting i seg ennå. En som var i bruk, havner også her hvis den mister filen
+    app.ini, og den som sender inn siden, kan da ta over repositoriene som ligger på disken.
+  remediation: >-
+    Fullfør installasjonen, og opprett administratoren på samme side: uten den blir den første som
+    registrerer seg, administrator. Var Gitea i bruk, legger du i stedet app.ini tilbake fra en
+    sikkerhetskopi og starter på nytt. Bytt databasepassordet hvis det var fylt ut på siden. Fjern
+    serveren hvis den ikke er i bruk.
+access: setup
+summary: Gitea still shows its installation page.
+# Before 1.14 the start page of a server that is not set up is the ordinary one, and what needs an
+# account leads to the installer. Only Gitea's own answer there tells that it is set up: a proxy
+# can have refused, and in a sub folder the path is somebody else's.
+ask: /user/sign_up
+weak:
+  - any
+  - [at, /, [all, [has, body, page-content install], [has, body, 'name="db_passwd"']]]
+  - [re, location, "/install$"]
+safe:
+  - all
+  - - at
+    - /
+    - [all, [status, 200], [has, body, window.config], [not, [has, body, page-content install]]]
+  - [all, [status, 200], [has, body, window.config]]
+secret: true

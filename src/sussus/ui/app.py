@@ -49,8 +49,10 @@ from sussus.findings.verdict import LEVELS
 from sussus.logging import add_secrets
 from sussus.plugins.api import Plugin
 from sussus.report.diff import ScanSnapshot, diff_scans, render_diff_text
+from sussus.report.html import since_elsewhere, since_rows
 from sussus.report.i18n import t as report_t
 from sussus.report.i18n import verdict_reason_text
+from sussus.report.since import since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.profiles import (
     BUILTIN_IDS,
@@ -90,6 +92,7 @@ from sussus.service.scan import (
     web_plan,
     write_dry_run,
 )
+from sussus.service.watch import WatchError, last_compared
 from sussus.ssh.credentials import (
     Credentials,
     CredentialsFileError,
@@ -1073,11 +1076,16 @@ class UiApp:
                     "last": None if last is None else last.isoformat(timespec="minutes"),
                 }
             )
-        notices = schedule_notice.read(
-            schedule_notice.notices_path(self.config.data_dir, engagement_id)
-        )[-5:]
+        try:
+            notices = schedule_notice.read(
+                schedule_notice.notices_path(self.config.data_dir, engagement_id)
+            )[-5:]
+            compared = last_compared(self.config.data_dir / engagement_id / "engagement.sqlite")
+        except (OSError, WatchError) as exc:
+            return self._render("error.html.j2", 500, title=t("error"), message=str(exc))
         return self._render(
             "engagement.html.j2",
+            compared=None if compared is None else compared.date().isoformat(),
             eng=loaded.engagement,
             sha256=loaded.sha256,
             scope_rows=self._scope_rows(loaded),
@@ -1164,6 +1172,7 @@ class UiApp:
         return self._render(
             "scan.html.j2",
             verdicts=[] if data["running"] else self._verdict_rows(engagement_id, scan_id),
+            since=None if data["running"] else self._since(engagement_id, scan_id),
             levels=[(level, report_t("en", f"level_{level}")) for level in LEVELS],
             report_language=self._settings().language,
             engagement_id=engagement_id,
@@ -1178,6 +1187,26 @@ class UiApp:
             web_session=self._session_view(resume_web, form) if resume_web else None,
             ssh=self._resume_ssh(engagement_id, scan_id, form, asked),
         )
+
+    def _since(self, engagement_id: str, scan_id: str) -> dict[str, Any] | None:
+        """What became known about the scan's hosts after it (``sussus watch``)."""
+        try:
+            store = EngagementStore.read_only(self._store_path(engagement_id))
+        except sqlite3.Error:
+            return None
+        try:
+            since = since_scan(store, scan_id, store.active_triage(datetime.now(UTC).date()))
+        except (sqlite3.Error, ValueError):
+            return None
+        finally:
+            store.close()
+        if since is None:
+            return None
+        return {
+            "compared": since.compared_at.date().isoformat(),
+            "rows": since_rows(since, "en"),
+            "elsewhere": since_elsewhere(since, "en"),
+        }
 
     def _verdict_rows(self, engagement_id: str, scan_id: str) -> list[dict[str, Any]]:
         """Each host's suggested level, its basis and the operator's level, for the page."""
@@ -1538,7 +1567,7 @@ class UiApp:
                 "id": source.id if editing and source else "",
                 "name": source.text("en").name if source else "",
                 "description": source.text("en").description if source else "",
-                "ports": source.ports if source else "top-1000",
+                "ports": source.ports if source else "top-1000+checks",
                 "checks_enabled": source.checks.enabled if source else True,
                 "skip_discovery": source.skip_discovery if source else False,
                 "selected": selected if source else {p.meta.id for p in plugins},
@@ -1558,7 +1587,7 @@ class UiApp:
             "id": _first(form, "id"),
             "name": _first(form, "name"),
             "description": _first(form, "description"),
-            "ports": _first(form, "ports") or "top-1000",
+            "ports": _first(form, "ports") or "top-1000+checks",
             "checks_enabled": _first(form, "checks_enabled") == "on",
             "skip_discovery": _first(form, "skip_discovery") == "on",
             "selected": selected,

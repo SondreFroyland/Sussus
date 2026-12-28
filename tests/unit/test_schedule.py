@@ -362,6 +362,17 @@ def test_an_expired_or_outside_hours_run_is_refused(tmp_path: Path) -> None:
         previous_run=None,
     )
     assert reason is not None and "outside the schedule's hours" in reason
+    # A new version of Sussus can change a built-in profile. `add` refuses a name that exists.
+    reason = model.refusal(
+        schedule,
+        now=datetime.now(UTC),
+        engagement_sha256=schedule.engagement_sha256,
+        profile_hash="another",
+        window_state="open",
+        previous_run=None,
+    )
+    assert reason is not None and "or with a new version of Sussus" in reason
+    assert reason.endswith("confirm it again: sussus schedule remove, then sussus schedule add")
 
 
 def test_remove_is_audited(tmp_path: Path) -> None:
@@ -407,6 +418,19 @@ def test_a_notice_names_the_host_of_a_new_certificate_finding() -> None:
     assert [f["where"] for f in item.new_findings] == ["10.0.0.1:443 (b.lab.test)"]
 
 
+def test_a_damaged_list_of_notices(tmp_path: Path) -> None:
+    """A full disk or a power cut left half a line: the next notice is not lost with it."""
+    path = notice.notices_path(tmp_path, "E")
+    item = notice.Notice(datetime.now(UTC), "E", "n", problems=["one \u2028 æ"])
+    notice.append(path, item)
+    whole = path.read_bytes()
+    path.write_bytes(whole + whole[: whole.index("æ".encode()) + 1])
+    notice.append(path, item)
+    assert [row["problems"] for row in notice.read(path)] == [["one \u2028 æ"]] * 2
+    with pytest.raises(OSError, match="directory"):
+        notice.read(tmp_path)
+
+
 def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> None:
     from sussus.ui.app import UiApp, UiConfig
     from sussus.ui.http import UiRequest
@@ -426,7 +450,25 @@ def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> 
     item.new_findings = [
         {"severity": "high", "title": "<script>x</script>", "where": "10.0.0.1:443", "id": "1"}
     ]
-    notice.append(notice.notices_path(data_dir, ENGAGEMENT_ID), item)
+    path = notice.notices_path(data_dir, ENGAGEMENT_ID)
+    notice.append(path, item)
+    # One from before docs/new-cves.md, which knew nothing of ``worse`` and ``after_scan``.
+    old = {k: v for k, v in item.record().items() if k not in ("worse_findings", "after_scan")}
+    with path.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(old) + "\n")
+    item.after_scan = [
+        {
+            "step": "serious",
+            "name": "<b>Grafana",
+            "places": ["10.0.0.1:3000"],
+            "more_places": 2,
+            "what": "CVE-2026-1001",
+            "fix": "update",
+            "doubts": ["probably done by now"],
+            "seen": "2026-12-01",
+        }
+    ]
+    notice.append(path, item)
     config = UiConfig(
         data_dir=data_dir,
         audit_dir=tmp_path / "audit",
@@ -442,6 +484,13 @@ def test_engagement_page_shows_schedules_and_notices_escaped(tmp_path: Path) -> 
     response = ui.handle(UiRequest("GET", f"/engagements/{ENGAGEMENT_ID}", headers))
     page = response.body.decode("utf-8")
     assert response.status == 200, page
-    assert "Schedules" in page and "nightly" in page and "Notices from scheduled runs" in page
+    assert "Schedules" in page and "nightly" in page and "Notices" in page
     assert "1 new finding(s) (1 high)" in page
     assert "<script>x</script>" not in page and "&lt;script&gt;" in page
+    assert "&lt;b&gt;Grafana" in page and "<b>Grafana" not in page
+    assert "probably done by now" in page and "10.0.0.1:3000 (+2)" in page
+
+    path.unlink()
+    path.mkdir()  # it cannot be read: said, and not taken for "none"
+    response = ui.handle(UiRequest("GET", f"/engagements/{ENGAGEMENT_ID}", headers))
+    assert response.status == 500 and "notices.jsonl" in response.body.decode("utf-8")

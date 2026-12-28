@@ -1,0 +1,223 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.14",
+ "hostnames": [],
+ "service": {
+  "port": 9091,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:9091/",
+    "status": 301,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'"
+     ],
+     [
+      "location",
+      "/transmission/web/"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:08:07 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "content-type",
+      "text/html; charset=ISO-8859-1"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGgxPjMwMTogTW92ZWQgUGVybWFuZW50bHk8L2gxPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/transmission/web/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:9091/transmission/web/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:08:07 GMT"
+     ],
+     [
+      "content-length",
+      "54"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PHRpdGxlPkZsb29kPC90aXRsZT48ZGl2IGlkPWFwcD48L2Rpdj4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:9091/favicon.ico",
+    "status": 301,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'"
+     ],
+     [
+      "location",
+      "/transmission/web/"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:08:07 GMT"
+     ],
+     [
+      "content-length",
+      "31"
+     ],
+     [
+      "content-type",
+      "text/html; charset=ISO-8859-1"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGgxPjMwMTogTW92ZWQgUGVybWFuZW50bHk8L2gxPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/transmission/web/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:9091/transmission/web/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "Transmission"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:08:07 GMT"
+     ],
+     [
+      "content-length",
+      "54"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PHRpdGxlPkZsb29kPC90aXRsZT48ZGl2IGlkPWFwcD48L2Rpdj4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Transmission",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "transmission-no-password": "open"
+   }
+  },
+  "note": "Transmission 4.1.5 without a password, with another web page in place of its own (TRANSMISSION_WEB_HOME)."
+ }
+}

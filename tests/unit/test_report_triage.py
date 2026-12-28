@@ -116,6 +116,24 @@ class TestModel:
         # Nothing is lost: both are still in the report.
         assert len(report.all_findings()) == 2
 
+    def test_a_decision_holds_for_the_names_it_was_made_for(self, store: EngagementStore) -> None:
+        # Two servers of one web program can share a finding: accepting one, which stands open
+        # on purpose, must not hide the other when it opens.
+        record = _accept(store, CRITICAL_ID, None).replace(sites=("a.test",))
+        store.set_triage(record)
+        assert store.triage() == {CRITICAL_ID: record}
+        scan_id: str = store._scan_id  # type: ignore[attr-defined]
+        (found,) = [f for f in store.findings(scan_id) if f.id == CRITICAL_ID]
+        for sites, open_again in ((("a.test",), False), (("a.test", "b.test"), True)):
+            store.save_findings(scan_id, [found.model_copy(update={"sites": sites})])
+            assert store.finding_sites(CRITICAL_ID) == sites
+            report = _report(store)
+            assert (CRITICAL_ID in [f.finding.id for f in report.findings]) == open_again
+            assert report.count(Severity.CRITICAL) == open_again
+        assert store.clear_triage(CRITICAL_ID) and store.triage() == {}
+        store.set_triage(record.replace(sites=()))  # a new decision: nothing is left of the old
+        assert store.triage()[CRITICAL_ID].sites == ()
+
     def test_an_expired_decision_leaves_the_finding_open(self, store: EngagementStore) -> None:
         _accept(store, CRITICAL_ID, "2026-12-05")  # the day before this report
         report = _report(store)
@@ -188,6 +206,7 @@ class TestExports:
             "until": "2027-01-31",
             "operator": "kari",
             "decided_at": record.decided_at,
+            "sites": [],
         }
         assert data["findings"][0]["triage"] is None
         assert data["summary"]["suppressed"] == 1

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
@@ -48,7 +48,7 @@ from sussus.net.nmap import (
     NmapOptionError,
     build_command,
 )
-from sussus.scan.plan import PortSpec, port_rate_per_host
+from sussus.scan.plan import PlanError, PortSpec, parse_ports, port_rate_per_host
 from sussus.scope.addresses import IPNetwork, normalize_ip
 
 log = structlog.get_logger(__name__)
@@ -133,6 +133,15 @@ class _PortCount:
         self._report()
 
 
+def top_port_numbers(xml: str) -> tuple[int, ...]:
+    """The TCP ports a run without a target was for (``net.nmap.list_top_ports``); none when
+    the output does not say."""
+    try:
+        return parse_ports(parse_nmap_xml(xml.encode()).tcp_ports).ports
+    except (NmapOutputError, PlanError):
+        return ()
+
+
 class NmapRunError(RuntimeError):
     """Host discovery could not be carried out at all (not: a host is down)."""
 
@@ -156,8 +165,12 @@ class NmapScanner:
         exclude_networks: Sequence[IPNetwork] = (),
         *,
         port_rate: float = 0.0,
+        top_ports: Collection[int] = (),
     ) -> None:
         self._net = net
+        # What Nmap's --top-ports stands for, for a scan that adds ports to them; see
+        # ``top_port_numbers``.
+        self._top_ports = frozenset(top_ports)
         # Probes per second for one host. The plan's rate (ScanPlan.port_rate)
         # until share_port_budget knows how many hosts are up; 0: the budget
         # split over max_hosts_parallel.
@@ -179,6 +192,7 @@ class NmapScanner:
         # Why each host was considered up, so that the port scan (which runs
         # with -Pn and would only say "user-set") can report the real reason.
         self._up_reasons: dict[str, str] = {}
+        self.tcp_ports = ""
         self._warnings: list[str] = []
 
     @property
@@ -202,6 +216,18 @@ class NmapScanner:
         return f"Nmap {self._info.version_text}, {how}"
 
     # -- running Nmap -------------------------------------------------------
+
+    def _numbers(self, spec: PortSpec) -> PortSpec:
+        """``spec`` as one Nmap run can take it: a top-N with ports added is a plain list."""
+        if spec.top is None or not spec.ports:
+            return spec
+        if not self._top_ports:
+            message = "Nmap did not say which ports are its most common: the checks' own "
+            message += f"ports were left out of {spec.raw}"
+            if message not in self._warnings:
+                self._warn(message)
+            return replace(spec, ports=())
+        return replace(spec, top=None, ports=tuple(sorted(self._top_ports.union(spec.ports))))
 
     def _warn(self, message: str) -> None:
         self._warnings.append(message)
@@ -374,6 +400,7 @@ class NmapScanner:
         open_only: bool,
         host_timeout: float,
         count: _PortCount | None = None,
+        sweep: bool = False,
     ) -> tuple[NmapHost | None, str]:
         """Run one port scan. Returns the host record and a note ("" = complete)."""
         try:
@@ -389,6 +416,8 @@ class NmapScanner:
                 count.run_ended()
         run = outcome.run
         host = run.host(str(target.address)) if run is not None else None
+        if sweep and run is not None:
+            self.tcp_ports = run.tcp_ports or self.tcp_ports
         if outcome.problem:
             return host, f"{label}: {outcome.problem}"
         if host is None:
@@ -420,6 +449,7 @@ class NmapScanner:
     ) -> Host:
         address = normalize_ip(target.address)
         target = ScanTarget(address, target.hostname)
+        ports = self._numbers(ports)
         ipv6 = address.version == 6
         # The port-scan budget is shared by the hosts scanned in parallel.
         rate = self._port_rate or max(
@@ -469,6 +499,7 @@ class NmapScanner:
             open_only=True,
             host_timeout=host_timeout,
             count=count,
+            sweep=True,
         )
         notes.append(note)
         found = () if tcp is None else tuple(s.port for s in tcp.services if s.proto == "tcp")

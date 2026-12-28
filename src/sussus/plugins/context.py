@@ -19,7 +19,7 @@ from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
-from sussus.plugins.api import HttpResponse, Session, http_gap
+from sussus.plugins.api import HttpResponse, Session, WebVisit, http_gap
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -103,7 +103,7 @@ class LiveProbeContext:
         service: Service,
         check: str,
         *,
-        hostname: str | None = None,
+        hostnames: tuple[str, ...] = (),
         nse: NseRunner | None = None,
         web_exclude: tuple[str, ...] = (),
     ) -> None:
@@ -114,12 +114,31 @@ class LiveProbeContext:
         self._address = address
         self._service = service
         self._check = check
-        self._hostname = hostname
+        self._hostnames = hostnames
+        self._visit = WebVisit()
         self._statuses: list[int] = []
+
+    def for_check(self, check: str) -> LiveProbeContext:
+        other = LiveProbeContext(
+            self._net,
+            self._http,
+            self._address,
+            self._service,
+            check,
+            hostnames=self._hostnames,
+            nse=self._nse,
+            web_exclude=self.web_exclude,
+        )
+        other._visit = self._visit
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._visit
 
     @property
     def http_gap(self) -> str:
-        return http_gap(self._statuses)
+        return http_gap(self._statuses, self._visit.own_statuses)
 
     @property
     def address(self) -> str:
@@ -127,7 +146,11 @@ class LiveProbeContext:
 
     @property
     def hostname(self) -> str | None:
-        return self._hostname
+        return self._hostnames[0] if self._hostnames else None
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._hostnames
 
     @property
     def service(self) -> Service:
@@ -135,7 +158,7 @@ class LiveProbeContext:
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         return self._net.tcp_session(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self.hostname, check=self._check
         )
 
     async def http(
@@ -146,12 +169,16 @@ class LiveProbeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
-        # ponytail: requests go to the IP literal, so Host is the IP and HTTPS
-        # sends no SNI. Name-based virtual hosts need GuardedHttpClient to pin
-        # an IP for a hostname URL; add that when a check needs a vhost.
+        # Without ``hostname`` the request goes to the IP literal, so Host is the
+        # IP and HTTPS sends no SNI. With it, the same address is contacted.
+        if hostname is not None and hostname not in self._hostnames:
+            raise ValueError("a check may only ask by a name of the host that is in scope")
         scheme = "https" if self._service.tls else "http"
         authority = f"[{self._address}]" if ":" in self._address else self._address
+        authority = hostname or authority
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
         try:
             result = await self._http.request(
@@ -160,8 +187,10 @@ class LiveProbeContext:
                 headers=headers,
                 follow_redirects=follow_redirects,
                 max_body=max_body,
+                enough=enough,
                 check=self._check,
-                scope_name=self._hostname,
+                address=None if hostname is None else self._address,
+                scope_name=self.hostname,
             )
         except TRANSPORT_ERRORS as exc:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
@@ -172,14 +201,14 @@ class LiveProbeContext:
 
     async def tls(self) -> TlsResult:
         return await self._net.tls_handshake(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self.hostname, check=self._check
         )
 
     async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
         if self._nse is None:
             raise RuntimeError("Nmap is not available for this scan")
         return await self._nse(
-            self._address, self._service.port, scripts, self._check, self._hostname
+            self._address, self._service.port, scripts, self._check, self.hostname
         )
 
 
@@ -241,6 +270,16 @@ class RecordingContext:
         self._inner = inner
         self.web_exclude = inner.web_exclude
         self.events: list[dict[str, Any]] = []
+        self._check = ""  # set for a check of a recognised program: its events say so
+
+    def for_check(self, check: str) -> RecordingContext:
+        other = RecordingContext(self._inner.for_check(check))
+        other.events, other._check = self.events, check
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._inner.visit
 
     @property
     def http_gap(self) -> str:
@@ -253,6 +292,10 @@ class RecordingContext:
     @property
     def hostname(self) -> str | None:
         return self._inner.hostname
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._inner.hostnames
 
     @property
     def service(self) -> Service:
@@ -281,6 +324,8 @@ class RecordingContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         event: dict[str, Any] = {
             "type": "http",
@@ -289,10 +334,20 @@ class RecordingContext:
             "headers": dict(headers or {}),
             "follow_redirects": follow_redirects,
         }
+        if hostname is not None:
+            event["hostname"] = hostname
+        if self._check:
+            event["check"] = self._check
         self.events.append(event)
         try:
             response = await self._inner.http(
-                method, path, headers=headers, follow_redirects=follow_redirects, max_body=max_body
+                method,
+                path,
+                headers=headers,
+                follow_redirects=follow_redirects,
+                max_body=max_body,
+                enough=enough,
+                hostname=hostname,
             )
         except _FAILURES as exc:
             event["error"] = _failure_name(exc)

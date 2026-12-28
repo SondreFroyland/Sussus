@@ -1,0 +1,132 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.14",
+ "hostnames": [],
+ "service": {
+  "port": 8200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:8200/",
+    "status": 307,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/ui/"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:10:23 GMT"
+     ],
+     [
+      "content-length",
+      "40"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL3VpLyI+VGVtcG9yYXJ5IFJlZGlyZWN0PC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/ui/",
+   "headers": {},
+   "follow_redirects": false,
+   "error": "ConnectionError"
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/sys/health",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.14:8200/v1/sys/health",
+    "status": 501,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:10:23 GMT"
+     ],
+     [
+      "content-length",
+      "295"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJpbml0aWFsaXplZCI6ZmFsc2UsInNlYWxlZCI6dHJ1ZSwic3RhbmRieSI6dHJ1ZSwicGVyZm9ybWFuY2Vfc3RhbmRieSI6ZmFsc2UsInJlcGxpY2F0aW9uX3BlcmZvcm1hbmNlX21vZGUiOiJ1bmtub3duIiwicmVwbGljYXRpb25fZHJfbW9kZSI6InVua25vd24iLCJzZXJ2ZXJfdGltZV91dGMiOjE3OTgzNzM0MjMsInZlcnNpb24iOiIyLjIuMyIsImVudGVycHJpc2UiOmZhbHNlLCJlY2hvX2R1cmF0aW9uX21zIjowLCJjbG9ja19za2V3X21zIjowLCJyZXBsaWNhdGlvbl9wcmltYXJ5X2NhbmFyeV9hZ2VfbXMiOjB9Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "HashiCorp Vault",
+     "2.2.3"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "vault-not-initialised": "setup",
+    "vault-dev-mode": "not_applicable"
+   }
+  },
+  "note": "Vault 2.2.3 that was in use, started without its storage"
+ }
+}

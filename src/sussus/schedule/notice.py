@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,7 +19,8 @@ from sussus.discovery.models import Host
 from sussus.findings.models import Severity
 from sussus.report.diff import Change, DiffResult
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
-from sussus.store.db import TriageRecord
+from sussus.store.db import TriageRecord, decision_on
+from sussus.watch.steps import Step
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -30,6 +31,26 @@ _RANK = {
     Severity.UNRATED: 0,
 }
 MAX_LISTED = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Urgency:
+    """The steps (``watch/steps.py``) that were told before a scan, and by it."""
+
+    before: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
+    now: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
+    compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
+    decided: Set[str] = frozenset()  # findings that the host's package list decides
+    kept: bool = False  # the previous scan kept its steps (store schema 9)
+
+    def worse(self, finding_id: str) -> dict[str, Step]:
+        """The vulnerabilities that nobody told about, or only at a lower step."""
+        told = self.before.get(finding_id, {})
+        return {
+            cve: step
+            for cve, step in self.now.get(finding_id, {}).items()
+            if step > told.get(cve, Step.NONE)
+        }
 
 
 def at_least(severity: Severity, floor: Severity) -> bool:
@@ -52,6 +73,12 @@ class Notice:
     previous_scan: str | None = None
     status: str = ""
     new_findings: list[dict[str, Any]] = field(default_factory=list)
+    # Known findings that are more urgent than they were: a vulnerability that is exploited
+    # now, or a package that got another one (docs/new-cves.md section 5).
+    worse_findings: list[dict[str, Any]] = field(default_factory=list)
+    # What became known after the scans: one row per program (``watch/text.py``).
+    after_scan: list[dict[str, Any]] = field(default_factory=list)
+    after_scan_counts: str = ""
     new_services: list[str] = field(default_factory=list)
     new_hosts: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -60,7 +87,14 @@ class Notice:
 
     @property
     def worth_telling(self) -> bool:
-        return bool(self.new_findings or self.new_services or self.new_hosts or self.problems)
+        return bool(
+            self.new_findings
+            or self.worse_findings
+            or self.after_scan
+            or self.new_services
+            or self.new_hosts
+            or self.problems
+        )
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -75,6 +109,10 @@ class Notice:
             counts = self.counts()
             by = ", ".join(f"{counts[s.value]} {s.value}" for s in Severity if counts.get(s.value))
             parts.append(f"{len(self.new_findings)} new finding(s) ({by})")
+        if self.worse_findings:
+            parts.append(f"{len(self.worse_findings)} known finding(s) more urgent")
+        if self.after_scan:
+            parts.append(self.after_scan_counts)
         if self.new_hosts:
             parts.append(f"{len(self.new_hosts)} new host(s)")
         if self.new_services:
@@ -94,6 +132,8 @@ class Notice:
             "status": self.status,
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
+            "worse_findings": self.worse_findings[:MAX_LISTED],
+            "after_scan": self.after_scan[:MAX_LISTED],
             "new_hosts": self.new_hosts[:MAX_LISTED],
             "new_services": self.new_services[:MAX_LISTED],
             "problems": self.problems,
@@ -109,26 +149,44 @@ def changes(
     new_hosts: Iterable[Host],
     triage: Mapping[str, TriageRecord],
     floor: Severity,
+    urgency: Urgency | None = None,
 ) -> None:
     """Fill the notice from the diff against the previous run of the same schedule.
     The first run of a schedule has no previous run: nothing is "new" yet."""
     if diff is None:
         return
+    urgency = urgency or Urgency()
     for entry in diff.entries:
         finding = entry.finding
-        if entry.change != Change.NEW or finding.id in triage:
+        if entry.change not in (Change.NEW, Change.UNCHANGED):
             continue
-        if not at_least(finding.severity, floor):
+        if finding.id in urgency.decided:
             continue
+        worse = urgency.worse(finding.id)
+        decision = decision_on(finding, triage)
+        if decision is not None:
+            # As ``sussus watch`` does (docs/new-cves.md section 3): only what was accepted
+            # and is exploited now.
+            worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
+            if decision.state != "accepted_risk" or not worse:
+                continue
         where = finding.location or f"{finding.host}:{finding.port}"
-        notice.new_findings.append(
-            {
-                "id": finding.id,
-                "severity": finding.severity.value,
-                "title": finding.title,
-                "where": f"{where} ({entry.detail})" if entry.detail else where,
-            }
-        )
+        row = {
+            "id": finding.id,
+            "severity": finding.severity.value,
+            "title": finding.title,
+            "where": f"{where} ({entry.detail})" if entry.detail else where,
+        }
+        if entry.change is Change.NEW and decision is None:
+            told = finding.id in urgency.compared and not worse
+            urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
+            if urgent and not told:
+                notice.new_findings.append(row)
+        elif worse and urgency.kept:
+            exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
+            if exploited or at_least(finding.severity, floor):
+                cves = exploited or [cve for cve in worse if cve]
+                notice.worse_findings.append(row | {"exploited": bool(exploited), "cves": cves})
     before = {h.address: {(s.proto, s.port) for s in h.services} for h in old_hosts}
     for host in new_hosts:
         if host.address not in before:
@@ -179,19 +237,25 @@ def notices_path(data_dir: Path, engagement_id: str) -> Path:
 def append(path: Path, notice: Notice) -> None:
     """Append one line (0600; the file holds target data)."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as out:
-        out.write(json.dumps(notice.record(), ensure_ascii=False) + "\n")
+    line = json.dumps(notice.record(), ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "ab+") as out:
+        if out.seek(0, os.SEEK_END):
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":  # a full disk or a power cut left a line without its end
+                line = b"\n" + line
+        out.write(line)
 
 
 def read(path: Path) -> list[dict[str, Any]]:
-    """Every notice, oldest first; unreadable lines are skipped."""
+    """Every notice, oldest first; unreadable lines are skipped. ``OSError``: there are
+    notices, and they cannot be read."""
     out: list[dict[str, Any]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
         return out
-    for line in lines:
+    for line in text.split("\n"):
         try:
             item = json.loads(line)
         except ValueError:

@@ -1,0 +1,30 @@
+id: metabase-setup-open
+program: Metabase
+name: Metabase's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Metabase has no user yet. The first visitor to go through its set-up becomes the administrator of
+  a program that is made to read your databases. A new server holds nothing yet. One that was in use
+  is in this state too if it was started without its own database.
+remediation: >-
+  Finish the set-up and create the administrator with a strong password. If the server is not in
+  use, remove it.
+references:
+  - https://www.metabase.com/docs/latest/getting-started/setting-up-metabase
+nb:
+  name: Oppsettet av Metabase ble aldri fullført
+  description: >-
+    Metabase har ingen brukere ennå. Den første som går gjennom oppsettet, blir administrator av et
+    program som er laget for å lese databasene dine. En ny server har ingenting i seg ennå. En som
+    var i bruk, er også i denne tilstanden hvis den ble startet uten sin egen database.
+  remediation: >-
+    Fullfør oppsettet og opprett administratoren med et sterkt passord. Fjern serveren hvis den ikke
+    er i bruk.
+access: setup
+summary: Metabase says that no user was set up.
+# Not its setup-token: 0.46 still shows one after the set-up (CVE-2023-38646).
+weak: [all, [status, 200], [has, body, '"has-user-setup":false']]
+safe: [all, [status, 200], [has, body, '"has-user-setup":true']]
+secret: true

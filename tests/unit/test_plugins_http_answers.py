@@ -13,10 +13,12 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from sussus.discovery.models import Service
 from sussus.net.http import HttpResult
-from sussus.plugins.loader import load_plugins
+from sussus.plugins.loader import BUILTIN_DIR, load_plugins
+from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec
 from sussus.plugins_builtin import web_js_libraries
 from tests.unit.test_plugins_silence import ADDRESS, Net, check
 
@@ -130,9 +132,20 @@ async def test_quoted_headers_do_not_give_away_the_session() -> None:
         ({"Refresh": f"0; url=/in?t={secret}"}, ["Refresh: "]),
     ):  # fmt: skip
         page = Site({"/": (200, HTML | headers, b"")})
+        # Of a header that the row does not ask about only the name.
         _, _, [finding] = await ask("http-security-headers", page)
         assert secret not in finding.model_dump_json()
-        assert all(text in finding.evidence.excerpt for text in shown)
+        assert finding.evidence.excerpt.splitlines()[1:] == [*(HTML | headers)]
+        # A row that asks for it shows its value, without the session.
+        row = yaml.safe_load(
+            (BUILTIN_DIR / "http-security-headers.yaml").read_text(encoding="utf-8")
+        )
+        row["match"] = {"status": [200], "present_headers": [min(headers).lower()]}
+        plugin = YamlPlugin(YamlSpec.model_validate(row))
+        service = Service(port=8080, proto="tcp", state="open", name="http", detection="probed")
+        [about] = (await check(plugin, service, Net("silent"), page, None)).findings  # type: ignore[arg-type]
+        assert secret not in about.model_dump_json()
+        assert all(text in about.evidence.excerpt for text in shown)
 
 
 @pytest.mark.parametrize("plugin_id", START_PAGE_CHECKS)

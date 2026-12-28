@@ -47,12 +47,13 @@ negotiable:
   - **Return `[]` only on an answer that says no**: a refusal (`-NOAUTH`, Unauthorized,
     `530`), or another protocol.
   - **Keep what you found.** When a later step gets no answer:
-    `raise NoResult("why", found)`. The observations become findings, and the check
-    is still a gap for the rest.
+    `raise NoResult("why", observations)`. What the check found before it had to stop
+    becomes findings, and the check is still a gap for the rest.
   - **HTTP 429, 502, 503 and 504** (`NOT_SERVED`) come from a rate limit, a proxy or a
     server in maintenance, not from the application. The engine records the check as
     `no_result` by itself when one of its requests was answered with one of them.
-    A 500 is the application's own answer.
+    A 500 is the application's own answer. The checks of one web program have a rule of
+    their own, below.
   - **Nothing to ask with is not "no" either.** A check that lacks something on Sussus's
     side, such as a name for the host in scope, raises `NotRun("needs ...")` before it
     sends anything. The report lists it as not run, and `diff` closes nothing on it.
@@ -69,9 +70,13 @@ negotiable:
     and host that were asked.
   - **A new check whose answer depends on the host's name** (SNI, a zone) goes in
     `_ABOUT_A_NAME` in `report/diff.py`, and one that only follows links to that name in
-    `_FOLLOWS_A_NAME`. A test fails until it does.
+    `_FOLLOWS_A_NAME`. `web-product` asks by the address and by every name, and stands in
+    `_BY_EVERY_NAME`: `diff` closes nothing of it before the names that showed the program
+    were asked again. A test fails until a new check is in the right one.
   - `tests/unit/test_plugins_silence.py` runs every built-in check, new ones included,
-    against services that never answer, and with and without a name for the host.
+    against services that never answer, and with and without a name for the host. The
+    checks of one web program get a recording of theirs, and then the same without the
+    answers they need.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.
@@ -102,14 +107,19 @@ negotiable:
   otherwise write an ELMAH entry), and `prometheus-no-auth` refuses a route
   prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new
   check that requests paths taken from a response must do the same; these
-  functions are exported by `sussus.plugins.api`.
+  functions are exported by `sussus.plugins.api`. For a redirect or the icon a
+  page names, `redirect_path` and `icon_path` give a path on the same scheme, host and
+  port that this gate does not refuse. `path_refusal(ctx, path)` knows the engagement's
+  `exclude` as well (`web-product` uses all three).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration. A check that reads a product version from the service (an API
   answer, a page) hands it over as the observation's `component`
   (`Component("cpe", "vendor:product", version, seen_at)`, NVD's spelling,
   optional `edition` and `display_name`), and the database does the matching;
-  `web-app-versions` and the infra checks do this.
+  `web-app-versions` and the infra checks do this. A check that names a product without a
+  version may leave the version empty (`web-product`): nothing is matched then, and in a diff
+  the product's earlier matches are "not re-tested" instead of "closed".
 
 ## Metadata
 
@@ -164,11 +174,59 @@ match:                       # all given conditions must hold
   regex: '^\[core\]'          # length <= 200, no nested quantifiers or alternation in a repeated group
 report:
   summary: "{request} answered {status}"   # also {path}, {missing}
-  excerpt: headers            # none, headers, body, redacted (headers: cookie values masked)
+  excerpt: headers            # none, headers, body, redacted (headers: names, and values of
+                              # those named under match; never a cookie's)
   confidence: confirmed
 ```
 
 Each matching path gives one finding (the path is part of its id).
+
+## Checks of one recognised web program
+
+A weak setting in one program (no login, a set-up never finished) is a row of data in
+`src/sussus/plugins_builtin/programs/<id>.yaml`. It runs where `web-product` recognised its
+program, once for each address or name the program was seen at. The design is in
+[`web-weaknesses.md`](web-weaknesses.md), the engine and the whole condition language in
+`src/sussus/plugins/programs.py`. A `--plugin-dir` can hold such rows too, for a program that has
+a row in `src/sussus/recognition/products.py`.
+
+```yaml
+id: syncthing-no-password
+program: Syncthing            # the name in src/sussus/recognition/products.py
+# name, severity, cvss_v31, cwe, description, remediation, references, nb: as in any check
+access: open                  # or setup, sign_up, public: what the report calls the program
+summary: Syncthing treats a visitor without a password as logged in.
+ask: /meta.js                 # at most three paths besides "/"; "HEAD /path" for a HEAD. All the
+                              # checks of the program together get two of them at each name
+weak: [all, [status, 200], [re, body, '...']]
+safe: [all, [status, 401, 403], [re, body, '...']]  # null when it has no closed state
+unless: [other-check]         # does not apply where that check found the program weak
+versions: {below: "6"}        # with unread: true also where the version was not read
+login_covers_all: {below: "1.26"}  # the program's own 401 on "/" means that it now has a login
+own_401: [re, body, '...']    # and this is how to know it from a proxy's; the two go together
+own_statuses: [503]           # the program itself answers with this 429, 502, 503 or 504
+secret: true                  # an answer can hold a password, a key or private names
+```
+
+- **`weak` and `safe` are both needed.** An answer that fits neither, or both, is a coverage
+  gap ("cannot tell"). So `safe` names a sign of the closed state, never "not weak".
+- **A 429, 502, 503 or 504 is not the program's answer.** Nothing in it is a sign of `safe`,
+  whatever its page says. `own_statuses` is the exception, for a program that is known to
+  answer so: the health path of a sealed Vault says with a 503 that it is initialised. `weak`
+  may name such an answer (TeamCity's first start is a 503).
+- **Name the program first.** The row runs only where `web-product` gave the name, also in the
+  closed state. If the login page does not name the program, add that to its row in
+  `recognition/products.py`.
+- **Header names** are compared as `X-Pi-Hole`, each word with one capital, however the server
+  spells them. The loader refuses `[has, header, "X-Pi-hole:"]`, which could never fit.
+- **Nothing of an answer is kept**, only which conditions held, with path and status. With
+  `secret: true`, `--record-dir` leaves the answer out too (`--record-secrets` keeps it, for a
+  lab of your own).
+- **Find out what the requests change.** Compare the program's data before and after them.
+
+Each row needs a recording of the weak state and one of the closed state in
+`tests/fixtures/programs/`, made from the real program
+(`tests/unit/test_program_recordings.py`). Take keys and cookies out before committing.
 
 ## Python plugins
 
@@ -187,6 +245,7 @@ class MyCheck(Plugin):
             await session.send(b"...")
             reply = await session.read_until(b"\r\n", 4096, wait=3.0)
         response = await ctx.http("GET", "/path")  # read-only HTTP (https if the service is TLS)
+        by_name = await ctx.http("GET", "/", hostname=ctx.hostnames[0])  # see below
         result = await ctx.tls()  # one TLS handshake: version, cipher, leaf certificate
         outputs = await ctx.nse(("smb-protocols",))  # allow-listed NSE scripts; requires: [nmap]
         return [Observation(summary="...", excerpt="...", confidence=...)]
@@ -194,6 +253,11 @@ class MyCheck(Plugin):
 
 PLUGIN = MyCheck()
 ```
+
+`ctx.hostnames` holds the names of the host that are listed in scope, and may be empty.
+`ctx.http(..., hostname=name)` asks for one of them, in `Host` and SNI, at the address that is
+being scanned; any other name is refused before anything is sent. Without it the request goes to
+the address, and a reverse proxy then shows its default page.
 
 When one check covers cases of different weight (an open Tomcat Manager next
 to a status page), an `Observation` can carry its own `cvss_v31`; the finding's

@@ -1,0 +1,362 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.6",
+ "hostnames": [],
+ "service": {
+  "port": 8123,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8123/",
+    "status": 302,
+    "headers": [
+     [
+      "location",
+      "/onboarding.html"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:07 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/onboarding.html",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8123/onboarding.html",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "public, max-age=2678400"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "etag",
+      "\"18f2c463fd04b600-cba\""
+     ],
+     [
+      "last-modified",
+      "Sat, 19 Dec 2026 21:18:55 GMT"
+     ],
+     [
+      "content-length",
+      "3258"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:07 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+PGh0bWw+PGhlYWQ+PHRpdGxlPkhvbWUgQXNzaXN0YW50PC90aXRsZT48bWV0YSBjaGFyc2V0PSJ1dGYtOCI+PGxpbmsgcmVsPSJtYW5pZmVzdCIgaHJlZj0iL21hbmlmZXN0Lmpzb24iIGNyb3Nzb3JpZ2luPSJ1c2UtY3JlZGVudGlhbHMiPjxsaW5rIHJlbD0iaWNvbiIgaHJlZj0iL3N0YXRpYy9pY29ucy9mYXZpY29uLmljbyI+PGxpbmsgcmVsPSJtb2R1bGVwcmVsb2FkIiBocmVmPSIvZnJvbnRlbmRfbGF0ZXN0L29uYm9hcmRpbmcuYjA1OWNiODcwY2YyMjMxNi5qcyIgY3Jvc3NvcmlnaW49InVzZS1jcmVkZW50aWFscyI+PG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCx1c2VyLXNjYWxhYmxlPW5vLHZpZXdwb3J0LWZpdD1jb3Zlcixpbml0aWFsLXNjYWxlPTEiPjxzdHlsZT5odG1sey13ZWJraXQtdGV4dC1zaXplLWFkanVzdDoxMDAlO3RleHQtc2l6ZS1hZGp1c3Q6MTAwJX1ib2R5e2ZvbnQtZmFtaWx5OlJvYm90byxOb3RvLHNhbnMtc2VyaWY7LW1vei1vc3gtZm9udC1zbW9vdGhpbmc6Z3JheXNjYWxlOy13ZWJraXQtZm9udC1zbW9vdGhpbmc6YW50aWFsaWFzZWQ7Zm9udC13ZWlnaHQ6NDAwO21hcmdpbjowO3BhZGRpbmc6MDtoZWlnaHQ6MTAwJX08L3N0eWxlPjxzdHlsZT5odG1se2JhY2tncm91bmQtY29sb3I6dmFyKC0tcHJpbWFyeS1iYWNrZ3JvdW5kLWNvbG9yLCNmYWZhZmEpO2NvbG9yOnZhcigtLXByaW1hcnktdGV4dC1jb2xvciwjMjEyMTIxKX1AbWVkaWEgKHByZWZlcnMtY29sb3Itc2NoZW1lOmRhcmspe2h0bWx7YmFja2dyb3VuZC1jb2xvcjp2YXIoLS1wcmltYXJ5LWJhY2tncm91bmQtY29sb3IsIzExMSk7Y29sb3I6dmFyKC0tcHJpbWFyeS10ZXh0LWNvbG9yLCNlMWUxZTEpfX1ib2R5e2hlaWdodDphdXRvO3BhZGRpbmc6MzJweCAwfS5jb250ZW50e21heC13aWR0aDo1NjBweDttYXJnaW46MCBhdXRvO3BhZGRpbmc6MCBjYWxjKHZhcigtLWhhLXNwYWNlLTQsMTZweCkgKyB2YXIoLS1zYWZlLWFyZWEtaW5zZXQtcmlnaHQsMHB4KSkgdmFyKC0tc2FmZS1hcmVhLWluc2V0LWJvdHRvbSwwcHgpIGNhbGModmFyKC0taGEtc3BhY2UtNCwxNnB4KSArIHZhcigtLXNhZmUtYXJlYS1pbnNldC1sZWZ0LDBweCkpO2JveC1zaXppbmc6Y29udGVudC1ib3h9LmhlYWRlcntkaXNwbGF5OmZsZXg7YWxpZ24taXRlbXM6Y2VudGVyO2p1c3RpZnktY29udGVudDpmbGV4LXN0YXJ0O21hcmdpbi1ib3R0b206MzJweDttYXJnaW4tbGVmdDozMnB4O3BhZGRpbmctdG9wOnZhcigtLXNhZmUtYXJlYS1pbnNldC10b3ApfS5oZWFkZXIgaW1ne2hlaWdodDo1NnB4O3dpZHRoOjU2cHh9PC9zdHlsZT48L2hlYWQ+PGJvZHkgaWQ9InBhcnRpY2xlcyI+PGRpdiBjbGFzcz0iY29udGVudCI+PGRpdiBjbGFzcz0iaGVhZGVyIj48aW1nIHNyYz0iL3N0YXRpYy9pY29ucy9mYXZpY29uLTE5MngxOTIucG5nIiBhbHQ9IkhvbWUgQXNzaXN0YW50Ij48L2Rpdj48aGEtb25ib2FyZGluZz48L2hhLW9uYm9hcmRpbmc+PC9kaXY+PHNjcmlwdD5mdW5jdGlvbiBfbHMoZCxlKXt2YXIgcj1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJzY3JpcHQiKTtyZXR1cm4gZSYmKHIuY3Jvc3NPcmlnaW49InVzZS1jcmVkZW50aWFscyIpLHIuc3JjPWQsZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChyKX12YXIgaXNNb2Rlcm49L0VkZ2U/XC8oMTNbMi05XXwxWzQtOV1cZHxbMi05XVxkezJ9fFxkezQsfSlcLlxkKyhcLlxkK3wpfEZpcmVmb3hcLygxM1s0LTldfDFbNC05XVxkfFsyLTldXGR7Mn18XGR7NCx9KVwuXGQrKFwuXGQrfCl8Q2hyb20oaXVtfGUpXC8oMTNbMi05XXwxWzQtOV1cZHxbMi05XVxkezJ9fFxkezQsfSlcLlxkKyhcLlxkK3wpfChNYWNpfFgxezJ9KS4rIFZlcnNpb25cLygxOFwuKFszLTldfFxkezIsfSl8KDE5fFsyLTldXGR8XGR7Myx9KVwuXGQrKShbLC5dXGQrfCkoIFwoXHcrXCl8KSggTW9iaWxlXC9cdyt8KSBTYWZhcmlcL3xDaHJvbWUuK09QUlwvKDF7Mn1bNi05XXwxWzItOV1cZHxbMi05XVxkezJ9fFxkezQsfSlcLlxkK1wuXGQrfChDUFVbICtdT1N8aVBob25lWyArXU9TfENQVVsgK11pUGhvbmV8Q1BVIElQaG9uZSBPU3xDUFUgaVBhZCBPUylbICtdKygxOFsuX10oWzMtOV18XGR7Mix9KXwoMTl8WzItOV1cZHxcZHszLH0pWy5fXVxkKykoWy5fXVxkK3wpfEFuZHJvaWQ6P1sgLy1dKDEzWzItOV18MVs0LTldXGR8WzItOV1cZHsyfXxcZHs0LH0pKFwuXGQrfCkoXC5cZCt8KXxBbmRyb2lkLitGaXJlZm94XC8oMTNbNC05XXwxWzQtOV1cZHxbMi05XVxkezJ9fFxkezQsfSlcLlxkKyhcLlxkK3wpfEFuZHJvaWQuK0Nocm9tKGl1bXxlKVwvKDEzWzItOV18MVs0LTldXGR8WzItOV1cZHsyfXxcZHs0LH0pXC5cZCsoXC5cZCt8KXxTYW1zdW5nQnJvd3NlclwvKDJbODldfFszLTldXGR8XGR7Myx9KVwuXGQrfEhvbWUgQXN7Mn1pc3RhbnRcL1tcZC5dKyBcKC4rOyBtYWNPUyAoMVszLTldfFsyLTldXGR8XGR7Myx9KVwuXGQrKFwuXGQrKT9cKS8udGVzdChuYXZpZ2F0b3IudXNlckFnZW50KSYmImZpbmRMYXN0ImluIEFycmF5LnByb3RvdHlwZTwvc2NyaXB0PjxzY3JpcHQ+aWYoLTE9PT1uYXZpZ2F0b3IudXNlckFnZW50LmluZGV4T2YoIkFuZHJvaWQiKSl7ZnVuY3Rpb24gX3BmKG8sdCl7dmFyIG49ZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgibGluayIpO24ucmVsPSJwcmVsb2FkIixuLmFzPSJmb250IixuLnR5cGU9ImZvbnQvd29mZjIiLG4uaHJlZj1vLG4uY3Jvc3NPcmlnaW49ImFub255bW91cyIsZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChuKX1fcGYoIi9zdGF0aWMvZm9udHMvcm9ib3RvL1JvYm90by1SZWd1bGFyLndvZmYyIiksX3BmKCIvc3RhdGljL2ZvbnRzL3JvYm90by9Sb2JvdG8tTWVkaXVtLndvZmYyIil9PC9zY3JpcHQ+PHNjcmlwdCBjcm9zc29yaWdpbj0idXNlLWNyZWRlbnRpYWxzIj5pc01vZGVybiYmKGltcG9ydCgiL2Zyb250ZW5kX2xhdGVzdC9vbmJvYXJkaW5nLmIwNTljYjg3MGNmMjIzMTYuanMiKSx3aW5kb3cubGF0ZXN0SlM9ITApPC9zY3JpcHQ+PHNjcmlwdD53aW5kb3cubGF0ZXN0SlN8fF9scygiL2Zyb250ZW5kX2VzNS9vbmJvYXJkaW5nLjE4NzA4ZTFiYzZlYmQ1MzAuanMiLCEwKTwvc2NyaXB0PjxzY3JpcHQgY3Jvc3NvcmlnaW49InVzZS1jcmVkZW50aWFscyI+d2luZG93LmxhdGVzdEpTJiYod2luZG93LnN0ZXBzUHJvbWlzZT1mZXRjaCgiL2FwaS9vbmJvYXJkaW5nIix7Y3JlZGVudGlhbHM6InNhbWUtb3JpZ2luIn0pKTwvc2NyaXB0PjwvYm9keT48L2h0bWw+",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/static/icons/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8123/static/icons/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "image/vnd.microsoft.icon"
+     ],
+     [
+      "cache-control",
+      "public, max-age=2678400"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "etag",
+      "\"18f2c464afd51400-3aee\""
+     ],
+     [
+      "last-modified",
+      "Sat, 19 Dec 2026 21:18:58 GMT"
+     ],
+     [
+      "content-length",
+      "15086"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:07 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "AAABAAMAMDAAAAEAIACoJQAANgAAACAgAAABACAAqBAAAN4lAAAQEAAAAQAgAGgEAACGNgAAKAAAADAAAABgAAAAAQAgAAAAAAAAJAAAAAAAAAAAAAAAAAAAAAAAAPK8GBfyvBiV8rwY4PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj49MpM//js0v/58+39+fPt/fnz7f335rz/8rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GPjyvBj48rwY+PK8GODyvBiV8rwYF/K8GJXyvBj48rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/0x0L/+OrJ//n08//59PP/+fTz//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj48rwYlfK8GPjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//THQv/46sn/+fX1//n08//59PP/+fTz//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+PK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yuxX/9MdC//jqyf/59fX/+fTz//n08//59PP/+fTz//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/0x0L/+OrJ//n19f/59PP/+fX1//ju2//47tv/+fTz//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//THQv/46sn/+fX1//n08//59fX/+OzS//TMVP/35rz/+fX1//n19f/35rz/8r4f//K8Fv/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBb/8rwW//K8Fv/yuxX/9MdC//jqyf/59fX/+fTz//n19f/47NL/9MpM//K+H//35rz/+fX1//n08//47tv/9MpM//K7Ff/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/yvh//88U4//PFOP/0x0L/+OrJ//n19f/59PP/+fX1//js0v/0ykz/8rsV//K+H//35rz/+fX1//n08//59fX/+OzS//TKTP/yuxX/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//TMVP/347H/+O7b//ju2//47tv/+fTz//n08//59fX/+OzS//TKTP/yuxX/8rwW//K+H//35rz/+fX1//n08//59PP/+fX1//js0v/0ykz/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yuxX/9MxU//ju2//59fb/+fTz//n08//59PP/+fTz//n08//47NL/9MpM//K7Ff/yvBj/8rwY//K+H//35rz/+fX1//n08//59PP/+fTz//n19f/47NL/9MpM//K7Ff/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8Fv/yvh//9+Ox//n19v/59PP/+fTz//n08//59PP/+fTz//nw4f/0zFT/8rsV//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n08//59PP/+fTz//n08//59fX/+OzS//TKTP/yuxX/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/zxTj/+O7b//n08//59PP/+fTz//n08//59PP/+fTz//ju2//zxTj/8rsV//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n08//47tv/+OzS//n19f/59PP/+fX1//js0v/0ykz/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/zxTj/+O7b//n08//59PP/+fTz//n08//59PP/+fTz//ju2//zxTj/8rsV//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/9MpM//jqyf/59fX/+fTz//n19f/47NL/9MpM//K7Ff/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8Fv/ywCT/9+a8//n19v/59PP/+fTz//n08//59PP/+fX2//fmvP/ywCT/8rwW//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//THQv/46sn/+fX1//n08//59fX/+OzS//TKTP/yuxX/8rsV//K7Ff/yvBb/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yuxX/9c9g//nw4f/59fb/+fTz//n08//59fX/+fDh//XPYP/yuxX/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K7Ff/0x0L/+OrJ//n19f/59PP/+fX1//js0v/0zFT/9MpM//TKTP/zwSn/8rwW//K8Fv/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//XPYP/35rz/+fDh//nw4f/35rz/9c9g//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yuxX/9MdC//jqyf/59fX/+fTz//n08//58+39+fPt/fnz7f347NL/9dV3//K+H//yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/ywCT/9MdC//THQv/ywCT/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rsV//THQv/46sn/+fTz//n08//59PP/+fTz//n08//59fX/+fPt/fXPYP/yvBb/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBb/8rsV//K7Ff/yvBb/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K7Ff/0ykz/+fDh//n08//59PP/+fTz//n08//59PP/+fX1//jqyf/ywCT/8rwW//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K7Ff/zxTj/+O7b//n08//59PP/+fTz//n08//59PP/+fTz//nw4f/zxTj/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K7Ff/zxTj/+O7b//n08//59PP/+fTz//n08//59PP/+fTz//ju2//zxTj/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvh//9+Ox//n19v/59PP/+fTz//n08//59PP/+fX2//fjsf/yvh//8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GPjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yuxX/9MpM//js0v/59fb/+fX1//n19f/59fb/+OzS//TKTP/yuxX/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+PK8GODyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwW//THQv/34KP/+OrJ//jqyf/34KP/9MdC//K8Fv/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY4PK8GIjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/yvBj/88Ep//PBKf/yvBj/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwYiPK8GS/yvBjg8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwW//K8Fv/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBjg8rwYLwAAAADyvBhp8rwY+PK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GPjyvBhpAAAAAAAAAADyvBgJ8rwYiPK8GPjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K+H//35rz/+fX1//n19f/35rz/8r4f//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+PK8GIjyvBgJAAAAAAAAAAAAAAAA8rwYCfK8GIjyvBj48rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwW//PFOP/47NL/+fX1//n19f/47NL/88U4//K8Fv/yvBj/8rwY//K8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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPK8GAnyvBiI8rwY+PK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GPjyvBiI8rwYCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADyvBgJ8rwYiPK8GPjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+PK8GIjyvBgJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8rwYCfK8GIjyvBj48rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj48rwYiPK8GAkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPK8GAnyvBiI8rwY+PK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GPjyvBiI8rwYCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADyvBgJ8rwYiPK8GPjyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+PK8GIjyvBgJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8rwYCfK8GIjyvBj48rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj48rwYiPK8GAkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPK8GAnyvBiI8rwY+PK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GPjyvBiI8rwYCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADyvBgJ8rwYiPK8GPjyvBj/8rwY//K8GP/yvBj/8rwY+PK8GIjyvBgJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8rwYCfK8GIjyvBj48rwY//K8GP/yvBj48rwYiPK8GAkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPK8GAnyvBhp8rwYsvK8GLLyvBhp8rwYCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8rwYBvK8GAYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAQAAwAAAAAADAADAAAAAAAMAAOAAAAAABwAA8AAAAAAPAAD4AAAAAB8AAPwAAAAAPwAA/gAAAAB/AAD/AAAAAP8AAP+AAAAB/wAA/8AAAAP/AAD/4AAAB/8AAP/wAAAP/wAA//gAAB//AAD//AAAP/8AAP/+AAB//wAA//8AAP//AAD//4AB//8AAP//wAP//wAA///gB///AAD///AP//8AAP//+B///wAA///+f///AAD///////8AACgAAAAgAAAAQAAAAAEAIAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAADyvBhr8rwY5/K8F/ryvBf68rwY+fK8GPnyvBj58rwY+fK8GPnyvBj58rwY+fK8GPnyvBf69c9i//nx5f759PD/+fHl/vTKTf/yvBf68rwY+fK8GPnyvBj58rwY+fK8GPnyvBj58rwY+fK8GPnyvBj58rwX+vK8F/ryvBjn8rwYa/K8GOfyvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//TMVv/47tr/+fXz//n18//58+v/9MpN//K7Ff/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBjn8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/0zFb/+O7a//n19v/59PD/+fTw//nz6//0yk3/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yuxX/9MxW//ju2v/59fb/+O7a//bbj//58+v/+fPr//TKTf/yuxX/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/yvBj/8rwY//TMVv/47tr/+fX2//ju2v/0zFb/9MpN//nz6//59fP/9tuP//K+Hf/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/9MxW//bfoP/34ar/+O7a//n19v/47tr/9c9i//K7Ff/0yk3/+fPr//n18//59PD/9tuP//K+Hf/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//TMVv/58eX++fX2//n19v/59fP/+O7a//XPYv/yvBj/8rsV//TKTf/58+v/+fXz//n18//59PD/9tuP//K+Hf/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/9t+g//n19v/59fP/+fXz//n19v/34ar/8rwY//K8GP/yuxX/9MpN//nz6//59PD/+O7a//n18//59PD/9tuP//K+Hf/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/34ar/+fX2//n18//59fP/+fX2//bfoP/yvBj/8rwY//K7Ff/0yk3/+fPr//nz6//1z2L/9+S1//n19v/59PD/9tuP//K+Hf/yuxX/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//XPYv/58eX++fX2//n19v/58eX+9c9i//K7Ff/yvBj/8rsV//TKTf/58+v/+fPr//TKTf/zwzL/9+S1//n19v/59PD/9tuP//PHQv/zx0L/8r4d//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8r4d//XPYv/34ar/9+Gq//XPYv/yvh3/8rwY//K8GP/yuxX/9MpN//nz6//58+v/9MpN//K7Ff/zwzL/9+S1//n18//59PD/+fHl/vnx5f7236D/88Eo//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//K+Hf/yvh3/8rsV//K8GP/yvBj/8rwY//K7Ff/0yk3/+fPr//nz6//0yk3/8rsV//K7Ff/zwzL/+OnG//n19v/59fP/+fXz//n19v/12IP/8rsV//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rsV//TKTf/58+v/+fPr//TKTf/yuxX/8rwY//K8GP/34ar/+fX2//n18//59fP/+fX2//fhqv/yvh3/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yuxX/9MpN//nz6//58+v/9MpN//K7Ff/yvBj/8rwY//bbj//59fb/+fXz//n18//59fb/9tuP//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY+fK8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K7Ff/0yk3/+fPr//nz6//0yk3/8rsV//K8GP/yuxX/88My//fktf/58+v/+fPr//fktf/zwzL/8rsV//K8GP/yvBj/8rwY//K8GPnyvBjD8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8GP/yvBj/8rwY//K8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",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8123/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-length",
+      "14"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:07 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0OiBOb3QgRm91bmQ=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/onboarding",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "home-assistant-no-owner",
+   "response": {
+    "url": "http://172.18.0.6:8123/api/onboarding",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-length",
+      "135"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:08 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "W3sic3RlcCI6InVzZXIiLCJkb25lIjp0cnVlfSx7InN0ZXAiOiJjb3JlX2NvbmZpZyIsImRvbmUiOmZhbHNlfSx7InN0ZXAiOiJhbmFseXRpY3MiLCJkb25lIjpmYWxzZX0seyJzdGVwIjoiaW50ZWdyYXRpb24iLCJkb25lIjpmYWxzZX1d",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/auth/providers",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "home-assistant-trusted-network",
+   "response": {
+    "url": "http://172.18.0.6:8123/auth/providers",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "server",
+      ""
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "content-length",
+      "109"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:16:08 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJwcm92aWRlcnMiOlt7Im5hbWUiOiJIb21lIEFzc2lzdGFudCBMb2NhbCIsImlkIjpudWxsLCJ0eXBlIjoiaG9tZWFzc2lzdGFudCJ9XSwicHJlc2VsZWN0X3JlbWVtYmVyX21lIjp0cnVlfQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Home Assistant",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "home-assistant-no-owner": "safe",
+    "home-assistant-trusted-network": "safe"
+   }
+  },
+  "note": "Home Assistant 2026.12.3 with an owner, the later steps of its set-up not done."
+ }
+}

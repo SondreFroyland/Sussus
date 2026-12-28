@@ -1,0 +1,224 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.6",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 404 Not Found",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/",
+    "status": 302,
+    "headers": [
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/dashboard/"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:20:40 GMT"
+     ],
+     [
+      "content-length",
+      "34"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL2Rhc2hib2FyZC8iPkZvdW5kPC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/dashboard/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/dashboard/",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "716"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "last-modified",
+      "Fri, 10 Dec 2021 16:58:18 GMT"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:20:40 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgY2xhc3M9Imhhcy1uYXZiYXItZml4ZWQtdG9wIj48aGVhZD48bWV0YSBjaGFyc2V0PSJ1dGYtOCI+PHRpdGxlPlRyYWVmaWs8L3RpdGxlPjxiYXNlIGhyZWY9Ii4vIj48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PGxpbmsgcmVsPSJpY29uIiB0eXBlPSJpbWFnZS94LWljb24iIGhyZWY9Ii4vYXNzZXRzL2ltYWdlcy90cmFlZmlrLmljb24ucG5nIj48bGluayBocmVmPSJzdHlsZXMuZTIxZTIxZDQ3YmU2NDVmNjkwZTYuYnVuZGxlLmNzcyIgcmVsPSJzdHlsZXNoZWV0Ii8+PC9oZWFkPjxib2R5PjxhcHAtcm9vdD48L2FwcC1yb290PjxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9ImlubGluZS4zMThiNTBjNTdiNGViYTNkNDM3Yi5idW5kbGUuanMiPjwvc2NyaXB0PjxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9InBvbHlmaWxscy4xNDU3Yzk5ZGI0YjZkYmEwNmU4ZC5idW5kbGUuanMiPjwvc2NyaXB0PjxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9InNjcmlwdHMuZWY2NjhjNWMwZDQyZWM0YzVlODMuYnVuZGxlLmpzIj48L3NjcmlwdD48c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSJtYWluLjAwZGQyZTkyOTNlNTU4OWExNTVjLmJ1bmRsZS5qcyI+PC9zY3JpcHQ+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/dashboard/assets/images/traefik.icon.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/dashboard/assets/images/traefik.icon.png",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "2064"
+     ],
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "last-modified",
+      "Fri, 10 Dec 2021 16:58:18 GMT"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:20:40 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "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",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:20:40 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json; charset=UTF-8"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:20:41 GMT"
+     ],
+     [
+      "content-length",
+      "44"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJWZXJzaW9uIjoidjEuNy4zNCIsIkNvZGVuYW1lIjoibWFyb2lsbGVzIn0=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Traefik",
+     "1.7.34"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "traefik-api-open": "open",
+    "traefik-rest-open": "not_applicable"
+   }
+  },
+  "note": "Traefik 1.7.34 with --api"
+ }
+}

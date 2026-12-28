@@ -1,0 +1,45 @@
+id: file-browser-no-login
+program: File Browser
+name: File Browser's login is turned off
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  File Browser runs with its login turned off ("noauth"). Every visitor is its first user, who is
+  normally the administrator: they can read, change and delete the files it serves, and in older
+  versions run commands on the server.
+remediation: >-
+  Stop it, remove --noauth (FB_NOAUTH), and run "filebrowser config set --auth.method=json" on its
+  database. Removing --noauth is not enough: the database keeps the setting. While it is stopped,
+  also choose the administrator's password: "filebrowser users update admin --password ...". Older
+  versions made it "admin", newer ones a random one that only the first log shows. Then remove users
+  you did not make. If a folder is meant to be open, share it with File Browser's links and let the
+  login stay on. By its own log, File Browser gets no more security fixes after 2026-09-01: plan to
+  replace it.
+references:
+  - https://github.com/filebrowser/filebrowser
+nb:
+  name: Innloggingen i File Browser er slått av
+  description: >-
+    File Browser kjører med innloggingen slått av ("noauth"). Alle besøkende er den første
+    brukeren, som normalt er administrator: de kan lese, endre og slette filene det viser, og i
+    eldre versjoner kjøre kommandoer på serveren.
+  remediation: >-
+    Stopp det, fjern --noauth (FB_NOAUTH), og kjør "filebrowser config set --auth.method=json" mot
+    databasen. Det holder ikke å fjerne --noauth: databasen husker innstillingen. Velg også
+    passordet til administratoren mens det er stoppet: "filebrowser users update admin --password
+    ...". Eldre versjoner satte det til "admin", nyere til et tilfeldig passord som bare står i den
+    første loggen. Fjern så brukere du ikke har laget selv. Skal en mappe være åpen, deler du den
+    med lenkene i File Browser og lar innloggingen stå på. Ifølge sin egen logg får ikke File
+    Browser flere sikkerhetsrettinger etter 1. september 2026, så planlegg å bytte det ut.
+access: open
+summary: File Browser says that its login is turned off.
+# Versions before 2.17 write the list with a space after the colon.
+weak: [re, body, '"NoAuth": ?true\b']
+# Behind a login proxy (AuthMethod "proxy") whoever passes the proxy by is let in as any user,
+# and nothing on the page tells whether that is possible. LoginPage is then false.
+safe:
+  - all
+  - [re, body, '"NoAuth": ?false\b']
+  - [re, body, '"LoginPage": ?true\b']
+  - [not, [re, body, '"AuthMethod": ?"proxy"']]

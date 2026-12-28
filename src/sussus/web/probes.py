@@ -175,7 +175,7 @@ def collect_params(pages: Sequence[Page], target: CrawlTarget) -> list[Param]:
         for url in urls:
             if (
                 not inside(url, target.origin, target.base_path)
-                or deny_reason(url, target.exclude) is not None
+                or deny_reason(url, target.exclude, target.base_path) is not None
                 or skipped_extension(url)
             ):
                 continue

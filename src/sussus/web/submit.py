@@ -125,7 +125,7 @@ def _refusal(form: Form, target: CrawlTarget, allow: Sequence[str]) -> str | Non
     for name, value in [*((f.name, f.value) for f in form.fields), *action.query]:
         if method_override(name, value) is not None:
             return "method_override"
-    if deny_reason(action, target.exclude) is not None:
+    if deny_reason(action, target.exclude, target.base_path) is not None:
         return "deny_list"
     for f in form.fields:
         if f.name and denied_name(f.name):

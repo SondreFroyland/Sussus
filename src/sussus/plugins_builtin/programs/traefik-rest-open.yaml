@@ -1,0 +1,42 @@
+id: traefik-rest-open
+program: Traefik
+name: Anyone can add routes to Traefik
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N
+cwe: [CWE-306]
+description: >-
+  Traefik runs with its REST provider open (providers.rest.insecure). Anyone who reaches it can add
+  routes, and so send its visitors to a server of their choice or open a way in to machines behind
+  it.
+remediation: >-
+  Turn off --providers.rest.insecure, and the REST provider as well if nothing uses it. If it is
+  needed, give it a router to rest@internal with a middleware that asks for a login.
+references:
+  - https://doc.traefik.io/traefik/reference/install-configuration/configuration-options/
+nb:
+  name: Hvem som helst kan legge til ruter i Traefik
+  description: >-
+    Traefik kjører med REST-tilbyderen åpen (providers.rest.insecure). Den som når den, kan legge
+    til ruter, og slik sende de besøkende til en server vedkommende selv velger, eller åpne en vei
+    inn til maskiner bak Traefik.
+  remediation: >-
+    Slå av --providers.rest.insecure, og hele REST-tilbyderen hvis ingenting bruker den. Trengs den,
+    gir du den en ruter til rest@internal med en middleware som ber om innlogging.
+access: open
+summary: Traefik has an open route to its REST provider.
+ask: /api/http/services/rest@internal
+# Version 2.0 leaves the REST provider out of its API, so that nothing shows whether it is open.
+versions: {since: "2.1", unread: true}
+# "usedBy" has the routers that lead to the provider. The one called rest@internal is there only
+# when it is open (rest.insecure). About a router of the owner's own we cannot tell whether it asks
+# for a login.
+weak:
+  - all
+  - [status, 200]
+  - [json, name, rest@internal]
+  - [item, usedBy, [json, "", rest@internal]]
+safe:
+  - any
+  - [all, [status, 404], [json, message, "service not found: rest@internal"]]
+  - [all, [status, 200], [json, name, rest@internal], [not, [field, usedBy]]]
+secret: true

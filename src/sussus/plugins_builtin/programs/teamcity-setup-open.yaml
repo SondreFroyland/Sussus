@@ -1,0 +1,40 @@
+id: teamcity-setup-open
+program: TeamCity
+name: TeamCity's first start was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  TeamCity waits for someone to go through its first start, or has no administrator yet. Anyone who
+  opens it can finish the few pages that are left and become its administrator, who can run commands
+  on the server. A new TeamCity has nothing in it. One that was in use comes back here if its data
+  directory is empty when it starts, for example because the folder was not mounted.
+remediation: >-
+  Go through the first start yourself and create the administrator with a strong password. If
+  TeamCity was in use, stop it, make its data directory available again and start it. If you do not
+  use it, remove it.
+references:
+  - https://www.jetbrains.com/help/teamcity/quick-setup-guide.html
+  - https://www.jetbrains.com/help/teamcity/security-notes.html
+nb:
+  name: Førstegangsoppstarten av TeamCity ble aldri fullført
+  description: >-
+    TeamCity venter på at noen går gjennom førstegangsoppstarten, eller har ingen administrator
+    ennå. Den som åpner siden, kan fullføre de få trinnene som er igjen, og bli administrator. En
+    administrator kan kjøre kommandoer på serveren. Et nytt TeamCity har ingenting i seg. Et som var
+    i bruk, havner her igjen hvis datamappen er tom når det starter, for eksempel fordi mappen ikke
+    var montert.
+  remediation: >-
+    Gå gjennom førstegangsoppstarten selv, og opprett administratoren med et sterkt passord. Var
+    TeamCity i bruk, stopper du det, gjør datamappen tilgjengelig igjen og starter det på nytt.
+    Bruker du det ikke, fjerner du det.
+access: setup
+summary: TeamCity says that its first start is not finished, or that it has no administrator.
+# The pages for the database and the licence come later in the first start and are not counted. The
+# licence page also comes when the data of an older version are upgraded: TeamCity then asks for a
+# token from its log, and its start page does not say so.
+weak:
+  - any
+  - [all, [status, 503], [has, body, "Stage: FIRST_START_SCREEN"]]
+  - [all, [status, 401], [has, body, There is no administrator account on the server]]
+safe: [all, [status, 401], [re, body, '\AAuthentication required\s']]

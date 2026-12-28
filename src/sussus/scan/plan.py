@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from sussus.engagement.models import Limits
@@ -21,7 +21,7 @@ from sussus.scope.targets import HostnameTarget, IPTarget, TargetIndex
 # one entry on its own and to the distinct addresses of all entries together.
 MAX_ENUMERATED_ADDRESSES = 65_536
 
-_TOP = re.compile(r"^top-(\d{1,5})$")
+_TOP = re.compile(r"^top-(\d{1,5})(\+checks)?$")
 
 
 class PlanError(Exception):
@@ -31,24 +31,31 @@ class PlanError(Exception):
 @dataclass(frozen=True, slots=True)
 class PortSpec:
     raw: str
-    top: int | None
-    ports: tuple[int, ...]
+    top: int | None  # the N most common, by the engine's list
+    ports: tuple[int, ...]  # with ``top``: these as well
+    # "top-N+checks": the ports the scan's checks are for belong to it. Nmap's thousand
+    # leave out Redis, MongoDB, the Docker API and most programs a home server runs.
+    checks: bool = False
+
+    def with_check_ports(self, ports: Iterable[int]) -> PortSpec:
+        return replace(self, ports=tuple(sorted(set(ports)))) if self.checks else self
 
     def describe(self) -> str:
         if self.top is not None:
-            return f"{self.top} most common TCP ports"
+            more = ", and every port the checks are for" if self.ports else ""
+            return f"{self.top} most common TCP ports{more}"
         return f"{len(self.ports)} TCP port(s): {self.raw}"
 
 
 def parse_ports(raw: str) -> PortSpec:
-    """Parse ``top-1000`` or a list such as ``22,80,443,8000-8100``."""
+    """Parse ``top-1000``, ``top-1000+checks`` or a list such as ``22,80,443,8000-8100``."""
     text = raw.strip().lower()
     match = _TOP.match(text)
     if match:
         count = int(match.group(1))
         if not 1 <= count <= 65535:
             raise PlanError(f"invalid port specification: {raw!r}")
-        return PortSpec(text, count, ())
+        return PortSpec(text, count, (), checks=match.group(2) is not None)
     ports: set[int] = set()
     for part in text.split(","):
         lo_text, sep, hi_text = part.strip().partition("-")
@@ -220,7 +227,7 @@ def port_scan_warnings(
 ) -> tuple[str, ...]:
     """A warning when one host's port scan cannot finish within the host
     timeout: Nmap then gives up on the host and keeps none of its ports."""
-    count = ports.top if ports.top is not None else len(ports.ports)
+    count = (ports.top or 0) + len(ports.ports)
     rate = port_rate_per_host(limits, targets, deferred)
     seconds = count / rate
     # Version detection comes on top of the sweep, so warn with some margin.

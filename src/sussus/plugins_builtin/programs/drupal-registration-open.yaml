@@ -1,0 +1,61 @@
+id: drupal-registration-open
+program: Drupal
+name: Anyone can ask for an account in Drupal
+severity: info
+description: >-
+  Drupal shows visitors a form for a new account. An administrator may have to approve it first,
+  which the page does not show. What an account may do depends on the rights of "Authenticated
+  user". This can be meant that way, but a site that was set up with a Drupal before 11.1 also
+  allows it, with approval, until the owner changes it.
+remediation: >-
+  If it is not meant that way, choose "Administrators only" for who can register accounts, under
+  Configuration, People, Account settings. Look through the list of users.
+references:
+  - https://www.drupal.org/docs/8/core/modules/user/overview
+nb:
+  name: Hvem som helst kan be om en konto i Drupal
+  description: >-
+    Drupal viser besøkende et skjema for en ny konto. En administrator må kanskje godkjenne den
+    først, og det viser ikke siden. Hva en konto kan gjøre, avhenger av rettighetene til
+    "Authenticated user". Dette kan være meningen, men et nettsted som ble satt opp med en Drupal
+    før 11.1, tillater det også, med godkjenning, til eieren endrer det.
+  remediation: >-
+    Er det ikke meningen, velger du at bare administratorer kan registrere kontoer, under
+    Configuration, People, Account settings. Se gjennom listen over brukere.
+access: sign_up
+summary: Drupal shows a form where a visitor can ask for an account.
+# The second address is that of a Drupal whose web server does not rewrite addresses.
+ask: [/user/register, /index.php/user/register]
+weak:
+  - any
+  - [all, [status, 200], [has, body, 'id="user-register-form"']]
+  - - all
+    - [status, 404]
+    - - at
+      - /index.php/user/register
+      - [all, [status, 200], [has, body, 'id="user-register-form"']]
+# The date is Drupal's own, also where its name has been taken out of the answers. An add-on
+# (r4032login) sends a visitor who may not see the page to the login instead of refusing it.
+safe:
+  - any
+  - - all
+    - [status, 403]
+    - - any
+      - [has, header, "Expires: Sun, 19 Nov 1978 05:00:00 GMT"]
+      - [re, header, '(?m)^X-Generator: Drupal']
+  - - all
+    - [status, 301, 302, 303, 307]
+    - [has, header, "Expires: Sun, 19 Nov 1978 05:00:00 GMT"]
+    - [re, location, '/user/login\?destination=[^&]{0,60}user(/|%2F)register(&|$)']
+  - - all
+    - [status, 404]
+    - - at
+      - /index.php/user/register
+      - - all
+        - [status, 403]
+        - - any
+          - [has, header, "Expires: Sun, 19 Nov 1978 05:00:00 GMT"]
+          - [re, header, '(?m)^X-Generator: Drupal']
+unless: [drupal-setup-open]
+# Drupal answers 403 on its start page when that is not for everyone, as after a new installation.
+after_refusal: true

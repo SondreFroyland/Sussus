@@ -624,7 +624,8 @@ def _eol_finding(
 # A direct test that could not tell (``no_result``), failed (``error``) or did not
 # run (``not_run``) leaves the guess, with the reason. BlueKeep (CVE-2019-0708) is
 # reachable before login only when RDP does not require NLA, which ``rdp-no-nla``
-# tells. The Print Spooler flaws need the spooler running, which
+# tells; the check runs per port, so one port it could not read leaves the host's
+# answer unknown. The Print Spooler flaws need the spooler running, which
 # ``print-spooler-running`` tells (from the endpoint mapper); that check's own
 # finding is High on a domain controller, where Microsoft wants the spooler off
 # (Defender for Identity: any domain user can make it authenticate to a host of
@@ -642,6 +643,9 @@ UNNAMED_SERVER = "the web server does not say what it is (no Server header)"
 # (plugins_builtin/smb_ms17_010.py): no answer to the guess when SMBV1_CHECK found SMBv1.
 NO_SMBV1 = "no SMBv1 server answered"
 SMBV1_CHECK = "smbv1-enabled"
+# How the engine marks the ports a per-host check did not need: what it was told is in the
+# run on the port named there.
+_ELSEWHERE = "answered for the host on port "
 BLUEKEEP = "CVE-2019-0708"
 # CVEs whose published exploit relays the host's own authentication back to it over
 # SMB, which a host that requires SMB signing refuses (2026-12-07: Synacktiv, "NTLM
@@ -718,7 +722,11 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
         for check, cves in DIRECT_TESTS.items():
             if cve not in cves:
                 continue
-            host_runs = by_host_check.get((f.host, check), [])
+            host_runs = [
+                r
+                for r in by_host_check.get((f.host, check), [])
+                if not r.detail.startswith(_ELSEWHERE)
+            ]
             has_smbv1 = (f.host, SMBV1_CHECK) in found
             unasked = {OTHER_SERVER, UNNAMED_SERVER} | ({NO_SMBV1} if has_smbv1 else set())
             if any(r.status == "ran" and r.detail not in unasked for r in host_runs):
@@ -859,7 +867,13 @@ def _bluekeep(
             "flaw is reachable before any login.",
             confidence=Confidence.PROBABLE,
         )
-    if any(r.status == "ran" for r in runs.get((f.host, RDP_CHECK), [])):
+    host_runs = runs.get((f.host, RDP_CHECK), [])
+    # Before "ran": the guess is about the host, so NLA on one port says nothing of
+    # another port whose answer the check could not read.
+    gap = _gap(host_runs)
+    if gap is not None:
+        return _with_note(f, f"Whether RDP requires NLA is unknown ({RDP_CHECK} {gap}).")
+    if any(r.status == "ran" for r in host_runs):
         return _with_note(
             f,
             f"RDP requires NLA ({RDP_CHECK} ran and found it enforced): an attacker needs "

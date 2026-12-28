@@ -41,6 +41,11 @@ class TestCompare:
             ("3.0.0-beta2", "3.0.0"),
             ("2.9.9", "3.0.0-beta2"),
             ("3.0.0-beta2", "3.0.0-beta10"),
+            ("9.0.124", "10.1.0-M1"),  # where Tomcat's CVE records start a range
+            ("10.1.0-M1", "10.1.0-M20"),
+            ("9.0.0.M9", "9.0.0-M10"),
+            ("10.1.0-M20", "10.1.0-rc1"),
+            ("10.1.0-M20", "10.1.0"),
         ],
     )
     def test_ordering(self, older: str, newer: str) -> None:
@@ -84,6 +89,7 @@ class TestCompare:
             "1.2.3snapshot",
             "1.0.0post1",
             "5.0.0m1",  # milestone for some projects
+            "11.0-M030",  # a maintenance release of Windchill, after 11.0
             "1.0x3",
             "1.0.0-beta2-rc1",
             "1.0.0beta2.5",
@@ -177,6 +183,10 @@ class TestDistroHint:
             ("", "8.9p1", "Ubuntu 3ubuntu0.6", "Ubuntu"),
             ("", "8.0", "8.0p1-19.el8_8", "el8"),
             ("", "9.2p1", "2+deb12u3", "deb12u3"),
+            ("", "2.4.62", "(Rocky Linux) OpenSSL/3.2.2", "Rocky Linux"),
+            ("", "2.4.62", "(AlmaLinux)", "AlmaLinux"),
+            ("", "2.4.37", "(Oracle Linux Server)", "Oracle Linux"),
+            ("", "1.0", "Rocky", ""),
             ("Windows", "8.1", "", ""),
             ("", "2.4.49", "(Unix)", ""),
             ("", "1.18.0", "model3 level8", ""),

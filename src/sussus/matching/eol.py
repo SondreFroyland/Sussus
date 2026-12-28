@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 
-from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23
+from sussus.discovery.cpe import ANY, NA, Cpe, parse_cpe23, same_product
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import Confidence, Evidence, Finding, Reference, Severity
 from sussus.matching.versions import distro_hint, release_numbers
@@ -27,8 +27,14 @@ def plain(value: str) -> str:
 
 
 def product_key(cpe: Cpe) -> str:
-    """``Finding.component`` for a product seen as a CPE: "php:php"."""
-    return f"{plain(cpe.vendor)}:{plain(cpe.product)}"[:200]
+    """``Finding.component`` for a product seen as a CPE: "php:php", as in ``Component.key``."""
+    return f"{cpe.vendor}:{cpe.product}"
+
+
+def own_name(service: Service, cpe: Cpe) -> Cpe:
+    """The first name the service itself has for the product of ``cpe``: one product can match
+    under several vendors' names, and its findings have one ``component``."""
+    return next((name for name in versioned_cpes(service) if same_product(name, cpe)), cpe)
 
 
 def versioned_cpes(service: Service) -> Iterator[Cpe]:
@@ -182,7 +188,7 @@ def _finding(
         severity_source=SEVERITY_SOURCE,
         confidence=Confidence.POSSIBLE if hint else Confidence.PROBABLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
-        component=product_key(cpe),
+        component=product_key(own_name(service, cpe)),
         description=description,
         remediation=remediation + ".",
         references=(Reference(url=link, title=f"endoflife.date: {label}"),) if link else (),

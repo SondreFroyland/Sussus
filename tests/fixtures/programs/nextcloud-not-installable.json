@@ -1,0 +1,337 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.7",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.72",
+  "extra_info": "",
+  "os_hint": "Debian",
+  "banner": "HTTP/1.1 200 OK Server: Apache/2.4.72 (Debian)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.72:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.7/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:15:17 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "x-robots-tag",
+      "noindex, nofollow"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.5.14"
+     ],
+     [
+      "set-cookie",
+      "ocvnhr5n95wd=removed; path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "oc_sessionPassphrase=removed; path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; script-src 'self' 'nonce-removed'; style-src 'self' 'unsafe-inline'; frame-src *; img-src * data: blob:; font-src 'self' data:; media-src *; connect-src *; object-src 'none'; base-uri 'self';"
+     ],
+     [
+      "set-cookie",
+      "nc_sameSiteCookielax=removed; path=/; httponly;expires=Fri, 31-Dec-2100 23:59:59 GMT; SameSite=lax"
+     ],
+     [
+      "set-cookie",
+      "nc_sameSiteCookiestrict=removed; path=/; httponly;expires=Fri, 31-Dec-2100 23:59:59 GMT; SameSite=strict"
+     ],
+     [
+      "set-cookie",
+      "ocvnhr5n95wd=removed; path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "ocvnhr5n95wd=removed; path=/; HttpOnly; SameSite=Lax"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "content-length",
+      "2346"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGNsYXNzPSJuZy1jc3AiIGRhdGEtcGxhY2Vob2xkZXItZm9jdXM9ImZhbHNlIiBsYW5nPSJlbiIgZGF0YS1sb2NhbGU9ImVuIiB0cmFuc2xhdGU9Im5vIiA+Cgk8aGVhZAogZGF0YS1yZXF1ZXN0dG9rZW49InJlbW92ZWQiPgoJCTxtZXRhIGNoYXJzZXQ9InV0Zi04Ij4KCQk8dGl0bGU+CgkJCU5leHRjbG91ZAkJPC90aXRsZT4KCQk8bWV0YSBuYW1lPSJjc3Atbm9uY2UiIG5vbmNlPSJyZW1vdmVkIj4KCQk8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEuMCwgbWluaW11bS1zY2FsZT0xLjAiPgoJCQkJPG1ldGEgbmFtZT0iYXBwbGUtaXR1bmVzLWFwcCIgY29udGVudD0iYXBwLWlkPTExMjU0MjAxMDIiPgoJCQkJPG1ldGEgbmFtZT0idGhlbWUtY29sb3IiIGNvbnRlbnQ9IiMwMDY3OWUiPgoJCTxsaW5rIHJlbD0iaWNvbiIgaHJlZj0iL2NvcmUvaW1nL2Zhdmljb24uaWNvIj4KCQk8bGluayByZWw9ImFwcGxlLXRvdWNoLWljb24iIGhyZWY9Ii9jb3JlL2ltZy9mYXZpY29uLXRvdWNoLnBuZyI+CgkJPGxpbmsgcmVsPSJtYXNrLWljb24iIHNpemVzPSJhbnkiIGhyZWY9Ii9jb3JlL2ltZy9mYXZpY29uLW1hc2suc3ZnIiBjb2xvcj0iIzAwNjc5ZSI+CgkJPGxpbmsgcmVsPSJtYW5pZmVzdCIgaHJlZj0iL2NvcmUvaW1nL21hbmlmZXN0Lmpzb24iIGNyb3Nzb3JpZ2luPSJ1c2UtY3JlZGVudGlhbHMiPgoJCTxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iL2FwcHMvdGhlbWluZy9jc3MvZGVmYXVsdC5jc3M/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+CjxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iL2NvcmUvY3NzL2d1ZXN0LmNzcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIj4KCQkJCQk8L2hlYWQ+Cgk8Ym9keSBpZD0iYm9keS1sb2dpbiIgIGRhdGEtdGhlbWVzPSIiPgoJCTxub3NjcmlwdD4KCTxkaXYgaWQ9Im5vamF2YXNjcmlwdCI+CgkJPGRpdj4KCQkJVGhpcyBhcHBsaWNhdGlvbiByZXF1aXJlcyBKYXZhU2NyaXB0IGZvciBjb3JyZWN0IG9wZXJhdGlvbi4gUGxlYXNlIDxhIGhyZWY9Imh0dHBzOi8vd3d3LmVuYWJsZS1qYXZhc2NyaXB0LmNvbS8iIHRhcmdldD0iX2JsYW5rIiByZWw9Im5vcmVmZXJyZXIgbm9vcGVuZXIiPmVuYWJsZSBKYXZhU2NyaXB0PC9hPiBhbmQgcmVsb2FkIHRoZSBwYWdlLgkJPC9kaXY+Cgk8L2Rpdj4KPC9ub3NjcmlwdD4KCQk8ZGl2IGlkPSJpbml0aWFsLXN0YXRlLWNvbnRhaW5lciIgc3R5bGU9ImRpc3BsYXk6IG5vbmU7Ij4KCQkJPGlucHV0IHR5cGU9ImhpZGRlbiIgaWQ9ImluaXRpYWwtc3RhdGUtY29yZS12ZXJzaW9uSGFzaCIgdmFsdWU9IkltSmhNakl5WkdWa01qVmtPVFUzWWprd01HTXdNMkpsWmpreE5ETXpNMk5rSWc9PSI+Cgk8L2Rpdj4KCQk8ZGl2IGNsYXNzPSJ3cmFwcGVyIj4KCQkJPGRpdiBjbGFzcz0idi1hbGlnbiI+CgkJCQkJCQkJCTxoZWFkZXI+CgkJCQkJCTxkaXYgaWQ9ImhlYWRlciIgY2xhc3M9ImhlYWRlci1ndWVzdCI+CgkJCQkJCQk8ZGl2IGNsYXNzPSJsb2dvIj48L2Rpdj4KCQkJCQkJPC9kaXY+CgkJCQkJPC9oZWFkZXI+CgkJCQkJCQkJPGRpdiBjbGFzcz0iZ3Vlc3QtY29udGVudCI+CgkJCQkJPGgxIGNsYXNzPSJoaWRkZW4tdmlzdWFsbHkiPgoJCQkJCQlOZXh0Y2xvdWQJCQkJCTwvaDE+CgkJCQkJPGRpdiBjbGFzcz0iZ3Vlc3QtYm94Ij4KCTxoMj5FcnJvcjwvaDI+Cgk8cCBjbGFzcz0idGV4dC1sZWZ0Ij4KCQlJdCBsb29rcyBsaWtlIHlvdSBhcmUgdHJ5aW5nIHRvIHJlaW5zdGFsbCB5b3VyIE5leHRjbG91ZC4gSG93ZXZlciB0aGUgZmlsZSBDQU5fSU5TVEFMTCBpcyBtaXNzaW5nIGZyb20geW91ciBjb25maWcgZGlyZWN0b3J5LiBQbGVhc2UgY3JlYXRlIHRoZSBmaWxlIENBTl9JTlNUQUxMIGluIHlvdXIgY29uZmlnIGZvbGRlciB0byBjb250aW51ZS4JPC9wPgo8L2Rpdj4KCQkJCTwvZGl2PgoJCQk8L2Rpdj4KCQk8L2Rpdj4KCQkJCTxmb290ZXIgY2xhc3M9Imd1ZXN0LWJveCAiPgoJCQk8cCBjbGFzcz0iaW5mbyI+CgkJCQk8YSBocmVmPSJodHRwczovL25leHRjbG91ZC5jb20iIHRhcmdldD0iX2JsYW5rIiByZWw9Im5vcmVmZXJyZXIgbm9vcGVuZXIiPk5leHRjbG91ZDwvYT4g4oCTIGEgc2FmZSBob21lIGZvciBhbGwgeW91ciBkYXRhCQkJPC9wPgoJCTwvZm9vdGVyPgoJPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/core/img/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.7/core/img/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:15:17 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "x-robots-tag",
+      "noindex, nofollow"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "last-modified",
+      "Sun, 27 Dec 2026 08:14:58 GMT"
+     ],
+     [
+      "etag",
+      "\"cbe-6639927232779\""
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "3262"
+     ],
+     [
+      "cache-control",
+      "max-age=15778463"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "image/vnd.microsoft.icon"
+     ]
+    ],
+    "body": "AAABAAEAICAAAAEAGACoDAAAFgAAACgAAAAgAAAAQAAAAAEAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADKgQDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJgQAAAAAAAAAAAADIggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJgQAAAADHgwDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJgQDKggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDNihHjvnv05sz9+vT9+vX158/kwH/NjBTJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDXoUD68+f////////////////////////79evYpUfJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDRlCXjvnroy5ThuG/NjBXJggDJggDVnTj9+/f////////58uTt1Kjs1Kf58eL////////+/PnWoT/JggDJggDNjBXhuXDoy5TjvXnRlCXJggDJggDJggDJggDJggDhunP+/fv////////////9+vTaqVDKhQb37dv//////v3ivXjKhATJggDJggDKgwPhuXH+/vz////48ODLhgnaqU/9+vT////////////+/frhuXHJggDJggDJggDZqE3////////////////////////+/PjkwYH////////lxIbJggDJggDJggDJggDJggDJggDjv33////////mxor+/Pj///////////////////////7Zp0vJggDJggDz48X////+/PnaqU/LhwvftWj///7////////////+/PnMiQ/JggDJggDJggDJggDJggDJggDLhgn9+vT///////////////7ftGbLhwvaqlH+/Pn////y4sPJggDJggD9+/b////u163JggDJggDJggD05sz////////////26tXJggDJggDJggDJggDJggDJggDJggDJggD05cr////////////05svJggDJggDJggDu167////9+vXJggDJggD79uz////z48bJggDJggDKhAX58eL////////////479/JggDJggDJggDJggDJggDJggDJggDJggD26tX////////////58OHKhAXJggDJggDz5Mj////79erJggDJggDs06X////////s0qTesmHw3Lf////////79+7////////SlyrJggDJggDJggDJggDJggDJggDQkiH//v3////8+fL////////w27besmHs06X////////s0qPJggDJggDQkyP79+7////////////////////37drXoUD////////x4L/KhQbJggDJggDJggDJggDKhATw3Lf////////Ypkn37dv////////////////////79u3QkiHJggDJggDJggDTmS705sv///////////7v2rPOjhjJggDt1qz////////z5MfXoUDKgwPJgwLWnzzy4cL////////v27XJggDOjhjv2rP///7////////05crSmCzJggDJggDJggDJggDJggDJggDRlCTWoD3PjxrJggDJggDJggDNihH16dL////////////+/vz+/vz////////////37NjNjBXJggDJggDJggDPjxrWoD3RlCTJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDMihDs0qT///7///////////////////7t1arNjBTJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDRlSfivHbqz53qz57jvnrSlyvJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJgwDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDKgQAAAADJgQDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDIggAAAAAAAAAAAADJgwDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDJggDKggDHgwAAAAAAAADgAAAHgAAAAYAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAGAAAAB4AAABw==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.7/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:15:17 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "x-robots-tag",
+      "noindex, nofollow"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "content-length",
+      "312"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiAiaHR0cDovL3d3dy53My5vcmcvVFIvaHRtbDQvc3RyaWN0LmR0ZCI+CjxodG1sPjxoZWFkPgo8dGl0bGU+NDA0IE5vdCBGb3VuZDwvdGl0bGU+CjwvaGVhZD48Ym9keT4KPGgxPk5vdCBGb3VuZDwvaDE+CjxwPlRoZSByZXF1ZXN0ZWQgVVJMIHdhcyBub3QgZm91bmQgb24gdGhpcyBzZXJ2ZXIuPC9wPgo8aHI+CjxhZGRyZXNzPkFwYWNoZS8yLjQuNzIgKERlYmlhbikgU2VydmVyIGF0IDE3Mi4xOC4wLjcgUG9ydCA4MDwvYWRkcmVzcz4KPC9ib2R5PjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/status.php",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.7/status.php",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:15:17 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.72 (Debian)"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "x-robots-tag",
+      "noindex, nofollow"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.5.14"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; script-src 'self' 'nonce-removed'; style-src 'self' 'unsafe-inline'; frame-src *; img-src * data: blob:; font-src 'self' data:; media-src *; connect-src *; object-src 'none'; base-uri 'self';"
+     ],
+     [
+      "set-cookie",
+      "nc_sameSiteCookielax=removed; path=/; httponly;expires=Fri, 31-Dec-2100 23:59:59 GMT; SameSite=lax"
+     ],
+     [
+      "set-cookie",
+      "nc_sameSiteCookiestrict=removed; path=/; httponly;expires=Fri, 31-Dec-2100 23:59:59 GMT; SameSite=strict"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "content-length",
+      "171"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ]
+    ],
+    "body": "eyJpbnN0YWxsZWQiOmZhbHNlLCJtYWludGVuYW5jZSI6ZmFsc2UsIm5lZWRzRGJVcGdyYWRlIjpmYWxzZSwidmVyc2lvbiI6IjM1LjAuNC4zIiwidmVyc2lvbnN0cmluZyI6IjM1LjAuNCIsImVkaXRpb24iOiIiLCJwcm9kdWN0bmFtZSI6Ik5leHRjbG91ZCIsImV4dGVuZGVkU3VwcG9ydCI6ZmFsc2V9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Nextcloud",
+     "35.0.4"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "nextcloud-setup-open": "cannot_tell"
+   }
+  },
+  "note": "Nextcloud 35.0.4, not installed, without config/CAN_INSTALL: the form does not work."
+ }
+}

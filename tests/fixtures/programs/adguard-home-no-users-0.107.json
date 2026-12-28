@@ -1,0 +1,200 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.11",
+ "hostnames": [],
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.0 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:3000/",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "1666"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:05:09 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSxzaHJpbmstdG8tZml0PW5vIj48bWV0YSBuYW1lPSJnb29nbGUiIGNvbnRlbnQ9Im5vdHJhbnNsYXRlIj48bWV0YSBodHRwLWVxdWl2PSJ4LWRucy1wcmVmZXRjaC1jb250cm9sIiBjb250ZW50PSJvZmYiPjxtZXRhIG5hbWU9Im1vYmlsZS13ZWItYXBwLWNhcGFibGUiIGNvbnRlbnQ9InllcyIvPjxtZXRhIG5hbWU9ImFwcGxlLW1vYmlsZS13ZWItYXBwLWNhcGFibGUiIGNvbnRlbnQ9InllcyIvPjxtZXRhIG5hbWU9ImFwcGxlLW1vYmlsZS13ZWItYXBwLXN0YXR1cy1iYXItc3R5bGUiIGNvbnRlbnQ9ImRlZmF1bHQiPjxsaW5rIHJlbD0iYXBwbGUtdG91Y2gtaWNvbiIgc2l6ZXM9IjE4MHgxODAiIGhyZWY9ImFzc2V0cy9hcHBsZS10b3VjaC1pY29uLTE4MHgxODAucG5nIi8+PGxpbmsgcmVsPSJtYXNrLWljb24iIGhyZWY9ImFzc2V0cy9zYWZhcmktcGlubmVkLXRhYi5zdmciIGNvbG9yPSIjNjdCMjc5Ij48bGluayByZWw9Imljb24iIHR5cGU9ImltYWdlL3BuZyIgaHJlZj0iYXNzZXRzL2Zhdmljb24ucG5nIiBzaXplcz0iNDh4NDgiPjx0aXRsZT5BZEd1YXJkIEhvbWU8L3RpdGxlPjxzdHlsZT4ud3JhcHBlciB7CiAgICAgICAgICAgICAgICBkaXNwbGF5OiBmbGV4OwogICAgICAgICAgICAgICAgZmxleC1kaXJlY3Rpb246IGNvbHVtbjsKICAgICAgICAgICAgICAgIGFsaWduLWl0ZW1zOiBjZW50ZXI7CiAgICAgICAgICAgICAgICBqdXN0aWZ5LWNvbnRlbnQ6IGNlbnRlcjsKICAgICAgICAgICAgICAgIG1pbi1oZWlnaHQ6IDEwMHZoOwogICAgICAgICAgICB9CgogICAgICAgICAgICBbZGF0YS10aGVtZT0iREFSSyJdIC53cmFwcGVyIHsKICAgICAgICAgICAgICAgIGJhY2tncm91bmQtY29sb3I6ICNmNWY3ZmI7CiAgICAgICAgICAgIH08L3N0eWxlPjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Im1haW4uYTNhZDI1ZGY0NjA0YTA5YTQzN2QuanMiPjwvc2NyaXB0PjxsaW5rIGhyZWY9Im1haW4uMTI5YzY4ZjIwNzMxN2FjNzAyZTQuY3NzIiByZWw9InN0eWxlc2hlZXQiPjwvaGVhZD48Ym9keT48bm9zY3JpcHQ+WW91IG5lZWQgdG8gZW5hYmxlIEphdmFTY3JpcHQgdG8gcnVuIHRoaXMgYXBwLjwvbm9zY3JpcHQ+PGRpdiBpZD0icm9vdCI+PGRpdiBjbGFzcz0id3JhcHBlciI+PC9kaXY+PC9kaXY+PHNjcmlwdD4oZnVuY3Rpb24oKSB7CiAgICAgICAgICAgICAgICB2YXIgTE9DQUxfU1RPUkFHRV9USEVNRV9LRVkgPSAnYWNjb3VudF90aGVtZSc7CiAgICAgICAgICAgICAgICB2YXIgdGhlbWUgPSAnbGlnaHQnOwoKICAgICAgICAgICAgICAgIHRyeSB7CiAgICAgICAgICAgICAgICAgICAgdGhlbWUgPSB3aW5kb3cubG9jYWxTdG9yYWdlLmdldEl0ZW0oTE9DQUxfU1RPUkFHRV9USEVNRV9LRVkpOwogICAgICAgICAgICAgICAgfSBjYXRjaChlKSB7CiAgICAgICAgICAgICAgICAgICAgY29uc29sZS5lcnJvcihlKTsKICAgICAgICAgICAgICAgIH0KCiAgICAgICAgICAgICAgICBkb2N1bWVudC5ib2R5LmRhdGFzZXQudGhlbWUgPSB0aGVtZTsKICAgICAgICAgICAgfSkoKTs8L3NjcmlwdD48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/assets/favicon.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:3000/assets/favicon.png",
+    "status": 200,
+    "headers": [
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "content-length",
+      "1296"
+     ],
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:05:09 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAE10lEQVR4AdWZBZDjNhSGU26HygNlZu5QuUNlhsEy2V6snVvbOWZmZma+i71or3PMsMzMDGFUFU1nyQeO5Sxo5l80vC+S3nt6z/Txv1/oUowy4SkyhYslRXYrkcxdIkSugRD5dkLgnISV9/1j5YOE1RIiJdoD1QxVSsr0BfhdgTpIScyiGIkmSCnpvdgz/L167dB00byT8+6gUrhEaOQpaGQHMu6wBWgRmUEDUrq+KIluIiXGRsnMzFjF/OGq86tuwQKg0i0fkMnsdvTJHraEoIAeQaOgaD2yQ6hDpMxQ1DH+CU0A8MK74XJYT8JloNVA/BnQPEMXIcwf9En6DhVAnGR5jxDZs6qlYQgAmgEDxbTB73PijpgfRwCkwDZiLBENS4iOloJwVqwmHOPw9wC+TBifPv4ewFfQRFijDRDVGfBAAD44cgGYtjCAL7p7gI6mSk2EwNlHMMBZEylwLcMFYNrpuaC0oxzYvXYw9vgULcEt1USIXPlw2APzzi8Fbr8bhIdQnqYVequJSGbloQZYcmk18Aa8yPjLzTmRpBfjwwCzhxJgdfZGEAgGkPF19gaQqPDal10m/b0pLo39dKgANuXtAMFQEBnv8DnA2BNTI9ozcQrznCk+Of42jGisG2Bn4T4QCoUAHAhi4YXlkXog7wRlws0oGyWsvFurQXHCOLDuwi5wri4LFLaUArnsBBidMTsigIOlIug7dhXt1xPEsnvSaULk8rUCXG7IBwOH0+cCs4+t1ASQWiH1u/dE3Wm954NVPQBkKjtfK4A5dSposDdfEWKSsvCaALaaY/3uKeusAHHyKH0AMvNjDwAj8s9Esg/49Jmgzdmhguh0d8HlNEsFQEkMOFV/rt+1He4OwB4drzsLZRTmvn5HSlRRiGBzjpPngi6PXQXRaG8Jz1LPdbFSErjYlNXvGl/AB2acmY+TQiiqMzE6wEfoYabYFqGlM3BUdtSCBHECiBPHg9zWAtX/1+duxcuBZIZSARCS5QU97nTWsRXA6/eqjCyAHqq4tVz197RKGTeB88UftdyvAvjfG1Xq8fULT60D/qAfXG/ktuYDCvOIScnMjquXVdL4f/QGrFXntqGAdLXR6GwCtA1lp7gAb1+zsAVLKw69EJsu7UXRdeBw+V1gwskZRuT/565bmSNFdhxO6rA7V+hnPJwVlG0aYDyIUehPNJUWSYHvxIEQiuQegP3FVmMqczJ9VHNtFO0FzAQvs/wEOFN72ahDfQit/UiKu0Qyn4+bicYKYw0CYFZHXJ1OODbhEcJqCQyDskp9ojLhLl39AUpkZw51VYKSmG+wGhyo+zJEAOEuDm6HBnVnCIHrHoIldBJ1aYxoMVGC+U1C4AODCNBAS/SDRvXIkMhU7ntUR41+dbqDkka9YmSTr0dUShL5D6pmRw3AGZc56h0ju5RqiFR2DApyxjc43OpUwXgApHB/GC0n4wA6wv1ivX1iXaLS2e8gRMAAN1oXa6NfNr7RrW05vQ0hXLq9kExnJRzjHsGxAQugp7cs8oWRbmJKptdMUCbcjp6DD4AvUuRWEof5kIY94CBl88/47zQWAInK4D4nBb5f1B6QGpyibOzz6PphCID0I/jxJlJM2oVmoxegC85E7AQw4UZ03RADaE8/RL4uJtN8QJUWGKj/AG+1KfrQDNFeAAAAAElFTkSuQmCC",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:3000/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:05:09 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/control/status",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "adguard-home-no-login",
+   "response": {
+    "url": "http://172.18.0.11:3000/control/status",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "server",
+      "AdGuardHome/v0.107.52"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:05:09 GMT"
+     ],
+     [
+      "content-length",
+      "221"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ2ZXJzaW9uIjoidjAuMTA3LjUyIiwibGFuZ3VhZ2UiOiIiLCJkbnNfYWRkcmVzc2VzIjpbIjEyNy4wLjAuMTo1MzUzIiwiMTcyLjE4LjAuMTE6NTM1MyJdLCJkbnNfcG9ydCI6NTM1MywiaHR0cF9wb3J0IjozMDAwLCJwcm90ZWN0aW9uX2Rpc2FibGVkX2R1cmF0aW9uIjowLCJwcm90ZWN0aW9uX2VuYWJsZWQiOnRydWUsImRoY3BfYXZhaWxhYmxlIjp0cnVlLCJydW5uaW5nIjp0cnVlfQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "AdGuard Home",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "adguard-home-no-login": "open"
+   }
+  },
+  "note": "AdGuard Home 0.107.52 with an empty list of users."
+ }
+}

@@ -69,6 +69,34 @@ class CheckRun(_Model):
     detail: str = ""
 
 
+type Condition = Literal["", "platform", "edition"]
+
+
+class Matched(_Model):
+    """What a version match compared: the same on every match of one product on a service."""
+
+    name: str  # for people: "Grafana"
+    version: str
+    # The lowest later version that none of these matches is listed for; "" when the
+    # data names none. A newer release can have vulnerabilities of its own.
+    clean_version: str = ""
+
+
+class ComponentSeen(_Model):
+    """A product a check recognised on a service, in the version it read there."""
+
+    host: str
+    port: int | None
+    proto: Literal["tcp", "udp", "icmp"] = "tcp"
+    product: str  # "grafana:grafana" (CPE vendor:product), "npm:jquery"
+    version: str  # "": recognised, version not read
+    plugin_id: str
+    # What matching used beside them, so that it can be done again (matching/stored.py).
+    label: str = ""  # the product for people, "" when the check gave none
+    edition: str = ""  # its CPE sw_edition, when the check knew it
+    seen_at: str = ""  # where the version stood
+
+
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
     """Stable id: the same issue on the same service gets the same id in every scan.
 
@@ -76,6 +104,24 @@ def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discrimi
     """
     key = "\x1f".join((host, proto, "" if port is None else str(port), plugin_id, discriminator))
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:20]
+
+
+class ProgramSeen(_Model):
+    """What a web service showed under one name, and what the checks of the program there
+    answered (``plugins/programs.py``)."""
+
+    host: str
+    port: int
+    proto: Literal["tcp", "udp"] = "tcp"
+    site: str = ""  # the name asked; "": by address
+    program: str = ""  # "": none was recognised
+    product: str = ""  # as in ``ComponentSeen.product``; "" when it has no CPE name
+    version: str = ""  # "": not read
+    status: int  # of the start page
+    checks: dict[str, str] = Field(default_factory=dict)  # check id: ``programs.Outcome``
+    # Checks for which a later 401 on the start page means that a login was turned on. Where
+    # no program was recognised: the checks whose program refuses with the 401 seen here.
+    login_covers_all: tuple[str, ...] = ()
 
 
 class Finding(_Model):
@@ -102,10 +148,21 @@ class Finding(_Model):
     # ``plugin_id`` itself: a version match on a component (a JavaScript
     # library) that check ``via`` found. ``diff`` needs both to have run.
     via: str = ""
-    # The product the finding is about: "npm:jquery", or vendor and product of a CPE
-    # ("php:php"). On a check's own finding, on those derived from it and on those from a
-    # service's version. Empty when there is none, and on findings from before 2026-12-27.
+    # The product the finding is about, as in ``ComponentSeen.product`` ("npm:jquery", "php:php"):
+    # one a check recognised, or the one a match on a version compared, also a service's own.
+    # ``diff`` closes such a match only when a version of the product was read again, and the
+    # report sums the matches up per product. Empty when there is none, and on findings from
+    # before 2026-12-27.
     component: str = ""
+    matched: Matched | None = None  # version matches only
+    # Version matches only: no source says it without a condition that nobody saw met.
+    # "platform": together with another component; "edition": for another edition only.
+    condition: Condition = ""
+    # A program whose version nobody read: its vulnerabilities in CISA's KEV.
+    exploited_versions: tuple[str, ...] = ()
+    # A weakness of a recognised web program only (``plugins/programs.py``): the names it was
+    # seen at, "" for the address. One port can show another program under each name.
+    sites: tuple[str, ...] = ()
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
     web_target: str = ""
@@ -120,6 +177,13 @@ class Finding(_Model):
         cls, host: str, proto: str, port: int | None, plugin_id: str, discriminator: str = ""
     ) -> str:
         return finding_id(host, proto, port, plugin_id, discriminator)
+
+    @property
+    def only_at(self) -> str:
+        """ " (a.test)" after the address, for a program that is weak under a name only."""
+        if not self.sites or "" in self.sites:
+            return ""
+        return f" ({', '.join(self.sites[:3])}{', ...' if len(self.sites) > 3 else ''})"
 
     def seen_again(self, when: datetime) -> Finding:
         return self.model_copy(update={"last_seen": when})

@@ -17,6 +17,8 @@ from typing import Any
 from sussus.findings.models import Severity
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import package_summaries
+from sussus.report.programs import program_rows
+from sussus.watch import text as watch_text
 
 FORMAT = "sussus-report"
 # Bumped on a breaking change (a key removed, renamed or given another type).
@@ -92,7 +94,40 @@ def _finding(rf: ReportFinding, lang: str) -> dict[str, Any]:
         },
         # null when the finding is open. A decision that has expired leaves the
         # finding open and is not reported here.
-        "triage": None if rf.triage is None else dataclasses.asdict(rf.triage),
+        "triage": None if rf.triage is None else rf.triage.record(),
+    }
+
+
+def _since(report: ReportData) -> dict[str, Any] | None:
+    since = report.since
+    if since is None:
+        return None
+    return {
+        "compared_at": since.compared_at.isoformat(),
+        "newer_scan": list(since.newer),
+        "older_scans": [
+            {"scan_id": one.scan_id, "programs": len(watch_text.lines(one.found))}
+            for one in since.older
+        ],
+        "programs": [_program(line) for line in watch_text.lines(since.found)],
+        "accepted": [
+            _program(line) | {"triage": decision.record()}
+            for one, decision in since.accepted
+            for line in watch_text.lines([one])
+        ],
+        "findings": [
+            one.finding.model_dump(mode="json")
+            for one in (*since.found, *(one for one, _ in since.accepted))
+        ],
+    }
+
+
+def _program(line: watch_text.Line) -> dict[str, Any]:
+    row = watch_text.program(line)
+    return row | {
+        "vulnerabilities": [
+            {k: v for k, v in one.items() if k != "new"} for one in row["vulnerabilities"]
+        ]
     }
 
 
@@ -131,12 +166,21 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         # Findings a triage decision held on: recorded by the scan, set aside by
         # a decision. Same shape as ``findings``.
         "suppressed": [_finding(rf, report.lang) for rf in report.suppressed],
+        # Each web program recognised, and each program with open version matches
+        # (report/programs.py): the findings themselves are in ``findings``.
+        "programs": [row.record() for row in program_rows(report)],
+        # What ``sussus watch`` found on the scan's data afterwards; null: never compared.
+        "since_scan": _since(report),
         "check_runs": [run.model_dump(mode="json") for run in report.check_runs],
         "web_targets": [
             target | {"finding_ids": [f.id for f in every if f.web_target == target["label"]]}
             for target in report.web_targets
         ],
-        "incomplete_tasks": [dataclasses.asdict(t) for t in report.tasks if t.status != "done"],
+        "incomplete_tasks": [
+            {k: v for k, v in dataclasses.asdict(task).items() if k != "updated_at"}
+            for task in report.tasks
+            if task.status != "done"
+        ],
         # Each SSH host with open package findings gets its summary
         # (docs/report-package-summary.md); the findings themselves are above.
         "ssh_hosts": [

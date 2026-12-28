@@ -417,6 +417,58 @@ class TestCommandsThatReachTheBackend:
         assert option_value(runs[3][0], "-p") == "80"  # -sV: what the sweep found open
         assert option_value(runs[4][0], "-p") == "22,443"
 
+    async def test_the_ports_of_the_sweep_are_kept(self) -> None:
+        """What --top-ports stood for, not the open ports that -sV was then given."""
+        backend = FakeBackend()
+
+        def handler(command: NmapCommand, run_targets: tuple[str, ...]) -> ProcessResult:
+            services = "80" if "-sV" in command.options else "22,80,443"
+            info = (
+                f'<scaninfo type="connect" protocol="tcp" numservices="3" services="{services}"/>'
+            )
+            done = everything_is_up(command, run_targets)
+            return ok(done.stdout.replace(b"<host", info.encode() + b"<host", 1))
+
+        backend.nmap_handler = handler
+        scanner = scanner_for(backend)
+        await scanner.discover(targets("10.20.0.5"))
+        await scanner.scan_host(targets("10.20.0.5")[0], TOP_100)
+        assert "-sV" in backend.nmap_runs[-1][0]
+        assert scanner.tcp_ports == "22,80,443"
+
+    @pytest.mark.parametrize("known", [True, False], ids=["list known", "list not known"])
+    async def test_the_ports_of_the_checks_are_scanned_with_the_most_common(
+        self, known: bool
+    ) -> None:
+        """--top-ports takes no other ports beside it, so both go into one list. When Nmap has
+        not said which ports its most common are, those are scanned alone, and that is said."""
+        backend = FakeBackend()
+        backend.nmap_handler = everything_is_up
+        guard = make_guard(["10.20.0.0/24"])
+        scanner = NmapScanner(
+            make_net(guard, backend),
+            UNPRIVILEGED,
+            LIMITS,
+            exclusions(guard),
+            top_ports=(22, 80, 443) if known else (),
+        )
+        await scanner.discover(targets("10.20.0.5", "10.20.0.6"))
+        spec = parse_ports("top-3+checks").with_check_ports((6379, 80, 8096))
+        for one in targets("10.20.0.5", "10.20.0.6"):
+            await scanner.scan_host(one, spec)
+        sweeps = [
+            run for run, _ in backend.nmap_runs if "--stats-every" in run and "-sV" not in run
+        ]
+        assert len(sweeps) == 2
+        for sweep in sweeps:
+            if known:
+                assert option_value(sweep, "-p") == "22,80,443,6379,8096"
+                assert "--top-ports" not in sweep
+            else:
+                assert option_value(sweep, "--top-ports") == "3"
+                assert "-p" not in sweep
+        assert len(scanner.warnings) == (0 if known else 1)
+
     async def test_discovery_is_chunked(self) -> None:
         backend = FakeBackend()
         backend.nmap_handler = everything_is_up

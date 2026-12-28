@@ -1,0 +1,168 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.2",
+ "hostnames": [],
+ "service": {
+  "port": 11434,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.2:11434/",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:41 GMT"
+     ],
+     [
+      "content-length",
+      "17"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "T2xsYW1hIGlzIHJ1bm5pbmc=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.2:11434/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:41 GMT"
+     ],
+     [
+      "content-length",
+      "18"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5k",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.2:11434/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:42 GMT"
+     ],
+     [
+      "content-length",
+      "21"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ2ZXJzaW9uIjoiMC40MC4yNiJ9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "HEAD",
+   "path": "/api/tags",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "ollama-no-login",
+   "response": {
+    "url": "http://172.18.0.2:11434/api/tags",
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:42 GMT"
+     ],
+     [
+      "content-length",
+      "382"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Ollama",
+     "0.40.26"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "ollama-no-login": "open"
+   }
+  },
+  "note": "Ollama 0.40.26 in its container, reachable from the network"
+ }
+}

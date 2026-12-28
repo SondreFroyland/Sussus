@@ -190,6 +190,26 @@ def test_cli_dry_run_records_the_profile(tmp_path: Path) -> None:
     assert "Profile    : tls (TLS/SSL)" in text.output
 
 
+def test_the_default_scan_asks_on_the_port_of_every_check(tmp_path: Path) -> None:
+    """Nmap's thousand most common ports leave out Redis, MongoDB, the Docker API and most
+    programs of a home server: their checks never ran in the default scan."""
+    args = ["scan", str(_engagement(tmp_path)), "--dry-run", "--audit-dir", str(tmp_path / "a")]
+    for profile in ("basic", "infrastructure"):
+        result = runner.invoke(app, [*args, "--profile", profile, "--json"])
+        assert result.exit_code == 0, result.output
+        plan = json.loads(result.stdout)
+        chosen = select_plugins(PLUGINS, load_profiles(None)[profile]) or []
+        asked = {port for check in chosen for port in check.meta.applies_to.ports}
+        assert plan["ports"]["raw"] == "top-1000+checks"
+        assert set(plan["ports"]["ports"]) == asked
+        assert {6379, 27017, 2375, 11211} <= asked
+        assert ({8096, 8989, 11434, 32400} <= asked) is (profile == "basic")
+        assert "and every port the checks are for" in plan["stages"][1]
+    # A list given by hand is the list.
+    result = runner.invoke(app, [*args, "--ports", "top-1000", "--json"])
+    assert json.loads(result.stdout)["ports"]["ports"] == []
+
+
 def test_cli_refuses_an_unknown_or_broken_profile(tmp_path: Path) -> None:
     file = str(_engagement(tmp_path))
     result = runner.invoke(app, ["scan", file, "--dry-run", "--profile", "nope"])

@@ -3833,6 +3833,17 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **`lab/realworld/names.py`** looks for the next one every week (job `names` in `realworld.yml`): the newest CVE under a program's names against the newest under names like them, that is the same words, or the same vendor and more words. It fails the job when such a name has gone on for 120 days longer. With the old names it finds all three; with today's, none of 95 programs has moved. It cannot see a move to a name with other words.
 
+### The default scan asks on the ports the checks are for (2026-12-28)
+
+**Why.** The default profile scanned Nmap's 1000 most common TCP ports and ran every check. 31 of the ports the checks are for are not among the thousand: 6379 (Redis), 27017 (MongoDB), 2375 (Docker), 11211 (memcached), 2379 (etcd), 10250 (kubelet), and those of Jellyfin, Sonarr, Radarr, Home Assistant, Plex, Ollama and other home programs. Their checks never ran in a default scan, and the report did not say so. Found while the ports of the checks in P3 were gone through; the lab had not shown it because its scans name their ports.
+
+- **`top-N+checks`** is the N most common ports and every port in `applies_to.ports` of the scan's checks. The profiles `basic` and `infrastructure` use it. `top-1000` and any list given by hand are exactly that, as before. `quick` is still the 100 most common.
+- **One Nmap run.** `--top-ports` takes no other ports beside it. Nmap is therefore started once without a target (`list_top_ports`: no packet), says which ports its thousand are, and the sweep gets one list. If it does not say, the thousand are scanned alone and the scan warns.
+- **Cost:** 1031 ports for 1000.
+- The first scan after the change can show services as new in `diff` that have been there all along.
+
+**Checked.** A Redis without a password on its usual port, Nmap 7.94 as root: no finding with `top-1000`, one Critical with the new default. Not run on a real network.
+
 ### A silent SMB server has not refused SMBv1 (2026-12-26)
 
 **Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.

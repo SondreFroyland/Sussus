@@ -76,11 +76,11 @@ Scan profiles choose the ports and checks (`sussus profiles list`):
 |---|---|---|
 | `discovery` | top-100 | none (versions are still matched) |
 | `quick` | top-100 | all |
-| `basic` (default) | top-1000 | all |
+| `basic` (default) | top-1000 and those of the checks | all |
 | `full` | 1-65535 | all |
 | `web` | common web ports | web, tls |
 | `tls` | common TLS ports | tls |
-| `infrastructure` | top-1000 | ssh, smb, rdp, dns, service |
+| `infrastructure` | top-1000 and those of the checks | ssh, smb, rdp, dns, service |
 
 Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
 [examples/profiles/web-and-ssh.yaml](examples/profiles/web-and-ssh.yaml).

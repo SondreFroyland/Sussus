@@ -195,9 +195,10 @@ COMPOSITION_ROOT_NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sussus.net.backend": frozenset({"DryRunBackend", "LiveBackend"}),
 }
 # Not backends, but still for the composition root only: ``find_nmap`` starts
-# a process ("nmap --version") to learn what is installed.
+# a process ("nmap --version") to learn what is installed, and ``list_top_ports`` one
+# without a target, to learn which ports "top-1000" is.
 COMPOSITION_ROOT_FUNCTIONS: Final[Mapping[str, frozenset[str]]] = {
-    "sussus.net.nmap": frozenset({"find_nmap"}),
+    "sussus.net.nmap": frozenset({"find_nmap", "list_top_ports"}),
     # The web UI's listener (127.0.0.1 only) and the browser launcher: started
     # by the CLI, never by code that handles requests.
     "sussus.net.ui_server": frozenset({"UiServer", "open_browser"}),

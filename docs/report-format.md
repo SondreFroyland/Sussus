@@ -124,7 +124,7 @@ are present, and `note` says why the rest is missing.
 |---|---|
 | `id`, `status`, `operator`, `started_at`, `finished_at` | the scan record; `status` is `completed` only for a finished scan |
 | `engine` | description of the discovery engine, such as `"Nmap 7.95"` |
-| `ports` | the port specification as given, such as `"top-1000"` or `"22,80"` |
+| `ports` | the port specification as given, such as `"top-1000+checks"`, `"top-1000"` or `"22,80"` |
 | `scan_sussus_version` | version of Sussus that ran the scan |
 | `checks_enabled` | whether active checks ran |
 | `checks` | `[{id, name}]` of the checks that were enabled. A check of one web program also has `program`, and `note_only: true` when its finding is only a note: what it could not tell is listed as a gap, but does not count in `suggested` |

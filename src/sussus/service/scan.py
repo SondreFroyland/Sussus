@@ -27,7 +27,7 @@ from sussus.discovery.connect_scanner import (
     port_scan_limiter,
 )
 from sussus.discovery.models import Host, Service
-from sussus.discovery.nmap_scanner import NmapScanner
+from sussus.discovery.nmap_scanner import NmapScanner, top_port_numbers
 from sussus.discovery.nmap_xml import parse_script_output
 from sussus.engagement.confirm import (
     AuthorizationNotConfirmedError,
@@ -50,7 +50,13 @@ from sussus.net.forms import GuardedFormSubmitter
 from sussus.net.guarded import GuardedNet, UnresolvableHostError
 from sussus.net.http import GuardedHttpClient
 from sussus.net.local import local_addresses
-from sussus.net.nmap import NmapInfo, NmapOptionError, build_command, find_nmap
+from sussus.net.nmap import (
+    NmapInfo,
+    NmapOptionError,
+    build_command,
+    find_nmap,
+    list_top_ports,
+)
 from sussus.net.ssh import GuardedSsh, KnownHosts, SshCredentialError, SshFailure
 from sussus.plugins.api import Component, Plugin, ProbeContext
 from sussus.plugins.context import (
@@ -140,7 +146,9 @@ def plan_scan(
         # applied, so the plan is refused instead of being built without it.
         raise ScanRefused(f"cannot list this machine's network addresses: {exc}") from exc
     try:
-        port_spec = parse_ports(ports)
+        port_spec = parse_ports(ports).with_check_ports(
+            port for check in checks or () for port in check.meta.applies_to.ports
+        )
         guard = ScopeGuard(eng, loaded.sha256, own_addresses=own_addresses)
         plan = build_plan(
             guard,
@@ -860,10 +868,18 @@ class ScanSession:
             connect_timeout=limits.connect_timeout_s,
         )
         scanner: Scanner
+        spec, top_ports = request.planned.ports, tuple[int, ...]()
+        if info is not None and spec.top is not None and spec.ports:
+            top_ports = top_port_numbers(await list_top_ports(info.path, spec.top))
         exclusions = [net_ for target in eng.scope.exclude_ip for net_ in target.networks()]
         if info is not None:
             scanner = NmapScanner(
-                net, info, limits, exclusions, port_rate=request.planned.plan.port_rate
+                net,
+                info,
+                limits,
+                exclusions,
+                port_rate=request.planned.plan.port_rate,
+                top_ports=top_ports,
             )
         else:
             # Port scanning has its own budget and no circuit breaker: an
@@ -987,7 +1003,6 @@ class ScanSession:
                 (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
                 write_private(record_dir / name, json.dumps(data, indent=1).encode())
 
-            spec = request.planned.ports
             # The TCP ports the port list names; a top-N list is not known here.
             scanned = frozenset(spec.ports) if spec.top is None else None
 

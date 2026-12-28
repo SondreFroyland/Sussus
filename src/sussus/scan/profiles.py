@@ -155,10 +155,12 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
     _builtin(
         "basic",
         "Basic network scan",
-        "The 1000 most common ports and every check. The recommended default.",
+        "The 1000 most common ports, the ports the checks are for, and every check. The "
+        "recommended default.",
         "Grunnleggende nettverksskann",
-        "De 1000 vanligste portene og alle sjekker. Anbefalt standard.",
-        ports="top-1000",
+        "De 1000 vanligste portene, portene sjekkene er laget for, og alle sjekker. Anbefalt "
+        "standard.",
+        ports="top-1000+checks",
         checks=CheckSelection(),
     ),
     _builtin(
@@ -194,12 +196,12 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
     _builtin(
         "infrastructure",
         "Infrastructure and services",
-        "The 1000 most common ports; SSH, SMB, RDP, DNS and exposed service checks "
-        "(databases, caches, file sharing, remote access).",
+        "The 1000 most common ports and those the checks are for; SSH, SMB, RDP, DNS and "
+        "exposed service checks (databases, caches, file sharing, remote access).",
         "Infrastruktur og tjenester",
-        "De 1000 vanligste portene; sjekker for SSH, SMB, RDP, DNS og eksponerte tjenester "
-        "(databaser, cacher, fildeling, fjerntilgang).",
-        ports="top-1000",
+        "De 1000 vanligste portene og portene sjekkene er laget for; sjekker for SSH, SMB, "
+        "RDP, DNS og eksponerte tjenester (databaser, cacher, fildeling, fjerntilgang).",
+        ports="top-1000+checks",
         checks=CheckSelection(categories=("ssh", "smb", "rdp", "dns", "service")),
         web="off",
     ),

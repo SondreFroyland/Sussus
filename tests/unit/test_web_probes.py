@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 import posixpath
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 
@@ -323,3 +323,28 @@ def test_probe_metas_have_norwegian_text() -> None:
     for meta in metas.values():
         nb = meta.translations["nb"]
         assert nb.name != meta.name and nb.description != meta.description
+
+
+def test_parameters_of_links_that_create_something_or_log_in_are_left_alone() -> None:
+    body = "".join(
+        f'<form method="get" action="{action}"><input name="q" value="a"></form>'
+        for action in (
+            "/app/new",
+            "/app/rest/login",
+            "/app/guestAuth/x",
+            "/app/pad/new",
+            "/app/posts/new",
+        )
+    )
+    result = HttpResult(
+        "u", "10.20.0.5", 200, (("content-type", "text/html"),), body.encode(), False
+    )
+    start = normalize("http://app.lab.test/app/")
+    assert start is not None
+    pages = [_page(start, 0, result)]
+    assert [p.key for p in collect_params(pages, TARGET)] == [
+        "/app/pad/new?q",
+        "/app/posts/new?q",
+    ]
+    learned = replace(TARGET, creators=frozenset({"/app/pad/"}))
+    assert [p.key for p in collect_params(pages, learned)] == ["/app/posts/new?q"]

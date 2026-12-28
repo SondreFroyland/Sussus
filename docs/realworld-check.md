@@ -171,9 +171,9 @@ On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and
 session: all as listed, among them HedgeDoc 1.12.3, WordPress 7.2, Drupal 12.0.1, Joomla 6.2.2, GLPI 12.0.3, Forgejo
 17.0.5, Netdata 2.13.0, Redis Insight 3.12.0 and InfluxDB 1.11.8.
 
-The first run of all 57 images on GitHub's runners (2026-12-28, run 52320768539): 40 right versions, 16 named without
-one (known limits), none wrong, and every weakness as listed. Heimdall 2.8.9 failed, because it had no route out: it
-has one now, and is recognised. The eight virtual machines and the job `names` passed.
+The first green run with all 57 images on GitHub's runners (2026-12-28, run 52325230004): 40 right versions, 17 named
+without one (known limits), none wrong, and every weakness as listed. The eight virtual machines and the job `names`
+passed too.
 
 A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
 so did Ollama's download.

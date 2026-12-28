@@ -119,7 +119,8 @@ class ProgramSeen(_Model):
     version: str = ""  # "": not read
     status: int  # of the start page
     checks: dict[str, str] = Field(default_factory=dict)  # check id: ``programs.Outcome``
-    # Checks for which a later 401 on the start page means that a login was turned on.
+    # Checks for which a later 401 on the start page means that a login was turned on. Where
+    # no program was recognised: the checks whose program refuses with the 401 seen here.
     login_covers_all: tuple[str, ...] = ()
 
 

@@ -3852,8 +3852,14 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **The limit of two pages stays.** Where three would have told more (a Gitea with a login through GitHub, and OpenID), the answer is "cannot tell". Three pages would need the owner's yes.
 - **OpenBao has two rows of its own.** Its 2.0 and 2.1 were called Vault, and had Vault's findings.
 - **What the comparison knows and does not tell is stored too** (`decided` in `finding_steps`). Otherwise a CVE that the package list had decided was news the day the list was too old.
-- **A resumed scan is compared by what it had read when its findings were computed** (`matched_at` in `scan_info`).
+- **A resumed scan is compared by what it had read when its findings were computed** (`matched_at` in `scan_info`), each stage of a host by itself.
 - **Schedules made before this with the profile `basic` or `infrastructure` must be confirmed again**, since the profile's ports changed. The refusal says how.
+
+**The fixes were checked too**, by three reviewers who ran them: ten findings, one of them serious (a host left out of the comparison during a resume; `docs/new-cves.md`, section 13). That one was also tried with a real scan of two containers: stopped after the ports, compared, resumed, killed during the checks, compared, and resumed to its end. Each new CVE was told once. Three findings were about rows and reading:
+
+- **"Safe" needs the program's own page.** A Gitea older than 1.14 that was never set up counted as set up when a proxy, or another server's 404, answered for its second page.
+- **A start page that is slow or never ends is cut, not lost.** Reading up to 1 MB made a camera's endless picture run into the 30-second deadline. After the first 128 KB the rest is waited for five seconds (`enough` in `GuardedHttpClient.request`). Measured on 127.0.0.1 at 25 KB/s: 10 seconds and a page, before that 30 seconds and none.
+- **phpMyAdmin with two servers**, the first with HTTP Basic and the second with the login form, is closed and not "cannot tell".
 
 ### 60 more checks of recognised web programs, P3b and P3c (2026-12-28)
 

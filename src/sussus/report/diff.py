@@ -37,9 +37,10 @@ brackets):
    -> not re-tested [``host_incomplete``].
 4. ``f.port`` is set and no longer among the host's services:
    - the newer scan certainly probed that port -> closed [``port_closed``].
-     It did when its port list contains the port (the numbers that "top-N" stood for
-     are kept with the scan, ``port_numbers``), or when both
-     scans used the same port list *and* scanned the host with the same engine
+     It did when its port list contains the port. The numbers that "top-N" and
+     "+checks" stood for are kept with the scan (``port_numbers``) and decide. Only
+     when the newer scan kept none and its list has no "+checks" is it enough that
+     both scans used the same port list *and* scanned the host with the same engine
      (the older scan found the port, so it was on that list). The engine is
      the one recorded per host: a resumed scan can switch engines;
    - otherwise -> not re-tested [``port_not_in_scan``].
@@ -57,8 +58,10 @@ P. ``f.sites`` is set: a weakness of a recognised web program at the address or 
    every one of them says so:
    - the same check gave its safe answer [``check_ran``]; or
    - the program's login covers every path (``ProgramSeen.login_covers_all`` of the
-     older scan), and the start page now answers 401 [``login_required``]:
-     nothing names the program any more, but that is what turning the login on does.
+     older scan), and the start page now answers 401 in the words with which that program
+     refuses (the check is in ``login_covers_all`` of the newer record too)
+     [``login_required``]: nothing names the program any more, but that is what turning
+     the login on does. The 401 of a proxy says nothing about what is behind it.
    The first name that does not is why it is not re-tested:
    - ``web-product``, which looks at the names, did not run to its end or got no answer
      -> [``check_not_run``];

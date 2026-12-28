@@ -369,7 +369,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - New vulnerabilities without a scan, P4 (2026-12-28, same branch; design `docs/new-cves.md`, approved, section 13 as
   built): `sussus watch` (`watch/`, `matching/stored.py`, `service/watch.py`), `db sync --watch`, `watch --install`,
   store schema 9, report section "Found after the scan" (`report/since.py`). Reviewed adversarially twice, the
-  second time with P3b and P3c (45 and 63 findings; decision log "The review of P3b, P3c and P4"). The desktop notice and Task Scheduler were never run on Windows.
+  second time with P3b and P3c (45 and 63 findings; decision log "The review of P3b, P3c and P4"), and the fixes once more (10). The desktop notice and Task Scheduler were never run on Windows.
 - Ports (2026-12-28): the default profile scans `top-1000+checks`, the ports of the checks included (31 were missing,
   Redis and MongoDB among them). `diff` goes by the numbers a scan stored (`port_numbers`), and a resume with other
   checks is refused (`check_ports`). Weekly job `names` (`lab/realworld/names.py`) looks for programs NVD has renamed.

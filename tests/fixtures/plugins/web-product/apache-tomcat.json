@@ -1,0 +1,106 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.160",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 404",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.160:8080/",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "content-length",
+      "682"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjx0aXRsZT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvdGl0bGU+PHN0eWxlIHR5cGU9InRleHQvY3NzIj5ib2R5IHtmb250LWZhbWlseTpUYWhvbWEsQXJpYWwsc2Fucy1zZXJpZjt9IGgxLCBoMiwgaDMsIGIge2NvbG9yOndoaXRlO2JhY2tncm91bmQtY29sb3I6IzUyNUQ3Njt9IGgxIHtmb250LXNpemU6MjJweDt9IGgyIHtmb250LXNpemU6MTZweDt9IGgzIHtmb250LXNpemU6MTRweDt9IHAge2ZvbnQtc2l6ZToxMnB4O30gYSB7Y29sb3I6YmxhY2s7fSAubGluZSB7aGVpZ2h0OjFweDtiYWNrZ3JvdW5kLWNvbG9yOiM1MjVENzY7Ym9yZGVyOm5vbmU7fTwvc3R5bGU+PC9oZWFkPjxib2R5PjxoMT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvaDE+PGhyIGNsYXNzPSJsaW5lIiAvPjxwPjxiPlR5cGU8L2I+IFN0YXR1cyBSZXBvcnQ8L3A+PHA+PGI+RGVzY3JpcHRpb248L2I+IFRoZSBvcmlnaW4gc2VydmVyIGRpZCBub3QgZmluZCBhIGN1cnJlbnQgcmVwcmVzZW50YXRpb24gZm9yIHRoZSB0YXJnZXQgcmVzb3VyY2Ugb3IgaXMgbm90IHdpbGxpbmcgdG8gZGlzY2xvc2UgdGhhdCBvbmUgZXhpc3RzLjwvcD48aHIgY2xhc3M9ImxpbmUiIC8+PGgzPkFwYWNoZSBUb21jYXQvOS4wLjcxPC9oMz48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.160:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "content-length",
+      "682"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjx0aXRsZT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvdGl0bGU+PHN0eWxlIHR5cGU9InRleHQvY3NzIj5ib2R5IHtmb250LWZhbWlseTpUYWhvbWEsQXJpYWwsc2Fucy1zZXJpZjt9IGgxLCBoMiwgaDMsIGIge2NvbG9yOndoaXRlO2JhY2tncm91bmQtY29sb3I6IzUyNUQ3Njt9IGgxIHtmb250LXNpemU6MjJweDt9IGgyIHtmb250LXNpemU6MTZweDt9IGgzIHtmb250LXNpemU6MTRweDt9IHAge2ZvbnQtc2l6ZToxMnB4O30gYSB7Y29sb3I6YmxhY2s7fSAubGluZSB7aGVpZ2h0OjFweDtiYWNrZ3JvdW5kLWNvbG9yOiM1MjVENzY7Ym9yZGVyOm5vbmU7fTwvc3R5bGU+PC9oZWFkPjxib2R5PjxoMT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvaDE+PGhyIGNsYXNzPSJsaW5lIiAvPjxwPjxiPlR5cGU8L2I+IFN0YXR1cyBSZXBvcnQ8L3A+PHA+PGI+RGVzY3JpcHRpb248L2I+IFRoZSBvcmlnaW4gc2VydmVyIGRpZCBub3QgZmluZCBhIGN1cnJlbnQgcmVwcmVzZW50YXRpb24gZm9yIHRoZSB0YXJnZXQgcmVzb3VyY2Ugb3IgaXMgbm90IHdpbGxpbmcgdG8gZGlzY2xvc2UgdGhhdCBvbmUgZXhpc3RzLjwvcD48aHIgY2xhc3M9ImxpbmUiIC8+PGgzPkFwYWNoZSBUb21jYXQvOS4wLjcxPC9oMz48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Apache Tomcat 9.0.71",
+  "component": [
+   "apache:tomcat",
+   "9.0.71",
+   "",
+   "/"
+  ],
+  "note": "tomcat:9.0.71, no web application installed: its own 404 page"
+ }
+}

@@ -16,10 +16,12 @@ from sussus.findings.models import (
     REST,
     CheckRun,
     CheckStatus,
+    ComponentSeen,
     Confidence,
     CvssMetric,
     Evidence,
     Finding,
+    ProgramSeen,
     Reference,
 )
 from sussus.plugins.api import (
@@ -36,6 +38,16 @@ from sussus.plugins.api import (
 )
 from sussus.plugins.context import Pointer, Trail
 from sussus.plugins.cvss import base_score
+from sussus.plugins.programs import (
+    PRODUCT_CHECK,
+    Judged,
+    ProgramCheck,
+    as_run,
+    checks_by_site,
+    observations,
+    programs_seen,
+    run_checks,
+)
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -87,17 +99,11 @@ class HostResult:
     notes: list[str] = field(default_factory=list)
     runs: int = 0
     checks: list[CheckRun] = field(default_factory=list)
+    components: list[ComponentSeen] = field(default_factory=list)
+    programs: list[ProgramSeen] = field(default_factory=list)
     # The host stopped answering (circuit breaker): the checks after this
     # point did not run, and the ones before it are kept.
     degraded: bool = False
-
-
-def component_key(component: Component | None) -> str:
-    """``Finding.component``: which product, whatever the version."""
-    if component is None:
-        return ""
-    name = component.name
-    return (name if component.ecosystem == "cpe" else f"{component.ecosystem}:{name}")[:200]
 
 
 def to_finding(
@@ -141,7 +147,7 @@ def to_finding(
         description=meta.description,
         remediation=meta.remediation,
         references=tuple(Reference(url=url) for url in meta.references),
-        component=component_key(obs.component),
+        component="" if obs.component is None else obs.component.key,
         first_seen=now,
         last_seen=now,
     )
@@ -188,6 +194,11 @@ def _settle_earlier_ports(result: HostResult, plugin: Plugin, host: Host, port: 
     ]
 
 
+def _where(plugin: Plugin, host: Host, done: _Round) -> str:
+    where = f"{plugin.meta.id} on {host.address}:{done.service.port}"
+    return f"{where} as {done.site}" if done.site else where
+
+
 def _page(path: str) -> str:
     return path.rstrip("/")
 
@@ -221,6 +232,8 @@ class _Round:
     no_answer: set[str] = field(default_factory=set)
     only_moved: set[str] = field(default_factory=set)  # every answer led to a name
     not_http: set[str] = field(default_factory=set)  # sent no HTTP request
+    silent: int = 0  # consecutive checks without an answer
+    answers: bool | None = None  # the port probe's verdict, asked at most once
 
     def add(self, check: str, trail: Trail) -> None:
         front, at = set[str](), "/"
@@ -332,7 +345,9 @@ def _send_on(result: HostResult, rounds: list[_Round]) -> None:
 
         def judged(to: Pointer, check: str = run.plugin_id) -> int:
             """0 when nobody asked the site, 1 when it gave no answer, 2 when it did."""
-            return {None: 0, "ran": 2}.get(status.get((check, to.port, to.name)), 1)
+            # ``web-product`` asks by every name in the one run.
+            site = "" if check == PRODUCT_CHECK and to.own else to.name
+            return {None: 0, "ran": 2}.get(status.get((check, to.port, site)), 1)
 
         moved = at.moved.get(run.plugin_id, {})
         silent = run.plugin_id in at.no_answer and not at.answered and not at.site
@@ -383,6 +398,12 @@ def _add_round(result: HostResult, second: HostResult, site: str, by_address: _R
         sites = dict.fromkeys((*(before.sites or ("",)), site))
         evidence = kept.evidence.model_copy(update={"request": _requests(kept, before, found)})
         result.findings[i] = kept.model_copy(update={"sites": tuple(sites), "evidence": evidence})
+    read = {(c.port, c.product, c.version, c.plugin_id): c for c in result.components}
+    for part in second.components:
+        key = (part.port, part.product, part.version, part.plugin_id)
+        sites = {} if key not in read else dict.fromkeys(read[key].sites or ("",))
+        read[key] = part.model_copy(update={"sites": (*sites, site)})
+    result.components[:] = read.values()
     result.runs += second.runs
     result.notes += second.notes
     result.checks += second.checks
@@ -403,7 +424,10 @@ class CheckEngine:
         known_sites: Callable[[Host], Iterable[tuple[int, str]]] = lambda host: (),
         on_site: SiteHook = lambda *what: None,
     ) -> None:
-        self._plugins = plugins
+        # web-product goes first: what a transcript of a later check may hold depends on
+        # which program is there (``service.scan``: --record-dir).
+        self._plugins = sorted(plugins, key=lambda p: p.meta.id != PRODUCT_CHECK)
+        self._programs = [p for p in plugins if isinstance(p, ProgramCheck)]
         self._make_context = make_context
         self._nmap = nmap_available
         self._clock = clock
@@ -414,6 +438,28 @@ class CheckEngine:
         self._port_answers = port_answers
         self._known_sites = known_sites  # (port, name): sites an earlier scan asked
         self._on_site = on_site
+
+    def _component(
+        self, host: Host, service: Service, by: Finding, part: Component, result: HostResult
+    ) -> None:
+        result.components.append(
+            ComponentSeen(
+                host=host.address,
+                port=service.port,
+                proto=service.proto,
+                product=part.key,
+                version=part.version,
+                plugin_id=by.plugin_id,
+                label=part.display_name,
+                edition=part.edition,
+                seen_at=part.seen_at,
+            )
+        )
+        if part.version and self._on_component is not None:
+            via = {"via": by.plugin_id, "component": part.key, "hostname": by.hostname}
+            result.findings += [
+                f.model_copy(update=via) for f in self._on_component(host, service, part)
+            ]
 
     async def check_host(self, host: Host) -> HostResult:
         """Run every applicable plugin on every service, one at a time (gentle on the host).
@@ -463,7 +509,9 @@ class CheckEngine:
             plugins = [
                 p
                 for p in self._plugins
-                if p.applies(service) and p.meta.id not in by_address.not_http
+                if p.applies(service)
+                # web-product asked by every name already.
+                and p.meta.id not in {*by_address.not_http, PRODUCT_CHECK}
             ]
             if not plugins:
                 continue
@@ -504,117 +552,182 @@ class CheckEngine:
         answering on the way."""
         done = _Round(service, site)
         rounds.append(done)
+        for plugin in plugins:
+            if plugin.applies(service):
+                await self._check(host, plugin, done, answered, result)
+
+    async def _check(
+        self,
+        host: Host,
+        plugin: Plugin,
+        done: _Round,
+        answered: dict[str, int],
+        result: HostResult,
+    ) -> None:
+        service, site = done.service, done.site
         by_name = (site,) if site else ()
         record = partial(_record, result.checks, host, service, site)
-        silent = 0  # consecutive checks on this port without an answer
-        answers: bool | None = None  # the port probe's verdict, asked at most once
-        for plugin in plugins:
-            if not plugin.applies(service):
-                continue
-            if plugin.meta.id in answered and not site:
-                record(plugin, "ran", _answered_on(answered[plugin.meta.id]))
-                done.not_http.add(plugin.meta.id)
-                continue
-            where = f"{plugin.meta.id} on {host.address}:{service.port}"
-            if site:
-                where += f" as {site}"
-            if "nmap" in plugin.meta.requires and not self._nmap:
-                result.notes.append(f"{where}: not run, needs Nmap")
-                record(plugin, "not_run", "needs Nmap")
-                done.not_http.add(plugin.meta.id)
-                continue
-            handshake_only = plugin.meta.category == "tls"
-            if not handshake_only and answers is None and silent >= SILENT_PORT_LIMIT:
-                answers = (
-                    await self._port_answers(host, service, *by_name)
-                    if self._port_answers is not None
-                    else False
-                )
-            if not handshake_only and answers is False:
-                result.notes.append(f"{where}: no result (port did not answer)")
-                record(plugin, "no_result", NO_ANSWER_DETAIL)
-                done.no_answer.add(plugin.meta.id)
-                continue
-            ctx = self._make_context(host, service, plugin, *by_name)
-            result.runs += 1
-            gap = ""  # what the check could not tell, next to what it found
-            detail = ""  # what a clean run leaves open
-            try:
-                async with asyncio.timeout(self._timeout):
-                    observations = await plugin.run(ctx)
-                # A 503 is an answer, but not the application's (api.NOT_SERVED).
-                gap = getattr(ctx, "http_gap", "")
-                if gap:
-                    result.notes.append(f"{where}: no result ({gap})")
-            except _STOP:
-                raise
-            except HostDegradedError:
-                record(plugin, "no_result", "host stopped answering")
-                raise
-            except NotRun as exc:
-                # Nothing was sent, so this says nothing about the port. No note: it
-                # follows from the engagement, and would be one line per port.
-                result.runs -= 1
-                record(plugin, "not_run", exc.detail)
-                continue
-            except NothingFound as exc:
-                # An answer, and no finding; what the answer leaves open is for the
-                # diff and the correlation, not a gap.
-                if gap := getattr(ctx, "http_gap", ""):
-                    result.notes.append(f"{where}: no result ({gap})")
-                observations, detail = [], exc.detail
-            except NoResult as exc:
-                # The port answered, but the check cannot vouch for "not found".
-                gap = _whole_gap(exc.detail, getattr(ctx, "http_gap", ""))
+        if plugin.meta.id in answered and not site:
+            record(plugin, "ran", _answered_on(answered[plugin.meta.id]))
+            done.not_http.add(plugin.meta.id)
+            return
+        where = _where(plugin, host, done)
+        if "nmap" in plugin.meta.requires and not self._nmap:
+            result.notes.append(f"{where}: not run, needs Nmap")
+            record(plugin, "not_run", "needs Nmap")
+            done.not_http.add(plugin.meta.id)
+            return
+        handshake_only = plugin.meta.category == "tls"
+        if not handshake_only and done.answers is None and done.silent >= SILENT_PORT_LIMIT:
+            done.answers = (
+                await self._port_answers(host, service, *by_name)
+                if self._port_answers is not None
+                else False
+            )
+        if not handshake_only and done.answers is False:
+            result.notes.append(f"{where}: no result (port did not answer)")
+            record(plugin, "no_result", NO_ANSWER_DETAIL)
+            done.no_answer.add(plugin.meta.id)
+            return
+        ctx = self._make_context(host, service, plugin, *by_name)
+        result.runs += 1
+        try:
+            await self._run(host, plugin, done, answered, result, ctx)
+            if plugin.meta.id == PRODUCT_CHECK:
+                await self._check_programs(host, service, ctx, result)
+        finally:
+            if self._on_run is not None:
+                self._on_run(plugin, ctx)
+            done.add(plugin.meta.id, getattr(ctx, "trail", None) or Trail())
+
+    async def _run(
+        self,
+        host: Host,
+        plugin: Plugin,
+        done: _Round,
+        answered: dict[str, int],
+        result: HostResult,
+        ctx: ProbeContext,
+    ) -> None:
+        service = done.service
+        record = partial(_record, result.checks, host, service, done.site)
+        where = _where(plugin, host, done)
+        gap = ""  # what the check could not tell, next to what it found
+        detail = ""  # what a clean run leaves open
+        try:
+            async with asyncio.timeout(self._timeout):
+                observations = await plugin.run(ctx)
+            # A 503 is an answer, but not the application's (api.NOT_SERVED).
+            gap = getattr(ctx, "http_gap", "")
+            if gap:
                 result.notes.append(f"{where}: no result ({gap})")
-                observations = list(exc.observations)
-            except (OSError, TimeoutError) as exc:
-                # Refused, reset, timed out, TLS failed: the check got no answer.
-                result.notes.append(f"{where}: no result ({type(exc).__name__})")
-                record(plugin, "no_result", type(exc).__name__)
-                done.no_answer.add(plugin.meta.id)
-                silent += 0 if handshake_only else 1
-                continue
-            except Exception as exc:
-                # A bug in the plugin, or an answer it could not handle. Visible,
-                # but one broken check must not stop the others.
-                result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
+        except _STOP:
+            raise
+        except HostDegradedError:
+            record(plugin, "no_result", "host stopped answering")
+            raise
+        except NotRun as exc:
+            # Nothing was sent, so this says nothing about the port. No note: it
+            # follows from the engagement, and would be one line per port.
+            result.runs -= 1
+            record(plugin, "not_run", exc.detail)
+            return
+        except NothingFound as exc:
+            # An answer, and no finding; what the answer leaves open is for the
+            # diff and the correlation, not a gap.
+            if gap := getattr(ctx, "http_gap", ""):
+                result.notes.append(f"{where}: no result ({gap})")
+            observations, detail = [], exc.detail
+        except NoResult as exc:
+            # The port answered, but the check cannot vouch for "not found".
+            gap = _whole_gap(exc.detail, getattr(ctx, "http_gap", ""))
+            result.notes.append(f"{where}: no result ({gap})")
+            observations = list(exc.observations)
+        except (OSError, TimeoutError) as exc:
+            # Refused, reset, timed out, TLS failed: the check got no answer.
+            result.notes.append(f"{where}: no result ({type(exc).__name__})")
+            record(plugin, "no_result", type(exc).__name__)
+            done.no_answer.add(plugin.meta.id)
+            done.silent += 0 if plugin.meta.category == "tls" else 1
+            return
+        except Exception as exc:
+            # A bug in the plugin, or an answer it could not handle. Visible,
+            # but one broken check must not stop the others.
+            result.notes.append(f"{where}: plugin error ({type(exc).__name__})")
+            log.warning("plugin_error", check=where, error=repr(exc)[:300])
+            record(plugin, "error", type(exc).__name__)
+            done.silent = 0  # it got an answer, one it could not read
+            return
+        done.silent = 0
+        failed = False
+        for obs in observations[:MAX_OBSERVATIONS]:
+            try:
+                finding = to_finding(plugin, host, service, obs, self._clock(), ctx.hostname)
+            except ValueError as exc:  # e.g. an invalid CVSS vector in the observation
+                result.notes.append(f"{where}: plugin error (ValueError)")
                 log.warning("plugin_error", check=where, error=repr(exc)[:300])
-                record(plugin, "error", type(exc).__name__)
-                silent = 0  # it got an answer, one it could not read
+                failed = True
                 continue
-            finally:
-                if self._on_run is not None:
-                    self._on_run(plugin, ctx)
-                trail: Trail = getattr(ctx, "trail", None) or Trail()
-                done.add(plugin.meta.id, trail)
-            silent = 0
-            failed = False
-            for obs in observations[:MAX_OBSERVATIONS]:
-                try:
-                    finding = to_finding(plugin, host, service, obs, self._clock(), ctx.hostname)
-                except ValueError as exc:  # e.g. an invalid CVSS vector in the observation
-                    result.notes.append(f"{where}: plugin error (ValueError)")
-                    log.warning("plugin_error", check=where, error=repr(exc)[:300])
-                    failed = True
-                    continue
-                result.findings.append(finding)
-                if obs.component is not None and self._on_component is not None:
-                    via = {
-                        "via": plugin.meta.id,
-                        "component": finding.component,
-                        "hostname": finding.hostname,
-                    }
-                    result.findings += [
-                        f.model_copy(update=via)
-                        for f in self._on_component(host, service, obs.component)
-                    ]
-            # An observation that could not become a finding is a result lost:
-            # the check cannot vouch for "nothing found".
-            if failed:
-                record(plugin, "error", "ValueError")
+            result.findings.append(finding)
+            for part in (obs.component, *obs.parts):
+                if part is not None:
+                    self._component(host, service, finding, part, result)
+        # An observation that could not become a finding is a result lost:
+        # the check cannot vouch for "nothing found".
+        if failed:
+            record(plugin, "error", "ValueError")
+            return
+        if plugin.meta.per_host and not gap:
+            answered[plugin.meta.id] = service.port
+            _settle_earlier_ports(result, plugin, host, service.port)
+        record(plugin, "no_result" if gap else "ran", gap or detail)
+
+    async def _check_programs(
+        self, host: Host, service: Service, ctx: ProbeContext, result: HostResult
+    ) -> None:
+        """The checks of the programs ``web-product`` recognised on the service, on the
+        pages it fetched (``plugins/programs.py``). What was judged before the host stopped
+        answering is kept."""
+        judged: list[Judged] = []
+        try:
+            async with asyncio.timeout(self._timeout):
+                await run_checks(self._programs, ctx.visit, ctx.for_check, judged)
+        except TimeoutError:
+            result.notes.append(f"program checks on {host.address}:{service.port}: timed out")
+        finally:
+            self._programs_seen(host, service, ctx, judged, result)
+
+    def _programs_seen(
+        self,
+        host: Host,
+        service: Service,
+        ctx: ProbeContext,
+        judged: list[Judged],
+        result: HostResult,
+    ) -> None:
+        where = f"{host.address}:{service.port}"
+        for check, sites, obs in observations(judged):
+            name = next((site for site in sites if site), None)
+            finding = to_finding(check, host, service, obs, self._clock(), name)
+            update = {"via": PRODUCT_CHECK, "sites": sites}
+            result.findings.append(finding.model_copy(update=update))
+        by_site = checks_by_site(judged)
+        # A check that was not reached is a gap: the host stopped answering, or time ran out.
+        expected: dict[ProgramCheck, list[Judged | None]] = {}
+        for site in ctx.visit.sites:
+            for program in site.programs:
+                got = by_site.get((id(site), program.name), {})
+                for check in self._programs:
+                    if check.spec.program == program.name:
+                        expected.setdefault(check, []).append(got.get(check.meta.id))
+            result.programs += programs_seen(
+                host.address, service.port, service.proto, site, by_site, self._programs
+            )
+        for check, results in expected.items():
+            status, detail = as_run(results)
+            if status == "not_applicable":
                 continue
-            if plugin.meta.per_host and not gap:
-                answered[plugin.meta.id] = service.port
-                _settle_earlier_ports(result, plugin, host, service.port)
-            record(plugin, "no_result" if gap else "ran", gap or detail)
+            result.runs += 1
+            _record(result.checks, host, service, "", check, status, detail)
+            if status in ("no_result", "error"):
+                result.notes.append(f"{check.meta.id} on {where}: {status} ({detail})")

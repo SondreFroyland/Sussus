@@ -164,7 +164,7 @@ class Frontier:
             return "other_origin"
         if not inside(url, target.origin, target.base_path):
             return "outside_base"
-        reason = deny_reason(url, target.exclude)
+        reason = deny_reason(url, target.exclude, target.base_path)
         if reason is not None:
             return reason
         if skipped_extension(url):
@@ -182,7 +182,7 @@ class Frontier:
         write a heap dump). A refusal is counted and audited like a link's."""
         if url.origin != self.target.origin or url in self.seen:
             return False
-        reason = deny_reason(url, self.target.exclude)
+        reason = deny_reason(url, self.target.exclude, self.target.base_path)
         if reason is not None:
             self.seen.add(url)
             self._skip(url, reason)

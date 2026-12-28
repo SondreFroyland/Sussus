@@ -269,6 +269,10 @@ def mark_run(path: Path, when: datetime, scan_id: str | None) -> None:
 # -- the checks of every run --------------------------------------------------------
 
 
+# `add` refuses a name that exists.
+_AGAIN = "it again: sussus schedule remove, then sussus schedule add"
+
+
 def refusal(
     schedule: Schedule,
     *,
@@ -282,17 +286,20 @@ def refusal(
     if now >= schedule.expires:
         return (
             f"the schedule expired on {schedule.expires.isoformat(timespec='minutes')}: confirm "
-            "it again with sussus schedule add"
+            + _AGAIN
         )
     if engagement_sha256 != schedule.engagement_sha256:
         return (
             "the engagement file changed since the schedule was confirmed: check it and confirm "
-            "the schedule again with sussus schedule add"
+            + _AGAIN
         )
     if profile_hash is None:
         return f"profile {schedule.profile!r} no longer exists"
     if profile_hash != schedule.profile_sha256:
-        return f"profile {schedule.profile!r} changed since the schedule was confirmed"
+        return (
+            f"profile {schedule.profile!r} changed since the schedule was confirmed, in its file "
+            "or with a new version of Sussus (sussus profiles show): check it and confirm " + _AGAIN
+        )
     if window_state != "open":
         return f"the engagement's time window is '{window_state}'"
     if schedule.window.remaining(now.astimezone()) is None:

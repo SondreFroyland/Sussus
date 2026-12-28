@@ -1,0 +1,193 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.16",
+ "hostnames": [],
+ "service": {
+  "port": 8111,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.16:8111/",
+    "status": 401,
+    "headers": [
+     [
+      "teamcity-node-id",
+      "MAIN_SERVER"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"TeamCity\""
+     ],
+     [
+      "www-authenticate",
+      "Bearer realm=\"TeamCity\""
+     ],
+     [
+      "set-cookie",
+      "TCSESSIONID=removed; Path=/; HttpOnly"
+     ],
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/plain;charset=UTF-8"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:05:02 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "VGhlcmUgaXMgbm8gYWRtaW5pc3RyYXRvciBhY2NvdW50IG9uIHRoZSBzZXJ2ZXIKVG8gbG9naW4gbWFudWFsbHkgZ28gdG8gIi9sb2dpbi5odG1sIiBwYWdl",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.16:8111/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "teamcity-node-id",
+      "MAIN_SERVER"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "etag",
+      "W/\"5430-1675415012000\""
+     ],
+     [
+      "last-modified",
+      "Fri, 03 Feb 2023 09:03:32 GMT"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-type",
+      "image/x-icon"
+     ],
+     [
+      "content-length",
+      "5430"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:05:02 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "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",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/login.html",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.16:8111/login.html",
+    "status": 302,
+    "headers": [
+     [
+      "teamcity-node-id",
+      "MAIN_SERVER"
+     ],
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "set-cookie",
+      "TCSESSIONID=removed; Path=/; HttpOnly"
+     ],
+     [
+      "location",
+      "/setupAdmin.html?init=1"
+     ],
+     [
+      "content-language",
+      "en-US"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:05:02 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "TeamCity",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "teamcity-guest-login": "not_applicable",
+    "teamcity-registration-open": "not_applicable",
+    "teamcity-setup-open": "setup"
+   }
+  },
+  "note": "TeamCity 2022.10.2 after its first start, no administrator made yet"
+ }
+}

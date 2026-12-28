@@ -1,0 +1,122 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.148",
+ "hostnames": [],
+ "service": {
+  "port": 8086,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.148:8086/",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.148:8086/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "InfluxDB 1.8.10",
+  "component": [
+   "influxdata:influxdb",
+   "1.8.10",
+   "",
+   "/"
+  ],
+  "note": "influxdb:1.8"
+ }
+}

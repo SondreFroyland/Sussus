@@ -1,0 +1,114 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.13",
+ "hostnames": [],
+ "service": {
+  "port": 8200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8200/",
+    "status": 404,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:42:02 GMT"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.13:8200/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:42:02 GMT"
+     ],
+     [
+      "content-length",
+      "14"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJlcnJvcnMiOltdfQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": []
+  },
+  "checks": {},
+  "note": "OpenBao 2.7.4 with its web page off (the setting it has when nothing is said), never initialised: not recognised"
+ }
+}

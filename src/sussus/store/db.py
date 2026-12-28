@@ -16,25 +16,26 @@ Permissions
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Host
-from sussus.findings.models import CheckRun, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen
 from sussus.findings.verdict import LEVELS, Level
 
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
-# older database opens and is upgraded in place. Scans made before an upgrade lack
-# the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 7
+# older database opens and is upgraded in place (``_NEW_COLUMNS`` for a table that grew).
+# Scans made before an upgrade lack the new data; reports say so instead of guessing.
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -99,7 +100,7 @@ CREATE TABLE IF NOT EXISTS check_runs (
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
 );
 
--- Schema 7. A check asked by a name of the host (``site``), and where answers sent a check
+-- Schema 10. A check asked by a name of the host (``site``), and where answers sent a check
 -- (``moved_to``, path -> site; ``site`` is empty for one asked by address, which is in
 -- ``check_runs`` as well).
 CREATE TABLE IF NOT EXISTS site_runs (
@@ -152,6 +153,12 @@ CREATE TABLE IF NOT EXISTS triage (
     operator TEXT NOT NULL,
     decided_at TEXT NOT NULL
 );
+-- Schema 8. The names a decision about a weakness of a web program was made for.
+CREATE TABLE IF NOT EXISTS triage_sites (
+    finding_id TEXT NOT NULL,
+    site TEXT NOT NULL,  -- "" is by address
+    PRIMARY KEY (finding_id, site)
+);
 
 -- Schema 5. Authenticated SSH (docs/ssh-auth-scanning.md 8.1): one row per host
 -- the SSH stage handled, logged in or not (status). The data is the parsed
@@ -176,7 +183,69 @@ CREATE TABLE IF NOT EXISTS host_verdicts (
     decided_at TEXT NOT NULL,
     PRIMARY KEY (scan_id, host)
 );
+
+-- Schema 7. The products the checks recognised on a service, in the version they
+-- read there ('' when only the product was recognised). ``diff`` closes a version
+-- match only when a version of the same product was read again.
+CREATE TABLE IF NOT EXISTS components (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,  -- 0 for a check without a port
+    product TEXT NOT NULL,  -- CPE vendor:product, or npm:<package>
+    version TEXT NOT NULL,
+    plugin_id TEXT NOT NULL,
+    -- Schema 9, for matching the scan again later.
+    label TEXT NOT NULL DEFAULT '',
+    edition TEXT NOT NULL DEFAULT '',
+    seen_at TEXT NOT NULL DEFAULT '',
+    sites TEXT NOT NULL DEFAULT '',  -- schema 10: a JSON list; '' at the address only
+    PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
+);
+
+-- Schema 9. How urgent each vulnerability of a finding was when it was told, by the scan
+-- (why "scan") or by ``sussus watch`` afterwards: {"serious": ["CVE-...", ...], ...}.
+CREATE TABLE IF NOT EXISTS finding_steps (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    finding_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    why TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    PRIMARY KEY (scan_id, finding_id, at, why)
+);
+-- Schema 9. What ``sussus watch`` found on a scan's data after it, as it was the last time
+-- it held (JSON); the scan's own findings are never changed.
+CREATE TABLE IF NOT EXISTS watch_findings (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    finding_id TEXT NOT NULL,
+    found_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    gone_at TEXT,  -- the data no longer says it: rejected, or its versions corrected
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, finding_id)
+);
+CREATE TABLE IF NOT EXISTS watch_runs (
+    at TEXT PRIMARY KEY,
+    data TEXT NOT NULL  -- JSON object
+);
+
+-- Schema 8. What a web service showed under each name it was asked by (site; '' by
+-- address): the program recognised there ('' for none), the status of its start page and
+-- what each check of that program answered. ``diff`` and the report's Access column read it.
+CREATE TABLE IF NOT EXISTS web_programs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    site TEXT NOT NULL,
+    program TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (scan_id, host, proto, port, site, program)
+);
 """
+
+# Columns a table got after its first version; all of them text, empty when unknown.
+_NEW_COLUMNS = {"components": ("label", "edition", "seen_at", "sites")}
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
 type TaskStatus = Literal["pending", "done", "skipped", "failed"]
@@ -201,6 +270,7 @@ class TaskRecord:
     key: str
     status: str
     detail: str
+    updated_at: str = ""
 
 
 type TriageState = Literal["accepted_risk", "false_positive"]
@@ -213,6 +283,10 @@ class TriageRecord:
     It follows the finding id alone. A host that changes address, or a version
     match whose discriminator changes, is a different finding and needs a new
     decision: the alternative would be guessing that two findings are the same.
+
+    A weakness of a web program lists the names it was seen under (``Finding.sites``).
+    Two servers of one program can share such a finding, so a decision holds only while
+    every name was there when it was made: accepting one must not hide the other.
     """
 
     finding_id: str
@@ -221,6 +295,10 @@ class TriageRecord:
     until: str | None  # inclusive UTC date (YYYY-MM-DD); None: no expiry
     operator: str
     decided_at: str
+    sites: tuple[str, ...] = ()  # ``Finding.sites`` when it was made; "" is by address
+
+    def covers(self, sites: Iterable[str]) -> bool:
+        return not self.sites or set(sites) <= set(self.sites)
 
     def active(self, on: date) -> bool:
         """Whether the decision still holds on ``on`` (the expiry day included)."""
@@ -233,8 +311,34 @@ class TriageRecord:
             # un-suppress a finding behind the operator's back, nor crash here.
             return True
 
+    def record(self) -> dict[str, Any]:
+        """JSON-native form, for the reports and the diff."""
+        return dataclasses.asdict(self) | {"sites": list(self.sites)}
+
     def replace(self, **changes: object) -> TriageRecord:
         return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
+
+
+def decision_on(finding: Finding, triage: Mapping[str, TriageRecord]) -> TriageRecord | None:
+    """The decision that holds on ``finding`` as it was seen, if any."""
+    record = triage.get(finding.id)
+    return record if record is not None and record.covers(finding.sites) else None
+
+
+@dataclass(frozen=True, slots=True)
+class StepsRecord:
+    finding_id: str
+    at: str
+    why: str
+    steps: dict[str, list[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class WatchFinding:
+    finding_id: str
+    found_at: str
+    updated_at: str
+    data: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +366,7 @@ class EngagementStore:
         file is missing or not a store.
         """
         store = cls.__new__(cls)
+        store._in_whole = False
         if not path.is_file():
             raise sqlite3.OperationalError(f"no engagement store at {path}")
         store._db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
@@ -279,10 +384,21 @@ class EngagementStore:
             # that does not exist yet would end up 0644. Create the target here.
             if path.is_symlink() and not path.exists():
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+        self._in_whole = False  # inside ``whole()``
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
+        # Another process can open the same older store at this moment (a daily comparison
+        # and the web UI): only one of them may add the columns.
+        self._db.execute("BEGIN IMMEDIATE")
+        for table, columns in _NEW_COLUMNS.items():
+            held = {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}
+            for name in columns:
+                if name not in held:
+                    self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"
+                    )
         self._db.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -448,11 +564,14 @@ class EngagementStore:
             "WHERE scan_id = ? ORDER BY host, proto, port, plugin_id",
             (scan_id,),
         ).fetchall()
-        named = self._db.execute(
-            "SELECT host, port, plugin_id, site, status, detail, moved_to FROM site_runs "
-            "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
-            (scan_id,),
-        ).fetchall()
+        named: list[Any] = []
+        # A store opened read-only can be from before schema 10.
+        if self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'site_runs'").fetchone():
+            named = self._db.execute(
+                "SELECT host, port, plugin_id, site, status, detail, moved_to FROM site_runs "
+                "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
+                (scan_id,),
+            ).fetchall()
         moved = {(h, port, i): json.loads(to) for h, port, i, site, _, _, to in named if not site}
         return [
             CheckRun(
@@ -478,6 +597,66 @@ class EngagementStore:
             for h, port, i, site, s, d, to in named
             if site
         ]
+
+    def save_components(self, scan_id: str, seen: Iterable[ComponentSeen]) -> None:
+        self._db.executemany(
+            "INSERT OR REPLACE INTO components"
+            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at,"
+            " sites) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    *(scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id),
+                    *(c.label, c.edition, c.seen_at, json.dumps(c.sites) if c.sites else ""),
+                )
+                for c in seen
+            ],
+        )
+        self._db.commit()
+
+    def components(self, scan_id: str) -> list[ComponentSeen]:
+        """The products recognised; none for a scan made before schema 7."""
+        columns = ["host", "proto", "port", "product", "version", "plugin_id"]
+        # A store opened read-only can be from before schema 7 (no table) or 9 and 10 (fewer
+        # columns).
+        held = {row[1] for row in self._db.execute("PRAGMA table_info(components)")}
+        columns += [name for name in _NEW_COLUMNS["components"] if name in held]
+        if not held:
+            return []
+        rows = self._db.execute(
+            f"SELECT {', '.join(columns)} FROM components WHERE scan_id = ? "  # noqa: S608
+            "ORDER BY host, proto, port, product, version, plugin_id",
+            (scan_id,),
+        )
+        seen = (dict(zip(columns, row, strict=True)) for row in rows.fetchall())
+        return [
+            ComponentSeen.model_validate(
+                {**s, "port": s["port"] or None, "sites": json.loads(s.get("sites") or "[]")}
+            )
+            for s in seen
+        ]
+
+    def save_programs(self, scan_id: str, seen: Iterable[ProgramSeen]) -> None:
+        self._db.executemany(
+            "INSERT OR REPLACE INTO web_programs"
+            " (scan_id, host, proto, port, site, program, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (scan_id, p.host, p.proto, p.port, p.site, p.program, p.model_dump_json())
+                for p in seen
+            ],
+        )
+        self._db.commit()
+
+    def programs(self, scan_id: str) -> list[ProgramSeen]:
+        """What each web service showed; nothing for a scan made before schema 8."""
+        try:
+            rows = self._db.execute(
+                "SELECT data FROM web_programs WHERE scan_id = ?"
+                " ORDER BY host, proto, port, site, program",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # opened read-only, before schema 8
+        return [ProgramSeen.model_validate_json(row[0]) for row in rows]
 
     def first_seen(
         self, finding_ids: Iterable[str], *, other: Callable[[Finding], object] | None = None
@@ -512,7 +691,25 @@ class EngagementStore:
         ):
             if key in wanted:
                 out[key] = (host, port, plugin_id)
+        # What ``sussus watch`` found after a scan is no finding of a scan.
+        for key in wanted - out.keys():
+            row = self._db.execute(
+                "SELECT data FROM watch_findings WHERE finding_id = ? ORDER BY updated_at DESC",
+                (key,),
+            ).fetchone()
+            if row is not None:
+                found = Finding.model_validate(json.loads(row[0])["finding"])
+                out[key] = (found.host, found.port, found.plugin_id)
         return out
+
+    def finding_sites(self, finding_id: str) -> tuple[str, ...]:
+        """The names a finding was seen under in the latest scan that has it."""
+        row = self._db.execute(
+            "SELECT f.data FROM findings f JOIN scans s ON s.id = f.scan_id "
+            "WHERE f.id = ? ORDER BY s.started_at DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+        return Finding.model_validate_json(row[0]).sites if row else ()
 
     def set_triage(self, record: TriageRecord) -> None:
         """Store (or replace) the decision about one finding."""
@@ -528,10 +725,16 @@ class EngagementStore:
                 record.decided_at,
             ),
         )
+        self._db.execute("DELETE FROM triage_sites WHERE finding_id = ?", (record.finding_id,))
+        self._db.executemany(
+            "INSERT INTO triage_sites VALUES (?, ?)",
+            [(record.finding_id, site) for site in sorted(set(record.sites))],
+        )
         self._db.commit()
 
     def clear_triage(self, finding_id: str) -> bool:
         """Remove the decision about one finding. False: there was none."""
+        self._db.execute("DELETE FROM triage_sites WHERE finding_id = ?", (finding_id,))
         cursor = self._db.execute("DELETE FROM triage WHERE finding_id = ?", (finding_id,))
         self._db.commit()
         return cursor.rowcount > 0
@@ -544,11 +747,144 @@ class EngagementStore:
             ).fetchall()
         except sqlite3.OperationalError:
             return {}  # a store opened read-only that predates schema 4
-        return {row[0]: TriageRecord(*row) for row in rows}
+        sites: dict[str, list[str]] = {}
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 8
+            for finding_id, site in self._db.execute(
+                "SELECT finding_id, site FROM triage_sites ORDER BY site"
+            ):
+                sites.setdefault(finding_id, []).append(site)
+        decided = (TriageRecord(*row) for row in rows)
+        return {
+            one.finding_id: one.replace(sites=tuple(sites.get(one.finding_id, ())))
+            for one in decided
+        }
 
     def active_triage(self, on: date) -> dict[str, TriageRecord]:
         """The decisions that still hold on ``on``; an expired one changes nothing."""
         return {key: record for key, record in self.triage().items() if record.active(on)}
+
+    @contextlib.contextmanager
+    def whole(self) -> Iterator[None]:
+        """What a comparison keeps, all of it or nothing, while no other process writes."""
+        self._db.execute("BEGIN IMMEDIATE")
+        self._in_whole = True
+        try:
+            yield
+        except BaseException:
+            self._db.rollback()
+            raise
+        else:
+            self._db.commit()
+        finally:
+            self._in_whole = False
+
+    def _commit(self) -> None:
+        if not self._in_whole:
+            self._db.commit()
+
+    def save_steps(
+        self, scan_id: str, why: str, at: str, steps: Mapping[str, Mapping[str, Sequence[str]]]
+    ) -> None:
+        """What was told about each finding (``watch/steps.py``), by finding id."""
+        self._db.executemany(
+            "INSERT OR REPLACE INTO finding_steps VALUES (?, ?, ?, ?, ?)",
+            [(scan_id, key, at, why, json.dumps(told)) for key, told in steps.items()],
+        )
+        self._commit()
+
+    def steps(self, scan_id: str) -> list[StepsRecord]:
+        """Oldest first; empty before schema 9."""
+        try:
+            rows = self._db.execute(
+                "SELECT finding_id, at, why, steps FROM finding_steps WHERE scan_id = ? "
+                "ORDER BY at, finding_id",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [StepsRecord(key, at, why, json.loads(steps)) for key, at, why, steps in rows]
+
+    def save_watch_finding(
+        self, scan_id: str, finding_id: str, at: str, data: Mapping[str, Any]
+    ) -> None:
+        """A finding that the data of ``at`` gives and the scan did not have."""
+        self._db.execute(
+            "INSERT INTO watch_findings VALUES (?, ?, ?, ?, NULL, ?) "
+            "ON CONFLICT (scan_id, finding_id) DO UPDATE SET "
+            "found_at = CASE WHEN gone_at IS NULL THEN found_at ELSE excluded.found_at END, "
+            "updated_at = excluded.updated_at, gone_at = NULL, data = excluded.data",
+            (scan_id, finding_id, at, at, json.dumps(data, ensure_ascii=False)),
+        )
+        self._commit()
+
+    def end_watch_finding(self, scan_id: str, finding_id: str, at: str) -> None:
+        self._db.execute(
+            "UPDATE watch_findings SET gone_at = ? WHERE scan_id = ? AND finding_id = ? "
+            "AND gone_at IS NULL",
+            (at, scan_id, finding_id),
+        )
+        self._commit()
+
+    def watch_findings(self, scan_id: str) -> list[WatchFinding]:
+        """Those that still hold; empty before schema 9."""
+        try:
+            rows = self._db.execute(
+                "SELECT finding_id, found_at, updated_at, data FROM watch_findings "
+                "WHERE scan_id = ? AND gone_at IS NULL ORDER BY finding_id",
+                (scan_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [WatchFinding(key, found, at, json.loads(data)) for key, found, at, data in rows]
+
+    def watch_told(self) -> dict[str, list[str]]:
+        """Every time ``sussus watch`` told about each finding, oldest first. Not what it only
+        counted, of a scan without a database (``first``)."""
+        told: dict[str, list[str]] = {}
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 9
+            for finding_id, at in self._db.execute(
+                "SELECT finding_id, at FROM finding_steps "
+                "WHERE why NOT IN ('scan', 'decided', 'first') ORDER BY at"
+            ):
+                told.setdefault(finding_id, []).append(at)
+        return told
+
+    def watch_found(self, finding_id: str) -> bool:
+        """Whether ``sussus watch`` found this one after a scan."""
+        query = "SELECT 1 FROM watch_findings WHERE finding_id = ? LIMIT 1"
+        return self._db.execute(query, (finding_id,)).fetchone() is not None
+
+    def save_watch_run(self, at: str, data: Mapping[str, Any]) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO watch_runs VALUES (?, ?)",
+            (at, json.dumps(data, ensure_ascii=False)),
+        )
+        self._commit()
+
+    def last_watch_run(self) -> tuple[str, dict[str, Any]] | None:
+        """When this engagement was last compared, and with what; None: never."""
+        try:
+            row = self._db.execute(
+                "SELECT at, data FROM watch_runs ORDER BY at DESC LIMIT 1"
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        return None if row is None else (row[0], json.loads(row[1]))
+
+    def watched_scans(self) -> dict[str, str]:
+        """When each scan was last compared, whatever came of it. A comparison with an empty
+        database, after a first sync that failed, is none."""
+        try:
+            return dict(
+                self._db.execute(
+                    "SELECT scan.key, MAX(run.at) FROM watch_runs AS run, "
+                    "json_each(run.data, '$.scans') AS scan WHERE EXISTS (SELECT 1 FROM "
+                    "json_each(run.data, '$.sources') AS source WHERE source.value > '') "
+                    "GROUP BY scan.key"
+                ).fetchall()
+            )
+        except sqlite3.OperationalError:
+            return {}
 
     def set_verdict(self, record: VerdictRecord) -> None:
         """Store (or replace) the operator's level for one host of one scan."""
@@ -676,7 +1012,7 @@ class EngagementStore:
         ]
 
     def tasks(self, scan_id: str, status: TaskStatus | None = None) -> list[TaskRecord]:
-        query = "SELECT target, stage, key, status, detail FROM tasks WHERE scan_id = ?"
+        query = "SELECT target, stage, key, status, detail, updated_at FROM tasks WHERE scan_id = ?"
         params: tuple[str, ...] = (scan_id,)
         if status is not None:
             query += " AND status = ?"

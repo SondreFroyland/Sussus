@@ -1,0 +1,138 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.86",
+ "hostname": null,
+ "service": {
+  "port": 8200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "no Nmap version match (Nmap name: trivnet1)",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.86:8200/",
+    "status": 200,
+    "headers": [
+     [
+      "content-length",
+      "1849"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:13:49 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "cache-control",
+      "no-store, must-revalidate, no-cache"
+     ],
+     [
+      "etag",
+      "\"1dd80f696206c39\""
+     ],
+     [
+      "last-modified",
+      "Mon, 30 Nov 2026 18:14:06 GMT"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9XM0MvL0RURCBIVE1MIDQuMDEvL0VOIiAiaHR0cDovL3d3dy53My5vcmcvVFIvaHRtbDQvc3RyaWN0LmR0ZCI+CjxodG1sPgo8aGVhZD4KPG1ldGEgaHR0cC1lcXVpdj0iQ29udGVudC1UeXBlIiBjb250ZW50PSJ0ZXh0L2h0bWw7IGNoYXJzZXQ9dXRmLTgiIC8+CjxtZXRhIGh0dHAtZXF1aXY9IlgtVUEtQ29tcGF0aWJsZSIgY29udGVudD0iSUU9OSIgLz4KPHRpdGxlPkJhY2t1cDwvdGl0bGU+Cgo8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCI+CiAgICBmdW5jdGlvbiBwYXJzZUNvb2tpZXMoKXsKCiAgICAgICAgdmFyIGNvb2tpZXN0cmluZ3MgPSBkb2N1bWVudC5jb29raWUuc3BsaXQoJzsgJyk7CiAgICAgICAgdmFyIGNvb2tpZXMgPSB7fTsKCiAgICAgICAgZm9yKHZhciBpPWNvb2tpZXN0cmluZ3MubGVuZ3RoLTE7IGk+PTA7IGktLSl7CiAgICAgICAgICAgdmFyIHBhcnRzID0gY29va2llc3RyaW5nc1tpXS5zcGxpdCgnPScpOwogICAgICAgICAgIGNvb2tpZXNbcGFydHNbMF1dID0gcGFydHNbMV07CiAgICAgICAgfQoKICAgICAgICByZXR1cm4gY29va2llczsKICAgIH0KCiAgICBmdW5jdGlvbiBzZXRDb29raWVBbmRSdW4odGhlbWUpIHsKICAgICAgICB2YXIgZCA9IG5ldyBEYXRlKCk7CiAgICAgICAgZC5zZXRUaW1lKGQuZ2V0VGltZSgpICsgKDkwKjI0KjYwKjYwKjEwMDApKTsKCiAgICAgICAgZG9jdW1lbnQuY29va2llID0gJ2RlZmF1bHQtY2xpZW50PScgKyB0aGVtZSAgKyAnOyBleHBpcmVzPScgKyBkLnRvVVRDU3RyaW5nKCkgKyAnOyBwYXRoPS8nOwoKICAgICAgICAvLyBNYWtlIGFuIGFic29sdXRlIHBhdGggcmVkaXJlY3QsIGFzIHJlbGF0aXZlIHJlZGlyZWN0cyBicmVhayBpZiB0aGUgcG9ydCBpcyBub24tc3RhbmRhcmQKICAgICAgICB2YXIgcGF0aCA9IHdpbmRvdy5sb2NhdGlvbi5wYXRobmFtZTsKICAgICAgICAKICAgICAgICBpZiAocGF0aC5sYXN0SW5kZXhPZignLmh0bWwnKSAhPT0gLTEgJiYgcGF0aC5sYXN0SW5kZXhPZignLmh0bWwnKSA9PSBwYXRoLmxlbmd0aCAtICcuaHRtbCcubGVuZ3RoKQogICAgICAgICAgICBwYXRoID0gcGF0aC5zdWJzdHIoMCwgcGF0aC5sYXN0SW5kZXhPZignLycpKTsKICAgICAgICAKICAgICAgICBpZiAocGF0aC5sYXN0SW5kZXhPZignLycpICsgMSAhPSBwYXRoLmxlbmd0aCkKICAgICAgICAgICAgcGF0aCA9IHBhdGggKyAnLyc7CgogICAgICAgIHBhdGggKz0gdGhlbWUgKycvaW5kZXguaHRtbCc7CiAgICAgICAgd2luZG93LmxvY2F0aW9uLnJlcGxhY2UocGF0aCk7CiAgICB9CgogICAgdmFyIHRoZW1lID0gcGFyc2VDb29raWVzKClbJ2RlZmF1bHQtY2xpZW50J107CiAgICBpZiAoKHRoZW1lIHx8ICcnKS50cmltKCkubGVuZ3RoID09IDApCiAgICAgICAgdGhlbWUgPSAnbmdjbGllbnQnOwogICAgCiAgICBzZXRDb29raWVBbmRSdW4odGhlbWUpOyAvLyBSZWZyZXNoCgo8L3NjcmlwdD4KCiAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSJvZW0vcm9vdC9pbmRleC9vZW0uanM/dj0yLjQuMS4yIiA+PC9zY3JpcHQ+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIHR5cGU9InRleHQvY3NzIiBocmVmPSJvZW0vcm9vdC9pbmRleC9vZW0uY3NzP3Y9Mi40LjEuMiIgLz4KCjwvaGVhZD4KCjxib2R5Pgo8bm9zY3JpcHQ+CiAgICA8cD5EdXBsaWNhdGkgd2ViIFVJIHJlbGllcyBvbiBKYXZhU2NyaXB0PC9wPgogICAgPHA+UGxlYXNlIGVuYWJsZSBzY3JpcHRpbmcgb24gdGhpcyBwYWdlIG9yIHR1cm4gb2ZmIHNjcmlwdCBibG9ja2VycyBpbiB5b3VyIGJyb3dzZXIuPC9wPgo8L25vc2NyaXB0PgoKPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.86:8200/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "content-length",
+      "1150"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "image/x-icon"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:13:49 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "cache-control",
+      "public, max-age=604800"
+     ],
+     [
+      "etag",
+      "\"1dd80f696206f7e\""
+     ],
+     [
+      "last-modified",
+      "Mon, 30 Nov 2026 18:14:06 GMT"
+     ]
+    ],
+    "body": "AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAAAQAABMLAAATCwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANyxZQTdsWUn3bFlN92xZTfdsWU33bFlN92xZR3GpWoA3LFlAt2xZRHdsWUU3bFlFtyxZQ7bsGUA3LBlAAAAAADdsWVK3bFls92xZaHdsWWh3bFlod2xZaTdsWWu3bFlG92xZT3dsWWH3bFleN2xZXvdsWWG3bFlHN2xZQAAAAAA3bFled2xZXbYrmYB3LBlBdywZQXcsGUK3bFlnt2xZTLdsWVZ3bFlQN+yZADgsmQA3bFlZt2xZTTdsWUAAAAAAN2xZXrdsWV03bFlAAAAAADcsGUA27BlAd2xZUPdsWVX3bFldt2xZW3dsWVR3bFlUd2xZYHdsWVq3bFlLdyxZQLdsWV63bFldN2xZQAAAAAA3bFlAN2xZQ/dsWWr3bFlzt2xZcTdsWXF3bFlx92xZcfdsWXG3bFlyN2xZc3dsWVA3bFlZd2xZafdsWVo3bFlat2xZWXdsWVH3bFlzt2xZTTcsWUN3LFlD9yxZQ/csWUP3LFlD9yxZRLdsWWx3bFled2xZRHdsWVi3bFle92xZXrdsWV13bFlTd2xZc7dsWUn3bFlAAAAAAAAAAAAAAAAANywZQDbsGUD3bFlrd2xZXwAAAAAAAAAAAAAAAAAAAAA3bFlAN2xZSrdsWXP3bFlJ92xZQAAAAAAAAAAAAAAAADcsGUA27BlA92xZa3dsWV8AAAAAAAAAAAAAAAAAAAAAN2xZQDdsWUq3bFlz92xZSfdsWUAAAAAAAAAAAAAAAAA3LBlANuwZQPdsWWt3bFlfAAAAAAAAAAAAAAAAAAAAADdsWUA3bFlJ92xZdDdsWU+3bFlGd2xZRvdsWUb3bFlG92xZRvdsWUe3bFltd2xZXcAAAAAAAAAAAAAAAAAAAAA3bFlAN2xZQzdsWWf3bFl1N2xZc/dsWXP3bFlz92xZc/dsWXP3bFl0N2xZcTdsWU2AAAAAAAAAAAAAAAAAAAAANuwZQDdsWUA3bFlEd2xZTfdsWU73bFlO92xZTvdsWU73bFlO92xZTvdsWUf27BlAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//8AAP//AAAAAwAAAAMAAAAzAAA4AAAAOAAAAAAAAAAA+AAA+PgAAPj4AAD4AAAA+AAAAPwAAAD//wAA//8AAA==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "Duplicati",
+  "component": [
+   "duplicati:duplicati",
+   "",
+   "",
+   "/"
+  ],
+  "note": "linuxserver/duplicati"
+ }
+}

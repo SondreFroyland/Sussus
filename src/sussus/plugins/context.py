@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -26,6 +26,7 @@ from sussus.plugins.api import (
     REDIRECTS,
     HttpResponse,
     Session,
+    WebVisit,
     excluded_gap,
     http_gap,
     path_refusal,
@@ -52,9 +53,8 @@ async def port_answers(
     """Whether a port that gave several checks no answer answers at all.
 
     A web service gets one ``HEAD /`` (any HTTP status counts), asked for as ``site`` when
-    the checks were, anything else
-    one TCP connect. Scope, rate limit and audit apply as to every check; the
-    audit ``check`` field is ``port-probe``.
+    the checks were, anything else one TCP connect. Scope, rate limit and audit apply as to
+    every check; the audit ``check`` field is ``port-probe``.
     """
     name = net.guard.listed_name(host.hostnames)
     try:
@@ -63,12 +63,12 @@ async def port_answers(
             authority = f"[{host.address}]" if ":" in host.address else host.address
             await http.request(
                 "GET" if site else "HEAD",  # some sites drop every HEAD
-                f"{scheme}://{authority}:{service.port}/",
+                f"{scheme}://{site or authority}:{service.port}/",
                 follow_redirects=False,
                 max_body=0,
                 check=PORT_PROBE_CHECK,
+                address=host.address if site else None,
                 scope_name=name,
-                ask_as=site or None,
             )
         else:
             _, writer = await net.connect_tcp(
@@ -177,16 +177,15 @@ class LiveProbeContext:
         service: Service,
         check: str,
         *,
-        hostname: str | None = None,
+        hostnames: tuple[str, ...] = (),
         nse: NseRunner | None = None,
         web_exclude: tuple[str, ...] = (),
-        names: Collection[str] = (),
         site: str = "",
     ) -> None:
-        """``hostname`` is the name in scope that the address was resolved from, ``names``
-        every one. With ``site``, one of them, :meth:`http` asks for the site of that name."""
-        self.web_exclude = web_exclude  # path prefixes never requested because an answer says so
-        self._names = names
+        """``hostnames``: the names in scope that the address was resolved from. With ``site``,
+        one of them, :meth:`http` asks for the site of that name."""
+        # Path prefixes never requested because an answer says so, nor by any name.
+        self.web_exclude = web_exclude
         self.site = site
         self.trail = Trail()
         self._net = net
@@ -195,13 +194,35 @@ class LiveProbeContext:
         self._address = address
         self._service = service
         self._check = check
-        self._hostname = hostname
+        self._hostnames = hostnames
+        # Authorises the address, where only a name of it is in scope (``listed_name``).
+        self._scope_name = hostnames[0] if hostnames else None
+        self._visit = WebVisit()
         self._statuses: list[int] = []
         self._excluded: list[str] = []
 
+    def for_check(self, check: str) -> LiveProbeContext:
+        other = LiveProbeContext(
+            self._net,
+            self._http,
+            self._address,
+            self._service,
+            check,
+            hostnames=self._hostnames,
+            nse=self._nse,
+            web_exclude=self.web_exclude,
+            site=self.site,
+        )
+        other._visit = self._visit
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._visit
+
     @property
     def http_gap(self) -> str:
-        return http_gap(self._statuses) or excluded_gap(self._excluded)
+        return http_gap(self._statuses, self._visit.own_statuses) or excluded_gap(self._excluded)
 
     @property
     def address(self) -> str:
@@ -209,7 +230,11 @@ class LiveProbeContext:
 
     @property
     def hostname(self) -> str | None:
-        return self.site or self._hostname
+        return self.site or self._scope_name
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._hostnames
 
     @property
     def service(self) -> Service:
@@ -217,7 +242,7 @@ class LiveProbeContext:
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
         return self._net.tcp_session(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self._scope_name, check=self._check
         )
 
     async def http(
@@ -228,16 +253,24 @@ class LiveProbeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
-        # By address, Host is the IP and HTTPS sends no SNI.
+        # By address, Host is the IP and HTTPS sends no SNI. By name, the same address is
+        # contacted, and Host and SNI have the name.
+        name = hostname or self.site
+        if name and name not in self._hostnames:
+            raise ValueError("a check may only ask by a name of the host that is in scope")
         scheme = "https" if self._service.tls else "http"
-        authority = f"[{self._address}]" if ":" in self._address else self._address
+        authority = name or (f"[{self._address}]" if ":" in self._address else self._address)
         url = f"{scheme}://{authority}:{self._service.port}{check_path(path)}"
         asked, _, query = path.partition("?")
         shown = plain_path(asked)
-        self.trail.paths.add(shown)
+        # ``web-product`` asks by every name itself: only what it met by address leads on.
+        trail = self.trail if hostname is None else Trail()
+        trail.paths.add(shown)
         # Without the query: one that cannot be read must not hide the exclusion.
-        if self.site and path_refusal(self, asked) == "excluded":
+        if name and path_refusal(self, asked) == "excluded":
             # The engagement wrote ``exclude`` for the application behind this name. The
             # stand-in is one of ``api.NOT_SERVED``: not the application's answer.
             self._excluded.append(asked)
@@ -248,26 +281,29 @@ class LiveProbeContext:
                 url,
                 headers=headers,
                 # A site's own redirects lead to its name, which the client would look up.
-                follow_redirects=follow_redirects and not self.site,
+                follow_redirects=follow_redirects and not name,
                 max_body=max_body,
+                enough=enough,
                 check=self._check,
-                scope_name=self._hostname,
-                ask_as=self.site or None,
+                address=self._address if name else None,
+                scope_name=self._scope_name,
             )
         except TRANSPORT_ERRORS as exc:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
             # port): the check got no usable answer, like a failed TCP session.
             raise ConnectionError(type(exc).__name__) from exc
         self._statuses.append(result.status)
-        self.trail.answers += 1
+        trail.answers += 1
         if result.status in SHUT_OUT:
-            self.trail.refused = True
+            trail.refused = True
         elif result.status not in NOT_SERVED:
-            self.trail.own.add(shown)
-        self._read_redirect(result, asked, query)
+            trail.own.add(shown)
+        self._read_redirect(trail, result, asked, query)
         return _response(result)
 
-    def _read_redirect(self, result: HttpResult, asked: str, asked_query: str) -> None:
+    def _read_redirect(
+        self, trail: Trail, result: HttpResult, asked: str, asked_query: str
+    ) -> None:
         """Note the site a redirect names. The target chose the text, so what is sent later is
         the name of the host that it equals, never the text itself."""
         location = result.header("location")
@@ -278,19 +314,19 @@ class LiveProbeContext:
             return
         tls, name, port, there, query = target
         same_port = (tls, port) == (self._service.tls, self._service.port)
-        if same_port and name in (self.site, self._address):  # a relative one has the address
-            self.trail.via[plain_path(asked)] = plain_path(there or "/")
+        if same_port and name == (self.site or self._address):
+            trail.via[plain_path(asked)] = plain_path(there or "/")
             return
         if is_address(name) or len(name) > MAX_NAME:
             return
-        own = name in self._names
-        self.trail.pointed += own
+        own = name in self._hostnames
+        trail.pointed += own
         to = Pointer(tls, port, name, own)
         # "//x" is "/x" to a web server, and "/x/" without its last slash the same page.
         there = _SLASHES.sub("/", there)
         page, wanted = there.rstrip("/"), asked.rstrip("/")
         if page and not wanted and not own:
-            self.trail.start = None if query else to
+            trail.start = None if query else to
             return
         # Under another's name only the page asked for, or its start page, is this server's
         # own site: a login service gets another path, or a query with the way back.
@@ -298,18 +334,18 @@ class LiveProbeContext:
         if own or (same and query in ("", asked_query)):
             if page != wanted and page.endswith(wanted):
                 to = replace(to, path=plain_path(there)[:MAX_PATH])
-            self.trail.moved[plain_path(asked)] = to
+            trail.moved[plain_path(asked)] = to
 
     async def tls(self) -> TlsResult:
         return await self._net.tls_handshake(
-            self._address, self._service.port, hostname=self._hostname, check=self._check
+            self._address, self._service.port, hostname=self._scope_name, check=self._check
         )
 
     async def nse(self, scripts: tuple[str, ...]) -> dict[str, str]:
         if self._nse is None:
             raise RuntimeError("Nmap is not available for this scan")
         return await self._nse(
-            self._address, self._service.port, scripts, self._check, self._hostname
+            self._address, self._service.port, scripts, self._check, self._scope_name
         )
 
 
@@ -371,6 +407,16 @@ class RecordingContext:
         self._inner = inner
         self.web_exclude = inner.web_exclude
         self.events: list[dict[str, Any]] = []
+        self._check = ""  # set for a check of a recognised program: its events say so
+
+    def for_check(self, check: str) -> RecordingContext:
+        other = RecordingContext(self._inner.for_check(check))
+        other.events, other._check = self.events, check
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._inner.visit
 
     @property
     def http_gap(self) -> str:
@@ -391,6 +437,10 @@ class RecordingContext:
     @property
     def hostname(self) -> str | None:
         return self._inner.hostname
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._inner.hostnames
 
     @property
     def service(self) -> Service:
@@ -419,6 +469,8 @@ class RecordingContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         event: dict[str, Any] = {
             "type": "http",
@@ -427,10 +479,20 @@ class RecordingContext:
             "headers": dict(headers or {}),
             "follow_redirects": follow_redirects,
         }
+        if hostname is not None:
+            event["hostname"] = hostname
+        if self._check:
+            event["check"] = self._check
         self.events.append(event)
         try:
             response = await self._inner.http(
-                method, path, headers=headers, follow_redirects=follow_redirects, max_body=max_body
+                method,
+                path,
+                headers=headers,
+                follow_redirects=follow_redirects,
+                max_body=max_body,
+                enough=enough,
+                hostname=hostname,
             )
         except _FAILURES as exc:
             event["error"] = _failure_name(exc)

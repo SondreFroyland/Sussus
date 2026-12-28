@@ -18,7 +18,7 @@ Sussus detects and reports; it never exploits.
 
 Version 0.1.0, phases 0-6 of [ARCHITECTURE.md](ARCHITECTURE.md) done:
 engagement files and scope enforcement, discovery, a local vulnerability
-database, 56 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
+database, 150 built-in checks, reports (HTML, JSON, CSV in Norwegian or English)
 and scan-to-scan diffs. Since then: scan profiles, a local web UI (`sussus ui`),
 a terminal wizard (`sussus new`) and web application testing in three levels
 (crawl, inert probes, form submission; see below). How each acceptance
@@ -76,11 +76,11 @@ Scan profiles choose the ports and checks (`sussus profiles list`):
 |---|---|---|
 | `discovery` | top-100 | none (versions are still matched) |
 | `quick` | top-100 | all |
-| `basic` (default) | top-1000 | all |
+| `basic` (default) | top-1000 and those of the checks | all |
 | `full` | 1-65535 | all |
 | `web` | common web ports | web, tls |
 | `tls` | common TLS ports | tls |
-| `infrastructure` | top-1000 | ssh, smb, rdp, dns, service |
+| `infrastructure` | top-1000 and those of the checks | ssh, smb, rdp, dns, service |
 
 Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
 [examples/profiles/web-and-ssh.yaml](examples/profiles/web-and-ssh.yaml).
@@ -174,15 +174,30 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    sussus schedule list engagement.yaml
    sussus notices engagement.yaml
    ```
+7. **Hear about new vulnerabilities without scanning again**
+   ([docs/new-cves.md](docs/new-cves.md)). Each day the vulnerability database knows more, and
+   what the last scans found is compared with it again. Nothing is sent to the targets:
+
+   ```sh
+   sussus watch engagement.yaml [--all]      # compare now, and list what is new since the scans
+   sussus watch --install 06:40 [--apply]    # every day by itself: db sync, then every engagement
+   ```
+
+   A program or package you have that got a serious CVE, or whose CVE entered CISA KEV, gives
+   a desktop notice with counts only; the rest is in `sussus notices` and the web UI. The report
+   of the last scan shows it under "Found after the scan". A scan older than 90 days is not
+   compared any more, and neither is a client engagement after its window.
 
 Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
-4 a data source could not be synced, 5 the scan stopped and can be resumed.
+4 a data source could not be synced, 5 the scan stopped and can be resumed, or `watch` or
+`db sync --watch` could not compare everything.
 
 ## Vulnerability data
 
 ```sh
 sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
 sussus db status   # what is loaded, how old it is, and the source notices
+sussus db sync --watch   # the same, and then compare every stored scan with the new data
 ```
 
 The database holds public data only (CVE List, NVD, CISA KEV, EPSS,
@@ -191,6 +206,20 @@ A scan looks products up locally, so nothing about a target is ever sent to a
 third party. A finding based only on a version number is `possible`:
 distributions back-port fixes without changing the version. Sources:
 [docs/data-sources.md](docs/data-sources.md).
+
+Nmap names servers such as nginx, but not the program behind them. The check
+`web-product` recognises programs from their start page (Grafana, Nextcloud, a
+router's login page) with a library of about 3,500 recognisers and, for 50 of
+them, reads the version that the program gives to anyone;
+[docs/web-products.md](docs/web-products.md).
+
+For 54 programs, 93 checks then look for a login that is off or missing and for a set-up
+nobody finished: a Sonarr or Node-RED open to everyone, a Portainer or Gitea whose first
+visitor becomes administrator. Where anyone may make an account, or read something that is
+often public on purpose, the report has a note about it. They read the
+start page and at most two fixed pages more, with GET or HEAD, and never try a password
+([docs/web-weaknesses.md](docs/web-weaknesses.md)). An answer that fits neither the open nor
+the closed state is reported as a gap, not as safe.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
@@ -312,4 +341,6 @@ uv run pytest -n 8 --dist worksteal   # all tests, in parallel; without -n for a
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The recognisers in `src/sussus/recognition/library.jsonl` come from
+[Nuclei templates](https://github.com/projectdiscovery/nuclei-templates), also MIT
+(`LICENSE.nuclei-templates` beside the file).

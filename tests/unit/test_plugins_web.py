@@ -17,7 +17,7 @@ from typing import Any, Literal
 import pytest
 
 from sussus.discovery.models import Service
-from sussus.plugins.api import Confidence, HttpResponse, Plugin
+from sussus.plugins.api import Confidence, HttpResponse, Plugin, WebVisit
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -70,9 +70,12 @@ class FakeContext:
     def address(self) -> str:
         return "172.28.0.70"
 
-    @property
-    def hostname(self) -> str | None:
-        return None
+    hostname: str | None = None
+    hostnames: tuple[str, ...] = ()
+    visit = WebVisit()
+
+    def for_check(self, check: str) -> FakeContext:
+        return self
 
     @property
     def service(self) -> Service:
@@ -89,6 +92,8 @@ class FakeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         assert method in ("GET", "HEAD", "OPTIONS")
         assert not follow_redirects

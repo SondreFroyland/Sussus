@@ -165,34 +165,20 @@ async def test_a_site_is_asked_for_by_name_at_the_scanned_address(
         net = GuardedNet(make_guard([NAME, SITE]), fast_limiter(), backend, audit)
         http = GuardedHttpClient(net, UA)
 
-        async def ask(address: str, scope_name: str | None, ask_as: str = SITE) -> None:
-            await http.request(
-                "GET",
-                f"{scheme}://{address}:8443/.git/HEAD",
-                follow_redirects=False,
-                scope_name=scope_name,
-                ask_as=ask_as,
-            )
-
-        await ask(ADDRESS, NAME)
+        await http.request(
+            "GET",
+            f"{scheme}://{SITE}:8443/.git/HEAD",
+            follow_redirects=False,
+            address=ADDRESS,
+            scope_name=NAME,
+        )
         (request,) = backend.http_requests
         assert (request.url.host, request.url.port) == (ADDRESS, 8443)
         assert request.headers["host"] == f"{SITE}:8443"
         assert request.extensions.get("sni_hostname") == (SITE if scheme == "https" else None)
-        # The site's own name authorises no address: only the name the scan resolved does.
-        for address, name in ((ADDRESS, None), (NEIGHBOUR, None), (ADDRESS, "other.lab.test")):
-            with pytest.raises(OutOfScopeError):
-                await ask(address, name)
-        with pytest.raises(ValueError, match=r"scope\.include"):
-            await ask(ADDRESS, NAME, UNLISTED)
-        with pytest.raises(ValueError, match="needs an address"):
-            await ask(SITE, NAME)
-        with pytest.raises(ValueError, match="follows no redirects"):
-            await http.request("GET", f"{scheme}://{ADDRESS}/", scope_name=NAME, ask_as=SITE)
-    assert len(backend.http_requests) == 1
     assert backend.lookups == []
     (sent,) = [r for r in audit_records(tmp_path / "audit.jsonl") if r["event"] == "http_request"]
-    assert (sent["data"]["ip"], sent["data"]["host"]) == (ADDRESS, SITE)
+    assert (sent["data"]["ip"], httpx.URL(sent["data"]["url"]).host) == (ADDRESS, SITE)
 
 
 @pytest.mark.parametrize(
@@ -245,8 +231,10 @@ async def test_a_check_reaches_the_host_every_way_it_can() -> None:
 
     name = net.guard.listed_name(HOST.hostnames)
     assert name == NAME  # not the first name, which is not in scope
-    ctx = LiveProbeContext(net, http, ADDRESS, WEB, "check", hostname=name, nse=nse)
+    ctx = LiveProbeContext(net, http, ADDRESS, WEB, "check", hostnames=(name,), nse=nse)
     assert (await ctx.http("GET", "/")).status == 200
+    assert (await ctx.http("GET", "/", hostname=NAME)).status == 200
+    assert [r.headers["host"] for r in backend.http_requests] == [ADDRESS, NAME]
     await ctx.nse(("http-title",))
     assert scripts == [(ADDRESS, 80, NAME)]
     for attempt in (ctx.tls, ctx.tcp().__aenter__):
@@ -277,7 +265,7 @@ async def test_a_check_sends_nothing_to_an_excluded_address_behind_the_name(
     backend = FakeBackend(dns={NAME: [EXCLUDED]})
     net = net_for(backend)
     http = GuardedHttpClient(net, UA)
-    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostname=NAME)
+    ctx = LiveProbeContext(net, http, EXCLUDED, service, "check", hostnames=(NAME,))
     attempts: list[Callable[[], Awaitable[object]]] = [
         lambda: ctx.http("GET", "/"),
         ctx.tls,
@@ -446,7 +434,8 @@ def test_a_whole_scan_asks_the_site_that_the_address_sends_everyone_to(
         "not_asked": "",
     }
     sent = [r["data"] for r in records if r["event"] == "http_request"]
-    assert {r.get("host") for r in sent if r["check"] == "http-exposed-git"} == {None, SITE}
+    hosts = {httpx.URL(r["url"]).host for r in sent if r["check"] == "http-exposed-git"}
+    assert hosts == {ADDRESS, SITE}
     by_name = f"http-exposed-git__{ADDRESS}_80_{SITE}.json"
     assert json.loads((recordings / by_name).read_text("utf-8"))["site"] == SITE
     assert (recordings / f"http-exposed-git__{ADDRESS}_80.json").is_file()

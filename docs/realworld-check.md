@@ -7,7 +7,8 @@ runners"): Rocky's records name source RPMs and carry one-digit epochs, so a Roc
 got 71 of the 87 updates dnf listed. Nothing in the fixtures showed it.
 
 This check therefore runs every week and by hand: workflow `realworld.yml`, Actions ->
-"Real-world check" -> "Run workflow".
+"Real-world check" -> "Run workflow". It has three parts: the distribution images, which most
+of this page is about, the web programs, and the names in NVD, at the end.
 
 ## What it does
 
@@ -112,4 +113,83 @@ The "only Sussus" entries are listed by the package manager too, under another s
   - Alpine, which has no security-only list in apk.
   - Module streams: no image enables one.
   - The owner's WSL runner: the jobs need KVM on GitHub's runners.
+- **Programs.** Five more jobs of 5 to 15 minutes, estimated from the times below.
 - **Scheduled runs use `main`.** GitHub runs a scheduled workflow from the default branch only, so a change to the check takes effect once it is merged.
+
+## Programs
+
+`web-product` reads the version of a program from its start page or from a fixed path
+(`docs/web-products.md`, section 4). Programs move their versions, and the recordings in the
+repository cannot show it. So five jobs (`programs`) start 57 images, the newest of each of
+56 programs and an old InfluxDB, scan them, and compare the version Sussus names with the one the program
+gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
+without a route out, except Pi-hole, which does not start without DNS, and Heimdall, whose page fetches a list of
+programs and answers 500 without it.
+
+The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 36 of the
+images are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
+has set up. The script lists the finding each must give (`weak`); no other may appear. That
+shows when a new version changes its weak answer. A program that is closed as it is started must
+be read as closed. "Cannot tell" from any check of any program fails the job, since an answer
+has then changed. The closed
+answers of the programs that are weak here are held by the recordings only.
+
+By hand, on a machine with Docker:
+
+```bash
+uv run python lab/realworld/programs.py work grafana gitea
+```
+
+The images are removed again afterwards; `--keep-images` keeps them.
+
+**It fails** when a program did not start, was not recognised, got a wrong version, or got none,
+when the checks found another weakness than the listed one or could not tell, and when the program did not give its
+own version. A known limit is marked in the script: with `limit`
+no version is accepted, a wrong version never. Rows for programs that need a licence, a database, the Docker socket or a
+device are listed in `tests/unit/test_realworld_programs.py`, which also holds the workflow to
+starting every program once.
+
+### First run (2026-12-26)
+
+Run in a cloud session with the same script, not yet as a workflow.
+
+| Result | Programs |
+|---|---|
+| Right version (30) | Grafana 13.4.1, Gitea 28.5.0, Metabase 0.66.3.4, Nexus 3.99.2, phpMyAdmin 5.2.3, Adminer 6.3.2, Roundcube 1.7.7, File Browser 2.63.23, Syncthing 2.2.0, Portainer 2.45.6, Jellyfin 12.4.0, Nextcloud 35.0.4, ownCloud 10.16.8, Vaultwarden 1.38.0, SonarQube 26.12.0, Traefik 3.8.3, Sonarr 4.0.20, Plex 1.43.6, Jupyter Server 2.21.3, InfluxDB 2.10.3, Node-RED 5.0.12, TeamCity 2026.3.1, Ollama 0.40.26, Tomcat 11.0.30, Jenkins 2.596, Mailpit 1.35.1, FreshRSS 1.31.1, pgAdmin 9.20, PrivateBin 2.1.1, SABnzbd 5.2.0 |
+| Named, no version (2, known limit) | n8n 3.7.6, Pi-hole 6 |
+| Not recognised (1, known limit) | Vault 2.2.3 |
+
+Since 2026-12-27 RabbitMQ and Alertmanager are compared as well, and n8n must give its version. An SABnzbd that is not
+set up is named without one, a known limit: the version stands on its set-up page, which Sussus no longer opens.
+
+Three of the thirty were wrong at first, and the rows were corrected: Traefik and TeamCity had
+changed their start pages, and Sonarr 4 had moved its version to `/initialize.json`. PrivateBin was
+scanned by hand: its image needs IPv6, which that machine does not have. The same holds for
+Heimdall's image, which joined on 2026-12-27 and has not been run by this script yet.
+
+On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and 27 programs were run again in a cloud
+session: all as listed, among them HedgeDoc 1.12.3, WordPress 7.2, Drupal 12.0.1, Joomla 6.2.2, GLPI 12.0.3, Forgejo
+17.0.5, Netdata 2.13.0, Redis Insight 3.12.0 and InfluxDB 1.11.8.
+
+The first green run with all 57 images on GitHub's runners (2026-12-28, run 52325230004): 40 right versions, 17 named
+without one (known limits), none wrong, and every weakness as listed. The eight virtual machines and the job `names`
+passed too.
+
+A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
+so did Ollama's download.
+
+## Names in NVD
+
+Sussus finds a program's CVEs by the vendor and product NVD files them under. In 2025 and 2026 NVD gave nginx, MySQL
+and Keycloak new names. Sussus went on looking under the old ones and found nothing new, and no test could show it.
+
+The job `names` syncs NVD and runs `lab/realworld/names.py`. For each program Sussus has a name for it compares the
+newest CVE under that program's names with the newest under names like them: the same words, or the same vendor and more
+words. It fails when such a name has at least two CVEs in the last year and has gone on for 120 days longer than
+Sussus's own. The table names it. Then either add the name in `src/sussus/discovery/cpe.py`, after checking that its CVEs
+are for the same program with the same versions, or list it under `OTHER_PROGRAMS` in the script.
+
+Run on a real database (data of 2026-12-26): 96 programs, none has moved; with the names from before the correction it
+finds all three. A move to a
+name with other words shows only when NVD has taken every older CVE along: then none is left under Sussus's names,
+and that fails the job as well.

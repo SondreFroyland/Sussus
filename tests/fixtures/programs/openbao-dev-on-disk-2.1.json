@@ -1,0 +1,257 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.8",
+ "hostnames": [],
+ "service": {
+  "port": 8200,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.8:8200/",
+    "status": 307,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "location",
+      "/ui/"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:49 GMT"
+     ],
+     [
+      "content-length",
+      "40"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PGEgaHJlZj0iL3VpLyI+VGVtcG9yYXJ5IFJlZGlyZWN0PC9hPi4KCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/ui/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.8:8200/ui/",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'none'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'unsafe-inline' 'self'; form-action  'none'; frame-ancestors 'none'; font-src 'self'"
+     ],
+     [
+      "service-worker-allowed",
+      "/"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:49 GMT"
+     ],
+     [
+      "content-length",
+      "1396"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "Cgk8IURPQ1RZUEUgaHRtbD4KCTxodG1sPgoJPHN0eWxlPgoJYm9keSB7Cgljb2xvcjogIzFGMjEyNDsKCWZvbnQtZmFtaWx5OiBzeXN0ZW0tdWksIC1hcHBsZS1zeXN0ZW0sIEJsaW5rTWFjU3lzdGVtRm9udCwgIlNlZ29lIFVJIiwgIlJvYm90byIsICJPeHlnZW4iLCAiVWJ1bnR1IiwgIkNhbnRhcmVsbCIsICJGaXJhIFNhbnMiLCAiRHJvaWQgU2FucyIsICJIZWx2ZXRpY2EgTmV1ZSIsIHNhbnMtc2VyaWY7Cgl9CgoJLndyYXBwZXIgewoJZGlzcGxheTogZmxleDsKCWp1c3RpZnktY29udGVudDogY2VudGVyOwoJYWxpZ24taXRlbXM6IGNlbnRlcjsKCWhlaWdodDogNTAwcHg7Cgl9CgoJLmNvbnRlbnQgdWwgewoJbGluZS1oZWlnaHQ6IDEuNTsKCX0KCglhIHsKCWNvbG9yOiAjMTU2M2ZmOwoJdGV4dC1kZWNvcmF0aW9uOiBub25lOwoJfQoKCS5oZWFkZXIgewoJZGlzcGxheTogZmxleDsKCWNvbG9yOiAjNmE3Nzg2OwoJYWxpZ24taXRlbXM6IGNlbnRlcjsKCX0KCgkuaGVhZGVyIHN2ZyB7CglwYWRkaW5nLXJpZ2h0OiAxMnB4OwoJfQoKCS5hbGVydCB7Cgl0cmFuc2Zvcm06IHNjYWxlKDAuMDcpOwoJZmlsbDogIzZhNzc4NjsKCX0KCgloMSB7Cglmb250LXdlaWdodDogNTAwOwoJfQoKCXAgewoJbWFyZ2luLXRvcDogMHB4OwoJfQoJPC9zdHlsZT4KCTxkaXYgY2xhc3M9IndyYXBwZXIiPgoJPGRpdiBjbGFzcz0iY29udGVudCI+Cgk8ZGl2IGNsYXNzPSJoZWFkZXIiPgoJPHN2ZyB3aWR0aD0iMzZweCIgaGVpZ2h0PSIzNnB4IiB2aWV3Qm94PSIwIDAgMzYgMzYiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+Cgk8cGF0aCBjbGFzcz0iYWxlcnQiIGQ9Ik00NzYuNyA0MjIuMkwyNzAuMSA3Mi43Yy0yLjktNS04LjMtOC43LTE0LjEtOC43LTUuOSAwLTExLjMgMy43LTE0LjEgOC43TDM1LjMgNDIyLjJjLTIuOCA1LTQuOCAxMy0xLjkgMTcuOSAyLjkgNC45IDguMiA3LjkgMTQgNy45aDQxNy4xYzUuOCAwIDExLjEtMyAxNC03LjkgMy00LjkgMS0xMy0xLjgtMTcuOXpNMjg4IDQwMGgtNjR2LTQ4aDY0djQ4em0wLTgwaC02NFYxNzZoNjR2MTQ0eiIvPgoJPC9zdmc+Cgk8aDE+T3BlbkJhbyBVSSBpcyBub3QgYXZhaWxhYmxlIGluIHRoaXMgYmluYXJ5LjwvaDE+Cgk8L2Rpdj4KCTxwPlRvIGdldCB0aGUgYmV0YSBPcGVuQmFvIFVJIGRvIHRoZSBmb2xsb3dpbmc6PC9wPgoJPHVsPgoJPGxpPlJ1biA8Y29kZT5tYWtlIGRldi11aTwvY29kZT4gdG8gY3JlYXRlIGEgZGV2ZWxvcG1lbnQgYmluYXJ5IHdpdGggdGhlIFVJLgoJPC91bD4KCTxwPkNvbnRyaWJ1dGlvbnMgdG8gaGVscCBpbXByb3ZlIHRoZSA8YSBocmVmPSJodHRwczovL29wZW5iYW8ub3JnLyI+T3BlbkJhbzwvYT4gVUkgYXJlIHdlbGNvbWUhPC9wPgoJPC9kaXY+Cgk8L2Rpdj4KCTwvaHRtbD4KCQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.8:8200/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:49 GMT"
+     ],
+     [
+      "content-length",
+      "14"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJlcnJvcnMiOltdfQo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/sys/health",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.8:8200/v1/sys/health",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:49 GMT"
+     ],
+     [
+      "content-length",
+      "294"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJpbml0aWFsaXplZCI6dHJ1ZSwic2VhbGVkIjpmYWxzZSwic3RhbmRieSI6ZmFsc2UsInBlcmZvcm1hbmNlX3N0YW5kYnkiOmZhbHNlLCJyZXBsaWNhdGlvbl9wZXJmb3JtYW5jZV9tb2RlIjoiZGlzYWJsZWQiLCJyZXBsaWNhdGlvbl9kcl9tb2RlIjoiZGlzYWJsZWQiLCJzZXJ2ZXJfdGltZV91dGMiOjE3OTg0Njg5MDksInZlcnNpb24iOiIyLjEuMCIsImNsdXN0ZXJfbmFtZSI6InJlbW92ZWQiLCJjbHVzdGVyX2lkIjoicmVtb3ZlZCJ9Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/v1/sys/seal-status",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "openbao-dev-mode",
+   "response": {
+    "url": "http://172.18.0.8:8200/v1/sys/seal-status",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:49 GMT"
+     ],
+     [
+      "content-length",
+      "296"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ0eXBlIjoic2hhbWlyIiwiaW5pdGlhbGl6ZWQiOnRydWUsInNlYWxlZCI6ZmFsc2UsInQiOjEsIm4iOjEsInByb2dyZXNzIjowLCJub25jZSI6IiIsInZlcnNpb24iOiIyLjEuMCIsImJ1aWxkX2RhdGUiOiIyMDI0LTExLTI5VDE1OjM0OjUwWiIsIm1pZ3JhdGlvbiI6ZmFsc2UsImNsdXN0ZXJfbmFtZSI6InJlbW92ZWQiLCJjbHVzdGVyX2lkIjoicmVtb3ZlZCIsInJlY292ZXJ5X3NlYWwiOmZhbHNlLCJzdG9yYWdlX3R5cGUiOiJmaWxlIn0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "OpenBao",
+     "2.1.0"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "openbao-not-initialised": "safe",
+    "openbao-dev-mode": "cannot_tell"
+   }
+  },
+  "note": "OpenBao 2.1.0 in development mode with storage on disk: the image started without the word server"
+ }
+}

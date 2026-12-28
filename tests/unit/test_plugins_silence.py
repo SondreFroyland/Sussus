@@ -5,13 +5,16 @@ finding on it, and the assessment may call the host "most likely not vulnerable"
 check that got no answer must say ``no_result``, and one that asked nothing ``not_run``.
 This holds for every check, the ones added later included: a new check that fails here must
 tell silence apart from "no" (``Plugin.no_answer``, ``NoResult``), or say what it lacked
-(``NotRun``).
+(``NotRun``). The checks of one web program run on the pages ``web-product`` fetched: they
+get theirs from a recording, and the same rule is held to each of them at the end.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import re
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Collection, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,20 +26,23 @@ from sussus import plugins_builtin
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun
 from sussus.net.http import HttpResult
-from sussus.plugins.api import NOT_SERVED, Plugin
-from sussus.plugins.context import LiveProbeContext
+from sussus.plugins.api import NOT_SERVED, Observation, Plugin, ProbeContext
+from sussus.plugins.context import LiveProbeContext, RecordingContext
 from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.loader import load_plugins
+from sussus.plugins.programs import PRODUCT_CHECK, Judged, ProgramCheck, run_checks
+from sussus.plugins.replay import ReplayContext, transcript
 from sussus.report import diff
 from tests.helpers import NOW, make_guard
+from tests.unit.test_program_recordings import DATA
 
 ADDRESS = "192.0.2.10"
 PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
+PROGRAM_CHECKS = {key: p for key, p in PLUGINS.items() if isinstance(p, ProgramCheck)}
+ALONE = {key: p for key, p in PLUGINS.items() if key not in PROGRAM_CHECKS}
 # A server without SMBv1 closes the connection when it is offered nothing else, so for
 # these two a close is the answer "no". Silence is not.
 A_CLOSE_IS_NO = {"smb-ms17-010", "smbv1-enabled"}
-# Fixed in a pull request of its own (#47). Take it out once that is merged.
-PENDING = {"rdp-no-nla"}
 
 
 class Session:
@@ -136,7 +142,7 @@ async def check(
             host.address,
             service,
             plugin.meta.id,
-            hostname=name,
+            hostnames=() if name is None else (name,),
             nse=net.script_output,
             web_exclude=exclude,
         )
@@ -151,13 +157,10 @@ def verdict(result: HostResult) -> tuple[str, int]:
 
 
 def unanswered() -> Iterator[Any]:
-    for plugin in PLUGINS.values():
+    for plugin in ALONE.values():
         for how in ("silent", "closes", "resets"):
-            if how != "silent" and plugin.meta.id in A_CLOSE_IS_NO:
-                continue
-            pending = pytest.mark.xfail(reason="pull request #47")
-            marks = [pending] if plugin.meta.id in PENDING else []
-            yield pytest.param(plugin, how, id=f"{plugin.meta.id}-{how}", marks=marks)
+            if how == "silent" or plugin.meta.id not in A_CLOSE_IS_NO:
+                yield pytest.param(plugin, how, id=f"{plugin.meta.id}-{how}")
 
 
 @pytest.mark.parametrize(("plugin", "how"), list(unanswered()))
@@ -170,7 +173,7 @@ async def test_no_answer_is_never_nothing_found(plugin: Plugin, how: str) -> Non
         assert result.checks[-1].detail
 
 
-@pytest.mark.parametrize("plugin", PLUGINS.values(), ids=lambda p: p.meta.id)
+@pytest.mark.parametrize("plugin", ALONE.values(), ids=lambda p: p.meta.id)
 async def test_an_answer_in_the_applications_place_is_never_nothing_found(plugin: Plugin) -> None:
     service = next(services(plugin))
     http = Http(404)
@@ -185,7 +188,7 @@ async def test_an_answer_in_the_applications_place_is_never_nothing_found(plugin
 
 
 @pytest.mark.parametrize("name", [None, "dc1", "ns1.example.test"])
-@pytest.mark.parametrize("plugin", PLUGINS.values(), ids=lambda p: p.meta.id)
+@pytest.mark.parametrize("plugin", ALONE.values(), ids=lambda p: p.meta.id)
 async def test_a_check_that_asked_nothing_did_not_run(plugin: Plugin, name: str | None) -> None:
     for service in services(plugin):
         for detection in ("table", "probed"):
@@ -262,17 +265,20 @@ async def test_redis_refusals_and_gaps(answer: bytes, refused: bool) -> None:
 
 
 def test_the_diff_knows_every_check_that_uses_the_hosts_name() -> None:
-    """A finding is closed by a run that asked about the same name (report/diff.py, rule 6)."""
+    """A finding is closed by a run that asked about the same name (report/diff.py, rule 6).
+    A finding of a program's check says at which names it is (rule P): the last test here."""
     folder = Path(plugins_builtin.__file__).parent
-    asks, follows = set(), set()
+    asks, follows, every = set(), set(), set()
     for path in folder.glob("*.py"):
         text = path.read_text(encoding="utf-8")
         named = re.search(r'\bid="([a-z0-9-]+)"', text)
         if named is None:
             continue
         # ``ctx.tls()`` and Nmap's TLS scripts put the name in the handshake.
-        if re.search(r"ctx\.(tls\(|hostname)", text) or named[1].startswith("tls-"):
+        if re.search(r"ctx\.(tls\(|hostname\b)", text) or named[1].startswith("tls-"):
             asks.add(named[1])
+        if "ctx.hostnames" in text:
+            every.add(named[1])
         if re.search(r"\b(own_path|landing)\(", text):
             follows.add(named[1])
     for path in folder.glob("*.yaml"):
@@ -282,3 +288,159 @@ def test_the_diff_knows_every_check_that_uses_the_hosts_name() -> None:
     assert {p.meta.id for p in PLUGINS.values() if p.meta.per_host} == diff._PER_HOST
     assert asks == diff._ABOUT_A_NAME
     assert follows == diff._FOLLOWS_A_NAME
+    assert every == diff._BY_EVERY_NAME == {PRODUCT_CHECK}
+
+
+class Recorded(Http):
+    """A recorded program. What it is asked for at ``broken`` paths gets no answer (``None``),
+    or ``status``: with the recorded page, or with the page of a proxy (``error``)."""
+
+    def __init__(
+        self,
+        data: dict[str, Any],
+        broken: Collection[str] = (),
+        status: int | None = None,
+        error: bool = False,
+    ) -> None:
+        super().__init__(status)
+        self.broken, self.error = broken, error
+        self.names = set(data["hostnames"])
+        self.events = {(e["method"], e.get("hostname"), e["path"]): e for e in data["events"]}
+        self.asked: set[str] = set()  # by the check of the program itself
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> HttpResult:
+        name, path = httpx.URL(url).host, "/" + url.split("/", 3)[3]
+        place = path if method == "GET" else f"{method} {path}"
+        if kwargs["check"] != PRODUCT_CHECK:
+            self.asked.add(place)
+        event = self.events.get((method, name if name in self.names else None, path))
+        if place in self.broken and (self.error or self.status is None):
+            return await super().request(method, url)
+        if event is None or "error" in event:
+            raise httpx.ReadTimeout("no answer")
+        said = event["response"]
+        status = self.status if self.status and place in self.broken else said["status"]
+        headers = tuple((name, value) for name, value in said["headers"])
+        body = base64.b64decode(said["body"])
+        return HttpResult(said["url"], ADDRESS, status, headers, body, said["truncated"])
+
+
+async def on_a_program(plugin: ProgramCheck, data: dict[str, Any], http: Recorded) -> list[str]:
+    """What the engine records of ``web-product`` and then of ``plugin``: the status, or
+    "found". The check is not there when no program was recognised for it to look at."""
+
+    def context(host: Host, service: Service, plugin: Plugin) -> LiveProbeContext:
+        names = tuple(data["hostnames"])
+        net, web = Net("silent"), http
+        return LiveProbeContext(
+            net,  # type: ignore[arg-type]
+            web,  # type: ignore[arg-type]
+            host.address,
+            service,
+            plugin.meta.id,
+            hostnames=names,
+        )
+
+    checks = [plugin, PLUGINS[PRODUCT_CHECK]]  # the engine turns them round
+    engine = CheckEngine(checks, context, nmap_available=False, clock=lambda: NOW)
+    service = Service.model_validate(data["service"])
+    result = await engine.check_host(Host(address=ADDRESS, services=(service,)))
+    assert [r.plugin_id for r in result.checks] in (
+        [PRODUCT_CHECK, plugin.meta.id],
+        [PRODUCT_CHECK],
+    )
+    assert all(run.detail for run in result.checks if run.status != "ran")
+    found = [f for f in result.findings if f.plugin_id == plugin.meta.id]
+    assert all(f.sites and f.via == PRODUCT_CHECK for f in found)  # what rule P goes by
+    return [
+        "found" if found and run.plugin_id == plugin.meta.id else run.status
+        for run in result.checks
+    ]
+
+
+def recording(plugin: ProgramCheck) -> tuple[str, dict[str, Any]]:
+    """A state that the check called safe, or one it found weak where it never says safe;
+    one for which it had to ask, if there is one."""
+    key = plugin.meta.id
+    wanted = plugin.spec.access if plugin.spec.safe is None else "safe"
+    states = {
+        path.stem: data
+        for path, data in DATA.items()
+        if {one.get(key) for one in data["expect"]["checks"].values()} == {wanted}
+    }
+    asked = (n for n, data in states.items() if key in {e.get("check") for e in data["events"]})
+    name = next(asked, "") or next(iter(states))
+    return name, states[name]
+
+
+@pytest.mark.parametrize("plugin", PROGRAM_CHECKS.values(), ids=lambda p: p.meta.id)
+async def test_the_check_of_a_program_is_never_clean_without_an_answer(
+    plugin: ProgramCheck,
+) -> None:
+    """Without any answer, and without one from the pages the check asks for, where what it
+    says rests on them. A page with every sign of a closed program is no answer either when it
+    comes with a 503, unless the row says that the program itself answers so."""
+    name, data = recording(plugin)
+    answers = Recorded(data)
+    clean = "ran" if plugin.spec.safe is not None else "found"
+    assert (await on_a_program(plugin, data, answers))[1:] == [clean], name  # the control
+    everything = {"/", *plugin.spec.ask}
+    for broken in (everything, answers.asked) if answers.asked else (everything,):
+        for status, error in ((None, True), (503, True), *((s, False) for s in NOT_SERVED)):
+            first, *rest = await on_a_program(plugin, data, Recorded(data, broken, status, error))
+            where = (name, broken, status, error)
+            if "/" in broken:
+                assert first == "no_result", where
+            if status is None or error:
+                assert rest in ([], ["no_result"]), where
+            elif status not in plugin.spec.own_statuses:
+                assert rest in ([], ["no_result"], ["found"]), where
+
+
+async def test_only_a_vault_answers_for_itself_with_a_proxys_status() -> None:
+    own = {key: p for key, p in PROGRAM_CHECKS.items() if p.spec.own_statuses}
+    assert set(own) == {"openbao-not-initialised", "vault-not-initialised"}
+    # Sealed, it tells its version with a 503: that request is no gap. Any other one is.
+    sealed = next(data for path, data in DATA.items() if path.stem == "vault-sealed-1.13")
+    check = own["vault-not-initialised"]
+    assert await on_a_program(check, sealed, Recorded(sealed)) == ["ran", "ran"]
+    limited = Recorded(sealed, {"/ui/"}, 429)
+    assert await on_a_program(check, sealed, limited) == ["no_result", "ran"]
+
+
+@pytest.mark.parametrize(
+    "key", ["heimdall-open-three-names", "vault-sealed-1.13", "joomla-offline"]
+)
+async def test_a_program_recorded_live_replays_to_the_same_verdict(key: str) -> None:
+    """Names, excluded paths, half answers and a program's own 503 go through a transcript.
+    The context of a program's check has what that of ``web-product`` has."""
+    data = next(data for path, data in DATA.items() if path.stem == key)
+    names, exclude = tuple(data["hostnames"]), ("/nothing/",)
+    service = Service.model_validate(data["service"])
+
+    async def judge(ctx: ProbeContext) -> tuple[list[Observation], str, list[tuple[Any, ...]]]:
+        seen, judged = await PLUGINS[PRODUCT_CHECK].run(ctx), list[Judged]()
+        gap = getattr(ctx, "http_gap", "")  # as the engine reads it: before the other checks
+        await run_checks([*PROGRAM_CHECKS.values()], ctx.visit, ctx.for_check, judged)
+        one = ctx.for_check("other")
+        assert one.visit is ctx.visit and one.hostnames == names
+        assert getattr(one, "web_exclude", ()) == exclude
+        return seen, gap, [(j.check.meta.id, j.site.name, j.outcome) for j in judged]
+
+    http = Recorded(data)
+    inner = LiveProbeContext(
+        Net("silent"),  # type: ignore[arg-type]
+        http,  # type: ignore[arg-type]
+        ADDRESS,
+        service,
+        PRODUCT_CHECK,
+        hostnames=names,
+        web_exclude=exclude,
+    )
+    live = RecordingContext(inner)
+    said = await judge(live)
+    kept = transcript(PRODUCT_CHECK, ADDRESS, names, service, live.events, exclude)
+    again = ReplayContext(json.loads(json.dumps(kept)))
+    assert await judge(again) == said and said[0] and said[2]
+    again.finish()
+    assert (said[1] != "") == (key == "joomla-offline")

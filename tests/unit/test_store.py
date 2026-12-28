@@ -12,7 +12,17 @@ from typing import Any
 
 import pytest
 
-from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import (
+    CheckRun,
+    ComponentSeen,
+    Confidence,
+    Evidence,
+    Finding,
+    ProgramSeen,
+    Severity,
+)
+from sussus.report.diff import Change, ScanSnapshot, diff_scans
 from sussus.store.db import SCHEMA_VERSION, EngagementStore, TriageRecord
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -406,3 +416,151 @@ class TestSchema5SshHosts:
         scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
         store.save_ssh_host(scan, "10.0.0.5", {"host": "10.0.0.5", "status": "ok"})
         assert len(store.ssh_hosts(scan)) == 1
+
+
+class TestSchema7Components:
+    def test_components_are_kept_per_scan_and_service(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        grafana = ComponentSeen(
+            host="10.0.0.5",
+            port=3000,
+            product="grafana:grafana",
+            version="9.5.2",
+            plugin_id="web-product",
+        )
+        unknown = grafana.model_copy(update={"port": None, "version": ""})
+        store.save_components(scan, [grafana, unknown])
+        store.save_components(scan, [grafana])  # a resumed scan
+        assert store.components(scan) == [unknown, grafana]
+        assert store.components("other") == []
+
+    def test_a_schema_6_store_is_upgraded_and_read_only_reads_as_empty(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).components("s") == []
+        assert EngagementStore(path).components("s") == []
+
+
+class TestSchema8Programs:
+    def test_programs_are_kept_per_name_and_program(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        by_address = ProgramSeen(host="10.0.0.5", port=3000, status=401)
+        grafana = by_address.model_copy(
+            update={
+                "site": "a.test",
+                "program": "Grafana",
+                "version": "9.5.2",
+                "status": 200,
+                "checks": {"grafana-open": "open"},
+                "login_covers_all": ("grafana-open",),
+            }
+        )
+        store.save_programs(scan, [grafana, by_address])
+        safe = grafana.model_copy(update={"checks": {"grafana-open": "safe"}})
+        store.save_programs(scan, [safe])  # a resumed scan: the later answer counts
+        assert store.programs(scan) == [by_address, safe]
+        assert store.programs("other") == []
+
+    def test_an_older_store_is_upgraded_and_read_only_reads_as_empty(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).programs("s") == []
+        assert EngagementStore(path).programs("s") == []
+
+
+# What each schema added after 6: the tables, and the columns of the one that grew.
+ADDED = {
+    7: ("components",),
+    8: ("web_programs", "triage_sites"),
+    9: ("finding_steps", "watch_findings", "watch_runs"),
+}
+GREW = ("label", "edition", "seen_at")  # schema 9, in ``components``
+
+
+@pytest.mark.parametrize("version", [None, 6, 7, 8])
+def test_a_store_of_any_schema_keeps_what_a_scan_and_diff_need(
+    tmp_path: Path, version: int | None
+) -> None:
+    """The names a scan's checks had, the data its components were looked up in, and which
+    product a finding rests on: in a new store, and in an older one that is opened."""
+    path = tmp_path / "e.sqlite"
+
+    def scan(store: EngagementStore) -> str:
+        return store.create_scan(
+            engagement_id="E", engagement_sha256="a", operator="o", engine="nmap"
+        )
+
+    def found(name: str, day: int, component: str = "") -> Finding:
+        at = datetime(2026, 12, day, tzinfo=UTC)
+        return Finding(
+            id="f1", host="10.0.0.5", hostname=name, port=3000, plugin_id="cve-version-match",
+            title="CVE-2026-1001 in Grafana", severity=Severity.HIGH, severity_source="nvd",
+            confidence=Confidence.POSSIBLE, evidence=Evidence(summary="seen"),
+            via="web-product", component=component, first_seen=at, last_seen=at,
+        )  # fmt: skip
+
+    host = Host(address="10.0.0.5", services=(Service(port=3000),))
+    store = EngagementStore(path)
+    first = scan(store)
+    store.save_host(first, host)
+    store.save_findings(first, [found("a.test", 1)])  # as before: no component
+    store.close()
+    if version is not None:
+        raw = sqlite3.connect(path)
+        for number, tables in ADDED.items():
+            for table in tables if number > version else ():
+                raw.execute(f"DROP TABLE {table}")
+        if version in (7, 8):
+            for column in GREW:
+                raw.execute(f"ALTER TABLE components DROP COLUMN {column}")
+        raw.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),))
+        raw.commit()
+        raw.close()
+        assert EngagementStore.read_only(path).components(first) == []
+
+    store = EngagementStore(path)
+    [kept] = store._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    assert int(kept) == SCHEMA_VERSION
+    second = scan(store)
+    store.save_host(second, host)
+    names, sources = {"10.0.0.5": "b.test"}, {"nvd": "2026-12-01T00:00:00+00:00"}
+    store.update_scan_info(
+        second, checks_enabled=True, checked_names=names, component_sources=sources
+    )
+    grafana = ComponentSeen(
+        host="10.0.0.5", port=3000, product="grafana:grafana", version="", plugin_id="web-product"
+    )
+    seen = [
+        ProgramSeen(host="10.0.0.5", port=3000, status=404),
+        ProgramSeen(host="10.0.0.5", port=3000, site="b.test", program="Grafana", status=200),
+    ]
+    store.save_components(second, [grafana])
+    store.save_programs(second, seen)
+    store.save_check_runs(
+        second,
+        [
+            CheckRun(host="10.0.0.5", port=3000, plugin_id=plugin, status="ran", detail="open")
+            for plugin in ("web-product", "cve-version-match")
+        ],
+    )
+    info = store.scan_info(second)
+    assert (info["checked_names"], info["component_sources"]) == (names, sources)
+    assert store.components(second) == [grafana] and store.programs(second) == seen
+    # Not closed: the version was not read, and the older scan did not say which product it was.
+    old, new = (ScanSnapshot.from_store(store, one) for one in (first, second))
+    [entry] = diff_scans(old, new).entries
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+    # The same id at another name is not the same finding.
+    store.save_findings(second, [found("b.test", 2, "grafana:grafana")])
+    assert [f.component for f in store.findings(second)] == ["grafana:grafana"]
+    assert store.first_seen(["f1"])["f1"].startswith("2026-12-01")
+    other = store.first_seen(["f1"], other=lambda f: f.hostname != "b.test")
+    assert other["f1"].startswith("2026-12-02")

@@ -1,0 +1,40 @@
+id: roundcube-installer-open
+program: Roundcube
+name: Roundcube's installer was left on
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+cwe: [CWE-306, CWE-538]
+description: >-
+  Roundcube warns on its login page that its installer can still be reached. The installer shows the
+  configuration to whoever opens it, with the mail server and database passwords in it and the key
+  that protects the passwords of users who are logged in. If the web server may write in the folder
+  config, a visitor can also replace the configuration. Sussus did not open the installer: it can be
+  blocked in another way.
+remediation: >-
+  Set enable_installer to false in config/config.inc.php and remove the folder installer. Then
+  change the passwords in the configuration and des_key: others can have read them.
+references:
+  - https://github.com/roundcube/roundcubemail/wiki/Installation
+nb:
+  name: Installasjonsprogrammet til Roundcube ble stående på
+  description: >-
+    Roundcube advarer på innloggingssiden om at installasjonsprogrammet fortsatt kan nås. Det viser
+    konfigurasjonen til den som åpner det, med passordene til e-postserveren og databasen og
+    nøkkelen som beskytter passordene til innloggede brukere. Hvis webserveren kan skrive i mappen
+    config, kan en besøkende også bytte ut konfigurasjonen. Sussus åpnet ikke
+    installasjonsprogrammet: det kan være sperret på en annen måte.
+  remediation: >-
+    Sett enable_installer til false i config/config.inc.php, og fjern mappen installer. Bytt
+    deretter passordene i konfigurasjonen og des_key: andre kan ha lest dem.
+access: open
+summary: Roundcube warns that its installer can still be reached.
+weak:
+  - all
+  - [status, 200]
+  - [re, body, 'id="login-addon"[^>]{0,200}>\s{0,50}<h2[^>]{0,100}>\s{0,50}(The )?Installer']
+safe:
+  - all
+  - [status, 200]
+  - [has, body, 'id="login-form"']
+  - [not, [has, body, 'id="login-addon"']]
+confidence: probable

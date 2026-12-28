@@ -1,0 +1,38 @@
+id: hedgedoc-registration-open
+program: HedgeDoc
+name: Anyone can make an account in HedgeDoc
+severity: info
+description: >-
+  HedgeDoc lets a visitor make an account, and does so until you turn it off. An account can write
+  notes, and open notes that are shared with everyone who is logged in when it knows their address.
+  This can be meant that way.
+remediation: >-
+  If it is not meant that way, set allowEmailRegister to false in config.json, or
+  CMD_ALLOW_EMAIL_REGISTER=false for the container, and restart. New users are then made on the
+  server with bin/manage_users.
+references:
+  - https://docs.hedgedoc.org/configuration/
+nb:
+  name: Hvem som helst kan lage en konto i HedgeDoc
+  description: >-
+    HedgeDoc lar en besøkende lage en konto, og gjør det til du slår det av. En konto kan skrive
+    notater, og åpne notater som er delt med alle som er logget inn, når den vet adressen til dem.
+    Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, setter du allowEmailRegister til false i config.json, eller
+    CMD_ALLOW_EMAIL_REGISTER=false for containeren, og starter på nytt. Nye brukere lager du da på
+    serveren med bin/manage_users.
+access: sign_up
+summary: HedgeDoc's start page offers to make an account.
+weak: [all, [status, 200], [re, body, 'formaction="[^"<>]{0,200}/register"']]
+# The start page without that button, whatever its language. With a login through another service,
+# that service may let anyone in: cannot tell. A login with LDAP goes by a directory.
+safe:
+  - all
+  - [status, 200]
+  - [has, body, '<div class="ui-signin" style="float: right;']
+  - [not, [re, body, 'formaction="[^"<>]{0,200}/register"']]
+  - - not
+    - - re
+      - body
+      - '/auth/(facebook|twitter|github|gitlab|mattermost|dropbox|google|saml|oauth2|openid)"'

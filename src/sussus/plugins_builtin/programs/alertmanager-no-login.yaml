@@ -1,0 +1,40 @@
+id: alertmanager-no-login
+program: Alertmanager
+name: Alertmanager asks for no login
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Alertmanager opens without a login. Anyone who reaches it can read the alerts and how they are
+  sent, and can silence them, so that nobody is told when something fails or someone breaks in.
+  Alertmanager is open like this from the first start.
+remediation: >-
+  Let only Prometheus and those who handle alerts reach the port. Or turn on a login with
+  basic_auth_users in a file given with --web.config.file, and give Prometheus the same login. Then
+  look through the silences, and expire those you did not make: they stay after the port or the
+  login is closed.
+references:
+  - https://prometheus.io/docs/operating/security/
+  - https://prometheus.io/docs/alerting/latest/https/
+nb:
+  name: Alertmanager ber ikke om innlogging
+  description: >-
+    Alertmanager åpner uten innlogging. Den som når den, kan lese varslene og hvordan de sendes, og
+    kan dempe dem, slik at ingen får beskjed når noe svikter eller noen bryter seg inn. Alertmanager
+    er åpen slik fra første start.
+  remediation: >-
+    La bare Prometheus og de som håndterer varsler, nå porten. Eller slå på innlogging med
+    basic_auth_users i en fil som gis med --web.config.file, og gi Prometheus samme innlogging. Se
+    så gjennom dempingene (Silences), og avslutt dem du ikke har laget selv: de blir stående etter
+    at porten eller innloggingen er stengt.
+access: open
+summary: Alertmanager gave its status to a visitor who is not logged in.
+# The answer holds its configuration as well.
+ask: /api/v2/status
+weak: [all, [status, 200], [field, versionInfo.version]]
+# With its login on, the start page answers 401 too, and nothing names Alertmanager any more. A
+# 401 on this path alone is that of a proxy.
+safe: null
+login_covers_all: {since: "0", unread: true}
+own_401: [all, [re, www-authenticate, '^Basic$'], [re, body, '^Unauthorized\s*$']]
+secret: true

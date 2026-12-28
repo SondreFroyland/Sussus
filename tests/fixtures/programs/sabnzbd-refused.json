@@ -1,0 +1,120 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.10",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "uvicorn",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 403 Forbidden Server: uvicorn",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.10:8080/",
+    "status": 403,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:21:42 GMT"
+     ],
+     [
+      "server",
+      "uvicorn"
+     ],
+     [
+      "content-length",
+      "67"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "RXh0ZXJuYWwgaW50ZXJuZXQgYWNjZXNzIGRlbmllZCAtIGh0dHBzOi8vc2FibnpiZC5vcmcvYWNjZXNzLWRlbmllZA==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.10:8080/favicon.ico",
+    "status": 403,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:21:42 GMT"
+     ],
+     [
+      "server",
+      "uvicorn"
+     ],
+     [
+      "content-length",
+      "67"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "RXh0ZXJuYWwgaW50ZXJuZXQgYWNjZXNzIGRlbmllZCAtIGh0dHBzOi8vc2FibnpiZC5vcmcvYWNjZXNzLWRlbmllZA==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "SABnzbd",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "sabnzbd-setup-open": "cannot_tell",
+    "sabnzbd-no-password": "cannot_tell"
+   }
+  },
+  "note": "SABnzbd 5.2.0 with a password, seen from a network it does not let in (403)"
+ }
+}

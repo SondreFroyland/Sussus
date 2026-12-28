@@ -20,7 +20,7 @@ from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import Lang, build_report
-from sussus.report.verdict import assess_hosts
+from sussus.report.verdict import assess_hosts, host_verdicts
 from sussus.ssh.inventory import NOT_LOGGED_IN, CommandRun, SshGap, SshHostResult, ssh_gaps
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
 from tests.helpers import engagement_dict
@@ -169,6 +169,29 @@ class TestSuggestion:
             "decided_at": WHEN.isoformat(),
         }
         json.dumps(record)  # JSON-native
+
+
+def test_a_gap_of_a_check_that_only_notes_something_is_no_reason(tmp_path: Path) -> None:
+    """Whether anyone can sign up in Gitea is a note: not knowing it is no more than that."""
+    checks = [{"id": "gitea-registration-open", "note_only": True}, {"id": "gitea-no-user"}]
+    levels = {}
+    for gap in ("gitea-registration-open", "gitea-no-user"):
+        store = EngagementStore(tmp_path / f"{gap}.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+        store.update_scan_info(scan, checks=checks, checks_enabled=False)
+        store.save_host(scan, HOST.model_copy(update={"services": ()}))
+        store.save_check_runs(scan, [run("no_result", gap)])
+        store.set_scan_status(scan, "completed")
+        (row,) = host_verdicts(store, scan, WHEN.date())
+        report = build_report(store, scan, lang="en", plugins={}, now=WHEN)
+        assert [v.level for v in report.verdicts] == [row.level]
+        assert gap in render_html(report)  # the coverage gaps name it either way
+        levels[gap] = row.level
+        store.close()
+    assert levels == {
+        "gitea-registration-open": "likely_not_vulnerable",
+        "gitea-no-user": "somewhat_vulnerable",
+    }
 
 
 def ssh_record(status: str = "ok", *commands: CommandRun, **extra: object) -> dict[str, Any]:

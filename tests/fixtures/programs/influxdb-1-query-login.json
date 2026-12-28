@@ -1,0 +1,181 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.17",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.31.11",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 404 Not Found Server: nginx/1.31.11",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx:1.31.11:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.31.11:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.31.11:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.17/",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:13:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.17/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:13:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "19"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-influxdb-build",
+      "OSS"
+     ],
+     [
+      "x-influxdb-version",
+      "1.8.10"
+     ]
+    ],
+    "body": "NDA0IHBhZ2Ugbm90IGZvdW5kCg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/query",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "influxdb-1-no-login",
+   "response": {
+    "url": "http://172.18.0.17/query",
+    "status": 401,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:13:48 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "180"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Private\""
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDAxIEF1dGhvcml6YXRpb24gUmVxdWlyZWQ8L3RpdGxlPjwvaGVhZD4NCjxib2R5Pg0KPGNlbnRlcj48aDE+NDAxIEF1dGhvcml6YXRpb24gUmVxdWlyZWQ8L2gxPjwvY2VudGVyPg0KPGhyPjxjZW50ZXI+bmdpbngvMS4zMS4xMTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "InfluxDB",
+     "1.8.10"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "influxdb-1-no-login": "cannot_tell",
+    "influxdb-2-setup-open": "not_applicable"
+   }
+  },
+  "note": "InfluxDB 1.8.10 behind nginx that asks for a login on /query only"
+ }
+}

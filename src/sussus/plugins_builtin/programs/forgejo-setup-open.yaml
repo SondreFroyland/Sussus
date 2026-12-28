@@ -1,0 +1,37 @@
+id: forgejo-setup-open
+program: Forgejo
+name: Forgejo's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Forgejo still shows its installation page. The first visitor to submit it chooses the database and
+  becomes the administrator. If a database password was given to Forgejo beforehand, the page shows
+  it to every visitor. A new server holds nothing yet. One that was in use also ends up here if it
+  loses the file app.ini, and whoever submits the page can then take over the repositories on its
+  disk.
+remediation: >-
+  Finish the installation and create the administrator on the same page: without one, the first
+  person to register becomes administrator. If Forgejo was in use, put app.ini back from a backup
+  and restart it instead. Change the database password if it was filled in on the page. If the
+  server is not in use, remove it.
+references:
+  - https://forgejo.org/docs/latest/admin/installation/docker/
+  - https://forgejo.org/docs/latest/admin/config-cheat-sheet/
+nb:
+  name: Oppsettet av Forgejo ble aldri fullført
+  description: >-
+    Forgejo viser fortsatt installasjonssiden. Den første som sender den inn, velger databasen og
+    blir administrator. Er et databasepassord gitt til Forgejo på forhånd, viser siden det til alle.
+    En ny server har ingenting i seg ennå. En som var i bruk, havner også her hvis den mister filen
+    app.ini, og den som sender inn siden, kan da ta over repositoriene som ligger på disken.
+  remediation: >-
+    Fullfør installasjonen, og opprett administratoren på samme side: uten den blir den første som
+    registrerer seg, administrator. Var Forgejo i bruk, legger du i stedet app.ini tilbake fra en
+    sikkerhetskopi og starter på nytt. Bytt databasepassordet hvis det var fylt ut på siden. Fjern
+    serveren hvis den ikke er i bruk.
+access: setup
+summary: Forgejo still shows its installation page.
+weak: [all, [has, body, page-content install], [has, body, 'name="db_passwd"']]
+safe: [all, [status, 200], [has, body, window.config], [not, [has, body, page-content install]]]
+secret: true

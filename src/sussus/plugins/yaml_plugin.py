@@ -206,8 +206,12 @@ class YamlPlugin(Plugin):
                 request = " ; ".join(
                     f"{probe.http.method} {p}" for p in asked[: asked.index(where) + 1]
                 )
+                row = self._spec.match
+                about = {n.lower() for n in (*row.missing_headers, *row.present_headers)}
+                about |= {n.lower() for n in row.header_contains}
+                # Of the others only the name: a cookie opens the program it belongs to.
                 header_text = f"HTTP {response.status}\n" + "\n".join(
-                    _shown_header(k, v) for k, v in response.headers
+                    _shown_header(k, v) if k.lower() in about else k for k, v in response.headers
                 )
                 excerpt, redacted = _excerpt(report.excerpt, header_text, response.body)
                 found.append(

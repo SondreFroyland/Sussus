@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Awaitable, Callable, Mapping
+import sqlite3
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import closing
+from dataclasses import replace
 from fnmatch import fnmatch
 from html import unescape
 from pathlib import Path
@@ -17,7 +19,15 @@ import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.engagement.web import WebConfig
-from sussus.findings.models import REST, CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import (
+    REST,
+    CheckRun,
+    ComponentSeen,
+    Confidence,
+    Evidence,
+    Finding,
+    Severity,
+)
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
@@ -36,6 +46,7 @@ from sussus.plugins.api import (
 from sussus.plugins.context import LiveProbeContext, RecordingContext, port_answers
 from sussus.plugins.engine import MAX_SITES, NO_SITE, CheckEngine, ComponentHook, HostResult
 from sussus.plugins.loader import load_plugins
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.plugins.replay import ReplayContext, transcript
 from sussus.plugins_builtin.prometheus_no_auth import route_prefix
 from sussus.ratelimit.limiter import HostDegradedError
@@ -53,7 +64,7 @@ from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import Lang, build_report
 from sussus.store.db import EngagementStore, ScanRecord
-from tests.helpers import NOW, FakeBackend, make_guard, make_net
+from tests.helpers import NOW, FakeBackend, make_guard, make_net, program_check
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
 A = "10.20.0.5"
@@ -153,8 +164,7 @@ async def scan(
             host.address,
             service,
             plugin.meta.id,
-            hostname=guard.listed_name(host.hostnames),
-            names=host.hostnames,
+            hostnames=host.hostnames,
             site=site,
             web_exclude=exclusions.excluded_at({A, *host.hostnames}, service.port, site),
         )
@@ -181,13 +191,20 @@ async def scan(
     )
     host = Host(address=A, hostnames=names, services=services)
     result = await engine.check_host(host)
-    return result, snapshot(result.findings, result.checks, host)
+    return result, replace(
+        snapshot(result.findings, result.checks, host, result.components), programs=result.programs
+    )
 
 
-def snapshot(findings: list[Finding], runs: list[CheckRun], host: Host) -> ScanSnapshot:
+def snapshot(
+    findings: list[Finding],
+    runs: list[CheckRun],
+    host: Host,
+    components: Sequence[ComponentSeen] = (),
+) -> ScanSnapshot:
     record = ScanRecord("s", "LAB", "sha", "t", "nmap", "completed", NOW.isoformat(), None)
     info = {"checks_enabled": True, "ports": "80,443", "checked_names": {A: host.hostnames[0]}}
-    return ScanSnapshot(record, info, [host], findings, runs)
+    return ScanSnapshot(record, info, [host], findings, runs, components=[*components])
 
 
 def git(result: HostResult) -> dict[int | None, tuple[str, ...]]:
@@ -337,9 +354,13 @@ async def test_a_default_server_that_answers_nobody_without_the_name() -> None:
     result, snap = await scan(server, checks=checks)
     assert git(result) == {443: (WWW,)}
     asked = {r.plugin_id for r in result.checks if (r.port, r.site) == (443, WWW)}
-    assert asked == {r.plugin_id for r in result.checks if (r.port, r.site) == (443, "")}
+    # web-product asked by every name in its one run.
+    assert asked | {PRODUCT_CHECK} == {
+        r.plugin_id for r in result.checks if (r.port, r.site) == (443, "")
+    }
     # The address answers nothing, but the site was asked: no gap, and it can close.
-    assert gaps_of(result.checks) == []
+    # (web-product has one run for all names, and what the address shows is still unknown.)
+    assert [r.plugin_id for r in gaps_of(result.checks)] == [PRODUCT_CHECK]
     server.sites = {**server.sites, (443, WWW): fixed_site}
     assert entry(snap, (await scan(server, checks=checks))[1], 443).change is Change.CLOSED
 
@@ -1426,8 +1447,15 @@ async def test_a_version_is_read_again_by_the_same_name(
     match = base.model_copy(update={"id": "m", "plugin_id": MATCH_PLUGIN_ID, **via})
     matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
     old = snapshot([match], [*result.checks, matched], snap.hosts[0])
-    now = base.model_copy(update={"component": "wordpress", "sites": seen_by})
-    new = snapshot([now], [*result.checks, matched], snap.hosts[0])
+    read = ComponentSeen(
+        host=A,
+        port=80,
+        product="wordpress",
+        version="6.8",
+        plugin_id="http-exposed-git",
+        sites=seen_by,
+    )
+    new = snapshot([], [*result.checks, matched], snap.hosts[0], [read])
     changed = entry(old, new, 80, MATCH_PLUGIN_ID)
     assert (changed.change is Change.CLOSED) is closes, changed
 
@@ -1447,7 +1475,7 @@ async def test_a_version_is_read_again_where_the_site_moved() -> None:
     old = snapshot([seen, match], [*result.checks, matched], snap.hosts[0])
     moved = Server({(80, ""): sends, (80, WWW): to(f"http://{APEX}$uri"), (80, APEX): shows("6.8")})
     now, snap = await scan(moved, services=(HTTP,), checks=(check,))
-    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0])
+    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0], now.components)
     assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
 
 
@@ -1464,7 +1492,7 @@ async def test_a_version_on_the_redirect_is_read_again_there() -> None:
     match = seen.model_copy(update={"id": "m", "plugin_id": MATCH_PLUGIN_ID, "via": check})
     old = snapshot([seen, match], [*before.checks, matched], snap.hosts[0])
     now, snap = await scan(sends("8.3.1"), services=(HTTP,), checks=(check,))
-    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0])
+    new = snapshot(now.findings, [*now.checks, matched], snap.hosts[0], now.components)
     assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
 
 
@@ -1577,7 +1605,182 @@ async def test_the_text_of_a_new_finding_names_the_site() -> None:
     clean = (await scan(Server({(80, ""): gone}), services=(HTTP,)))[1]
     server = Server({(80, ""): to(f"http://{WWW}$uri"), (80, WWW): open_site})
     seen = (await scan(server, services=(HTTP,)))[1]
-    assert f"(as {WWW})" in render_diff_text(diff_scans(clean, seen))
+    assert f"{A}:80/tcp ({WWW})" in render_diff_text(diff_scans(clean, seen))
+
+
+# --- together with web-product, which asks by every name itself ---------------
+
+
+def gitea(version: str = "") -> Site:
+    """Gitea's start page, and ``/explore`` for a check of its own."""
+    page = "<html><title>Gitea</title>Powered by Gitea"
+    page += f"<footer>Version: {version}</footer>" if version else ""
+    return paths(
+        {path: lambda _: httpx.Response(200, html=page) for path in ("/", "/explore")}, gone
+    )
+
+
+GITEA_OPEN = program_check(
+    program="Gitea",
+    ask=["/explore"],
+    weak=["at", "/explore", ["status", 200]],
+    safe=["at", "/explore", ["status", 403]],
+)
+
+
+async def test_web_product_and_the_checks_of_a_program_run_once() -> None:
+    sends = to(f"http://{WWW}$uri")
+    server = Server({(80, ""): sends, (80, WWW): gitea("1.22.0"), (80, APEX): gone})
+    result, snap = await scan(
+        server, services=(HTTP,), checks=(PRODUCT_CHECK, CHECKS[1]), extra=(GITEA_OPEN,)
+    )
+    assert [(r.plugin_id, r.site) for r in result.checks] == [
+        (PRODUCT_CHECK, ""),
+        ("example-no-login", ""),
+        ("http-security-headers", ""),
+        ("http-security-headers", WWW),
+    ]
+    assert server.asked.count((80, WWW, "/explore")) == 1
+    (weak,) = [f for f in result.findings if f.plugin_id == "example-no-login"]
+    assert weak.sites == (WWW,)
+    assert {(c.product, c.version, c.sites) for c in result.components} == {
+        ("gitea:gitea", "1.22.0", ())
+    }
+    assert gaps_of(result.checks) == [] and sites_not_asked(result.checks) == []
+    assert entry(snap, snap, 80, "example-no-login").change is Change.UNCHANGED
+
+
+async def test_a_program_is_judged_by_the_names_web_product_asked() -> None:
+    """Its one run was sent to www, and there is no run of web-product under that name."""
+    one: dict[str, Any] = {
+        "services": (HTTP,), "checks": (PRODUCT_CHECK,), "extra": (GITEA_OPEN,),
+    }  # fmt: skip
+    sends = to(f"http://{WWW}$uri")
+    server = Server({(80, ""): sends, (80, WWW): gitea("1.22.0"), (80, APEX): gone})
+    result, snap = await scan(server, **one)
+    (seen,) = [f for f in result.findings if f.plugin_id == PRODUCT_CHECK]
+    about = {"via": PRODUCT_CHECK, "component": "gitea:gitea"}
+    match = seen.model_copy(update={"id": "m", "plugin_id": MATCH_PLUGIN_ID, **about})
+    matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
+    old = replace(snap, findings=[*result.findings, match], check_runs=[*result.checks, matched])
+
+    async def then(site: Site, names: tuple[str, ...] = (WWW, APEX)) -> ScanSnapshot:
+        now = Server({(80, ""): sends, (80, WWW): site, (80, APEX): gone})
+        again, new = await scan(now, names=names, **one)
+        return replace(new, check_runs=[*again.checks, matched])
+
+    updated = await then(gitea("1.24.0"))
+    assert entry(old, updated, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+    assert entry(old, updated, 80, "example-no-login").change is Change.UNCHANGED
+    for site, reason in ((gitea(), "check_not_run"), (silent, "check_not_run")):
+        assert entry(old, await then(site), 80, MATCH_PLUGIN_ID).reason == reason
+    closed = await then(paths({"/explore": lambda _: httpx.Response(403)}, gitea("1.22.0")))
+    assert entry(old, closed, 80, "example-no-login").change is Change.CLOSED
+    removed = await then(gone)
+    assert entry(old, removed, 80, "example-no-login").reason == "program_not_seen"
+    # www is no name of the host any more: nobody asked there.
+    moved = await then(gone, names=(APEX,))
+    for check in (MATCH_PLUGIN_ID, "example-no-login"):
+        assert entry(old, moved, 80, check).change is Change.NOT_RETESTED, check
+
+
+async def test_an_address_that_went_silent_says_nothing_about_its_programs() -> None:
+    """The site that answers by its name is another one."""
+    one: dict[str, Any] = {
+        "services": (HTTP,), "names": (WWW,),
+        "checks": (PRODUCT_CHECK,), "extra": (GITEA_OPEN,),
+    }  # fmt: skip
+    old = (await scan(Server({(80, ""): gitea("1.22.0"), (80, WWW): gone}), **one))[1]
+    result, new = await scan(Server({(80, ""): silent, (80, WWW): gone}), **one)
+    assert [r.plugin_id for r in gaps_of(result.checks)] == [PRODUCT_CHECK]
+    for check in (PRODUCT_CHECK, "example-no-login"):
+        assert entry(old, new, 80, check).change is Change.NOT_RETESTED, check
+
+
+async def test_a_program_check_does_not_ask_for_an_excluded_path_by_name() -> None:
+    exclude = {"url": f"http://{WWW}/", "environment": "test", "exclude": ["/explore"]}
+    server = Server({(80, ""): gone, (80, WWW): gitea("1.22.0")})
+    result, _ = await scan(
+        server,
+        names=(WWW,),
+        services=(HTTP,),
+        checks=(PRODUCT_CHECK,),
+        extra=(GITEA_OPEN,),
+        web={"targets": [exclude]},
+    )
+    assert {path for _, name, path in server.asked if name == WWW} <= {"/", "/favicon.ico"}
+    assert [(p.site, p.version, p.checks) for p in result.programs if p.program] == [
+        (WWW, "1.22.0", {"example-no-login": "cannot_tell"})
+    ]
+    assert not [f for f in result.findings if f.plugin_id == "example-no-login"]
+    # The start page itself is excluded: nothing says what is there.
+    server.asked.clear()
+    exclude["exclude"] = ["/"]
+    result, _ = await scan(
+        server, names=(WWW,), services=(HTTP,), checks=(PRODUCT_CHECK,), web={"targets": [exclude]}
+    )
+    assert {name for _, name, _ in server.asked} == {A}
+    (run,) = result.checks
+    assert (run.status, run.detail) == ("no_result", "/ is excluded by the engagement")
+
+
+async def test_an_ordinary_finding_is_new_at_a_name_only_if_it_was_clean_there() -> None:
+    sends = to(f"http://{WWW}$uri")
+
+    async def one(address: Site, www: Site) -> ScanSnapshot:
+        return (await scan(Server({(80, ""): address, (80, WWW): www}), services=(HTTP,)))[1]
+
+    before = await one(open_site, open_site)  # nothing led to www, so nobody asked there
+    both = paths({"/": sends}, open_site)
+    after = await one(both, open_site)
+    (seen,) = [f for f in after.findings if f.plugin_id == CHECKS[0]]
+    assert seen.sites == ("", WWW)
+    assert entry(before, after, 80).change is Change.UNCHANGED
+    before = await one(both, fixed_site)
+    changed = entry(before, after, 80)
+    assert (changed.change, changed.reason, changed.detail) == (
+        Change.NEW,
+        "weak_at_new_name",
+        WWW,
+    )
+    assert entry(await one(both, silent), after, 80).change is Change.UNCHANGED
+
+
+async def test_the_version_of_a_site_is_stored_with_its_name(tmp_path: Path) -> None:
+    page = '<html><meta name="generator" content="WordPress 6.3.1">'
+    server = Server(
+        {
+            (80, ""): to(f"http://{WWW}$uri"),
+            (80, WWW): lambda r: httpx.Response(200 if r.url.path == "/" else 404, text=page),
+        }
+    )
+    result, _ = await scan(server, services=(HTTP,), checks=("web-app-versions",))
+    (seen,) = result.components
+    assert (seen.product, seen.version, seen.sites) == ("wordpress:wordpress", "6.3.1", (WWW,))
+    path = tmp_path / "e.sqlite"
+    with closing(EngagementStore(path)) as store:
+        scan_id = store.create_scan(
+            engagement_id="LAB", engagement_sha256="sha", operator="t", engine="nmap"
+        )
+        store.save_host(scan_id, Host(address=A, services=(HTTP,)))
+        store.save_components(scan_id, [seen])
+        store.save_check_runs(scan_id, result.checks)
+        assert store.components(scan_id) == [seen]
+        assert [r.site for r in store.check_runs(scan_id)] == ["", WWW]
+    # As schema 9 left it.
+    with closing(sqlite3.connect(path)) as raw:
+        raw.execute("DROP TABLE site_runs")
+        raw.execute("ALTER TABLE components DROP COLUMN sites")
+        raw.execute("UPDATE meta SET value = '9' WHERE key = 'schema_version'")
+        raw.commit()
+    bare = seen.model_copy(update={"sites": ()})
+    for opened in (EngagementStore.read_only, EngagementStore):
+        with closing(opened(path)) as store:
+            assert store.components(scan_id) == [bare]
+            assert [r.site for r in store.check_runs(scan_id)] == [""]
+    with closing(EngagementStore(path)) as store:
+        store.save_components(scan_id, [seen])
+        assert store.components(scan_id) == [seen]
 
 
 def test_a_gap_that_the_site_answered_is_none(tmp_path: Path) -> None:
@@ -1683,7 +1886,7 @@ def test_the_report_names_the_sites(lang: Lang, tmp_path: Path) -> None:
 def context(server: Server, site: str, service: Service = HTTP) -> LiveProbeContext:
     net = make_net(make_guard([A, WWW]), FakeBackend(handler=server))
     http = GuardedHttpClient(net, UA)
-    return LiveProbeContext(net, http, A, service, "c", hostname=WWW, names=(WWW,), site=site)
+    return LiveProbeContext(net, http, A, service, "c", hostnames=(WWW,), site=site)
 
 
 async def test_tls_keeps_the_hosts_own_name() -> None:
@@ -1695,15 +1898,13 @@ async def test_tls_keeps_the_hosts_own_name() -> None:
         ) -> None:
             asked.append(hostname)
 
-    names = (WWW, APEX)
     ctx = LiveProbeContext(
         cast(GuardedNet, Net()),
         cast(GuardedHttpClient, None),
         A,
         HTTPS,
         "c",
-        hostname=APEX,
-        names=names,
+        hostnames=(APEX, WWW),
         site=WWW,
     )
     await ctx.tls()
@@ -1753,7 +1954,7 @@ async def test_a_recording_holds_the_name_asked() -> None:
     server = Server({(80, WWW): to(f"http://{WWW}/login")})
     live = RecordingContext(context(server, WWW))
     await landing(live)
-    data = transcript("c", A, live.hostname, HTTP, live.events, site=live.site)
+    data = transcript("c", A, live.hostnames, HTTP, live.events, site=live.site)
     replayed = ReplayContext(data)
     assert replayed.site == WWW
     await landing(replayed)

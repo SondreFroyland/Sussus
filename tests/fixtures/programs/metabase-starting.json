@@ -1,0 +1,166 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.18",
+ "hostnames": [],
+ "service": {
+  "port": 3000,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200 OK",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.18:3000/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:52:59 GMT"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "last-modified",
+      "Sun, 27 Dec 2026 11:52:59 GMT"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000"
+     ],
+     [
+      "set-cookie",
+      "metabase.DEVICE=removed; HttpOnly; Path=/; Expires=Thu, 27 Dec 2046 11:52:59 GMT; SameSite=Lax"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "cache-control",
+      "max-age=0, no-cache, must-revalidate, proxy-revalidate"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "font-src 'self' data:; style-src-attr 'self'; script-src 'self'  https://maps.google.com https://accounts.google.com https://www.google-analytics.com   'sha256-mirjmYL0ABHrl+JrciFK8R7qDlcjGV2/Zrg7SnwXAmE=' 'sha256-lY8HJDu+DzJRScg8SJ2cfT4CWEexAru86BSzGde/HrM=' 'sha256-3N2Z+Nu++/yNMVHIl863JigVmt2Nr9gt2doEMJT2Wzk='; style-src 'self' 'nonce-removed'    https://accounts.google.com; manifest-src 'self'; connect-src 'self' https://accounts.google.com metabase.us10.list-manage.com https://sp.metabase.com https://product-analytics-ingestion.metabase.com/api/send  ; img-src * 'self' data:; frame-src 'self' https://www.metabase.com/ https://metabase.com/ youtube.com *.youtube.com youtu.be *.youtu.be loom.com *.loom.com vimeo.com *.vimeo.com docs.google.com calendar.google.com airtable.com *.airtable.com typeform.com *.typeform.com canva.com *.canva.com codepen.io *.codepen.io figma.com *.figma.com grafana.com *.grafana.com miro.com *.miro.com excalidraw.com *.excalidraw.com notion.com *.notion.com atlassian.com *.atlassian.com trello.com *.trello.com asana.com *.asana.com gist.github.com linkedin.com *.linkedin.com twitter.com *.twitter.com x.com *.x.com; default-src 'none'; media-src www.metabase.com; child-src 'self' https://accounts.google.com;  frame-ancestors 'none';"
+     ],
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "expires",
+      "Tue, 03 Jul 2001 06:00:00 GMT"
+     ],
+     [
+      "content-length",
+      "2473"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sPgogIDxoZWFkPgogICAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgogICAgPHRpdGxlPk1ldGFiYXNlPC90aXRsZT4KICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9zdHlsZXMuY3NzIj4KICAgIDxsaW5rIHJlbD0icHJlbG9hZCIgYXM9ImltYWdlIiBocmVmPSJhcHAvaW5zdGFuY2UtbG9hZGluZy1wYWdlL2ltZy8yLnBuZyI+CiAgICA8bGluayByZWw9InByZWxvYWQiIGFzPSJpbWFnZSIgaHJlZj0iYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9pbWcvMy5wbmciPgogICAgPGxpbmsgcmVsPSJwcmVsb2FkIiBhcz0iaW1hZ2UiIGhyZWY9ImFwcC9pbnN0YW5jZS1sb2FkaW5nLXBhZ2UvaW1nLzQucG5nIj4KICA8L2hlYWQ+CgogIDxib2R5PgogICAgPGltZyBzcmM9ImFwcC9pbnN0YW5jZS1sb2FkaW5nLXBhZ2UvaW1nL25vLXNxbC1yZXF1aXJlZC5wbmciIGlkPSJhbmltYXRpb24iIGNsYXNzPSJhbmltYXRpb24iIC8+CiAgICA8cCBpZD0iaGVhZGluZyIgY2xhc3M9ImhlYWRpbmciPk1ha2UgZGVjaXNpb25zIHdpdGggZGF0YSDigJQgbm8gU1FMIHJlcXVpcmVkPC9wPgoKICAgIDxkaXYgY2xhc3M9InNwaW5uZXIiPjwvZGl2PgoKICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0Ij5jb25zdCBjb250ZW50ID0gWwogIFsibm8tc3FsLXJlcXVpcmVkIiwgIk1ha2UgZGVjaXNpb25zIHdpdGggZGF0YSDigJQgbm8gU1FMIHJlcXVpcmVkIl0sCiAgWyJicmluZy1kYXRhLXRvLXNsYWNrIiwgIkJyaW5nIHlvdXIgY2hhcnRzIGFuZCBkYXRhIGludG8gU2xhY2siXSwKICBbImNsaWNrLWNoYXJ0cy1kaXZlLWRlZXBlciIsICJDbGljayBvbiB5b3VyIGNoYXJ0cyB0byBkaXZlIGRlZXBlciJdLAogIFsKICAgICJjbGljay1jb2x1bW4taGVhZGluZ3MiLAogICAgIkNsaWNrIG9uIGNvbHVtbiBoZWFkaW5ncyBpbiB5b3VyIHRhYmxlcyB0byBleHBsb3JlIHRoZW0iLAogIF0sCl07Cgpjb25zdCBhbmltYXRpb24gPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgiYW5pbWF0aW9uIik7CmNvbnN0IGhlYWRpbmcgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgiaGVhZGluZyIpOwoKY29uc3QgZmFkZVRpbWVJbk1pbGxpc2Vjb25kcyA9IDUwMDsKbGV0IGNvdW50ZXIgPSAwOwoKZnVuY3Rpb24gc3dpdGNoZXIoKSB7CiAgc2V0SW50ZXJ2YWwoZnVuY3Rpb24gKCkgewogICAgY291bnRlcisrOwogICAgc3dpdGNoSGVhZGluZyhjb3VudGVyKTsKICAgIHN3aXRjaEFuaW1hdGlvbihjb3VudGVyKTsKICB9LCA3MDAwKTsKfQoKZnVuY3Rpb24gc3dpdGNoSGVhZGluZyhjb3VudGVyKSB7CiAgaGVhZGluZy5jbGFzc05hbWUgPSAidHJhbnNwYXJlbnQiOwoKICAvLyBXYWl0IGZvciBmYWRlIG91dCBvZiBjdXJyZW50IGhlYWRpbmcKICBzZXRUaW1lb3V0KGZ1bmN0aW9uICgpIHsKICAgIHVwZGF0ZUhlYWRpbmcoY291bnRlcik7CiAgfSwgZmFkZVRpbWVJbk1pbGxpc2Vjb25kcyk7Cn0KCmZ1bmN0aW9uIHN3aXRjaEFuaW1hdGlvbihjb3VudGVyKSB7CiAgYW5pbWF0aW9uLmNsYXNzTmFtZSA9ICJhbmltYXRpb24gdHJhbnNwYXJlbnQiOwogIGhlYWRpbmcuY2xhc3NOYW1lID0gImhlYWRpbmcgdHJhbnNwYXJlbnQiOwoKICAvLyBXYWl0IGZvciBmYWRlIG91dCBvZiBjdXJyZW50IGFuaW1hdGlvbgogIHNldFRpbWVvdXQoZnVuY3Rpb24gKCkgewogICAgZmFkZUluTmV3QW5pbWF0aW9uKGNvdW50ZXIpOwogIH0sIGZhZGVUaW1lSW5NaWxsaXNlY29uZHMpOwp9CgpmdW5jdGlvbiBmYWRlSW5OZXdBbmltYXRpb24oY291bnRlcikgewogIGNvbnN0IHNyY1ByZWZpeCA9IGNvbnRlbnRbY291bnRlciAlIGNvbnRlbnQubGVuZ3RoXVswXTsKCiAgYW5pbWF0aW9uLmNsYXNzTmFtZSA9ICJhbmltYXRpb24iOwogIGFuaW1hdGlvbi5zcmMgPSBgYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9pbWcvJHtzcmNQcmVmaXh9LnBuZ2A7Cn0KCmZ1bmN0aW9uIHVwZGF0ZUhlYWRpbmcoY291bnRlcikgewogIGhlYWRpbmcuY2xhc3NOYW1lID0gImhlYWRpbmciOwogIGhlYWRpbmcuaW5uZXJIVE1MID0gY29udGVudFtjb3VudGVyICUgY29udGVudC5sZW5ndGhdWzFdOwp9CgpmdW5jdGlvbiBwb2xsKCkgewogIGNvbnN0IHJlcSA9IG5ldyBYTUxIdHRwUmVxdWVzdCgpOwogIHJlcS5vcGVuKCJHRVQiLCAiYXBpL2hlYWx0aCIsIHRydWUpOwogIHJlcS5vbnJlYWR5c3RhdGVjaGFuZ2UgPSBmdW5jdGlvbiAoKSB7CiAgICBpZiAocmVxLnJlYWR5U3RhdGUgPT09IDQpIHsKICAgICAgaWYgKHJlcS5zdGF0dXMgPT09IDIwMCkgewogICAgICAgIHdpbmRvdy5sb2NhdGlvbi5yZWxvYWQoKTsKICAgICAgfSBlbHNlIHsKICAgICAgICBzZXRUaW1lb3V0KHBvbGwsIDUwMCk7CiAgICAgIH0KICAgIH0KICB9OwogIHJlcS5zZW5kKCk7Cn0KCnN3aXRjaGVyKCk7CnBvbGwoKTsKPC9zY3JpcHQ+CiAgPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.18:3000/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:52:59 GMT"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "last-modified",
+      "Sun, 27 Dec 2026 11:52:59 GMT"
+     ],
+     [
+      "strict-transport-security",
+      "max-age=31536000"
+     ],
+     [
+      "set-cookie",
+      "metabase.DEVICE=removed; HttpOnly; Path=/; Expires=Thu, 27 Dec 2046 11:52:59 GMT; SameSite=Lax"
+     ],
+     [
+      "x-permitted-cross-domain-policies",
+      "none"
+     ],
+     [
+      "cache-control",
+      "max-age=0, no-cache, must-revalidate, proxy-revalidate"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "font-src 'self' data:; style-src-attr 'self'; script-src 'self'  https://maps.google.com https://accounts.google.com https://www.google-analytics.com   'sha256-mirjmYL0ABHrl+JrciFK8R7qDlcjGV2/Zrg7SnwXAmE=' 'sha256-lY8HJDu+DzJRScg8SJ2cfT4CWEexAru86BSzGde/HrM=' 'sha256-3N2Z+Nu++/yNMVHIl863JigVmt2Nr9gt2doEMJT2Wzk='; style-src 'self' 'nonce-removed'    https://accounts.google.com; manifest-src 'self'; connect-src 'self' https://accounts.google.com metabase.us10.list-manage.com https://sp.metabase.com https://product-analytics-ingestion.metabase.com/api/send  ; img-src * 'self' data:; frame-src 'self' https://www.metabase.com/ https://metabase.com/ youtube.com *.youtube.com youtu.be *.youtu.be loom.com *.loom.com vimeo.com *.vimeo.com docs.google.com calendar.google.com airtable.com *.airtable.com typeform.com *.typeform.com canva.com *.canva.com codepen.io *.codepen.io figma.com *.figma.com grafana.com *.grafana.com miro.com *.miro.com excalidraw.com *.excalidraw.com notion.com *.notion.com atlassian.com *.atlassian.com trello.com *.trello.com asana.com *.asana.com gist.github.com linkedin.com *.linkedin.com twitter.com *.twitter.com x.com *.x.com; default-src 'none'; media-src www.metabase.com; child-src 'self' https://accounts.google.com;  frame-ancestors 'none';"
+     ],
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "expires",
+      "Tue, 03 Jul 2001 06:00:00 GMT"
+     ],
+     [
+      "content-length",
+      "2473"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sPgogIDxoZWFkPgogICAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgogICAgPHRpdGxlPk1ldGFiYXNlPC90aXRsZT4KICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9zdHlsZXMuY3NzIj4KICAgIDxsaW5rIHJlbD0icHJlbG9hZCIgYXM9ImltYWdlIiBocmVmPSJhcHAvaW5zdGFuY2UtbG9hZGluZy1wYWdlL2ltZy8yLnBuZyI+CiAgICA8bGluayByZWw9InByZWxvYWQiIGFzPSJpbWFnZSIgaHJlZj0iYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9pbWcvMy5wbmciPgogICAgPGxpbmsgcmVsPSJwcmVsb2FkIiBhcz0iaW1hZ2UiIGhyZWY9ImFwcC9pbnN0YW5jZS1sb2FkaW5nLXBhZ2UvaW1nLzQucG5nIj4KICA8L2hlYWQ+CgogIDxib2R5PgogICAgPGltZyBzcmM9ImFwcC9pbnN0YW5jZS1sb2FkaW5nLXBhZ2UvaW1nL25vLXNxbC1yZXF1aXJlZC5wbmciIGlkPSJhbmltYXRpb24iIGNsYXNzPSJhbmltYXRpb24iIC8+CiAgICA8cCBpZD0iaGVhZGluZyIgY2xhc3M9ImhlYWRpbmciPk1ha2UgZGVjaXNpb25zIHdpdGggZGF0YSDigJQgbm8gU1FMIHJlcXVpcmVkPC9wPgoKICAgIDxkaXYgY2xhc3M9InNwaW5uZXIiPjwvZGl2PgoKICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0Ij5jb25zdCBjb250ZW50ID0gWwogIFsibm8tc3FsLXJlcXVpcmVkIiwgIk1ha2UgZGVjaXNpb25zIHdpdGggZGF0YSDigJQgbm8gU1FMIHJlcXVpcmVkIl0sCiAgWyJicmluZy1kYXRhLXRvLXNsYWNrIiwgIkJyaW5nIHlvdXIgY2hhcnRzIGFuZCBkYXRhIGludG8gU2xhY2siXSwKICBbImNsaWNrLWNoYXJ0cy1kaXZlLWRlZXBlciIsICJDbGljayBvbiB5b3VyIGNoYXJ0cyB0byBkaXZlIGRlZXBlciJdLAogIFsKICAgICJjbGljay1jb2x1bW4taGVhZGluZ3MiLAogICAgIkNsaWNrIG9uIGNvbHVtbiBoZWFkaW5ncyBpbiB5b3VyIHRhYmxlcyB0byBleHBsb3JlIHRoZW0iLAogIF0sCl07Cgpjb25zdCBhbmltYXRpb24gPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgiYW5pbWF0aW9uIik7CmNvbnN0IGhlYWRpbmcgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgiaGVhZGluZyIpOwoKY29uc3QgZmFkZVRpbWVJbk1pbGxpc2Vjb25kcyA9IDUwMDsKbGV0IGNvdW50ZXIgPSAwOwoKZnVuY3Rpb24gc3dpdGNoZXIoKSB7CiAgc2V0SW50ZXJ2YWwoZnVuY3Rpb24gKCkgewogICAgY291bnRlcisrOwogICAgc3dpdGNoSGVhZGluZyhjb3VudGVyKTsKICAgIHN3aXRjaEFuaW1hdGlvbihjb3VudGVyKTsKICB9LCA3MDAwKTsKfQoKZnVuY3Rpb24gc3dpdGNoSGVhZGluZyhjb3VudGVyKSB7CiAgaGVhZGluZy5jbGFzc05hbWUgPSAidHJhbnNwYXJlbnQiOwoKICAvLyBXYWl0IGZvciBmYWRlIG91dCBvZiBjdXJyZW50IGhlYWRpbmcKICBzZXRUaW1lb3V0KGZ1bmN0aW9uICgpIHsKICAgIHVwZGF0ZUhlYWRpbmcoY291bnRlcik7CiAgfSwgZmFkZVRpbWVJbk1pbGxpc2Vjb25kcyk7Cn0KCmZ1bmN0aW9uIHN3aXRjaEFuaW1hdGlvbihjb3VudGVyKSB7CiAgYW5pbWF0aW9uLmNsYXNzTmFtZSA9ICJhbmltYXRpb24gdHJhbnNwYXJlbnQiOwogIGhlYWRpbmcuY2xhc3NOYW1lID0gImhlYWRpbmcgdHJhbnNwYXJlbnQiOwoKICAvLyBXYWl0IGZvciBmYWRlIG91dCBvZiBjdXJyZW50IGFuaW1hdGlvbgogIHNldFRpbWVvdXQoZnVuY3Rpb24gKCkgewogICAgZmFkZUluTmV3QW5pbWF0aW9uKGNvdW50ZXIpOwogIH0sIGZhZGVUaW1lSW5NaWxsaXNlY29uZHMpOwp9CgpmdW5jdGlvbiBmYWRlSW5OZXdBbmltYXRpb24oY291bnRlcikgewogIGNvbnN0IHNyY1ByZWZpeCA9IGNvbnRlbnRbY291bnRlciAlIGNvbnRlbnQubGVuZ3RoXVswXTsKCiAgYW5pbWF0aW9uLmNsYXNzTmFtZSA9ICJhbmltYXRpb24iOwogIGFuaW1hdGlvbi5zcmMgPSBgYXBwL2luc3RhbmNlLWxvYWRpbmctcGFnZS9pbWcvJHtzcmNQcmVmaXh9LnBuZ2A7Cn0KCmZ1bmN0aW9uIHVwZGF0ZUhlYWRpbmcoY291bnRlcikgewogIGhlYWRpbmcuY2xhc3NOYW1lID0gImhlYWRpbmciOwogIGhlYWRpbmcuaW5uZXJIVE1MID0gY29udGVudFtjb3VudGVyICUgY29udGVudC5sZW5ndGhdWzFdOwp9CgpmdW5jdGlvbiBwb2xsKCkgewogIGNvbnN0IHJlcSA9IG5ldyBYTUxIdHRwUmVxdWVzdCgpOwogIHJlcS5vcGVuKCJHRVQiLCAiYXBpL2hlYWx0aCIsIHRydWUpOwogIHJlcS5vbnJlYWR5c3RhdGVjaGFuZ2UgPSBmdW5jdGlvbiAoKSB7CiAgICBpZiAocmVxLnJlYWR5U3RhdGUgPT09IDQpIHsKICAgICAgaWYgKHJlcS5zdGF0dXMgPT09IDIwMCkgewogICAgICAgIHdpbmRvdy5sb2NhdGlvbi5yZWxvYWQoKTsKICAgICAgfSBlbHNlIHsKICAgICAgICBzZXRUaW1lb3V0KHBvbGwsIDUwMCk7CiAgICAgIH0KICAgIH0KICB9OwogIHJlcS5zZW5kKCk7Cn0KCnN3aXRjaGVyKCk7CnBvbGwoKTsKPC9zY3JpcHQ+CiAgPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": []
+  },
+  "checks": {},
+  "note": "Metabase 0.66, still starting: its page names no version and does not say whether there is a user"
+ }
+}

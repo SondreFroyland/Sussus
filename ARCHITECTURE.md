@@ -3862,6 +3862,10 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **What a cut page does not show is not known to be missing** (`HttpResponse.end_read`, `_may_hold` in `plugins/programs.py`). "Safe" often means that a sign is not there, and the sign may stand after what was read: the answer is "cannot tell".
 - **phpMyAdmin with two servers**, the first with HTTP Basic and the second with the login form, is closed and not "cannot tell".
 
+**Lab and weekly job.** The whole lab job passed with everything on this branch on GitHub's runner (52b155f: 33 passed, 4 skipped, pytest 35 minutes), and the weekly job with its 57 images and eight virtual machines (run 52325230004). No lab host shows the rows of P3b and P3c: the weekly job and the recordings do.
+
+**Maven Central answered 429** to GitHub's runner for ten minutes, so the lab did not start. After two refusals the build of the Spring image takes the same files from the mirror that Google hosts (`lab/debug/spring/mirror.xml`). It is not an officially supported product, and only the lab uses it.
+
 ### 60 more checks of recognised web programs, P3b and P3c (2026-12-28)
 
 **What.** 40 weaknesses in 29 development, operations and office programs, and 20 where anyone may make an account or read something that can be public on purpose. 93 checks for 54 programs, 150 in all. Rows, recordings and limits: `docs/web-weaknesses-rows.md`; what running them changed: `docs/web-weaknesses.md`, section 15.

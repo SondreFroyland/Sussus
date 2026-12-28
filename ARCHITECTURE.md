@@ -3957,3 +3957,27 @@ A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_v
 | Samba, SMBv1 off | `ran` | `ran` |
 
 The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.
+
+### A silent RDP server is no proof of NLA (2026-12-26)
+
+**Why.** `rdp-no-nla` returned "no finding" for every answer it did not understand: no script output, a table without protocols, a closed connection, bytes that are not an X.224 confirm, every failure code except 2 (standard RDP security only, a finding). The engine records that as `ran`. The coverage section then showed no gap, and `matching.windows` wrote "RDP requires NLA (rdp-no-nla ran and found it enforced)" on the BlueKeep guess (CVE-2019-0708). Reproduced with real scans of stand-in servers on loopback: one that closes the connection, one that never answers, one that sends an SSH banner and one that refuses every protocol were all said to require NLA.
+
+**The check.** "No finding" now means that the answer showed NLA. Two answers do:
+
+- the table of Nmap's `rdp-enum-encryption` has `CredSSP (NLA): SUCCESS` and neither `Native RDP` nor `SSL`;
+- the check's own request, which offers only TLS, is refused with failure code 5, HYBRID_REQUIRED_BY_SERVER.
+
+Everything else raises `NoResult` with the reason. What counts as a finding is unchanged, and so is what the check sends.
+
+**The failure codes** were read in MS-RDPBCGR 2.2.1.2.2 (2026-12-26). Only code 5 asks for CredSSP. The task also named "HYBRID_REQUIRED with early user auth", but there is no such failure code: early user authorisation exists only as a protocol to request or select (PROTOCOL_HYBRID_EX). The nearest name is code 6, SSL_WITH_USER_AUTH_REQUIRED_BY_SERVER, which asks for TLS with a client certificate. Code 7 asks for Entra ID. Neither is CredSSP, so both are `no_result`.
+
+**The BlueKeep guess.** A run that could not tell, failed or did not run gives "Whether RDP requires NLA is unknown", with the reason, as the Print Spooler rule does. Before, a check that did not run (no Nmap) added nothing. The check runs per port and the guess is about the host, so such a run on one port also outweighs NLA seen on another. A port found to accept connections without NLA still decides.
+
+**Effect.** Hosts whose RDP answers cannot be read get a coverage gap, so they are at least "somewhat vulnerable". A scan made before this change keeps its `ran` records and its notes; only a new scan corrects them.
+
+**Known limits.**
+
+- Nmap 7.94 prints nothing when the server refuses every protocol, so the reason is then only "rdp-enum-encryption printed nothing". The check does not send its own request in that case, as before.
+- A missing row in the table is read as a refusal. That holds for the script of Nmap 7.94, which ends with an error text when a request gets no readable answer. Other versions were not read.
+
+**Checked.** Unit tests, with three new recordings of the stand-ins; the new tests fail on the old code. `sussus scan` with Nmap 7.94, old and new code against the same six stand-ins (the lab's Windows 6.1.7601 replay on port 445 gave the BlueKeep guess): the four above went from `ran` to `no_result`, each with its reason in the report's Coverage gaps and in the note, while the one that requires NLA and the one that accepts TLS came out as before. The three RDP lab hosts (.102-.104), built from the lab's Dockerfiles in a scratch network and scanned from the host: both xrdp servers are found, and FreeRDP with NLA only is `ran` without a finding. The lab job passed on GitHub's runner (25808f3, 2026-12-27: 30 passed, 4 skipped, pytest 29 minutes). It requires the findings on .102 and .103 and none on .104, but it does not look at the status of the check, and no RDP host in the lab is silent. Not verified: a Windows host.

@@ -264,6 +264,11 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   way, so silence no longer removes the MS17-010 guesses. Scanned in network namespaces; lab job
   green on `wsl-lab` (75de5e9), but no lab host is silent (decision log "A silent SMB server has not
   refused SMBv1").
+- RDP without an answer (2026-12-26): `rdp-no-nla` gives no finding only when the answer shows NLA
+  (the script's table, or failure code 5 to its own request); anything else is `no_result`, and the
+  BlueKeep note then says NLA is unknown. Checked with Nmap 7.94 against stand-ins and the three RDP
+  lab images in a scratch network. Lab job green on GitHub's runner (25808f3), but no RDP host in the
+  lab is silent (decision log "A silent RDP server is no proof of NLA").
 - RHEL family (2026-12-07, branch `claude/ssh-auth-scanning-c2d3cc-rvbsrk`, PR #20; design
   `docs/ssh-rpm.md`, approved: stream matching for modules, every kernel package): sources
   `redhat`, `rocky`, `almalinux` (OSV exports, `vulndb/sources/distro.py`), release keys

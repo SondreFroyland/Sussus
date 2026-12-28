@@ -19,7 +19,6 @@ REPO = Path(__file__).parents[2]
 # Rows with a version that the weekly check does not start: no public image, an image that
 # needs a licence, a database or the Docker socket, or a device.
 NOT_STARTED = {
-    "Apache Superset",
     "Atlassian Bamboo",
     "Atlassian Bitbucket",
     "Atlassian Confluence",
@@ -31,8 +30,9 @@ NOT_STARTED = {
     "UniFi Network",
 }
 # Programs with checks of their own that it does not start: it takes a configuration file
-# before AdGuard Home says who it is, and Dozzle needs the Docker socket.
-CHECKED_ELSEWHERE = {"AdGuard Home", "Dozzle"}
+# before AdGuard Home says who it is, Dozzle needs the Docker socket, and Cacti has no
+# image of its own.
+CHECKED_ELSEWHERE = {"AdGuard Home", "Cacti", "Dozzle"}
 
 
 def _programs() -> ModuleType:
@@ -43,12 +43,6 @@ def _programs() -> ModuleType:
     sys.modules[spec.name] = module  # dataclasses look their module up
     spec.loader.exec_module(module)
     return module
-
-
-def test_only_a_program_with_a_known_limit_may_go_unrecognised() -> None:
-    programs = _programs().PROGRAMS
-    assert {key for key, program in programs.items() if program.unnamed} == {"vault"}
-    assert all(program.limit for program in programs.values() if program.unnamed)
 
 
 def test_every_row_with_a_version_is_compared_or_listed_as_left_out() -> None:

@@ -42,7 +42,6 @@ class Program:
     weak: tuple[str, ...] = ()
     # A known limit (docs/web-products.md): no version is accepted, a wrong one is not.
     limit: str = ""
-    unnamed: bool = False  # with ``limit``: not being recognised is accepted as well
     network: str = NETWORK
 
 
@@ -53,10 +52,23 @@ PROGRAMS = {
     "gitea": Program(
         "Gitea", "gitea/gitea", 3000, ("gitea", "--version"),
         ("-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3"),
+        weak=("gitea-no-user",),
+    ),
+    "forgejo": Program(
+        # There is no "latest": the major version is raised by hand.
+        "Forgejo", "data.forgejo.org/forgejo/forgejo:17", 3000, ("forgejo", "--version"),
+        ("-e", "FORGEJO__security__INSTALL_LOCK=true",
+         "-e", "FORGEJO__database__DB_TYPE=sqlite3"),
+        weak=("forgejo-no-user",),
+    ),
+    "gogs": Program(
+        "Gogs", "gogs/gogs", 3000, ("/app/gogs/gogs", "--version"),
+        weak=("gogs-setup-open",), limit=NOT_READ,
     ),
     "metabase": Program(
         "Metabase", "metabase/metabase", 3000,
         ("sh", "-c", "unzip -p /app/metabase.jar version.properties"),
+        weak=("metabase-setup-open",),
     ),
     "nexus": Program(
         "Nexus Repository", "sonatype/nexus3", 8081, ("ls", "/opt/sonatype/nexus/bin"),
@@ -109,10 +121,12 @@ PROGRAMS = {
     "n8n": Program(
         "n8n", "n8nio/n8n", 5678, ("n8n", "--version"),
         ("-e", "N8N_LISTEN_ADDRESS=0.0.0.0"),
+        weak=("n8n-no-owner",),
     ),
     "rabbitmq": Program("RabbitMQ", "rabbitmq:management", 15672, ("rabbitmqctl", "version")),
     "alertmanager": Program(
-        "Alertmanager", "prom/alertmanager", 9093, ("alertmanager", "--version")
+        "Alertmanager", "prom/alertmanager", 9093, ("alertmanager", "--version"),
+        weak=("alertmanager-no-login",),
     ),
     "sonarqube": Program(
         "SonarQube", "sonarqube:community", 9000,
@@ -142,7 +156,12 @@ PROGRAMS = {
         "Jupyter", "quay.io/jupyter/base-notebook", 8888,
         ("jupyter", "server", "--version"),
     ),
-    "influxdb": Program("InfluxDB", "influxdb:2", 8086, ("influxd", "version")),
+    "influxdb": Program(
+        "InfluxDB", "influxdb:2", 8086, ("influxd", "version"), weak=("influxdb-2-setup-open",)
+    ),
+    "influxdb-1": Program(
+        "InfluxDB", "influxdb:1.11", 8086, ("influxd", "version"), weak=("influxdb-1-no-login",)
+    ),
     "node-red": Program(
         "Node-RED", "nodered/node-red", 1880, ("printenv", "NODE_RED_VERSION"),
         weak=("node-red-no-login",),
@@ -152,13 +171,17 @@ PROGRAMS = {
         "HashiCorp Vault", "hashicorp/vault", 8200,
         ("vault", "status", "-address=http://127.0.0.1:8200"),
         ("--cap-add", "IPC_LOCK"),
-        limit="2.2.3 sends an empty start page to a client that takes no compressed answer",
-        unnamed=True,
+        weak=("vault-dev-mode",),
+    ),
+    "openbao": Program(
+        "OpenBao", "openbao/openbao", 8200, ("bao", "status", "-address=http://127.0.0.1:8200"),
+        ("--cap-add", "IPC_LOCK"),
     ),
     "teamcity": Program(
         "TeamCity", "jetbrains/teamcity-server", 8111,
         # It stays on its page for the first start, which names the version.
         ("grep", "-m1", "TeamCity version", "/opt/teamcity/logs/teamcity-server.log"),
+        weak=("teamcity-setup-open",),
     ),
     "ollama": Program(
         "Ollama", "ollama/ollama", 11434, ("ollama", "--version"), weak=("ollama-no-login",)
@@ -167,10 +190,12 @@ PROGRAMS = {
     "jenkins": Program("Jenkins", "jenkins/jenkins", 8080, ("printenv", "JENKINS_VERSION")),
     "mailpit": Program(
         "Mailpit", "axllent/mailpit", 8025, ("/mailpit", "version", "--no-release-check"),
+        weak=("mailpit-no-login",),
     ),
     "freshrss": Program(
         "FreshRSS", "freshrss/freshrss", 80,
         ("grep", "const FRESHRSS_VERSION", "/var/www/FreshRSS/constants.php"),
+        weak=("freshrss-setup-open",),
     ),
     "pgadmin": Program(
         "pgAdmin 4", "dpage/pgadmin4", 80,
@@ -225,6 +250,59 @@ PROGRAMS = {
         "Calibre-Web", "linuxserver/calibre-web", 8083,
         ("grep", "-m1", "STABLE_VERSION", "/app/calibre-web/cps/constants.py"),
         weak=("calibre-web-setup-open",), limit=NOT_READ,
+    ),
+    "wordpress": Program(
+        "WordPress", "wordpress", 80,
+        ("grep", "^$wp_version", "/usr/src/wordpress/wp-includes/version.php"),
+        weak=("wordpress-setup-open",), limit=NOT_READ,
+    ),
+    "drupal": Program(
+        "Drupal", "drupal", 80,
+        ("php", "-r", "require '/opt/drupal/vendor/autoload.php'; echo Drupal::VERSION;"),
+        weak=("drupal-setup-open",), limit=NOT_READ,
+    ),
+    "joomla": Program(
+        # The image's own start stops without a database server.
+        "Joomla", "joomla", 80, ("printenv", "JOOMLA_VERSION"), ("--entrypoint", "sh"),
+        args=("-c", "cp -a /usr/src/joomla/. /var/www/html/ && "
+              "chown -R www-data: /var/www/html && exec apache2-foreground"),
+        weak=("joomla-setup-open",), limit=NOT_READ,
+    ),
+    "glpi": Program(
+        "GLPI", "glpi/glpi", 80, ("ls", "/var/www/glpi/version"),
+        weak=("glpi-setup-open",), limit=NOT_READ,
+    ),
+    "hedgedoc": Program(
+        # It starts only when it is told where its database is.
+        "HedgeDoc", "quay.io/hedgedoc/hedgedoc", 3000,
+        ("node", "-p", "require('/hedgedoc/package.json').version"),
+        ("-e", "CMD_DB_URL=sqlite:///hedgedoc/public/uploads/db.sqlite",
+         "-e", "CMD_SESSION_SECRET=lab-only-not-a-secret"),
+        weak=("hedgedoc-guest-notes", "hedgedoc-registration-open"),
+    ),
+    "netdata": Program(
+        "Netdata", "netdata/netdata", 19999, ("netdata", "-V"), weak=("netdata-no-login",)
+    ),
+    "redis-insight": Program(
+        "Redis Insight", "redis/redisinsight", 5540,
+        ("grep", "-m1", "appVersion", "/usr/src/app/redisinsight/api/dist/config/default.js"),
+        weak=("redis-insight-no-login",),
+    ),
+    "activemq": Program(
+        "Apache ActiveMQ", "apache/activemq-classic", 8161, ("ls", "/opt/apache-activemq"),
+        limit=NOT_READ,
+    ),
+    "keycloak": Program(
+        "Keycloak", "quay.io/keycloak/keycloak", 8080, ("/opt/keycloak/bin/kc.sh", "--version"),
+        args=("start-dev",), limit=NOT_READ,
+    ),
+    "superset": Program(
+        "Apache Superset", "apache/superset", 8088,
+        ("cat", "/app/superset/static/version_info.json"),
+        ("-e", "SUPERSET_SECRET_KEY=lab-only-not-a-secret"),
+        # Its login page answers 500 before the database is made.
+        args=("sh", "-c", "superset db upgrade && superset init && "
+              "exec /app/docker/entrypoints/run-server.sh"),
     ),
 }  # fmt: skip
 
@@ -318,7 +396,7 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     except RuntimeError as exc:
         return False, "", said, f"it did not give its own version: {exc}"
     if not titles:
-        return program.unnamed and not failed, own, said, failed or "not recognised"
+        return False, own, said, failed or "not recognised"
     if weak != set(program.weak):
         found, wanted = (", ".join(sorted(ids)) or "none" for ids in (weak, program.weak))
         return False, own, said, f"weaknesses found: {found}; expected: {wanted}"

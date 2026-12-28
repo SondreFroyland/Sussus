@@ -7,8 +7,8 @@ runners"): Rocky's records name source RPMs and carry one-digit epochs, so a Roc
 got 71 of the 87 updates dnf listed. Nothing in the fixtures showed it.
 
 This check therefore runs every week and by hand: workflow `realworld.yml`, Actions ->
-"Real-world check" -> "Run workflow". It has two parts: the distribution images, which the
-rest of this page is about, and the web programs, at the end.
+"Real-world check" -> "Run workflow". It has three parts: the distribution images, which most
+of this page is about, the web programs, and the names in NVD, at the end.
 
 ## What it does
 
@@ -121,11 +121,11 @@ The "only Sussus" entries are listed by the package manager too, under another s
 `web-product` reads the version of a program from its start page or from a fixed path
 (`docs/web-products.md`, section 4). Programs move their versions, and the recordings in the
 repository cannot show it. So five jobs (`programs`) start the newest image of each of
-43 programs, scan it, and compare the version Sussus names with the one the program
+56 programs, scan it, and compare the version Sussus names with the one the program
 gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
 without a route out, except Pi-hole, which does not start without DNS.
 
-The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 16 of the
+The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 35 of the
 programs are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
 has set up. The script lists the finding each must give (`weak`); no other may appear. That
 shows when a new version changes its weak answer. A program that is closed as it is started must
@@ -143,8 +143,7 @@ The images are removed again afterwards; `--keep-images` keeps them.
 **It fails** when a program did not start, was not recognised, got a wrong version, or got none,
 when the checks found another weakness than the listed one or could not tell, and when the program did not give its
 own version. A known limit is marked in the script: with `limit`
-no version is accepted, with `unnamed` (Vault only) not being recognised as well, a wrong version
-never. Rows for programs that need a licence, a database, the Docker socket or a
+no version is accepted, a wrong version never. Rows for programs that need a licence, a database, the Docker socket or a
 device are listed in `tests/unit/test_realworld_programs.py`, which also holds the workflow to
 starting every program once.
 
@@ -166,5 +165,23 @@ changed their start pages, and Sonarr 4 had moved its version to `/initialize.js
 scanned by hand: its image needs IPv6, which that machine does not have. The same holds for
 Heimdall's image, which joined on 2026-12-27 and has not been run by this script yet.
 
+On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and 28 programs were run again in a cloud
+session: all as listed, among them HedgeDoc 1.12.3, WordPress 7.2, Drupal 12.0.1, Joomla 6.2.2, GLPI 12.0.3, Forgejo
+17.0.5, Netdata 2.13.0, Redis Insight 3.12.0 and InfluxDB 1.11.8.
+
 A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
 so did Ollama's download.
+
+## Names in NVD
+
+Sussus finds a program's CVEs by the vendor and product NVD files them under. In 2025 and 2026 NVD gave nginx, MySQL
+and Keycloak new names. Sussus went on looking under the old ones and found nothing new, and no test could show it.
+
+The job `names` syncs NVD and runs `lab/realworld/names.py`. For each program Sussus has a name for it compares the
+newest CVE under that program's names with the newest under names like them: the same words, or the same vendor and more
+words. It fails when such a name has at least two CVEs in the last year and has gone on for 120 days longer than
+Sussus's own. The table names it. Then either add the name in `src/sussus/discovery/cpe.py`, after checking that its CVEs
+are for the same program with the same versions, or list it under `OTHER_PROGRAMS` in the script.
+
+Run on a real database (data of 2026-12-26): 95 programs, none has moved; with the names from before the correction it
+finds all three. A move to a name with other words is not seen.

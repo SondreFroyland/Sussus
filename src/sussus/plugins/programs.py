@@ -68,7 +68,8 @@ log = structlog.get_logger(__name__)
 
 PRODUCT_CHECK = "web-product"  # recognises the programs; the checks here depend on it
 START = "/"
-MAX_ASKED = 2  # paths one check may ask for besides the start page
+# Paths the checks of one program may ask for at one name, besides what web-product asks for.
+MAX_ASKED = 2
 _STOP = (OutOfScopeError, AuditError, PermitError, HostDegradedError)
 _PLACE = re.compile(r"(?:HEAD )?(/.*)")
 
@@ -183,9 +184,12 @@ def judge(c: Condition, view: _View, place: str = START) -> Truth:
         return None if inner is None else not inner
     if op in ("all", "any"):
         # One False settles "all" and one True settles "any", whatever is not known yet.
-        settles = op == "any"
+        settles, needs = op == "any", view.needs
         parts = [judge(x, view, place) for x in c[1:]]
-        return settles if settles in parts else None if None in parts else not settles
+        if settles in parts:
+            view.needs = needs  # so a page that another part is about is not needed for this
+            return settles
+        return None if None in parts else not settles
     if op == "redirect":
         return any(re.search(c[1], path) for path in view.redirects())
     answer = view.answer(place)
@@ -454,9 +458,11 @@ async def _judge_one(
     site: SiteSeen,
     program: ProgramAt,
     own: Collection[str],
+    asked: set[str],
     visit: WebVisit,
     ctx: ProbeContext,
 ) -> Judged:
+    """``asked``: what the program's checks have asked for at this name; this adds to it."""
     spec, view = check.spec, _View(site)
     place = spec.ask[0] if spec.ask else START
 
@@ -483,9 +489,12 @@ async def _judge_one(
         if None in site.answers.values():
             return said(Outcome.UNCLEAR, "not asked, after a request that got no answer")
         why = visit.enough()
+        if len(asked) >= MAX_ASKED:
+            why = f"{len(asked)} pages of the program were asked for already"
         if why:
             return said(Outcome.UNCLEAR, f"not asked: {why}")
         needs = view.needs
+        asked.add(needs)
         method, path = ("HEAD", needs[5:]) if needs.startswith("HEAD ") else ("GET", needs)
         try:
             site.answers[needs] = await visit.ask(
@@ -518,7 +527,7 @@ async def run_checks(
         # This one did answer: names whose servers hang do not keep it from being asked.
         visit.failures = min(visit.failures, MAX_VISIT_FAILURES - 1)
         for program in site.programs:
-            weak: set[str] = set()
+            weak, asked = set[str](), set[str]()
             mine = _in_order(c for c in checks if c.spec.program == program.name)
             own = {place for check in mine for place in check.spec.ask}
             own |= set(version_paths(program.name))
@@ -530,7 +539,7 @@ async def run_checks(
                     into.append(Judged(check, site, program, Outcome.NOT_APPLICABLE))
                     continue
                 try:
-                    one = await _judge_one(check, site, program, own, visit, context(spec.id))
+                    one = await _judge_one(check, site, program, own, asked, visit, context(spec.id))
                 except _STOP:
                     raise
                 except Exception as error:  # one broken check must not stop the others

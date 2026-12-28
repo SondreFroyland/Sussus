@@ -245,6 +245,42 @@ async def test_a_second_path_only_when_the_first_does_not_settle_it() -> None:
     assert len(ctx.asked) == 2
 
 
+async def test_a_page_that_a_settled_part_is_about_is_not_asked_for() -> None:
+    # The start page led to another folder, so what is said about "/list" does not matter.
+    c = check(
+        ask=["/list", "/app/list"],
+        weak=[
+            "any",
+            ["all", ["not", ["redirect", "^/app/"]], ["status", 200]],
+            ["all", ["redirect", "^/app/"], ["at", "/app/list", ["status", 200]]],
+        ],
+        safe=["at", "/app/list", ["status", 401]],
+    )
+    ctx = Ctx({"GET /app/list": answer("list")})
+    moved = site(("/", answer(status=302, location="/app/")), ("/app/", answer("in", path="/app/")))
+    assert (await one(c, moved, ctx=ctx)).outcome is Outcome.OPEN
+    assert ctx.asked == ["GET /app/list by example-no-login"]
+
+
+async def test_the_checks_of_a_program_ask_for_two_pages_together() -> None:
+    def of(path: str, name: str) -> ProgramCheck:
+        return check(id=name, ask=path, weak=["status", 200], safe=["status", 404])
+
+    checks = [of("/a", "example-a"), of("/b", "example-b"), of("/c", "example-c")]
+    ctx = Ctx({"GET /b": answer("list")})
+    seen = [site(("/", answer("page")), name=name) for name in ("one.test", "two.test")]
+    results = await judge(checks, *seen, ctx=ctx)
+    assert [asked.split(" by ")[0] for asked in ctx.asked] == [
+        "one.test GET /a",
+        "one.test GET /b",
+        "two.test GET /a",
+        "two.test GET /b",
+    ]
+    last = results["two.test", "example-c"]
+    assert last.outcome is Outcome.UNCLEAR
+    assert last.detail == "not asked: 2 pages of the program were asked for already"
+
+
 async def test_head_is_another_request_than_get() -> None:
     c = check(ask="HEAD /metrics", weak=["status", 200], safe=["status", 401])
     ctx = Ctx({"HEAD /metrics": answer()})

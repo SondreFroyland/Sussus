@@ -210,7 +210,10 @@ As above, with these differences:
   `--min-severity`, Unrated counting as Medium; a new host or open port; a refusal; a
   failed or interrupted scan; incomplete hosts; expiry within 7 days; a stale database).
   The first run of a schedule has no previous run and reports nothing as new. Triaged
-  findings never notify. The report of each run (HTML, with the diff) goes to
+  findings never notify. Since 2026-12-27 a known finding whose CVE has entered CISA KEV,
+  or a package that gets a second, exploited CVE, is told as well, whatever
+  `--min-severity` says, and what `sussus watch` has told is not told again
+  ([`new-cves.md`](new-cves.md), section 5). The report of each run (HTML, with the diff) goes to
   `<data dir>/<engagement>/reports/`.
 - **Where shown**: `sussus notices`, the engagement page of `sussus ui` (the last five,
   and the schedules, read only), and a Windows toast (`powershell.exe -EncodedCommand`
@@ -229,5 +232,5 @@ engagement file and a run within the hour refused and audited; expiry; removal a
 the engagement page (escaped).
 
 Not verified: anything on Windows: the toast, `schtasks.exe` from WSL (quoting of `/TR`
-through WSL interop, its 261-character limit), WSL started by Task Scheduler, wake timers.
+through WSL interop, its 261-character limit; Sussus warns above 260 characters), WSL started by Task Scheduler, wake timers.
 The lab run of section 6 was not done.

@@ -127,7 +127,10 @@ updated every two seconds; Stop and Resume; once the scan has stopped, the asses
 host: Sussus's suggested level with its basis, and a form to set another level with a reason,
 written to the audit log with `"via": "ui"` and the operator name from the last form, or
 the OS account), the engagement page (rescan with another
-profile, reports, diff between two scans), and *Profiles*. A finished engagement file can
+profile, reports, diff between two scans, notices, and when the scans were last compared with new
+vulnerability data), and *Profiles*. Once `sussus watch` has found something after a scan, its page
+lists it under "Found after the scan" ([`new-cves.md`](new-cves.md)); the UI itself does not sync or
+compare. A finished engagement file can
 also be pasted on the dashboard.
 
 The web UI and `sussus new` are in English only. The report language (Norwegian or English) is still a

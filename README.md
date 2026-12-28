@@ -174,6 +174,19 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
    sussus schedule list engagement.yaml
    sussus notices engagement.yaml
    ```
+7. **Hear about new vulnerabilities without scanning again**
+   ([docs/new-cves.md](docs/new-cves.md)). Each day the vulnerability database knows more, and
+   what the last scans found is compared with it again. Nothing is sent to the targets:
+
+   ```sh
+   sussus watch engagement.yaml [--all]      # compare now, and list what is new since the scans
+   sussus watch --install 06:40 [--apply]    # every day by itself: db sync, then every engagement
+   ```
+
+   A program or package you have that got a serious CVE, or whose CVE entered CISA KEV, gives
+   a desktop notice with counts only; the rest is in `sussus notices` and the web UI. The report
+   of the last scan shows it under "Found after the scan". A scan older than 90 days is not
+   compared any more, and neither is a client engagement after its window.
 
 Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 4 a data source could not be synced, 5 the scan stopped and can be resumed.
@@ -183,7 +196,7 @@ Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 ```sh
 sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
 sussus db status   # what is loaded, how old it is, and the source notices
-sussus db sync --watch               # then compare every stored scan with the new data
+sussus db sync --watch   # the same, and then compare every stored scan with the new data
 ```
 
 The database holds public data only (CVE List, NVD, CISA KEV, EPSS,

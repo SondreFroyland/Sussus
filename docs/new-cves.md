@@ -128,7 +128,8 @@ first, and a notice is left once, because "nothing new" is then not known.
 
 **A program that changes its name.** NVD had given nginx, Keycloak and MySQL new names, and Sussus found nothing new for
 them under the old ones: since 27 June nginx 1.31.0 had no CVE there, and 14 under the new name. The new names were
-added first.
+added first, and the weekly real-world check now looks for the next such move
+([`realworld-check.md`](realworld-check.md)).
 
 ## 5. Every day by itself
 

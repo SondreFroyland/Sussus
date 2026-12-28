@@ -3812,6 +3812,27 @@ Then it lists the engagement's `web.targets`, when there are any.
 - **`http://` from a page over HTTPS is the same service** when name and port fit (`recognition/pages.py`): programs behind a proxy that ends HTTPS answer that way, and their login page was never seen.
 - **Reviewed adversarially** in two rounds of four and three reviewers; what they found and what is left: `docs/web-weaknesses.md`, section 14.
 
+### New vulnerabilities without a new scan, P4 (2026-12-27)
+
+**Why.** A scan's report is right on the day of the scan. 34 programs that nobody updated since 27 June had 495 new matches in 23 of them by 26 December, and 15 had entered KEV; a report from June shows none. Design, figures and the owner's answers: `docs/new-cves.md`.
+
+- **`sussus watch`** matches the stored scans of the last 90 days again (`matching/stored.py`, `watch/`), with the matching a scan uses. It sends nothing to a target. `db sync --watch` does it for every engagement after a sync; `watch --install` puts that in Task Scheduler, or prints the line for systemd and cron.
+- **The step belongs to each CVE on each thing:** listed, serious, exploited. News is a CVE that appears or moves up. The table `finding_steps` holds what has been told, so scheduled scans and `watch` share it.
+- **What a version cannot show is not told as serious:** a distribution's package by its banner, a Windows release, a CVE that needs another component or edition, an update on a machine that installs updates by itself.
+- **Store schema 9:** `finding_steps`, `watch_findings` and `watch_runs`, and three columns in `components` that matching needs and the scan threw away. The scan's own findings are never changed.
+- **A changed Sussus is not news.** A hash of the matching code is kept per run. When it differs, `db sync --watch` compares with the old data first, and what appears then has a heading of its own.
+- **A scan counts until a newer one closes the match**, with the rules of `diff`.
+- **The report** shows what came later in a section of its own, and the host's mark counts it, with the date.
+- **Ubuntu's file is fetched only when it has changed** (`SyncNotModified` in `net/sync_client.py`): 2 minutes and 7 seconds the first time, 0.9 seconds after.
+
+**Checked.** A store of 45 addresses and the real database: compared with the data it was scanned with, nothing is new; with the data of the next day, 4 to 6 lines, and nothing the second time. A run with one day of NVD, KEV and EPSS took 7 seconds. Not run: the desktop notice and Task Scheduler on Windows, and two syncs of every source a day apart.
+
+### NVD gives programs new names (2026-12-27)
+
+**Why.** Under the names Sussus used, nginx had no CVE after February 2025, and MySQL none of the 155 that `oracle:mysql_server` got in a year. NVD had moved them, and Keycloak too. Nothing failed: a name without new CVEs looks like a program without new CVEs. The new names are in `discovery/cpe.py`.
+
+**`lab/realworld/names.py`** looks for the next one every week (job `names` in `realworld.yml`): the newest CVE under a program's names against the newest under names like them, that is the same words, or the same vendor and more words. It fails the job when such a name has gone on for 120 days longer. With the old names it finds all three; with today's, none of 95 programs has moved. It cannot see a move to a name with other words.
+
 ### A silent SMB server has not refused SMBv1 (2026-12-26)
 
 **Why.** When Nmap's `smb-protocols` prints no dialect list on port 445, `smbv1-enabled` sends one SMBv1 negotiate request itself. Everything except an acceptance then counted as "SMBv1 not accepted", no answer included, and the engine recorded `ran`. A filter that drops the request hid the finding, and the report called the check done.

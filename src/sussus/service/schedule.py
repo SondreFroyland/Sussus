@@ -29,6 +29,8 @@ from sussus.report.diff import (
     ScanSnapshot,
     diff_scans,
     held_back,
+    new_names,
+    same_weakness,
     says_again,
     shown_gone,
 )
@@ -434,7 +436,10 @@ def _urgency(
         if run not in told:
             told[run] = told_before(store, engagement_id, run, new, untold)
         what, (steps, by_watch) = thing(finding), told[run]
-        before[what] = steps.get(what) or (now.get(what, {}) if finding.id in absent else {})
+        # A run that kept no steps cannot say that a finding it had is more urgent now. One
+        # that did has none for a finding that was worth no mention, a Low one.
+        silent = finding.id in absent and "matching" not in infos[run]
+        before[what] = steps.get(what) or (now.get(what, {}) if silent else {})
         if what in by_watch:
             compared.add(what)
     kept = "matching" in infos[last]
@@ -469,9 +474,11 @@ def _standing(
     "" when an older run has to tell. A login's finding is compared with the last run that could
     tell, others with the last run. ``held``: what that run held back itself. ``due``: where
     ``new`` was to log in. Nothing is held back elsewhere: no later login would tell it."""
-    same = [g.id for g in run.findings if says_again(f, new, g, run)]
+    same = [g for g in run.findings if says_again(f, new, g, run) or same_weakness(f, g)]
     if same:
-        return "" if held.issuperset(same) else "known"
+        if held.issuperset(g.id for g in same):
+            return ""
+        return "news" if new_names(f, same) else "known"
     if held_back(f, run, new) and _login_due(f.host, run, due):
         return "held"
     if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:

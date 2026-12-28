@@ -1134,6 +1134,78 @@ def test_a_schedule_tells_when_a_package_gets_another_vulnerability(world: World
     assert noticed(world, old, new) == ([], [(["CVE-2026-1002"], False)])
 
 
+@pytest.mark.parametrize("change", ["exploited", "another"])
+@pytest.mark.parametrize("nights", [1, 2])
+def test_a_schedule_tells_when_a_low_package_is_worse_after_a_failed_login(
+    world: World, change: str, nights: int
+) -> None:
+    """The last run that could log in kept no step for it: a Low one is worth no mention."""
+    world.cve("CVE-2026-1001", score=2.0)
+    fixes = [dsa("openssl", "CVE-2026-1001", 1, "3.0.16-1")]
+    advisories(world.db, *fixes)
+    lists, nightly = (inventory([OPENSSL]),), {"schedule": "nightly"}
+    old = world.scan(0, web(), ssh=lists, info=nightly)
+    store = world.store()
+    assert store.findings(old) and not store.steps(old)
+    store.close()
+    for night in range(1, nights + 1):
+        refused = SshHostResult(HOST, "auth_failed")
+        failed = world.scan(night, web(), ssh=(refused,), info=nightly)
+        assert noticed(world, old, failed) == ([], [])
+        old = failed
+    if change == "exploited":
+        world.exploited("CVE-2026-1001")
+    else:
+        world.cve("CVE-2026-1002", score=9.8)
+        advisories(world.db, *fixes, dsa("openssl", "CVE-2026-1002", 2, "3.0.17-1"))
+    new = world.scan(4, web(), ssh=lists, info=nightly)
+    cve = "CVE-2026-1001" if change == "exploited" else "CVE-2026-1002"
+    assert noticed(world, old, new) == ([], [([cve], change == "exploited")])
+    after = world.scan(5, web(), ssh=lists, info=nightly)
+    assert noticed(world, new, after) == ([], [])
+
+
+def test_a_schedule_tells_when_a_weakness_opens_at_another_name(world: World) -> None:
+    """Two servers of one program can share a finding (``weak_at_new_name`` in the diff)."""
+
+    def night(when: float, *sites: str, first: str = "a.test") -> str:
+        weak = Finding(
+            id=Finding.new_id(HOST, "tcp", 3000, "syncthing-no-password", first),
+            host=HOST,
+            port=3000,
+            plugin_id="syncthing-no-password",
+            via="web-product",
+            title="Syncthing without a login",
+            severity=Severity.CRITICAL,
+            severity_source="check",
+            confidence=Confidence.CONFIRMED,
+            evidence=Evidence(summary="It answers without a login."),
+            first_seen=day(when),
+            last_seen=day(when),
+            sites=sites,
+        )
+        return world.scan(when, web(), findings=(weak,), info={"schedule": "nightly"})
+
+    first = night(0, "a.test")
+    second = night(1, "a.test", "b.test")
+    (known,) = {f.id for f in world.store().findings(second)}
+    assert noticed(world, first, second) == ([known], [])
+    third = night(2, "a.test", "b.test")
+    assert noticed(world, second, third) == ([], [])
+    # Told under another id, because the first name shows another page now.
+    fourth = night(3, "b.test", first="b.test")
+    assert noticed(world, third, fourth) == ([], [])
+    fifth = night(4, "b.test", "c.test", first="b.test")
+    assert len(noticed(world, fourth, fifth)[0]) == 1
+    # A decision holds for the names it was made about.
+    for sites, told in ((("a.test", "b.test"), []), (("a.test",), [known])):
+        at = world.now.isoformat()
+        store = world.store()
+        store.set_triage(TriageRecord(known, "accepted_risk", "why", None, "kari", at, sites))
+        store.close()
+        assert noticed(world, first, second) == (told, [])
+
+
 def test_a_schedule_says_nothing_about_steps_the_old_scan_did_not_keep(world: World) -> None:
     world.cve("CVE-2026-1001", BEFORE_954, score=5.0)
     old = grafana_scan(world)

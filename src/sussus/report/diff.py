@@ -379,7 +379,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     left = _by_kind(f for fid, f in old_by_id.items() if fid not in continued)
     for fid, finding in new_by_id.items():
         kind = left.get((finding.host, finding.plugin_id), [])
-        same = [f for f in kind if _same_weakness(f, finding)]
+        same = [f for f in kind if same_weakness(f, finding)]
         previous = old_by_id.get(fid) or next(iter(same), None)
         if previous is None:
             previous = next((f for f in kind if says_again(finding, new, f, old)), None)
@@ -391,11 +391,9 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
         once = {previous.id, *(f.id for f in same)}
         continued |= once
         kind[:] = [f for f in kind if f.id not in once]
-        before = {site for f in (previous, *same) for site in f.sites}
-        added = [site or "by address" for site in finding.sites if site not in before]
-        if added:
-            reason = "weak_at_new_name"
-            entries.append(DiffEntry(Change.NEW, finding, reason, ", ".join(added), previous))
+        if added := new_names(finding, (previous, *same)):
+            reason, names = "weak_at_new_name", ", ".join(site or "by address" for site in added)
+            entries.append(DiffEntry(Change.NEW, finding, reason, names, previous))
         else:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
@@ -474,11 +472,18 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     return "answered_before" if answered else ""
 
 
-def _same_weakness(f: Finding, g: Finding) -> bool:
+def same_weakness(f: Finding, g: Finding) -> bool:
     """One weakness of a web program that two scans tell by different names of the host."""
     return (f.host, f.proto, f.port, f.plugin_id) == (
         *(g.host, g.proto, g.port, g.plugin_id),
     ) and bool(set(f.sites) & set(g.sites))
+
+
+def new_names(f: Finding, earlier: Iterable[Finding]) -> list[str]:
+    """The names of the host where a program is weak now, and was not in ``earlier`` findings of
+    the same weakness."""
+    before = {site for g in earlier for site in g.sites}
+    return [site for site in f.sites if site not in before]
 
 
 def _gone(

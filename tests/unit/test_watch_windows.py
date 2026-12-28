@@ -31,6 +31,7 @@ from sussus.vulndb.sources.msrc import parse_document
 from sussus.watch.compare import Comparison
 from sussus.watch.steps import Doubt, Judge, Step
 from sussus.watch.text import headline, lines, render
+from tests.unit.test_matcher import nvd
 from tests.unit.test_watch import World, noticed
 from tests.unit.test_windows_missing import (
     ADDRESS,
@@ -309,6 +310,36 @@ def test_nothing_is_gone_when_microsofts_data_is(world: World) -> None:
     world.synced()
     result = world.look(10)
     assert result.gone == [] and result.news == [] and "msrc" in result.missing
+    assert [f.plugin_id for f in since(world, scan).later()] == [UPDATE_PLUGIN_ID]
+
+
+def test_what_microsofts_data_never_said_ends_without_it(world: World) -> None:
+    """A program's vulnerability that NVD withdrew, while only the Windows rows are missing."""
+    grafana = Service(port=3000, name="http")
+    web = Host(address="10.0.0.5", services=(grafana,))
+    seen = ComponentSeen(
+        host=web.address,
+        port=3000,
+        product="grafana:grafana",
+        version="9.5.2",
+        plugin_id="web-product",
+        label="Grafana",
+    )
+    scan = world.scan(1, HOST, web, components=(seen,), ssh=(login(revision=5870),))
+    world.now = world.now.replace(day=9)
+    december(world)
+    world.cve("CVE-2026-1001", nvd("grafana", "grafana", end_excl="9.5.4"), score=9.8)
+    world.look(9)
+    named = {f.plugin_id: f.id for f in since(world, scan).later()}
+    assert set(named) == {UPDATE_PLUGIN_ID, "cve-version-match"}
+    fresh = VulnDb(world.path.parent / "fresh.sqlite")
+    fill(fresh, msrc=False)
+    world.db.close()
+    world.db = fresh
+    world.synced()
+    result = world.look(10)
+    assert result.missing == ["msrc"]
+    assert result.gone == [(scan, named["cve-version-match"])]
     assert [f.plugin_id for f in since(world, scan).later()] == [UPDATE_PLUGIN_ID]
 
 

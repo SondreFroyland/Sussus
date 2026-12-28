@@ -31,6 +31,7 @@ from sussus.matching.stored import (
     fingerprint,
     match_components,
 )
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_gaps import whole_login
 from sussus.matching.windows_host import finding_build
@@ -59,6 +60,7 @@ from sussus.watch.steps import (
 
 MAX_AGE = timedelta(days=90)
 _BY_LOGIN = FROM_PACKAGES | {OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID}
+_FROM_MICROSOFT = WINDOWS_UPDATES | {OPENSSH_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID}
 type _Stage = Literal["services", "checks", "login"]
 _STAGES: tuple[_Stage, ...] = ("services", "checks", "login")
 # Why something is told (``finding_steps.why``). The first two are a scan's own rows.
@@ -781,10 +783,12 @@ def _gone(
                 continue
             if _stage(said.get("plugin_id", ""), said.get("via", "")) in view.waits:
                 continue
-            if said.get("plugin_id") in _BY_LOGIN:
+            plugin_id = said.get("plugin_id")
+            may_say = missing - DISTRIBUTIONS - {"msrc"}
+            if plugin_id in _BY_LOGIN:
                 may_say = missing & (DISTRIBUTIONS | {"kev", "eol", "nvd", "cvelist"})
-            else:
-                may_say = missing - DISTRIBUTIONS
+            elif plugin_id in _FROM_MICROSOFT:
+                may_say |= missing & {"msrc"}
             if not may_say:  # nothing that is missing now could have said it
                 out.gone.append((scan_id, row.finding_id))
 

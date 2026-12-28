@@ -233,6 +233,9 @@ class HttpResponse:
     body: bytes
     truncated: bool = False
     blocked_redirect: str | None = None  # where an out-of-scope redirect pointed
+    # Set by ``WebVisit.ask``, which leaves the middle of a long answer out (``truncated``):
+    # False when the answer went on after what was read.
+    end_read: bool = True
 
     def header(self, name: str) -> str | None:
         wanted = name.lower()
@@ -306,6 +309,7 @@ class WebVisit:
         )
         self.failures = 0
         body = answer.body
+        answer = replace(answer, end_read=not answer.truncated)
         if len(body) > VISIT_BODY_START + VISIT_BODY_END:
             body = body[:VISIT_BODY_START] + body[-VISIT_BODY_END:]
             answer = replace(answer, body=body, truncated=True)

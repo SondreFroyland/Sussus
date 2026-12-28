@@ -7,6 +7,7 @@ import json
 import re
 import time
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -413,7 +414,7 @@ class Ctx:
         if isinstance(found, Exception):
             raise found
         url = self.origin.format(hostname or self.address) + path
-        return HttpResponse(url, found.status, found.headers, found.body, False, None)
+        return replace(found, url=url)
 
 
 async def test_the_end_of_a_long_answer_is_kept_and_its_middle_is_not() -> None:
@@ -426,6 +427,12 @@ async def test_the_end_of_a_long_answer_is_kept_and_its_middle_is_not() -> None:
     short = Ctx({"/": HttpResponse(URL, 200, (), whole[:MAX_PAGE], False, None)})
     kept = await WebVisit().ask(short, "/", None)  # type: ignore[arg-type]
     assert (kept.body, kept.truncated) == (whole[:MAX_PAGE], False)
+    # Whether its end was seen is another thing than whether its middle is left out.
+    assert said.end_read and kept.end_read
+    for size in (len(whole), 5):
+        endless = Ctx({"/": HttpResponse(URL, 200, (), whole[:size], True, None)})
+        cut = await WebVisit().ask(endless, "/", None)  # type: ignore[arg-type]
+        assert (cut.truncated, cut.end_read) == (True, False)
 
 
 def to(path: str) -> HttpResponse:

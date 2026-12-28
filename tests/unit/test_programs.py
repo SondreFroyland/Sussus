@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -95,6 +96,9 @@ async def judge(
     visit = WebVisit(sites=list(sites))
     await run_checks(checks, visit, context.for_check, into)  # type: ignore[arg-type]
     return {(one.site.name, one.check.meta.id): one for one in into}
+
+
+WEAK_SIGN = ["has", "body", "open"]
 
 
 async def one(c: ProgramCheck, *sites: SiteSeen, ctx: Ctx | None = None) -> Judged:
@@ -219,6 +223,38 @@ async def test_a_path_is_asked_for_once_and_shared() -> None:
     results = await judge([check(**API), other], site(("/", answer("page"))), ctx=ctx)
     assert {r.outcome for r in results.values()} == {Outcome.OPEN}
     assert ctx.asked == ["GET /api/auth by example-no-login"]
+
+
+@pytest.mark.parametrize(
+    ("body", "end_read", "outcome"),
+    [
+        ("mine", True, Outcome.SAFE),
+        ("mine", False, Outcome.UNCLEAR),  # the open sign may stand after what was read
+        ("mine, open", False, Outcome.OPEN),
+        ("mine, locked", False, Outcome.SAFE),
+        ("other", False, Outcome.UNCLEAR),
+    ],
+)
+async def test_what_a_cut_page_does_not_show_is_not_known_to_be_missing(
+    body: str, end_read: bool, outcome: Outcome
+) -> None:
+    page = replace(answer(body), truncated=not end_read, end_read=end_read)
+    row = check(
+        weak=["has", "body", "open"],
+        safe=[
+            "any",
+            ["all", ["has", "body", "mine"], ["not", ["any", ["status", 500], WEAK_SIGN]]],
+            ["all", ["has", "body", "locked"], ["not", ["all", ["status", 500], WEAK_SIGN]]],
+        ],
+    )
+    assert (await one(row, site(("/", page)))).outcome is outcome
+
+
+@pytest.mark.parametrize("end_read", [True, False])
+async def test_nor_what_a_cut_json_answer_does_not_say(end_read: bool) -> None:
+    page = replace(answer('{"auth": false}'), truncated=True, end_read=end_read)
+    row = check(weak=["status", 500], safe=["not", ["json", "auth", False]])
+    assert (await one(row, site(("/", page)))).outcome is Outcome.UNCLEAR
 
 
 async def test_a_page_that_web_product_fetched_is_not_asked_for_again() -> None:

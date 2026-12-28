@@ -182,7 +182,7 @@ def judge(c: Condition, view: _View, place: str = START) -> Truth:
         return judge(c[2], view, c[1])
     if op == "not":
         inner = judge(c[1], view, place)
-        return None if inner is None else not inner
+        return None if inner is None else not inner and not _may_hold(c[1], view, place)
     if op in ("all", "any"):
         # One False settles "all" and one True settles "any", whatever is not known yet.
         settles: bool = op == "any"
@@ -201,6 +201,27 @@ def judge(c: Condition, view: _View, place: str = START) -> Truth:
         is_json, document = _document(answer)
         return is_json and not answer.truncated and _in_json(c, document)
     return holds(c, view.page(answer), frozenset())
+
+
+def _may_hold(c: Condition, view: _View, place: str) -> bool:
+    """Whether ``c`` holds, or could if the answers had been read to their end: that a cut
+    page does not show something is no sign that it is not there."""
+    op = c[0]
+    if op == "at":
+        return _may_hold(c[2], view, c[1])
+    if op in ("all", "any"):
+        parts = (_may_hold(x, view, place) for x in c[1:])
+        return all(parts) if op == "all" else any(parts)
+    if op == "not":
+        return not judge(c[1], view, place)
+    if judge(c, view, place):
+        return True
+    answer = None if op == "redirect" else view.answer(place)
+    if answer is None:
+        return False
+    if op in _JSON_OPS:
+        return answer.truncated
+    return not answer.end_read and c[1] in ("body", "response")
 
 
 def _said(c: Condition) -> str:

@@ -3859,6 +3859,7 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 - **"Safe" needs the program's own page.** A Gitea older than 1.14 that was never set up counted as set up when a proxy, or another server's 404, answered for its second page.
 - **A start page that is slow or never ends is cut, not lost.** Reading up to 1 MB made a camera's endless picture run into the 30-second deadline. After the first 128 KB the rest is waited for five seconds (`enough` in `GuardedHttpClient.request`). Measured on 127.0.0.1 at 25 KB/s: 10 seconds and a page, before that 30 seconds and none.
+- **What a cut page does not show is not known to be missing** (`HttpResponse.end_read`, `_may_hold` in `plugins/programs.py`). "Safe" often means that a sign is not there, and the sign may stand after what was read: the answer is "cannot tell".
 - **phpMyAdmin with two servers**, the first with HTTP Basic and the second with the login form, is closed and not "cannot tell".
 
 ### 60 more checks of recognised web programs, P3b and P3c (2026-12-28)

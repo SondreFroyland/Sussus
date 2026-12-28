@@ -203,7 +203,8 @@ Seen while P3b was built (every program run in its newest version and an older o
   names the setting that closes everything.
 - **Superset** writes a whole language file into its page, up to 700 KB before the part that counts. Sussus reads up to
   1 MB of an answer and keeps the first 128 KB and the last 32 KB. After the first 128 KB it waits five seconds more: a
-  page that is slower, or never ends, is cut there, and a condition about what is missing then says "cannot tell".
+  page that is slower, or never ends, is cut there. A sign that would have to be missing for the safe answer then gives
+  "cannot tell".
 - **OpenBao** got the two rows of Vault. From 2.2 it names itself; 2.0 and 2.1 were called Vault until their own page
   without the web interface was known, and would have lost the findings with the new name. A store made by a build from
   before that keeps an open finding of the Vault row on such a server: nothing closes it, and OpenBao's own is new

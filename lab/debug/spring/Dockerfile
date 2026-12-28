@@ -8,7 +8,12 @@ FROM ${BUILD_IMAGE} AS build
 WORKDIR /src
 COPY pom.xml .
 COPY src src
-RUN mvn -B -q package && cp target/app.jar /app.jar
+# Maven Central answers 429 to a runner whose address others have used a lot: wait, and try again.
+RUN for pause in 30 60 120 240 0; do \
+      mvn -B -q package && break; \
+      echo "Maven failed; trying again in $pause s"; sleep "$pause"; \
+    done; \
+    cp target/app.jar /app.jar
 
 FROM eclipse-temurin:21.0.13.1_2-jre-alpine AS hard
 WORKDIR /app

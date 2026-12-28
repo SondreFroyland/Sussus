@@ -95,8 +95,10 @@ P. ``f.sites`` is set: a weakness of a recognised web program at the address or 
      check reports it) -> [``check_not_run``].
 6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
-   ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
-   go to rule 7 with a detail:
+   ``f.via`` on the same service -> closed [``check_ran``]. A match on a version that
+   ``web-product`` read needs no clean run of it: a gap there (a proxy that answers 503
+   by address, an icon) does not matter once each site that showed the program before
+   told a version again. Exceptions, which go to rule 7 with a detail:
    - a per-host check (SMB) that answered on another port of the host only
      records ``ran`` here; it closes the finding only if it reported nothing
      on that other port either (otherwise the weakness just moved port);
@@ -273,6 +275,7 @@ from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_host import can_be_build, same_windows
 from sussus.plugins.api import NOT_SERVED
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
+from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
@@ -586,7 +589,9 @@ def _gone(
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
             return not_retested("check_not_run", prefix + "no run recorded")
-        if run.status != "ran":
+        if run.status != "ran" and not (
+            run.status == "no_result" and plugin_id == f.via and _version_read_again(f, old, new)
+        ):
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
         answered = _ANSWERED_ON.fullmatch(run.detail)
@@ -658,17 +663,26 @@ def about_another_name(before: Finding, after: Finding) -> str:
     return f"{before.hostname}; checked: {after.hostname}"
 
 
+def port_it_moved_to(f: Finding, new: ScanSnapshot) -> int | None:
+    """Where the newer scan has ``f``, a finding of a per-host check that is not on its old
+    port any more."""
+    if f.via not in _PER_HOST and f.plugin_id not in _PER_HOST:
+        return None
+    # ``via``: a login's end-of-life finding is of the same check, but rests on no port
+    # (rule SW).
+    same = (f.host, f.plugin_id, f.cve, f.via)
+    found = (g.port for g in new.findings if (g.host, g.plugin_id, g.cve, g.via) == same)
+    return next(found, None)
+
+
 def _on_another_port(f: Finding, new: ScanSnapshot) -> str | None:
     """Why a per-host finding is not gone with its port: the newer scan has it on another
     port of the host, or its check could not tell there. Else None."""
     check = f.via if f.via in _PER_HOST else f.plugin_id
     if check not in _PER_HOST:
         return None
-    for g in new.findings:
-        # ``via``: a login's end-of-life finding is of the same check, but rests on no port
-        # (rule SW).
-        if (g.host, g.plugin_id, g.cve, g.via) == (f.host, f.plugin_id, f.cve, f.via):
-            return f"port closed; still reported on port {g.port}"
+    if (port := port_it_moved_to(f, new)) is not None:
+        return f"port closed; still reported on port {port}"
     for run in new.check_runs:
         if (run.host, run.plugin_id) == (f.host, check) and run.status != "ran":
             why = f"{run.status}: {run.detail}" if run.detail else run.status
@@ -706,16 +720,23 @@ def _sites_asked(f: Finding, scan: ScanSnapshot) -> set[str]:
 
 
 def _sites_seen(f: Finding, scan: ScanSnapshot, *, versioned: bool = False) -> set[str]:
-    """The sites where the scan saw the program ``f`` is about, or read its version. None
-    for a scan from before schema 8, which did not keep them."""
+    """The sites where the scan saw the program that ``f`` is about, or about a part of, or
+    read its version. None for a scan from before schema 8, which did not keep them."""
     return {
         p.site
         for p in scan.programs
         if (p.host, p.proto, p.port) == (f.host, f.proto, f.port)
         and p.program
-        and (p.product == f.component != "" or f.title.startswith(f"{p.program} "))
+        and (p.product == shown_by(f.component) != "" or f.title.startswith(f"{p.program} "))
         and (p.version or not versioned)
     }
+
+
+def _version_read_again(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
+    """Whether ``web-product`` read a version anew at every site where the older scan saw the
+    program ``f`` is about. Then a request it got no answer to says nothing about ``f``."""
+    before = _sites_seen(f, old) if f.via in _BY_EVERY_NAME else set()
+    return bool(before) and before <= _sites_seen(f, new, versioned=True)
 
 
 def _sites_text(sites: Collection[str]) -> str:

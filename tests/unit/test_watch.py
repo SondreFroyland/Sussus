@@ -44,6 +44,7 @@ from sussus.vulndb.models import (
     KevEntry,
     Metric,
 )
+from sussus.vulndb.sources.cvelist import parse_record
 from sussus.watch import compare as compare_module
 from sussus.watch.compare import Comparison, compare, decided_by, keep, told_before, told_by
 from sussus.watch.steps import Doubt, Step
@@ -51,6 +52,7 @@ from sussus.watch.text import headline, lines, render, rows, summary, table, to_
 from tests.unit.test_distro_match import inventory
 from tests.unit.test_distro_match import store as advisories
 from tests.unit.test_matcher import V31, httpd, nvd
+from tests.unit.test_windows_match import _load as windows_data
 
 HOST = "10.0.0.5"
 START = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -254,8 +256,8 @@ def test_a_high_chance_of_exploitation_is_serious(world: World) -> None:
     assert news(world.look(1)) == [("CVE-2026-1001", Step.SERIOUS, "rated", None)]
 
 
-def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> None:
-    found = Finding(
+def eternal_blue() -> Finding:
+    return Finding(
         id=Finding.new_id(HOST, "tcp", 445, "smb-ms17-010"),
         host=HOST,
         port=445,
@@ -269,7 +271,11 @@ def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> 
         first_seen=START,
         last_seen=START,
     )
-    world.scan(0, web(Service(port=445)), findings=(found,), runs=(ran(445, "smb-ms17-010"),))
+
+
+def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> None:
+    found = (eternal_blue(),)
+    world.scan(0, web(Service(port=445)), findings=found, runs=(ran(445, "smb-ms17-010"),))
     assert news(world.look(1)) == []
     world.exploited("CVE-2017-0144")
     assert news(world.look(2)) == [("CVE-2017-0144", Step.EXPLOITED, "exploited", None)]
@@ -690,32 +696,107 @@ def test_a_program_that_did_not_answer_is_not_gone(world: World, run: CheckRun) 
     assert result.found[0].scan_id == first and world.look(3).gone == []
 
 
+def scan_of_sites(world: World, when: float, gap: str = "", **versions: str) -> str:
+    """Grafana at names of one label, and what ``web-product`` could not tell."""
+    (version, *_) = versions.values()
+    run = ran().model_copy(update={"status": "no_result", "detail": gap}) if gap else ran()
+    made = world.scan(when, web(), components=(grafana(version),), runs=(run,))
+    store = world.store()
+    store.save_programs(
+        made,
+        [
+            ProgramSeen(
+                host=HOST,
+                port=3000,
+                site=f"{label}.test",
+                program="Grafana",
+                product="grafana:grafana",
+                version=one,
+                status=200,
+            )
+            for label, one in versions.items()
+        ],
+    )
+    store.close()
+    return made
+
+
 def test_a_program_at_a_site_that_a_newer_scan_did_not_ask_is_not_gone(world: World) -> None:
-    def seen(site: str, version: str = "9.5.2") -> ProgramSeen:
-        return ProgramSeen(
-            host=HOST,
-            port=3000,
-            site=site,
-            program="Grafana",
-            product="grafana:grafana",
-            version=version,
-            status=200,
-        )
-
-    def scan(when: float, version: str, *programs: ProgramSeen) -> str:
-        made = world.scan(when, web(), components=(grafana(version),), runs=(ran(),))
-        store = world.store()
-        store.save_programs(made, programs)
-        store.close()
-        return made
-
-    first = scan(0, "9.5.2", seen("a.test"), seen("b.test"))
-    scan(1, "9.5.4", seen("a.test", "9.5.4"))
+    first = scan_of_sites(world, 0, a="9.5.2", b="9.5.2")
+    scan_of_sites(world, 1, a="9.5.4")
     world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
     result = world.look(2)
     assert [f.scan_id for f in result.found] == [first]
-    scan(3, "9.5.4", seen("a.test", "9.5.4"), seen("b.test", "9.5.4"))
+    scan_of_sites(world, 3, a="9.5.4", b="9.5.4")
     assert world.look(4).found == []
+
+
+def test_an_update_ends_the_old_version_also_with_a_gap_elsewhere(world: World) -> None:
+    """A proxy that answers 503 by address does so in every scan, and the old version would
+    be told as exploited until its scan is ninety days old."""
+    gap = "asked by address: the start page answered 503"
+    scan_of_sites(world, 0, gap, a="9.5.2")
+    scan_of_sites(world, 1, gap, a="11.2.0")
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.exploited("CVE-2026-1001")
+    assert world.look(2).found == []
+
+
+def windows_scan(world: World, when: float, port: int, *found: Finding, **runs: str) -> str:
+    """A Windows Server 2008 R2 whose version was read on ``port``."""
+    seen = grafana("6.1.7601", port=port).model_copy(
+        update={"product": "windows:microsoft:windows", "plugin_id": "windows-version"}
+    )
+    checks = [ran(port, "windows-version")]
+    for check, status in runs.items():
+        name = check.replace("_", "-")
+        checks.append(ran(port, name).model_copy(update={"status": status, "detail": "reset"}))
+    host = web(Service(port=port, name="microsoft-ds"))
+    return world.scan(when, host, components=(seen,), findings=found, runs=tuple(checks))
+
+
+def eternal_blue_in_kev(world: World) -> None:
+    record = parse_record(windows_data("cvelist-CVE-2017-0143.json"))
+    assert record is not None
+    entry = KevEntry(
+        record.cve_id,
+        date_added=world.now.date().isoformat(),
+        vendor_project="Microsoft",
+        product="Windows",
+    )
+    with world.db.transaction():
+        world.db.upsert_cves("cvelist", [record])
+        world.db.replace_kev([entry])
+    world.synced("cvelist")
+    world.synced("kev")
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_guess_that_a_newer_scan_confirmed_is_told_as_the_finding_only(
+    world: World, confirmed: bool
+) -> None:
+    first = windows_scan(world, 0, 445, smb_ms17_010="no_result")
+    if confirmed:
+        second = windows_scan(world, 1, 445, eternal_blue(), smb_ms17_010="ran")
+    else:  # another port only: the guess is all there is
+        second = world.scan(1, web(Service(port=80)), info={"ports": "80"})
+    world.now = day(2)
+    eternal_blue_in_kev(world)
+    result = world.look(2)
+    expected = (second, "smb-ms17-010") if confirmed else (first, "windows-kev")
+    assert [(f.scan_id, f.finding.plugin_id) for f in result.found] == [expected]
+    since = [since_scan(world.store(), scan, {}) for scan in (first, second)]
+    assert [bool(one and one.found) for one in since] == [not confirmed, confirmed]
+
+
+def test_a_guess_that_moved_to_another_port_is_told_once(world: World) -> None:
+    """The Windows version was read on 139, and on 445 after 139 was closed."""
+    windows_scan(world, 0, 139)
+    second = windows_scan(world, 1, 445)
+    world.now = day(2)
+    eternal_blue_in_kev(world)
+    result = world.look(2)
+    assert [(f.scan_id, f.finding.port) for f in result.found] == [(second, 445)]
 
 
 def test_what_was_told_stays_told_after_a_new_scan(world: World) -> None:

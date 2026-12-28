@@ -271,8 +271,8 @@ names and `/favicon.ico`, each moved at most once. That is eight requests at mos
 the web stage would refuse (`request_refusal`: logout, install, debug endpoints) is not followed, and neither is one
 that the engagement excludes (since 2026-12-28). The result is
 "no result", not "nothing found", when the connection fails or the service answers 429 or 5xx and nothing was
-recognised, when the start page redirects to a page that was not read and nothing names the program (since
-2026-12-28), and when more than three programs fit. What the page says counts for more than its icon.
+recognised, when the start page redirects to a page that was not read, or was cut off, and nothing names the program
+(since 2026-12-28), and when more than three programs fit. What the page says counts for more than its icon.
 
 **The 34 programs of section 1:** 33 named, no wrong name. Pi-hole stays unnamed, because it answers 403 on `/`.
 AdGuard Home is named once it is set up; before that it sends `/` to its installer, which Sussus does not follow,
@@ -325,7 +325,8 @@ byte for byte, costs one request. Any other name is refused before anything is s
 **A service that stops answering** must not cost the program that was already found, nor the host its other
 checks. No further name is asked for after two failures in a row, 60 requests or 30 seconds, and no version
 path after one that got no answer. What was found is reported; the names that were not looked at make the
-check a coverage gap (`NoResult` with observations).
+check a coverage gap (`NoResult` with observations). Since 2026-12-28 every request that got no answer does, the
+one for the version too. The exception is an address without any answer, when a name shows a program.
 
 **In the report** the table "Programs with known vulnerabilities" has one line per program. The last column is
 the lowest later version that none of the matches is listed for. Sources often name only the last affected
@@ -335,7 +336,8 @@ version; then it says "> 13.0.1". On eight programs in versions from 2022 and 20
 Two sites that show one program in two versions on the same port are two lines.
 
 **In the diff** a match closes only when the newer scan read a version of the same product on that port, and,
-where two sites show the program, the version of both.
+where two sites show the program, the version of both. A gap elsewhere, such as a 503 by address, does not hold it
+open then.
 
 **Checked:**
 

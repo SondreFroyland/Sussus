@@ -5,9 +5,9 @@
 
 Per host, every finished scan of the last ``MAX_AGE`` is matched again with the data of
 now, oldest first. What an older scan has and the next one lacks is judged by the rules of
-``diff`` (``report/diff.py``): closed is dropped, "not re-tested" is kept with its date. A
-vulnerability is news when no scan and no earlier comparison told about it, or told about it
-at a lower step (``steps.py``).
+``diff`` (``report/diff.py``): closed is dropped, "not re-tested" is kept with its date,
+unless the newer scan tells it in another finding. A vulnerability is news when no scan and
+no earlier comparison told about it, or told about it at a lower step (``steps.py``).
 """
 
 from __future__ import annotations
@@ -30,7 +30,14 @@ from sussus.matching.stored import (
     fingerprint,
     match_components,
 )
-from sussus.report.diff import Change, ScanSnapshot, certainly_probed, diff_scans
+from sussus.report.diff import (
+    Change,
+    DiffEntry,
+    ScanSnapshot,
+    certainly_probed,
+    diff_scans,
+    port_it_moved_to,
+)
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, StepsRecord, TriageRecord, decision_on
 from sussus.vulndb.db import VulnDb
@@ -506,6 +513,8 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
             old = replace(group[0].view.snapshot, findings=[one.finding for one in group])
             for entry in diff_scans(old, now).entries:
                 if entry.change is Change.NOT_RETESTED:
+                    if _taken_over(entry, now):
+                        continue
                     one = held[entry.finding.id]
                     one.not_seen |= _something_else(one, view)
                     left[entry.finding.id] = one
@@ -517,6 +526,13 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
             seen = (*seen_before.get(finding.id, ()), (now.scan.id, finding.id))
             held[finding.id] = _Held(finding, view, tuple(dict.fromkeys(seen)))
     return held
+
+
+def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
+    """Whether the newer scan tells it in another finding: the test that confirmed a guess, or
+    the same one on another port of the host."""
+    moved = port_it_moved_to(entry.finding, newer) is not None
+    return moved or entry.reason == "found_directly"
 
 
 def _something_else(held: _Held, newer: _View) -> bool:

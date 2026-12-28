@@ -2084,6 +2084,70 @@ def test_a_program_is_gone_only_when_every_name_that_showed_it_was_asked_again(
             assert entry.detail == sites
 
 
+@pytest.mark.parametrize(
+    ("before", "now", "gap", "closed"),
+    [
+        # A proxy without a backend for the address, and an icon that got no answer.
+        ("a.test", [nothing_at(""), grafana_at("a.test", "11.2.0")], "no_result", True),
+        ("", [grafana_at("", "11.2.0")], "no_result", True),
+        # Its version was not read, it was not seen, or the site was not asked.
+        ("a.test", [nothing_at(""), grafana_at("a.test", "")], "no_result", False),
+        ("a.test", [grafana_at("", "11.2.0"), nothing_at("a.test")], "no_result", False),
+        ("a.test", [grafana_at("", "11.2.0")], "no_result", False),
+        ("a.test", [grafana_at("a.test", "11.2.0")], "error", False),
+        (None, [grafana_at("", "11.2.0")], "no_result", False),  # from before schema 8
+    ],
+)
+def test_a_gap_elsewhere_does_not_keep_the_match_of_a_version_that_was_replaced(
+    before: str | None, now: list[ProgramSeen], gap: CheckStatus, closed: bool
+) -> None:
+    named = [Host(address=HOST, hostnames=("a.test",), services=(Service(port=3000),))]
+    cve = finding(MATCH_PLUGIN_ID, port=3000, via="web-product", component=GRAFANA)
+    old = snapshot("old", findings=[cve], hosts=named)
+    if before is not None:
+        old = dataclasses.replace(old, programs=[grafana_at(before)])
+    product = run("web-product", gap, port=3000, detail="HTTP 503 to 2 of 4 requests")
+    runs = [run(MATCH_PLUGIN_ID, port=3000), product]
+    new = dataclasses.replace(snapshot("new", hosts=named, runs=runs), programs=now)
+    new.components.extend(
+        component(GRAFANA, p.version, 3000, "web-product") for p in now if p.program
+    )
+    entry = gone(old, new)
+    if closed:
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    else:
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        assert entry.detail == f"web-product: {gap}: HTTP 503 to 2 of 4 requests"
+    # Matching itself must have run all the same.
+    new.check_runs[0] = run(MATCH_PLUGIN_ID, "no_result", port=3000)
+    assert gone(old, new).change is Change.NOT_RETESTED
+
+
+def test_a_part_of_a_program_is_at_the_sites_of_the_program() -> None:
+    """Pi-hole tells the version of its core next to its own. CVE-2020-8816 is in the core."""
+    core, pi_hole = "pi-hole:pi-hole", "pi-hole:web_interface"
+
+    def at(site: str, version: str) -> ProgramSeen:
+        return seen(site, "Pi-hole", port=3000, product=pi_hole, version=version)
+
+    named = [Host(address=HOST, hostnames=("a.test", "b.test"), services=(Service(port=3000),))]
+    cve = finding(MATCH_PLUGIN_ID, port=3000, via="web-product", component=core)
+    old = snapshot("old", findings=[cve], hosts=named)
+    old = dataclasses.replace(old, programs=[at("a.test", "4.0"), nothing_at("b.test")])
+    cases: tuple[tuple[CheckStatus, str, str], ...] = (
+        ("ran", "5.21", "check_ran"),
+        ("no_result", "5.21", "check_ran"),  # another site, or the address, answers 503
+        ("no_result", "", "check_not_run"),
+        ("ran", "", "check_not_run"),
+    )
+    for status, version, reason in cases:
+        runs = [run(MATCH_PLUGIN_ID, port=3000), run("web-product", status, port=3000)]
+        new = snapshot("new", hosts=named, runs=runs)
+        new.programs.append(at("a.test", version))
+        new.components.append(component(core, "5.18.3", 3000, "web-product"))
+        assert gone(old, new).reason == reason, (status, version)
+
+
 def test_a_program_seen_before_schema_8_needs_every_name_of_the_host() -> None:
     named = Host(address=HOST, hostnames=("a.test", "b.test"), services=(Service(port=3000),))
     program = finding("web-product", port=3000, title="Grafana 9.5.2", component=GRAFANA)

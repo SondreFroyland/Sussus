@@ -395,6 +395,28 @@ async def test_the_check_of_a_program_is_never_clean_without_an_answer(
                 assert rest in ([], ["no_result"], ["found"]), where
 
 
+@pytest.mark.parametrize(
+    ("check", "key"),
+    [
+        ("influxdb-2-setup-open", "influxdb-2-set-up-2.0"),  # its version has a path of its own
+        ("openbao-dev-mode", "openbao-dev"),  # the page it redirects to tells it from Vault
+        ("grafana-anonymous-read", "grafana-single-sign-on"),
+    ],
+)
+async def test_a_program_is_named_and_what_got_no_answer_is_a_gap(check: str, key: str) -> None:
+    """Every request of ``web-product`` counts, and silence as much as a proxy's error page."""
+    data = next(data for path, data in DATA.items() if path.stem == key)
+    assert (await on_a_program(PROGRAM_CHECKS[check], data, Recorded(data)))[0] == "ran"
+    events = [e for e in data["events"] if e.get("check", PRODUCT_CHECK) == PRODUCT_CHECK]
+    paths = {e["path"] for e in events}
+    assert {"/"} < paths
+    for path in paths:
+        for status in (None, *NOT_SERVED):
+            broken = Recorded(data, {path}, status, error=True)
+            first, *_ = await on_a_program(PROGRAM_CHECKS[check], data, broken)
+            assert first == "no_result", (path, status)
+
+
 async def test_only_a_vault_answers_for_itself_with_a_proxys_status() -> None:
     own = {key: p for key, p in PROGRAM_CHECKS.items() if p.spec.own_statuses}
     assert set(own) == {"openbao-not-initialised", "vault-not-initialised"}

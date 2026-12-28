@@ -398,9 +398,16 @@ class Ctx:
         self.visit = WebVisit()
 
     async def http(
-        self, method: str, path: str, *, max_body: int = 0, hostname: str | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        max_body: int = 0,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         assert method == "GET" and max_body <= api.MAX_VISIT_BODY
+        assert enough == api.VISIT_BODY_START
         self.asked.append((hostname or "") + path)
         found = self.site.get((hostname or "") + path, answer(status=404))
         if isinstance(found, Exception):

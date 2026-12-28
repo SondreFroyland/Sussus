@@ -160,6 +160,7 @@ class LiveProbeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
         hostname: str | None = None,
     ) -> HttpResponse:
         # Without ``hostname`` the request goes to the IP literal, so Host is the
@@ -177,6 +178,7 @@ class LiveProbeContext:
                 headers=headers,
                 follow_redirects=follow_redirects,
                 max_body=max_body,
+                enough=enough,
                 check=self._check,
                 address=None if hostname is None else self._address,
                 scope_name=self.hostname,
@@ -299,6 +301,7 @@ class RecordingContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
         hostname: str | None = None,
     ) -> HttpResponse:
         event: dict[str, Any] = {
@@ -320,6 +323,7 @@ class RecordingContext:
                 headers=headers,
                 follow_redirects=follow_redirects,
                 max_body=max_body,
+                enough=enough,
                 hostname=hostname,
             )
         except OSError as exc:

@@ -291,6 +291,7 @@ class FakeContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
         hostname: str | None = None,
     ) -> HttpResponse:
         self.requests.append((method, path))

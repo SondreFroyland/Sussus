@@ -301,7 +301,9 @@ class WebVisit:
     ) -> HttpResponse:
         self.requests += 1
         self.failures += 1
-        answer = await ctx.http(method, path, max_body=MAX_VISIT_BODY, hostname=name)
+        answer = await ctx.http(
+            method, path, max_body=MAX_VISIT_BODY, enough=VISIT_BODY_START, hostname=name
+        )
         self.failures = 0
         body = answer.body
         if len(body) > VISIT_BODY_START + VISIT_BODY_END:
@@ -375,12 +377,14 @@ class ProbeContext(Protocol):
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
         hostname: str | None = None,
     ) -> HttpResponse:
         """One read-only request to the service (https when the service is TLS).
 
         ``hostname``, one of ``hostnames``, asks for the site of that name (Host
-        header and SNI); the address contacted is the same."""
+        header and SNI); the address contacted is the same. When the first ``enough``
+        bytes have come, a slow or endless rest is cut (``truncated``), not a failure."""
         ...
 
     async def tls(self) -> TlsResult:

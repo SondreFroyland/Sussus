@@ -76,6 +76,7 @@ class Ctx:
         path: str,
         *,
         max_body: int = 0,
+        enough: int | None = None,
         hostname: str | None = None,
     ) -> HttpResponse:
         key = f"{hostname + ' ' if hostname else ''}{method} {path}"

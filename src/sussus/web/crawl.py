@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from sussus.engagement.web import Origin, WebLimits, WebTarget
@@ -26,6 +26,7 @@ from sussus.web.urls import (
     AUDITED_SKIPS,
     WebUrl,
     deny_reason,
+    ends_in_new,
     inside,
     normalize,
     skipped_extension,
@@ -36,6 +37,10 @@ MAX_SKIPS = 2000  # skip records kept per target (all are counted)
 MAX_SEEDS = 200  # paths taken from robots.txt and sitemap.xml
 PAGE_BODY = 512 * 1024  # bytes read of one page
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
+# HedgeDoc and CodiMD name themselves in the title of every page ("Features -
+# HedgeDoc"). Both create a note for each GET of /new below their own root,
+# which may be any path of the target (CMD_URL_PATH behind a reverse proxy).
+_NOTE_APP = re.compile(r"\b(?:hedgedoc|codimd)\b", re.IGNORECASE)
 
 # Reasons a URL is not fetched. Only those in AUDITED_SKIPS ("deny_list",
 # "excluded", "debug_endpoint") are audited one by one; the others are counted
@@ -58,10 +63,18 @@ class CrawlTarget:
     forms_allow: tuple[str, ...] = ()  # level "full": form action paths to submit
     session: str = "none"  # "cookie": the operator gives a session at run time
     scope_name: str | None = None  # auto target: the in-scope name of its address
+    # Learned by the crawl: applications that create something for a GET of "new"
+    # directly below these paths.
+    creators: frozenset[str] = frozenset()
 
     @property
     def start(self) -> WebUrl:
         return WebUrl(self.origin, self.base_path, ())
+
+    def refusal(self, url: WebUrl) -> str | None:
+        """``deny_reason`` for this target: the one rule for every part of the
+        web stage that chooses a URL (the crawler, the probes, the forms)."""
+        return deny_reason(url, self.exclude, self.base_path, self.creators)
 
     @classmethod
     def listed(cls, target: WebTarget) -> CrawlTarget:
@@ -122,6 +135,7 @@ class Frontier:
     queue: list[tuple[WebUrl, int]] = field(default_factory=list)
     head: int = 0  # queue[head:] is still to be fetched
     seen: set[WebUrl] = field(default_factory=set)
+    read: set[str] = field(default_factory=set)  # paths of HTML pages read, no last slash
     variants: dict[tuple[str, tuple[str, ...]], int] = field(default_factory=dict)
     skips: list[Skip] = field(default_factory=list)
     skip_counts: Tally = field(default_factory=Tally)
@@ -154,6 +168,12 @@ class Frontier:
             return self._skip(None if reason == "other_origin" else url, reason)
         if url.query:
             self.variants[url.shape] = self.variants.get(url.shape, 0) + 1
+        if ends_in_new(url.path):
+            # The page above it says whether it belongs to an application that
+            # creates something there (``learn``). Queued first, read first.
+            above = url.path.rstrip("/").rsplit("/", 1)[0]
+            if above not in self.read:
+                self.offer_url(WebUrl(url.origin, above + "/", ()), depth)
         self.queue.append((url, depth))
         return None
 
@@ -164,7 +184,7 @@ class Frontier:
             return "other_origin"
         if not inside(url, target.origin, target.base_path):
             return "outside_base"
-        reason = deny_reason(url, target.exclude, target.base_path)
+        reason = target.refusal(url)
         if reason is not None:
             return reason
         if skipped_extension(url):
@@ -177,12 +197,12 @@ class Frontier:
 
     def may_fetch_source(self, url: WebUrl) -> bool:
         """Whether a link source the crawler asks for on its own (robots.txt, a
-        sitemap) may be fetched: same origin, and nothing ``deny_reason``
+        sitemap) may be fetched: same origin, and nothing ``refusal``
         refuses, the engagement's ``exclude`` included. A refusal is counted
         and audited like a link's."""
         if url.origin != self.target.origin or url in self.seen:
             return False
-        reason = deny_reason(url, self.target.exclude, self.target.base_path)
+        reason = self.target.refusal(url)
         if reason is not None:
             self.seen.add(url)
             self._skip(url, reason)
@@ -193,6 +213,24 @@ class Frontier:
         default), which must also have a path ending in ``.xml``
         (``Sitemap: /actuator/heapdump;.xml`` would write a heap dump)."""
         return self.may_fetch_source(url) and url.path.lower().endswith(".xml")
+
+    def learn(self, page: Page) -> None:
+        """A page of HedgeDoc or CodiMD: from here on ``new`` directly below it is
+        refused, also where it is queued already."""
+        if page.html is None or page.status >= 400:
+            return
+        self.read.add(page.url.path.rstrip("/"))
+        if not _NOTE_APP.search(page.html.title):
+            return
+        self.target = replace(self.target, creators=self.target.creators | {page.url.path})
+        waiting = self.queue[self.head :]
+        del self.queue[self.head :]
+        for url, depth in waiting:
+            reason = self.target.refusal(url)
+            if reason is None:
+                self.queue.append((url, depth))
+            else:
+                self._skip(url, reason)
 
     def pop(self) -> tuple[WebUrl, int] | None:
         if self.head >= len(self.queue):
@@ -215,7 +253,7 @@ class Fetcher(Protocol):
 
 @dataclass(slots=True)
 class CrawlResult:
-    target: CrawlTarget
+    target: CrawlTarget  # with what the crawl learned (creators)
     frontier: Frontier
     pages: list[Page] = field(default_factory=list)
     frontier_left: int = 0  # URLs queued but not fetched (page or request budget)
@@ -317,6 +355,7 @@ async def crawl(
             if reason:
                 result.stopped = reason
                 break
+            frontier.learn(page)
             next_depth = depth if response.status in REDIRECTS else depth + 1
             for link in _links_of(page, response):
                 frontier.offer(link, page.base or str(url), next_depth)
@@ -327,6 +366,7 @@ async def crawl(
         if budget_error is None or not isinstance(exc, budget_error):
             raise
         result.stopped = "budget"
+    result.target = frontier.target
     result.frontier_left = frontier.pending
     return result
 

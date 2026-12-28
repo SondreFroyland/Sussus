@@ -101,7 +101,12 @@ def main() -> int:
     checked = groups()
     for group in checked:
         ours = max((names[name].newest for name in group if name in names), default=None)
-        for name in moved(group, names):
+        others = moved(group, names)
+        if ours is None and not others:
+            # Every program had a CVE when its names were written down. NVD has taken them
+            # along to a name that has other words.
+            rows.append(f"| {', '.join(':'.join(n) for n in group)} | none | not found | | |")
+        for name in others:
             use = names[name]
             rows.append(
                 f"| {', '.join(':'.join(n) for n in group)} | {ours or 'none'} |"

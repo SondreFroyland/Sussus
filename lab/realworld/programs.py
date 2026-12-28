@@ -28,6 +28,7 @@ SUBNET = "172.31.250"  # /24; each program has its own address in it
 WAIT_LIMIT = 90.0  # for a program that is not expected to give a version
 WAIT = 420.0  # seconds: TeamCity, SonarQube and Nexus take minutes to start
 PAUSE = 10.0
+UNSURE = ("no_result", "error")  # of a check run
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,7 @@ PROGRAMS = {
     "openbao": Program(
         "OpenBao", "openbao/openbao", 8200, ("bao", "status", "-address=http://127.0.0.1:8200"),
         ("--cap-add", "IPC_LOCK"),
+        weak=("openbao-dev-mode",),
     ),
     "teamcity": Program(
         "TeamCity", "jetbrains/teamcity-server", 8111,
@@ -330,9 +332,19 @@ def same_version(read: str, own: str) -> bool:
     return re.search(rf"(?<![0-9A-Za-z.])v?{re.escape(read)}{more}", own) is not None
 
 
-def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[str], str, str]:
-    """(titles of the web-product findings, ids of the checks that found a weakness, whether
-    the program stands open, the last line of an unfinished scan)."""
+@dataclass(frozen=True)
+class Said:
+    """What one scan said of a program."""
+
+    titles: tuple[str, ...] = ()  # of the web-product findings
+    weak: frozenset[str] = frozenset()  # the checks that found a weakness
+    # Those that know neither the open nor the closed answer. The report's word for the
+    # program does not tell: "open" from one check hides that another cannot.
+    unsure: frozenset[str] = frozenset()
+    failed: str = ""  # the last of the output of a scan that did not finish
+
+
+def scan(work: Path, key: str, address: str, port: int) -> Said:
     scan_id = f"RW-{key}"
     engagement = work / f"{key}.yaml"
     made = subprocess.run(
@@ -349,7 +361,7 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[
         capture_output=True, text=True, timeout=300, check=False,
     )  # fmt: skip
     if "Result     : completed" not in out.stdout:
-        return [], set(), "", (out.stdout + out.stderr).strip()[-300:]
+        return Said(failed=(out.stdout + out.stderr).strip()[-300:])
     report = work / f"report-{key}"
     subprocess.run(
         [str(SUSSUS), "report", str(engagement), *data, "--format", "json", "--lang", "en",
@@ -358,10 +370,12 @@ def scan(work: Path, key: str, address: str, port: int) -> tuple[list[str], set[
     )  # fmt: skip
     newest = max(report.glob("*.json"), key=lambda path: path.stat().st_mtime)
     said = json.loads(newest.read_text(encoding="utf-8"))
-    titles = [f["title"] for f in said["findings"] if f["plugin_id"] == "web-product"]
-    weak = {f["plugin_id"] for f in said["findings"]} - {"web-product"}
-    access = {str(p["access"]) for p in said["programs"]}
-    return titles, weak, "cannot_tell" if "cannot_tell" in access else "", ""
+    unsure = (run["plugin_id"] for run in said["check_runs"] if run["status"] in UNSURE)
+    return Said(
+        titles=tuple(f["title"] for f in said["findings"] if f["plugin_id"] == "web-product"),
+        weak=frozenset(f["plugin_id"] for f in said["findings"]) - {"web-product"},
+        unsure=frozenset(unsure),
+    )
 
 
 def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
@@ -375,37 +389,36 @@ def check(work: Path, key: str, program: Program) -> tuple[bool, str, str, str]:
     docker("run", "-d", "--name", container, *where, *options, program.image, *program.args)
     address = docker("inspect", "-f", _ADDRESS, container).strip()
     named = f"{program.name} recognised"
-    titles: list[str] = []
-    failed, access, weak = "", "", set[str]()
+    wanted, now = frozenset(program.weak), Said()
     deadline = time.monotonic() + (WAIT_LIMIT if program.limit else WAIT)
     while time.monotonic() < deadline:
         if docker("inspect", "-f", "{{.State.Running}}", container).strip() != "true":
             log = docker("logs", "--tail", "5", container, check=False, errors=True)
             return False, "", "", f"the container stopped: {log.strip()[-300:]}"
-        titles, weak, access, failed = scan(work, key, address, program.port)
+        now = scan(work, key, address, program.port)
         # A program that is starting has its name on the page before it answers in full.
-        whole = weak == set(program.weak) and access != "cannot_tell"
-        if titles and (titles != [named] or program.limit) and whole:
+        whole = now.weak == wanted and not now.unsure
+        if now.titles and (now.titles != (named,) or program.limit) and whole:
             break
         time.sleep(PAUSE)
-    said = "; ".join(titles)
+    said = "; ".join(now.titles)
     try:
         # Portainer prints its version on standard error.
         printed = docker("exec", container, *program.own, errors=True, timeout=120)
         own = " ".join(printed.split())[:200]
     except RuntimeError as exc:
         return False, "", said, f"it did not give its own version: {exc}"
-    if not titles:
-        return False, own, said, failed or "not recognised"
-    if weak != set(program.weak):
-        found, wanted = (", ".join(sorted(ids)) or "none" for ids in (weak, program.weak))
-        return False, own, said, f"weaknesses found: {found}; expected: {wanted}"
-    if access == "cannot_tell":  # its checks know neither the open nor the closed answer
-        return False, own, said, "a check cannot tell whether it is open"
+    if not now.titles:
+        return False, own, said, now.failed or "not recognised"
+    if now.weak != wanted:
+        found, expected = (", ".join(sorted(ids)) or "none" for ids in (now.weak, wanted))
+        return False, own, said, f"weaknesses found: {found}; expected: {expected}"
+    if now.unsure:
+        return False, own, said, f"cannot tell: {', '.join(sorted(now.unsure))}"
     said += "".join(f"; {check}" for check in program.weak)
-    if titles == [named]:
+    if now.titles == (named,):
         return bool(program.limit), own, said, "no version"
-    version = re.fullmatch(rf"{re.escape(program.name)} (\S+) recognised", "; ".join(titles))
+    version = re.fullmatch(rf"{re.escape(program.name)} (\S+) recognised", "; ".join(now.titles))
     if version is None:
         return False, own, said, "another name"
     right = same_version(version[1], own)

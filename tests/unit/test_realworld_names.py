@@ -80,18 +80,19 @@ def test_the_programs_sussus_knows_are_asked_about_and_a_move_fails_the_job(
     assert any(("f5", "nginx_open_source") in group for group in groups)
     assert (("joomla", "joomla!"),) in groups  # as NVD's rows have it, without the escape
     path = tmp_path / "v.sqlite"
-    rows = [
-        ("nvd", "grafana", "grafana", "2025-01-05T00:00:00.000"),
-        ("nvd", "grafana", "grafana", TODAY),
-    ]
+    rows = [("nvd", *group[0], TODAY) for group in groups]
     _database(path, rows).close()
     monkeypatch.setattr(sys, "argv", ["names.py", str(path)])
     assert module.main() == 0
     assert "none has moved" in capsys.readouterr().out
-    moved = tmp_path / "moved.sqlite"
-    rows = [rows[0], *(("nvd", "grafanalabs", "grafana_enterprise", TODAY) for _ in range(2))]
-    _database(moved, rows).close()
-    summary = tmp_path / "summary.md"
-    monkeypatch.setattr(sys, "argv", ["names.py", str(moved), "--summary", str(summary)])
-    assert module.main() == 1
-    assert "grafanalabs:grafana_enterprise | 2 | 2026-12-26" in summary.read_text(encoding="utf-8")
+    rest = [row for row in rows if row[1:3] != ("grafana", "grafana")]
+    for product, said in (
+        ("grafana_enterprise", "| none | grafanalabs:grafana_enterprise | 2 | 2026-12-26 |"),
+        # Another word: the new name is not found, but Sussus's has no CVE left.
+        ("observability_stack", "| grafana:grafana | none | not found | | |"),
+    ):
+        moved, summary = tmp_path / f"{product}.sqlite", tmp_path / f"{product}.md"
+        _database(moved, [*rest, *(("nvd", "grafanalabs", product, TODAY),) * 2]).close()
+        monkeypatch.setattr(sys, "argv", ["names.py", str(moved), "--summary", str(summary)])
+        assert module.main() == 1
+        assert said in summary.read_text(encoding="utf-8")

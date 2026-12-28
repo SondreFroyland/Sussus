@@ -7,6 +7,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 import yaml
@@ -25,7 +26,6 @@ NOT_STARTED = {
     "Atlassian Jira",
     "Cacti",
     "Dozzle",
-    "HedgeDoc",
     "MikroTik RouterOS",
     "UniFi Network",
 }
@@ -50,7 +50,7 @@ def test_every_row_with_a_version_is_compared_or_listed_as_left_out() -> None:
     started = {program.name: program for program in module.PROGRAMS.values()}
     rows = {row.name for row in PRODUCTS if row.versions}
     assert set(started) >= rows - NOT_STARTED
-    assert rows >= NOT_STARTED
+    assert rows >= NOT_STARTED and not set(started) & NOT_STARTED
     # The others are there for their checks.
     assert {name for name in started if started[name].limit == module.NOT_READ} == set(
         started
@@ -112,3 +112,36 @@ def test_the_profile_runs_every_check_of_a_program() -> None:
     )
     checks = {p.meta.id for p in load_plugins() if isinstance(p, ProgramCheck)}
     assert set(profile["checks"]["include"]) == checks | {"web-product"}
+
+
+def test_a_check_that_cannot_tell_fails_also_where_another_finds_a_weakness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _programs()
+    answers: list[Any] = []
+
+    def docker(*args: str, **_: object) -> str:
+        if args[0] == "inspect":
+            return "true" if "Running" in args[2] else "10.0.0.2"
+        return "TeamCity 2026.1.1" if args[0] == "exec" else ""
+
+    monkeypatch.setattr(module, "docker", docker)
+    monkeypatch.setattr(module, "scan", lambda *_: answers[0])
+    monkeypatch.setattr(module, "WAIT", 0.05)
+    monkeypatch.setattr(module, "PAUSE", 0.01)
+    program = module.PROGRAMS["teamcity"]
+    known = frozenset(program.weak)
+    named = ("TeamCity 2026.1.1 recognised",)
+    for said, right, remark in (
+        (module.Said(named, known), True, ""),
+        (
+            module.Said(named, known, frozenset({"teamcity-guest-login"})),
+            False,
+            "cannot tell: teamcity-guest-login",
+        ),
+        (module.Said(named, frozenset()), False, "weaknesses found: none; expected: "),
+        (module.Said(failed="stopped"), False, "stopped"),
+    ):
+        answers[:] = [said]
+        ok, _, _, why = module.check(tmp_path, "teamcity", program)
+        assert (ok, why.startswith(remark)) == (right, True), why

@@ -120,16 +120,17 @@ The "only Sussus" entries are listed by the package manager too, under another s
 
 `web-product` reads the version of a program from its start page or from a fixed path
 (`docs/web-products.md`, section 4). Programs move their versions, and the recordings in the
-repository cannot show it. So five jobs (`programs`) start the newest image of each of
-56 programs, scan it, and compare the version Sussus names with the one the program
+repository cannot show it. So five jobs (`programs`) start 57 images, the newest of each of
+56 programs and an old InfluxDB, scan them, and compare the version Sussus names with the one the program
 gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
 without a route out, except Pi-hole, which does not start without DNS.
 
-The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 35 of the
-programs are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
+The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 36 of the
+images are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
 has set up. The script lists the finding each must give (`weak`); no other may appear. That
 shows when a new version changes its weak answer. A program that is closed as it is started must
-be read as closed: "cannot tell" fails the job, since its closed answer has then changed. The closed
+be read as closed. "Cannot tell" from any check of any program fails the job, since an answer
+has then changed. The closed
 answers of the programs that are weak here are held by the recordings only.
 
 By hand, on a machine with Docker:
@@ -184,4 +185,6 @@ Sussus's own. The table names it. Then either add the name in `src/sussus/discov
 are for the same program with the same versions, or list it under `OTHER_PROGRAMS` in the script.
 
 Run on a real database (data of 2026-12-26): 95 programs, none has moved; with the names from before the correction it
-finds all three. A move to a name with other words is not seen.
+finds all three. A move to a
+name with other words shows only when NVD has taken every older CVE along: then none is left under Sussus's names,
+and that fails the job as well.

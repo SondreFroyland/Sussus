@@ -17,7 +17,10 @@ Ordering rules
   Only known patch-level suffixes may carry a number (p, pl, sp, u), and a
   bare suffix is at most two letters (1.0.2k, 1.0.2zh, 4.32.1f).
 - alpha < beta < rc < the release itself: "3.0.0-beta2", "3.0.0beta2" and
-  "3.0.0.beta2" are the same version and sort before "3.0.0".
+  "3.0.0.beta2" are the same version and sort before "3.0.0". "10.1.0-M1" and
+  "3.0.0.M1" are milestones, between beta and rc: Tomcat's CVE records start their
+  ranges there. Every number of that form in the CVE data (2026-12-27) is one. One or
+  two digits only: "11.0-M030" is a maintenance release of Windchill.
 - Not compared: anything else after a hyphen ("2.4.52-1ubuntu4" is a package
   revision, "1.1.0-pre1" has no agreed position), any other glued word or
   letter-plus-number ("2.0.0pre1", "2.0.0dev", "5.0.0m1"; "1.0b2" is a beta
@@ -37,9 +40,10 @@ MAX_VERSION_CHARS = 128
 
 # Three adjacent classes that cannot overlap: matching is linear.
 _COMPONENT = re.compile(r"([0-9]+)([a-z]*)([0-9]*)")
-_PRE = re.compile(r"(alpha|beta|rc)[.-]?([0-9]*)")
-_PRE_RANK = {"alpha": 0, "beta": 1, "rc": 2}
-_RELEASE = (3, 0)  # sorts after every pre-release of the same version
+_PRE = re.compile(r"(alpha|beta|rc)[.-]?([0-9]*)|(m)([0-9]|[1-9][0-9])")
+_PRE_RANK = {"alpha": 0, "beta": 1, "rc": 3}
+_MILESTONE = 2
+_RELEASE = (4, 0)  # sorts after every pre-release of the same version
 # Suffixes that are known to mean "after the release" when a number follows.
 _PATCH_LEVEL = frozenset({"p", "pl", "sp", "u"})
 
@@ -75,7 +79,8 @@ def _key(version: str) -> _Key | None:
         tag = _PRE.fullmatch(tail if hyphen else parts.pop())
         if tag is None:
             return None
-        pre = (_PRE_RANK[tag.group(1)], int(tag.group(2) or 0))
+        name, number, milestone, count = tag.groups()
+        pre = (_MILESTONE, int(count)) if milestone else (_PRE_RANK[name], int(number or 0))
     components: list[_Component] = []
     for index, part in enumerate(parts):
         match = _COMPONENT.fullmatch(part)
@@ -105,7 +110,7 @@ def compare(a: str, b: str) -> int | None:
 
 
 def is_prerelease(version: str) -> bool:
-    """Whether it is an alpha, beta or release candidate, as far as can be told."""
+    """Whether it is an alpha, beta, milestone or release candidate, as far as can be told."""
     key = _key(version)
     return key is not None and key[1] != _RELEASE
 

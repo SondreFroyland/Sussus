@@ -41,6 +41,11 @@ class TestCompare:
             ("3.0.0-beta2", "3.0.0"),
             ("2.9.9", "3.0.0-beta2"),
             ("3.0.0-beta2", "3.0.0-beta10"),
+            ("9.0.124", "10.1.0-M1"),  # where Tomcat's CVE records start a range
+            ("10.1.0-M1", "10.1.0-M20"),
+            ("9.0.0.M9", "9.0.0-M10"),
+            ("10.1.0-M20", "10.1.0-rc1"),
+            ("10.1.0-M20", "10.1.0"),
         ],
     )
     def test_ordering(self, older: str, newer: str) -> None:
@@ -84,6 +89,7 @@ class TestCompare:
             "1.2.3snapshot",
             "1.0.0post1",
             "5.0.0m1",  # milestone for some projects
+            "11.0-M030",  # a maintenance release of Windchill, after 11.0
             "1.0x3",
             "1.0.0-beta2-rc1",
             "1.0.0beta2.5",

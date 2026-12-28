@@ -1,0 +1,37 @@
+id: qbittorrent-no-login
+program: qBittorrent
+name: qBittorrent lets the scanner's network in without a login
+severity: high
+cvss_v31: CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  qBittorrent opens without a login from the address the scan ran on. That address is on its list
+  of networks that need no password, or the login is skipped for localhost and a proxy on the same
+  machine passes every visitor on. Whoever gets in this way can read and change every setting,
+  also the program that runs when a download is done.
+remediation: >-
+  Under Options, WebUI (Web UI in older versions), turn off "Bypass authentication for clients in
+  whitelisted IP subnets", or keep only the addresses that must have it. If a proxy sits in front,
+  its address on the list lets in everyone who comes through it. If the proxy runs on the same
+  machine, turn off "Bypass authentication for clients on localhost" as well. From version 5.2, also
+  replace or delete the API key there: a visitor can have made or read one.
+references:
+  - https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
+nb:
+  name: qBittorrent slipper inn skannerens nettverk uten innlogging
+  description: >-
+    qBittorrent åpner uten innlogging fra adressen skanningen kjørte på. Den adressen står på
+    listen over nettverk som ikke trenger passord, eller så er innloggingen slått av for localhost
+    mens en proxy på samme maskin sender alle besøkende videre. Den som slipper inn slik, kan lese
+    og endre alle innstillinger, også hvilket program som kjøres når en nedlasting er ferdig.
+  remediation: >-
+    Under Options, WebUI (Web UI i eldre versjoner): slå av "Bypass authentication for clients in
+    whitelisted IP subnets", eller behold bare adressene som må ha det. Står det en proxy foran,
+    slipper adressen dens på listen inn alle som kommer gjennom den. Kjører proxyen på samme maskin,
+    slår du også av "Bypass authentication for clients on localhost". Fra versjon 5.2 bytter eller
+    sletter du også API-nøkkelen der: en besøkende kan ha laget eller lest en.
+access: open
+summary: qBittorrent opened its main page without a login.
+weak: [all, [status, 200], [has, title, qBittorrent], [has, body, 'id="desktop"']]
+safe: [all, [status, 200], [has, title, qBittorrent], [has, body, 'id="loginform"']]
+secret: true

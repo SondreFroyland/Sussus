@@ -1,0 +1,111 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.4",
+ "hostnames": [],
+ "service": {
+  "port": 9696,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:9696/",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:14:13 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Prowlarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.4:9696/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:14:13 GMT"
+     ],
+     [
+      "server",
+      "Kestrel"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Prowlarr\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Prowlarr",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "prowlarr-no-login": "safe"
+   }
+  },
+  "note": "Prowlarr 1.0.1 with a login by Basic (401), chosen in the settings"
+ }
+}

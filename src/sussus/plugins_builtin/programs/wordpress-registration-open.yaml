@@ -1,0 +1,53 @@
+id: wordpress-registration-open
+program: WordPress
+name: Anyone can make an account in WordPress
+severity: info
+description: >-
+  WordPress lets a visitor make an account. It gets the role that is chosen for new users, normally
+  "Subscriber", which can do very little. The page does not show the role, and with a stronger one
+  this is serious. It can be meant that way, as for a shop or a forum.
+remediation: >-
+  If it is not meant that way, turn off "Anyone can register" under Settings, General. In a network
+  of sites, choose "Registration is disabled" under Network Admin, Settings instead. If it is meant
+  that way, check that "New User Default Role" is "Subscriber" under Settings, General. Look through
+  the list of users.
+references:
+  - https://wordpress.org/documentation/article/settings-general-screen/
+  - https://developer.wordpress.org/advanced-administration/multisite/admin/settings/
+nb:
+  name: Hvem som helst kan lage en konto i WordPress
+  description: >-
+    WordPress lar en besøkende lage en konto. Den får rollen som er valgt for nye brukere, normalt
+    "Abonnent", som kan gjøre svært lite. Siden viser ikke rollen, og med en sterkere rolle er dette
+    alvorlig. Det kan være meningen, som for en butikk eller et forum.
+  remediation: >-
+    Er det ikke meningen, slår du av "Alle kan registrere seg" under Innstillinger, Generelt. I et
+    nettverk av nettsteder velger du i stedet "Registrering er slått av" under Nettverksadmin,
+    Innstillinger. Er det meningen, sjekker du at "Standardrolle for ny bruker" er "Abonnent" under
+    Innstillinger, Generelt. Se gjennom listen over brukere.
+access: sign_up
+summary: WordPress shows a form where a visitor can make an account.
+# A network of sites sends the visitor on to a page of its own, which answers 200 or 404 with the
+# same content.
+ask: ["/wp-login.php?action=register", /wp-signup.php]
+weak:
+  - any
+  - [all, [status, 200], [has, body, '<form name="registerform" id="registerform"']]
+  - - all
+    - [status, 302]
+    - [re, location, '/wp-signup\.php$']
+    - - at
+      - /wp-signup.php
+      - [all, [has, body, 'class="mu_register'], [has, body, '<form id="setupform"']]
+# The page of a network without a form says why right away, in the site's language.
+safe:
+  - all
+  - [status, 302]
+  - - any
+    - [re, location, '/wp-login\.php\?registration=disabled(&|$)']
+    - - all
+      - [re, location, '/wp-signup\.php$']
+      - - at
+        - /wp-signup.php
+        - [re, body, '<div class="mu_register[^"<>]{0,60}"[^<>]{0,40}>\s{0,20}[^<\s]']
+unless: [wordpress-setup-open]

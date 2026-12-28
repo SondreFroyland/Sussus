@@ -1,0 +1,64 @@
+id: joomla-registration-open
+program: Joomla
+name: Anyone can ask for an account in Joomla
+severity: info
+description: >-
+  Joomla shows visitors a form for a new account. As Joomla is set up, the visitor must then confirm
+  an e-mail address and an administrator must approve the account, but the page does not show
+  whether that is still so. The account lands in the group chosen for new users, normally
+  "Registered". This can be meant that way.
+remediation: >-
+  If it is not meant that way, turn off "Allow User Registration" under Users, Manage, Options. If
+  it is, check on the same page that "New User Registration Group" is "Registered". Look through the
+  list of users.
+references:
+  - https://help.joomla.org/proxy?keyref=Help60:Users:_Options
+nb:
+  name: Hvem som helst kan be om en konto i Joomla
+  description: >-
+    Joomla viser besøkende et skjema for en ny konto. Slik Joomla settes opp, må den besøkende så
+    bekrefte en e-postadresse og en administrator godkjenne kontoen, men siden viser ikke om det
+    fortsatt er slik. Kontoen havner i gruppen som er valgt for nye brukere, normalt "Registered".
+    Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, slår du av "Allow User Registration" under Users, Manage, Options. Er det
+    meningen, sjekker du på samme side at "New User Registration Group" er "Registered". Se gjennom
+    listen over brukere.
+access: sign_up
+summary: Joomla shows a form where a visitor can ask for an account.
+# From the folder itself and with "tmpl", Joomla answers at this address whatever its settings for
+# addresses are. A site in several languages first redirects a GET to one of them, but not a HEAD
+# with "nolangfilter".
+ask:
+  - "/?option=com_users&view=registration&tmpl=component"
+  - "HEAD /?option=com_users&view=registration&tmpl=component&nolangfilter=1"
+weak:
+  - any
+  - - all
+    - [status, 200]
+    - [has, body, 'name="jform[username]"']
+    - [has, body, 'registration.register']
+  - - all
+    - [status, 301, 302]
+    - [re, location, '[?&]option=com_users&view=registration(&|$)']
+    - - at
+      - "HEAD /?option=com_users&view=registration&tmpl=component&nolangfilter=1"
+      - [all, [status, 200], [has, header, "Expires: Wed, 17 Aug 2005 00:00:00 GMT"]]
+# Joomla sends the visitor to its login instead, which can have any address the owner chose. The
+# date is its own. An extension can send them to a registration page of its own the same way.
+safe:
+  - any
+  - - all
+    - [status, 303]
+    - [has, header, "Expires: Wed, 17 Aug 2005 00:00:00 GMT"]
+    - [not, [re, location, '(?i)regist|sign-?up']]
+  - - all
+    - [status, 301, 302]
+    - [re, location, '[?&]option=com_users&view=registration(&|$)']
+    - - at
+      - "HEAD /?option=com_users&view=registration&tmpl=component&nolangfilter=1"
+      - - all
+        - [status, 303]
+        - [has, header, "Expires: Wed, 17 Aug 2005 00:00:00 GMT"]
+        - [not, [re, location, '(?i)regist|sign-?up']]
+unless: [joomla-setup-open]

@@ -1,0 +1,46 @@
+id: nexus-anonymous-read
+program: Nexus Repository
+name: Nexus lets anyone read its repositories
+severity: medium
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+cwe: [CWE-306]
+description: >-
+  Nexus Repository allows anonymous access. Anyone can see which repositories it has and, unless the
+  rights of the anonymous user were changed, fetch the packages in them. For copies of public
+  packages that does little harm. If your own packages are there, they can be read too, with any
+  code and passwords in them. Older versions, such as 3.75, start like this, and stay so until
+  someone turns it off.
+remediation: >-
+  Turn off "Allow anonymous users to access the server" in the settings, under Security, Anonymous
+  Access. If build machines need to fetch packages without a login, give the anonymous user a role
+  that can only read the repositories they need.
+references:
+  - https://help.sonatype.com/en/anonymous-access.html
+nb:
+  name: Nexus lar hvem som helst lese pakkelagrene
+  description: >-
+    Nexus Repository tillater anonym tilgang. Hvem som helst kan se hvilke pakkelagre det har, og
+    hente pakkene i dem hvis ikke rettighetene til den anonyme brukeren er endret. For kopier av
+    offentlige pakker gjør det liten skade. Ligger egne pakker der, kan de også leses, med kode og
+    passord som måtte være i dem. Eldre versjoner, som 3.75, starter slik og forblir åpne til noen
+    slår det av.
+  remediation: >-
+    Slå av "Allow anonymous users to access the server" i innstillingene, under Security, Anonymous
+    Access. Må byggemaskiner hente pakker uten innlogging, gir du den anonyme brukeren en rolle som
+    bare kan lese de pakkelagrene de trenger.
+access: open
+summary: Nexus lists its repositories to a visitor who is not logged in.
+ask: [/service/rest/internal/ui/user, /service/rest/v1/repositories]
+# The user of a visitor without a login can have another name than "anonymous". The list alone is
+# not enough: with anonymous access off, 3.50 answers with an empty one. With it on, an empty list
+# is not safe either: files may still be read by those who know their address.
+weak:
+  - all
+  - [status, 200]
+  - [field, userId]
+  - - at
+    - /service/rest/v1/repositories
+    - [all, [status, 200], [item, "", [all, [field, name], [field, format]]]]
+# Its own refusal, not that of a proxy in front of it: the header comes from its API.
+safe: [all, [status, 401, 403], [has, header, "X-Siesta-Faultid:"]]
+secret: true

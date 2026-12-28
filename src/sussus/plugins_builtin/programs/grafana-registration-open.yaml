@@ -1,0 +1,30 @@
+id: grafana-registration-open
+program: Grafana
+name: Anyone can make an account in Grafana
+severity: info
+description: >-
+  Grafana lets a visitor make an account. Unless the settings say otherwise, a new account is a
+  viewer: it can see the dashboards, and send its own queries to the data sources behind them. This
+  can be meant that way.
+remediation: >-
+  If it is not meant that way, set allow_sign_up = false under [users] in grafana.ini, or
+  GF_USERS_ALLOW_SIGN_UP=false for the container, and restart. Accounts that were made still work:
+  remove those you do not know.
+references:
+  - https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#allow_sign_up
+nb:
+  name: Hvem som helst kan lage en konto i Grafana
+  description: >-
+    Grafana lar en besøkende lage en konto. Hvis ikke innstillingene sier noe annet, er en ny konto
+    en leser: den kan se dashbordene, og sende egne spørringer til datakildene bak dem. Dette kan
+    være meningen.
+  remediation: >-
+    Er det ikke meningen, setter du allow_sign_up = false under [users] i grafana.ini, eller
+    GF_USERS_ALLOW_SIGN_UP=false for containeren, og starter på nytt. Kontoer som ble laget, virker
+    fortsatt: fjern dem du ikke kjenner.
+access: sign_up
+summary: Grafana says that visitors may sign up.
+weak: [has, body, '"disableUserSignUp":false']
+safe: [has, body, '"disableUserSignUp":true']
+unless: [grafana-anonymous-admin]
+secret: true

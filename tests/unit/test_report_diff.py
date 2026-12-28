@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,12 +13,22 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import (
+    CheckRun,
+    CheckStatus,
+    ComponentSeen,
+    Confidence,
+    Evidence,
+    Finding,
+    ProgramSeen,
+    Severity,
+)
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
+from sussus.report import diff
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -25,7 +37,8 @@ from sussus.report.diff import (
     diff_to_dict,
     render_diff_text,
 )
-from sussus.store.db import EngagementStore, ScanRecord
+from sussus.report.i18n import reason_label
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 HOST = "10.0.0.5"
@@ -41,6 +54,7 @@ def finding(
     via: str = "",
     title: str = "A finding",
     epss: float | None = None,
+    component: str = "",
     summary: str = "seen",
 ) -> Finding:
     return Finding(
@@ -55,6 +69,7 @@ def finding(
         confidence=Confidence.CONFIRMED,
         evidence=Evidence(summary=summary),
         via=via,
+        component=component,
         epss=epss,
         first_seen=NOW,
         last_seen=NOW,
@@ -192,6 +207,32 @@ class TestCoverageRules:
         )
         entry = gone(old, new)
         assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
+    def test_port_gone_that_the_numbers_of_a_top_list_contain_is_closed(self) -> None:
+        """A quick scan after a full one: Nmap said which ports top-1000 stood for."""
+        old = snapshot(
+            "old", findings=[finding()], info={"checks_enabled": True, "ports": "1-65535"}
+        )
+        info = {"checks_enabled": True, "ports": "top-1000", "port_numbers": {"nmap": "1,3-4,6379"}}
+        entry = gone(old, snapshot("new", hosts=[host(22)], info=info))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+        for other in ({"nmap": "1,3-4"}, {"connect": "6379"}, {"nmap": "x"}, "6379", None):
+            entry = gone(
+                old, snapshot("new", hosts=[host(22)], info=info | {"port_numbers": other})
+            )
+            assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+
+    def test_the_same_words_can_stand_for_another_list(self) -> None:
+        """The ports of ``+checks`` follow the checks, and Nmap's list its version."""
+        for words, numbers in (
+            ("top-1000+checks", None),
+            ("top-1000+checks", {"nmap": "1,3-4"}),
+            ("top-1000", {"nmap": "1,3-4"}),
+        ):
+            info = {"checks_enabled": True, "ports": words, "port_numbers": numbers}
+            old = snapshot("old", findings=[finding()], info=info)
+            entry = gone(old, snapshot("new", hosts=[host(22)], info=info))
+            assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
 
     def test_port_gone_without_port_info_is_not_retested(self) -> None:
         old = snapshot("old", findings=[finding()], info={"checks_enabled": True})
@@ -366,6 +407,62 @@ class TestCoverageRules:
             "web-app-versions: no version reported",
         )
 
+    @pytest.mark.parametrize(
+        ("seen", "reason"),
+        [
+            ([("grafana:grafana", "10.1.0", 3000, "web-product")], "check_ran"),
+            # Another check read it: the version was still matched again.
+            ([("grafana:grafana", "10.1.0", 3000, "web-app-versions")], "check_ran"),
+            # Recognised, but it no longer tells its version.
+            ([("grafana:grafana", "", 3000, "web-product")], "check_not_run"),
+            # Two sites on the port, and one of them hides its version.
+            (
+                [
+                    ("grafana:grafana", "", 3000, "web-product"),
+                    ("grafana:grafana", "11.6.0", 3000, "web-product"),
+                ],
+                "check_not_run",
+            ),
+            # Another check read what web-product could not.
+            (
+                [
+                    ("grafana:grafana", "", 3000, "web-product"),
+                    ("grafana:grafana", "10.1.0", 3000, "web-app-versions"),
+                ],
+                "check_ran",
+            ),
+            # Another program, or the program on another port.
+            ([("gitea:gitea", "1.20.0", 3000, "web-product")], "check_not_run"),
+            ([("grafana:grafana", "10.1.0", 3001, "web-product")], "check_not_run"),
+            ([], "check_not_run"),
+        ],
+    )
+    def test_a_program_match_closes_only_when_its_version_was_read_again(
+        self, seen: list[tuple[str, str, int, str]], reason: str
+    ) -> None:
+        for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            f = finding(plugin_id, port=3000, via="web-product", component="grafana:grafana")
+            runs = [run(plugin_id, port=3000), run("web-product", port=3000)]
+            # web-product reported something: that alone says nothing of the version.
+            info = finding("web-product", port=3000)
+            new = snapshot("new", findings=[info], hosts=[host(3000, 3001)], runs=runs)
+            new.components.extend(
+                ComponentSeen(host=HOST, port=port, product=product, version=version, plugin_id=by)
+                for product, version, port, by in seen
+            )
+            entry = gone(snapshot("old", findings=[f], hosts=[host(3000)]), new)
+            assert entry.reason == reason, plugin_id
+            assert (entry.change is Change.CLOSED) == (reason == "check_ran")
+            if reason == "check_not_run":
+                assert entry.detail == "web-product: no version of grafana:grafana read"
+
+    def test_a_library_gone_from_the_page_still_closes_its_matches(self) -> None:
+        f = finding(MATCH_PLUGIN_ID, port=80, via="web-js-libraries", component="npm:jquery")
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-js-libraries", port=80)]
+        new = snapshot("new", hosts=[host(80)], runs=runs)
+        entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
     def test_portless_finding_matches_portless_run(self) -> None:
         old = snapshot("old", findings=[finding("icmp-timestamp", port=None)])
         entry = gone(old, snapshot("new", runs=[run("icmp-timestamp", port=None)]))
@@ -424,6 +521,9 @@ class TestEntries:
                 ids.append(scan_id)
             store.save_findings(ids[0], [finding(), finding("icmp-timestamp", port=None)])
             store.save_check_runs(ids[1], [run(), run("icmp-timestamp", "not_run", port=None)])
+            part = ComponentSeen(host=HOST, port=80, product="a:b", version="1", plugin_id="p")
+            store.save_components(ids[1], [part])
+            assert ScanSnapshot.from_store(store, ids[1]).components == [part]
             result = diff_scans(
                 ScanSnapshot.from_store(store, ids[0]), ScanSnapshot.from_store(store, ids[1])
             )
@@ -462,7 +562,7 @@ class TestOutput:
         assert "engine nmap" in text
         assert "New:           1" in text
         assert "Not re-tested: 1" in text
-        assert "check did not run (not_run: needs [31mNmap)" in text
+        assert "check did not run or could not tell (not_run: needs [31mNmap)" in text
         assert "severity changed: medium -> high\n" in text  # same source: no rating line
         title_line = next(line for line in text.splitlines() if " evil " in line)
         assert title_line.endswith("...")
@@ -503,12 +603,14 @@ class TestOutput:
             "host",
             "port",
             "proto",
+            "sites",
             "plugin_id",
             "title",
             "severity",
             "previous_severity",
             "reason",
             "detail",
+            "told_at",
             "triage",
         }
 
@@ -951,6 +1053,194 @@ class TestWindowsFindings:
         result = diff_scans(snapshot("old", findings=[other_cve], hosts=[host(445)]), new)
         [entry] = [e for e in result.entries if e.finding.id == guess.id]
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+CHECK = "syncthing-no-password"
+
+
+def seen(site: str = "", program: str = "Syncthing", **changes: Any) -> ProgramSeen:
+    row = {"host": HOST, "port": 8384, "site": site, "program": program, "status": 200}
+    return ProgramSeen.model_validate(row | changes)
+
+
+def program_entry(
+    before: ProgramSeen, *now: ProgramSeen, hosts: list[Host] | None = None
+) -> DiffEntry:
+    return programs_entry([before], *now, hosts=hosts)
+
+
+def weak_at(*sites: str, id_from: str = "") -> Finding:
+    """The finding of ``CHECK`` at the names ``sites``."""
+    found = finding(CHECK, port=8384, via="web-product")
+    fid = Finding.new_id(HOST, "tcp", 8384, CHECK, id_from)
+    return found.model_copy(update={"id": fid, "sites": sites})
+
+
+def programs_entry(
+    before: list[ProgramSeen],
+    *now: ProgramSeen,
+    hosts: list[Host] | None = None,
+    product: CheckRun | None = None,
+) -> DiffEntry:
+    found = weak_at(*(one.site for one in before))
+    old = snapshot("old", findings=[found], hosts=[host(8384)])
+    # Both checks ran on the port in either scan: for a web program that settles nothing.
+    runs = [run(CHECK, port=8384), product or run("web-product", port=8384)]
+    new = snapshot("new", hosts=hosts or [host(8384)], runs=runs)
+    return gone(
+        dataclasses.replace(old, programs=before), dataclasses.replace(new, programs=list(now))
+    )
+
+
+@pytest.mark.parametrize(
+    ("now", "change", "reason"),
+    [
+        ([seen(checks={CHECK: "safe"})], Change.CLOSED, "check_ran"),
+        ([seen(checks={CHECK: "cannot_tell"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen(checks={CHECK: "not_asked"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen(checks={CHECK: "not_applicable"})], Change.NOT_RETESTED, "check_not_run"),
+        ([seen()], Change.NOT_RETESTED, "check_not_run"),  # a profile without the check
+        ([seen(program="", status=401)], Change.NOT_RETESTED, "program_not_seen"),
+        ([seen(program="Grafana")], Change.NOT_RETESTED, "program_not_seen"),
+        # It is closed under another name only: that says nothing of this one.
+        ([seen("a.test", checks={CHECK: "safe"})], Change.NOT_RETESTED, "site_not_asked"),
+        ([], Change.NOT_RETESTED, "site_not_asked"),
+    ],
+)
+def test_a_program_weakness_closes_only_by_its_own_answer_at_its_own_name(
+    now: list[ProgramSeen], change: Change, reason: str
+) -> None:
+    entry = program_entry(seen(checks={CHECK: "open"}), *now)
+    assert (entry.change, entry.reason) == (change, reason)
+
+
+@pytest.mark.parametrize(
+    ("status", "program", "own", "change", "reason"),
+    [
+        (401, "", (CHECK,), Change.CLOSED, "login_required"),
+        # A proxy's 401 on the start page can leave the program's other paths open.
+        (401, "", (), Change.NOT_RETESTED, "program_not_seen"),
+        (401, "", ("other-no-login",), Change.NOT_RETESTED, "program_not_seen"),
+        (403, "", (), Change.NOT_RETESTED, "program_not_seen"),
+        (401, "Grafana", (), Change.NOT_RETESTED, "program_not_seen"),
+    ],
+)
+def test_a_login_that_covers_every_path_closes_by_the_programs_own_401(
+    status: int, program: str, own: tuple[str, ...], change: Change, reason: str
+) -> None:
+    before = seen(version="1.23.1", checks={CHECK: "open"}, login_covers_all=(CHECK,))
+    entry = program_entry(before, seen(program=program, status=status, login_covers_all=own))
+    assert (entry.change, entry.reason) == (change, reason)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "change", "reason", "detail"),
+    [
+        ("safe", "safe", Change.CLOSED, "check_ran", ""),
+        ("safe", "login", Change.CLOSED, "login_required", ""),
+        ("login", "safe", Change.CLOSED, "login_required", ""),
+        ("safe", "cannot_tell", Change.NOT_RETESTED, "check_not_run", "b.test: cannot_tell"),
+        ("cannot_tell", "safe", Change.NOT_RETESTED, "check_not_run", "a.test: cannot_tell"),
+        ("safe", None, Change.NOT_RETESTED, "site_not_asked", "b.test"),
+        ("safe", "gone", Change.NOT_RETESTED, "program_not_seen", "b.test: the start page now"),
+    ],
+)
+def test_a_weakness_at_two_names_closes_when_both_say_so(
+    a: str, b: str | None, change: Change, reason: str, detail: str
+) -> None:
+    before = [
+        seen(site, checks={CHECK: "open"}, login_covers_all=(CHECK,))
+        for site in ("a.test", "b.test")
+    ]
+    now = []
+    for site, said in (("a.test", a), ("b.test", b)):
+        if said == "login":
+            now.append(seen(site, program="", status=401, login_covers_all=(CHECK,)))
+        elif said == "gone":
+            now.append(seen(site, program="", status=502))
+        elif said is not None:
+            now.append(seen(site, checks={CHECK: said}))
+    entry = programs_entry(before, *now)
+    assert (entry.change, entry.reason) == (change, reason)
+    assert entry.detail.startswith(detail)
+
+
+def test_a_weakness_told_by_another_name_is_the_same_one() -> None:
+    # By address it now shows another page, so the finding is named after a.test.
+    was, now = weak_at("", "a.test"), weak_at("a.test", id_from="a.test")
+    other = weak_at("b.test", id_from="b.test")
+    new = snapshot("new", findings=[now, other], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=[was], hosts=[host(8384)]), new)
+    assert [(e.change, e.finding, e.previous) for e in result.entries] == [
+        (Change.NEW, other, None),
+        (Change.UNCHANGED, now, was),
+    ]
+    assert f"{HOST}:8384/tcp (b.test)" in render_diff_text(result)
+
+
+def test_a_weakness_at_one_more_name_is_new() -> None:
+    # Two servers of one program show one page and share a finding. The second one opened.
+    was, now = weak_at("a.test"), weak_at("a.test", "b.test")
+    new = snapshot("new", findings=[now], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=[was], hosts=[host(8384)]), new)
+    (entry,) = result.entries
+    assert (entry.change, entry.previous, entry.detail) == (Change.NEW, was, "b.test")
+    assert "seen before, but not at this name (b.test)" in render_diff_text(result)
+    # A decision about the first says nothing of the second.
+    decision = TriageRecord(now.id, "accepted_risk", "a demo", None, "kari", "", ("a.test",))
+    assert "suppressed" not in render_diff_text(result, {now.id: decision}).lower()
+    both = decision.replace(sites=("a.test", "b.test"))
+    assert "Suppressed:    1 " in render_diff_text(result, {now.id: both})
+    (said,) = diff_to_dict(result, {now.id: decision})["entries"]
+    assert (said["change"], said["reason"], said["triage"]) == ("new", "weak_at_new_name", None)
+
+
+def test_two_findings_that_became_one_are_both_there_still() -> None:
+    was = [weak_at("a.test", id_from="a.test"), weak_at("b.test", id_from="b.test")]
+    now = weak_at("a.test", "b.test", id_from="a.test")
+    new = snapshot("new", findings=[now], hosts=[host(8384)])
+    result = diff_scans(snapshot("old", findings=was, hosts=[host(8384)]), new)
+    assert [(e.change, e.finding) for e in result.entries] == [(Change.UNCHANGED, now)]
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "said"),
+    [
+        ("no_result", "TimeoutError", "web-product: no_result: TimeoutError"),
+        ("not_run", "", "web-product: not_run"),
+        (None, "", "web-product: no run recorded"),
+    ],
+)
+def test_a_name_that_was_not_looked_at_says_why(status: Any, detail: str, said: str) -> None:
+    before = seen(checks={CHECK: "open"})
+    elsewhere = run("web-product", port=1)
+    product = elsewhere if status is None else run("web-product", status, port=8384, detail=detail)
+    entry = programs_entry([before], product=product)
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED,
+        "check_not_run",
+        said,
+    )
+
+
+def test_every_reason_has_words() -> None:
+    source = inspect.getsource(diff)
+    codes = set(re.findall(r'(?:not_retested\(\s*|reason ?= ?)"(\w+)"', source))
+    assert {"check_ran", "login_required", "program_not_seen", "ssh_not_run"} <= codes
+    for code in codes:
+        assert reason_label("nb", code) != code != reason_label("en", code)
+
+
+def test_a_closed_port_closes_a_program_weakness() -> None:
+    entry = program_entry(seen(checks={CHECK: "open"}), hosts=[host(80)])
+    assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
+
+def test_the_programs_come_from_the_store(tmp_path: Path) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    store.save_programs(scan, [seen()])
+    assert ScanSnapshot.from_store(store, scan).programs == [seen()]
 
 
 # -- Windows end of life: the network's finding and the login's (rule SW) ----------------

@@ -12,7 +12,15 @@ from typing import Any
 
 import pytest
 
-from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
+from sussus.findings.models import (
+    CheckRun,
+    ComponentSeen,
+    Confidence,
+    Evidence,
+    Finding,
+    ProgramSeen,
+    Severity,
+)
 from sussus.store.db import SCHEMA_VERSION, EngagementStore, TriageRecord
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -406,3 +414,61 @@ class TestSchema5SshHosts:
         scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
         store.save_ssh_host(scan, "10.0.0.5", {"host": "10.0.0.5", "status": "ok"})
         assert len(store.ssh_hosts(scan)) == 1
+
+
+class TestSchema7Components:
+    def test_components_are_kept_per_scan_and_service(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        grafana = ComponentSeen(
+            host="10.0.0.5",
+            port=3000,
+            product="grafana:grafana",
+            version="9.5.2",
+            plugin_id="web-product",
+        )
+        unknown = grafana.model_copy(update={"port": None, "version": ""})
+        store.save_components(scan, [grafana, unknown])
+        store.save_components(scan, [grafana])  # a resumed scan
+        assert store.components(scan) == [unknown, grafana]
+        assert store.components("other") == []
+
+    def test_a_schema_6_store_is_upgraded_and_read_only_reads_as_empty(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).components("s") == []
+        assert EngagementStore(path).components("s") == []
+
+
+class TestSchema8Programs:
+    def test_programs_are_kept_per_name_and_program(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        by_address = ProgramSeen(host="10.0.0.5", port=3000, status=401)
+        grafana = by_address.model_copy(
+            update={
+                "site": "a.test",
+                "program": "Grafana",
+                "version": "9.5.2",
+                "status": 200,
+                "checks": {"grafana-open": "open"},
+                "login_covers_all": ("grafana-open",),
+            }
+        )
+        store.save_programs(scan, [grafana, by_address])
+        safe = grafana.model_copy(update={"checks": {"grafana-open": "safe"}})
+        store.save_programs(scan, [safe])  # a resumed scan: the later answer counts
+        assert store.programs(scan) == [by_address, safe]
+        assert store.programs("other") == []
+
+    def test_an_older_store_is_upgraded_and_read_only_reads_as_empty(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.sqlite"
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        db.close()
+        assert EngagementStore.read_only(path).programs("s") == []
+        assert EngagementStore(path).programs("s") == []

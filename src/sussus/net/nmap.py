@@ -97,6 +97,7 @@ MAX_EXCLUDE_NETWORKS: Final = 1000
 
 VERSION_TIMEOUT_S: Final = 10.0
 MAX_VERSION_OUTPUT_BYTES: Final = 4096
+MAX_LOCAL_OUTPUT_BYTES: Final = 512 * 1024  # a list of all 65535 ports is smaller
 MAX_SCRIPT_DB_BYTES: Final = 4 * 1024 * 1024
 
 # NSE scripts Sussus may run, by exact name. A script must be listed here AND
@@ -383,12 +384,12 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
     await process.wait()
 
 
-async def _version_output(executable: str) -> str | None:
-    """Run ``<executable> --version``. A local command: no packet is sent."""
+async def _local_output(executable: str, *options: str) -> str | None:
+    """What Nmap prints when it is given no target: no packet is sent."""
     try:
         process = await asyncio.create_subprocess_exec(
             executable,
-            "--version",
+            *options,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -402,7 +403,15 @@ async def _version_output(executable: str) -> str | None:
         return None
     finally:
         await asyncio.shield(_stop(process))
-    return stdout[:MAX_VERSION_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    return stdout[:MAX_LOCAL_OUTPUT_BYTES].decode("utf-8", errors="replace")
+
+
+async def list_top_ports(executable: str, count: int) -> str:
+    """Nmap's XML for a scan of its ``count`` most common TCP ports without a target: it says
+    which ports they are. ``--top-ports`` cannot be given together with other ports, so a scan
+    of both needs the numbers. "" when Nmap does not answer."""
+    options = ("--top-ports", str(_port(count)), "-sT", "-n", "-Pn", "-oX", "-")
+    return await _local_output(executable, *options) or ""
 
 
 async def find_nmap() -> NmapInfo | None:
@@ -410,7 +419,7 @@ async def find_nmap() -> NmapInfo | None:
     executable = shutil.which("nmap")
     if executable is None:
         return None
-    output = await _version_output(executable)
+    output = await _local_output(executable, "--version")
     if output is None:
         return None
     parsed = parse_nmap_version(output)

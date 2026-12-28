@@ -1,0 +1,35 @@
+# web-product and the checks of recognised programs, for programs.py
+# (docs/realworld-check.md). tests/unit/test_realworld_programs.py: every check is here.
+id: programs
+name: Programs
+description: Names the program behind a web port, with its version, and checks its settings.
+ports: "80"
+checks:
+  categories: [other]
+  include: [
+    web-product, activemq-api-open, activemq-console-open, adguard-home-no-login,
+    alertmanager-no-login, cacti-guest-access, cacti-setup-open, calibre-web-public-library,
+    calibre-web-registration-open, calibre-web-setup-open, dozzle-no-login,
+    dozzle-no-login-control, drupal-registration-open, drupal-setup-open, file-browser-no-login,
+    file-browser-registration-open, forgejo-no-user, forgejo-registration-open,
+    forgejo-setup-open, freshrss-no-login, freshrss-public-read, freshrss-registration-open,
+    freshrss-setup-open, gitea-no-user, gitea-registration-open, gitea-setup-open,
+    glpi-setup-open, gogs-registration-open, gogs-setup-open, grafana-anonymous-admin,
+    grafana-anonymous-read, grafana-registration-open, hedgedoc-guest-notes,
+    hedgedoc-registration-open, heimdall-no-password, home-assistant-no-owner,
+    home-assistant-trusted-network, influxdb-1-no-login, influxdb-2-setup-open,
+    jellyfin-setup-open, joomla-registration-open, joomla-setup-open, jupyter-no-login,
+    keycloak-master-registration-open, keycloak-no-admin, mailpit-no-login, metabase-setup-open,
+    n8n-no-login, n8n-no-owner, netdata-no-login, nextcloud-setup-open, nexus-anonymous-read,
+    node-red-no-login, node-red-public-read, ollama-no-login, openbao-dev-mode,
+    openbao-not-initialised, owncloud-setup-open, pgadmin-no-login, phpmyadmin-no-login,
+    pi-hole-5-no-password, pi-hole-no-password, plex-no-login, plex-unclaimed,
+    portainer-no-admin, portainer-setup-locked, prowlarr-no-login, qbittorrent-no-login,
+    radarr-no-login, redis-insight-databases, redis-insight-no-login, roundcube-installer-open,
+    sabnzbd-no-password, sabnzbd-setup-open, sonarqube-anyone-creates, sonarqube-no-login,
+    sonarr-no-login, superset-public-admin, superset-public-rights, superset-registration-open,
+    syncthing-no-password, teamcity-guest-login, teamcity-registration-open,
+    teamcity-setup-open, traefik-api-open, traefik-rest-open, transmission-no-password,
+    uptime-kuma-no-login, uptime-kuma-setup-open, vault-dev-mode, vault-not-initialised,
+    vaultwarden-admin-open, wordpress-registration-open, wordpress-setup-open
+  ]

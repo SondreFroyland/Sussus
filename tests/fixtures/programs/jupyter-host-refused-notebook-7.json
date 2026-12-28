@@ -1,0 +1,219 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.30",
+ "hostnames": [],
+ "service": {
+  "port": 8888,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "TornadoServer",
+  "version": "6.6.2",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 405 Method Not Allowed Server: TornadoServer/6.6.2",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30:8888/",
+    "status": 302,
+    "headers": [
+     [
+      "server",
+      "TornadoServer/6.6.2"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:19 GMT"
+     ],
+     [
+      "location",
+      "/tree?"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/tree",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30:8888/tree",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "TornadoServer/6.6.2"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:19 GMT"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'; report-uri /api/security/csp-report"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "set-cookie",
+      "_xsrf=removed; Path=/"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30:8888/favicon.ico",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "TornadoServer/6.6.2"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:19 GMT"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'; report-uri /api/security/csp-report"
+     ],
+     [
+      "content-length",
+      "2913"
+     ],
+     [
+      "set-cookie",
+      "_xsrf=removed; Path=/"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUw+CjxodG1sPgoKPGhlYWQ+CgogICAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgoKICAgIDx0aXRsZT5KdXB5dGVyIFNlcnZlcjwvdGl0bGU+CiAgICA8bGluayBpZD0iZmF2aWNvbiIgcmVsPSJzaG9ydGN1dCBpY29uIiB0eXBlPSJpbWFnZS94LWljb24iIGhyZWY9Ii9zdGF0aWMvZmF2aWNvbi5pY28/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+CiAgICAKICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgaHJlZj0iL3N0YXRpYy9zdHlsZS9ib290c3RyYXAubWluLmNzcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiAvPgogICAgPGxpbmsgcmVsPSJzdHlsZXNoZWV0IiBocmVmPSIvc3RhdGljL3N0eWxlL2Jvb3RzdHJhcC10aGVtZS5taW4uY3NzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiIC8+CiAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIGhyZWY9Ii9zdGF0aWMvc3R5bGUvaW5kZXguY3NzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiIC8+CiAgICA8bWV0YSBodHRwLWVxdWl2PSJYLVVBLUNvbXBhdGlibGUiIGNvbnRlbnQ9IklFPWVkZ2UiIC8+CiAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEuMCI+CgogICAgCgogICAgCjxzdHlsZSB0eXBlPSJ0ZXh0L2NzcyI+CiAgICAvKiBkaXNhYmxlIGluaXRpYWwgaGlkZSAqLwogICAgZGl2I2hlYWRlciwKICAgIGRpdiNzaXRlIHsKICAgICAgICBkaXNwbGF5OiBibG9jazsKICAgIH0KPC9zdHlsZT4KCgogICAgCiAgICAKCjwvaGVhZD4KCjxib2R5IGNsYXNzPSIiICAgIGRpcj0ibHRyIj4KCiAgPG5vc2NyaXB0PgogICAgPGRpdiBpZD0nbm9zY3JpcHQnPgogICAgICBKdXB5dGVyIFNlcnZlciByZXF1aXJlcyBKYXZhU2NyaXB0Ljxicj4KICAgICAgUGxlYXNlIGVuYWJsZSBpdCB0byBwcm9jZWVkLiAKICAgIDwvZGl2PgogIDwvbm9zY3JpcHQ+CgogIDxkaXYgaWQ9ImhlYWRlciIgcm9sZT0ibmF2aWdhdGlvbiIgYXJpYS1sYWJlbD0iVG9wIE1lbnUiPgogICAgPGRpdiBpZD0iaGVhZGVyLWNvbnRhaW5lciIgY2xhc3M9ImNvbnRhaW5lciI+CiAgICAgIDxkaXYgaWQ9Imp1cHl0ZXJfc2VydmVyIiBjbGFzcz0ibmF2IG5hdmJhci1icmFuZCI+PGEgaHJlZj0iL3RyZWUiIHRpdGxlPSdkYXNoYm9hcmQnPgogICAgICAgICAgPGltZyBzcmM9Jy9zdGF0aWMvbG9nby9sb2dvLnBuZz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwJyBhbHQ9J0p1cHl0ZXIgU2VydmVyJyAvPgogICAgICAgIDwvYT48L2Rpdj4KCiAgICAgIAogICAgICAKCiAgICAgIAogICAgICAKCiAgICA8L2Rpdj4KICAgIDxkaXYgY2xhc3M9ImhlYWRlci1iYXIiPjwvZGl2PgoKICAgIAogICAgCiAgPC9kaXY+CgogIDxkaXYgaWQ9InNpdGUiPgogICAgCgo8ZGl2IGNsYXNzPSJlcnJvciI+CiAgICAKICAgIDxoMT40MDMgOiBGb3JiaWRkZW48L2gxPgogICAgCiAgICAKICAgIAogICAgCjwvZGl2PgoKCiAgPC9kaXY+CgogIAogIAoKICAKCgogIDxzY3JpcHQgdHlwZT0ndGV4dC9qYXZhc2NyaXB0Jz4KICAgIGZ1bmN0aW9uIF9yZW1vdmVfdG9rZW5fZnJvbV91cmwoKSB7CiAgICAgIGlmICh3aW5kb3cubG9jYXRpb24uc2VhcmNoLmxlbmd0aCA8PSAxKSB7CiAgICAgICAgcmV0dXJuOwogICAgICB9CiAgICAgIHZhciBzZWFyY2hfcGFyYW1ldGVycyA9IHdpbmRvdy5sb2NhdGlvbi5zZWFyY2guc2xpY2UoMSkuc3BsaXQoJyYnKTsKICAgICAgZm9yICh2YXIgaSA9IDA7IGkgPCBzZWFyY2hfcGFyYW1ldGVycy5sZW5ndGg7IGkrKykgewogICAgICAgIGlmIChzZWFyY2hfcGFyYW1ldGVyc1tpXS5zcGxpdCgnPScpWzBdID09PSAndG9rZW4nKSB7CiAgICAgICAgICAvLyByZW1vdGUgdG9rZW4gZnJvbSBzZWFyY2ggcGFyYW1ldGVycwogICAgICAgICAgc2VhcmNoX3BhcmFtZXRlcnMuc3BsaWNlKGksIDEpOwogICAgICAgICAgdmFyIG5ld19zZWFyY2ggPSAnJzsKICAgICAgICAgIGlmIChzZWFyY2hfcGFyYW1ldGVycy5sZW5ndGgpIHsKICAgICAgICAgICAgbmV3X3NlYXJjaCA9ICc/JyArIHNlYXJjaF9wYXJhbWV0ZXJzLmpvaW4oJyYnKTsKICAgICAgICAgIH0KICAgICAgICAgIHZhciBuZXdfdXJsID0gd2luZG93LmxvY2F0aW9uLm9yaWdpbiArCiAgICAgICAgICAgIHdpbmRvdy5sb2NhdGlvbi5wYXRobmFtZSArCiAgICAgICAgICAgIG5ld19zZWFyY2ggKwogICAgICAgICAgICB3aW5kb3cubG9jYXRpb24uaGFzaDsKICAgICAgICAgIHdpbmRvdy5oaXN0b3J5LnJlcGxhY2VTdGF0ZSh7fSwgIiIsIG5ld191cmwpOwogICAgICAgICAgcmV0dXJuOwogICAgICAgIH0KICAgICAgfQogICAgfQogICAgX3JlbW92ZV90b2tlbl9mcm9tX3VybCgpOwogIDwvc2NyaXB0Pgo8L2JvZHk+Cgo8L2h0bWw+",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.30:8888/api",
+    "status": 403,
+    "headers": [
+     [
+      "server",
+      "TornadoServer/6.6.2"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:41:19 GMT"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "content-security-policy",
+      "frame-ancestors 'self'; report-uri /api/security/csp-report; default-src 'none'"
+     ],
+     [
+      "content-length",
+      "40"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJtZXNzYWdlIjogIkZvcmJpZGRlbiIsICJyZWFzb24iOiBudWxsfQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Jupyter",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "jupyter-no-login": "not_asked"
+   }
+  },
+  "note": "Jupyter Notebook 7.7.0 (Jupyter Server 2.21.3), started with 'jupyter notebook' without a token, listening on 127.0.0.1 behind a plain forwarder: it refuses every address that is not local"
+ }
+}

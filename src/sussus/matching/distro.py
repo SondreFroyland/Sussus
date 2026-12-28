@@ -69,8 +69,11 @@ OS_EOL_PLUGIN_ID = "os-eol"
 REBOOT_PLUGIN_ID = "kernel-reboot-pending"
 UPSTREAM_PLUGIN_ID = "ssh-package-upstream-fix"
 PLUGIN_IDS = (PACKAGE_PLUGIN_ID, OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID, UPSTREAM_PLUGIN_ID)
+# Never a finding of a scan, only of ``sussus watch`` (docs/new-cves.md section 3).
+NO_UPDATE_PLUGIN_ID = "ssh-package-no-update"
 _PACKAGE_TITLE = re.compile(
-    r"(?:Security update(?:s missing| status unknown)|Fixed by Red Hat, not in .+?'s advisories)"
+    r"(?:Security update(?:s missing| status unknown)|Exploited, no update yet"
+    r"|Fixed by Red Hat, not in .+?'s advisories)"
     r": (\S+) \("
 )
 # Rebuilds that may read Red Hat's advisories where their own say nothing
@@ -225,11 +228,16 @@ class HostMatch:
     # Rocky and AlmaLinux: sources Red Hat has fixed and the rebuild's own
     # advisories do not name (docs/ssh-rhel-fallback.md); None when not looked at.
     upstream_fixes: int | None = None
+    # Source packages that the advisory data says anything about. Not recorded: only for
+    # what is compared now (watch/steps.py).
+    covered: set[str] = field(default_factory=set)
     # Windows: whether the end of support was judged for the host's edition
     # (matching/windows_host.py); None on other systems.
     eol_checked: bool | None = None
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    # Per package: vulnerabilities in KEV for which the distribution has no update.
+    no_update: list[Finding] = field(default_factory=list)
 
     def record(self) -> dict[str, object]:
         return {
@@ -618,6 +626,8 @@ def _rpm_host(
                 unchecked.add(name)
                 continue
             has_rows = has_rows or bool(rows)
+            if fixes:
+                match.covered.add(name)
             verdicts.append(judge("rpm", package.version, rows, ()))
         match.packages_matched += 1
         verdict = _merge(verdicts)
@@ -779,7 +789,7 @@ def _rpm_reboot_finding(
 
 
 @dataclass(slots=True)
-class _Rating:
+class Rating:
     severity: Severity = Severity.UNRATED
     source: str = "none"
     cvss: tuple[CvssMetric, ...] = ()
@@ -790,9 +800,9 @@ class _Rating:
 _ORDER = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 
 
-def _rate(db: VulnDb, cves: Iterable[str]) -> _Rating:
+def rate(db: VulnDb, cves: Iterable[str]) -> Rating:
     """The worst CVE's rating, KEV if any CVE is listed, the highest EPSS."""
-    rating = _Rating()
+    rating = Rating()
     best_rank = len(_ORDER)
     for cve in cves:
         record = db.cve(cve)
@@ -887,7 +897,7 @@ def _package_finding(
     cves = [m.cve_id for m in missing if m.cve_id]
     newest = _newest(fmt, [m.fixed for m in missing])
     advisories = sorted({a for m in missing for a in m.advisories})
-    rating = _rate(db, cves)
+    rating = rate(db, cves)
     urls = list(dict.fromkeys(u for m in missing for u in m.urls))
     name_them = "advisory names" if len(advisories) == 1 else "advisories name"
     summary = (
@@ -931,6 +941,61 @@ def _package_finding(
     )
 
 
+def _count_open(
+    db: VulnDb,
+    result: SshHostResult,
+    release: str,
+    group: SourceGroup,
+    verdict: PackageVerdict,
+    match: HostMatch,
+    now: datetime,
+) -> None:
+    match.no_fix_cves += len(verdict.no_fix)
+    exploited = sorted(cve for cve in verdict.no_fix if db.kev(cve) is not None)
+    if not exploited:
+        return
+    rating = rate(db, exploited)
+    installed = _listed([f"{p.name} {p.version}" for p in group.binaries])
+    match.no_update.append(
+        Finding(
+            id=Finding.new_id(
+                result.host, "tcp", None, NO_UPDATE_PLUGIN_ID, f"no-update:{group.name}"
+            ),
+            host=result.host,
+            port=None,
+            plugin_id=NO_UPDATE_PLUGIN_ID,
+            via=f"ssh:{result.package_format or 'dpkg'}",
+            title=f"Exploited, no update yet: {group.name} (installed {group.version})",
+            severity=rating.severity,
+            severity_source=rating.source,
+            cvss=rating.cvss,
+            cve=tuple(exploited),
+            kev=True,
+            epss=rating.epss,
+            confidence=Confidence.CONFIRMED,
+            evidence=Evidence(
+                summary=(
+                    f"Installed {group.name} {group.version} ({release}); the distribution lists"
+                    f" {_listed(exploited)} as open for it, without a fixed version, and CISA"
+                    " lists them as exploited in the wild (KEV)."
+                )[:4000],
+                excerpt=installed[:2000],
+            ),
+            description=(
+                f"{release} has no update for these vulnerabilities in {group.name} yet. Whether"
+                " the vulnerable code is used on this host is not known."
+            ),
+            remediation=(
+                f"Read the distribution's security tracker about {exploited[0]}: it often says"
+                " whether a default installation is affected, and what helps until an update is"
+                " out."
+            ),
+            first_seen=now,
+            last_seen=now,
+        )
+    )
+
+
 def _upstream_finding(
     db: VulnDb,
     result: SshHostResult,
@@ -946,7 +1011,7 @@ def _upstream_finding(
     cves = [m.cve_id for m in missing if m.cve_id]
     newest = _newest("rpm", [m.fixed for m in missing])
     advisories = sorted({a for m in missing for a in m.advisories})
-    rating = _rate(db, cves)
+    rating = rate(db, cves)
     urls = list(dict.fromkeys(u for m in missing for u in m.urls))
     summary = (
         f"Installed {group.name} {group.version} ({distro} {major}); Red Hat's"
@@ -1161,10 +1226,12 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     for name, group in sorted(groups.items()):
         if name in kernel_sources:
             continue
-        fixes = db.distro_fixes(release, name)
-        verdict = judge(fmt, group.version, fixes, db.distro_open(release, name))
+        fixes, unfixed = db.distro_fixes(release, name), db.distro_open(release, name)
+        if fixes or unfixed:
+            match.covered.add(name)
+        verdict = judge(fmt, group.version, fixes, unfixed)
         match.packages_matched += 1
-        match.no_fix_cves += len(verdict.no_fix)
+        _count_open(db, result, release, group, verdict, match, now)
         if verdict.missing or (verdict.unparsed and fixes):
             match.packages_missing_updates += 1
             match.findings.append(_package_finding(db, result, release, group, verdict, now))
@@ -1185,7 +1252,7 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         db.distro_open(release, running.name),
     )
     match.packages_matched += 1
-    match.no_fix_cves += len(verdict.no_fix)
+    _count_open(db, result, release, running, verdict, match, now)
     kernel_finding = None
     if verdict.missing:
         match.packages_missing_updates += 1

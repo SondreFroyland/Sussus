@@ -338,6 +338,42 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   in the lab. sshd never unloads the account's profile: removing the account needs a restart.
   Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
+- Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
+  `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
+  port from `/` and its icon. Library `recognition/library.jsonl`, made by
+  `tools/import_nuclei.py` (never edit it by hand; what is no program goes in
+  `tools/nuclei_left_out.txt`), own rows in `recognition/products.py`. Recorded against 58
+  programs; not on real appliances.
+- Web products, P2 (2026-12-26, same branch; section 12 of the note): versions from the start
+  page or a fixed path in the program's row, asked by address and by each name in scope, CVE
+  matches (`possible`), store schema 7 (`components`), diff rule "no version read", report
+  table per program (`report/programs.py`). Lab .200-.205 (`lab/compose.d/products.yml`):
+  passed in a cloud scratch lab and in the lab job. Weekly job `programs` in `realworld.yml` compares the newest
+  image of 33 programs (`lab/realworld/programs.py`; run by hand in a cloud session, 30 right,
+  none wrong). Reviewed adversarially (section 12). P4 (new CVEs without a scan) needs its own note.
+- Web products, P3a (2026-12-27, same branch; design `docs/web-weaknesses.md`, approved with every
+  recommendation, section 14 as built): 33 weakness checks for 24 home programs (90 checks), one YAML
+  row each in `plugins_builtin/programs/` with both `weak` and `safe`, run by `plugins/programs.py`
+  after `web-product`; recordings in `tests/fixtures/programs/`; store schema 8 (`web_programs`),
+  access per program in the report, diff rule `login_covers_all`, `--record-secrets`. A triage decision
+  on such a finding holds for the names it had (`triage_sites`, `decision_on`); a new name is new in `diff`. Lab .206-.210
+  (`lab/compose.d/programs.yml`): passed in the lab job on GitHub's runner (62ea259: 33 passed, 4
+  skipped, pytest 35 minutes). The weekly job runs the checks too
+  (43 programs, 16 weak). Fixed first: the web stage followed GET links that change data
+  (HedgeDoc `/new`), also at `passive` (`DENY_SEQUENCES`, `_changes_by_get` in `web/urls.py`).
+- Web products, P3b and P3c (2026-12-28, same branch; `docs/web-weaknesses.md`, section 15): 60 more rows (150
+  checks, 93 of them for 54 programs), registration and public pages as Info except TeamCity and File Browser. The
+  engine keeps the limit of two more pages for each program and name (`MAX_ASKED`; three needs the owner's yes). A row
+  whose login covers every path says how the program itself refuses (`own_401`). Rows and limits:
+  `docs/web-weaknesses-rows.md`. Weekly job: 57 images of 56 programs, 36 weak.
+- New vulnerabilities without a scan, P4 (2026-12-28, same branch; design `docs/new-cves.md`, approved, section 13 as
+  built): `sussus watch` (`watch/`, `matching/stored.py`, `service/watch.py`), `db sync --watch`, `watch --install`,
+  store schema 9, report section "Found after the scan" (`report/since.py`). Reviewed adversarially twice, the
+  second time with P3b and P3c (45 and 63 findings; decision log "The review of P3b, P3c and P4"), and the fixes once more (10). The desktop notice and Task Scheduler were never run on Windows. The lab job passed with all of
+  P1-P4 on GitHub's runner (52b155f: 33 passed, 4 skipped, pytest 35 minutes).
+- Ports (2026-12-28): the default profile scans `top-1000+checks`, the ports of the checks included (31 were missing,
+  Redis and MongoDB among them). `diff` goes by the numbers a scan stored (`port_numbers`), and a resume with other
+  checks is refused (`check_ports`). Weekly job `names` (`lab/realworld/names.py`) looks for programs NVD has renamed.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

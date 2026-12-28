@@ -1,0 +1,37 @@
+id: freshrss-public-read
+program: FreshRSS
+name: Anyone can read the articles in FreshRSS
+severity: info
+description: >-
+  FreshRSS has a login, but shows the articles of its default user to visitors without one. They
+  show what that person follows. This can be meant that way.
+remediation: >-
+  If it is not meant that way, turn off "Allow anonymous reading" under Administration,
+  Authentication.
+references:
+  - https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html
+nb:
+  name: Hvem som helst kan lese artiklene i FreshRSS
+  description: >-
+    FreshRSS har en innlogging, men viser artiklene til standardbrukeren til besøkende uten
+    innlogging. De viser hva den personen følger. Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, slår du av "Allow anonymous reading" under Administration, Authentication.
+access: public
+summary: FreshRSS shows its articles to a visitor who is not logged in.
+# "anonymous": this visitor has no user, whatever the page shows.
+weak:
+  - all
+  - [status, 200]
+  - [re, body, '"auth_type":"(form|http_auth)"']
+  - [has, body, '"context":{"anonymous":true']
+  - [not, [has, body, '<body class="formLogin"']]
+safe:
+  - any
+  - [all, [status, 200], [has, body, '<body class="formLogin"']]
+  - - all
+    - [status, 403]
+    - [has, body, '"auth_type":"http_auth"']
+    - [has, body, '"context":{"anonymous":true']
+unless: [freshrss-setup-open, freshrss-no-login]
+secret: true

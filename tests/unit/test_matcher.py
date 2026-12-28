@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Finding, Severity
+from sussus.findings.models import ComponentSeen, Confidence, Evidence, Finding, Severity
 from sussus.matching.matcher import (
     APACHE_CNA_VENDOR,
     PLUGIN_ID,
@@ -19,6 +19,7 @@ from sussus.matching.matcher import (
     component_findings,
     findings_for_host,
     match_service,
+    unknown_versions,
 )
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
@@ -861,3 +862,241 @@ class TestComponents:
         (unknown,) = found("")
         assert "for the enterprise edition only" in unknown.evidence.summary
         assert "GET /v1/agent/self reports consul 1.8.4" in unknown.evidence.summary
+
+    def test_every_match_names_its_product(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("grafana", "grafana", end_excl="9.5.3"))
+        part = Component("cpe", "grafana:grafana", "9.5.2", "/api/health")
+        (match,) = component_findings(db, HOST, Service(port=3000), part, NOW)
+        assert match.component == "grafana:grafana"
+        add(db, "CVE-2026-1002", nvd("apache", "http_server", version="2.4.49"))
+        assert [f.component for f in findings(db, httpd())] == ["apache:http_server"]
+
+    def test_a_product_is_looked_up_under_all_its_names(self, db: VulnDb) -> None:
+        """RabbitMQ is vmware:rabbitmq in 6 CVEs and broadcom:rabbitmq_server in 80."""
+        add(db, "CVE-2023-46118", nvd("vmware", "rabbitmq", end_excl="4.5.0"))
+        add(db, "CVE-2026-67421", nvd("broadcom", "rabbitmq_server", end_excl="4.4.3"))
+        add(db, "CVE-2019-3800", nvd("anynines", "rabbitmq", end_excl="9"))  # another product
+        part = Component("cpe", "vmware:rabbitmq", "4.4.2", "/api/version", display_name="RabbitMQ")
+        found = component_findings(db, HOST, Service(port=15672), part, NOW)
+        assert [f.cve[0] for f in found] == ["CVE-2023-46118", "CVE-2026-67421"]
+        assert {f.component for f in found} == {"vmware:rabbitmq"}
+        assert {f.matched.clean_version for f in found if f.matched} == {"4.5.0"}
+        assert all("reports RabbitMQ 4.4.2" in f.evidence.summary for f in found)
+
+
+class TestCleanVersion:
+    """The lowest version that none of a program's matches is listed for."""
+
+    def _clean(self, db: VulnDb, version: str = "2.0") -> set[str]:
+        found = findings(db, widget(version))
+        assert all(f.matched and f.matched.version == version for f in found)
+        assert {f.component for f in found} <= {"acme:widget"}
+        return {f.matched.clean_version for f in found if f.matched}
+
+    def test_the_lowest_fix_that_no_other_branch_undoes(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_excl="2.4"))
+        assert self._clean(db) == {"2.4"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="3.1"))
+        assert self._clean(db) == {"3.1"}
+        # Fixed in 2.6 and 3.3: so 3.1 is still affected by it.
+        rows = (
+            nvd("acme", "widget", end_excl="2.6"),
+            nvd("acme", "widget", start_incl="3.0", end_excl="3.3"),
+        )
+        add(db, "CVE-2026-1003", *rows)
+        assert self._clean(db) == {"3.3"}
+        # A CVE that does not match the version found has no say.
+        add(db, "CVE-2026-1004", nvd("acme", "widget", start_incl="3.0", end_excl="9.0"))
+        assert self._clean(db) == {"3.3"}
+
+    def test_only_the_last_affected_version_is_named(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="2.63.1"))
+        assert self._clean(db) == {"> 2.63.1"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.63.1"))
+        assert self._clean(db) == {"> 2.63.1"}
+        add(db, "CVE-2026-1003", nvd("acme", "widget", end_excl="2.64"))
+        assert self._clean(db) == {"2.64"}
+
+    def test_the_version_found_is_the_last_affected_one(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", version="2.0"))
+        assert self._clean(db) == {"> 2.0"}
+
+    def test_every_version_is_affected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget"))
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.4"))
+        assert self._clean(db) == {""}
+
+    def test_versions_a_cna_writes_as_comparators_or_as_unaffected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", cna("a", "acme", "widget", version=">= 1.0, < 2.5"))
+        assert self._clean(db) == {"2.5"}
+        rows = (
+            cna("a", "acme", "widget", end_excl="*"),
+            cna("a", "acme", "widget", version="2.7", status="unaffected"),
+        )
+        add(db, "CVE-2026-1002", *rows)
+        assert self._clean(db) == {"2.7"}
+
+    def test_a_version_that_cannot_be_compared_is_not_clean(self, db: VulnDb) -> None:
+        # 10.0.5 may be before "10.0.12-h1" or not: that suffix has no known order.
+        rows = (
+            nvd("acme", "widget", end_excl="9.5.7"),
+            nvd("acme", "widget", start_incl="10.0.0", end_excl="10.0.12-h1"),
+        )
+        add(db, "CVE-2026-1001", *rows)
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="10.0.5"))
+        assert self._clean(db) == {""}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="9.6"))
+        assert self._clean(db) == {"9.6"}
+
+    def test_a_row_that_never_could_be_compared_has_no_say(self, db: VulnDb) -> None:
+        rows = (nvd("acme", "widget", end_excl="2.4"), cna("a", "acme", "widget", version="< x y"))
+        add(db, "CVE-2026-1001", *rows)
+        assert self._clean(db) == {"2.4"}
+
+    def test_a_later_branch_can_be_affected_again(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="3.0"))
+        assert self._clean(db) == {"> 3.0"}
+        rows = (
+            nvd("acme", "widget", start_incl="1.0", end_incl="2.9"),
+            nvd("acme", "widget", start_incl="5.0"),
+        )
+        add(db, "CVE-2026-1002", *rows)
+        assert self._clean(db) == {""}
+
+    def test_a_pre_release_is_no_answer_for_a_release(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_excl="4.0.0-beta.2"))
+        assert self._clean(db) == {""}
+        assert self._clean(db, "4.0.0-beta.1") == {"4.0.0-beta.2"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="4.3.1"))
+        assert self._clean(db) == {"4.3.1"}
+
+    def test_only_a_pre_release_is_named_as_the_last_affected(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("acme", "widget", end_incl="3.0.0-rc1"))
+        assert self._clean(db) == {"> 3.0.0-rc1"}
+        add(db, "CVE-2026-1002", nvd("acme", "widget", start_incl="2.0"))
+        assert self._clean(db) == {""}
+
+    def test_the_last_affected_version_keeps_its_patch_level(self, db: VulnDb) -> None:
+        cpe = "cpe:2.3:a:openbsd:openssh:{}:{}:*:*:*:*:*:*"
+        rows = [
+            Affected("nvd", "openbsd", "openssh", cpe=cpe.format(v, u), version=v)
+            for v, u in (("8.0", "p1"), ("9.2", "p1"))
+        ]
+        add(db, "CVE-2026-1001", *rows)
+        (found,) = findings(db, Service(port=22, cpe23=(cpe.format("8.0", "p1"),)))
+        assert found.matched is not None and found.matched.clean_version == "> 9.2p1"
+
+    def test_a_name_that_did_not_match_now_can_match_later(self, db: VulnDb) -> None:
+        rows = (
+            nvd("f5", "nginx", end_excl="1.20.1"),
+            nvd("nginx", "nginx", start_incl="1.19", end_excl="1.25.3"),
+        )
+        add(db, "CVE-2026-1001", *rows)
+        found = findings(db, Service(port=80, product="nginx", cpe23=NGINX_CPES))
+        assert [f.matched and f.matched.clean_version for f in found] == ["1.25.3"]
+
+    def test_a_service_with_two_products_names_each_by_its_own(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("f5", "nginx", end_excl="1.20.1"))
+        add(db, "CVE-2026-1002", nvd("phusion", "passenger", end_excl="5.3.2"))
+        passenger = "cpe:2.3:a:phusion:passenger:5.0.30:*:*:*:*:*:*:*"
+        service = Service(port=80, product="nginx", cpe23=(*NGINX_CPES, passenger))
+        found = {f.component: f for f in findings(db, service)}
+        named = {
+            k: f.matched and (f.matched.name, f.matched.clean_version) for k, f in found.items()
+        }
+        assert named == {
+            "f5:nginx": ("nginx", "1.20.1"),
+            "phusion:passenger": ("passenger", "5.3.2"),
+        }
+        assert "Upgrade passenger" in found["phusion:passenger"].remediation
+
+    def test_the_same_product_under_two_vendors_is_one(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-1001", nvd("f5", "nginx", end_excl="1.20.1"))
+        add(db, "CVE-2026-1002", nvd("nginx", "nginx", end_excl="1.22.0"))
+        found = findings(db, Service(port=80, product="nginx", cpe23=NGINX_CPES))
+        assert {(f.component, f.matched and f.matched.clean_version) for f in found} == {
+            ("f5:nginx", "1.22.0")
+        }
+
+
+def recognised(summary: str = "The web service is Grafana.", **changes: object) -> Finding:
+    found = Finding(
+        id="f1",
+        host="10.0.0.5",
+        port=3000,
+        plugin_id="web-product",
+        title="Grafana recognised",
+        severity=Severity.INFO,
+        severity_source="plugin web-product",
+        confidence=Confidence.PROBABLE,
+        evidence=Evidence(summary=summary),
+        component="grafana:grafana",
+        first_seen=NOW,
+        last_seen=NOW,
+    )
+    return found.model_copy(update=changes)
+
+
+class TestUnknownVersions:
+    def _kev(self, db: VulnDb, *cves: str) -> None:
+        with db.transaction():
+            db.replace_kev([KevEntry(cve, "2026-01-01", "2026-02-01") for cve in cves])
+
+    def test_exploited_vulnerabilities_are_counted_once(self, db: VulnDb) -> None:
+        for number in ("CVE-2021-43798", "CVE-2021-39226", "CVE-2026-10000", "CVE-2020-1001"):
+            add(db, number, nvd("grafana", "grafana", end_excl="8.3.1"), nvd("grafana", "grafana"))
+        add(db, "CVE-2019-1001", nvd("other", "grafana"))
+        add(db, "CVE-2019-1002", nvd("grafana", "grafana", conditional=True))
+        add(db, "CVE-2019-1003", nvd("grafana", "grafana", end_excl="1.0"))  # not in KEV
+        self._kev(
+            db,
+            *("CVE-2021-43798", "CVE-2021-39226", "CVE-2026-10000", "CVE-2020-1001"),
+            *("CVE-2019-1001", "CVE-2019-1002"),
+        )
+        (changed,) = unknown_versions(db, [recognised()], [])
+        assert changed.evidence.summary == (
+            "The web service is Grafana. Which version runs here is not known, and 4 of the"
+            " program's known vulnerabilities are in CISA's list of exploited ones (KEV):"
+            " CVE-2026-10000, CVE-2021-43798, CVE-2021-39226 and others. Check the version by hand."
+        )
+        assert (changed.id, changed.severity) == ("f1", Severity.INFO)
+        # A resumed scan runs this again.
+        assert unknown_versions(db, [changed], []) == [changed]
+
+    def test_a_product_with_two_names_is_counted_under_both(self, db: VulnDb) -> None:
+        add(db, "CVE-2026-21589", nvd("atlassian", "jira_data_center", end_excl="10.3.12"))
+        self._kev(db, "CVE-2026-21589")
+        jira = recognised().model_copy(update={"component": "atlassian:jira_server"})
+        (changed,) = unknown_versions(db, [jira], [])
+        assert "CVE-2026-21589" in changed.evidence.summary
+        # Nmap names it atlassian:jira, and read the version.
+        cpe = "cpe:2.3:a:atlassian:jira:9.0:*:*:*:*:*:*:*"
+        host = HOST.model_copy(update={"services": (Service(port=3000, cpe23=(cpe,)),)})
+        jira = jira.model_copy(update={"host": host.address, "port": 3000})
+        assert unknown_versions(db, [jira], [], [host]) == []
+
+    def test_nothing_is_added_where_the_version_is_known(self, db: VulnDb) -> None:
+        add(db, "CVE-2021-43798", nvd("grafana", "grafana", end_excl="8.3.1"))
+        self._kev(db, "CVE-2021-43798")
+        seen = ComponentSeen(
+            host="10.0.0.5",
+            port=3000,
+            product="grafana:grafana",
+            version="9.5.2",
+            plugin_id="web-product",
+        )
+        assert unknown_versions(db, [recognised()], [seen]) == []
+        for other in ({"port": 80}, {"version": ""}, {"product": "gitea:gitea"}):
+            assert unknown_versions(db, [recognised()], [seen.model_copy(update=other)])
+        # Service detection read it, though no check did.
+        cpe = "cpe:2.3:a:grafana:grafana:{}:*:*:*:*:*:*:*"
+        for version, said in (("9.5.2", 0), ("*", 1)):
+            service = Service(port=3000, cpe23=(cpe.format(version),))
+            host = Host(address="10.0.0.5", services=(service,))
+            assert len(unknown_versions(db, [recognised()], [], [host])) == said
+        for finding in (recognised(component=""), recognised(plugin_id="redis-no-auth")):
+            assert unknown_versions(db, [finding], []) == []
+
+    def test_a_product_without_exploited_vulnerabilities_says_nothing(self, db: VulnDb) -> None:
+        add(db, "CVE-2021-43798", nvd("grafana", "grafana", end_excl="8.3.1"))
+        assert unknown_versions(db, [recognised()], []) == []

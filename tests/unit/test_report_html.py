@@ -23,6 +23,7 @@ from sussus.findings.models import (
 )
 from sussus.findings.priority import sort_key
 from sussus.plugins.api import LocalizedText, PluginMeta
+from sussus.plugins_builtin.web_product import PLUGIN as WEB_PRODUCT
 from sussus.report import html
 from sussus.report.diff import Change, DiffEntry, DiffResult
 from sussus.report.html import render_html, safe_href
@@ -33,7 +34,7 @@ from sussus.report.i18n import (
     format_number,
     format_percent,
 )
-from sussus.report.model import LANGUAGES, Lang, ReportData, build_report
+from sussus.report.model import LANGUAGES, Lang, ReportData, build_report, with_product
 from sussus.store.db import EngagementStore
 from sussus.vulndb.sources.kev import KevSource
 from sussus.vulndb.sources.nvd import NvdSource
@@ -405,6 +406,36 @@ def test_norwegian_report(tmp_path: Path) -> None:
     assert "Apache HTTP Server path traversal" in document
     assert "94,4 %" in document  # EPSS with a decimal comma
     assert "Endringer siden forrige skanning" not in document
+
+
+def test_a_recognised_program_is_named_in_every_language(tmp_path: Path) -> None:
+    grafana = _finding(plugin_id="web-product", title="Grafana recognised", port=3000)
+    gitea = _finding(plugin_id="web-product", title="Gitea recognised", port=3001)
+    store, scan_id = _store(tmp_path)
+    try:
+        store.save_findings(scan_id, [grafana])
+        scan = store.get_scan(scan_id)
+        assert scan is not None
+        diff = DiffResult(
+            old=scan, new=scan, entries=[DiffEntry(Change.CLOSED, gitea, reason="port_closed")]
+        )
+        names: dict[Lang, str] = {"nb": "Webprogram gjenkjent", "en": "Web application recognised"}
+        for lang, name in names.items():
+            report = build_report(
+                store,
+                scan_id,
+                lang=lang,
+                plugins={WEB_PRODUCT.meta.id: WEB_PRODUCT.meta},
+                now=NOW,
+                diff=diff,
+            )
+            document = render_html(report)
+            assert f"{name}: Grafana" in document
+            assert f"{name}: Gitea" in document  # closed since the baseline
+    finally:
+        store.close()
+    assert with_product(_finding(), "Redis uten autentisering") == "Redis uten autentisering"
+    assert with_product(grafana, grafana.title) == grafana.title  # the check is not known
 
 
 def test_english_report_and_section_order(tmp_path: Path) -> None:

@@ -1,0 +1,43 @@
+id: nextcloud-setup-open
+program: Nextcloud
+name: Nextcloud's installation was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  Nextcloud still shows its installation form. The first visitor to fill it in becomes the
+  administrator, who can add apps, and with them code, to the server. A new one holds nothing yet.
+  One that was in use can end up here if its container was made again and only the data folder was
+  kept. If the database was set in advance, the page can also hold its password (seen in 35.0.4).
+remediation: >-
+  Finish the installation with a strong password for the administrator, or remove the server. If it
+  was in use, restore its config folder from the backup first. In a container, set
+  NEXTCLOUD_ADMIN_USER, NEXTCLOUD_ADMIN_PASSWORD and the database before the first start: the form
+  is then never shown. If the database password was set in advance, change it.
+references:
+  - https://docs.nextcloud.com/server/latest/admin_manual/installation/installation_wizard.html
+nb:
+  name: Installasjonen av Nextcloud ble aldri fullført
+  description: >-
+    Nextcloud viser fortsatt installasjonsskjemaet. Den første som fyller det ut, blir administrator
+    og kan legge til apper, og dermed kode, på serveren. En ny server har ingenting i seg ennå. En
+    server som var i bruk, kan havne her hvis containeren ble laget på nytt og bare datamappen ble
+    beholdt. Var databasen satt opp på forhånd, kan siden også inneholde passordet til den (sett i
+    35.0.4).
+  remediation: >-
+    Fullfør installasjonen med et sterkt passord for administratoren, eller fjern serveren. Var den
+    i bruk, henter du først config-mappen tilbake fra sikkerhetskopien. I en container setter du
+    NEXTCLOUD_ADMIN_USER, NEXTCLOUD_ADMIN_PASSWORD og databasen før første oppstart, så vises
+    skjemaet aldri. Var databasepassordet satt på forhånd, bør du bytte det.
+access: setup
+summary: Nextcloud says that it is not installed, and shows the installation form.
+ask: /status.php
+# Without config/CAN_INSTALL the page has no form, and the answer is the same but for this script.
+weak:
+  - all
+  - [json, installed, false]
+  - - at
+    - /
+    - [any, [has, body, /dist/core-install.js], [has, body, /core/js/dist/install.js]]
+# Code 15: asked by a name or an address that it does not know. It says so only once installed.
+safe: [any, [json, installed, true], [all, [status, 400], [json, code, 15]]]

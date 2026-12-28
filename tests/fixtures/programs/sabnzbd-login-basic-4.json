@@ -1,0 +1,128 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.6",
+ "hostnames": [],
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "CherryPy",
+  "version": "18.8.0",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 401 Unauthorized Server: CherryPy/18.8.0",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "server",
+      "CherryPy/18.8.0"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:58:30 GMT"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"SABnzbd\", charset=\"UTF-8\""
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "content-length",
+      "218"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "CjxodG1sPgogICAgPGhlYWQ+CiAgICA8dGl0bGU+QWNjZXNzIGRlbmllZDwvdGl0bGU+CiAgICA8L2hlYWQ+CiAgICA8Ym9keT4KICAgIDxici8+PGJyLz4KICAgIDxmb250IGNvbG9yPSIjMDAwMEZGIj5FcnJvciA0MDEgVW5hdXRob3JpemVkOiBZb3UgbmVlZCB0byBwcm92aWRlIGEgdmFsaWQgdXNlcm5hbWUgYW5kIHBhc3N3b3JkLjwvZm9udD4KICAgIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.6:8080/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "server",
+      "CherryPy/18.8.0"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:58:30 GMT"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"SABnzbd\", charset=\"UTF-8\""
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "content-length",
+      "218"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "CjxodG1sPgogICAgPGhlYWQ+CiAgICA8dGl0bGU+QWNjZXNzIGRlbmllZDwvdGl0bGU+CiAgICA8L2hlYWQ+CiAgICA8Ym9keT4KICAgIDxici8+PGJyLz4KICAgIDxmb250IGNvbG9yPSIjMDAwMEZGIj5FcnJvciA0MDEgVW5hdXRob3JpemVkOiBZb3UgbmVlZCB0byBwcm92aWRlIGEgdmFsaWQgdXNlcm5hbWUgYW5kIHBhc3N3b3JkLjwvZm9udD4KICAgIDwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "SABnzbd",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "sabnzbd-setup-open": "safe",
+    "sabnzbd-no-password": "safe"
+   }
+  },
+  "note": "SABnzbd 4.0.3 with a password and html_login off: HTTP Basic"
+ }
+}

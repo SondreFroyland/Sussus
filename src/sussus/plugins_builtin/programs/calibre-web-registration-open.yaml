@@ -1,0 +1,46 @@
+id: calibre-web-registration-open
+program: Calibre-Web
+name: Anyone can make an account in Calibre-Web
+severity: info
+description: >-
+  Calibre-Web has a page where a visitor can make an account. The password is sent by e-mail. A new
+  account gets the rights that are chosen for new users: as it is delivered, it sees which books
+  there are, but cannot read or download them. This can be meant that way.
+remediation: >-
+  If it is not meant that way, turn off "Enable Public Registration" under Admin, Edit Basic
+  Configuration, Feature Configuration. If it is, you can limit which e-mail domains may register in
+  the e-mail server settings. Look through the list of users.
+references:
+  - https://github.com/janeczku/calibre-web/wiki/Configuration
+nb:
+  name: Hvem som helst kan lage en konto i Calibre-Web
+  description: >-
+    Calibre-Web har en side der en besøkende kan lage en konto. Passordet sendes på e-post. En ny
+    konto får rettighetene som er valgt for nye brukere: slik det leveres, ser den hvilke bøker som
+    finnes, men kan ikke lese eller laste dem ned. Dette kan være meningen.
+  remediation: >-
+    Er det ikke meningen, slår du av "Enable Public Registration" under Admin, Edit Basic
+    Configuration, Feature Configuration. Er det meningen, kan du begrense hvilke e-postdomener som
+    får registrere seg, i innstillingene for e-posttjeneren. Se gjennom listen over brukere.
+access: sign_up
+summary: Calibre-Web shows a form where a visitor can make an account.
+ask: /register
+# While registration is on, every page has the link, in any language and under any title of its
+# own. Without a mail server the page is there, but it says that nobody can register.
+weak:
+  - all
+  - [at, /, [has, body, 'id="register"']]
+  - [status, 200]
+  - [has, body, '<body class="register ']
+  - [not, [re, body, 'id="flash_(danger|alert)"']]  # alert: up to 0.6.11
+safe:
+  - any
+  - - at
+    - /
+    - [all, [status, 200], [has, body, 'id="main-nav"'], [not, [has, body, 'id="register"']]]
+  - - all
+    - [status, 200]
+    - [has, body, '<body class="register ']
+    - [re, body, 'id="flash_(danger|alert)"']
+unless: [calibre-web-setup-open]
+secret: true

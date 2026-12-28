@@ -1,0 +1,64 @@
+id: keycloak-master-registration-open
+program: Keycloak
+name: Anyone can register among Keycloak's administrators
+severity: info
+description: >-
+  Keycloak lets a visitor make an account in the realm "master", the one for its administrators. The
+  new account may not administer anything, but it does not belong there: Keycloak advises that
+  applications and people get a realm of their own. Registration in other realms is often meant that
+  way, and Sussus does not look for it.
+remediation: >-
+  In the administration console, choose the realm "master", open Realm settings, then Login, and
+  turn off "User registration". Look through the users of that realm afterwards.
+references:
+  - https://www.keycloak.org/docs/latest/server_admin/#proc-enabling-user-registration_server_administration_guide
+  - https://www.keycloak.org/docs/latest/server_admin/#the-master-realm
+nb:
+  name: Hvem som helst kan registrere seg blant administratorene i Keycloak
+  description: >-
+    Keycloak lar en besøkende lage en konto i området (realm) "master", det som er for
+    administratorene. Den nye kontoen får ikke administrere noe, men den hører ikke hjemme der:
+    Keycloak råder til at programmer og personer får et eget område. Registrering i andre områder er
+    ofte meningen, og Sussus leter ikke etter det.
+  remediation: >-
+    Velg området "master" i administrasjonskonsollen, åpne Realm settings, så Login, og slå av "User
+    registration". Se gjennom brukerne i det området etterpå.
+access: sign_up
+summary: Keycloak says that visitors may make an account in the realm "master".
+# The list has the value "create" when the realm lets visitors register. Before 26.1 there is no
+# such list. Its login page would tell, but asking for that starts a login: cannot tell.
+# Under /auth, where it was before 17, it is on the other path.
+ask:
+  - /realms/master/.well-known/openid-configuration
+  - /auth/realms/master/.well-known/openid-configuration
+weak:
+  - any
+  - - all
+    - [status, 200]
+    - [re, body, '"issuer": ?"[^"]{1,300}/realms/master"']
+    - [item, prompt_values_supported, [json, "", create]]
+  - - all
+    - [redirect, '^/auth(/|$)']
+    - - at
+      - /auth/realms/master/.well-known/openid-configuration
+      - - all
+        - [status, 200]
+        - [re, body, '"issuer": ?"[^"]{1,300}/realms/master"']
+        - [item, prompt_values_supported, [json, "", create]]
+safe:
+  - any
+  - - all
+    - [status, 200]
+    - [re, body, '"issuer": ?"[^"]{1,300}/realms/master"']
+    - [list, prompt_values_supported]
+    - [not, [item, prompt_values_supported, [json, "", create]]]
+  - - all
+    - [redirect, '^/auth(/|$)']
+    - - at
+      - /auth/realms/master/.well-known/openid-configuration
+      - - all
+        - [status, 200]
+        - [re, body, '"issuer": ?"[^"]{1,300}/realms/master"']
+        - [list, prompt_values_supported]
+        - [not, [item, prompt_values_supported, [json, "", create]]]
+unless: [keycloak-no-admin]

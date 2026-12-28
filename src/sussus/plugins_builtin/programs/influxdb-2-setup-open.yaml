@@ -1,0 +1,32 @@
+id: influxdb-2-setup-open
+program: InfluxDB
+name: InfluxDB's set-up was never finished
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-1188]
+description: >-
+  InfluxDB 2 has no user yet. The first visitor to go through its set-up becomes the administrator.
+  A new server holds nothing yet. One that was in use is in this state too if it was started without
+  its data folder.
+remediation: >-
+  Finish the set-up with a strong password, or give the container DOCKER_INFLUXDB_INIT_MODE=setup
+  with a user, a password, an organisation and a bucket. If the server was in use, stop it and give
+  it its data folder back. If it is not in use, remove it.
+references:
+  - https://docs.influxdata.com/influxdb/v2/get-started/setup/
+nb:
+  name: Oppsettet av InfluxDB ble aldri fullført
+  description: >-
+    InfluxDB 2 har ingen brukere ennå. Den første som går gjennom oppsettet, blir administrator. En
+    ny server har ingenting i seg ennå. En som var i bruk, er også i denne tilstanden hvis den ble
+    startet uten datamappen sin.
+  remediation: >-
+    Fullfør oppsettet med et sterkt passord, eller gi containeren DOCKER_INFLUXDB_INIT_MODE=setup
+    med bruker, passord, organisasjon og bucket. Var serveren i bruk, må du stoppe den og gi den
+    datamappen tilbake. Fjern den hvis den ikke er i bruk.
+access: setup
+summary: InfluxDB says that it can still be set up.
+ask: /api/v2/setup
+weak: [all, [status, 200], [json, allowed, true]]
+safe: [all, [status, 200], [json, allowed, false]]
+versions: {since: "2", below: "3"}

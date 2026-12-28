@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from sussus.discovery.cpe import NMAP_CPE_ALIASES, PRODUCT_CPES
+from sussus.discovery.cpe import NMAP_CPE_ALIASES, PRODUCT_CPES, WEB_PRODUCT_NAMES
 from sussus.discovery.models import Host, Service
 from sussus.matching.matcher import findings_for_host
 from sussus.vulndb.db import VulnDb
@@ -42,6 +42,7 @@ def test_curated_cpe_names_exist_in_nvd() -> None:
     known = known_products()
     table = {pair for pairs in PRODUCT_CPES.values() for pair in pairs}
     aliases = {pair for pairs in NMAP_CPE_ALIASES.values() for pair in pairs}
+    table |= {pair for pairs in WEB_PRODUCT_NAMES for pair in pairs}
     # Keys of NMAP_CPE_ALIASES are Nmap's own spellings; NVD need not know them.
     nmap_spellings = set(NMAP_CPE_ALIASES) | {("igor_sysoev", "nginx")}
     missing = sorted((table | aliases) - known - nmap_spellings)

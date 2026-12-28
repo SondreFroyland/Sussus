@@ -247,6 +247,7 @@ PROGRAMS = {
     "heimdall": Program(
         "Heimdall", "linuxserver/heimdall", 80, ("grep", "'version'", "/app/www/config/app.php"),
         weak=("heimdall-no-password",), limit=NOT_READ,
+        network="bridge",  # its page fetches a list of programs, and answers 500 without DNS
     ),
     "calibre-web": Program(
         "Calibre-Web", "linuxserver/calibre-web", 8083,

@@ -123,7 +123,8 @@ The "only Sussus" entries are listed by the package manager too, under another s
 repository cannot show it. So five jobs (`programs`) start 57 images, the newest of each of
 56 programs and an old InfluxDB, scan them, and compare the version Sussus names with the one the program
 gives inside its container (`lab/realworld/programs.py`). The containers are on a Docker network
-without a route out, except Pi-hole, which does not start without DNS.
+without a route out, except Pi-hole, which does not start without DNS, and Heimdall, whose page fetches a list of
+programs and answers 500 without it.
 
 The same scan runs the checks of recognised programs (`docs/web-weaknesses.md`). 36 of the
 images are weak as they are started here: a Sonarr nobody has given a login, a Jellyfin nobody
@@ -169,6 +170,10 @@ Heimdall's image, which joined on 2026-12-27 and has not been run by this script
 On 2026-12-28 the programs of P3b and P3c joined, Vault 2.2.3 is recognised, and 27 programs were run again in a cloud
 session: all as listed, among them HedgeDoc 1.12.3, WordPress 7.2, Drupal 12.0.1, Joomla 6.2.2, GLPI 12.0.3, Forgejo
 17.0.5, Netdata 2.13.0, Redis Insight 3.12.0 and InfluxDB 1.11.8.
+
+The first run of all 57 images on GitHub's runners (2026-12-28, run 52320768539): 40 right versions, 16 named without
+one (known limits), none wrong, and every weakness as listed. Heimdall 2.8.9 failed, because it had no route out: it
+has one now, and is recognised. The eight virtual machines and the job `names` passed.
 
 A program took 6 to 60 seconds as a rule. TeamCity, Nexus, Metabase and SonarQube took up to 2.5 minutes, and
 so did Ollama's download.

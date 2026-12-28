@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 from sussus.discovery.models import Service
 from sussus.net.session import MAX_READ, TlsResult
-from sussus.plugins.api import HttpResponse, NoResult, Session
+from sussus.plugins.api import HttpResponse, NoResult, Session, WebVisit
 
 TRANSCRIPT_FORMAT = 1
 
@@ -35,16 +35,64 @@ def _unb64(text: str) -> bytes:
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
-def transcript(plugin_id: str, address: str, hostname: str | None, service: Service,
+def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service: Service,
                events: list[dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
     return {
         "format": TRANSCRIPT_FORMAT,
         "plugin": plugin_id,
         "address": address,
-        "hostname": hostname,
+        "hostnames": list(hostnames),
         "service": service.model_dump(mode="json"),
         "events": events,
     }
+
+
+def _no_cookie_values(headers: list[list[str]]) -> list[list[str]]:
+    """``headers`` with each cookie's name and attributes, and nothing for its value."""
+
+    def without(value: str) -> str:
+        pair, semicolon, attributes = value.partition(";")
+        return pair.partition("=")[0] + "=" + semicolon + attributes
+
+    return [[k, without(v) if k.lower() == "set-cookie" else v] for k, v in headers]
+
+
+def _is_html(response: Mapping[str, Any]) -> bool:
+    if any(k.lower() == "content-type" and "html" in v.lower() for k, v in response["headers"]):
+        return True
+    return base64.b64decode(response["body"])[:200].lstrip()[:1] == b"<"
+
+
+def without_answers(
+    events: list[dict[str, Any]], secret: Collection[str] | None
+) -> list[dict[str, Any]]:
+    """``events`` with the HTTP answers that can hold a password or a key taken out: those
+    from the paths in ``secret`` (None: every path), and the same page from any other path.
+    When the start page is one of them, that is every HTML page: a program can answer any path
+    with it, and write the path or a number of its own into it (Metabase does).
+    The status stays. A cookie can be such a key on any path, so no cookie keeps its value."""
+    answers = [e for e in events if e["type"] == "http" and "response" in e]
+    paths = {e["path"] for e in answers if secret is None or e["path"].partition("?")[0] in secret}
+    pages = {e["response"]["body"] for e in answers if e["path"] in paths} - {""}
+    if any(path.partition("?")[0] == "/" for path in paths):
+        pages |= {e["response"]["body"] for e in answers if _is_html(e["response"])}
+    out = []
+    for event in events:
+        response = event.get("response") if event["type"] == "http" else None
+        if response is not None and (event["path"] in paths or response["body"] in pages):
+            # The query too: a redirect can put a token there.
+            url = response["url"].partition("?")[0]
+            kept = {"url": url, "headers": [], "body": "", "blocked_redirect": None}
+            event = event | {
+                "left_out": True,
+                "path": event["path"].partition("?")[0],
+                "response": response | kept,
+            }
+        elif response is not None:
+            headers = _no_cookie_values(response["headers"])
+            event = event | {"response": response | {"headers": headers}}
+        out.append(event)
+    return out
 
 
 class _ReplaySession:
@@ -102,11 +150,25 @@ class ReplayContext:
     def __init__(self, data: Mapping[str, Any]) -> None:
         if data.get("format") != TRANSCRIPT_FORMAT:
             raise ValueError("unsupported transcript format")
+        self._data = data
         self.plugin_id: str = data["plugin"]
         self._address: str = data["address"]
-        self._hostname: str | None = data.get("hostname")
+        # A recording made before checks could ask by name has the first name only.
+        one = [data["hostname"]] if data.get("hostname") else []
+        self._hostnames: tuple[str, ...] = tuple(data.get("hostnames") or one)
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
+        self._visit = WebVisit()
+        self._check = ""
+
+    def for_check(self, check: str) -> ReplayContext:
+        other = ReplayContext(self._data)
+        other._events, other._visit, other._check = self._events, self._visit, check
+        return other
+
+    @property
+    def visit(self) -> WebVisit:
+        return self._visit
 
     @classmethod
     def load(cls, path: Path) -> ReplayContext:
@@ -118,7 +180,11 @@ class ReplayContext:
 
     @property
     def hostname(self) -> str | None:
-        return self._hostname
+        return self._hostnames[0] if self._hostnames else None
+
+    @property
+    def hostnames(self) -> tuple[str, ...]:
+        return self._hostnames
 
     @property
     def service(self) -> Service:
@@ -161,14 +227,25 @@ class ReplayContext:
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         max_body: int = 65536,
+        enough: int | None = None,
+        hostname: str | None = None,
     ) -> HttpResponse:
         event = self._next("http")
-        asked = (method, path, dict(headers or {}), follow_redirects)
-        recorded = (event["method"], event["path"], event["headers"], event["follow_redirects"])
+        asked = (method, path, dict(headers or {}), follow_redirects, hostname, self._check)
+        recorded = (
+            event["method"],
+            event["path"],
+            event["headers"],
+            event["follow_redirects"],
+            event.get("hostname"),
+            event.get("check", ""),
+        )
         if asked != recorded:
             raise ReplayMismatch(f"plugin requested {asked}, recording has {recorded}")
         if "error" in event:
-            raise ReplayedError(event["error"])
+            # The two that ``ProbeContext.http`` raises: a check can go on after them.
+            live = {"ConnectionError": ConnectionError, "TimeoutError": TimeoutError}
+            raise live.get(event["error"], ReplayedError)(event["error"])
         r = event["response"]
         return HttpResponse(
             r["url"],

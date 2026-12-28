@@ -1,0 +1,50 @@
+id: superset-public-admin
+program: Apache Superset
+name: Every visitor to Superset is administrator
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306, CWE-269]
+description: >-
+  Superset gives visitors who are not logged in the rights of an administrator. They can read every
+  database that is connected to it, add connections of their own and make themselves an account.
+  Superset has a role for visitors, Public, that starts without rights. Someone changed that in
+  superset_config.py or in the role itself.
+remediation: >-
+  Remove AUTH_ROLE_PUBLIC = "Admin" or PUBLIC_ROLE_LIKE = "Admin" from superset_config.py and
+  restart. The second one leaves the rights in the role Public: take them away there under Security
+  > List Roles. To show some dashboards without a login, give Public only the rights that this
+  needs. Check afterwards which users and connections exist: others can have made some.
+references:
+  - https://superset.apache.org/admin-docs/security/
+nb:
+  name: Alle som besøker Superset, er administrator
+  description: >-
+    Superset gir besøkende som ikke er logget inn, rettighetene til en administrator. De kan lese
+    alle databaser som er koblet til, legge til egne tilkoblinger og lage seg en konto. Superset har
+    en rolle for besøkende, Public, som er uten rettigheter fra starten. Noen har endret det i
+    superset_config.py eller i selve rollen.
+  remediation: >-
+    Fjern AUTH_ROLE_PUBLIC = "Admin" eller PUBLIC_ROLE_LIKE = "Admin" fra superset_config.py og
+    start på nytt. Den andre etterlater rettighetene i rollen Public: ta dem bort der, under
+    Security > List Roles. Skal noen dashbord vises uten innlogging, gir du Public bare de
+    rettighetene det krever. Sjekk etterpå hvilke brukere og tilkoblinger som finnes: andre kan ha
+    laget noen.
+access: open
+summary: Superset gives a visitor who is not logged in the rights of an administrator.
+# The login page of 6.1 names the visitor's rights, that of 4.1 and 2.1 only the visitor's menu.
+# Adding users, and the menu entry for it, are rights that Superset keeps for administrators.
+weak:
+  - all
+  - [status, 200]
+  - - any
+    - [has, body, '&#34;roles&#34;: {&#34;Admin&#34;: [[']
+    - [re, body, '\[&#34;can_add&#34;, &#34;User(DB|LDAP|OAuth|OID|RemoteUser)ModelView&#34;\]']
+    - [has, body, '{&#34;name&#34;: &#34;List Users&#34;']
+# A visitor with some rights is neither: many mean it so, for public dashboards.
+safe:
+  - all
+  - [status, 200]
+  - - any
+    - [has, body, '&#34;roles&#34;: {&#34;Public&#34;: []}']
+    - [all, [has, body, '&#34;menu&#34;: []'], [not, [has, body, '&#34;roles&#34;: ']]]
+secret: true

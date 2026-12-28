@@ -19,9 +19,16 @@ from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
 from sussus.net.ssh import CommandOutput, SshAuth, SshConnection, SshFailure
-from sussus.net.sync_client import Download, SyncClient, SyncHttpError, SyncResponse
+from sussus.net.sync_client import (
+    Download,
+    SyncClient,
+    SyncHttpError,
+    SyncNotModified,
+    SyncResponse,
+)
 from sussus.plugins.api import Plugin
 from sussus.plugins.loader import BUILTIN_DIR, load_dir
+from sussus.plugins.programs import ProgramCheck, ProgramSpec
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
 from sussus.scope.guard import LoginPermit, Permit, ScopeDecision, ScopeGuard
@@ -305,6 +312,8 @@ class FakeSyncClient(SyncClient):
         headers: Mapping[str, str] | None = None,
     ) -> Download:
         response = self._lookup(url, headers)
+        if response.status == 304 and headers:
+            raise SyncNotModified(f"{url}: not modified")
         if response.status != 200:
             raise SyncHttpError(f"{url}: HTTP {response.status}")
         if len(response.body) > max_bytes:
@@ -325,3 +334,27 @@ def builtin_plugins(*patterns: str) -> dict[str, Plugin]:
         for p in load_dir(BUILTIN_DIR, trusted=True)
         if any(Path(inspect.getfile(type(p))).match(pattern) for pattern in patterns)
     }
+
+
+def program_spec(**changes: Any) -> ProgramSpec:
+    """A row for a check of a recognised web program (``sussus/plugins/programs.py``)."""
+    text = "A long enough text about the check."
+    row: dict[str, Any] = {
+        "id": "example-no-login",
+        "program": "Example",
+        "name": "Example asks for no login",
+        "severity": "critical",
+        "cvss_v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "description": text,
+        "remediation": text,
+        "nb": {"name": "Example ber ikke om innlogging", "description": text, "remediation": text},
+        "access": "open",
+        "summary": "Example opens without a login.",
+        "weak": ["has", "title", "Example"],
+        "safe": ["has", "title", "Login"],
+    }
+    return ProgramSpec.model_validate(row | changes)
+
+
+def program_check(**changes: Any) -> ProgramCheck:
+    return ProgramCheck(program_spec(**changes))

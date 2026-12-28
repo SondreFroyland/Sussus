@@ -40,6 +40,15 @@ without raising the version. The reason keys `ssh_no_login`,
 reason key they do not know. `scan.ssh_not_run` and `scan.web_reduced` were
 added the same day, also without raising the version.
 
+The summary per program added `programs`, and `component` and `matched` on each finding,
+also without raising the version. Since 2026-12-27 `programs` holds every recognised web
+program, also one without a match or without a version, so its `product`, `version`, `matches`,
+`kev` and `epss_at_least_0_1` can be null; `access`, `access_suppressed`, `sites`, `access_sites`,
+`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added, and `sites` on each finding.
+
+`since_scan`, the reason key `since_scan` and `diff.entries[].told_at` came the same day
+([`new-cves.md`](new-cves.md)), also without raising the version.
+
 ### Top level
 
 | Key | Content |
@@ -53,6 +62,8 @@ added the same day, also without raising the version.
 | `hosts` | every host the scan recorded |
 | `findings` | every open finding, highest priority first |
 | `suppressed` | findings a triage decision held on when the report was made, same shape as `findings`, highest priority first |
+| `programs` | one object per recognised web program, and per other program whose version matches known vulnerabilities, see below |
+| `since_scan` | what became known after the scan (`sussus watch`), see below; null when the scan has not been compared afterwards |
 | `check_runs` | every check against every service and its outcome |
 | `incomplete_tasks` | scan tasks that did not finish |
 | `web_targets` | one object per web application the scan crawled, see below |
@@ -66,8 +77,33 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, `windows_updates` when it did (nothing judges yet which ones are missing), or `no_result` when the host has no object in `ssh_hosts`), `ssh_not_matched` (a Linux host was read to the end, but its packages were compared with nothing; the example is `no_database` when the scan had no vulnerability database, `matching_not_run` when the comparison did not run or failed, `no_advisory_source` when Sussus has no source for the distribution or version, or `no_advisory_data` when the database has nothing for the release). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, `windows_updates` when it did (nothing judges yet which ones are missing), or `no_result` when the host has no object in `ssh_hosts`), `ssh_not_matched` (a Linux host was read to the end, but its packages were compared with nothing; the example is `no_database` when the scan had no vulnerability database, `matching_not_run` when the comparison did not run or failed, `no_advisory_source` when Sussus has no source for the distribution or version, or `no_advisory_data` when the database has nothing for the release), `since_scan` (of the findings that the reasons before it count, those made after the scan; the example is the day of the newest comparison, `YYYY-MM-DD`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
+
+### `since_scan`
+
+`sussus watch` and `sussus db sync --watch` compare a stored scan with newer vulnerability data. The scan's
+`findings` never change; what came later is here.
+
+| Key | Content |
+|---|---|
+| `compared_at` | the newest comparison that used this scan |
+| `newer_scan` | the addresses that a newer scan has read: what became known after that stands with the newer scan |
+| `older_scans` | `[{scan_id, programs}]`: how many more programs on these hosts stand with an older scan, because this one did not ask there (a scan of a few ports) |
+| `programs` | one object per program or package and host, most urgent first; empty when nothing was found. Not those under a triage decision, but an accepted risk that was exploited after the decision is here |
+| `accepted` | those accepted since (`sussus triage`): objects as in `programs`, each with `triage`, `{state, reason, until, operator, decided_at}`. They count in `suggested`, as an accepted finding of the scan does. False positives are left out |
+| `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true |
+
+Each object in `programs`:
+
+| Key | Content |
+|---|---|
+| `step` | `exploited` (in KEV), `serious` (Critical, High, or EPSS 0.1 and up) or `listed` |
+| `name`, `places` | the program with its version, and the addresses it was seen at |
+| `read`, `found_at` | when the scan read the host, and when the most urgent of the vulnerabilities was found |
+| `fix` | what to do, in English |
+| `finding_ids` | ids in `since_scan.findings` |
+| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
 
 ### `engagement`
 
@@ -91,10 +127,10 @@ are present, and `note` says why the rest is missing.
 |---|---|
 | `id`, `status`, `operator`, `started_at`, `finished_at` | the scan record; `status` is `completed` only for a finished scan |
 | `engine` | description of the discovery engine, such as `"Nmap 7.95"` |
-| `ports` | the port specification as given, such as `"top-1000"` or `"22,80"` |
+| `ports` | the port specification as given, such as `"top-1000+checks"`, `"top-1000"` or `"22,80"` |
 | `scan_sussus_version` | version of Sussus that ran the scan |
 | `checks_enabled` | whether active checks ran |
-| `checks` | `[{id, name}]` of the checks that were enabled |
+| `checks` | `[{id, name}]` of the checks that were enabled. A check of one web program also has `program`, and `note_only: true` when its finding is only a note: what it could not tell is listed as a gap, but does not count in `suggested` |
 | `profile` | the scan profile as recorded (`{id, name, ports, checks, ...}`), or null for scans made before profiles existed |
 | `vulndb` | `[{source, last_success, records}]`, or null when there was no vulnerability database |
 | `vulndb_stale` | names of the sources that were out of date |
@@ -132,7 +168,7 @@ the scan was resumed is listed there instead. Scans an earlier version made kept
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `web_target`, `location`, `parameter`,
+`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`, `sites`, `web_target`, `location`, `parameter`,
 `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -140,16 +176,53 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
 | `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
-| `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at}`, see "Triage" below |
+| `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at, sites}`, see "Triage" below |
 
 The finding id is stable: the same issue on the same service has the same id in
 every scan. `first_seen`/`last_seen` describe this scan's record of it.
+
+`component` is the product a finding is about, as `vendor:product` in NVD or `npm:<package>`;
+empty for a finding about something else, and in scans made before 2026-12-26. `matched` is
+null except on version matches (`cve-version-match`): `{name, version, clean_version}`, the same
+on every match of one program (`clean_version` as in `programs`, but "" when none is named).
+
+`condition` is set on a version match that every source lists on a condition Sussus could not
+check: `platform` (only together with another component) or `edition` (one edition of the
+product, and which one runs is not known); "" otherwise. `exploited_versions` names the
+vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
+program. Both were added on 2026-12-27; an older scan has "" and an empty list.
+
+`sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
+weakness was seen under, "" for by address. It is an empty list for every other finding.
 
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
 strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
+
+### `programs`
+
+One object per program that `web-product` recognised on a service, and per other program with
+open version matches (`report/programs.py`): first the weak ones, then by their highest-ranked
+match. The matches themselves are in `findings`. The same program in
+two versions on one port (two sites, two copies of a library) is two objects; a CVE that is listed
+for both versions is one finding, and counts for one of them.
+
+| Key | Content |
+|---|---|
+| `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings; null when the program has no name in the vulnerability data |
+| `name`, `version` | the name for people and the version that was read; null when it was not |
+| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database), and for a version next to another one of the same program on the port that has matches |
+| `matches_at_least` | true when another version of the program on the port has matches too: `matches` then does not count those that are listed for both |
+| `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
+| `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `sign_up` (a visitor can make an account, or ask for one), `public` (a part of it can be read or used without a login), `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
+| `access_suppressed` | true when a triage decision holds on every finding behind `access` |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
+| `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
+| `highest_severity` | the highest rating among them, null when none is rated |
+| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
+| `top_finding_ids` | the five highest-ranked matches |
 
 ### `check_runs` and `incomplete_tasks`
 
@@ -259,6 +332,11 @@ scans of the same service.
 | `until` | last day the decision holds, inclusive, as a UTC date (`YYYY-MM-DD`); null: no end |
 | `operator` | who decided |
 | `decided_at` | when |
+| `sites` | for a weakness of a web program: the names the finding had when it was decided, "" for by address; empty for every other finding |
+
+A decision about a weakness of a web program holds only for those names. When the finding is
+later seen at another name, it is open again: two servers of one program can share a finding,
+and accepting one must not hide the other.
 
 Decisions are read when the report is made, not when the scan ran: rebuilding
 an old scan's report applies the decisions that hold today. A decision whose

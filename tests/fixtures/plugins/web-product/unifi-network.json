@@ -1,0 +1,270 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.161",
+ "hostnames": [],
+ "service": {
+  "port": 8443,
+  "proto": "tcp",
+  "state": "open",
+  "name": "https",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": true,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.30.77.161:8443/",
+    "status": 302,
+    "headers": [
+     [
+      "set-cookie",
+      "unifises=WSkoa7Z6GtANGQVpQwwvSSp6mpqOILk4; Path=/; Secure; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "csrf_token=cdj0MH208kd16VX2zvWXJQgAwleyys5u; Path=/; Secure"
+     ],
+     [
+      "location",
+      "/setup/"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/setup/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.30.77.161:8443/setup/",
+    "status": 200,
+    "headers": [
+     [
+      "set-cookie",
+      "unifises=qVVOJxDCxHtDmPkyPC0GExFcdlil9P2M; Path=/; Secure; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "csrf_token=uSZywDG80xcVfeOvV4KKg5SBNUPwEkJu; Path=/; Secure"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "etag",
+      "W/\"478-1674045873000\""
+     ],
+     [
+      "last-modified",
+      "Wed, 18 Jan 2023 12:44:33 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "478"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "CjwhZG9jdHlwZSBodG1sPgo8aHRtbCBsYW5nPSJlbiI+CjxoZWFkPgo8bWV0YSBjaGFyc2V0PSJ1dGYtOCI+CjxiYXNlIGhyZWY9Ii9zZXR1cC8iLz4KPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCxpbml0aWFsLXNjYWxlPTEiPjxsaW5rIHJlbD0ic2hvcnRjdXQgaWNvbiIgaHJlZj0iL3NldHVwL2Zhdmljb24ucG5nIj48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJyb290Ij48L2Rpdj4KPGRpdiBpZD0ibW9kYWwtY29udGFpbmVyIj48L2Rpdj4KPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL3NldHVwL3N0YXRpYy9qcy92ZW5kb3IuZTllM2RhYmE4MzM1ZTU3MDRlMTIuanMiPjwvc2NyaXB0PjxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9zZXR1cC9zdGF0aWMvanMvbWFpbi5lOWUzZGFiYTgzMzVlNTcwNGUxMi5qcyI+PC9zY3JpcHQ+PC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/setup/favicon.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.30.77.161:8443/setup/favicon.png",
+    "status": 200,
+    "headers": [
+     [
+      "set-cookie",
+      "unifises=4SKsncxYLkEty0IZdie06z99bphoPxhK; Path=/; Secure; HttpOnly"
+     ],
+     [
+      "set-cookie",
+      "csrf_token=wosnLhEPqFcqZrpup7SW7sAz6WM1wO8O; Path=/; Secure"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "etag",
+      "W/\"478-1674045873000\""
+     ],
+     [
+      "last-modified",
+      "Wed, 18 Jan 2023 12:44:33 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "478"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "CjwhZG9jdHlwZSBodG1sPgo8aHRtbCBsYW5nPSJlbiI+CjxoZWFkPgo8bWV0YSBjaGFyc2V0PSJ1dGYtOCI+CjxiYXNlIGhyZWY9Ii9zZXR1cC8iLz4KPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCxpbml0aWFsLXNjYWxlPTEiPjxsaW5rIHJlbD0ic2hvcnRjdXQgaWNvbiIgaHJlZj0iL3NldHVwL2Zhdmljb24ucG5nIj48L2hlYWQ+Cjxib2R5Pgo8ZGl2IGlkPSJyb290Ij48L2Rpdj4KPGRpdiBpZD0ibW9kYWwtY29udGFpbmVyIj48L2Rpdj4KPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL3NldHVwL3N0YXRpYy9qcy92ZW5kb3IuZTllM2RhYmE4MzM1ZTU3MDRlMTIuanMiPjwvc2NyaXB0PjxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9zZXR1cC9zdGF0aWMvanMvbWFpbi5lOWUzZGFiYTgzMzVlNTcwNGUxMi5qcyI+PC9zY3JpcHQ+PC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.30.77.161:8443/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "content-type",
+      "text/html;charset=utf-8"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "content-length",
+      "431"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjx0aXRsZT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvdGl0bGU+PHN0eWxlIHR5cGU9InRleHQvY3NzIj5ib2R5IHtmb250LWZhbWlseTpUYWhvbWEsQXJpYWwsc2Fucy1zZXJpZjt9IGgxLCBoMiwgaDMsIGIge2NvbG9yOndoaXRlO2JhY2tncm91bmQtY29sb3I6IzUyNUQ3Njt9IGgxIHtmb250LXNpemU6MjJweDt9IGgyIHtmb250LXNpemU6MTZweDt9IGgzIHtmb250LXNpemU6MTRweDt9IHAge2ZvbnQtc2l6ZToxMnB4O30gYSB7Y29sb3I6YmxhY2s7fSAubGluZSB7aGVpZ2h0OjFweDtiYWNrZ3JvdW5kLWNvbG9yOiM1MjVENzY7Ym9yZGVyOm5vbmU7fTwvc3R5bGU+PC9oZWFkPjxib2R5PjxoMT5IVFRQIFN0YXR1cyA0MDQg4oCTIE5vdCBGb3VuZDwvaDE+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/status",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "https://172.30.77.161:8443/status",
+    "status": 200,
+    "headers": [
+     [
+      "vary",
+      "Origin"
+     ],
+     [
+      "access-control-allow-credentials",
+      "true"
+     ],
+     [
+      "access-control-expose-headers",
+      "Access-Control-Allow-Origin,Access-Control-Allow-Credentials"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ],
+     [
+      "content-type",
+      "application/json;charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "112"
+     ],
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:58:59 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJtZXRhIjp7InJjIjoib2siLCJ1cCI6dHJ1ZSwic2VydmVyX3ZlcnNpb24iOiI3LjMuODMiLCJ1dWlkIjoiODI5ZGY3ZDQtYzdlZS00NjliLTg0MjItNTAxZDFkNWNjMzQ4In0sImRhdGEiOltdfQ==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "UniFi Network 7.3.83",
+  "component": [
+   "ui:unifi_network_application",
+   "7.3.83",
+   "",
+   "/status"
+  ],
+  "note": "jacobalberty/unifi:v7.3.83, not set up yet"
+ }
+}

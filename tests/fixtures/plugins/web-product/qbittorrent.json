@@ -1,0 +1,210 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.30.77.80",
+ "hostname": null,
+ "service": {
+  "port": 8080,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200",
+  "tls": false,
+  "cpe23": [],
+  "detection": "banner",
+  "confidence": 7
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.80:8080/",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:15:44 GMT"
+     ],
+     [
+      "connection",
+      "keep-alive"
+     ],
+     [
+      "cache-control",
+      "no-store"
+     ],
+     [
+      "content-length",
+      "1870"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; object-src 'none'; form-action 'self'; frame-src 'self' blob:; frame-ancestors 'self';"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9IkMiPgoKPGhlYWQ+CiAgICA8bWV0YSBjaGFyc2V0PSJVVEYtOCI+CiAgICA8bWV0YSBuYW1lPSJjb2xvci1zY2hlbWUiIGNvbnRlbnQ9ImxpZ2h0IGRhcmsiPgogICAgPG1ldGEgbmFtZT0iZGVzY3JpcHRpb24iIGNvbnRlbnQ9InFCaXR0b3JyZW50IFdlYlVJIj4KICAgIDxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsIGluaXRpYWwtc2NhbGU9MS4wIj4KCiAgICA8dGl0bGU+cUJpdHRvcnJlbnQgV2ViVUk8L3RpdGxlPgoKICAgIDxsaW5rIHJlbD0iaWNvbiIgdHlwZT0iaW1hZ2UvcG5nIiBocmVmPSJpbWFnZXMvcWJpdHRvcnJlbnQzMi5wbmciPgogICAgPGxpbmsgcmVsPSJpY29uIiB0eXBlPSJpbWFnZS9zdmcreG1sIiBocmVmPSJpbWFnZXMvcWJpdHRvcnJlbnQtdHJheS5zdmciPgogICAgPGxpbmsgcmVsPSJzdHlsZXNoZWV0IiB0eXBlPSJ0ZXh0L2NzcyIgaHJlZj0iY3NzL2xvZ2luLmNzcz92PTFja3IyMnAiPgogICAgPG5vc2NyaXB0PgogICAgICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgdHlwZT0idGV4dC9jc3MiIGhyZWY9ImNzcy9ub3NjcmlwdC5jc3M/dj0xY2tyMjJwIj4KICAgIDwvbm9zY3JpcHQ+CgogICAgPHNjcmlwdCBkZWZlciBzcmM9InNjcmlwdHMvbG9naW4uanM/bG9jYWxlPUMmdj0xY2tyMjJwIj48L3NjcmlwdD4KPC9oZWFkPgoKPGJvZHk+CiAgICA8bm9zY3JpcHQgaWQ9Im5vc2NyaXB0Ij4KICAgICAgICA8aDE+SmF2YVNjcmlwdCBSZXF1aXJlZCEgWW91IG11c3QgZW5hYmxlIEphdmFTY3JpcHQgZm9yIHRoZSBXZWJVSSB0byB3b3JrIHByb3Blcmx5PC9oMT4KICAgIDwvbm9zY3JpcHQ+CiAgICA8ZGl2IGlkPSJtYWluIj4KICAgICAgICA8aDE+cUJpdHRvcnJlbnQgV2ViVUk8L2gxPgogICAgICAgIDxkaXYgaWQ9ImxvZ28iIGNsYXNzPSJjb2wiPgogICAgICAgICAgICA8aW1nIHNyYz0iaW1hZ2VzL3FiaXR0b3JyZW50LXRyYXkuc3ZnIiBhbHQ9InFCaXR0b3JyZW50IGxvZ28iPgogICAgICAgIDwvZGl2PgogICAgICAgIDxkaXYgaWQ9ImZvcm1wbGFjZSIgY2xhc3M9ImNvbCI+CiAgICAgICAgICAgIDxmb3JtIGlkPSJsb2dpbmZvcm0iPgogICAgICAgICAgICAgICAgPGRpdiBjbGFzcz0icm93Ij4KICAgICAgICAgICAgICAgICAgICA8bGFiZWwgZm9yPSJ1c2VybmFtZSI+VXNlcm5hbWU8L2xhYmVsPjxicj4KICAgICAgICAgICAgICAgICAgICA8aW5wdXQgdHlwZT0idGV4dCIgY2xhc3M9ImxvZ2luLWlucHV0IiBpZD0idXNlcm5hbWUiIG5hbWU9InVzZXJuYW1lIiBhdXRvY29tcGxldGU9InVzZXJuYW1lIiBhdXRvY2FwaXRhbGl6ZT0ibm9uZSIgYXV0b2ZvY3VzIHJlcXVpcmVkPgogICAgICAgICAgICAgICAgPC9kaXY+CiAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzPSJyb3ciPgogICAgICAgICAgICAgICAgICAgIDxsYWJlbCBmb3I9InBhc3N3b3JkIj5QYXNzd29yZDwvbGFiZWw+PGJyPgogICAgICAgICAgICAgICAgICAgIDxpbnB1dCB0eXBlPSJwYXNzd29yZCIgY2xhc3M9ImxvZ2luLWlucHV0IiBpZD0icGFzc3dvcmQiIG5hbWU9InBhc3N3b3JkIiBhdXRvY29tcGxldGU9ImN1cnJlbnQtcGFzc3dvcmQiIHJlcXVpcmVkPgogICAgICAgICAgICAgICAgPC9kaXY+CiAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzPSJyb3ciPgogICAgICAgICAgICAgICAgICAgIDxpbnB1dCB0eXBlPSJzdWJtaXQiIGlkPSJsb2dpbkJ1dHRvbiIgdmFsdWU9IkxvZ2luIj4KICAgICAgICAgICAgICAgIDwvZGl2PgogICAgICAgICAgICA8L2Zvcm0+CiAgICAgICAgPC9kaXY+CiAgICAgICAgPGRpdiBpZD0iZXJyb3JfbXNnIj48L2Rpdj4KICAgIDwvZGl2Pgo8L2JvZHk+Cgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/images/qbittorrent32.png",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.80:8080/images/qbittorrent32.png",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:15:44 GMT"
+     ],
+     [
+      "connection",
+      "keep-alive"
+     ],
+     [
+      "cache-control",
+      "private, max-age=604800"
+     ],
+     [
+      "content-length",
+      "1674"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; object-src 'none'; form-action 'self'; frame-src 'self' blob:; frame-ancestors 'self';"
+     ],
+     [
+      "content-type",
+      "image/png"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ]
+    ],
+    "body": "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",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.30.77.80:8080/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Sat, 26 Dec 2026 15:15:44 GMT"
+     ],
+     [
+      "connection",
+      "keep-alive"
+     ],
+     [
+      "content-length",
+      "9"
+     ],
+     [
+      "content-security-policy",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; object-src 'none'; form-action 'self'; frame-src 'self' blob:; frame-ancestors 'self';"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=UTF-8"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "x-xss-protection",
+      "1; mode=block"
+     ]
+    ],
+    "body": "Tm90IEZvdW5k",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "observations": 1,
+  "contains": "qBittorrent",
+  "component": [
+   "qbittorrent:qbittorrent",
+   "",
+   "",
+   "/"
+  ],
+  "note": "linuxserver/qbittorrent"
+ }
+}

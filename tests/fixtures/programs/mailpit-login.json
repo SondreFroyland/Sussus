@@ -1,0 +1,118 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.19",
+ "hostnames": [],
+ "service": {
+  "port": 8025,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.19:8025/",
+    "status": 401,
+    "headers": [
+     [
+      "content-security-policy",
+      "default-src 'self'; script-src 'nonce-removed'; style-src * 'unsafe-inline'; frame-src 'self'; img-src * data: blob:; font-src * data:; media-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Login\""
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:05:12 GMT"
+     ],
+     [
+      "content-length",
+      "14"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "VW5hdXRob3JpemVkLgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.19:8025/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "content-security-policy",
+      "default-src 'self'; script-src 'nonce-removed'; style-src * 'unsafe-inline'; frame-src 'self'; img-src * data: blob:; font-src * data:; media-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';"
+     ],
+     [
+      "referrer-policy",
+      "no-referrer"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"Login\""
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:05:12 GMT"
+     ],
+     [
+      "content-length",
+      "14"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "VW5hdXRob3JpemVkLgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": []
+  },
+  "checks": {},
+  "note": "Mailpit 1.35.1 with MP_UI_AUTH: every path asks for a login"
+ }
+}

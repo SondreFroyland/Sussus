@@ -1,0 +1,386 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.17",
+ "hostnames": [],
+ "service": {
+  "port": 8001,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.17:8001/",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "max-age=0, no-cache, no-store, must-revalidate, private"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "640"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "server",
+      "waitress"
+     ],
+     [
+      "set-cookie",
+      "csrftoken=removed; expires=Sun, 26 Dec 2027 11:54:05 GMT; Max-Age=31449600; Path=/; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "sessionid=removed; expires=Sun, 10 Jan 2027 11:54:05 GMT; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax"
+     ],
+     [
+      "vary",
+      "Cookie"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjx0aXRsZT5SZWRpc0luc2lnaHQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSxzaHJpbmstdG8tZml0PW5vIj48bGluayByZWw9Imljb24iIGhyZWY9Ii9zdGF0aWMvaW1hZ2VzL2Zhdmljb24uaWNvIiB0eXBlPSJpbWFnZS94LWljb24iPjxzY3JpcHQ+dmFyIFJJUFJPWFlQQVRIID0gIiI7CiAgICAgICAgICAgICB3aW5kb3cuX19SSVBST1hZUEFUSF9fID0gUklQUk9YWVBBVEg7PC9zY3JpcHQ+PHNjcmlwdCBkZWZlcj0iZGVmZXIiIHNyYz0iL3N0YXRpYy9hcHAvYnVuZGxlLmU3ZWZhMDAzMTIwOGJmNjU5MjViLmpzIj48L3NjcmlwdD48L2hlYWQ+PGJvZHk+PGRpdiBpZD0iYXBwIj48L2Rpdj48c2NyaXB0Pi8vIFN0dWIgZm9yIGNhbGxzIHRvIGd0YWcoKS4gSWYgR0EgaXMgZW5hYmxlZCwgdGhpcyBmdW5jdGlvbiB3aWxsCiAgICAgICAgICAgIC8vIGJlIHJlcGxhY2VkIHdpdGggdGhlIGFjdHVhbCBndGFnKCkgZnVuY3Rpb24uCiAgICAgICAgICAgIHdpbmRvdy5ndGFnID0gZnVuY3Rpb24gKCkge308L3NjcmlwdD48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/static/images/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.17:8001/static/images/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "cache-control",
+      "max-age=60, public"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "1086"
+     ],
+     [
+      "content-type",
+      "image/x-icon"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "etag",
+      "\"645138cf-43e\""
+     ],
+     [
+      "last-modified",
+      "Tue, 02 May 2023 16:22:39 GMT"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "server",
+      "waitress"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ]
+    ],
+    "body": "AAABAAEADxAAAAEAIAAoBAAAFgAAACgAAAAPAAAAIAAAAAEAIAAAAAAAwAMAABILAAASCwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACEjowAhI6MAISOjASEjowAhI6MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAhI6MAISOjACEjow4hI6NTISOjmSEjo1MhI6MIISOjACEjowAAAAAAAAAAAAAAAAAAAAAAISOjACEjowAhI6MQISOjWCEjorwhJKX3IiWn/yEjo+YhI6N8ISOjWCEjowohI6MAISOjAAAAAAAhI6MAISOjCCEjolwhI6LCISSl+CQps/8oMMb/JSq2/yEjoushI6OwISOj6CEjo4AhI6NeISOjCSEjowAhI6QAISOjKSIkp+klKrX/KDDH/ygvxf8kKLH/ISSl/yEjo+shI6OwISOj6yEjo7AhI6PrISOjLiEjowAkKLAAIyeuGCgvw7soL8T/JCiw/yIkp/8lKbT/JCmz/yEjo+shI6OwISOj6yEjo68hI6PvISOjMSEjowAhI6MAISOjGyEkpcUiJKf/JSq1/ykwx/8oL8T/Iyet/yEjo+shI6OwISOj6yEjoq8hI6LvISOjMSEjowAiJakAIiSnJiUqtuEpMMj/KC/D/yQnr/8iJKf/IiWo/yEjo+shI6OwISOj6yUqt7AkKLLtIiSmMCIlpwAjJ60AIyasECUqtqcjJ67/IiSn/yUqtv8qM83/Jy29/yEjoushI6OwISOi7Skwx4UsNtZoJiu5DCYtvQAhI6QAISOjKiIlp+klKrf/KjPO/y042/8tOd7/Jy2//yEjousmK7mwJCmz7SIlqDEhIqEALTjcAAAAAAAkKbIAIyevFSkxypstONvoLTjd/y043P8tON3/Jy2//yEioewpMMeBLDbXYSYrugsnLb4AAAAAAAAAAACv0/8ALTjfADA95gUtON0uLTjcgC043NEtONz6KjPP/yQps+oiJacvISOkAC043AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAtONwALTjcAC043BctONxdLTjdmiw21lsmK7kKJy29AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC043AAtONwALTjcAS043AAtONwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//gAA/H4AAPg+AADgDgAAgAIAAIACAACAAgAAgAIAAIACAACAAgAAgA4AAIAOAADAPgAA8D4AAPx+AAD//gAA",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.17:8001/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "cache-control",
+      "max-age=0, no-cache, no-store, must-revalidate, private"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "640"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "expires",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "server",
+      "waitress"
+     ],
+     [
+      "set-cookie",
+      "csrftoken=removed; expires=Sun, 26 Dec 2027 11:54:05 GMT; Max-Age=31449600; Path=/; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "sessionid=removed; expires=Sun, 10 Jan 2027 11:54:05 GMT; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax"
+     ],
+     [
+      "vary",
+      "Cookie"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjx0aXRsZT5SZWRpc0luc2lnaHQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSxzaHJpbmstdG8tZml0PW5vIj48bGluayByZWw9Imljb24iIGhyZWY9Ii9zdGF0aWMvaW1hZ2VzL2Zhdmljb24uaWNvIiB0eXBlPSJpbWFnZS94LWljb24iPjxzY3JpcHQ+dmFyIFJJUFJPWFlQQVRIID0gIiI7CiAgICAgICAgICAgICB3aW5kb3cuX19SSVBST1hZUEFUSF9fID0gUklQUk9YWVBBVEg7PC9zY3JpcHQ+PHNjcmlwdCBkZWZlcj0iZGVmZXIiIHNyYz0iL3N0YXRpYy9hcHAvYnVuZGxlLmU3ZWZhMDAzMTIwOGJmNjU5MjViLmpzIj48L3NjcmlwdD48L2hlYWQ+PGJvZHk+PGRpdiBpZD0iYXBwIj48L2Rpdj48c2NyaXB0Pi8vIFN0dWIgZm9yIGNhbGxzIHRvIGd0YWcoKS4gSWYgR0EgaXMgZW5hYmxlZCwgdGhpcyBmdW5jdGlvbiB3aWxsCiAgICAgICAgICAgIC8vIGJlIHJlcGxhY2VkIHdpdGggdGhlIGFjdHVhbCBndGFnKCkgZnVuY3Rpb24uCiAgICAgICAgICAgIHdpbmRvdy5ndGFnID0gZnVuY3Rpb24gKCkge308L3NjcmlwdD48L2JvZHk+PC9odG1sPg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/databases",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "redis-insight-databases",
+   "response": {
+    "url": "http://172.18.0.17:8001/api/databases",
+    "status": 404,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "content-type",
+      "text/html; charset=utf-8"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "server",
+      "waitress"
+     ],
+     [
+      "set-cookie",
+      "csrftoken=removed; expires=Sun, 26 Dec 2027 11:54:05 GMT; Max-Age=31449600; Path=/; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "sessionid=removed; expires=Sun, 10 Jan 2027 11:54:05 GMT; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax"
+     ],
+     [
+      "vary",
+      "Cookie"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/instance/",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "redis-insight-databases",
+   "response": {
+    "url": "http://172.18.0.17:8001/api/instance/",
+    "status": 200,
+    "headers": [
+     [
+      "allow",
+      "GET, POST, HEAD, OPTIONS"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-length",
+      "273"
+     ],
+     [
+      "content-type",
+      "application/json"
+     ],
+     [
+      "cross-origin-opener-policy",
+      "same-origin"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:54:05 GMT"
+     ],
+     [
+      "referrer-policy",
+      "same-origin"
+     ],
+     [
+      "server",
+      "waitress"
+     ],
+     [
+      "set-cookie",
+      "csrftoken=removed; expires=Sun, 26 Dec 2027 11:54:05 GMT; Max-Age=31449600; Path=/; SameSite=Lax"
+     ],
+     [
+      "set-cookie",
+      "sessionid=removed; expires=Sun, 10 Jan 2027 11:54:05 GMT; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax"
+     ],
+     [
+      "vary",
+      "Accept, Cookie"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "DENY"
+     ]
+    ],
+    "body": "eyJkYnMiOlt7ImlkIjoiZTFmYjE1MDEtNDExZS00ZDE4LTlmNjAtNTQxNTJhNTQ5ZThhIiwidHlwZSI6IlNUQU5EQUxPTkUiLCJuYW1lIjoic2hvcCIsImhvc3QiOiIxNzIuMTguMC4xNCIsInBvcnQiOjYzNzksInRscyI6ZmFsc2UsInZlcmlmeVNlcnZlckNlcnQiOnRydWUsImNhQ2VydE5hbWUiOm51bGwsInRsc0NsaWVudEF1dGhSZXF1aXJlZCI6ZmFsc2UsInRsc0NsaWVudENlcnRJZCI6bnVsbCwidXNlcm5hbWUiOm51bGwsInBhc3N3b3JkIjoicmVtb3ZlZCJ9XX0=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Redis Insight",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "redis-insight-databases": "open",
+    "redis-insight-no-login": "not_applicable"
+   }
+  },
+  "note": "Redis Insight 1.14.0: no login, one database with a password saved"
+ }
+}

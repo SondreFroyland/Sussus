@@ -1,0 +1,48 @@
+id: calibre-web-setup-open
+program: Calibre-Web
+name: Calibre-Web's set-up looks unfinished
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-1188, CWE-1392]
+description: >-
+  Calibre-Web still asks where its library is, so its set-up was most likely never finished. It
+  starts with a published administrator name and password, and the password cannot be changed on its
+  pages before the library is chosen. With it anyone can choose the library and change every
+  setting. Sussus does not try passwords, so check this yourself. A server that was in use answers
+  the same if it did not find its library when it started.
+remediation: >-
+  Log in, choose the library, and change the administrator's password right after. If Calibre-Web
+  was in use, make its library folder reachable again and restart it. If it is not in use, remove
+  it.
+references:
+  - https://github.com/janeczku/calibre-web
+nb:
+  name: Oppsettet av Calibre-Web ser ikke ut til å være fullført
+  description: >-
+    Calibre-Web spør fortsatt hvor biblioteket ligger, så oppsettet ble trolig aldri fullført. Det
+    starter med et offentlig kjent administratornavn og passord, og passordet kan ikke byttes på
+    sidene før biblioteket er valgt. Med det kan hvem som helst velge biblioteket og endre alle
+    innstillinger. Sussus prøver ikke passord, så dette må du sjekke selv. En server som var i bruk,
+    svarer likt hvis den ikke fant biblioteket sitt da den startet.
+  remediation: >-
+    Logg inn, velg biblioteket, og bytt passordet til administratoren med en gang etterpå. Var
+    Calibre-Web i bruk, må mappen med biblioteket bli tilgjengelig igjen før du starter det på nytt.
+    Fjern Calibre-Web hvis det ikke er i bruk.
+access: setup
+summary: Calibre-Web sent the visitor to the page where its library is chosen.
+# A guest or a link to register is there only after someone changed the settings, and that is not
+# possible before a library was chosen: the server has then lost it.
+weak:
+  - all
+  - [redirect, '/(admin/dbconfig|basicconfig)(\?|$)']  # the second before 0.6.13
+  - [not, [has, body, 'id="top_user"']]
+  - [not, [has, body, 'id="register"']]
+safe:
+  - all
+  - [not, [redirect, '/(admin/dbconfig|basicconfig)(\?|$)']]
+  - - any
+    - [redirect, '/login(\?|$)']
+    - - all
+      - [status, 200]
+      - [any, [has, body, "<title>Calibre-Web |"], [has, body, '<body class="newest ']]
+confidence: probable

@@ -30,6 +30,7 @@ from sussus.engagement.models import load_strict_yaml
 from sussus.engagement.ssh import SshLevel
 from sussus.engagement.web import WebLevel
 from sussus.plugins.api import Category, Plugin
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.scan.plan import PlanError, parse_ports
 
 CATEGORIES: tuple[Category, ...] = ("web", "tls", "ssh", "service", "smb", "rdp", "dns", "other")
@@ -67,7 +68,7 @@ class ScanProfile(_Model):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     translations: Mapping[Literal["nb"], ProfileText] = Field(default_factory=dict)
-    ports: str = "top-1000"
+    ports: str = "top-1000+checks"  # as the default profile
     checks: CheckSelection = CheckSelection()
     skip_discovery: bool = False
     # Web application testing: the highest level this profile allows. The
@@ -154,10 +155,12 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
     _builtin(
         "basic",
         "Basic network scan",
-        "The 1000 most common ports and every check. The recommended default.",
+        "The 1000 most common ports, the ports the checks are for, and every check. The "
+        "recommended default.",
         "Grunnleggende nettverksskann",
-        "De 1000 vanligste portene og alle sjekker. Anbefalt standard.",
-        ports="top-1000",
+        "De 1000 vanligste portene, portene sjekkene er laget for, og alle sjekker. Anbefalt "
+        "standard.",
+        ports="top-1000+checks",
         checks=CheckSelection(),
     ),
     _builtin(
@@ -193,12 +196,12 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
     _builtin(
         "infrastructure",
         "Infrastructure and services",
-        "The 1000 most common ports; SSH, SMB, RDP, DNS and exposed service checks "
-        "(databases, caches, file sharing, remote access).",
+        "The 1000 most common ports and those the checks are for; SSH, SMB, RDP, DNS and "
+        "exposed service checks (databases, caches, file sharing, remote access).",
         "Infrastruktur og tjenester",
-        "De 1000 vanligste portene; sjekker for SSH, SMB, RDP, DNS og eksponerte tjenester "
-        "(databaser, cacher, fildeling, fjerntilgang).",
-        ports="top-1000",
+        "De 1000 vanligste portene og portene sjekkene er laget for; sjekker for SSH, SMB, "
+        "RDP, DNS og eksponerte tjenester (databaser, cacher, fildeling, fjerntilgang).",
+        ports="top-1000+checks",
         checks=CheckSelection(categories=("ssh", "smb", "rdp", "dns", "service")),
         web="off",
     ),
@@ -302,7 +305,9 @@ def select_plugins(plugins: Sequence[Plugin], profile: ScanProfile) -> list[Plug
     """The plugins ``profile`` runs, or None when it runs no checks.
 
     Unknown ids in ``include``/``exclude`` are an error (a typo would otherwise
-    silently change what is tested), and so is a selection that is empty.
+    silently change what is tested), and so is a selection that is empty. The checks of
+    recognised web programs come with ``web-product``, which finds the programs: excluding
+    it leaves them out, but one that ``include`` names by id is then an error.
     """
     selection = profile.checks
     if not selection.enabled:
@@ -319,6 +324,18 @@ def select_plugins(plugins: Sequence[Plugin], profile: ScanProfile) -> list[Plug
     ]
     excluded = set(selection.exclude)
     chosen = [p for p in chosen if p.meta.id not in excluded]
+    of_programs = {p.meta.id for p in chosen if p.meta.program}
+    if of_programs and PRODUCT_CHECK not in {p.meta.id for p in chosen}:
+        if PRODUCT_CHECK not in excluded:
+            wanted = {p.meta.id for p in chosen} | {PRODUCT_CHECK}
+            chosen = [p for p in plugins if p.meta.id in wanted]
+        elif named := sorted(of_programs & set(selection.include)):
+            raise ProfileError(
+                f"profile {profile.id!r} excludes {PRODUCT_CHECK}, which these checks need to "
+                f"find their program: {', '.join(named)}"
+            )
+        else:
+            chosen = [p for p in chosen if not p.meta.program]
     if not chosen:
         raise ProfileError(f"profile {profile.id!r} selects no checks")
     return chosen

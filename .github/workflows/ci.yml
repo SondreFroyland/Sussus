@@ -75,18 +75,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.1
       - name: Build wheel and sdist
         run: uv build
-      - name: Wheel carries the report template, YAML checks and py.typed
+      - name: Wheel carries the report template, YAML checks, the recogniser library and py.typed
         run: |
           # Python's zipfile, not unzip: a self-hosted runner may not have it.
           uv run --no-project --python 3.12 python -m zipfile -l dist/*.whl > wheel-files.txt
           grep -q 'sussus/py.typed' wheel-files.txt
           grep -q 'sussus/report/templates/report.html.j2' wheel-files.txt
           grep -q 'sussus/plugins_builtin/http-security-headers.yaml' wheel-files.txt
+          grep -q 'sussus/recognition/library.jsonl' wheel-files.txt
+          grep -q 'sussus/recognition/LICENSE.nuclei-templates' wheel-files.txt
       - name: Installed wheel runs outside the checkout
         run: |
           uv venv "$RUNNER_TEMP/venv" --python 3.12
           uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/venv/bin/sussus" --version
-          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '56 plugin(s) loaded and valid.'
+          "$RUNNER_TEMP/venv/bin/sussus" plugins list | grep -x '150 plugin(s) loaded and valid.'
           "$RUNNER_TEMP/venv/bin/sussus" scan "$GITHUB_WORKSPACE/examples/engagement.example.yaml" --dry-run

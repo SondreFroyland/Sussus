@@ -189,6 +189,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <ol>
       <li><a href="#summary">{{ t('sec_summary') }}</a></li>
       <li><a href="#scope">{{ t('sec_scope') }}</a></li>
+      {% if since %}<li><a href="#since">{{ t('sec_since') }}</a></li>{% endif %}
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
       {% if suppressed %}<li><a href="#suppressed">{{ t('sec_suppressed') }}</a></li>{% endif %}
       <li><a href="#hosts">{{ t('sec_hosts') }}</a></li>
@@ -221,7 +222,11 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% if suppressed_count %}
     <div class="tile"><div class="n">{{ suppressed_count }}</div><div class="l">{{ t('suppressed_count') }}</div></div>
   {% endif %}
+  {% if since %}
+    <div class="tile"><div class="n">{{ since.rows | length }}</div><div class="l"><a href="#since">{{ t('since_count') }}</a></div></div>
+  {% endif %}
   </div>
+  {% if program_count_note %}<p class="small muted">{{ program_count_note }} <a href="#programs">{{ t('prog_heading') }}</a></p>{% endif %}
   {% if package_count_note %}<p class="small muted">{{ package_count_note }} <a href="#packages">{{ t('pkg_heading') }}</a></p>{% endif %}
 
   <h3>{{ t('risk_heading') }}</h3>
@@ -231,7 +236,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
 
   {% if verdicts %}
   <h3 id="verdicts">{{ t('verdict_heading') }}</h3>
-  <p class="small">{{ t('verdict_intro') }}</p>
+  <p class="small">{{ t('verdict_intro') }}{% if verdict_since %} {{ verdict_since }}{% endif %}</p>
   <table>
     <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_level') }}</th><th>{{ t('col_basis') }}</th></tr></thead>
     <tbody>
@@ -490,10 +495,37 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   </article>
 {% endmacro %}
 
+{% if since %}
+<section id="since" class="major">
+  <h2>{{ t('sec_since') }}</h2>
+  <p>{{ since.intro }}</p>
+  <table>
+    <thead><tr><th>{{ t('since_col_step') }}</th><th>{{ t('prog_col_program') }}</th><th>{{ t('since_col_what') }}</th><th>{{ t('since_col_fix') }}</th><th>{{ t('since_col_found') }}</th></tr></thead>
+    <tbody>
+    {% for r in since.rows %}
+      <tr><td><span class="badge {{ r.css }}">{{ r.step_text }}</span></td><td>{{ r.name }}<br><span class="mono small muted">{{ r.places | join(', ') }}</span></td><td class="small">{% for w in r.what %}{{ w }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="small">{{ r.fix }}{% for n in r.notes %}{% if r.fix or not loop.first %}<br>{% endif %}<span class="muted">{{ n }}</span>{% endfor %}</td><td class="small nowrap">{{ r.found }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section id="findings" class="major">
   <h2>{{ t('sec_findings') }}</h2>
   {% if not findings %}
   <p class="muted">{{ t('findings_none') }}</p>
+  {% endif %}
+  {% if programs %}
+  <h3 id="programs">{{ t('prog_heading') }}</h3>
+  <p>{{ t('prog_intro') }}</p>
+  <table>
+    <thead><tr><th>{{ t('prog_col_program') }}</th><th>{{ t('prog_col_access') }}</th><th class="num">{{ t('prog_col_matches') }}</th><th class="num">KEV</th><th class="num">EPSS &ge; {{ '0,1' if lang == 'nb' else '0.1' }}</th><th>{{ t('prog_col_highest') }}</th><th>{{ t('prog_col_clean') }}</th><th>{{ t('pkg_top') }}</th></tr></thead>
+    <tbody>
+    {% for p in programs %}
+      <tr><td>{{ p.name }}<br><span class="mono small muted">{{ p.where }}</span>{% if p.sites %}<br><span class="small muted">{{ p.sites }}</span>{% endif %}</td><td>{{ p.access or t('access_unknown') }}{% if p.access_sites %} <span class="small muted">({{ p.access_sites }})</span>{% endif %}{% if p.accepted %} <span class="small muted">[{{ t('triage_suppressed_badge') }}]</span>{% endif %}{% for w in p.weak %}<br><a class="small" href="#{{ w.anchor }}">{{ w.name }}</a>{% endfor %}</td>{% if p.matches %}<td class="num">{{ p.matches }}{% if p.suppressed %}<br><span class="small muted">{{ p.suppressed }}</span>{% endif %}</td><td class="num">{{ p.kev }}</td><td class="num">{{ p.epss_high }}</td><td><span class="badge {{ p.css }}">{{ p.highest }}</span></td><td>{{ p.clean or t('prog_no_clean') }}</td><td class="small">{% for x in p.top %}<a href="#{{ x.anchor }}">{{ x.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>{% else %}<td class="num">{{ 0 if p.compared else '–' }}{% if p.suppressed %}<br><span class="small muted">{{ p.suppressed }}</span>{% endif %}</td><td class="num"></td><td class="num"></td><td></td><td></td><td></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
   {% endif %}
   {% for f in findings_open %}
 {{ finding_article(f) }}
@@ -701,7 +733,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td class="num">{{ r.priority }}</td>
         <td><span class="badge {{ r.css }}">{{ r.severity }}</span>{% if r.was %} <span class="muted small">{{ r.was }}</span>{% endif %}</td>
         <td class="mono">{{ r.target }}</td>
-        <td>{{ r.title }}{% if r.suppressed %} <span class="muted small">({{ r.suppressed }})</span>{% endif %}</td>
+        <td>{{ r.title }}{% if r.told %} <span class="muted small">({{ r.told }})</span>{% endif %}{% if r.suppressed %} <span class="muted small">({{ r.suppressed }})</span>{% endif %}</td>
         {% if g.show_reason %}<td>{{ r.reason }}{% if r.detail %} <span class="muted small mono">({{ r.detail }})</span>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}

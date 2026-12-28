@@ -1,0 +1,399 @@
+"""How urgent a vulnerability of a finding is, and why it may not hold (docs/new-cves.md 3, 4).
+
+A step is kept per finding and vulnerability, not per finding: one package has one finding,
+and a second, exploited vulnerability in it is news although the finding is an old one.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from enum import IntEnum, StrEnum
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import ComponentSeen, Finding, Severity
+from sussus.matching.distro import (
+    NO_UPDATE_PLUGIN_ID,
+    OS_EOL_PLUGIN_ID,
+    PACKAGE_PLUGIN_ID,
+    REBOOT_PLUGIN_ID,
+    UPSTREAM_PLUGIN_ID,
+    HostMatch,
+    finding_package,
+    rate,
+)
+from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.eol import packaged_by, versioned_cpes
+from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.stored import Derived
+from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
+from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
+from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
+from sussus.ssh.inventory import SshHostResult
+from sussus.vulndb.db import VulnDb
+
+
+class Step(IntEnum):
+    NONE = 0
+    LISTED = 1
+    SERIOUS = 2
+    EXPLOITED = 3
+
+
+class Doubt(StrEnum):
+    """Why it may not hold. Most of them also limit the step (``Judge._limited``)."""
+
+    OTHER_PART = "other_part"  # listed only together with another component
+    EDITION = "edition"  # listed for another edition only
+    PACKAGED = "packaged"  # a distribution's package: the version number does not show the fix
+    PATCH_LEVEL = "patch_level"  # a Windows version says nothing about its updates
+    VERSION_UNREAD = "version_unread"
+    REBUILD = "rebuild"  # Red Hat has the fix, the host's own distribution names none
+    SELF_UPDATING = "self_updating"
+    NOT_SEEN = "not_seen"  # a newer scan saw something else at the address
+
+
+SERIOUS_EPSS = 0.1
+# A CVE that entered KEV this long after it was published: a distribution had time to fix it.
+LONG_FIXED = timedelta(days=90)
+END_OF_LIFE = frozenset({EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID})
+FROM_PACKAGES = frozenset({PACKAGE_PLUGIN_ID, UPSTREAM_PLUGIN_ID, NO_UPDATE_PLUGIN_ID})
+_NOT_NEWS = frozenset({KEV_OTHER_PLUGIN_ID, REBOOT_PLUGIN_ID})
+_BY_SEVERITY = {
+    Severity.CRITICAL: Step.SERIOUS,
+    Severity.HIGH: Step.SERIOUS,
+    Severity.MEDIUM: Step.LISTED,
+    Severity.UNRATED: Step.LISTED,  # not assessed is not "low"
+    Severity.LOW: Step.NONE,
+    Severity.INFO: Step.NONE,
+}
+# Packages that install security updates by themselves.
+_UPDATERS = frozenset({"unattended-upgrades", "dnf-automatic", "yum-cron"})
+# A program's CPE name -> the package it comes in without its number (``_stem``), where the
+# two differ. Compared with the source packages of Debian, Ubuntu, Alpine and AlmaLinux on
+# 2026-12-28 for every program Sussus can name on a web page, and the common other services.
+_PACKAGE_NAMES = {
+    "apache:http_server": ("apache", "httpd"),
+    "cyrusimap:cyrus_imap": ("cyrus-imapd",),
+    "docker:docker": ("docker.io", "moby-engine"),
+    "dropbear_ssh_project:dropbear_ssh": ("dropbear",),
+    "icinga:icinga_web_2": ("icingaweb",),
+    "nodejs:node.js": ("nodejs",),
+    "roundcube:webmail": ("roundcube", "roundcubemail"),
+    "sabnzbd:sabnzbd": ("sabnzbdplus",),
+    "tt-rss:tiny_tiny_rss": ("tt-rss",),
+}
+# "exim4", "tomcat10", "mariadb-10.6", "php8.2", "proftpd-dfsg", "redis-server".
+_STEM = re.compile(r"(?:-(?:dfsg|server|daemon))?(?:-?[0-9][0-9.]*)?$")
+_NUMBERS = re.compile(r"(?:[0-9]+:)?([0-9]+(?:\.[0-9]+)*)")
+# The release of a package that the distribution built itself, by package format, and what
+# others put there: nginx.org ("1.26.1-1~bookworm", "1.26.1-1.el9.ngx"), Docker, PGDG,
+# MariaDB, Sury and Remi. Grafana's and Jenkins' packages have no release of any kind.
+_OWN_RELEASE = {
+    "dpkg": re.compile(r"-[^-]+$"),
+    "rpm": re.compile(r"\.(?:el|fc|module)|-(?:lp|bp)?1[0-9]{5}\."),
+    "apk": re.compile(r"-r[0-9]+$"),
+}
+_FOREIGN_RELEASE = re.compile(
+    r"~(?!deb[0-9]+u|bpo|exp|esm[0-9]|build[0-9]|ubuntu[0-9])[a-z]{3,}[^-]*$|pgdg|\+0~[0-9]{8}"
+    r"|\.(?:ngx|remi|ius|elrepo)\b",
+    re.IGNORECASE,
+)
+_ENDED = re.compile(r"\bend-of-life since ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
+
+
+@dataclass(frozen=True, slots=True)
+class Stored:
+    """What is needed of a scan's own finding."""
+
+    cve: tuple[str, ...]
+    kev: bool
+    severity: Severity
+    epss: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """One vulnerability of one finding, as the data has it now."""
+
+    cve: str  # "": an end of life, or an update that names no CVE
+    step: Step
+    doubt: Doubt | None = None
+
+
+@dataclass(slots=True)
+class HostFacts:
+    """What a scan saw of one host that decides how sure a match on it is."""
+
+    services: dict[tuple[str, int | None], Service] = field(default_factory=dict)
+    login: SshHostResult | None = None
+    match: HostMatch | None = None
+    os_ended: bool = False  # its distribution no longer publishes fixes
+    windows_ended: date | None = None  # the day its Windows got its last ordinary updates
+    # The versions its checks read, by place and program.
+    versions: dict[tuple[str, int | None, str], str] = field(default_factory=dict)
+
+    @classmethod
+    def of(
+        cls, host: Host, derived: Derived, components: Iterable[ComponentSeen] = ()
+    ) -> HostFacts:
+        ended = [
+            _day(found[1])
+            for f in derived.findings
+            if f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
+            if (found := _ENDED.search(f.description))
+        ]
+        return cls(
+            services={(s.proto, s.port): s for s in host.services},
+            login=derived.logins.get(host.address),
+            match=derived.ssh.get(host.address),
+            os_ended=any(
+                f.host == host.address and f.plugin_id == OS_EOL_PLUGIN_ID for f in derived.findings
+            ),
+            windows_ended=max((one for one in ended if one is not None), default=None),
+            versions={
+                (c.proto, c.port, c.product): c.version
+                for c in components
+                if c.host == host.address and c.version
+            },
+        )
+
+    @property
+    def package_list(self) -> bool:
+        """Whether the host's packages were read to the end and compared with its
+        distribution's advisories."""
+        return (
+            self.login is not None
+            and self.login.inventory_complete
+            and self.match is not None
+            and self.match.data
+        )
+
+    def read_packages_from(self, other: HostFacts) -> None:
+        """Another scan's login, for a scan without one."""
+        self.login, self.match, self.os_ended = other.login, other.match, other.os_ended
+
+    def packaged(self, finding: Finding) -> bool:
+        """Whether the program came from a distribution, which fixes without a new number."""
+        service = self.services.get((finding.proto, finding.port))
+        if service is None or not packaged_by(service):
+            return False
+        # A check's own program behind the web server is packaged by somebody else; PHP is not.
+        return not finding.via or finding.component == "php:php"
+
+    def decided_by_packages(self, finding: Finding) -> bool:
+        """Whether the program is one of the distribution's packages on this host: then its
+        advisories say more than the number that the service shows.
+
+        A package from another repository (nginx.org, Grafana's) is none, and is compared as
+        on any other host: the distribution's data says nothing about it. Nor is a program
+        with another version than the package, in a container for example. Past the end of
+        life of the distribution itself, its silence says nothing either."""
+        if finding.plugin_id not in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
+            return False
+        if self.os_ended or not self.package_list:
+            return False
+        assert self.login is not None and self.match is not None  # package_list
+        program, shown = self._program(finding)
+        if not program or not shown:
+            return False
+        product = program.partition(":")[2]
+        names = {*_PACKAGE_NAMES.get(program, ()), product, product.replace("_", "-")}
+        own = _OWN_RELEASE.get(self.login.package_format or "")
+        return any(
+            _numbers(package.version) == _numbers(shown)
+            and not names.isdisjoint({_stem(package.name), _stem(package.source)})
+            and not self.match.covered.isdisjoint({package.name, package.source})
+            and own is not None
+            and own.search(package.version) is not None
+            and _FOREIGN_RELEASE.search(package.version) is None
+            for package in self.login.packages
+        )
+
+    def _program(self, finding: Finding) -> tuple[str, str]:
+        """The program a finding is about (its CPE's vendor and product) and its version."""
+        if finding.matched is not None:
+            return finding.component, finding.matched.version
+        if finding.via:  # an end of life of what a check read, behind the web server perhaps
+            place = (finding.proto, finding.port, finding.component)
+            return finding.component, self.versions.get(place, "")
+        service = self.services.get((finding.proto, finding.port))
+        cpe = None if service is None else next(versioned_cpes(service), None)
+        if service is None or cpe is None:
+            return "", ""
+        return f"{cpe.vendor}:{cpe.product}", service.version
+
+    def updates_itself(self, finding: Finding) -> bool:
+        """Whether a missing update is probably installed by now. Not the kernel's: that takes
+        a restart too."""
+        if self.login is None or finding.plugin_id != PACKAGE_PLUGIN_ID:
+            return False
+        kernels = {self.match.kernel_source} if self.match is not None else set()
+        return finding_package(finding.title) not in kernels and not _UPDATERS.isdisjoint(
+            p.name for p in self.login.packages
+        )
+
+
+def _stem(package: str) -> str:
+    return _STEM.sub("", package)
+
+
+def _numbers(version: str) -> str:
+    found = _NUMBERS.match(version)
+    return found[1] if found else version
+
+
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+class Judge:
+    """Rates findings with one database, and remembers each CVE."""
+
+    def __init__(self, db: VulnDb) -> None:
+        self._db = db
+        self._rated: dict[str, Step] = {}
+        self._added: dict[str, date | None] = {}
+
+    def in_kev_since(self, cve: str) -> date | None:
+        if cve not in self._added:
+            entry = self._db.kev(cve)
+            # An entry with an unreadable date is still an entry: it was always there.
+            self._added[cve] = None if entry is None else _day(entry.date_added) or date.min
+        return self._added[cve]
+
+    def rated(self, cve: str) -> Step:
+        """By its score and its EPSS, whether it is exploited or not."""
+        if cve not in self._rated:
+            rating = rate(self._db, [cve])
+            self._rated[cve] = _step(rating.severity, rating.epss)
+        return self._rated[cve]
+
+    def items(self, finding: Finding, facts: HostFacts) -> list[Item]:
+        """The finding's vulnerabilities that are worth telling about, once each."""
+        if finding.plugin_id in _NOT_NEWS:
+            return []
+        if finding.exploited_versions:
+            return [
+                Item(cve, Step.LISTED, Doubt.VERSION_UNREAD) for cve in finding.exploited_versions
+            ]
+        if finding.plugin_id in END_OF_LIFE:
+            packaged = finding.plugin_id == EOL_PLUGIN_ID and facts.packaged(finding)
+            return [Item("", Step.LISTED, Doubt.PACKAGED) if packaged else Item("", Step.SERIOUS)]
+        if not finding.cve:
+            step = _BY_SEVERITY[finding.severity]
+            return [Item("", step)] if step and finding.plugin_id in FROM_PACKAGES else []
+        found = []
+        for cve in dict.fromkeys(finding.cve):
+            if self.in_kev_since(cve) is not None:
+                step = Step.EXPLOITED
+            elif len(finding.cve) == 1:
+                step = _step(finding.severity, finding.epss)
+            else:
+                step = self.rated(cve)
+            item = self._limited(finding, cve, step, facts)
+            if item.step:
+                found.append(item)
+        return found
+
+    def _limited(self, finding: Finding, cve: str, step: Step, facts: HostFacts) -> Item:
+        doubt, limit = None, Step.EXPLOITED
+        if finding.plugin_id == MATCH_PLUGIN_ID:
+            if finding.condition:
+                doubt = Doubt.EDITION if finding.condition == "edition" else Doubt.OTHER_PART
+                limit = Step.LISTED
+            elif facts.packaged(finding):
+                doubt = Doubt.PACKAGED
+                if step is not Step.EXPLOITED or self._long_fixed(cve):
+                    limit = Step.LISTED
+        elif finding.plugin_id == WINDOWS_KEV_PLUGIN_ID:
+            doubt = Doubt.PATCH_LEVEL
+            added, ended = self.in_kev_since(cve), facts.windows_ended
+            # Its updates can have fixed what was exploited while there were any.
+            unfixed = added is not None and ended is not None and added > ended
+            limit = Step.EXPLOITED if unfixed else Step.LISTED
+        elif finding.plugin_id == UPSTREAM_PLUGIN_ID:
+            doubt = Doubt.REBUILD
+            limit = step if step is Step.EXPLOITED else Step.LISTED
+        return Item(cve, min(step, limit), doubt)
+
+    def _long_fixed(self, cve: str) -> bool:
+        record, added = self._db.cve(cve), self.in_kev_since(cve)
+        published = _day(record.published) if record is not None else None
+        return published is not None and added is not None and added - published > LONG_FIXED
+
+    def known_then(
+        self, stored: Stored | None, now: Finding, day: date, kev_day: date
+    ) -> dict[str, Step]:
+        """What a scan of ``day`` said, for one made before the steps were kept (schema 9):
+        ``stored`` is the finding as the scan left it, ``kev_day`` how new its copy of KEV
+        was."""
+
+        def in_kev_then(cve: str) -> bool:
+            added = self.in_kev_since(cve)
+            return added is not None and added <= kev_day
+
+        known: dict[str, Step] = {}
+        for cve in stored.cve if stored is not None else ():
+            if stored is not None and stored.kev and in_kev_then(cve):
+                known[cve] = Step.EXPLOITED
+            elif stored is not None and len(stored.cve) == 1:
+                known[cve] = _step(stored.severity, stored.epss)
+            else:
+                known[cve] = self.rated(cve)
+        if stored is not None and not stored.cve:
+            known[""] = Step.EXPLOITED
+        # Its report counted these. A package without an update is told once, as after any
+        # other scan: see ``steps_of``.
+        known |= {cve: Step.EXPLOITED for cve in now.exploited_versions if in_kev_then(cve)}
+        if stored is None and now.condition == "edition":
+            # The scan knew the program's edition and ruled these out, but did not keep it.
+            for cve in now.cve:
+                record = self._db.cve(cve)
+                published = _day(record.published) if record is not None else None
+                if published is not None and published <= day:
+                    known[cve] = Step.LISTED
+        return known
+
+
+def _step(severity: Severity, epss: float | None) -> Step:
+    likely = epss is not None and epss >= SERIOUS_EPSS
+    return Step.SERIOUS if likely else _BY_SEVERITY[severity]
+
+
+type Steps = dict[str, list[str]]  # "serious" -> its CVEs; the form the store keeps
+
+
+def as_steps(items: Iterable[Item]) -> Steps:
+    out: Steps = {}
+    for item in items:
+        out.setdefault(item.step.name.lower(), []).append(item.cve)
+    return out
+
+
+def from_steps(steps: Mapping[str, Iterable[str]]) -> dict[str, Step]:
+    return {cve: Step[name.upper()] for name, cves in steps.items() for cve in cves}
+
+
+def steps_of(
+    db: VulnDb, hosts: Iterable[Host], derived: Derived, components: Iterable[ComponentSeen]
+) -> tuple[dict[str, Steps], dict[str, Steps]]:
+    """What a scan told, by finding id: what is not news later. The second are those that the
+    host's package list decides, which are no news now either."""
+    judge = Judge(db)
+    components = list(components)
+    facts = {host.address: HostFacts.of(host, derived, components) for host in hosts}
+    told: dict[str, Steps] = {}
+    decided: dict[str, Steps] = {}
+    # Not ``no_update``: a scan only counts those, so nobody has been told about them.
+    for finding in derived.findings:
+        seen = facts.get(finding.host) or HostFacts()
+        if items := judge.items(finding, seen):
+            group = decided if seen.decided_by_packages(finding) else told
+            group[finding.id] = as_steps(items)
+    return told, decided

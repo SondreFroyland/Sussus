@@ -1,0 +1,52 @@
+{
+ "format": 1,
+ "plugin": "rdp-no-nla",
+ "address": "127.0.0.14",
+ "hostname": null,
+ "service": {
+  "port": 3389,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ssh",
+  "product": "OpenSSH",
+  "version": "9.6",
+  "extra_info": "protocol 2.0",
+  "os_hint": "",
+  "banner": "OpenSSH 9.6 (protocol 2.0)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:openbsd:openssh:9.6:*:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "rdp-enum-encryption"
+   ],
+   "result": {
+    "rdp-enum-encryption": "Received unhandled packet"
+   }
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "AwAAEw7gAAAAAAABAAgAAQAAAA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "U1NILQ=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "no_result": "the answer is not a readable X.224 Connection Confirm (starts 53 53 48 2d)",
+  "note": "Live recording with Nmap 7.94SVN (Debian package) in a cloud session, 2026-12-26, of a stand-in on loopback, not an RDP product: it answers each X.224 Connection Request with an SSH banner."
+ }
+}

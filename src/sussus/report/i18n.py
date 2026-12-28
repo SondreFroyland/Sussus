@@ -13,7 +13,7 @@ the ``locale`` module changes process-wide state.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sussus.findings.models import Confidence, Severity
 from sussus.findings.verdict import Reason
@@ -178,6 +178,9 @@ _EN: dict[str, str] = {
     "basis_own_system": "Own system or lab: the operator confirmed owning or running every target",
     "checks_heading": "Checks",
     "checks_loaded": "Checks loaded for this scan: {n}.",
+    "checks_of_programs": (
+        "Another {n} are each about one web program, and none of those programs was found."
+    ),
     "checks_disabled": "Checks were turned off for this scan.",
     "checks_unknown": "Which checks were loaded was not recorded for this scan.",
     "gaps_heading": "Coverage gaps",
@@ -310,6 +313,57 @@ _EN: dict[str, str] = {
         "for them, so a decision that is withdrawn or expires brings the finding back."
     ),
     "suppressed_as_of": "Decisions as they stood when this report was generated: {n}.",
+    # what became known after the scan (sussus watch, report/since.py)
+    "sec_since": "Found after the scan",
+    "since_intro": (
+        "The findings of the scan stand as the scan saw them. What it read has been compared with "
+        "newer vulnerability data since, last on {date}, and this has become known. The hosts "
+        "were not contacted again: a program may have been updated after the scan."
+    ),
+    "since_count": "Found after the scan",
+    "since_col_step": "Urgency",
+    "since_col_what": "What is new",
+    "since_col_fix": "What to do",
+    "since_col_found": "Found",
+    "since_kev": "known exploited since {date}",
+    "since_more": "and {n} more",
+    "since_end_of_life": "No longer gets security updates",
+    "since_update": "A security update that names no CVE",
+    "since_reads_more": "read by a newer Sussus from the same data",
+    "since_accepted": "accepted risk: {reason}",
+    "since_newer": (
+        "A newer scan has read {n} of the hosts: what became known after that about what it "
+        "read stands with that scan."
+    ),
+    "since_older": (
+        "What became known about {n} more program(s) on these hosts stands with the scan of {date}."
+    ),
+    "step_exploited": "Exploited",
+    "step_serious": "Serious",
+    "step_listed": "Less urgent",
+    "fix_later_than": "update to a release later than {value}",
+    "fix_at_least": "update to {value} or later",
+    "fix_not_named": "no fixed release is named",
+    "fix_command": "{value}",
+    "fix_supported": "move to a release that still gets security updates",
+    "fix_windows": "check that its updates are installed",
+    "fix_none_yet": "no update from the distribution yet: its security tracker says what helps",
+    "fix_own": "see the advice under the finding in the scan's report",
+    "doubt_other_part": "listed only together with another component",
+    "doubt_edition": "listed for one edition only, and yours is not known",
+    "doubt_packaged": ("a distribution's package: its number does not show whether the fix is in"),
+    "doubt_patch_level": "whether the update is installed cannot be seen from the network",
+    "doubt_version_unread": "the version was not read: check it by hand",
+    "doubt_rebuild": "Red Hat has the fix, the host's distribution names none",
+    "doubt_self_updating": "the machine installs updates by itself: probably done by now",
+    "doubt_not_seen": "a newer scan saw something else there",
+    "risk_since": (
+        "Since the scan, more has become known about {n} program(s), and {exploited} of them "
+        "are exploited: see “Found after the scan”."
+    ),
+    "verdict_since": "What became known after the scan counts too (last compared {date}).",
+    "verdict_reason_since_scan": "Of these, found after the scan: {count}",
+    "diff_told": "found by sussus watch {date}",
     "triage_accepted_risk": "Accepted risk",
     "triage_false_positive": "False positive",
     "triage_banner": "{state}, decided by {operator} on {decided}. {end}",
@@ -413,6 +467,41 @@ _EN: dict[str, str] = {
     "pkg_top": "Ranked highest",
     "pkg_folded": "{n} more package updates on {host}",
     "pkg_count_note": "Of these findings, {n} are missing package updates on {m} host(s).",
+    "prog_heading": "Programs found",
+    "prog_intro": (
+        "Access says what the scan saw from where it ran: whether the program can be used "
+        'without a login, or was never set up. "Nothing open found" does not promise that '
+        'there is a login, and "not checked" means that Sussus has no check for the program, or '
+        "that the scan left it out. For a program that told its version, the table counts the "
+        "known vulnerabilities that are listed for that version. A dash means that nothing was "
+        "looked up: the version was not read, the program has no entry in the vulnerability data, "
+        "or the scan had no such data. One upgrade answers all of them. The "
+        "version in the table is the lowest that none of them is listed for: a newer release "
+        "can have vulnerabilities of its own, so install the newest one that is still "
+        "supported. A distribution may have fixed some of them without changing the version."
+    ),
+    "prog_by_address": "by address",
+    "prog_col_access": "Access",
+    "access_open": "open without a login",
+    "access_setup": "set-up not finished",
+    "access_sign_up": "anyone can sign up",
+    "access_public": "partly public",
+    "access_cannot_tell": "cannot tell",
+    "access_closed": "nothing open found",
+    "access_not_checked": "not checked",
+    "access_unknown": "\u2013",
+    "prog_col_program": "Program",
+    "prog_col_matches": "Known vulnerabilities",
+    "prog_col_highest": "Highest rating",
+    "prog_col_clean": "Lowest version without them",
+    "prog_after": "later than {version}",
+    "prog_at_least": "at least {n}",
+    "prog_suppressed": "{n} suppressed",
+    "prog_no_clean": "none is named",
+    "prog_folded": "{n} more known vulnerabilities in {name} on {where}",
+    "prog_count_note": (
+        "Of these findings, {n} are known vulnerabilities in {m} program(s), going by the version."
+    ),
     "ssh_windows_updates": "missing updates are not checked on Windows yet",
     "ssh_windows_text": (
         "On a Windows host Sussus read the build, the update revision, the installation type, the "
@@ -608,6 +697,10 @@ _EN: dict[str, str] = {
     "reason_service_differs": "The new scan saw the service differently (TLS)",
     "reason_check_ran": "The check ran and no longer reports the finding",
     "reason_check_not_run": "The check did not run or gave no answer",
+    "reason_login_required": "The service now asks for a login on its start page",
+    "reason_site_not_asked": "The web service was not asked by that name in the new scan",
+    "reason_program_not_seen": "The start page no longer shows the program",
+    "reason_weak_at_new_name": "Seen before, but not at this name",
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
@@ -807,6 +900,9 @@ _NB: dict[str, str] = {
     "basis_own_system": "Eget system eller lab: operatøren bekreftet å eie eller drifte alle mål",
     "checks_heading": "Kontroller",
     "checks_loaded": "Kontroller lastet inn for denne skanningen: {n}.",
+    "checks_of_programs": (
+        "I tillegg gjelder {n} ett webprogram hver, og ingen av de programmene ble funnet."
+    ),
     "checks_disabled": "Kontrollene var slått av for denne skanningen.",
     "checks_unknown": "Det er ikke registrert hvilke kontroller som var lastet inn.",
     "gaps_heading": "Mangler i dekningen",
@@ -941,6 +1037,58 @@ _NB: dict[str, str] = {
         "fortsatt for dem, så et funn kommer tilbake hvis beslutningen trekkes eller utløper."
     ),
     "suppressed_as_of": "Beslutninger slik de sto da rapporten ble laget: {n}.",
+    "sec_since": "Funnet etter skanningen",
+    "since_intro": (
+        "Funnene fra skanningen står slik skanningen så dem. Det den leste, er senere sammenlignet "
+        "med nyere sårbarhetsdata, sist {date}, og dette er blitt kjent. Vertene er ikke "
+        "kontaktet på nytt: et program kan være oppdatert etter skanningen."
+    ),
+    "since_count": "Funnet etter skanningen",
+    "since_col_step": "Hast",
+    "since_col_what": "Hva som er nytt",
+    "since_col_fix": "Hva du gjør",
+    "since_col_found": "Funnet",
+    "since_kev": "kjent utnyttet siden {date}",
+    "since_more": "og {n} til",
+    "since_end_of_life": "Får ikke lenger sikkerhetsoppdateringer",
+    "since_update": "En sikkerhetsoppdatering som ikke navngir noen CVE",
+    "since_reads_more": "lest av en nyere Sussus ut fra de samme dataene",
+    "since_accepted": "godkjent risiko: {reason}",
+    "since_newer": (
+        "En nyere skanning har lest {n} av vertene: det som er blitt kjent etter den om det den "
+        "leste, står i rapporten til den skanningen."
+    ),
+    "since_older": (
+        "Det som er blitt kjent om {n} program til på disse vertene, står i rapporten til "
+        "skanningen fra {date}."
+    ),
+    "step_exploited": "Utnyttes",
+    "step_serious": "Alvorlig",
+    "step_listed": "Haster mindre",
+    "fix_later_than": "oppdater til en utgave nyere enn {value}",
+    "fix_at_least": "oppdater til {value} eller nyere",
+    "fix_not_named": "ingen rettet utgave er oppgitt",
+    "fix_command": "{value}",
+    "fix_supported": "gå over til en utgave som fortsatt får sikkerhetsoppdateringer",
+    "fix_windows": "sjekk at oppdateringene er installert",
+    "fix_none_yet": "ingen oppdatering fra distribusjonen ennå: sikkerhetssiden dens sier hva som "
+    "hjelper",
+    "fix_own": "se rådet under funnet i rapporten for skanningen",
+    "doubt_other_part": "oppført bare sammen med en annen komponent",
+    "doubt_edition": "oppført bare for én utgave, og hvilken du har, er ikke kjent",
+    "doubt_packaged": ("en pakke fra distribusjonen: nummeret viser ikke om rettelsen er med"),
+    "doubt_patch_level": "om oppdateringen er installert, kan ikke ses fra nettverket",
+    "doubt_version_unread": "versjonen ble ikke lest: sjekk den for hånd",
+    "doubt_rebuild": "Red Hat har rettelsen, vertens distribusjon navngir ingen",
+    "doubt_self_updating": "maskinen installerer oppdateringer selv: trolig gjort nå",
+    "doubt_not_seen": "en nyere skanning så noe annet der",
+    "risk_since": (
+        "Etter skanningen er det blitt kjent mer om {n} program(mer), og {exploited} av dem "
+        "utnyttes: se «Funnet etter skanningen»."
+    ),
+    "verdict_since": "Det som er kjent etter skanningen, teller også (sist sammenlignet {date}).",
+    "verdict_reason_since_scan": "Av disse funnet etter skanningen: {count}",
+    "diff_told": "funnet av sussus watch {date}",
     "triage_accepted_risk": "Godkjent risiko",
     "triage_false_positive": "Falsk positiv",
     "triage_banner": "{state}, besluttet av {operator} {decided}. {end}",
@@ -1048,6 +1196,41 @@ _NB: dict[str, str] = {
     "pkg_top": "Rangert høyest",
     "pkg_folded": "{n} flere pakkeoppdateringer på {host}",
     "pkg_count_note": "Av disse funnene er {n} manglende pakkeoppdateringer på {m} vert(er).",
+    "prog_heading": "Programmer som ble funnet",
+    "prog_intro": (
+        "Tilgang sier hva skanningen så derfra den kjørte: om programmet kan brukes uten "
+        "innlogging, eller aldri ble satt opp. «Ikke funnet åpent» lover ikke at det har "
+        "innlogging, og «ikke sjekket» betyr at Sussus ikke har noen sjekk for programmet, eller "
+        "at skanningen utelot den. For et program som oppga versjonen sin, teller tabellen de "
+        "kjente sårbarhetene som gjelder den versjonen. En strek betyr at ingenting ble slått opp: "
+        "versjonen ble ikke lest, programmet står ikke i sårbarhetsdataene, eller skanningen "
+        "hadde ingen slike data. Én oppgradering svarer på alle sammen. "
+        "Versjonen i tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha "
+        "egne sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En "
+        "distribusjon kan ha rettet noen av dem uten å endre versjonen."
+    ),
+    "prog_by_address": "med adressen",
+    "prog_col_access": "Tilgang",
+    "access_open": "åpent uten innlogging",
+    "access_setup": "oppsettet er ikke fullført",
+    "access_sign_up": "alle kan registrere seg",
+    "access_public": "delvis åpent for alle",
+    "access_cannot_tell": "kan ikke avgjøres",
+    "access_closed": "ikke funnet åpent",
+    "access_not_checked": "ikke sjekket",
+    "access_unknown": "\u2013",
+    "prog_col_program": "Program",
+    "prog_col_matches": "Kjente sårbarheter",
+    "prog_col_highest": "Høyeste alvorlighetsgrad",
+    "prog_col_clean": "Laveste versjon uten dem",
+    "prog_after": "nyere enn {version}",
+    "prog_at_least": "minst {n}",
+    "prog_suppressed": "{n} undertrykt",
+    "prog_no_clean": "ingen er oppgitt",
+    "prog_folded": "{n} flere kjente sårbarheter i {name} på {where}",
+    "prog_count_note": (
+        "Av disse funnene er {n} kjente sårbarheter i {m} program(mer), ut fra versjonen."
+    ),
     "ssh_windows_updates": "manglende oppdateringer kontrolleres ikke på Windows ennå",
     "ssh_windows_text": (
         "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
@@ -1248,6 +1431,10 @@ _NB: dict[str, str] = {
     "reason_service_differs": "Den nye skanningen så tjenesten annerledes (TLS)",
     "reason_check_ran": "Kontrollen ble kjørt og finner ikke lenger svakheten",
     "reason_check_not_run": "Kontrollen ble ikke kjørt eller ga ikke svar",
+    "reason_login_required": "Tjenesten ber nå om innlogging på startsiden",
+    "reason_site_not_asked": "Webtjenesten ble ikke spurt med det navnet i den nye skanningen",
+    "reason_program_not_seen": "Startsiden viser ikke lenger programmet",
+    "reason_weak_at_new_name": "Sett før, men ikke med dette navnet",
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",
@@ -1397,6 +1584,12 @@ def format_percent(lang: Lang, fraction: float) -> str:
     percent = fraction * 100
     number = format_number(lang, percent, 1 if percent >= 1 else 2)
     return f"{number} %" if lang == "nb" else f"{number}%"
+
+
+def format_date(lang: Lang, value: date) -> str:
+    """27. desember 2026 (nb) / 27 December 2026 (en)."""
+    dot = "." if lang == "nb" else ""
+    return f"{value.day}{dot} {_MONTHS[lang][value.month - 1]} {value.year}"
 
 
 def format_datetime(lang: Lang, value: datetime | str | None) -> str:

@@ -1,0 +1,186 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.12",
+ "hostnames": [],
+ "service": {
+  "port": 8161,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.12:8161/",
+    "status": 401,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "basic realm=\"ActiveMQRealm\""
+     ],
+     [
+      "cache-control",
+      "must-revalidate,no-cache,no-store"
+     ],
+     [
+      "content-type",
+      "text/html;charset=iso-8859-1"
+     ],
+     [
+      "content-length",
+      "366"
+     ]
+    ],
+    "body": "PGh0bWw+CjxoZWFkPgo8bWV0YSBodHRwLWVxdWl2PSJDb250ZW50LVR5cGUiIGNvbnRlbnQ9InRleHQvaHRtbDtjaGFyc2V0PUlTTy04ODU5LTEiLz4KPHRpdGxlPkVycm9yIDQwMSBVbmF1dGhvcml6ZWQ8L3RpdGxlPgo8L2hlYWQ+Cjxib2R5PjxoMj5IVFRQIEVSUk9SIDQwMSBVbmF1dGhvcml6ZWQ8L2gyPgo8dGFibGU+Cjx0cj48dGg+VVJJOjwvdGg+PHRkPi88L3RkPjwvdHI+Cjx0cj48dGg+U1RBVFVTOjwvdGg+PHRkPjQwMTwvdGQ+PC90cj4KPHRyPjx0aD5NRVNTQUdFOjwvdGg+PHRkPlVuYXV0aG9yaXplZDwvdGQ+PC90cj4KPHRyPjx0aD5TRVJWTEVUOjwvdGg+PHRkPi08L3RkPjwvdHI+CjwvdGFibGU+Cgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.12:8161/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "basic realm=\"ActiveMQRealm\""
+     ],
+     [
+      "cache-control",
+      "must-revalidate,no-cache,no-store"
+     ],
+     [
+      "content-type",
+      "text/html;charset=iso-8859-1"
+     ],
+     [
+      "content-length",
+      "377"
+     ]
+    ],
+    "body": "PGh0bWw+CjxoZWFkPgo8bWV0YSBodHRwLWVxdWl2PSJDb250ZW50LVR5cGUiIGNvbnRlbnQ9InRleHQvaHRtbDtjaGFyc2V0PUlTTy04ODU5LTEiLz4KPHRpdGxlPkVycm9yIDQwMSBVbmF1dGhvcml6ZWQ8L3RpdGxlPgo8L2hlYWQ+Cjxib2R5PjxoMj5IVFRQIEVSUk9SIDQwMSBVbmF1dGhvcml6ZWQ8L2gyPgo8dGFibGU+Cjx0cj48dGg+VVJJOjwvdGg+PHRkPi9mYXZpY29uLmljbzwvdGQ+PC90cj4KPHRyPjx0aD5TVEFUVVM6PC90aD48dGQ+NDAxPC90ZD48L3RyPgo8dHI+PHRoPk1FU1NBR0U6PC90aD48dGQ+VW5hdXRob3JpemVkPC90ZD48L3RyPgo8dHI+PHRoPlNFUlZMRVQ6PC90aD48dGQ+LTwvdGQ+PC90cj4KPC90YWJsZT4KCjwvYm9keT4KPC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/admin/index.jsp",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "activemq-console-open",
+   "response": {
+    "url": "http://172.18.0.12:8161/admin/index.jsp",
+    "status": 401,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "basic realm=\"ActiveMQRealm\""
+     ],
+     [
+      "cache-control",
+      "must-revalidate,no-cache,no-store"
+     ],
+     [
+      "content-type",
+      "text/html;charset=iso-8859-1"
+     ],
+     [
+      "content-length",
+      "381"
+     ]
+    ],
+    "body": "PGh0bWw+CjxoZWFkPgo8bWV0YSBodHRwLWVxdWl2PSJDb250ZW50LVR5cGUiIGNvbnRlbnQ9InRleHQvaHRtbDtjaGFyc2V0PUlTTy04ODU5LTEiLz4KPHRpdGxlPkVycm9yIDQwMSBVbmF1dGhvcml6ZWQ8L3RpdGxlPgo8L2hlYWQ+Cjxib2R5PjxoMj5IVFRQIEVSUk9SIDQwMSBVbmF1dGhvcml6ZWQ8L2gyPgo8dGFibGU+Cjx0cj48dGg+VVJJOjwvdGg+PHRkPi9hZG1pbi9pbmRleC5qc3A8L3RkPjwvdHI+Cjx0cj48dGg+U1RBVFVTOjwvdGg+PHRkPjQwMTwvdGQ+PC90cj4KPHRyPjx0aD5NRVNTQUdFOjwvdGg+PHRkPlVuYXV0aG9yaXplZDwvdGQ+PC90cj4KPHRyPjx0aD5TRVJWTEVUOjwvdGg+PHRkPi08L3RkPjwvdHI+CjwvdGFibGU+Cgo8L2JvZHk+CjwvaHRtbD4K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "activemq-api-open",
+   "response": {
+    "url": "http://172.18.0.12:8161/api/",
+    "status": 401,
+    "headers": [
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "basic realm=\"ActiveMQRealm\""
+     ],
+     [
+      "cache-control",
+      "must-revalidate,no-cache,no-store"
+     ],
+     [
+      "content-type",
+      "text/html;charset=iso-8859-1"
+     ],
+     [
+      "content-length",
+      "370"
+     ]
+    ],
+    "body": "PGh0bWw+CjxoZWFkPgo8bWV0YSBodHRwLWVxdWl2PSJDb250ZW50LVR5cGUiIGNvbnRlbnQ9InRleHQvaHRtbDtjaGFyc2V0PUlTTy04ODU5LTEiLz4KPHRpdGxlPkVycm9yIDQwMSBVbmF1dGhvcml6ZWQ8L3RpdGxlPgo8L2hlYWQ+Cjxib2R5PjxoMj5IVFRQIEVSUk9SIDQwMSBVbmF1dGhvcml6ZWQ8L2gyPgo8dGFibGU+Cjx0cj48dGg+VVJJOjwvdGg+PHRkPi9hcGkvPC90ZD48L3RyPgo8dHI+PHRoPlNUQVRVUzo8L3RoPjx0ZD40MDE8L3RkPjwvdHI+Cjx0cj48dGg+TUVTU0FHRTo8L3RoPjx0ZD5VbmF1dGhvcml6ZWQ8L3RkPjwvdHI+Cjx0cj48dGg+U0VSVkxFVDo8L3RoPjx0ZD4tPC90ZD48L3RyPgo8L3RhYmxlPgoKPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Apache ActiveMQ",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "activemq-console-open": "safe",
+    "activemq-api-open": "safe"
+   }
+  },
+  "note": "Apache ActiveMQ 5.18.3 as shipped: the console and the API ask for a login"
+ }
+}

@@ -6,9 +6,15 @@
 ARG BUILD_IMAGE=maven:3.9.12-eclipse-temurin-21
 FROM ${BUILD_IMAGE} AS build
 WORKDIR /src
-COPY pom.xml .
+COPY pom.xml mirror.xml ./
 COPY src src
-RUN mvn -B -q package && cp target/app.jar /app.jar
+# Maven Central answers 429 to a runner whose address others have used a lot, for ten minutes
+# and more (2026-12-28). Try it twice, and then fetch the same files from the mirror.
+RUN for settings in "" "" "-U -s mirror.xml" "-U -s mirror.xml"; do \
+      mvn -B -q $settings package && break; \
+      echo "Maven failed (settings: ${settings:-its own})"; sleep 20; \
+    done; \
+    cp target/app.jar /app.jar
 
 FROM eclipse-temurin:21.0.13.1_2-jre-alpine AS hard
 WORKDIR /app

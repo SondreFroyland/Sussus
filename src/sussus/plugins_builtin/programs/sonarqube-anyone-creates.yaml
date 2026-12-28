@@ -1,0 +1,51 @@
+id: sonarqube-anyone-creates
+program: SonarQube
+name: Anyone can change things in SonarQube
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N
+cwe: [CWE-306, CWE-269]
+description: >-
+  SonarQube asks for no login, and it gives visitors rights that count for the whole server, such as
+  creating projects or sending in analyses. A false analysis can replace the results of a project
+  and hide weaknesses in its code. Anyone can also read the public projects, with their source code
+  and the weaknesses found in them. Versions before 8.6 start like this, and a server that was
+  upgraded from one of them stays so until someone changes it.
+remediation: >-
+  Turn on "Force user authentication" under Administration, Configuration, General Settings,
+  Security. Also remove every right from the group Anyone, under Administration, Security, Global
+  Permissions. Newer versions, such as 26.12, no longer have that group.
+references:
+  - https://docs.sonarsource.com/sonarqube-server/9.9/instance-administration/security.md
+nb:
+  name: Hvem som helst kan endre ting i SonarQube
+  description: >-
+    SonarQube ber ikke om innlogging, og gir besøkende rettigheter som gjelder hele serveren, for
+    eksempel å opprette prosjekter eller sende inn analyser. En falsk analyse kan erstatte
+    resultatene til et prosjekt og skjule svakheter i koden. Hvem som helst kan også lese de
+    offentlige prosjektene, med kildekoden og svakhetene som er funnet i dem. Versjoner før 8.6
+    starter slik, og en server som er oppgradert fra en av dem, forblir slik til noen endrer det.
+  remediation: >-
+    Slå på "Force user authentication" under Administration, Configuration, General Settings,
+    Security. Fjern også alle rettigheter fra gruppen Anyone, under Administration, Security, Global
+    Permissions. Nyere versjoner, som 26.12, har ikke lenger den gruppen.
+access: open
+summary: SonarQube gives rights for the whole server to a visitor who is not logged in.
+ask: [/api/authentication/validate, /api/users/current]
+# The first says whether a login is demanded. It is asked first, because the second answers 401
+# then, whatever rights were given. Any right in the list counts: the names depend on the edition.
+weak:
+  - all
+  - [json, valid, true]
+  - - at
+    - /api/users/current
+    - - all
+      - [status, 200]
+      - [json, isLoggedIn, false]
+      - [list, permissions.global]
+      - [not, [json, permissions.global, []]]
+safe:
+  - any
+  - [all, [status, 200], [json, valid, false]]
+  - - at
+    - /api/users/current
+    - [all, [status, 200], [json, isLoggedIn, false], [json, permissions.global, []]]

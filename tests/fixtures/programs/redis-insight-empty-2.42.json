@@ -1,0 +1,197 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.16",
+ "hostnames": [],
+ "service": {
+  "port": 5540,
+  "proto": "tcp",
+  "state": "open",
+  "name": "",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 0
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.16:5540/",
+    "status": 200,
+    "headers": [
+     [
+      "x-powered-by",
+      "Express"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "cache-control",
+      "public, max-age=0"
+     ],
+     [
+      "last-modified",
+      "Tue, 30 Jan 2024 16:22:27 GMT"
+     ],
+     [
+      "etag",
+      "W/\"2f9-18d5b2dd5b8\""
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "761"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:52:13 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iIGRpcj0ibHRyIj48aGVhZD48bWV0YSBjaGFyc2V0PSJVVEYtOCIvPjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsaW5pdGlhbC1zY2FsZT0xLHNocmluay10by1maXQ9bm8iPjx0aXRsZT5SZWRpc0luc2lnaHQ8L3RpdGxlPjxiYXNlIGhyZWY9Ii8iLz48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLnJ1bnRpbWUubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLmVsYXN0aWNWZW5kb3IubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLm1vbmFjb1ZlbmRvci5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUudXRpbGl0eVZlbmRvci5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUucmVhY3RWZW5kb3IubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLjMwNS5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUubWFpbi5taW4uanMiPjwvc2NyaXB0PjxsaW5rIGhyZWY9Ii9tYWluLmJhODljZDcyYjY1NjAwMmU3YmVlLmNzcyIgcmVsPSJzdHlsZXNoZWV0Ij48L2hlYWQ+PGJvZHk+PGRpdiBpZD0icm9vdCI+PC9kaXY+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.16:5540/favicon.ico",
+    "status": 200,
+    "headers": [
+     [
+      "x-powered-by",
+      "Express"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "accept-ranges",
+      "bytes"
+     ],
+     [
+      "cache-control",
+      "public, max-age=0"
+     ],
+     [
+      "last-modified",
+      "Tue, 30 Jan 2024 16:22:27 GMT"
+     ],
+     [
+      "etag",
+      "W/\"2f9-18d5b2dd5b8\""
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ],
+     [
+      "content-length",
+      "761"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:52:13 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iZW4iIGRpcj0ibHRyIj48aGVhZD48bWV0YSBjaGFyc2V0PSJVVEYtOCIvPjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsaW5pdGlhbC1zY2FsZT0xLHNocmluay10by1maXQ9bm8iPjx0aXRsZT5SZWRpc0luc2lnaHQ8L3RpdGxlPjxiYXNlIGhyZWY9Ii8iLz48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLnJ1bnRpbWUubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLmVsYXN0aWNWZW5kb3IubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLm1vbmFjb1ZlbmRvci5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUudXRpbGl0eVZlbmRvci5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUucmVhY3RWZW5kb3IubWluLmpzIj48L3NjcmlwdD48c2NyaXB0IGRlZmVyPSJkZWZlciIgc3JjPSIvanMvYnVuZGxlLjMwNS5taW4uanMiPjwvc2NyaXB0PjxzY3JpcHQgZGVmZXI9ImRlZmVyIiBzcmM9Ii9qcy9idW5kbGUubWFpbi5taW4uanMiPjwvc2NyaXB0PjxsaW5rIGhyZWY9Ii9tYWluLmJhODljZDcyYjY1NjAwMmU3YmVlLmNzcyIgcmVsPSJzdHlsZXNoZWV0Ij48L2hlYWQ+PGJvZHk+PGRpdiBpZD0icm9vdCI+PC9kaXY+PC9ib2R5PjwvaHRtbD4=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/databases",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "redis-insight-databases",
+   "response": {
+    "url": "http://172.18.0.16:5540/api/databases",
+    "status": 200,
+    "headers": [
+     [
+      "x-powered-by",
+      "Express"
+     ],
+     [
+      "access-control-allow-origin",
+      "*"
+     ],
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "2"
+     ],
+     [
+      "etag",
+      "W/\"2-l9Fw4VUO7kr8CvBlt4zaMCqXZ0w\""
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 11:52:13 GMT"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "W10=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Redis Insight",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "redis-insight-databases": "safe",
+    "redis-insight-no-login": "open"
+   }
+  },
+  "note": "Redis Insight 2.42.0 as shipped: no login, nothing saved"
+ }
+}

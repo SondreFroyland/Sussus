@@ -16,10 +16,13 @@ import pytest
 
 from sussus.plugins.api import NoResult
 from sussus.plugins.loader import load_plugins
+from sussus.plugins.programs import ProgramCheck
 from sussus.plugins.replay import ReplayContext
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "plugins"
-PLUGINS = {plugin.meta.id: plugin for plugin in load_plugins()}
+# The checks of one web program each have recordings of their own, of that program and
+# web-product together: test_program_recordings.py.
+PLUGINS = {p.meta.id: p for p in load_plugins() if not isinstance(p, ProgramCheck)}
 RECORDINGS = sorted(FIXTURES.glob("*/*.json"))
 DATA = {path: json.loads(path.read_text(encoding="utf-8")) for path in RECORDINGS}
 
@@ -58,5 +61,10 @@ async def test_replay(path: Path) -> None:
     assert len(observations) == expect["observations"], expect.get("note", "")
     if "contains" in expect:
         assert any(expect["contains"] in o.summary for o in observations)
+    if "component" in expect:
+        parts = [o.component for o in observations if o.component is not None]
+        assert [[c.name, c.version, c.edition, c.seen_at] for c in parts] == [expect["component"]]
+    seen = [[c.name, c.version, c.display_name] for o in observations for c in o.parts]
+    assert seen == expect.get("parts", [])
     for observation in observations:
         assert observation.summary and observation.confidence

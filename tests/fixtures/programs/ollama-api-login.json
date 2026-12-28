@@ -1,0 +1,196 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.11",
+ "hostnames": [],
+ "service": {
+  "port": 81,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "nginx",
+  "version": "1.31.11",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 200 OK Server: nginx/1.31.11",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:f5:nginx:1.31.11:*:*:*:*:*:*:*",
+   "cpe:2.3:a:nginx:nginx:1.31.11:*:*:*:*:*:*:*",
+   "cpe:2.3:a:igor_sysoev:nginx:1.31.11:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:81/",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "17"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "T2xsYW1hIGlzIHJ1bm5pbmc=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:81/favicon.ico",
+    "status": 401,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "180"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"x\""
+     ]
+    ],
+    "body": "PGh0bWw+DQo8aGVhZD48dGl0bGU+NDAxIEF1dGhvcml6YXRpb24gUmVxdWlyZWQ8L3RpdGxlPjwvaGVhZD4NCjxib2R5Pg0KPGNlbnRlcj48aDE+NDAxIEF1dGhvcml6YXRpb24gUmVxdWlyZWQ8L2gxPjwvY2VudGVyPg0KPGhyPjxjZW50ZXI+bmdpbngvMS4zMS4xMTwvY2VudGVyPg0KPC9ib2R5Pg0KPC9odG1sPg0K",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/api/version",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.11:81/api/version",
+    "status": 200,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:53 GMT"
+     ],
+     [
+      "content-type",
+      "application/json; charset=utf-8"
+     ],
+     [
+      "content-length",
+      "21"
+     ],
+     [
+      "connection",
+      "close"
+     ]
+    ],
+    "body": "eyJ2ZXJzaW9uIjoiMC40MC4yNiJ9",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "HEAD",
+   "path": "/api/tags",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "ollama-no-login",
+   "response": {
+    "url": "http://172.18.0.11:81/api/tags",
+    "status": 401,
+    "headers": [
+     [
+      "server",
+      "nginx/1.31.11"
+     ],
+     [
+      "date",
+      "Sun, 27 Dec 2026 08:24:53 GMT"
+     ],
+     [
+      "content-type",
+      "text/html"
+     ],
+     [
+      "content-length",
+      "180"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "www-authenticate",
+      "Basic realm=\"x\""
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Ollama",
+     "0.40.26"
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "ollama-no-login": "cannot_tell"
+   }
+  },
+  "note": "Ollama 0.40.26 behind nginx, which lets / and /api/version through and asks for a login for the rest"
+ }
+}

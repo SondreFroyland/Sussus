@@ -43,6 +43,7 @@ from sussus.report.i18n import (
     change_label,
     confidence_label,
     format_count,
+    format_date,
     format_datetime,
     format_number,
     format_percent,
@@ -54,8 +55,10 @@ from sussus.report.i18n import (
     t,
     verdict_reason_text,
 )
-from sussus.report.model import Lang, ReportData, ReportFinding
+from sussus.report.model import Lang, ReportData, ReportFinding, with_product
 from sussus.report.packages import keeps_article, package_summaries
+from sussus.report.programs import place, program_rows
+from sussus.report.since import SinceScan
 from sussus.report.verdict import had_no_database
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
@@ -65,7 +68,8 @@ from sussus.ssh.checks import (
     WORLD_WRITABLE_PLUGIN_ID,
 )
 from sussus.ssh.inventory import LOGGED_IN, not_matched
-from sussus.store.db import TriageRecord
+from sussus.store.db import TriageRecord, decision_on
+from sussus.watch import text as watch_text
 from sussus.web.urls import AUDITED_SKIPS
 
 # Report order (priority.sort_key): unrated sorts just below a High with CVSS 7.0
@@ -174,6 +178,7 @@ def render_html(report: ReportData) -> str:
         ],
         "findings": [_finding(lang, f) for f in report.findings],
         **_package_views(report),
+        **_program_views(report),
         "suppressed": [_finding(lang, f) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
@@ -192,6 +197,8 @@ def render_html(report: ReportData) -> str:
         "ssh_windows_eol": any(r["windows_read"] and r["judged"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
+        "since": _since(report),
+        "verdict_since": _verdict_since(report),
         "changes": None if report.diff is None else _changes(report, report.diff),
         "appendix": _appendix(report),
         "footer": t(
@@ -229,6 +236,13 @@ def _check_names(info: dict[str, Any]) -> dict[str, str]:
             if isinstance(check, dict) and "id" in check:
                 names[str(check["id"])] = str(check.get("name", ""))
     return names
+
+
+def _program_of(info: dict[str, Any], check_id: str) -> str:
+    """The web program a check is about, as the scan stored it; "" for any other check."""
+    checks = info.get("checks")
+    listed = (c for c in checks if isinstance(c, dict)) if isinstance(checks, list) else ()
+    return next((str(c.get("program", "")) for c in listed if c.get("id") == check_id), "")
 
 
 def _check_label(names: dict[str, str], plugin_id: str) -> str:
@@ -329,6 +343,9 @@ def _risk_statement(report: ReportData) -> list[str]:
         possible = sum(1 for f in findings if f.confidence is Confidence.POSSIBLE)
         if possible:
             sentences.append(t(lang, "risk_possible", n=possible))
+    if report.since is not None and report.since.found:
+        programs, exploited = watch_text.tally(report.since.found)
+        sentences.append(t(lang, "risk_since", n=programs, exploited=exploited))
     if report.suppressed:
         sentences.append(
             t(
@@ -415,11 +432,20 @@ def _checks(report: ReportData) -> dict[str, Any]:
     enabled = info.get("checks_enabled")
     if enabled is False:
         return {"text": t(lang, "checks_disabled"), "items": []}
-    names = _check_names(info)
+    # The checks of one web program each are listed for the programs that were found.
+    found = {seen.program for seen in report.programs}
+    names = {
+        key: name
+        for key, name in _check_names(info).items()
+        if not (program := _program_of(info, key)) or program in found
+    }
     if enabled is None and not names:
         return {"text": t(lang, "checks_unknown"), "items": []}
     items = [{"id": key, "name": value} for key, value in sorted(names.items())]
-    return {"text": t(lang, "checks_loaded", n=len(items)), "items": items}
+    text = t(lang, "checks_loaded", n=len(items))
+    if left := len(_check_names(info)) - len(items):
+        text += " " + t(lang, "checks_of_programs", n=left)
+    return {"text": text, "items": items}
 
 
 def _gaps(report: ReportData) -> dict[str, Any]:
@@ -667,6 +693,60 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     return rows
 
 
+def _folded_label(lang: Lang, items: list[ReportFinding]) -> str:
+    f = items[0].finding
+    if f.matched is None:
+        return t(lang, "pkg_folded", n=len(items), host=f.host)
+    name = f"{f.matched.name} {f.matched.version}"
+    return t(lang, "prog_folded", n=len(items), name=name, where=_where(f))
+
+
+def _program_views(report: ReportData) -> dict[str, Any]:
+    """One row per program that was recognised or whose version matches known
+    vulnerabilities (``report/programs.py``), and the line under the summary tiles."""
+    lang = report.lang
+    rows, summaries = [], []
+    for r in program_rows(report):
+        names = [site or t(lang, "prog_by_address") for site in r.sites]
+        only = [site or t(lang, "prog_by_address") for site in r.access_sites]
+        row: dict[str, Any] = {
+            "name": f"{r.name} {r.version}".strip(),
+            "where": _target(r.host, r.port, r.proto),
+            "sites": ", ".join(names) if any(r.sites) else "",
+            "access": t(lang, f"access_{r.access}") if r.access else "",
+            "access_sites": ", ".join(only) if len(only) < len(names) else "",
+            "accepted": r.accepted,
+            "weak": [{"anchor": f"f-{i.finding.id}", "name": i.name} for i in r.weak],
+            "matches": 0,
+            "compared": r.compared,
+            "suppressed": t(lang, "prog_suppressed", n=r.suppressed) if r.suppressed else "",
+        }
+        if (s := r.summary) is not None:
+            summaries.append(s)
+            row |= {
+                "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
+                "kev": s.kev,
+                "epss_high": s.epss_high,
+                "highest": severity_label(lang, s.highest or Severity.UNRATED),
+                "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
+                "clean": t(lang, "prog_after", version=s.clean_version[2:])
+                if s.clean_version.startswith("> ")
+                else s.clean_version,
+                "top": [
+                    {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
+                    for i in s.top
+                ],
+            }
+        rows.append(row)
+    matches = sum(s.matches for s in summaries)
+    return {
+        "programs": rows,
+        "program_count_note": t(lang, "prog_count_note", n=matches, m=len(summaries))
+        if summaries
+        else "",
+    }
+
+
 def _package_views(report: ReportData) -> dict[str, Any]:
     """The per-host package summaries and the findings section's open and folded
     articles (docs/report-package-summary.md)."""
@@ -675,12 +755,15 @@ def _package_views(report: ReportData) -> dict[str, Any]:
     top_ids = {item.finding.id for item in report.findings[:_TOP]}
     folding = {s.host for s in summaries}
     open_items: list[dict[str, Any]] = []
-    folded: dict[str, list[dict[str, Any]]] = {}
+    folded: dict[tuple[Any, ...], list[ReportFinding]] = {}
     for item in report.findings:
-        if item.finding.host in folding and not keeps_article(item, top_ids):
-            folded.setdefault(item.finding.host, []).append(_finding(lang, item))
-        else:
+        where: tuple[Any, ...] | None = place(item.finding)
+        if where is None and item.finding.host in folding:
+            where = (item.finding.host,)
+        if where is None or keeps_article(item, top_ids):
             open_items.append(_finding(lang, item))
+        else:
+            folded.setdefault(where, []).append(item)
     views = []
     for s in summaries:
         facts = [t(lang, "pkg_sentence", host=s.host, os=s.os or s.release, n=s.packages)]
@@ -720,8 +803,8 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         ),
         "findings_open": open_items,
         "findings_folded": [
-            {"label": t(lang, "pkg_folded", n=len(items), host=host), "findings": items}
-            for host, items in folded.items()
+            {"label": _folded_label(lang, items), "findings": [_finding(lang, i) for i in items]}
+            for items in folded.values()
         ],
     }
 
@@ -986,7 +1069,7 @@ def _web_location(f: Finding) -> str:
 
 
 def _where(f: Finding) -> str:
-    return _web_location(f) or _target(f.host, f.port, f.proto)
+    return _web_location(f) or _target(f.host, f.port, f.proto) + f.only_at
 
 
 def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
@@ -1002,6 +1085,56 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
         "priority": _priority_text(lang, item.priority),
         "suppressed": "" if item.triage is None else t(lang, "triage_suppressed_badge"),
     }
+
+
+_STEP_CSS = {"exploited": "sev-critical", "serious": "sev-high", "listed": "sev-unrated"}
+
+
+def since_rows(since: SinceScan, lang: Lang) -> list[dict[str, Any]]:
+    """What became known after the scan, for the report and the scan page. Last those that
+    have been accepted."""
+    rows = watch_text.table(since.found, lang)
+    for one, decision in since.accepted:
+        for row in watch_text.table([one], lang):
+            row["notes"].append(t(lang, "since_accepted", reason=decision.reason))
+            rows.append(row)
+    return rows
+
+
+def since_elsewhere(since: SinceScan, lang: Lang) -> list[str]:
+    """What stands with newer and older scans of the same hosts, one sentence each."""
+    out = [t(lang, "since_newer", n=len(since.newer))] if since.newer else []
+    return out + [
+        t(
+            lang,
+            "since_older",
+            n=len(watch_text.lines(one.found)),
+            date=format_date(lang, one.started.date()),
+        )
+        for one in since.older
+    ]
+
+
+def _since(report: ReportData) -> dict[str, Any] | None:
+    """What became known after the scan: one row per program and host, worst first."""
+    lang, since = report.lang, report.since
+    if since is None or not (since.found or since.accepted):
+        return None
+    rows = since_rows(since, lang)
+    intro = t(lang, "since_intro", date=format_date(lang, since.compared_at.date()))
+    intro = " ".join([intro, *since_elsewhere(since, lang)])
+    return {"intro": intro, "rows": [row | {"css": _STEP_CSS[row["step"]]} for row in rows]}
+
+
+def _verdict_since(report: ReportData) -> str:
+    lang, since = report.lang, report.since
+    if since is None:
+        return ""
+    parts = []
+    if len(since.newer) < len(report.hosts) or since.found or since.accepted:
+        day = format_date(lang, since.compared_at.date())
+        parts.append(t(lang, "verdict_since", date=day))
+    return " ".join([*parts, *since_elsewhere(since, lang)])
 
 
 def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
@@ -1024,14 +1157,18 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
             rows.append(
                 {
                     "target": _where(f),
-                    "title": names.get(f.id) or report.check_names.get(f.plugin_id, f.title),
+                    "title": names.get(f.id)
+                    or with_product(f, report.check_names.get(f.plugin_id, f.title)),
                     "severity": severity_label(lang, f.severity),
                     "css": _SEVERITY_CSS[f.severity],
                     "priority": _priority_text(lang, priority(f)),
                     "was": was,
                     "reason": reason,
                     "detail": entry.detail,
-                    "suppressed": badge if f.id in report.triage else "",
+                    "told": t(lang, "diff_told", date=format_date(lang, entry.told.date()))
+                    if entry.told
+                    else "",
+                    "suppressed": badge if decision_on(f, report.triage) else "",
                 }
             )
         groups.append(
@@ -1040,7 +1177,8 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                 "css": f"change-{change.value}",
                 "count": len(entries),
                 "rows": rows,
-                "show_reason": change in (Change.CLOSED, Change.NOT_RETESTED),
+                "show_reason": change in (Change.CLOSED, Change.NOT_RETESTED)
+                or any(row["reason"] for row in rows),
             }
         )
     return {

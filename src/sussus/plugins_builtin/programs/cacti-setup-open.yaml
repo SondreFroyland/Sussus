@@ -1,0 +1,39 @@
+id: cacti-setup-open
+program: Cacti
+name: Cacti's set-up looks unfinished
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-1188, CWE-1392]
+description: >-
+  Cacti still sends visitors to its installer, so its set-up was most likely never finished. It
+  starts with a published administrator name and password, and has you choose a new password when
+  you first log in. Until someone has, anyone can log in with them, finish the set-up and have Cacti
+  run commands on the server. Sussus does not try passwords, so check this yourself. Cacti does the
+  same after an upgrade that was not finished. The passwords are then your own.
+remediation: >-
+  Log in, choose a new password and finish the installer. If Cacti is not in use, remove it.
+references:
+  - https://docs.cacti.net/General-Installing-Instructions.md
+  - https://docs.cacti.net/Data-Input-Methods.md
+nb:
+  name: Oppsettet av Cacti ser ikke ut til å være fullført
+  description: >-
+    Cacti sender fortsatt besøkende til installasjonsprogrammet, så oppsettet ble trolig aldri
+    fullført. Det starter med et offentlig kjent administratornavn og passord, og ber deg velge et
+    nytt passord når du logger inn første gang. Til noen har gjort det, kan hvem som helst logge inn
+    med dem, fullføre oppsettet og få Cacti til å kjøre kommandoer på serveren. Sussus prøver ikke
+    passord, så dette må du sjekke selv. Cacti gjør det samme etter en oppgradering som ikke ble
+    fullført. Da er passordene dine egne.
+  remediation: >-
+    Logg inn, velg et nytt passord og fullfør installasjonsprogrammet. Fjern Cacti hvis det ikke er
+    i bruk.
+access: setup
+summary: Cacti sent the visitor to its installer.
+weak: [redirect, '/install/(\?|$)']
+# Its login page, whatever the language. Cacti looks at the set-up before it shows one.
+safe:
+  - all
+  - [status, 200]
+  - [has, body, "<body class='loginBody'"]
+  - [has, body, "name='login_username'"]
+confidence: probable

@@ -1,0 +1,33 @@
+id: sonarqube-no-login
+program: SonarQube
+name: SonarQube asks for no login
+severity: high
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+cwe: [CWE-306]
+description: >-
+  "Force user authentication" is off in SonarQube. Anyone can read the public projects in it, with
+  their source code and the weaknesses found in them. New projects are public unless something else
+  was chosen. Versions before 8.6 start like this, and a server that was upgraded from one of them
+  stays so until someone changes it.
+remediation: >-
+  Turn on "Force user authentication" under Administration, Configuration, General Settings,
+  Security. If SonarQube is meant to be open, set every project that is not to private.
+references:
+  - https://docs.sonarsource.com/sonarqube-server/9.9/instance-administration/security.md
+nb:
+  name: SonarQube ber ikke om innlogging
+  description: >-
+    "Force user authentication" er av i SonarQube. Hvem som helst kan lese de offentlige prosjektene
+    i den, med kildekoden og svakhetene som er funnet i dem. Nye prosjekter er offentlige hvis ikke
+    noe annet er valgt. Versjoner før 8.6 starter slik, og en server som er oppgradert fra en av
+    dem, forblir slik til noen endrer det.
+  remediation: >-
+    Slå på "Force user authentication" under Administration, Configuration, General Settings,
+    Security. Er det meningen at SonarQube skal være åpen, setter du alle prosjekter som ikke skal
+    være det, til private.
+access: open
+summary: SonarQube accepts a visitor who is not logged in.
+ask: /api/authentication/validate
+weak: [all, [status, 200], [json, valid, true]]
+safe: [all, [status, 200], [json, valid, false]]
+unless: [sonarqube-anyone-creates]

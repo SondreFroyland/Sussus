@@ -1,0 +1,272 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.2",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "2.4.59",
+  "extra_info": "",
+  "os_hint": "Debian",
+  "banner": "HTTP/1.0 404 Not Found Server: Apache/2.4.59 (Debian)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:2.4.59:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.2/",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:44:37 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.59 (Debian)"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.2.20"
+     ],
+     [
+      "cache-control",
+      "must-revalidate, no-cache, private"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "expires",
+      "Sun, 19 Nov 1978 05:00:00 GMT"
+     ],
+     [
+      "x-generator",
+      "Drupal 10 (https://www.drupal.org)"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=UTF-8"
+     ]
+    ],
+    "body": "Tm8gcm91dGUgZm91bmQgZm9yICJHRVQgaHR0cDovLzE3Mi4xOC4wLjIvIg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.2/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:44:37 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.59 (Debian)"
+     ],
+     [
+      "content-length",
+      "272"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=iso-8859-1"
+     ]
+    ],
+    "body": "PCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj4KPGh0bWw+PGhlYWQ+Cjx0aXRsZT40MDQgTm90IEZvdW5kPC90aXRsZT4KPC9oZWFkPjxib2R5Pgo8aDE+Tm90IEZvdW5kPC9oMT4KPHA+VGhlIHJlcXVlc3RlZCBVUkwgd2FzIG5vdCBmb3VuZCBvbiB0aGlzIHNlcnZlci48L3A+Cjxocj4KPGFkZHJlc3M+QXBhY2hlLzIuNC41OSAoRGViaWFuKSBTZXJ2ZXIgYXQgMTcyLjE4LjAuMiBQb3J0IDgwPC9hZGRyZXNzPgo8L2JvZHk+PC9odG1sPgo=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/user/register",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "drupal-registration-open",
+   "response": {
+    "url": "http://172.18.0.2/user/register",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:44:37 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.59 (Debian)"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.2.20"
+     ],
+     [
+      "cache-control",
+      "must-revalidate, no-cache, private"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "expires",
+      "Sun, 19 Nov 1978 05:00:00 GMT"
+     ],
+     [
+      "x-generator",
+      "Drupal 10 (https://www.drupal.org)"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=UTF-8"
+     ]
+    ],
+    "body": "Tm8gcm91dGUgZm91bmQgZm9yICJHRVQgaHR0cDovLzE3Mi4xOC4wLjIvdXNlci9yZWdpc3RlciI=",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/index.php/user/register",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "drupal-registration-open",
+   "response": {
+    "url": "http://172.18.0.2/index.php/user/register",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Mon, 28 Dec 2026 14:44:37 GMT"
+     ],
+     [
+      "server",
+      "Apache/2.4.59 (Debian)"
+     ],
+     [
+      "x-powered-by",
+      "PHP/8.2.20"
+     ],
+     [
+      "cache-control",
+      "must-revalidate, no-cache, private"
+     ],
+     [
+      "content-language",
+      "en"
+     ],
+     [
+      "x-content-type-options",
+      "nosniff"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "expires",
+      "Sun, 19 Nov 1978 05:00:00 GMT"
+     ],
+     [
+      "x-generator",
+      "Drupal 10 (https://www.drupal.org)"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "content-type",
+      "text/plain; charset=UTF-8"
+     ]
+    ],
+    "body": "Tm8gcm91dGUgZm91bmQgZm9yICJHRVQgaHR0cDovLzE3Mi4xOC4wLjIvaW5kZXgucGhwL3VzZXIvcmVnaXN0ZXIi",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "Drupal",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "drupal-setup-open": "cannot_tell",
+    "drupal-registration-open": "cannot_tell"
+   }
+  },
+  "note": "Drupal 10.1.8 with SQLite, whose installer was left at its last page, \"Configure site\", before the administrator was made; profile Minimal."
+ }
+}

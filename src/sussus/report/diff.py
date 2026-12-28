@@ -37,8 +37,10 @@ brackets):
    -> not re-tested [``host_incomplete``].
 4. ``f.port`` is set and no longer among the host's services:
    - the newer scan certainly probed that port -> closed [``port_closed``].
-     It did when its port list is explicit and contains the port, or when both
-     scans used the same port list *and* scanned the host with the same engine
+     It did when its port list contains the port. The numbers that "top-N" and
+     "+checks" stood for are kept with the scan (``port_numbers``) and decide. Only
+     when the newer scan kept none and its list has no "+checks" is it enough that
+     both scans used the same port list *and* scanned the host with the same engine
      (the older scan found the port, so it was on that list). The engine is
      the one recorded per host: a resumed scan can switch engines;
    - otherwise -> not re-tested [``port_not_in_scan``].
@@ -46,6 +48,28 @@ brackets):
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
    spoke another protocol to the port (the connect engine recognises TLS only
    on conventional HTTP and HTTPS ports), so their silence proves nothing.
+P. ``f.sites`` is set: a weakness of a recognised web program at the address or the names
+   it lists (docs/web-weaknesses.md, section 7). A finding of the newer scan by the same
+   check, on the same port and at one of those names, is the same weakness, whatever its id
+   -> unchanged; but new when it lists a name that the older scan did not have it at
+   [``weak_at_new_name``]: two servers of one program can share a finding, and the second
+   one that opens must not go unseen. Otherwise what the newer scan saw at each of the
+   names decides, and nothing else (``ScanSnapshot.programs``). It is closed only when
+   every one of them says so:
+   - the same check gave its safe answer [``check_ran``]; or
+   - the program's login covers every path (``ProgramSeen.login_covers_all`` of the
+     older scan), and the start page now answers 401 in the words with which that program
+     refuses (the check is in ``login_covers_all`` of the newer record too)
+     [``login_required``]: nothing names the program any more, but that is what turning
+     the login on does. The 401 of a proxy says nothing about what is behind it.
+   The first name that does not is why it is not re-tested:
+   - ``web-product``, which looks at the names, did not run to its end or got no answer
+     -> [``check_not_run``];
+   - the service was not asked by that name -> [``site_not_asked``];
+   - the program was not recognised there -> [``program_not_seen``]:
+     another program, or a proxy that guards the pages and may leave the API open;
+   - the check could not tell, or does not apply now (another version, or another
+     check reports it) -> [``check_not_run``].
 6. A check run for ``(f.host, f.proto, f.port, f.plugin_id)`` with status
    ``ran`` exists in the newer scan, and, when ``f.via`` is set, also one for
    ``f.via`` on the same service -> closed [``check_ran``]. Exceptions, which
@@ -56,14 +80,21 @@ brackets):
    - version matching and end-of-life (no ``via``) only looked when the newer
      scan saw a version for the service (a versioned CPE);
    - version matching and end-of-life on a component (``via`` set) only looked
-     when check ``f.via`` reported something on that service in the newer scan.
+     when the newer scan read a version of the same product (``f.component``) on
+     that service, whichever check read it (``ScanSnapshot.components``). With two
+     sites of the product on the port, the check must have read both versions. A
+     program that is recognised but no longer tells its version (someone blocked
+     the path it is read from) has every match "not re-tested", and so does one
+     that another program replaced on the port: Sussus cannot tell that from a
+     hidden one. A finding of a scan made before schema 7 has no product: then
+     check ``f.via`` must have reported something on that service.
      A check hands over its component only with an observation: the infra
      checks (``couchdb-no-auth`` and the like) read the version and report
      nothing once authentication is fixed, and ``web-app-versions`` reports
      nothing once a generator tag or ``X-Powered-By`` header is hidden, so
      their silence says nothing about the version. A via finding without a
-     component (a version that could not be read this time) still closes the
-     match; that gap is accepted. The exception is ``web-js-libraries``
+     component (a version that could not be read this time) still closes such an
+     older match; that gap is accepted. The exception is ``web-js-libraries``
      (``_SILENCE_MEANS_GONE``): when it ran and reported nothing, a start page
      that answered 200 loads no library it recognises (in the up to eight
      scripts it fetches), so a library removed from the site closes its
@@ -137,18 +168,20 @@ the newer scan are new.
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Confidence, Finding
+from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding, ProgramSeen
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
+    NO_UPDATE_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
     UPSTREAM_PLUGIN_ID,
@@ -162,10 +195,11 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_host import can_be_build, same_windows
+from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
-from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
 from sussus.web.intrusive import COMMAND, SQLI, SSRF, SSTI
 from sussus.web.probes import INCLUSION, TRAVERSAL
 
@@ -182,9 +216,13 @@ class DiffEntry:
     change: Change
     # The newer scan's copy for new/unchanged, the older scan's for closed/not re-tested.
     finding: Finding
-    reason: str = ""  # reason code for closed / not re-tested (see the module docstring)
+    # Reason code for closed / not re-tested, and for a weakness that is new at one more
+    # name (see the module docstring).
+    reason: str = ""
     detail: str = ""
-    previous: Finding | None = None  # unchanged: the older scan's copy
+    previous: Finding | None = None  # unchanged, or new at one more name: the older copy
+    # New, and told already: ``sussus watch`` found it between the scans.
+    told: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +240,12 @@ class ScanSnapshot:
     web_pages: dict[str, frozenset[str]] = field(default_factory=dict)
     # The SSH stage's host records (with what matching did), by host address.
     ssh_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The products the checks recognised, with the versions read (schema 7).
+    components: list[ComponentSeen] = field(default_factory=list)
+    # What each web service showed under each name, and the checks of it (schema 8).
+    programs: list[ProgramSeen] = field(default_factory=list)
+    # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9)
+    told: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -222,6 +266,9 @@ class ScanSnapshot:
                 for t in store.web_targets(scan_id)
             },
             ssh_hosts={str(r.get("host")): r for r in store.ssh_hosts(scan_id)},
+            components=store.components(scan_id),
+            programs=store.programs(scan_id),
+            told=store.watch_told(),
         )
 
 
@@ -254,6 +301,15 @@ _WINDOWS_VIA = WINDOWS_VIA_PLUGIN_ID
 _SILENCE_MEANS_GONE = frozenset({"web-js-libraries"})
 
 
+def _told(finding: Finding, old: ScanSnapshot, new: ScanSnapshot) -> datetime | None:
+    try:
+        first, last = (datetime.fromisoformat(scan.scan.started_at) for scan in (old, new))
+        told = (datetime.fromisoformat(one) for one in new.told.get(finding.id, ()))
+        return next((one for one in told if first <= one < last), None)
+    except (TypeError, ValueError):  # a date that is none
+        return None
+
+
 def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     """Compare ``old`` with ``new`` by stable finding id. Entries are sorted by
     change (new, closed, not re-tested, unchanged), then by priority."""
@@ -266,33 +322,45 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
 
-    # Windows end of life: from the network in one scan, from a login in the other.
-    windows_eol = [
-        f
-        for fid, f in old_by_id.items()
-        if f.plugin_id == WINDOWS_EOL_PLUGIN_ID and fid not in new_by_id
-    ]
-    paired: set[str] = set()
-
     entries: list[DiffEntry] = []
+    continued = set(old_by_id) & set(new_by_id)
     for fid, finding in new_by_id.items():
-        previous = old_by_id.get(fid)
-        if previous is None and finding.plugin_id == WINDOWS_EOL_PLUGIN_ID:
-            previous = next(
-                (f for f in windows_eol if f.host == finding.host and same_windows(f, finding)),
-                None,  # another release, not another view of the same
-            )
-            if previous is not None:
-                paired.add(previous.id)
-        if previous is not None:
-            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
+        left = [f for f in old.findings if f.id not in continued]
+        same = [f for f in left if _same_weakness(f, finding)]
+        eol = [f for f in left if _same_end_of_life(f, finding)]
+        previous = old_by_id.get(fid) or next(iter(same or eol), None)
+        if previous is None:
+            entries.append(DiffEntry(Change.NEW, finding, told=_told(finding, old, new)))
+            continue
+        continued |= {previous.id, *(f.id for f in same)}
+        before = {site for f in (previous, *same) for site in f.sites}
+        added = [site or "by address" for site in finding.sites if site not in before]
+        if added:
+            reason = "weak_at_new_name"
+            entries.append(DiffEntry(Change.NEW, finding, reason, ", ".join(added), previous))
         else:
-            entries.append(DiffEntry(Change.NEW, finding))
+            entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
-        if fid not in new_by_id and fid not in paired:
+        if fid not in continued:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _same_weakness(f: Finding, g: Finding) -> bool:
+    """One weakness of a web program that two scans tell by different names of the host."""
+    return (f.host, f.proto, f.port, f.plugin_id) == (
+        *(g.host, g.proto, g.port, g.plugin_id),
+    ) and bool(set(f.sites) & set(g.sites))
+
+
+def _same_end_of_life(f: Finding, g: Finding) -> bool:
+    """One Windows out of support, told by the network in one scan and by a login in the other."""
+    return (
+        f.plugin_id == g.plugin_id == WINDOWS_EOL_PLUGIN_ID
+        and f.host == g.host
+        and same_windows(f, g)
+    )
 
 
 def _gone(
@@ -328,7 +396,7 @@ def _gone(
         if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
             return not_retested("support_not_judged", release)
     if f.port is not None and (f.proto, f.port) not in {(s.proto, s.port) for s in host.services}:
-        if _certainly_probed(f, old, new, host):
+        if certainly_probed(f, old, new, host):
             return DiffEntry(Change.CLOSED, f, reason="port_closed")
         return not_retested("port_not_in_scan")
     if f.port is not None:
@@ -337,6 +405,8 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
+    if f.sites:
+        return _program_gone(f, old, new, runs, not_retested)
     if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
         summary = next(
             (
@@ -367,15 +437,69 @@ def _gone(
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
     if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
         # The component comes only with an observation of the via check: no
-        # finding from it means no version was matched this time (unless that
-        # silence shows the component itself is gone).
-        if f.via not in _SILENCE_MEANS_GONE and (f.host, f.proto, f.port, f.via) not in found:
-            return not_retested("check_not_run", f"{f.via}: no version reported")
+        # version of the product means none was matched this time (unless the
+        # silence of the check shows the component itself is gone).
+        if f.component and f.via != _WINDOWS_VIA:
+            place = (f.host, f.proto, f.port, f.component)
+            by_check: dict[str, list[str]] = {}
+            for c in new.components:
+                if (c.host, c.proto, c.port, c.product) == place:
+                    by_check.setdefault(c.plugin_id, []).append(c.version)
+            # Two sites on the port can show the product; one may hide its version.
+            read = any(all(versions) for versions in by_check.values())
+            missing = f"{f.via}: no version of {f.component} read"
+        else:
+            read = (f.host, f.proto, f.port, f.via) in found
+            missing = f"{f.via}: no version reported"
+        if not read and f.via not in _SILENCE_MEANS_GONE:
+            return not_retested("check_not_run", missing)
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
         if service is None or next(versioned_cpes(service), None) is None:
             return not_retested("check_not_run", "no version detected")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _program_gone(
+    f: Finding,
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+    runs: dict[_RunKey, CheckRun],
+    not_retested: Callable[..., DiffEntry],
+) -> DiffEntry:
+    """Rule P: a weakness of a recognised web program at one or more names of a service."""
+
+    def at(snapshot: ScanSnapshot, site: str) -> list[ProgramSeen]:
+        place = (f.host, f.proto, f.port, site)
+        return [p for p in snapshot.programs if (p.host, p.proto, p.port, p.site) == place]
+
+    looked = runs.get((f.host, f.proto, f.port, PRODUCT_CHECK))
+    reason = "check_ran"
+    for site in f.sites:
+        where = site or "by address"
+        before, now = at(old, site), at(new, site)
+        said = next((p.checks[f.plugin_id] for p in now if f.plugin_id in p.checks), None)
+        if said == Outcome.SAFE:
+            continue
+        if said is not None:
+            return not_retested("check_not_run", f"{where}: {said}")
+        if not now and (looked is None or looked.status != "ran"):
+            why = ("no run recorded",) if looked is None else (looked.status, looked.detail)
+            return not_retested("check_not_run", ": ".join(filter(None, (PRODUCT_CHECK, *why))))
+        if not now:
+            return not_retested("site_not_asked", where)
+        covers = {check for p in before for check in p.login_covers_all}
+        if f.plugin_id in covers and all(
+            p.status == 401 and not p.program and f.plugin_id in p.login_covers_all for p in now
+        ):
+            reason = "login_required"
+            continue
+        program = next((p.program for p in before if f.plugin_id in p.checks), "")
+        if any(p.program == program for p in now):
+            return not_retested("check_not_run", f"{where}: the check was not part of the new scan")
+        shows = ", ".join(p.program for p in now if p.program) or f"status {now[0].status}"
+        return not_retested("program_not_seen", f"{where}: the start page now shows {shows}")
+    return DiffEntry(Change.CLOSED, f, reason=reason)
 
 
 def _web_gone(
@@ -452,7 +576,8 @@ def _ssh_gone(
     matching = record.get("matching")
     if not isinstance(matching, dict):
         return not_retested("no_database", "")
-    if f.plugin_id in (PACKAGE_PLUGIN_ID, REBOOT_PLUGIN_ID) and not matching.get("data"):
+    of_packages = (PACKAGE_PLUGIN_ID, NO_UPDATE_PLUGIN_ID, REBOOT_PLUGIN_ID)
+    if f.plugin_id in of_packages and not matching.get("data"):
         return not_retested("no_database", str(matching.get("release") or ""))
     if windows:
         info = record.get("windows")
@@ -465,7 +590,7 @@ def _ssh_gone(
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
         return _upstream_gone(f, new, matching, not_retested)
-    package = finding_package(f.title) if f.plugin_id == PACKAGE_PLUGIN_ID else None
+    package = finding_package(f.title) if f.plugin_id != REBOOT_PLUGIN_ID else None
     kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
     if kernel and not matching.get("kernel"):
         return not_retested("kernel_not_matched", "")
@@ -517,7 +642,23 @@ def _service(hosts: list[Host], f: Finding) -> Service | None:
     return next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
 
 
-def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+def _port_numbers(info: dict[str, Any], engine: str) -> tuple[int, ...]:
+    """The ports that "top-N" stood for in a scan; none for a scan made before they were kept."""
+    kept = info.get("port_numbers")
+    numbers = kept.get(engine) if isinstance(kept, dict) else None
+    return _numbers(numbers) if isinstance(numbers, str) else ()
+
+
+@lru_cache(maxsize=8)
+def _numbers(text: str) -> tuple[int, ...]:
+    try:
+        return parse_ports(text).ports
+    except PlanError:
+        return ()
+
+
+def certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host: Host) -> bool:
+    """Whether the newer scan asked the port of ``f``, so that its silence means closed."""
     old_raw, new_raw = old.info.get("ports"), new.info.get("ports")
     if not isinstance(old_raw, str) or not isinstance(new_raw, str):
         return False
@@ -526,8 +667,11 @@ def _certainly_probed(f: Finding, old: ScanSnapshot, new: ScanSnapshot, new_host
     except PlanError:
         return False
     # A port list names TCP ports only: it says nothing about a UDP service.
-    if spec.top is None and f.proto == "tcp" and f.port in spec.ports:
+    numbers = _port_numbers(new.info, new_host.engine)
+    if f.proto == "tcp" and (f.port in spec.ports or f.port in numbers):
         return True
+    if f.proto == "tcp" and (numbers or spec.checks):
+        return False  # the same words can stand for another list: "+checks" follows the checks
     if old_raw.strip().lower() != new_raw.strip().lower():
         return False
     # Per host, not the scan record's engine: a resume can switch engines, and
@@ -544,7 +688,11 @@ _REASONS = {
     "port_not_in_scan": "port not certainly probed",
     "service_differs": "service seen differently",
     "check_ran": "check ran, no finding",
-    "check_not_run": "check did not run",
+    "check_not_run": "check did not run or could not tell",
+    "login_required": "the start page now asks for a login",
+    "site_not_asked": "web service not asked by that name",
+    "program_not_seen": "program no longer seen on the start page",
+    "weak_at_new_name": "seen before, but not at this name",
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
@@ -567,7 +715,7 @@ def _where(f: Finding) -> str:
     if f.port is None:
         return host
     host = f"[{host}]" if ":" in host else host
-    return f"{host}:{f.port}/{f.proto}"
+    return f"{host}:{f.port}/{f.proto}{_clean(f.only_at)}"
 
 
 def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
@@ -578,7 +726,7 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     if len(title) > _TITLE_CHARS:
         title = title[: _TITLE_CHARS - 3] + "..."
     line = f"  {rank} {f.severity.value:<8} {_where(f)}  {_clean(f.plugin_id)}  {title}"
-    if entry.change in (Change.CLOSED, Change.NOT_RETESTED):
+    if entry.reason:
         reason = _REASONS.get(entry.reason, _clean(entry.reason))
         detail = _clean(entry.detail)
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
@@ -590,7 +738,9 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
                 f" (rated by {_clean(entry.previous.severity_source)} -> "
                 f"{_clean(f.severity_source)})"
             )
-    decision = triage.get(f.id)
+    if entry.told is not None:
+        line += f"\n        found by sussus watch on {entry.told.date().isoformat()}"
+    decision = decision_on(f, triage)
     if decision is not None:
         end = "no end date" if decision.until is None else f"through {decision.until}"
         line += (
@@ -623,7 +773,7 @@ def render_diff_text(result: DiffResult, triage: Mapping[str, TriageRecord] | No
     decisions = triage or {}
     lines = [_scan_line("Old", result.old), _scan_line("New", result.new), ""]
     lines += [f"{_HEADINGS[c] + ':':<15}{len(result.of(c))}" for c in _ORDER]
-    marked = sum(1 for entry in result.entries if entry.finding.id in decisions)
+    marked = sum(1 for entry in result.entries if decision_on(entry.finding, decisions))
     if marked:
         lines += [f"{'Suppressed:':<15}{marked} (of the above, by an earlier decision)"]
     for change in _ORDER:
@@ -659,6 +809,7 @@ def diff_to_dict(
                 "host": entry.finding.host,
                 "port": entry.finding.port,
                 "proto": entry.finding.proto,
+                "sites": list(entry.finding.sites),
                 "plugin_id": entry.finding.plugin_id,
                 "title": entry.finding.title,
                 "severity": entry.finding.severity.value,
@@ -667,9 +818,10 @@ def diff_to_dict(
                 else None,
                 "reason": entry.reason,
                 "detail": entry.detail,
+                "told_at": None if entry.told is None else entry.told.isoformat(),
                 "triage": None
-                if entry.finding.id not in decisions
-                else dataclasses.asdict(decisions[entry.finding.id]),
+                if (decision := decision_on(entry.finding, decisions)) is None
+                else decision.record(),
             }
             for entry in result.entries
         ],

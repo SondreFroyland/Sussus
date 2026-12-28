@@ -156,8 +156,13 @@ class YamlPlugin(Plugin):
                 if missing is None:
                     continue
                 request = f"{probe.http.method} {path}"
+                m = self._spec.match
+                about = {n.lower() for n in (*m.missing_headers, *m.present_headers)}
+                about |= {n.lower() for n in m.header_contains}
+                # Of the others only the name: a cookie opens the program it belongs to.
                 header_text = f"HTTP {response.status}\n" + "\n".join(
-                    f"{k}: {v}" for k, v in response.headers
+                    f"{k}: {v}" if k.lower() in about - {"set-cookie"} else k
+                    for k, v in response.headers
                 )
                 excerpt, redacted = _excerpt(report.excerpt, header_text, response.body)
                 found.append(

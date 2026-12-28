@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from sussus.net import sync_client
-from sussus.net.sync_client import ALLOWED_HOSTS, SyncClient, SyncHttpError
+from sussus.net.sync_client import ALLOWED_HOSTS, SyncClient, SyncHttpError, SyncNotModified
 
 UA = "Sussus/test (vulnerability database sync)"
 ASSET = "https://github.com/CVEProject/cvelistV5/releases/download/tag/delta.zip"
@@ -555,6 +555,18 @@ def test_download_writes_the_file_and_reports_size_and_digest(tmp_path: Path) ->
     assert (result.url, result.headers["content-length"]) == (ASSET, str(len(DATA)))
     assert [path.name for path in dest.parent.iterdir()] == ["delta.zip"]
     assert "range" not in seen[0].headers
+
+
+def test_download_tells_not_modified_from_other_statuses(tmp_path: Path) -> None:
+    client, seen = make(lambda request: httpx.Response(304))
+    condition = {"If-Modified-Since": "Fri, 25 Dec 2026 18:34:02 GMT"}
+    with pytest.raises(SyncNotModified):
+        client.download(ASSET, tmp_path / "f", max_bytes=10, headers=condition)
+    assert seen[0].headers["if-modified-since"] == condition["If-Modified-Since"]
+    with pytest.raises(SyncHttpError, match="HTTP 304") as refused:  # nobody asked for that
+        client.download(ASSET, tmp_path / "f", max_bytes=10)
+    assert not isinstance(refused.value, SyncNotModified)
+    assert not list(tmp_path.iterdir())
 
 
 def test_download_follows_the_asset_redirect_and_resumes_there(tmp_path: Path) -> None:

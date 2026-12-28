@@ -1,0 +1,40 @@
+id: pgadmin-no-login
+program: pgAdmin 4
+name: pgAdmin asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  pgAdmin runs in its desktop mode, which has no login, and can be reached over the network. Anyone
+  can run commands on the server it runs on, and change the list of database servers saved in it.
+  Once the owner has typed the master password, anyone can also use the database passwords saved
+  there.
+remediation: >-
+  Run pgAdmin in server mode: set SERVER_MODE = True in config_local.py, or remove
+  PGADMIN_CONFIG_SERVER_MODE from the container's settings. If you keep its data, make a user with
+  "setup.py add-user" and the option --admin. Change the database passwords that were saved in
+  pgAdmin. Use desktop mode on 127.0.0.1 only.
+references:
+  - https://www.pgadmin.org/docs/pgadmin4/latest/server_deployment.html
+  - https://www.pgadmin.org/docs/pgadmin4/latest/user_management.html
+nb:
+  name: pgAdmin ber ikke om innlogging
+  description: >-
+    pgAdmin kjører i skrivebordsmodus, som ikke har innlogging, og kan nås over nettverket. Hvem som
+    helst kan kjøre kommandoer på serveren den kjører på, og endre listen over databaseservere som
+    er lagret i den. Når eieren har skrevet inn hovedpassordet ("master password"), kan alle også
+    bruke databasepassordene som er lagret der.
+  remediation: >-
+    Kjør pgAdmin i servermodus: sett SERVER_MODE = True i config_local.py, eller fjern
+    PGADMIN_CONFIG_SERVER_MODE fra innstillingene til containeren. Beholder du dataene, lager du en
+    bruker med "setup.py add-user" og valget --admin. Bytt databasepassordene som var lagret i
+    pgAdmin. Bruk skrivebordsmodus bare på 127.0.0.1.
+access: open
+summary: pgAdmin opened without a login.
+weak: [all, [redirect, '/browser/$'], [status, 200], [has, title, pgAdmin 4]]
+# Not the login that a proxy does for pgAdmin: older versions believe whoever names a user.
+safe:
+  - all
+  - [status, 200]
+  - [redirect, '/login(\?|/|$)']
+  - [not, [redirect, '/webserver/login']]

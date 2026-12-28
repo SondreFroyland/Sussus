@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from sussus.discovery.ports import COMMON_TCP_PORTS, resolve_ports
 from sussus.engagement.models import Limits
 from sussus.scan.plan import (
     MAX_ENUMERATED_ADDRESSES,
@@ -237,3 +238,24 @@ class TestPortRateIsSharedByTheHostsScannedAtOnce:
         assert "host timeout of 15 min" in warning
         assert port_scan_warnings(self.limits(), full, 1, False) == ()
         assert port_scan_warnings(self.limits(), parse_ports("top-1000"), 16, False) == ()
+
+
+class TestPortsOfTheChecks:
+    def test_only_a_specification_that_asks_for_them_gets_them(self) -> None:
+        spec = parse_ports("Top-1000+checks")
+        assert (spec.raw, spec.top, spec.ports) == ("top-1000+checks", 1000, ())
+        assert spec.describe() == "1000 most common TCP ports"
+        more = spec.with_check_ports([8096, 6379, 8096])
+        assert (more.top, more.ports) == (1000, (6379, 8096))
+        assert more.describe() == "1000 most common TCP ports, and every port the checks are for"
+        for exact in ("top-1000", "22,80", "1-65535"):
+            assert parse_ports(exact).with_check_ports([8096]) == parse_ports(exact)
+
+    @pytest.mark.parametrize("raw", ["22,80+checks", "+checks", "top-10+check", "top-10,80"])
+    def test_it_goes_with_a_top_n_only(self, raw: str) -> None:
+        with pytest.raises(PlanError):
+            parse_ports(raw)
+
+    def test_the_connect_engine_scans_them_after_its_own_list(self) -> None:
+        spec = parse_ports("top-3+checks").with_check_ports([80, 8096])
+        assert resolve_ports(spec) == (*COMMON_TCP_PORTS[:3], 8096)

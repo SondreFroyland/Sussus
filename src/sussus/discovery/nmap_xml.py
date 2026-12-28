@@ -94,6 +94,8 @@ _MAX_SERVICEFP: Final = 8192
 _HOST_PATH: Final = ("nmaprun", "host")
 _PORT_PATH: Final = ("nmaprun", "host", "ports", "port")
 _RUNSTATS_PATH: Final = ("nmaprun", "runstats")
+_SCANINFO_PATH: Final = ("nmaprun", "scaninfo")
+_PORT_LIST: Final = re.compile(r"[0-9][0-9,-]{0,400000}")  # "1,3-4,6-7"
 
 
 class NmapOutputError(Exception):
@@ -126,6 +128,9 @@ class NmapRun:
     hosts_up: int | None = None
     hosts_down: int | None = None
     hosts_total: int | None = None
+    # The TCP ports the run was for, as Nmap lists them: "1,3-4,6-7". The only place that
+    # says which ports --top-ports stands for.
+    tcp_ports: str = ""
 
     def host(self, address: str) -> NmapHost | None:
         for host in self.hosts:
@@ -356,6 +361,7 @@ class _RunState:
     hosts_up: int | None = None
     hosts_down: int | None = None
     hosts_total: int | None = None
+    tcp_ports: str = ""
 
     def read_runstats(self, runstats: Element) -> None:
         self.finished = True
@@ -435,6 +441,10 @@ def parse_nmap_xml(data: bytes) -> NmapRun:
             elif path == _RUNSTATS_PATH:
                 run.read_runstats(element)
                 element.clear()
+            elif path == _SCANINFO_PATH and element.get("protocol") == "tcp":
+                listed = element.get("services") or ""
+                if _PORT_LIST.fullmatch(listed):
+                    run.tcp_ports = listed
             elif len(path) == 2:
                 # <hosthint>, <taskprogress>, <output>, ...: not used.
                 element.clear()
@@ -465,6 +475,7 @@ def parse_nmap_xml(data: bytes) -> NmapRun:
         hosts_up=run.hosts_up,
         hosts_down=run.hosts_down,
         hosts_total=run.hosts_total,
+        tcp_ports=run.tcp_ports,
     )
 
 

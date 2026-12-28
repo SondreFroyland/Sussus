@@ -1,0 +1,33 @@
+id: adguard-home-no-login
+program: AdGuard Home
+name: AdGuard Home asks for no login
+severity: critical
+cvss_v31: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+cwe: [CWE-306]
+description: >-
+  AdGuard Home has no users, which turns its login off. Anyone who reaches it can see which names
+  the machines on the network look up, and can change the DNS settings, so that names lead to a
+  server of their choice.
+remediation: >-
+  Stop AdGuard Home, add a user with a bcrypt hash of a password under "users" in
+  AdGuardHome.yaml, and start it again. If a proxy asks for the login, let nothing but the proxy
+  reach AdGuard Home's own port.
+references:
+  - https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration
+nb:
+  name: AdGuard Home ber ikke om innlogging
+  description: >-
+    AdGuard Home har ingen brukere, og da er innloggingen slått av. Den som når det, kan se hvilke
+    navn maskinene på nettverket slår opp, og kan endre DNS-innstillingene, slik at navn fører til
+    en server vedkommende selv velger.
+  remediation: >-
+    Stopp AdGuard Home, legg til en bruker med en bcrypt-hash av et passord under "users" i
+    AdGuardHome.yaml, og start det igjen. Hvis en proxy står for innloggingen, må bare proxyen nå
+    porten til AdGuard Home.
+access: open
+summary: AdGuard Home gave its status to a visitor who was not logged in.
+ask: /control/status
+weak: [all, [status, 200], [field, protection_enabled]]
+# Older versions answer 403 (0.107.62 did, 0.107.70 did not). With a user, / leads to the login.
+safe: [all, [status, 401, 403], [redirect, '^/login\.html$']]
+secret: true

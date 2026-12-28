@@ -1,0 +1,178 @@
+{
+ "format": 1,
+ "plugin": "web-product",
+ "address": "172.18.0.12",
+ "hostnames": [],
+ "service": {
+  "port": 80,
+  "proto": "tcp",
+  "state": "open",
+  "name": "http",
+  "product": "Apache httpd",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "HTTP/1.1 302 Found Server: Apache",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*"
+  ],
+  "detection": "banner",
+  "confidence": 8
+ },
+ "events": [
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.12/",
+    "status": 302,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:16:07 GMT"
+     ],
+     [
+      "server",
+      "Apache"
+     ],
+     [
+      "location",
+      "install/install.php"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "headers": {},
+   "follow_redirects": false,
+   "response": {
+    "url": "http://172.18.0.12/favicon.ico",
+    "status": 404,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:16:07 GMT"
+     ],
+     [
+      "server",
+      "Apache"
+     ],
+     [
+      "content-length",
+      "0"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  },
+  {
+   "type": "http",
+   "method": "GET",
+   "path": "/status.php",
+   "headers": {},
+   "follow_redirects": false,
+   "check": "glpi-setup-open",
+   "response": {
+    "url": "http://172.18.0.12/status.php",
+    "status": 200,
+    "headers": [
+     [
+      "date",
+      "Sun, 27 Dec 2026 12:16:07 GMT"
+     ],
+     [
+      "server",
+      "Apache"
+     ],
+     [
+      "set-cookie",
+      "glpi_bc99b49ab4a2a786cbfb268ec3b1c397=removed; path=/; HttpOnly; SameSite=Strict"
+     ],
+     [
+      "expires",
+      "Mon, 26 Jul 1997 05:00:00 GMT"
+     ],
+     [
+      "cache-control",
+      "no-store, no-cache, must-revalidate"
+     ],
+     [
+      "pragma",
+      "no-cache"
+     ],
+     [
+      "x-frame-options",
+      "SAMEORIGIN"
+     ],
+     [
+      "vary",
+      "Accept-Encoding"
+     ],
+     [
+      "connection",
+      "close"
+     ],
+     [
+      "transfer-encoding",
+      "chunked"
+     ],
+     [
+      "content-type",
+      "text/html; charset=UTF-8"
+     ]
+    ],
+    "body": "CjwhRE9DVFlQRSBodG1sPgo8aHRtbCBsYW5nPSJlbiIgICAgICAgPgo8aGVhZD4KICAgPHRpdGxlPk1pc3NpbmcgY29uZmlndXJhdGlvbiAtIEdMUEk8L3RpdGxlPgoKICAgPG1ldGEgY2hhcnNldD0idXRmLTgiIC8+CgogICAgICA8bWV0YSBodHRwLWVxdWl2PSJYLVVBLUNvbXBhdGlibGUiIGNvbnRlbnQ9IklFPWVkZ2UiIC8+CgogICAgICA8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEiIC8+CgogICAgICA8bWV0YSBuYW1lPSJyb2JvdHMiIGNvbnRlbnQ9Im5vaW5kZXgsIG5vZm9sbG93IiAvPgoKICAgICAgICAKICAgPG1ldGEgcHJvcGVydHk9ImdscGk6Y3NyZl90b2tlbiIgY29udGVudD0icmVtb3ZlZCIgLz4KCiAgICAgICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgdHlwZT0idGV4dC9jc3MiIGhyZWY9Ii9wdWJsaWMvbGliL2Jhc2UubWluLmNzcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiIC8+CiAgICAgICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgdHlwZT0idGV4dC9jc3MiIGhyZWY9Ii9wdWJsaWMvbGliL2xlYWZsZXQubWluLmNzcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiIC8+CiAgICAgICAgIDxsaW5rIHJlbD0ic3R5bGVzaGVldCIgdHlwZT0idGV4dC9jc3MiIGhyZWY9Ii9wdWJsaWMvbGliL2ZsYXRwaWNrci5taW4uY3NzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIgLz4KICAgICAgICAgPGxpbmsgcmVsPSJzdHlsZXNoZWV0IiB0eXBlPSJ0ZXh0L2NzcyIgaHJlZj0iL3B1YmxpYy9saWIvZmxhdHBpY2tyL3RoZW1lcy9kYXJrLm1pbi5jc3M/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiAvPgogICAgICAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIHR5cGU9InRleHQvY3NzIiBocmVmPSIvcHVibGljL2xpYi9waG90b3N3aXBlLm1pbi5jc3M/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiAvPgogICAgICAgICA8bGluayByZWw9InN0eWxlc2hlZXQiIHR5cGU9InRleHQvY3NzIiBocmVmPSIvY3NzX2NvbXBpbGVkL2Nzc19wYWxldHRlc19hdXJvci5taW4uY3NzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIgLz4KICAgCiAgIAoKICAgPGxpbmsgcmVsPSJzaG9ydGN1dCBpY29uIiB0eXBlPSJpbWFnZXMveC1pY29uIiBocmVmPSIvcGljcy9mYXZpY29uLmljbyIgLz4KCiAgICAgICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9wdWJsaWMvbGliL2Jhc2UubWluLmpzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+PC9zY3JpcHQ+CiAgICAgICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9qcy93ZWJraXRfZml4Lm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvanMvY29tbW9uLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAKICAgICAgICAgPHNjcmlwdCB0eXBlPSJtb2R1bGUiIHNyYz0iL2pzL21vZHVsZXMvU2VhcmNoL1Jlc3VsdHNWaWV3Lm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9Im1vZHVsZSIgc3JjPSIvanMvbW9kdWxlcy9TZWFyY2gvVGFibGUubWluLmpzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+PC9zY3JpcHQ+CiAgIAogICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCI+Ci8vPCFbQ0RBVEFbCgogICAgICAgICAkKGZ1bmN0aW9uKCkgewogICAgICAgICAgICBpMThuLnNldExvY2FsZSgnZW5fR0InKTsKICAgICAgICAgfSk7CgogICAgICAgICAkLmZuLnNlbGVjdDIuZGVmYXVsdHMuc2V0KAogICAgICAgICAgICAnbGFuZ3VhZ2UnLAogICAgICAgICAgICAnZW4tR0InLAogICAgICAgICApOyAgICAgICAgICAgICQoZnVuY3Rpb24oKSB7CiAgICAgICAgICAgICAgICQuYWpheCh7CiAgICAgICAgICAgICAgICAgIHR5cGU6ICdHRVQnLAogICAgICAgICAgICAgICAgICB1cmw6ICcvZnJvbnQvbG9jYWxlLnBocD9kb21haW49Z2xwaSZ2PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAnLAogICAgICAgICAgICAgICAgICBzdWNjZXNzOiBmdW5jdGlvbihqc29uKSB7CiAgICAgICAgICAgICAgICAgICAgIGkxOG4ubG9hZEpTT04oanNvbiwgJ2dscGknKTsKICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICB9KTsKICAgICAgICAgICAgfSk7CgovL11dPgo8L3NjcmlwdD4KPC9oZWFkPgoKPGJvZHkgY2xhc3M9Imhvcml6b250YWwtbGF5b3V0Ij4KICAgICAgPGRpdiBjbGFzcz0icGFnZSI+CgogICAgICA8aGVhZGVyIGNsYXNzPSJuYXZiYXIgZC1wcmludC1ub25lIHN0aWNreS1sZy10b3Agc2hhZG93LXNtIHRvcGJhciI+CiAgICAgICAgIDxkaXYgY2xhc3M9ImNvbnRhaW5lci1mbHVpZCI+CiAgICAgICAgICAgIDxhIGhyZWY9Ii9pbmRleC5waHAiIHRpdGxlPSJIb21lIiBjbGFzcz0ibmF2YmFyLWJyYW5kIj4KICAgICAgICAgICAgICAgPHNwYW4gY2xhc3M9ImdscGktbG9nbyI+PC9zcGFuPgogICAgICAgICAgICA8L2E+CiAgICAgICAgIDwvZGl2PgogICAgICA8L2hlYWRlcj4KCiAgICAgIDxkaXYgY2xhc3M9InBhZ2Utd3JhcHBlciBtYi0wIj4KICAgICAgICAgPGRpdiBjbGFzcz0icGFnZS1ib2R5IGNvbnRhaW5lci1mbHVpZCI+CiAgICAgICAgICAgIDxtYWluIHJvbGU9Im1haW4iIGlkPSJwYWdlIiBjbGFzcz0ibGVnYWN5Ij4KPGRpdiBjbGFzcz0iY29udGFpbmVyLWZsdWlkIG1iLTQiPjxkaXYgY2xhc3M9InJvdyBqdXN0aWZ5LWNvbnRlbnQtY2VudGVyIj48ZGl2IGNsYXNzPSJjb2wteGwtNiBjb2wtbGctNyBjb2wtbWQtOSBjb2wtc20tMTIiPjxoMj5HTFBJIHNlZW1zIHRvIG5vdCBiZSBjb25maWd1cmVkIHByb3Blcmx5LjwvaDI+PHAgY2xhc3M9Im10LTIgbWItbjIgYWxlcnQgYWxlcnQtd2FybmluZyI+RGF0YWJhc2UgY29uZmlndXJhdGlvbiBmaWxlICIvdmFyL2dscGkvY29uZmlnL2NvbmZpZ19kYi5waHAiIGlzIG1pc3Npbmcgb3IgaXMgY29ycnVwdGVkLiBZb3UgaGF2ZSB0byBlaXRoZXIgcmVzdGFydCB0aGUgaW5zdGFsbCBwcm9jZXNzLCBlaXRoZXIgcmVzdG9yZSB0aGlzIGZpbGUuPGJyIC8+PGJyIC8+PGEgY2xhc3M9ImJ0biBidG4tcHJpbWFyeSIgaHJlZj0iL2luc3RhbGwvaW5zdGFsbC5waHAiPkdvIHRvIGluc3RhbGwgcGFnZTwvYT48L3A+PC9kaXY+PC9kaXY+PC9kaXY+PHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiPgovLzwhW0NEQVRBWwoKCiAgICAgICAgICAgIHZhciBDRkdfR0xQSSAgPSB7CiAgICAgICAgICAgICd1cmxfYmFzZSc6ICcnLAogICAgICAgICAgICAncm9vdF9kb2MnOiAnJywKICAgICAgICB9OwogICAgICAgICAgICB2YXIgR0xQSV9QTFVHSU5TX1BBVEggPSBbXTsKICAgICAgICAKCi8vXV0+Cjwvc2NyaXB0PgoKICAgICAgICAgICAgPC9tYWluPiAgICAgICAgICA8L2Rpdj4gICAgICAgPC9kaXY+ICAgIDwvZGl2PiAKICAgPGRpdiBjbGFzcz0iZmxvYXRpbmctYnV0dG9ucyBkLWlubGluZS1mbGV4Ij4KICAgICAgPHNwYW4gY2xhc3M9ImJ0biBidG4tc2Vjb25kYXJ5IGQtbm9uZSBtZS0xIiBpZD0iYmFja3RvdG9wIj4KICAgICAgICAgPGkgY2xhc3M9ImZhcyBmYS1hcnJvdy11cCIgdGl0bGU9IkJhY2sgdG8gdG9wIG9mIHRoZSBwYWdlIj4KICAgICAgICAgICAgPHNwYW4gY2xhc3M9InZpc3VhbGx5LWhpZGRlbiI+VG9wIG9mIHRoZSBwYWdlPC9zcGFuPgogICAgICAgICA8L2k+CiAgICAgIDwvc3Bhbj4KICAgPC9kaXY+CgogICAKICAgICAgICAgPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL3B1YmxpYy9saWIvbGVhZmxldC5taW4uanM/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIj48L3NjcmlwdD4KICAgICAgICAgPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL3B1YmxpYy9saWIvZmxhdHBpY2tyLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvanMvZmxhdHBpY2tyX2J1dHRvbnNfcGx1Z2luLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvcHVibGljL2xpYi9waG90b3N3aXBlLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvcHVibGljL2xpYi9qcXVlcnktZmlsZS11cGxvYWQubWluLmpzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+PC9zY3JpcHQ+CiAgICAgICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9qcy9maWxldXBsb2FkLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvcHVibGljL2xpYi9mdXp6eS5taW4uanM/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIj48L3NjcmlwdD4KICAgICAgICAgPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL2pzL2Z1enp5c2VhcmNoLm1pbi5qcz92PTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiPjwvc2NyaXB0PgogICAgICAgICA8c2NyaXB0IHR5cGU9InRleHQvamF2YXNjcmlwdCIgc3JjPSIvanMvZ2xwaV9kaWFsb2cubWluLmpzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+PC9zY3JpcHQ+CiAgICAgICAgIDxzY3JpcHQgdHlwZT0idGV4dC9qYXZhc2NyaXB0IiBzcmM9Ii9qcy9sb2dfZmlsdGVycy5taW4uanM/dj0wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIj48L3NjcmlwdD4KICAgICAgICAgPHNjcmlwdCB0eXBlPSJ0ZXh0L2phdmFzY3JpcHQiIHNyYz0iL2pzL21pc2MubWluLmpzP3Y9MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCI+PC9zY3JpcHQ+CiAgIAogICAKPC9ib2R5Pgo8L2h0bWw+Cg==",
+    "truncated": false,
+    "blocked_redirect": null
+   }
+  }
+ ],
+ "expect": {
+  "programs": {
+   "": [
+    [
+     "GLPI",
+     ""
+    ]
+   ]
+  },
+  "checks": {
+   "": {
+    "glpi-setup-open": "setup"
+   }
+  },
+  "note": "GLPI 10.0 as its image starts without a database."
+ }
+}

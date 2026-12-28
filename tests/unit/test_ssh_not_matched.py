@@ -7,6 +7,7 @@ The login goes through the real ``ScanRunner`` and the matching through
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,13 +24,14 @@ from sussus.report.model import LANGUAGES, Lang, build_report
 from sussus.service.scan import finalize_findings
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
+from sussus.watch.compare import compare, keep
 from tests.helpers import NOW, FakeSshConnection
 from tests.unit.test_runner_ssh import DEBIAN, FIXTURES, Harness
 from tests.unit.test_ssh_windows import recorded
 
 ADDRESS = "10.20.0.5"
-# Everything Sussus has a source for is older than what the host has installed.
-FIX = DistroFix("debian:12", "openssl", "CVE-2026-1", "DSA-1-1", "advisory", "1.0-1")
+# The host has bash 5.2.15-2 installed, so it is not missing this update.
+FIX = DistroFix("debian:12", "bash", "CVE-2026-1", "DSA-1-1", "advisory", "5.2.15-1")
 FEDORA = {
     "os-release": b'ID=fedora\nVERSION_ID=41\nPRETTY_NAME="Fedora Linux 41"\n',
     "uname": b"Linux 6.11.4-301.fc41.x86_64 x86_64\n",
@@ -202,3 +204,24 @@ async def test_a_windows_host_keeps_its_own_reason(
         assert t(lang, "ssh_windows_updates") in updates
         for code in ("no_database", "matching_not_run", "no_advisory_source", "no_advisory_data"):
             assert t(lang, f"ssh_gap_{code}") not in gaps + level + updates
+
+
+@pytest.mark.parametrize(
+    "fixed", ["5.2.15-1", "5.2.15-3"], ids=["nothing found", "an update found"]
+)
+async def test_sussus_watch_does_not_close_the_gap_of_the_scan(tmp_path: Path, fixed: str) -> None:
+    """It compares the stored packages with a database that came later. What it finds
+    counts beside the gap: only a new scan says that nothing is missing."""
+    h = await scanned(tmp_path, no_database)
+    with VulnDb(tmp_path / "later.sqlite") as db:
+        with db.transaction():
+            db.replace_distro("debian:", [replace(FIX, fixed=fixed)], {})
+        comparison = compare(h.store, db, NOW, engagement_id="LAB-2026-001")
+        with h.store.whole():
+            keep(h.store, comparison)
+    assert h.gaps() == [(ADDRESS, "ssh_not_matched", "no_database")]
+    ((level, reasons),) = h.assessment().values()
+    assert level == "somewhat_vulnerable"
+    assert ("ssh_not_matched", ("no_database",)) in reasons
+    since = ("since_scan", (NOW.date().isoformat(),))
+    assert (since in reasons) is (fixed == "5.2.15-3")

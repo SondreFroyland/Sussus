@@ -1,0 +1,61 @@
+id: cacti-guest-access
+program: Cacti
+name: Anyone can see graphs in Cacti
+severity: info
+description: >-
+  Cacti has a guest user, so its graphs can be seen without a login. They show the names of devices
+  and how the network is used. The guest user that comes with Cacti may see every graph. This can be
+  meant that way.
+remediation: >-
+  If it is not meant that way, set "Guest User" to "No User" under Configuration > Settings >
+  Authentication. It is not enough to disable the guest user itself: visitors still see the graphs.
+  If it is meant, choose under Configuration > Users which graphs the guest user may see.
+references:
+  - https://www.cacti.net/docs/User-Management.html
+  - https://www.cacti.net/docs/Settings-Auth.html
+nb:
+  name: Hvem som helst kan se grafer i Cacti
+  description: >-
+    Cacti har en gjestebruker, så grafene kan ses uten innlogging. De viser navnene på enheter og
+    hvordan nettet brukes. Gjestebrukeren som følger med Cacti, får se alle grafer. Dette kan være
+    meningen.
+  remediation: >-
+    Er det ikke meningen, setter du "Guest User" til "No User" under Configuration > Settings >
+    Authentication. Det er ikke nok å deaktivere selve gjestebrukeren: besøkende ser fortsatt
+    grafene. Er det meningen, velger du under Configuration > Users hvilke grafer gjestebrukeren får
+    se.
+access: public
+summary: Cacti shows its page of graphs to a visitor who is not logged in.
+# The start page asks for a login either way. The page of graphs does so only without a guest user.
+# Neither sign is text for people. Many installations are under /cacti/.
+ask: [/graph_view.php, /cacti/graph_view.php]
+weak:
+  - any
+  - - all
+    - [not, [redirect, '^/cacti(/|$)']]
+    - [status, 200]
+    - [has, body, "id='navigation_right' class='cactiGraphContentArea'"]
+  - - all
+    - [redirect, '^/cacti(/|$)']
+    - - at
+      - /cacti/graph_view.php
+      - - all
+        - [status, 200]
+        - [has, body, "id='navigation_right' class='cactiGraphContentArea'"]
+safe:
+  - any
+  - - all
+    - [not, [redirect, '^/cacti(/|$)']]
+    - [status, 200]
+    - [has, body, "class='loginBody'"]
+    - [has, body, "name='login_username'"]
+  - - all
+    - [redirect, '^/cacti(/|$)']
+    - - at
+      - /cacti/graph_view.php
+      - - all
+        - [status, 200]
+        - [has, body, "class='loginBody'"]
+        - [has, body, "name='login_username'"]
+unless: [cacti-setup-open]
+secret: true

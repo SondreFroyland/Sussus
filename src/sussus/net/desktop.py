@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -103,7 +104,25 @@ def task_arguments(name: str, days: Sequence[str], at: str, command: Sequence[st
     schedule = (
         ["/SC", "DAILY"] if not days else ["/SC", "WEEKLY", "/D", ",".join(_DAYS[d] for d in days)]
     )
-    return ["/Create", "/TN", name, *schedule, "/ST", at, "/TR", action]
+    # /F: a task of that name is replaced. Without it schtasks asks, and nobody sees it.
+    return ["/Create", "/F", "/TN", name, *schedule, "/ST", at, "/TR", action]
+
+
+def shell_line(words: Sequence[str]) -> str:
+    """A command as the operator can paste it into a shell on Linux."""
+    return shlex.join(words)
+
+
+def windows_line(words: Sequence[str]) -> str:
+    """A Windows command for the WSL shell that shows it, and for ``cmd.exe``: both read
+    double quotes with ``\\"`` inside, and only the first drops a bare backslash."""
+
+    def quoted(word: str) -> str:
+        if re.fullmatch(r"[\w./:=+,-]+", word, re.ASCII):
+            return word
+        return '"' + re.sub(r'([$`"])', r"\\\1", word) + '"'
+
+    return " ".join(quoted(word) for word in words)
 
 
 def register_task(arguments: Sequence[str]) -> tuple[bool, str]:
@@ -115,7 +134,12 @@ def register_task(arguments: Sequence[str]) -> tuple[bool, str]:
         raise ValueError("register_task creates tasks only")
     try:
         done = subprocess.run(  # noqa: S603  # fixed executable, checked arguments
-            [exe, *arguments], capture_output=True, text=True, timeout=_TIMEOUT, check=False
+            [exe, *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)

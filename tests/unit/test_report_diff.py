@@ -7,7 +7,7 @@ import dataclasses
 import inspect
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -2421,19 +2421,78 @@ def test_what_shows_that_an_openssh_server_was_not_there_before() -> None:
 def test_end_of_life_of_a_linux_host_needs_data_to_close() -> None:
     old = finding("os-eol", port=None, via="ssh:os-release")
     upgraded = (Change.CLOSED, "check_ran")
-    for judged, expected in (
-        ({"eol_checked": True}, (Change.CLOSED, "check_ran")),
-        ({"eol_checked": False}, (Change.NOT_RETESTED, "support_not_judged")),
-        ({}, (Change.CLOSED, "check_ran")),  # a scan from before that was recorded
+    the_same = (Change.CLOSED, "data_changed")  # the end of life itself has moved
+    unknown = (Change.NOT_RETESTED, "support_not_judged")
+    for judged, first, again in (
+        ({"eol_checked": True}, upgraded, the_same),
+        ({"eol_checked": False}, unknown, unknown),
+        ({}, upgraded, the_same),  # a scan from before that was recorded
     ):
         record = ssh_record() | {"matching": {"release": "debian:12", "data": True} | judged}
         now = snapshot("new", findings=[], hosts=[host(22)], ssh_hosts={HOST: record})
-        for was, reason in ((None, expected), ("debian:12", expected), ("debian:11", upgraded)):
+        for was, reason in ((None, first), ("debian:12", again), ("debian:11", upgraded)):
             before = ssh_record() | {"matching": {"release": was, "eol_checked": True}}
             hosts = {} if was is None else {HOST: before}
             then = snapshot("old", findings=[old], hosts=[host(22)], ssh_hosts=hosts)
             entry = gone(then, now)
             assert (entry.change, entry.reason) == reason
+
+
+def test_a_package_that_is_as_it_was_is_no_fix() -> None:
+    """Rule V: the advisory was withdrawn. Rule SN: the update came out, and is missing."""
+
+    def scan(name: str, *found: Finding, version: str = "1", kernel: str = "") -> ScanSnapshot:
+        packages = [
+            ["vim", version, "amd64", "vim", version],
+            ["linux-6.1", "6", "a", "linux", "6"],
+        ]
+        judged = {"release": "debian:12", "data": True, "kernel_sources": ["linux"]}
+        record = ssh_record() | {"packages": packages, "matching": judged | {"kernel": kernel}}
+        return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
+
+    def package(plugin_id: str, title: str, cve: str = "CVE-2026-9") -> Finding:
+        f = finding(plugin_id, port=None, via="ssh:dpkg", title=title)
+        return f.model_copy(update={"cve": (cve,)})
+
+    missing = package(
+        "ssh-package-update", "Security updates missing: vim (installed 1, fixed in 2)"
+    )
+    assert gone(scan("old", missing), scan("new")).reason == "data_changed"
+    assert gone(scan("old", missing), scan("new", version="2")).reason == "check_ran"
+    waits = package("ssh-package-no-update", "Exploited, no update yet: vim (installed 1)")
+    entries = diff_scans(scan("old", waits), scan("new", missing)).entries
+    assert {e.finding.plugin_id: e.reason for e in entries} == {
+        "ssh-package-no-update": "replaced",
+        "ssh-package-update": "",
+    }
+    # Another flaw, after the fix of the exploited one.
+    other = missing.model_copy(update={"cve": ("CVE-2026-10",)})
+    later = scan("new", other, version="1.1")
+    closed = [e for e in diff_scans(scan("old", waits), later).entries if e.change is Change.CLOSED]
+    assert [e.reason for e in closed] == ["check_ran"]
+    # The new kernel was there already: the restart is the fix.
+    title = "Security updates missing: linux (installed 6, fixed in 7)"
+    kernel = scan("old", package("ssh-package-update", title), kernel="linux-6.1 6")
+    assert gone(kernel, scan("new", kernel="linux-6.1 6")).reason == "data_changed"
+    assert gone(kernel, scan("new", kernel="linux-6.1 7")).reason == "check_ran"
+
+
+def test_whether_the_older_scan_looked() -> None:
+    """``DiffEntry.looked``: "new" is only news when the older scan could have found it."""
+    f = finding("redis-no-auth", port=6379)
+    ran = [run("redis-no-auth", port=6379)]
+    listed = {"checks_enabled": True, "ports": "22,6379"}
+    new = snapshot("new", findings=[f], hosts=[host(22, 6379)], runs=ran, info=listed)
+    for old, looked in (
+        (snapshot("old", hosts=[host(22)], info=listed), True),  # the port was closed
+        (snapshot("old", hosts=[host(6379)], runs=ran, info=listed), True),
+        (snapshot("old", hosts=[host(22)], info=listed | {"ports": "22"}), False),
+        (snapshot("old", hosts=[host(6379)], info=listed), False),  # the checks were off
+        (snapshot("old", hosts=[host(22, complete=False)], info=listed), False),
+        (snapshot("old", hosts=[], info=listed), False),
+    ):
+        (entry,) = diff_scans(old, new).entries
+        assert (entry.change, entry.looked) == (Change.NEW, looked)
 
 
 GRAFANA = "grafana:grafana"
@@ -2636,7 +2695,7 @@ def test_a_match_that_is_gone_on_the_same_version_is_no_fix(
     entries = {e.finding.plugin_id: e for e in diff_scans(old, new).entries}
     said = entries[MATCH_PLUGIN_ID]
     assert (said.change, said.reason, said.detail) == (Change.CLOSED, reason, "")
-    assert entries[EOL_PLUGIN_ID].reason == "check_ran"  # only of matches with a CVE
+    assert entries[EOL_PLUGIN_ID].reason == "data_changed"  # nothing is compared
     updated = dataclasses.replace(new, hosts=[postgresql("14.23")])
     assert {e.reason for e in diff_scans(old, updated).entries} == {"check_ran"}
 
@@ -2910,7 +2969,7 @@ def test_the_two_reasons_in_words() -> None:
     old = snapshot("old", findings=[of_version("14.10")], hosts=hosts, info=compared("one"))
     for code, words in (
         ("two", "the version is the same; Sussus compares in a new way, or the data has changed"),
-        ("one", "the version is the same; the vulnerability data no longer lists it"),
+        ("one", "the version is the same; the data no longer lists it"),
     ):
         new = snapshot("new", findings=[added], hosts=hosts, runs=runs, info=compared(code))
         result = diff_scans(old, new)
@@ -3549,3 +3608,30 @@ def test_the_words_of_rule_wp(login: Login) -> None:
     # A code of a later Sussus is shown as it is.
     later = dataclasses.replace(entry, detail="a_new_one")
     assert _detail("en", later) == "a_new_one"
+
+
+def test_a_large_scan_is_compared_host_by_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two scans with 12,000 findings took 42 seconds, when every closed one was held against
+    all findings of the scan."""
+    hosts = [host(6379).model_copy(update={"address": f"10.0.{n}.1"}) for n in range(40)]
+    found = [
+        finding("redis-no-auth", port=6379).model_copy(
+            update={"host": h.address, "id": f"{h.address}-{n}", "title": f"T{n}"}
+        )
+        for h in hosts
+        for n in range(5)
+    ]
+    runs = [run("redis-no-auth", port=6379).model_copy(update={"host": h.address}) for h in hosts]
+    looked_at: list[int] = []
+    of_host = ScanSnapshot.found_on
+
+    def counted(scan: ScanSnapshot, address: str) -> Sequence[Finding]:
+        some = of_host(scan, address)
+        looked_at.append(len(some))
+        return some
+
+    monkeypatch.setattr(ScanSnapshot, "found_on", counted)
+    old = snapshot("old", findings=found, hosts=hosts, runs=runs)
+    entries = diff_scans(old, snapshot("new", hosts=hosts, runs=runs)).entries
+    assert [e.reason for e in entries] == ["check_ran"] * 200
+    assert looked_at and max(looked_at) <= 5

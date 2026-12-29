@@ -16,14 +16,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, group: desk1 }
-          - { os: windows-2022, group: desk2 }
-          - { os: windows-2022, group: server1 }
-          - { os: windows-2022, group: sql }
+          - { os: windows-2025, group: desk3 }
+          - { os: windows-2025, group: server2 }
+          - { os: windows-2022, group: sql2 }
           - { os: windows-2025, group: office365 }
           - { os: windows-2025, group: office2024 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       PYTHONUTF8: "1"
     steps:

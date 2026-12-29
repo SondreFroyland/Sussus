@@ -67,9 +67,9 @@ services:
       labnet: { ipv4_address: 172.28.0.187 }
 
   # SYNTHETIC, NOT WINDOWS (docs/ssh-windows.md section 8): a small SSH server that names
-  # itself OpenSSH_for_Windows_9.5 and answers the eight registry commands from a recorded
-  # Server 2022, one month behind. It runs nothing and logs whatever it is asked, in the
-  # form of the other targets. Key login.
+  # itself OpenSSH_for_Windows_9.5 and answers the registry commands from a recorded Server
+  # 2022, one month behind, with a made-up list of old programs. It runs nothing and logs
+  # whatever it is asked, in the form of the other targets. Key login.
   sshauth-windows:
     build:
       context: ./sshauth

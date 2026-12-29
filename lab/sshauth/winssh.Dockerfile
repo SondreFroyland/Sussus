@@ -1,5 +1,5 @@
 # SYNTHETIC, NOT WINDOWS (docs/ssh-windows.md section 8): an SSH server that names itself
-# OpenSSH for Windows and answers the eight registry commands from a recording. See
+# OpenSSH for Windows and answers the registry commands from a recording. See
 # winssh/winssh.py. Build context: lab/sshauth.
 FROM python:3.12.7-alpine3.20
 RUN pip install --no-cache-dir --root-user-action=ignore asyncssh==2.24.2

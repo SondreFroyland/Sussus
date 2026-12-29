@@ -1,5 +1,5 @@
 {
- "source": "SYNTHETIC, from tests/fixtures/ssh/windows/server2022.json and tests/fixtures/ssh/windows/settings/server2022.json by lab/sshauth/winssh/make_answers.py",
+ "source": "SYNTHETIC, from tests/fixtures/ssh/windows/server2022.json, tests/fixtures/ssh/windows/settings/server2022.json and a list of programs written in lab/sshauth/winssh/make_answers.py, which made this file",
  "states": {
   "behind": {
    "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v CurrentBuildNumber /reg:64": {
@@ -83,6 +83,26 @@
     "exit": 1,
     "stdout": "\r\n\r\n",
     "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip\r\n    DisplayName    REG_SZ    7-Zip 22.01 (x64)\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PostgreSQL 14\r\n    DisplayName    REG_SZ    PostgreSQL 14 \r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-1\r\n    DisplayName    REG_SZ    Blood Sugar Diary sussus-lab-made-up\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-2\r\n    DisplayName    REG_SZ    PaperCut NG <script>alert('sussus-lab-made-up')</script>\u001b[2J\u0007\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-3\r\n    DisplayName    REG_SZ    VLC media player\r\n\r\nEnd of search: 5 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayVersion /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip\r\n    DisplayVersion    REG_SZ    22.01\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PostgreSQL 14\r\n    DisplayVersion    REG_SZ    14.25-2\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-1\r\n    DisplayVersion    REG_SZ    4.1\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-2\r\n    DisplayVersion    REG_SZ    25.0 sussus-lab-made-up\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-3\r\n    DisplayVersion    REG_SZ    <script>alert('sussus-lab-made-up')</script>\r\n\r\nEnd of search: 5 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName /reg:32": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\winscp3_is1\r\n    DisplayName    REG_SZ    WinSCP 6.1.1\r\n\r\nEnd of search: 1 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayVersion /reg:32": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Microsoft Edge Update\r\n    DisplayVersion    REG_SZ    1.3.327.25\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\winscp3_is1\r\n    DisplayVersion    REG_SZ    6.1.1\r\n\r\nEnd of search: 2 match(es) found.\r\n",
+    "stderr": ""
    }
   },
   "updated": {
@@ -167,6 +187,26 @@
     "exit": 1,
     "stdout": "\r\n\r\n",
     "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip\r\n    DisplayName    REG_SZ    7-Zip 26.06 (x64)\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PostgreSQL 17\r\n    DisplayName    REG_SZ    PostgreSQL 17 \r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-1\r\n    DisplayName    REG_SZ    Blood Sugar Diary sussus-lab-made-up\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-2\r\n    DisplayName    REG_SZ    PaperCut NG <script>alert('sussus-lab-made-up')</script>\u001b[2J\u0007\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-3\r\n    DisplayName    REG_SZ    VLC media player\r\n\r\nEnd of search: 5 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayVersion /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip\r\n    DisplayVersion    REG_SZ    26.06\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PostgreSQL 17\r\n    DisplayVersion    REG_SZ    17.12-4\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-1\r\n    DisplayVersion    REG_SZ    4.1\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-2\r\n    DisplayVersion    REG_SZ    25.0 sussus-lab-made-up\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sussus-lab-made-up-3\r\n    DisplayVersion    REG_SZ    <script>alert('sussus-lab-made-up')</script>\r\n\r\nEnd of search: 5 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName /reg:32": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\winscp3_is1\r\n    DisplayName    REG_SZ    WinSCP 6.7.2\r\n\r\nEnd of search: 1 match(es) found.\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayVersion /reg:32": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Microsoft Edge Update\r\n    DisplayVersion    REG_SZ    1.3.327.25\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\winscp3_is1\r\n    DisplayVersion    REG_SZ    6.7.2\r\n\r\nEnd of search: 2 match(es) found.\r\n",
+    "stderr": ""
    }
   }
  }

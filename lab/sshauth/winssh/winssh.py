@@ -1,15 +1,15 @@
 """SYNTHETIC, NOT WINDOWS. An SSH server that answers like a Windows host (.188).
 
 It names itself ``OpenSSH_for_Windows_9.5``, lets the lab's scan key in and answers the
-``reg.exe`` commands of docs/ssh-windows.md 3.2 and docs/ssh-windows-config.md 3.1 from
-answers.json, which make_answers.py writes from recordings of a real Server 2022 host. It
-runs nothing: any other command gets cmd.exe's "is not recognized". A shell, SFTP or
-another subsystem, and a request to forward a port, are refused. Each of them stands in the
-command log for the test to find. (A command that is not UTF-8 does not: asyncssh refuses
-it by itself.)
-answers.json holds two states of the host, and the file ``state`` beside it
-says which one answers: ``behind`` (November 2026's updates and weak settings) or ``updated``
-(the recordings as they are).
+``reg.exe`` commands of docs/ssh-windows.md 3.2, docs/ssh-windows-config.md 3.1 and
+docs/ssh-windows-programs.md section 3 from answers.json, which make_answers.py writes: from
+recordings of a real Server 2022 host, and a list of programs of its own. It runs nothing:
+any other command gets cmd.exe's "is not recognized". A shell, SFTP or another subsystem,
+and a request to forward a port, are refused. Each of them stands in the command log for the
+test to find. (A command that is not UTF-8 does not: asyncssh refuses it by itself.)
+answers.json holds two states of the host, and the file ``state`` beside it says which one
+answers: ``behind`` (November 2026's updates, weak settings and old programs) or ``updated``
+(the recordings as they are, and later programs).
 
 The logs have the form of the other SSH login targets, so that one test reads them all:
 sshd's lines for a connection and an authentication attempt on stdout (docker logs), and

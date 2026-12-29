@@ -1927,6 +1927,8 @@ WINDOWS_SETTINGS = (
     "win-smb1-driver", "win-smb1", "win-smb-service", "win-rdp", "win-rdp-policy",
     "win-rdp-service", "win-nla", "win-nla-policy", "win-lsa-protection", "win-lsa-policy",
 )  # fmt: skip
+# The list of installed programs: the login's last commands, at every level.
+WINDOWS_PROGRAMS = ("win-programs-64", "win-versions-64", "win-programs-32", "win-versions-32")
 # What .188 has weak while it is "behind" (lab/sshauth/winssh/make_answers.py).
 WINDOWS_WEAK = {"windows-smb1-on", "windows-nla-off", "windows-lsa-protection-off"}
 SSHAUTH_STATE = (
@@ -1944,7 +1946,7 @@ SSH_EXPECTED = {
     "172.28.0.186": ("os-release", "uname", "rpm", "rpm-modules"),
     "172.28.0.187": ("os-release", "uname", "rpm"),
     # Names itself OpenSSH for Windows: no Linux command at any level.
-    SSH_WINDOWS: WINDOWS_COMMANDS,
+    SSH_WINDOWS: (*WINDOWS_COMMANDS, *WINDOWS_PROGRAMS),
 }
 SSH_CANARIES = ("172.28.0.184", "172.28.0.185")
 # sshd (LogLevel VERBOSE) logs one of these per authentication request that carries a
@@ -2354,7 +2356,7 @@ SSH_EXPECTED_CONFIG = {
     "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
     "172.28.0.186": (*SSH_EXPECTED["172.28.0.186"], "sshd-config", "world-writable"),
     "172.28.0.187": (*SSH_EXPECTED["172.28.0.187"], "sshd-config", "world-writable"),
-    SSH_WINDOWS: (*WINDOWS_COMMANDS, *WINDOWS_SETTINGS),
+    SSH_WINDOWS: (*WINDOWS_COMMANDS, *WINDOWS_SETTINGS, *WINDOWS_PROGRAMS),
 }  # fmt: skip
 CONFIG_CHECKS = {
     "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
@@ -2559,23 +2561,27 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     assert "sudo: sshd -T og sudoers lest" in html and "sudo: ikke kontrollert" in html
 
 
-def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
+def test_ssh_windows_host_with_missing_updates_old_programs_and_their_diff() -> None:
     """docs/ssh-windows.md: .188, a SYNTHETIC Windows (a recorded Server 2022 with the
     updates of November and October 2026), against a frozen slice of Microsoft's data. One
     finding for Windows' own updates and one for .NET Framework, each with its exploited
     CVE and what to install; the report names them. Level config (docs/ssh-windows-config.md)
-    adds the three weak settings. The host then gets December's updates and its own settings
-    (the recordings as they are): a second scan finds nothing and the diff closes all five."""
+    adds the three weak settings. The list of programs (docs/ssh-windows-programs.md) has an
+    old 7-Zip, an old WinSCP and a PostgreSQL out of support, and three made-up entries whose
+    text must not be in anything Sussus writes. The host then gets December's updates, its own
+    settings (the recordings as they are) and later programs: a second scan finds nothing and
+    the diff closes all eight."""
     from sussus.net.ssh import COMMANDS
 
     engagement = _ssh_engagement("config", only=SSH_WINDOWS)
-    expected = (*WINDOWS_COMMANDS, *WINDOWS_SETTINGS)
+    expected = SSH_EXPECTED_CONFIG[SSH_WINDOWS]
     credentials = "sshcreds/windows-credentials.yaml"
     _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
     _scanner_file(credentials, "lab-key:\n  key_file: scan_ed25519\n")
-    db = _windows_vulndb()
+    db = _windows_vulndb(programs=True)
+    type Found = dict[str, dict[str, Any]]
 
-    def scan() -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
+    def scan() -> tuple[str, dict[str, Any], Found, Found]:
         before = _ssh_snapshot()
         hits = canary_hits()
         scan_id = _scan_id(_ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db))
@@ -2591,10 +2597,12 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
         document = _scan_report(engagement, scan_id)
         (record,) = document["ssh_hosts"]
         assert (record["status"], record["inventory_complete"]) == ("ok", True)
-        found = {f["plugin_id"]: f for f in document["findings"] if f["via"].startswith("ssh:")}
-        return scan_id, record, found
+        by_login = [f for f in document["findings"] if f["via"].startswith("ssh:")]
+        programs = {f["component"]: f for f in by_login if f["via"] == "ssh:win-programs"}
+        found = {f["plugin_id"]: f for f in by_login if f["component"] not in programs}
+        return scan_id, record, found, programs
 
-    first, record, found = scan()
+    first, record, found, programs = scan()
     assert record["matching"]["release"] == "windows:server-2022"
     updates = record["matching"]["updates"]
     assert (updates["checked"], updates["kind"], updates["month"]) == (True, "ordinary", "2026-11")
@@ -2609,20 +2617,34 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
     assert "4.8.1" in dotnet["title"]
     for finding in (windows, dotnet):
         assert (finding["port"], finding["confidence"], finding["kev"]) == (None, "confirmed", True)
-    scanner(
-        "sussus", "report", engagement, "--scan", first, "--format", "html",
-        "--lang", "nb", "--out", "/home/sussus/reports",
-    )  # fmt: skip
+    assert {component: f["plugin_id"] for component, f in programs.items()} == {
+        "installed:7-zip/": "windows-program-outdated",
+        "installed:winscp/": "windows-program-outdated",  # in the 32-bit list only
+        "installed:postgresql/14": "windows-program-eol",
+    }
+    old = programs["installed:7-zip/"]
+    assert (old["port"], old["confidence"], old["kev"]) == (None, "probable", True)
+    assert old["cve"] == [SEVEN_ZIP_EXPLOITED[0]]
+    assert "7-Zip 22.01" in old["title"] and "26.01" in old["remediation"]
+    assert [record["programs"][view]["entries"] for view in ("64", "32")] == [5, 1]
+    assert record["programs"]["64"]["unknown"] == 1  # the number, never the name
+    for lang in ("nb", "en"):
+        scanner(
+            "sussus", "report", engagement, "--scan", first, "--lang", lang,
+            "--out", "/home/sussus/reports",
+        )  # fmt: skip
     html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
     assert "Manglende Windows-oppdateringer" in html and "Windows Server 2022 Datacenter" in html
+    assert "7-Zip 22.01" in html
 
-    first_found = found
+    first_found, first_programs = found, programs
     _windows_state("updated")
     try:
-        second, record, found = scan()
+        second, record, found, programs = scan()
     finally:
         _windows_state("behind")
     assert record["windows"]["revision"] == 6019 and found == {}, sorted(found)
+    assert record["matching"]["programs"]["checked"] and programs == {}, sorted(programs)
     assert record["matching"]["updates"]["missing"] == 0
     entries = {e["finding_id"]: e for e in _diff(engagement, first, second)["entries"]}
     # Nobody has set the protection of LSA on the updated host, which proves nothing.
@@ -2632,6 +2654,20 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
         assert (entry["change"], entry["reason"]) == (
             "closed", gone.get(plugin_id, "check_ran"),
         ), entry  # fmt: skip
+    for finding in first_programs.values():
+        assert entries[finding["id"]]["change"] == "closed", entries[finding["id"]]
+
+    # Names of programs can be personal data, and a name can hold a script: nothing of the
+    # made-up entries is in the audit log, the store or a report.
+    made_up = ("sussus-lab-made-up", "Blood Sugar")
+    service = SSHAUTH_SERVICES[SSH_WINDOWS]
+    sent = compose("exec", "-T", service, "cat", "/etc/sussus-lab/answers.json").stdout
+    assert all(word in sent for word in made_up)
+    patterns = " ".join(f"-e '{word}'" for word in made_up)
+    kept = compose(
+        "exec", "-T", "scanner", "sh", "-c", f"grep -rlaF {patterns} /home/sussus || true"
+    ).stdout
+    assert kept.strip() == "", kept
 
 
 def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
@@ -2719,23 +2755,29 @@ WINDOWS_CHECKS = ("smb-ms17-010", "windows-version", "print-spooler-running")
 # Exploited flaws that the updates of December 2026 fix, and when CISA listed them.
 MSRC_EXPLOITED = {"CVE-2026-105519": "2026-12-10", "CVE-2026-145705": "2026-12-16"}
 MSRC_EXPLOITED_DOTNET = {"CVE-2026-142748": "2026-12-09"}
+# The exploited flaw of .188's old 7-Zip, and when CISA listed it (catalogue of 2026-12-28).
+SEVEN_ZIP_EXPLOITED = ("CVE-2025-0411", "2025-02-06")
+LISTED_PROGRAMS = {"7-zip", "winscp", "postgresql"}  # on .188, as NVD names them
 
 
-def _windows_vulndb() -> str:
+def _windows_vulndb(*, programs: bool = False) -> str:
     """The Windows records of tests/fixtures/vulndb/windows (CVE List, NVD, KEV and
     endoflife.date, fetched 2026-12-07), as test_windows_match.py loads them, and the
     slice of Microsoft's Security Update Guide in tests/fixtures/vulndb/msrc: frozen
     data for windows-eol, windows-kev, windows.correlate and the missing updates.
-    Journal mode DELETE: /work is mounted read-only."""
+    ``programs``: also the records of tests/cases/windows_programs on .188's programs (rows
+    of NVD and the CVE List of 2026-12-28, as ``db sync`` stores them) and endoflife.date's
+    lines of PostgreSQL. Journal mode DELETE: /work is mounted read-only."""
     import sqlite3
 
-    from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.db import READER_KEY, READERS, VulnDb
     from sussus.vulndb.models import KevEntry
     from sussus.vulndb.sources.cvelist import parse_record
     from sussus.vulndb.sources.eol import parse_dump
     from sussus.vulndb.sources.kev import parse_catalog
     from sussus.vulndb.sources.msrc import parse_document
     from sussus.vulndb.sources.nvd import parse_cve
+    from tests.installed import fill, program_lines, read_case
 
     fixtures = REPO / "tests" / "fixtures" / "vulndb" / "windows"
 
@@ -2751,11 +2793,13 @@ def _windows_vulndb() -> str:
         db.upsert_cves("cvelist", [r for p in cves if (r := parse_record(load(p.name)))])
         nvd = [parse_cve(load(p.name)["vulnerabilities"][0]) for p in fixtures.glob("nvd-*")]
         db.upsert_cves("nvd", [r for r in nvd if r is not None])
-        december = [
+        listed = [
             KevEntry(cve, added, vendor_project="Microsoft")
             for cve, added in {**MSRC_EXPLOITED, **MSRC_EXPLOITED_DOTNET}.items()
         ]
-        db.replace_kev([*parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0], *december])
+        if programs:
+            listed.append(KevEntry(*SEVEN_ZIP_EXPLOITED, vendor_project="7-Zip"))
+        db.replace_kev([*parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0], *listed])
         db.set_sync_state("kev", cursor={}, records=1)
         for path_ in sorted((fixtures.parent / "msrc").glob("20*.json")):
             db.replace_windows_fixes(
@@ -2764,7 +2808,15 @@ def _windows_vulndb() -> str:
         db.set_sync_state("msrc", cursor={}, records=1)
         products = [load("eol-windows-server.json")["result"], load("eol-windows.json")["result"]]
         dump = {"schema_version": "1.2.0", "total": 2, "result": products}
-        db.replace_eol(parse_dump(json.dumps(dump).encode())[0])
+        lines = [program_lines("postgresql")] if programs else []
+        db.replace_eol([*parse_dump(json.dumps(dump).encode())[0], *lines])
+        if programs:
+            for cve, one in read_case("database.json").items():
+                if any(row["product"] in LISTED_PROGRAMS for row in one["rows"]):
+                    fill(db, {cve: one})
+            for source in ("nvd", "cvelist"):
+                db.set_sync_state(source, cursor={READER_KEY: READERS[source]}, records=1)
+            db.set_sync_state("eol", cursor={}, records=1)
     raw = sqlite3.connect(path)
     raw.execute("PRAGMA journal_mode=DELETE")
     raw.close()

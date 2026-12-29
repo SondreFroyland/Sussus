@@ -688,6 +688,29 @@ def test_an_old_runtime_beside_a_new_one_is_what_is_left_to_remove(lab: Lab) -> 
     )
     assert [(g.hosts[0].about, g.hosts[0].line) for g in action.groups] == [("17", "17")] * 2
 
+    def told(*lines: dict[str, Any], of: Finding = JAVA_EOL) -> str:
+        _, group = only(lab.actions([of], [windows(judged=lines)]))
+        return group.advice
+
+    # The newest of them, whatever the order; and an older one is nothing to stay on.
+    old, *newer, older = lines
+    newest = judged("java", "25", "25.0.9", support="supported")
+    assert "and version 25 is installed" in told(old, newest, *newer)
+    assert "and version 25 is installed" in told(old, *newer, newest)
+    assert "move on to 21" in told(old, older)
+    # What Windows' list shows of a server does not say that the old one is unused.
+    database = program(
+        PROGRAM_EOL,
+        "postgresql/14",
+        "PostgreSQL 14 is out of support",
+        "Upgrade to PostgreSQL 15 or later, or remove the program.",
+    )
+    servers = [
+        judged("postgresql", "14", "14.25", support="ended"),
+        judged("postgresql", "17", "17.11", support="supported"),
+    ]
+    assert "move on to 15" in told(*servers, of=database)
+
 
 DOTNET_FIX = program(
     OUTDATED, "dotnet/8.0", ".NET 8.0.20: 14 known flaws (update to 10.0.16)", kev=True
@@ -749,6 +772,19 @@ def test_the_kind_of_processor_that_is_old_is_named(lab: Lab) -> None:
                 },
             },
             "2.7.10 does not have them: move on to it.",
+        ),
+        # The later release has one of the two that are left.
+        (
+            {
+                "exploited": 2,
+                "advice": {
+                    "version": "2.6.24",
+                    "left": 2,
+                    "exploited": 0,
+                    "then": {"version": "2.7.10", "without": 1, "exploited": 1},
+                },
+            },
+            "flaws that are used in attacks: limit who",
         ),
         # The advice of a finding made after the scan is another one.
         ({"advice": {"version": "2.6.23", "left": 3, "exploited": 0}}, ""),
@@ -1173,6 +1209,45 @@ def test_the_first_login_is_not_news(lab: Lab) -> None:
     old = lab.scan([], [linux()], [Host(address=ONE)])
     _, group = only(build_actions(lab.report(new, old=old)))
     assert group.hosts[0].state == "new"
+
+
+def test_the_order_of_what_is_done_and_what_nobody_looked_at(lab: Lab) -> None:
+    services = [Service(port=p, name="x", state="open") for p in (445, 2375, 6379)]
+    hosts = [Host(address=h, services=tuple(services)) for h in (ONE, TWO, THREE)]
+    before = [
+        found("smbv1-enabled", ONE, port=445),
+        found("redis-no-auth", ONE, port=6379),
+        found("redis-no-auth", TWO, port=6379),
+        found("docker-api-exposed", TWO, port=2375, severity=Severity.CRITICAL),
+        version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", host=TWO, port=445, kev=True),
+        found("redis-no-auth", THREE, port=6379),
+    ]
+    old = lab.scan(before, (), hosts)
+    report = lab.report(lab.scan([], (), hosts[2:]), old=old)
+    assert report.diff is not None
+    backwards = dataclasses.replace(report.diff, entries=report.diff.entries[::-1])
+    gone = build_actions(dataclasses.replace(report, diff=backwards)).not_retested
+    assert [one.key for one in gone] == [
+        "program:f5:nginx",
+        "check:docker-api-exposed",
+        "check:redis-no-auth",
+        "check:windows-smb1-on",
+    ]
+    assert gone[2].hosts == (ONE, TWO, THREE)  # nor was the check run on the one that was there
+    report = lab.report(lab.scan([], (), hosts), old=old)
+    assert report.diff is not None
+    entries = [
+        dataclasses.replace(e, change=Change.CLOSED, reason="port_closed")
+        for e in report.diff.entries
+    ]
+    diff = dataclasses.replace(report.diff, entries=entries)
+    closed = build_actions(dataclasses.replace(report, diff=diff)).done
+    assert [(one.key, len(one.hosts)) for one in closed] == [
+        ("program:f5:nginx", 1),
+        ("check:redis-no-auth", 3),
+        ("check:docker-api-exposed", 1),
+        ("check:windows-smb1-on", 1),
+    ]
 
 
 def test_a_host_is_done_when_nothing_is_left(lab: Lab) -> None:

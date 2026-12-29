@@ -743,7 +743,9 @@ class _Builder:
         finding made after the scan, which the login's record says nothing of."""
         advice = _dict(one.get("advice"))
         version = str(advice.get("version") or "")
-        if fix is None or not version or version not in fix[1] or advice.get("later_than"):
+        if fix is None or not version or advice.get("later_than"):
+            return ""
+        if _first_version(version) != _first_version(fix[1]):
             return ""
         used = int(one.get("exploited") or 0) - int(advice.get("exploited") or 0)
         then = _dict(advice.get("then"))
@@ -1230,7 +1232,10 @@ class _Earlier:
         def not_looked_at(entries: list[DiffEntry]) -> bool:
             return any(e.change is Change.NOT_RETESTED for e in entries)
 
-        out: tuple[list[Past], list[Past]] = ([], [])
+        def rank(hosts: Mapping[str, list[DiffEntry]]) -> tuple[float, int]:
+            return min(sort_key(e.finding)[:2] for entries in hosts.values() for e in entries)
+
+        out: tuple[list[tuple[tuple[float, int], Past]], ...] = ([], [])
         for subject, hosts in self._asked.items():
             for some, holds in zip(out, (put_right, not_looked_at), strict=True):
                 there = {
@@ -1239,11 +1244,11 @@ class _Earlier:
                     if (subject, host) not in still and holds(entries)
                 }
                 if there:
-                    some.append(self._past(subject, there, len(hosts)))
-        done, unseen = out
-        done.sort(key=lambda p: (p.weakness, -len(p.hosts), p.name))
-        unseen.sort(key=lambda p: (not p.exploited, _RATED.index(p.severity), p.name))
-        return tuple(done), tuple(unseen)
+                    some.append((rank(there), self._past(subject, there, len(hosts))))
+        done = sorted((p for _, p in out[0]), key=lambda p: (p.weakness, -len(p.hosts), p.name))
+        # What nobody looked at has the order of the list itself.
+        out[1].sort(key=lambda one: (one[0], -len(one[1].hosts), one[1].name))
+        return tuple(done), tuple(p for _, p in out[1])
 
     def _past(self, subject: Subject, hosts: Mapping[str, list[DiffEntry]], of: int) -> Past:
         items = [

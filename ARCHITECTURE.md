@@ -4599,3 +4599,24 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 - **The rule for Extended Stable would have cleared old browsers**: Google gives Windows two builds of one release, and the records name the lower one. The rule now also asks how old the version is.
 
 **Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, any Exchange or SharePoint server, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).
+
+### Version matches: what the vendors' rows mean (2026-12-29)
+
+**Why.** The trial for installed programs on Windows found that today's network scan is wrong for five server programs (`docs/ssh-windows-programs.md`, section 5.1). It is repaired first, in a pull request of its own.
+
+**Decision.**
+
+- **`matching/rows.py` reads the rows of the CVE List as their vendors mean them.** PostgreSQL's own records count although they are marked `rpm`. A fix in the version's own line counts more than a range that ends in another line. An open range ends where the first line with a fix starts. "8.4.0-8.4.13" (Oracle, Joomla) and "12.1.0 to 12.1.12" (everybody) are ranges. NVD's rows are not touched.
+- **NVD decides where it names a fix the version has, or names another edition alone.** A row of the CVE List then counts only when it says both from where and to where.
+- **Database schema 5.** `affected.platforms` holds the systems a row is about, for the comparison of installed programs; the network scan does not use it. A start of "0" is stored. NVD and the CVE List each have a number for how they are read (`READERS`), and are read again in full, once, when it differs. Until then the versions are compared as before, and the report, `db status` and the notice say so.
+- **`diff` tells a new way of comparing from a change on the host** (rule V in `report/diff.py`): a match on the same version that is gone is `compared_anew` or `data_changed`, not fixed; one that is new on a CVE older than the data of the older scan is `compared_anew`. A notice gives the number of those, and names only the exploited ones. `sussus watch` puts them under "Sussus reads more than before".
+
+**Alternatives rejected.**
+
+- **NVD always decides.** Tried first. It lost real flaws where NVD names one tested version (Cacti, CVE-2023-39360) or starts later than the version (Redis before 6.2, Squid before 5, Jira before 8.5).
+- **Joining a range that is split over two rows.** Confluence 7.7 has the exploited CVE-2022-26134 and stands between two ranges. Only what is older than the first start is left out now.
+- **Saying in the notice which old flaws were added.** A host with an old PostgreSQL gets about 90 at once, none of them news.
+
+**Measured** on NVD's real data, old code against new. On the trial's 178 versions of eleven programs, judged by each flaw's text: PostgreSQL 415 right matches became 1160 and 749 missed became 4; MySQL's 727 wrong ones 9, nginx's 32 one, Jenkins' 51 none; no right match was lost. On 137 names and 2542 versions every group of differences was read by hand. The newest MySQL 8.4 has 6 matches instead of 52, the newest nginx and Jenkins none.
+
+**Not verified.** The CVE List itself was not read here (the vendors' rows come from NVD's feeds). That a real Grafana security build shows "+security-01" on its page. The advice for a version line can still name a release of a later line (MySQL 8.4.5: "> 26.10").

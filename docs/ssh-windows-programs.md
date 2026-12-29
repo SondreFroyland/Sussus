@@ -237,6 +237,19 @@ Jenkins to none. **What stays:** three old flaws on the newest OpenSSH and one o
 All these hits are "possible", today and afterwards. Some of the rules below made the network scan worse when tried
 there, and stay out of it (`tests/cases/windows_programs/README.md` lists them).
 
+**As built (2026-12-29, pull request 1a).** The numbers above hold. The build was also compared with the old code on all
+137 names that Sussus knows, 2542 versions, and that changed four of the rules:
+
+- **NVD decides only where it names a fix that the version has**, or names another edition alone. As written above, the
+  rule lost real flaws where NVD names one tested version only (Cacti), or starts later than the version (old Redis,
+  Squid and Jira). MySQL and Jenkins are the exception: their vendors name every line that is affected.
+- **"12.1.0 to 12.1.12" is a range for every vendor.** Atlassian writes so, and eight of thirteen recent flaws of Bamboo
+  matched no version at all.
+- **A range that an old record splits in two rows** ("from 2.320 to unspecified", "to 2.355") no longer covers what is
+  older than its first start (Jenkins, Atlassian).
+- **A weekly check** (`docs/realworld-check.md`, "Versions that match") looks for the next way of writing that Sussus does
+  not know.
+
 ### 5.2 How an installed program is judged
 
 For each known flaw the answer is **affected**, **possibly affected**, **not affected** or **not settled by the

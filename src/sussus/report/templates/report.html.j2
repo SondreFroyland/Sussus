@@ -389,9 +389,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% endif %}
-  {% if vulndb.stale %}
-  <p class="note">{{ vulndb.stale }}</p>
-  {% endif %}
+  {% for note in vulndb.notes %}
+  <p class="note">{{ note }}</p>
+  {% endfor %}
   {% if cve_english %}
   <p>{{ t('cve_english') }}</p>
   {% endif %}

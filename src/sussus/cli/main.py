@@ -83,6 +83,7 @@ from sussus.service.scan import (
     dry_run_record,
     finalize_findings,
     load_checks,
+    outdated_text,
     plan_scan,
     ssh_confirmation_lines,
     ssh_credential_names,
@@ -618,6 +619,8 @@ def _report_findings(
         typer.echo(
             f"WARNING    : vulnerability data is stale or missing: {', '.join(result.stale)}"
         )
+    if result.outdated:
+        typer.echo(f"WARNING    : {outdated_text(result.outdated)}.")
     for finding in sorted(found, key=sort_key)[:15]:
         score = priority(finding)
         marks = " KEV" if finding.kev else ""
@@ -1104,6 +1107,7 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
             states = db.all_sync_states()
             counts = db.counts()
             stale = stale_sources(db)
+            outdated = db.outdated_sources()
     except (sqlite3.Error, OSError, ValueError) as exc:
         _fail(f"cannot read vulnerability database {db_path}: {exc}")
     typer.echo(f"Database : {db_path}")
@@ -1115,6 +1119,8 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
     typer.echo("Rows     : " + ", ".join(f"{table} {count}" for table, count in counts.items()))
     if stale:
         typer.echo(f"WARNING  : stale or missing: {', '.join(stale)}. Run: sussus db sync")
+    if outdated:
+        typer.echo(f"WARNING  : {outdated_text(outdated)}.")
     typer.echo("Notices  :")
     for name, adapter in default_sources(None).items():
         typer.echo(f"  {name}: {adapter.attribution}")

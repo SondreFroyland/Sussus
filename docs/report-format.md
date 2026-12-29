@@ -108,7 +108,7 @@ Each object in `programs`:
 | `read`, `found_at` | when the scan read the host, and when the most urgent of the vulnerabilities was found |
 | `fix` | what to do, in English |
 | `finding_ids` | ids in `since_scan.findings` |
-| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating`, `later_update` (Microsoft's update came out after the login, and Windows may have installed it since) or `not_seen`. `kev_since`: the day it entered KEV, or null |
+| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (it was known before, and a newer Sussus reads more) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating`, `later_update` (Microsoft's update came out after the login, and Windows may have installed it since) or `not_seen`. `kev_since`: the day it entered KEV, or null |
 
 ### `engagement`
 
@@ -139,6 +139,7 @@ are present, and `note` says why the rest is missing.
 | `profile` | the scan profile as recorded (`{id, name, ports, checks, ...}`), or null for scans made before profiles existed |
 | `vulndb` | `[{source, last_success, records}]`, or null when there was no vulnerability database |
 | `vulndb_stale` | names of the sources that were out of date |
+| `vulndb_outdated` | names of the sources that an older version of Sussus had read when the versions were compared (`nvd`, `cvelist`). `sussus db sync` reads them again in full. Until then some programs are compared as that version did |
 | `notes` | notes the scan recorded |
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
 | `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
@@ -175,7 +176,7 @@ the scan was resumed is listed there instead. Scans an earlier version made kept
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`,
+`remediation`, `references`, `via`, `component`, `matched`, `condition`, `published`, `exploited_versions`,
 `web_target`, `location`, `parameter`, `sites`, `first_seen`, `last_seen`), plus:
 
 | Key | Content |
@@ -200,6 +201,15 @@ check: `platform` (only together with another component) or `edition` (one editi
 product, and which one runs is not known); "" otherwise. `exploited_versions` names the
 vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
 program. Both were added on 2026-12-27; an older scan has "" and an empty list.
+
+`published` is the day the CVE was published (`2026-04-14`), on version matches only; "" when no
+source says, and in scans made before 2026-12-29.
+
+In `diff.entries[]` a version match can have two reasons since 2026-12-29. `compared_anew`: the version is the
+same in both scans, and Sussus compares in a new way (on a closed one the data may have changed too).
+On a `new` one it means that the CVE is older than the data of the older scan, so the flaw was there then.
+`data_changed`, only on a `closed` one: Sussus compares as before, and the data no longer lists the flaw.
+Neither means that something was fixed.
 
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
@@ -233,7 +243,7 @@ for both versions is one finding, and counts for one of them.
 | `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. For the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus) `access` is what that check got at the same names, and `not_checked` when it did not ask there. When it found an open one at a name that showed no program, `access` is `open` and `access_sites` is empty |
 | `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
-| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
+| `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A match whose sources name no version at all is left out here (since 2026-12-29): every release would be listed for it, and its finding says so. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
 | `top_finding_ids` | the five highest-ranked matches |
 
 ### `check_runs` and `incomplete_tasks`

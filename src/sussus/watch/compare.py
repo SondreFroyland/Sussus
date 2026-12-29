@@ -46,6 +46,7 @@ from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_runs
 from sussus.recognition.products import shown_by
 from sussus.report.diff import (
+    CVE_SOURCES,
     HOST_KEY_RESULTS,
     Change,
     DiffEntry,
@@ -85,7 +86,7 @@ _STAGES: tuple[_Stage, ...] = ("services", "checks", "login")
 SCAN = "scan"
 DECIDED = "decided"  # as the scan saw it, but the host's package list says more
 FIRST = "first"  # the scan was made without a database: nothing to compare with
-READS_MORE = "reads_more"  # the data is the same as last time: Sussus itself reads more
+READS_MORE = "reads_more"  # not new to the data of last time: Sussus itself reads more
 END = "end_of_life"
 UPDATE = "update"  # one that names no CVE
 NEW, EXPLOITED, RATED = "new", "exploited", "rated"  # the last two: at a lower step before
@@ -141,6 +142,7 @@ class Comparison:
     engagement_id: str
     at: datetime
     sources: dict[str, str]  # source -> its last sync
+    outdated: list[str] = field(default_factory=list)  # sources an older Sussus read
     found: list[Found] = field(default_factory=list)
     # What scans made without a database had already: told as a number, by scan.
     first: dict[str, list[Found]] = field(default_factory=dict)
@@ -308,6 +310,7 @@ def compare(
         engagement_id=engagement_id,
         at=now,
         sources=sources,
+        outdated=list(db.outdated_sources()),
         stale=[text for name, text in old.items() if sources.get(name)],
         never_synced=[name for name in old if not sources.get(name)],
     )
@@ -382,7 +385,7 @@ def compare(
         after = {
             one.finding.id
             for one in held.values()
-            if _tell(out, one, judge, known, decisions, _same_data(out, one, last))
+            if _tell(out, one, judge, known, decisions, _before(one, last))
         }
         _gone(out, store, ordered, held, after)
     out.found.sort(key=_worst_first)
@@ -757,15 +760,40 @@ def _something_else(held: _Held, newer: _View) -> bool:
     return bool(now) and asked and was.keys().isdisjoint(now)
 
 
-def _same_data(out: Comparison, held: _Held, last: tuple[str, dict[str, Any]] | None) -> bool:
-    """Whether the data is what it was when this host was last compared: then what is new
-    comes from a change in Sussus."""
+@dataclass(frozen=True, slots=True)
+class _Before:
+    """What a host was last compared with."""
+
+    sources: dict[str, Any]
+    code: object
+    outdated: list[str]
+
+    def had(self, out: Comparison, finding: Finding, published: date | None) -> bool:
+        """Whether the data of then had this already: what is new comes from Sussus itself.
+
+        When the sources were read again since, because a newer Sussus reads more of a record,
+        every version match on a CVE from before the last sync is taken for that. Otherwise a
+        host with an old server would get years of vulnerabilities as today's news.
+        """
+        if self.sources == out.sources:
+            return self.code != fingerprint()
+        synced = [at for s in CVE_SOURCES if (at := when(self.sources.get(s))) is not None]
+        return (
+            bool(set(self.outdated) - set(out.outdated))
+            and finding.plugin_id == MATCH_PLUGIN_ID
+            and published is not None
+            and bool(synced)
+            and published < min(synced).date()
+        )
+
+
+def _before(held: _Held, last: tuple[str, dict[str, Any]] | None) -> _Before:
     view = held.view
     if last is not None and view.snapshot.scan.id in (last[1].get("scans") or {}):
-        then, code = _sources(last), last[1].get("matching")
-    else:
-        then, code = _scan_sources(view.info), view.info.get("matching")
-    return then == out.sources and code != fingerprint()
+        run = last[1]
+        return _Before(_sources(last), run.get("matching"), run.get("outdated") or [])
+    info = view.info
+    return _Before(_scan_sources(info), info.get("matching"), info.get("vulndb_outdated") or [])
 
 
 def _heard(held: _Held, judge: Judge, known: Mapping[str, _Known]) -> dict[str, _Heard]:
@@ -797,7 +825,7 @@ def _tell(
     judge: Judge,
     known: Mapping[str, _Known],
     decisions: Mapping[str, TriageRecord],
-    same_data: bool,
+    before: _Before,
 ) -> bool:
     """Put what came after the scan in ``out``. True when there is any, told or not."""
     finding, view = held.finding, held.view
@@ -843,7 +871,8 @@ def _tell(
             unheard = not heard.reported and heard.since is Step.NONE
             # Unless a scan with a database saw the program, and could not know this yet.
             number = unheard and not any(known[one].with_data for one, _ in held.seen_in)
-            why = FIRST if number else _why(finding, item, heard, same_data)
+            had = before.had(out, finding, judge.published(item.cve) if item.cve else None)
+            why = FIRST if number else _why(finding, item, heard, had)
         else:
             why = heard.why
             if own < item.step:
@@ -898,10 +927,10 @@ def _carry(out: Comparison, held: _Held, known: Mapping[str, _Known]) -> None:
                     steps.setdefault(step, set()).update(cves)
 
 
-def _why(finding: Finding, item: Item, heard: _Heard, same_data: bool) -> str:
+def _why(finding: Finding, item: Item, heard: _Heard, had: bool) -> str:
     if finding.plugin_id in END_OF_LIFE:  # by the date alone, not by data or code
         return END
-    if same_data:
+    if had:
         return READS_MORE
     if item.cve == "":
         return UPDATE
@@ -1076,6 +1105,7 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
         at,
         {
             "sources": comparison.sources,
+            "outdated": comparison.outdated,
             "had": comparison.had,
             "matching": fingerprint(),
             "scans": {key: start.isoformat() for key, (start, _) in comparison.scans.items()},

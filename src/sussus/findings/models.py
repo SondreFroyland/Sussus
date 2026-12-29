@@ -171,6 +171,8 @@ class Finding(_Model):
     # Version matches only: no source says it without a condition that nobody saw met.
     # "platform": together with another component; "edition": for another edition only.
     condition: Condition = ""
+    # Version matches only: the day the CVE was published ("2026-04-14"), "" when no source says.
+    published: str = ""
     # A program whose version nobody read: its vulnerabilities in CISA's KEV.
     exploited_versions: tuple[str, ...] = ()
     # The names of the host by which the service showed this, "" among them when its address

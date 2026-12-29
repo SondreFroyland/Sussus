@@ -31,7 +31,13 @@ from sussus.report.verdict import scan_ssh_gaps
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service import schedule as schedule_service
-from sussus.service.scan import NOT_COMPARED, FindingsResult, ssh_confirmation_lines, ssh_plan
+from sussus.service.scan import (
+    NOT_COMPARED,
+    FindingsResult,
+    outdated_text,
+    ssh_confirmation_lines,
+    ssh_plan,
+)
 from sussus.service.schedule import (
     HELD_BACK,
     ScheduleSetup,
@@ -524,6 +530,17 @@ def test_the_notice_says_what_a_failed_comparison_left_out(
     said = f"{NOT_COMPARED}: file is not a database"
     assert (said in problems) is made
     assert ("findings could not be computed: file is not a database" in problems) is not made
+
+
+def test_the_notice_says_that_an_older_sussus_read_the_data(tmp_path: Path) -> None:
+    prompt = answers(ENGAGEMENT_ID, "schedule")
+    setup = setup_for(tmp_path, write_engagement(tmp_path), "1")
+    path, _ = add_schedule(setup, "nightly", identity=IDENTITY, prompt=prompt)
+    with VulnDb(tmp_path / "vulndb.sqlite") as db, db.transaction():
+        db.set_sync_state("nvd", cursor={}, records=1)
+    done = run_schedule(path, identity=IDENTITY)
+    (said,) = [p for p in done.notice.problems if "older version" in p]
+    assert said == outdated_text(["nvd"]) and "sussus db sync" in said
 
 
 def test_a_changed_engagement_file_refuses_the_run(

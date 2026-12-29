@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1159,8 +1159,19 @@ class ScanSession:
 class FindingsResult:
     findings: list[Finding] = field(default_factory=list)
     stale: list[str] = field(default_factory=list)
+    outdated: list[str] = field(default_factory=list)  # sources read by an older Sussus
     vulndb_missing: bool = False
     error: str | None = None
+
+
+def outdated_text(sources: Collection[str]) -> str:
+    """What it means for a scan that ``sources`` were read by an older version of Sussus."""
+    was, them = ("was", "it") if len(sources) == 1 else ("were", "them")
+    return (
+        f"{' and '.join(sources)} {was} read by an older version of Sussus. Run: sussus db sync "
+        f"(it reads {them} again in full, once). Until then servers such as PostgreSQL, MySQL and "
+        "nginx are compared as before, with known flaws missing and some false ones"
+    )
 
 
 def _match_versions(
@@ -1178,6 +1189,7 @@ def _match_versions(
         ssh_records = store.ssh_hosts(scan_id)
         with VulnDb(vulndb_path, read_only=True) as db:
             result.stale = stale_sources(db, now)
+            result.outdated = list(db.outdated_sources())
             states = db.all_sync_states()
             components = store.components(scan_id)
             # A resumed scan is matched again, perhaps against newer data, or older.
@@ -1240,11 +1252,18 @@ def _match_versions(
                     for s in states
                 ],
                 vulndb_stale=result.stale,
+                vulndb_outdated=result.outdated,
                 matching=fingerprint(),
                 matched_at=now.isoformat(),
             )
     else:
-        store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat())
+        store.update_scan_info(
+            scan_id,
+            vulndb=None,
+            vulndb_stale=[],
+            vulndb_outdated=[],
+            matched_at=now.isoformat(),
+        )
         result.vulndb_missing = True
         # Direct tests replace version guesses about the same Windows flaw.
         found = store.findings(scan_id)

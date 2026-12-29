@@ -300,10 +300,12 @@ def test_ctrl_c_then_resume_through_the_cli(
     synced = tmp_path / "vulndb.sqlite"
     with VulnDb(synced) as db, db.transaction():
         db.set_sync_state("eol", cursor={}, records=1)
+        db.set_sync_state("nvd", cursor={}, records=1)  # by a Sussus that kept no reader
     again = (*common, ENGAGEMENT_ID, "--resume", scan_id, "--db", str(synced))
     resumed = runner.invoke(app, scan_args(tmp_path, file, *again))
     assert resumed.exit_code == 0, resumed.output
     assert "Result     : completed" in resumed.output
+    assert "WARNING    : nvd was read by an older version of Sussus." in resumed.output
 
     store = EngagementStore(tmp_path / "data" / ENGAGEMENT_ID / "engagement.sqlite")
     tasks = [(t.target, t.stage, t.status) for t in store.tasks(scan_id)]
@@ -311,7 +313,8 @@ def test_ctrl_c_then_resume_through_the_cli(
     store.close()
     # Versions were matched at the end, with the database; components while the checks
     # ran, and those of the first part had none.
-    assert [s["source"] for s in info["vulndb"]] == ["eol"]
+    assert [s["source"] for s in info["vulndb"]] == ["eol", "nvd"]
+    assert info["vulndb_outdated"] == ["nvd"]
     assert info["component_sources"] == {}
     assert sorted(tasks) == [
         ("127.0.0.1", "checks", "done"),

@@ -337,7 +337,7 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
         out.append("Nothing new since the scans.")
     more = [line for line in all_lines if line.reads_more]
     if more:
-        out += ["", "Sussus reads more than before (the data is the same, the program is newer):"]
+        out += ["", "Sussus reads more than before (the program is newer, not the data):"]
         for line in more if everything else [one for one in more if one.step > Step.LISTED]:
             out += _line_text(line, c.at, everything)
         if not everything and (rest := sum(one.step is Step.LISTED for one in more)):

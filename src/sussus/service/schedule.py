@@ -30,6 +30,7 @@ from sussus.report.diff import (
     DiffEntry,
     DiffResult,
     ScanSnapshot,
+    compared_anew,
     diff_scans,
     held_back,
     new_names,
@@ -54,6 +55,7 @@ from sussus.service.scan import (
     confirm,
     finalize_findings,
     open_scan,
+    outdated_text,
     plan_scan,
     ssh_confirmation_lines,
     ssh_credential_names,
@@ -386,6 +388,8 @@ class Judged(NamedTuple):
     run: str
     had_it: bool
     new_at: tuple[str, ...]  # the names where it looked, and did not have it
+    # It had the same version, and the finding is there because Sussus compares in a new way.
+    compared_anew: bool = False
 
 
 def _news(
@@ -429,7 +433,8 @@ def _news(
                 if judged_by is not None:
                     same = _same(f, new, view)
                     new_at = tuple(new_names(f, same, view, new))
-                    judged_by[f.id] = Judged(scan_id, bool(same), new_at)
+                    anew = not same and compared_anew(f, view, new)
+                    judged_by[f.id] = Judged(scan_id, bool(same), new_at, anew)
     told = [f for f in asked if standing.get(f.id, "news") == "news"]
     other = {f.id for f in told}
     servers = [f for f in new.findings if f.plugin_id == OPENSSH_PLUGIN_ID and f.host in due]
@@ -521,7 +526,9 @@ def _urgency(
         unnamed = bool(finding.cve) and told.keys() == {""}
         if what != finding.id and (unnamed or notice.Urgency(before, now).worse(what)):
             before[what] = count_from(history.same_since(finding), what)
-    return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept, new_at)
+    anew = {finding_id for finding_id, judged in judged_by.items() if judged.compared_anew}
+    decided = decided_by(store, new.scan.id)
+    return notice.Urgency(before, now, compared, decided, kept, new_at, anew)
 
 
 class _History:
@@ -837,6 +844,8 @@ def _compare(
                 {e.finding.id: e.detail for e in comparison.entries if e.change is Change.NEW},
             )
         result.held_back = held
+        if outdated := new.info.get("vulndb_outdated"):
+            result.notice.problems.append(outdated_text(outdated))
         incomplete = _not_to_the_end(store, new)
         no_login = _login_problems(store, new)
         lang = eng.report.language

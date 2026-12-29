@@ -31,6 +31,7 @@ _SCAN_INFO_KEYS = (
     "profile",
     "vulndb",
     "vulndb_stale",
+    "vulndb_outdated",
     "notes",
     "scope_changed_on_resume",
 )

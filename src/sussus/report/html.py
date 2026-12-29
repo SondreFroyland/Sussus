@@ -591,10 +591,10 @@ def _ssh_not_run(report: ReportData) -> list[str]:
 def _vulndb(report: ReportData) -> dict[str, Any]:
     lang, info = report.lang, report.info
     if "vulndb" not in info:
-        return {"text": t(lang, "vulndb_unknown"), "rows": [], "stale": "", "used": False}
+        return {"text": t(lang, "vulndb_unknown"), "rows": [], "notes": [], "used": False}
     sources = info["vulndb"]
     if not isinstance(sources, list):
-        return {"text": t(lang, "vulndb_none"), "rows": [], "stale": "", "used": False}
+        return {"text": t(lang, "vulndb_none"), "rows": [], "notes": [], "used": False}
     rows = []
     for source in sources:
         if not isinstance(source, dict):
@@ -610,11 +610,12 @@ def _vulndb(report: ReportData) -> dict[str, Any]:
                 else _text(records),
             }
         )
-    stale = info.get("vulndb_stale")
-    stale_text = ""
-    if isinstance(stale, list) and stale:
-        stale_text = t(lang, "vulndb_stale", sources=", ".join(_text(s) for s in stale))
-    return {"text": t(lang, "vulndb_intro"), "rows": rows, "stale": stale_text, "used": True}
+    notes = [
+        t(lang, key, sources=", ".join(_text(s) for s in named))
+        for key in ("vulndb_stale", "vulndb_outdated")
+        if isinstance(named := info.get(key), list) and named
+    ]
+    return {"text": t(lang, "vulndb_intro"), "rows": rows, "notes": notes, "used": True}
 
 
 def _limits(report: ReportData) -> list[tuple[str, str]] | None:

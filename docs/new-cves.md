@@ -142,7 +142,9 @@ A tool that calls every day must be right, or it is switched off.
   yesterday's data before it fetches anything, when the matching code has changed since the last comparison. What
   appears then gets a heading of its own, "Sussus reads more than before", without a desktop notice unless it is in
   KEV. It is not sorted by when the CVE was published: the 20 CVEs that got their first version ranges in one day were
-  all older than the last run, half of them by more than 19 days.
+  all older than the last run, half of them by more than 19 days. One exception (2026-12-29): when a newer Sussus has
+  read the records of a source again in full, "yesterday's data" lacks what it reads now. Once, on the comparison
+  after that, a version match on a CVE published before the last sync gets the same heading.
 - **A program that was updated or removed.** Every scan of the last 90 days counts, not only the newest, because a
   quick scan of a few ports says nothing about the rest. An older scan's match is dropped as soon as a newer scan
   closes it, with the rules of `diff` (`report/diff.py`): the port is closed, another version was read, the package

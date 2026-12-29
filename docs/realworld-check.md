@@ -99,9 +99,8 @@ fails, when Windows or .NET Framework was not
 judged, when Sussus read another build than the machine has, and when the agent gave no answer.
 The agent is asked up to three times. Previews and optional updates are not compared.
 
-Step 6 has not run on these machines yet. Its comparison was tried on the lists that ten such machines gave
-the scan account on 2026-12-29. What the programs print was written by hand for that, so the first run
-decides whether `windows_programs.ps1` finds them. The positive control is what GitHub installs itself:
+Step 6 ran for the first time on 2026-12-29, green on both machines: all nine programs that
+`windows_programs.ps1` asks were there, in the versions that Sussus had read. The positive control is what GitHub installs itself:
 Python 3.11.9 and 3.12.10 have known flaws, and their lines get no more installers for Windows. Sussus must call
 Python outdated.
 

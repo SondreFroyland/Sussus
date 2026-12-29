@@ -4676,8 +4676,19 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 - **An older line in the list does not repair itself.** A program that is there in two versions of one line is judged by the lowest.
 - **`diff` says "updated" only when every entry has a later version.** Everything else that makes a finding go away has a reason of its own, and "not tested again" when the newer scan knew less than the older one.
 
-**Being reviewed adversarially** (login and storage, findings and report, comparison of scans, watch and schedules).
+**Reviewed adversarially** (login and storage, findings and report, comparison of scans, watch and schedules; 23 findings, each tried by a second agent, 22 held). The worst:
+
+- An exploited flaw that was only possible was told nowhere when the program also had one that was sure: the finding counts such flaws and names none, and `watch` and the notices read the names.
+- A schedule never told of a program that another scan had seen in between. In steady use: a weekly schedule with a high limit saw it first and kept silent, and the nightly one took it for told. It was so for every finding whose urgency had changed, not only for programs.
+- Firefox ESR 60 had no finding: it shared its row with the ordinary Firefox, which has no support dates.
+- When a command of the list broke off, the report no longer said that the updates and settings were not judged either.
+- "No release fixes it" was said of flaws that a later line does not have, and the block could contradict the finding on what to do.
+- An update within a line that is out of support was called "replaced by another finding that covers it", which none did.
+
+The one that did not hold: `diff` closes an updated program although some of its flaws are left. That is written down as a limit, and the report says how many.
 
 **Known limits.** A version that a program shows on a port and an entry in the list are not known to be the same installation. What is left in an updated program is a number, not names. An entry that only resembles a program is not remembered when the program itself is in the list too.
 
-**Not verified.** A login to a real Windows host with this code, until the weekly check has run on GitHub's machines (NVD's time to sync there included). Whether the scan account sees every program that an administrator sees; the weekly check compares the numbers. The desktop notice and Task Scheduler on Windows. Section 10 of the note has the rest.
+**Checked on real machines** (GitHub's Windows Server 2022 and 2025, 2026-12-29, with the weekly check and a real `db sync`): both lists were read with the guide's own account (244 and 417 names on Server 2022, 254 and 185 on 2025), all nine programs that the check asks for their version had the one that Sussus had read, and the old Python 3.11 and 3.12 were found.
+
+**Not verified.** Windows 10, Server 2016 and 2019, a domain member, and a list with programs that only an administrator would see. The desktop notice and Task Scheduler on Windows. Section 10 of the note has the rest.

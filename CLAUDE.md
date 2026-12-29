@@ -428,7 +428,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   text from the host** (a new field in that record must keep to it); findings `windows-program-outdated`,
   `windows-program-no-update`, `windows-program-eol` (`matching/program_findings.py`), report `report/installed.py`, diff
   rule WP, `LOGIN_LIST` 2, a typed-in list on lab host .188, and a comparison with the program files in the job `windows`
-  of `realworld.yml` (`lab/realworld/windows_programs.*`). `tests/installed.py` makes lists and a small database. A finding's
+  of `realworld.yml` (`lab/realworld/windows_programs.*`; first run green on Server 2022 and 2025, 2026-12-29).
+  Reviewed adversarially (22 corrections). `tests/installed.py` makes lists and a small database. A finding's
   id changes with its exploited flaws: go by host, program and line (`program_of`). Decision log: the two entries
   "Installed programs on Windows: the table and the comparison" and "...: the login, the findings and the rest". Facts:
   `docs/data-sources.md`, "Installed programs on Windows".

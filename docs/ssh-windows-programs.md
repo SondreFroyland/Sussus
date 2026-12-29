@@ -389,8 +389,11 @@ the sections above, or is added to them:
   Linux packages have. The block names them all.
 - **The findings themselves are in English in a Norwegian report**, as for the Windows updates. The block, the gaps and all
   explanations are in both languages.
-- **When the newest release of a line has flaws that a later line does not have, the block and the finding say so**, with
-  the version. "No release fixes it" is only said when that is so.
+- **When a release that no update of its line helps has flaws that a later line does not have, the block and the finding
+  say so**, with the version. "No release fixes it" is only said when that is so. A flaw that the later line may have is
+  not called gone.
+- **Firefox ESR has support dates of its own**, so an old one is out of support. The ordinary Firefox has none (section 2).
+- **An exploited flaw that is only possible is named in the block**, also when the program has other flaws that are sure.
 - **When it is only possible that a program has its flaws, and the fix is named for another system only,** the advice
   is that fix: it is all there is to go by.
 - **A program with more than 50 versions in the list is not compared** ("too many").
@@ -401,6 +404,8 @@ the sections above, or is added to them:
   because an update can move a program from the 32-bit list to the 64-bit one.
 - **A program that is gone, while another line of it is there,** is closed as "that line is no longer listed", and the
   other version is named.
+- **A program that was updated within a line that is out of support** has a reason of its own: updated, and the data may
+  not name every flaw of such a line. Section 7 wanted "replaced", which named a finding that covers none of the flaws.
 - **A finding that is new only because of one more exploited flaw says so**, and the older one is "replaced".
 - **What is left in an updated program is not named flaw by flaw.** The scan stores numbers for the flaws that are not
   exploited.
@@ -410,7 +415,10 @@ the sections above, or is added to them:
 - **What is told is kept per host, program and version line.** "Outdated" and "no update" share that memory, so a flaw
   that no release fixed is not told again the day a fix comes.
 - **A flaw that is only possible is listed and not news**, unless it is exploited. So is one in a program whose entry can
-  be stale (Jenkins), or whose port shows another version.
+  be stale (Jenkins), or whose port shows another version. When the program has sure flaws too, the possible ones that
+  are not exploited are not listed.
+- **What another scan found does not count as told.** A scan by hand has no notice, and another schedule can have a
+  higher limit. This holds for every finding, not only for programs.
 - **The end of support of a line is told on the day.**
 - **The first scheduled run that reads the list tells what it finds as new.**
 - **A program that was gone or repaired and comes back with its flaw is news again.**

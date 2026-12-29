@@ -1674,6 +1674,14 @@ async def test_a_program_is_judged_by_the_names_web_product_asked() -> None:
     assert entry(old, updated, 80, "example-no-login").change is Change.UNCHANGED
     for site, reason in ((gitea(), "check_not_run"), (silent, "check_not_run")):
         assert entry(old, await then(site), 80, MATCH_PLUGIN_ID).reason == reason
+    # The address leads to a name that does not answer; www still told a version again.
+    away = Server(
+        {(80, ""): to(f"http://{APEX}$uri"), (80, WWW): gitea("1.24.0"), (80, APEX): silent}
+    )
+    again, new = await scan(away, **one)
+    assert [r.plugin_id for r in gaps_of(again.checks)] == [PRODUCT_CHECK]
+    new = replace(new, check_runs=[*again.checks, matched])
+    assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
     closed = await then(paths({"/explore": lambda _: httpx.Response(403)}, gitea("1.22.0")))
     assert entry(old, closed, 80, "example-no-login").change is Change.CLOSED
     removed = await then(gone)

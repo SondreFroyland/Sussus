@@ -1,4 +1,5 @@
-"""What a scan could not tell about the updates of a Windows host, from the stored records.
+"""What a scan could not tell about a Windows host's updates and settings, from the stored
+records.
 
 ``findings/verdict.py`` never calls a host with a gap "most likely not vulnerable", and the
 report names the gaps. The network's guesses about a host with a login are gone, so nothing
@@ -18,6 +19,7 @@ from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import FIRST_UPDATED, server_version
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.ssh.inventory import LOGGED_IN
+from sussus.ssh.windows_settings import judge, settings_of
 
 # The CVEs these leave open are open on this host only. The other reasons hold for every
 # host of its kind, whatever Sussus reads.
@@ -217,4 +219,12 @@ def windows_gaps(
     checked = dotnet.get("checked") or DOTNET_PLUGIN_ID in told
     if (dotnet.get("undecided") or not checked) and dotnet.get("reason") != "in_windows":
         gaps.append(DOTNET_PLUGIN_ID)
-    return tuple(gaps)
+    return (*gaps, *settings_gaps(record))
+
+
+def settings_gaps(record: Mapping[str, Any]) -> tuple[str, ...]:
+    """The checks of a Windows host's settings that could not tell. Not of a scan that was not
+    to read them, one from before Sussus did included."""
+    settings = settings_of(record)
+    judged = {} if settings is None else judge(settings)
+    return tuple(plugin_id for plugin_id, one in judged.items() if one.gap)

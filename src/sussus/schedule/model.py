@@ -106,12 +106,18 @@ class Hours:
         return self.remaining(probe) is not None
 
 
+# The number of the list that `add` shows of what a login runs. It grows when a level that a
+# schedule may already have starts to read more. 1: level config on Windows hosts.
+LOGIN_LIST = 1
+
+
 class Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     os_user: str
     operator: str
     at: datetime
+    login_list: int = 0  # the LOGIN_LIST that was shown; 0: none, as before it was kept
 
 
 class Notify(BaseModel):
@@ -281,8 +287,10 @@ def refusal(
     profile_hash: str | None,
     window_state: str,
     previous_run: datetime | None,
+    login_level: str | None = None,
 ) -> str | None:
-    """Why ``schedule`` may not run now, or None. ``now`` is aware."""
+    """Why ``schedule`` may not run now, or None. ``now`` is aware. ``login_level``: the level
+    of its SSH logins, None when it logs in nowhere."""
     if now >= schedule.expires:
         return (
             f"the schedule expired on {schedule.expires.isoformat(timespec='minutes')}: confirm "
@@ -299,6 +307,12 @@ def refusal(
         return (
             f"profile {schedule.profile!r} changed since the schedule was confirmed, in its file "
             "or with a new version of Sussus (sussus profiles show): check it and confirm " + _AGAIN
+        )
+    if login_level == "config" and schedule.confirmed.login_list < LOGIN_LIST:
+        return (
+            "its SSH login has level config, which reads settings on Windows hosts too since the "
+            "schedule was confirmed (docs/ssh-windows-config.md): read what it runs and confirm "
+            + _AGAIN
         )
     if window_state != "open":
         return f"the engagement's time window is '{window_state}'"

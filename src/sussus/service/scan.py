@@ -44,6 +44,7 @@ from sussus.matching.matcher import component_findings
 from sussus.matching.stored import derive, fingerprint, tested_guesses
 from sussus.matching.windows import correlate, windows_findings
 from sussus.matching.windows_openssh import openssh_runs
+from sussus.matching.windows_settings import settings_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
@@ -80,6 +81,7 @@ from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.service.report import write_private
 from sussus.ssh.credentials import Credentials
 from sussus.ssh.stage import SshStage
+from sussus.ssh.windows_settings import SETTINGS
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -215,6 +217,11 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         "           a Windows host instead gets only: reg.exe query, eight times (build, "
         "revision, type, edition, update packages, .NET version, OpenSSH, pending restart)"
     )
+    if plan.level == "config":
+        lines.append(
+            f"           and at this level {len(SETTINGS)} more, one named setting each (SMBv1 "
+            "file sharing, Remote Desktop and its login, the protection of LSA)"
+        )
     return lines
 
 
@@ -1202,6 +1209,13 @@ def finalize_findings(
                 store.update_scan_info(scan_id, tested_guesses=[list(guess) for guess in tested])
                 store.delete_findings(scan_id, correlated.dropped)
                 store.save_findings(scan_id, correlated.changed)
+            # What the logins read of Windows' settings, beside what the network checks saw.
+            settled = settings_findings(
+                store.ssh_hosts(scan_id), store.findings(scan_id), runs, now
+            )
+            with store.whole():
+                store.delete_findings(scan_id, settled.dropped)
+                store.save_findings(scan_id, settled.changed)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

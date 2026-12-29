@@ -22,6 +22,7 @@ from sussus.engagement.web import LEVELS, WebLevel, level_rank
 from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
+from sussus.matching.windows_settings import TRANSLATIONS as SETTINGS_TEXTS
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import DiffResult, about_another_name
 from sussus.report.since import SinceScan, since_scan
@@ -201,6 +202,9 @@ def with_product(finding: Finding, name: str) -> str:
 
 def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
     if meta is None:
+        local = SETTINGS_TEXTS.get(finding.plugin_id, {}).get(lang)
+        if local is not None:
+            return local.name, local.description, local.remediation, True
         return finding.title, finding.description, finding.remediation, lang == "en"
     if lang != "en" and lang in meta.translations:
         text = meta.translations[lang]

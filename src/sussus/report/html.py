@@ -62,7 +62,14 @@ from sussus.report.packages import keeps_article, package_summaries
 from sussus.report.programs import place, program_rows
 from sussus.report.since import SinceScan
 from sussus.report.verdict import had_no_database
-from sussus.report.windows import open_windows_hosts, openssh_gaps, shown_cves, update_lines
+from sussus.report.windows import (
+    open_windows_hosts,
+    openssh_gaps,
+    settings_lines,
+    shown_cves,
+    unread_settings_hosts,
+    update_lines,
+)
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -71,6 +78,7 @@ from sussus.ssh.checks import (
     WORLD_WRITABLE_PLUGIN_ID,
 )
 from sussus.ssh.inventory import LOGGED_IN, not_matched
+from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
 from sussus.store.db import TriageRecord, decision_on
 from sussus.watch import text as watch_text
 from sussus.web.urls import AUDITED_SKIPS
@@ -105,6 +113,7 @@ _KIND_LABEL = {
     UPDATE_PLUGIN_ID: "label_windows_updates",
     DOTNET_PLUGIN_ID: "label_windows_updates",
     OPENSSH_PLUGIN_ID: "label_windows_openssh",
+    **dict.fromkeys(SETTINGS_PLUGIN_IDS, "label_windows_settings"),
 }
 _LIMITS = (
     "global_rps",
@@ -200,6 +209,7 @@ def render_html(report: ReportData) -> str:
         "ssh_config_text": any(r["config"] and not r["windows"] for r in ssh_rows),
         "ssh_sudo_text": any(r["sudo"] and not r["windows"] for r in ssh_rows),
         "ssh_windows": any(r["windows_read"] for r in ssh_rows),
+        "ssh_windows_settings": any(r["settings"] for r in ssh_rows),
         "ssh_windows_compared": any(r["windows_compared"] for r in ssh_rows),
         "ssh_windows_eol": any(r["windows_read"] and r["judged"] for r in ssh_rows),
         "web": _web(report),
@@ -470,6 +480,10 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for g in report.ssh_gaps
     ]
     ssh += [{"address": a, "reason": t(lang, "gaps_windows")} for a in open_windows_hosts(report)]
+    ssh += [
+        {"address": a, "reason": t(lang, "gaps_windows_settings")}
+        for a in unread_settings_hosts(report)
+    ]
     off = report.info.get("checks_enabled") is False
     checks = [
         {"address": g.hosts[0], "reason": stage_status_text(lang, g.reason)}
@@ -958,6 +972,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "kernel_package": _text(matching.get("kernel")),
                 # Level config (S3): whether each part ran, and why not.
                 "config": bool(config),
+                "settings": settings_lines(lang, record, report),
                 "sshd_checked": bool(sshd.get("checked")),
                 "sshd_reason": _text(sshd.get("reason")),
                 "ww_checked": bool(writable.get("checked")),

@@ -1,7 +1,8 @@
 """Which release an installed program should be updated to (``docs/ssh-windows-programs.md``,
 section 2).
 
-The advice is the lowest release of the same version line without a known flaw. When the
+The advice is the lowest release of the same version line without a known flaw, or the newest
+one for a program of Microsoft's: its installers and update tools give no other. When the
 line is out of support it is the next line that is not, and among those one with long-term
 support when there is one: from MySQL 9.1 to 9.7, not to 26.10. When even the newest release
 has known flaws, it is the newest, and what is left stands beside it.
@@ -11,15 +12,20 @@ its line. A fix after that one is not out yet.
 
 A line that gets no more installers for Windows (Python 3.12 since April 2025) is out of
 support here, although its flaws are still fixed in the sources.
+
+Some programs have two channels, and the list does not show which one an installation follows.
+A build of Edge's Extended Stable gets another of the same channel. The long-term lines of
+Visual Studio 2026 are no way on from a monthly one, and a release that both channels had gets
+both answers (``Advice.otherwise``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from sussus.matching.program_flaws import Line, ProgramData, Span, in_order
-from sussus.matching.program_verdict import Why, judge
+from sussus.matching.program_flaws import Line, ProgramData, Span, Why, in_order
+from sussus.matching.program_verdict import judge
 from sussus.matching.versions import compare
 from sussus.matching.windows_programs import Installed, Program, at, digits, numbers
 
@@ -33,6 +39,7 @@ class Advice:
     line: str = ""
     left: frozenset[str] = frozenset()  # the known flaws of the newest release that is known
     maybe: frozenset[str] = frozenset()  # and its possible ones
+    otherwise: str = ""  # the release to update to when the program follows the other channel
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +116,14 @@ class Advisor:
             if known is None:  # nobody says whether the line still gets fixes
                 lines = own + lines
         best = min(lines or own, key=self._what_is_left, default=None)
-        return self._nothing_newer(installed) if best is None else self._in_line(best)
+        if best is None:
+            return self._nothing_newer(installed)
+        advice = self._in_line(best)
+        own_line = advice.line == installed.line
+        if own_line and self.data.program.channels and self.data.is_long_term(installed.line):
+            other = next(iter(self._lines_above(installed, pool)), "")
+            return replace(advice, otherwise=pool[other][-1].version if other else "")
+        return advice
 
     def way_on(self, installed: Installed) -> str:
         """The version line to go to from one that is out of support: "9.0", "" when no data
@@ -129,8 +143,14 @@ class Advisor:
     def _newer(self, installed: Installed) -> dict[str, list[Installed]]:
         """The later releases of the same edition, by line and in order."""
         pool: dict[str, list[Installed]] = {}
+        extended = self.data.is_extended(installed.version)
         for version in self.data.releases:
             release = at(self.data.program, version)
+            if installed.parts:  # the flaws of a part that is not installed are left out
+                parts = tuple((part, version) for part, _ in installed.parts)
+                release = replace(release, parts=parts)
+            if self.data.is_extended(version) != extended:
+                continue
             latest = self.data.latest(release.line)
             if release.esr != installed.esr or _is_only_a_line(release):
                 continue
@@ -155,7 +175,7 @@ class Advisor:
 
     def _supported(self, lines: Iterable[str]) -> list[str]:
         """Those that are not out of support, the nearest first, and with long-term support
-        when one has it."""
+        when one has it. Where those are another channel, the newest of the ordinary ones."""
         alive = [
             line
             for line in lines
@@ -163,7 +183,11 @@ class Advisor:
             and known.alive(self.today)
             and not self._over(known)
         ]
-        return sorted([line for line in alive if self.data.is_long_term(line)] or alive, key=digits)
+        long_term = [line for line in alive if self.data.is_long_term(line)]
+        if self.data.program.channels:
+            ordinary = [line for line in alive if line not in long_term]
+            return sorted(ordinary or alive, key=digits, reverse=True)
+        return sorted(long_term or alive, key=digits)
 
     # -- the choice within a line -----------------------------------------------------------
 
@@ -180,6 +204,8 @@ class Advisor:
         if end.affected:
             return self._still_affected(newest, end)
         lowest = newest
+        if self.data.program.microsoft:  # its installers and update tools give the newest
+            return Advice(newest.version, line=newest.line, maybe=end.possible)
         for release in reversed(releases[:-1]):
             score = self._score(release)
             if (score.affected, score.possible) != (end.affected, end.possible):
@@ -231,8 +257,9 @@ class Advisor:
         not_settled: set[str] = set()
         maybe_ends: list[str] = []
         maybe_fixes: list[str] = []
+        extended = self.data.is_extended(release.version)
         for flaw in self.data.flaws:
-            verdict = judge(self.data, release, flaw)
+            verdict = judge(self.data, release, flaw, extended=extended)
             if verdict.answer == "not_settled":
                 not_settled.add(flaw.cve_id)
             if verdict.answer == "affected":
@@ -271,6 +298,8 @@ def _leads_to(program: Program, own: str, other: str) -> bool:
     """Whether one can go from a line to another: upwards, and not to one of another kind."""
     if other == own or own in program.kept or other in program.kept or not own:
         return False
+    if program.leads is not None:
+        return program.leads(own, other)
     if program.tracks:  # Acrobat's classic track to a later classic one, or to the continuous
         return not other or digits(other) > digits(own)
     if not digits(own) or not digits(other):

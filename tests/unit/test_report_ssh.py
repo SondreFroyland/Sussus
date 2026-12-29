@@ -36,7 +36,7 @@ from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.windows import WindowsInfo
-from sussus.ssh.windows_programs import ListAnswer, ProgramList, not_run, read_lists
+from sussus.ssh.windows_programs import ListAnswer, ProgramList, ProgramView, not_run, read_lists
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
 from tests.helpers import MATCHED, load, match_packages
 from tests.installed import program_answers, program_list, programs_db
@@ -919,6 +919,25 @@ def test_what_the_report_says_of_the_installed_programs(
          []),
         ({"support": "ended"}, [("wprog_ended", {}), ("wprog_move_on", {})], ["wprog_paid"]),
         ({"support": "paid"}, [("wprog_paid", {}), ("wprog_move_on", {})], []),
+        # Visual Studio: Microsoft does not say how many, and there are two channels.
+        ({"affected": 2, "at_least": True, "outdated": True,
+          "advice": {"version": "18.11.6", "otherwise": "18.13.2", "later_than": False,
+                     "left": 0}},
+         [("wprog_either", {"version": "18.11.6", "otherwise": "18.13.2"})],
+         ["wprog_newest"]),
+        ({"affected": 4, "outdated": True,
+          "advice": {"version": "14.30", "service_pack": 3, "later_than": False, "left": 0}},
+         [("wprog_service_pack", {"n": 3, "version": "14.30"})], []),
+        # Nobody compared the flaws, and nobody says that it was.
+        ({"support": "ended", "only_support": True},
+         [("wprog_ended", {}), ("wprog_only_support", {}),
+          ("wprog_known_some", {"n": 1, "compared": 0})], []),
+        # Possible flaws are exploited, and no sure one is: the count of the sure ones is alone.
+        ({"affected": 4, "exploited": 2, "only_possible": True, "outdated": True,
+          "possible": 9, "possible_exploited": ["CVE-2026-1", "CVE-2026-2"],
+          "advice": {"version": "14.30", "later_than": False, "left": 0}},
+         [("wprog_flaws", {"n": 4, "kev": ""}),
+          ("wprog_maybe_exploited", {"names": "CVE-2026-1, CVE-2026-2"})], []),
         ({"not_settled": 13}, [("wprog_not_settled", {"n": 13})], ["wprog_ask_if"]),
         ({"not_settled": 2, "not_settled_exploited": ["CVE-2026-1"]},
          [("wprog_not_settled", {"n": 2}), ("wprog_ask_if", {}),
@@ -946,6 +965,76 @@ def test_what_is_said_of_one_program(
         assert f">{_said(lang, key)}<" not in under, key
     fine = any(key == "wprog_only_fine" for key, _ in said)
     assert ("PostgreSQL 14.25" in under) is not fine
+
+
+@pytest.mark.parametrize(("lang", "count"), [("en", "at least 2"), ("nb", "minst 2")])
+def test_what_the_report_says_of_microsofts_programs(
+    tmp_path: Path, lang: Lang, count: str
+) -> None:
+    entries = [
+        ("SQL Server 2022 Database Engine Services", "16.0.1000.6"),
+        ("Visual Studio Enterprise 2026", "18.11.4"),
+        ("Microsoft 365 Apps for enterprise - en-us", "16.0.19725.20126"),
+    ]
+    sql = {r"MSSQL16.PAYROLL\Setup": "16.0.4250.1"}
+    store, scan = _programs_store(tmp_path, program_list(entries, sql=sql))
+    page = _page(store, scan, lang)
+    under = _programs(page)
+    server = _part(under, "SQL Server 2022 (16.0.4250.1)", "</tr>")
+    assert _said(lang, "wprog_update", version="16.0.4335.5 (KB5133578)") in server
+    studio = _part(under, "Visual Studio 2026 18.11.4", "</tr>")
+    assert _said(lang, "wprog_either", version="18.11.6", otherwise="18.13.2") in studio
+    assert _said(lang, "wprog_flaws", n=count, kev=t(lang, "win_exploited", n=1)) in studio
+    assert "PAYROLL" not in page and t(lang, "gaps_none") in _coverage_gaps(page, lang)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_program_whose_flaws_are_not_compared_was_still_found(tmp_path: Path, lang: Lang) -> None:
+    """SQL Server 2014 is judged by its support only, and it is the only one that is known."""
+    old = program_list([], sql={r"MSSQL12.PAYROLL\Setup": "12.3.6024.0"})
+    store, scan = _programs_store(tmp_path, old)
+    page = _page(store, scan, lang)
+    assert _said(lang, "wprog_cell_none") not in page
+    assert f'href="#installed-{DONE}">{_said(lang, "wprog_cell", n=0, outdated=0, ended=1)}' in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_the_cell_counts_a_program_that_could_not_be_compared(tmp_path: Path, lang: Lang) -> None:
+    """Sussus knows .NET, and says below that this one is a test version."""
+    test_version = ("Microsoft .NET Runtime - 11.0.0 RC 2 (x64)", "88.0.1")
+    store, scan = _programs_store(tmp_path, program_list([test_version]))
+    page = _page(store, scan, lang)
+    assert _said(lang, "wprog_cell_none") not in page
+    assert _said(lang, "wprog_cell", n=0, outdated=0, ended=0) in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_server_that_only_its_own_command_found_was_compared_with_nothing(
+    tmp_path: Path, lang: Lang
+) -> None:
+    programs = program_list([], sql={r"MSSQL16.PAYROLL\Setup": "16.0.4250.1"})
+    for view in programs.views:
+        programs.views[view] = ProgramView("cut")
+    store, scan = _programs_store(tmp_path, programs, without=None)
+    page = _page(store, scan, lang)
+    text = _said(lang, "wprog_not_matched", reason=t(lang, "wprog_reason_no_database"))
+    said = text[1:]  # it can begin a sentence
+    assert said in _programs(page) and said in _coverage_gaps(page, lang)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_support_that_was_found_out_later_is_no_longer_open(tmp_path: Path, lang: Lang) -> None:
+    """The scan had no end-of-life data, and ``sussus watch`` had it afterwards."""
+    old = program_list([], sql={r"MSSQL12.PAYROLL\Setup": "12.3.6024.0"})
+    store, scan = _programs_store(tmp_path, old, without=("eol",))
+    said = _said(lang, "wprog_nothing_judged", names="SQL Server 2014 (12.0.6024.0)")[1:]
+    page = _page(store, scan, lang)
+    assert said in _programs(page) and said in _coverage_gaps(page, lang)
+    later = _program_finding(EOL_PLUGIN_ID, "14", 0)
+    later = later.model_copy(update={"component": "installed:sql-server/2014 SP3"})
+    store.save_findings(scan, [later])
+    page = _page(store, scan, lang)
+    assert said not in _programs(page) and said not in _coverage_gaps(page, lang)
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])
@@ -978,6 +1067,13 @@ ONE = program_list([("PostgreSQL 14 ", "14.25-1")])
         (ONE, {"without": ("nvd",)}, [("wprog_not_matched", {"reason": "no_data"})]),
         (ONE, {"matching": {"checked": False, "reason": "old_data"}},
          [("wprog_not_matched", {"reason": "old_data"})]),
+        (_cut("win-sql-builds"), {}, [("wprog_unread_sql", {"reason": "cut"})]),
+        (_cut("win-office-build"), {}, [("wprog_unread_office", {"reason": "cut"})]),
+        (ONE, {"matching": _compared(_item(), not_compared={"SQL Server 2022": "elsewhere",
+                                                            "PuTTY": "not_read"})},
+         [("wprog_left_out", {"names": "SQL Server 2022"})]),
+        (ONE, {"matching": _compared(_item(only_support=True, support="unknown"))},
+         [("wprog_nothing_judged", {"names": "PostgreSQL 14.25"})]),
         (ONE, {"matching": _compared(OPEN)},
          [("wprog_open", {"name": "PostgreSQL 14.25", "names": "CVE-2026-9"})]),
     ],
@@ -992,10 +1088,12 @@ def test_programs_that_were_not_judged_are_a_gap(
     page = _page(store, scan, lang)
     texts = []
     for key, values in said:
-        if key == "wprog_unread":
+        if key.startswith("wprog_unread"):
             values = values | {"reason": why_unread(lang, values["reason"])}
         elif key == "wprog_not_matched":
             values = {"reason": t(lang, f"wprog_reason_{values['reason']}")}
+        elif key == "wprog_left_out":
+            values = {"names": f"{values['names']} ({t(lang, 'wprog_why_elsewhere')})"}
         texts.append(t(lang, key, **values))
     gap = str(escape(t(lang, "gaps_windows_programs", what="; ".join(texts))))
     assert f'<td class="mono">{DONE}</td><td>{gap}</td>' in _coverage_gaps(page, lang)
@@ -1006,6 +1104,50 @@ def test_programs_that_were_not_judged_are_a_gap(
     if said[0][0] != "wprog_open":  # there the program's own row says it
         assert str(escape(texts[0][1:])) in _programs(page)
         assert _said(lang, "wprog_cell_open") in page
+    if said[0][0] == "wprog_left_out":  # the other one is no gap
+        names = f"PuTTY ({t(lang, 'wprog_why_not_read')})"
+        assert _said(lang, "wprog_not_compared", names=names) in _programs(page)
+
+
+SQL_ENTRY = ("SQL Server 2022 Database Engine Services", "16.0.1000.6")
+OFFICE_ENTRY = ("Microsoft Office LTSC Professional Plus 2024 - en-us", "16.0.17932.20910")
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_version_whose_command_was_cut_is_one_gap_and_not_two(tmp_path: Path, lang: Lang) -> None:
+    programs = program_list([SQL_ENTRY, OFFICE_ENTRY])
+    programs.builds["sql"] = ProgramView("cut")
+    store, scan = _programs_store(tmp_path, programs)
+    gaps = _coverage_gaps(_page(store, scan, lang), lang)
+    assert t(lang, "wprog_unread_sql", reason=why_unread(lang, "cut")) in gaps
+    assert "Microsoft Office LTSC 2024" in gaps and "SQL Server 2022" not in gaps
+
+
+@pytest.mark.parametrize("matched", [False, True])
+def test_a_program_without_its_version_stays_a_gap_after_a_later_match(
+    tmp_path: Path, matched: bool
+) -> None:
+    """The scan had no vulnerability database, and ``sussus watch`` compared the others later."""
+    programs = program_list([SQL_ENTRY, ("PostgreSQL 14 ", "14.25-1")])
+    store, scan = _programs_store(tmp_path, programs, without=None)
+    if matched:
+        store.save_findings(scan, [_program_finding(EOL_PLUGIN_ID, "14", 0)])
+    gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+    left_out = f"SQL Server 2022 ({t('en', 'wprog_why_elsewhere')})"
+    assert t("en", "wprog_left_out", names=left_out)[1:] in gaps
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_sql_server_is_told_of_when_neither_list_was_read(tmp_path: Path, lang: Lang) -> None:
+    programs = program_list([], sql={r"MSSQL16.PAYROLL\Setup": "16.0.4250.1"})
+    for view in programs.views:
+        programs.views[view] = ProgramView("cut")
+    store, scan = _programs_store(tmp_path, programs)
+    under = _programs(_page(store, scan, lang))
+    assert "SQL Server 2022 (16.0.4250.1)" in under
+    assert _said(lang, "wprog_known_all", n=1) in under
+    # Nothing is said of the entries of a list that nobody read.
+    assert _said(lang, "wprog_entries_part", n=0) not in under
 
 
 def test_programs_compared_after_the_scan_are_no_longer_compared_with_nothing(

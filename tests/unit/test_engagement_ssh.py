@@ -151,10 +151,12 @@ def test_confirmation_names_the_sudo_commands() -> None:
     assert "sudo" not in "".join(ssh_confirmation_lines(plain.ssh.plan()))
     # The engagement does not say which hosts are Windows: their commands are named too.
     levels = Counter(c.level for c in COMMANDS.values() if c.platform == "windows")
-    assert levels == {"inventory": 12, "config": 10}
-    assert "Windows host" in windows and "reg.exe query, twelve times" in windows
+    assert levels == {"inventory": 14, "config": 10}
+    assert "Windows host" in windows and "reg.exe query, fourteen times" in windows
     assert "the names and versions in Windows' list of installed programs" in windows
+    assert "the versions that SQL Server and Office have written down" in windows
     assert "the programs it knows" in kept and "not their names" in kept
+    assert "names of SQL Server's instances" in kept
     assert "at this level 10 more" in settings and "Remote Desktop" in settings
     lower = load(["10.20.0.0/24"], ssh=ssh(target())).engagement.ssh.plan()
     assert ssh_confirmation_lines(lower)[-2:] == [windows, kept]

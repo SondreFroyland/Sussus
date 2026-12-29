@@ -1273,6 +1273,35 @@ read both. The instance's name is part of the path, so a fixed command must sear
 three in each belong to the instance. The others are SQL Server's shared parts (`160\...`, `SqlWriter`), drivers, tools and
 LocalDB. A key below the instance's `Setup` stayed at 16.0.1000.6 after the update. Only the row that ends in `MSSQL<number>.<instance>\Setup` is the instance's build.
 
+**What Microsoft's rows mean** (`vulndb/sources/msrc_programs.py`, `matching/microsoft/`; all 132 documents, read
+2026-12-29). `db sync` stores 14,353 of these rows about 8,468 flaws in the tables `program_fix` and `program_cve`, Exchange's and
+older Visual Studio's too, which no host is judged by yet. The table for Windows itself is unchanged: 157,440 rows, none different.
+
+| Fact | Value | How checked |
+|---|---|---|
+| A flaw's first day | the earliest date in its `RevisionHistory`. The month is too coarse: CVE-2026-105519 (exploited) came on 2026-12-10, two days after Visual Studio 18.12.2. NVD's day is often another one | all documents |
+| Named without a fix | 112 entries are in `ProductStatuses` and have no fix row. That does not mean "no update": some of Edge's from 2021 have the build in the FAQ. The answer is "not settled" | all documents |
+| Not for the customer | the note "Customer Action Required" is "No" for one Edge entry, CVE-2026-32208, a flaw in Entra ID. It is left out | count |
+| SQL Server: the second number of a build | says nothing. 13.3.6300.2 and 13.0.6300.2 are the same build of 2016 with Service Pack 3, and 2008 R2 shows 10.50 to 10.53. Compared as it stands, a 2016 server without any update would have no flaw instead of 97. Which of the two forms the engine itself writes was not seen | `https://sqlserverbuilds.blogspot.com/`; a user's screenshot on Microsoft's Tech Community (discussion 3786921); `PatchLevel` of parts of 2016 on GitHub's machines |
+| SQL Server: the branch | by the third number: below 3000 (2017) or 4000 (2019, 2022, 2025) security updates only (GDR), else cumulative updates (CU). Microsoft: "there is NO way to go back to the GDR update path" | the text of CVE-2025-49719; `https://learn.microsoft.com/en-us/troubleshoot/sql/releases/servicing-models-sql-server`; every row fits |
+| SQL Server: two builds for one flaw in one branch | 14 flaws have one for each of two cumulative updates, and three have two within one: for CVE-2026-32176 the later was added in October. Between the two the answer is "possible" | count; the revision texts |
+| SQL Server: NVD | its range for the cumulative updates starts right after the GDR fix, and so gives CVE-2024-21303 to the newest GDR build of 2016 to 2022. Not used | database of 2026-12-28 |
+| SQL Server: three rows | have a tab and a line break before the build (2022 CU19) | documents |
+| SQL Server: first releases | 13.0.1601.5, 14.0.1000.169, 15.0.2000.5, 16.0.1000.6, 17.0.1000.7. What is lower is a test version | `https://sqlserverbuilds.blogspot.com/` |
+| SQL Server: early rows | until January 2021 they name only a KB. 25 KB numbers are translated to builds in the code | Microsoft's update lists, all 25 pairs |
+| Office LTSC: the third number | 17932 for 2024 and 14334 for 2021 in every row; Microsoft moved 2021 from 14332 | rows; `https://learn.microsoft.com/en-us/officeupdates/` |
+| Office LTSC: rows without a build | compared with the lowest of the highest builds that each later document names. From the flaw's own month only when it came out by that month's second Tuesday: CVE-2026-21509 (exploited) came out on 26 January 2026, after that month's update | rows; the bound was tried on every row with a build: none is above the next month's highest |
+| Edge: two channels under one name | 77 flaws have a fix in two major versions under the plain name. Extended Stable has the even versions from 94 to 152 and then every fourth | `https://learn.microsoft.com/en-us/deployedge/microsoft-edge-channels` |
+| Edge: misprints | Chrome's number in place of Edge's (31 rows: the third number is 49 times the first or more, in Edge's own at most 28 times), `96.0.1954` for 1054, `145.3800.99`, and two builds that a later fix shows to be too low (CVE-2022-1364, 126.0.2592's `.8` for `.81`). Then only the major version counts | all rows |
+| Edge: Chromium's flaws | 52 of the 73 in KEV. Where Microsoft names no build, the flaw's fix in Chrome (NVD) and the other flaws with the same fix give Edge's | database |
+| Edge: fixes that only the release notes name | five exploited ones for Edge 109, the last for Windows 7 to Server 2012 R2, and one for 152 | `https://learn.microsoft.com/en-us/deployedge/microsoft-edge-relnotes-security` |
+| WebView2 | Microsoft writes that Edge's fixes "also apply to WebView2", and lists the parts of Edge that it lacks. The documents name it for two flaws only | `https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/enterprise` and `.../concepts/browser-features`; titles |
+| .NET: SDK and runtime numbers | 62 rows of `.NET`, 22 of `.NET runtime` and one of `ASP.NET Core` have the SDK's number (8.0.126), which says nothing of the runtime's. The other rows with the same KB do, and without one the end that NVD gives most of that update's flaws | rows |
+| .NET: what is missing | Microsoft's own list of releases has 22 fixes for .NET 10.0 that the documents name for other lines only, and 36 pairs of flaw and line that neither they nor NVD's Windows rows have | `https://builds.dotnet.microsoft.com/dotnet/release-metadata/<line>/releases.json`, 183 releases compared |
+| Visual Studio: what is missing | the release notes list 46 to 48 more pairs of flaw and line than the documents, so the number is "at least" | the release notes of 17.12, 17.14 and 18.x |
+| PowerShell | from 7.7 there is no `.msi`, so it is probably not in the list. 7.4 and 7.5 ended 2026-11-10 | release notes; endoflife.date |
+| endoflife.date's `latest` for SQL Server | is the newest cumulative update only. Compared with it, an updated GDR server looks old. Not used | database |
+
 ## Windows editions and channel releases
 
 Checked 2026-12-26 for `matching/windows_host.py`. "Hive" is the `SOFTWARE` registry file in one of

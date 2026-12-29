@@ -63,9 +63,9 @@ guide in section 7 does not cover installing and updating the GitHub download.
 
 **Not covered**, and the report says so:
 
-- Office, Edge, SQL Server, Defender, Store apps and drivers. Programs from other vendors were left out
-  here too. Since then Sussus reads Windows' list of installed programs with four more commands, and
-  judges those in its own table (`docs/ssh-windows-programs.md`).
+- Defender, Store apps and drivers. Office, Edge, SQL Server and programs from other vendors were left out
+  here too. Since then Sussus reads Windows' list of installed programs and the versions of SQL Server and Office with
+  six more commands, and judges the programs in its own table (`docs/ssh-windows-programs.md`).
 - Settings that a fix needs besides the update (6.5; also CVE-2023-24932).
 - Which server roles are in use: a missing update is reported whether or not the host uses the
   part it fixes.

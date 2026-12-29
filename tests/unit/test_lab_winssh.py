@@ -162,9 +162,13 @@ async def test_the_programs_of_each_state_and_nothing_of_the_others(
             record = await scan(port, key)
             match = program_match(data, SshHostResult.load(record), now)
             assert match is not None and match.record["checked"] and not match.record["unread"]
-            assert match.record["not_compared"] == {"VLC media player": "not_read"}
+            assert match.record["not_compared"] == {
+                "SQL Server LocalDB": "no_builds",
+                "VLC media player": "not_read",
+            }
             assert match.record["resembling"] == ["PaperCut"]
-            assert [record["programs"][v]["entries"] for v in ("64", "32")] == [5, 1]
+            assert [record["programs"][v]["entries"] for v in ("64", "32")] == [8, 2]
+            assert [record["programs"][v]["reason"] for v in ("sql", "office")] == ["", ""]
             assert record["programs"]["64"]["unknown"] == 1
             found[state] = {(f.plugin_id, f.component): f for f in match.findings}
             told[state] = json.dumps(
@@ -181,6 +185,20 @@ async def test_the_programs_of_each_state_and_nothing_of_the_others(
         ),
         ("windows-program-outdated", "installed:winscp/"): (
             "WinSCP 6.1.1: 2 known flaws (update to 6.3.3)", False,
+        ),
+        ("windows-program-outdated", "installed:sql-server/2022 CU"): (
+            "SQL Server 2022 (16.0.4250.1): 2 known flaws (update to 16.0.4335.5 (KB5133578))",
+            False,
+        ),
+        ("windows-program-outdated", "installed:office-ltsc/2024"): (
+            "Microsoft Office LTSC 2024 (16.0.17932.21056): 1 known flaw, which is exploited"
+            " (update to 16.0.17932.21140)", True,
+        ),
+        ("windows-program-outdated", "installed:dotnet/10.0"): (
+            ".NET 10.0.0: 15 known flaws, 1 of them exploited (update to 10.0.16)", True,
+        ),
+        ("windows-program-outdated", "installed:edge/"): (
+            "Microsoft Edge 159.0.4402.55: 1 known flaw (update to 159.0.4402.70)", False,
         ),
     }  # fmt: skip
     # The marker stands in each made-up entry, also in its key, and in none of what is kept.

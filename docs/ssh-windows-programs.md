@@ -1,8 +1,8 @@
 # Authenticated SSH: installed programs on Windows hosts (design note)
 
-Status: **phase 1 is built** (35 programs from other vendors): the repairs of the network scan (5.1), the comparison
-(5.4), and the login, the report, `diff`, `watch` and schedules (7.1). Phase 2, Microsoft's own programs, comes next
-(section 9).
+Status: **both phases are built.** Phase 1 is 35 programs from other vendors: the repairs of the network scan (5.1), the
+comparison (5.4), and the login, the report, `diff`, `watch` and schedules (7.1). Phase 2 is Microsoft's own programs
+(9.1): SQL Server, Office LTSC, Edge, WebView2, .NET, Visual Studio and PowerShell.
 You have said yes to reading the names and versions of installed programs, and on 2026-12-29 to the two extra commands
 of phase 2 (question 3). Four questions in section 11 are without an answer: 1, 2 and 4 are built as recommended, and 5
 decides what more can come in. Section 8 helps with questions 1 and 2, section 2 with question 4, and the table of 35
@@ -14,7 +14,7 @@ programs in section 4 with question 5. Section 1 says why this is worth doing.
   known flaws, 3 of them exploited". More hosts will be called "most likely vulnerable" (question 4).
 - The network scan is repaired first (5.1). Its results for PostgreSQL, MySQL, nginx, Jenkins and Grafana change, also
   where nothing was updated.
-- Every schedule that logs in must be confirmed again, Linux ones too (question 1).
+- Every schedule that logs in must be confirmed again, Linux ones too (question 1), and once more after phase 2.
 
 "Measured" means run on GitHub's Windows machines. "The trial" is a prototype of the comparison, run on the real data
 of 2026-12-28. Facts and sources: `docs/data-sources.md`, "Installed programs on Windows". Section 10 lists what was
@@ -121,7 +121,7 @@ C:\Windows\System32\reg.exe query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion
 C:\Windows\System32\reg.exe query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall /s /v DisplayVersion /reg:64
 ```
 
-and the same two with `/reg:32`. Measured on thirteen machines with 439 to 693 names, as the ordinary scan account: 29
+and the same two with `/reg:32`. Phase 2 has two more, for the versions that the list does not show (9.1). Measured on thirteen machines with 439 to 693 names, as the ordinary scan account: 29
 to 77 kB each, 0.1 to 0.6 s. (The first command of an account's very first login takes 6 to 20 s, because Windows then
 builds its profile.)
 
@@ -451,7 +451,7 @@ commands Sussus already runs set off a "medium" rule. What Microsoft Defender fo
 account guide has a line about it.
 
 **The rules in ARCHITECTURE.md section 2 are not changed.** Rule 3 allows one login per scan and read-only commands
-from a fixed, reviewed table. The four commands are in that table.
+from a fixed, reviewed table. The four commands are in that table, and so are the two of phase 2.
 
 ## 9. Phases
 
@@ -467,8 +467,8 @@ from a fixed, reviewed table. The four commands are in that table.
 
 All three are built (5.1, 5.4 and 7.1).
 
-**Phase 2, Microsoft's programs**, from Microsoft's own documents. Sussus already fetches them for Windows and throws
-these records away. No row is built before one real entry has been seen (section 4). Not seen yet: Exchange,
+**Phase 2, Microsoft's programs**, from Microsoft's own documents (the plan; 9.1 is what was built). Sussus already
+fetches them for Windows and throws these records away. No row is built before one real entry has been seen (section 4). Not seen yet: Exchange,
 SharePoint, Office 2016, 2019, LTSC 2021 and the shop editions, and every SQL Server but 2022 (question 5).
 
 | | In phase 2 |
@@ -500,6 +500,92 @@ are unknown.
 on Linux beyond the packages that are read today. Also Microsoft's web page with the fixed builds of Microsoft 365
 Apps per channel: it is made for people, and one build on it was wrong.
 
+### 9.1 Phase 2 as built
+
+`vulndb/sources/msrc_programs.py` reads Microsoft's rows about its own programs, `matching/microsoft/` says what they mean
+for each program, and everything after that is phase 1's. The tests are 177 answers about 84 real flaws, 199 readings, and
+the recordings from GitHub's machines.
+
+**What is judged**
+
+| Program | How |
+|---|---|
+| SQL Server 2016 to 2025 | by each instance's own build. A server that gets security updates only (GDR) is compared with that branch, one with cumulative updates (CU) with the other. 2008 to 2014 get "out of support" only, and the report says that their flaws were not compared |
+| Office LTSC 2021 and 2024 | by the installed build. Until September 2026 Microsoft gave no build, so on an older Office those flaws are "not settled" |
+| Edge, WebView2 | Edge for certain, WebView2 as "possible". Extended Stable is recognised by its build |
+| .NET 3.1 to 11 | one program per version line. The runtime, ASP.NET Core and Windows Desktop are parts of it, and a flaw counts only when a part that has it is old |
+| Visual Studio 2022 and 2026 | the number of flaws is "at least": Microsoft's documents leave some out |
+| PowerShell 7 | 7.7 and later have no ordinary installer, so they are probably not in the list |
+
+**Told about, and not judged:** Microsoft 365 Apps, every other edition of Office, Exchange, SharePoint, SQL Server's
+LocalDB, Reporting Services and Analysis Services, Visual Studio's Build Tools, and Visual Studio 2019 and older. The plan
+above had Exchange in. It waits, as SharePoint does, for one real entry (question 5). Microsoft's rows about Exchange are
+stored already.
+
+**The two commands** are the last of the login:
+
+```
+C:\Windows\System32\reg.exe query "HKLM\SOFTWARE\Microsoft\Microsoft SQL Server" /s /v PatchLevel /reg:64
+C:\Windows\System32\reg.exe query HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory /s /v OfficePackageVersion /reg:64
+```
+
+- **The name of an SQL Server instance is dropped as soon as the answer is read.** What is stored is the build. How many
+  instances have the same build is not told.
+- **No answer is not a gap by itself:** most hosts have neither program. It is one when the list names SQL Server or Office
+  LTSC, when the build cannot be read, or when the command was cut off. The report then says that the version was not read, and the host is at least
+  "somewhat vulnerable".
+
+**The comparison**
+
+- **Microsoft's own documents decide, not NVD.** For these programs NVD has builds that do not exist and Chrome's numbers as
+  Edge's, and it would accuse every updated SQL Server on the security branch of an old flaw. NVD gives the text and the score,
+  and fills in where Microsoft names no build for one of Chromium's flaws or the runtime of .NET.
+- **A flaw that Microsoft names without a build** is "not settled" up to the first build that surely came after it. The same
+  goes for a version line that Microsoft does not name.
+- **An exploited flaw that is only possible leads the finding** when none of the sure ones is exploited: "2 known flaws, and
+  28 possible ones that are exploited". The finding is then "possible", unless the sure flaws alone are High or worse. Before
+  this rule one harmless sure flaw hid them.
+- **A flaw whose title says ASP.NET Core counts for that part only.** Microsoft files many of them under .NET as a whole.
+- **WebView2 has Edge's flaws only as "possible"**, except the two that name it. Microsoft's page for companies says that
+  Edge's fixes "also apply to WebView2", but not which flaws are in the parts that WebView2 lacks. To count them for certain
+  is your decision: every machine with an old WebView2 would then have thousands of flaws.
+- **Without Microsoft's documents in the database** the programs are "not compared", a gap: run `sussus db sync`. The first
+  sync after the update of Sussus reads all of Microsoft's documents again.
+
+**The advice**
+
+- **It is the newest release of the line**, not the lowest without a flaw, because Microsoft's installers give no other.
+  SQL Server's comes with the KB number and stays in the server's own branch. The newest is the highest number that either
+  Microsoft or endoflife.date names, up to the day the line's support ended.
+- **SQL Server 2016 needs Service Pack 3 first**, and then the advice says so.
+- **.NET for another kind of processor is named**: "8.0.20 (x86)" when the one for x64 is newer. Each has its own installer.
+- **Visual Studio 2026 can get two answers**: 18.11 is kept up for a year for those who follow the long-term channel, and the
+  others must go to the newest version. The list does not show which of them a machine follows.
+- **A monthly version of Visual Studio is "out of support" when the next one comes.** That finding is Low.
+- **Edge 109 is the last for Windows 7, 8.1, Server 2012 and 2012 R2**, and the advice says so.
+
+**`diff`, `watch`, schedules**
+
+- **A finding on one of these programs is new in the first scan that knows it**, also when the program was there before. `diff`
+  says that the older scan is from a Sussus that did not know the program. A schedule's notice tells it.
+- **A night without Microsoft's documents** closes nothing and makes no news.
+- **Every schedule that logs in must be confirmed once more** (`LOGIN_LIST` 3).
+
+**Known limits**
+
+- **An Edge that has updated itself runs the old version until it is restarted**, and the list shows the new one.
+- **.NET 10.0:** Microsoft's documents leave out 22 fixes for Windows that its list of releases has. They are "not settled" on
+  old patches. 36 more pairs of flaw and line are in neither Microsoft's documents nor NVD, and are not told of.
+- **A lower patch of a .NET part beside a higher one is not told of.** Programs use the highest.
+- **Extended Stable is told by the build.** 19 old builds of the ordinary Edge look like it and lose some flaws. Two builds of
+  Edge 121 get one or two flaws too many. An exploited flaw, CVE-2023-5217, is "not settled" on Edge 117 before .47.
+- **WebView2 that lies inside another program** ("Fixed Version") is not in the list.
+
+**Lab and weekly check.** .188's list has an old SQL Server, Office LTSC, .NET and Edge. GitHub's machines have Edge,
+WebView2, .NET, Visual Studio and PowerShell, and the weekly check compares those with their own files. They have neither SQL
+Server's engine nor Office. Those two were read on other machines from GitHub on 2026-12-29, with SQL Server 2022 Express and
+Office LTSC 2024 installed for it.
+
 ## 10. Not verified
 
 - **No complete run.** The commands, the list and the comparison were tried apart. Sussus itself has not read a list
@@ -512,17 +598,20 @@ Apps per channel: it is made for people, and one build on it was wrong.
   once, on ARM64, with GitHub's own programs. Not Windows 10, not Server 2016 or 2019, not a domain member, not a
   company's own packaging of a program.
 - **Names in older versions** of the 35 programs can differ from those seen.
-- **Extended Stable** of Chrome and Edge was on none of the machines.
+- **Extended Stable** of Chrome and Edge was on none of the machines, and no Edge that had updated itself.
 - **Microsoft programs that were never seen in a list:** Exchange, SharePoint, Office 2016, 2019, LTSC 2021 and the
-  shop editions, and every SQL Server but 2022. How Exchange's entry changes with an update was read from the
-  installers. Office was read right after installation and never after an update.
+  shop editions, Visual Studio in other editions than Enterprise, and every SQL Server but 2022. How Exchange's entry
+  changes with an update was read from the installers. Office was read right after installation and never after an update.
+- **SQL Server:** what `PatchLevel` shows on a server with security updates only, on 2016 to 2019 and 2025, and after an
+  instance was removed. Microsoft writes builds of 2016 in two forms (13.0 and 13.3), and Sussus reads both.
+- **Edge's and WebView2's names in other languages** than English and German. WebView2 is also recognised by its key.
 - **Microsoft Defender for Endpoint**: whether it reacts to the commands.
 
 ## 11. Questions for you
 
 If you have not answered when the note is merged, questions 1, 2 and 4 are built as recommended. Question 3 is
-answered. Without an answer to 5, the waiting programs stay out, and so do Exchange, SharePoint, Office 2016, 2019 and
-2021, and every SQL Server but 2022. You can change your mind later.
+answered. Without an answer to 5, the waiting programs stay out, and so do Exchange, SharePoint, and Office in other
+editions than LTSC. You can change your mind later.
 
 1. **May every engagement that logs in get this, without a change in the engagement file?** `inventory` is the lowest
    level of a login: what is installed. Yes (recommended): the level means the same on Linux and Windows, and every
@@ -541,8 +630,7 @@ answered. Without an answer to 5, the waiting programs stay out, and so do Excha
      another of Office's version values can be ahead of what is on the disk. The number in the list may have the same
      fault, and then an old Office looks updated. For Microsoft 365 Apps this changes nothing.
 
-   With a no, that program is judged by the list alone, as "possible". With a yes, schedules must be confirmed once
-   more when phase 2 comes.
+   With a no, that program would have been judged by the list alone, as "possible".
 4. **Is one old program enough to call a host "most likely vulnerable"?** Yes (recommended): the findings are
    "probable". A host then gets that mark for a program with a High flaw that a newer release fixes, and for a program
    that is out of support, also when no flaw in it is known. That stretches Sussus's own definition, where a match on

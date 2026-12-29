@@ -30,7 +30,7 @@ from sussus.matching.eol import packaged_by, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
-from sussus.matching.program_findings import OUTDATED_PLUGIN_ID, program_of
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID, program_of, support_of
 from sussus.matching.stored import Derived, listed_versions
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
@@ -134,6 +134,8 @@ def thing(finding: Finding) -> str:
     an update can leave one that no release fixes."""
     if finding.plugin_id in PROGRAM_FLAWS and (program := program_of(finding)) is not None:
         return "/".join((finding.host, "program", *program))
+    if (support := support_of(finding)) is not None and support != program_of(finding):
+        return "/".join((finding.host, "support", *support))
     if finding.plugin_id not in _RENAMED:
         return finding.id
     return f"{finding.host}/{finding.proto}/{finding.port}/{finding.plugin_id}"
@@ -361,6 +363,7 @@ class Judge:
     def __init__(self, db: VulnDb) -> None:
         self._db = db
         self._rated: dict[str, Step] = {}
+        self._microsoft: dict[str, str] | None = None  # CVE -> the day Microsoft changed it
         self._added: dict[str, date | None] = {}
 
     def in_kev_since(self, cve: str) -> date | None:
@@ -374,10 +377,16 @@ class Judge:
         record = self._db.cve(cve)
         return _day(record.published) if record is not None else None
 
-    def changed(self, cve: str) -> str:
-        """The day a source last changed what it says of the CVE, "" when none says."""
+    def changed(self, cve: str, by_microsoft: bool = False) -> str:
+        """The day a source last changed what it says of the CVE, "" when none says.
+        ``by_microsoft``: also what Microsoft says of it in its own programs."""
         record = self._db.cve(cve)
-        return record.modified[:10] if record is not None else ""
+        day = record.modified[:10] if record is not None else ""
+        if not by_microsoft:
+            return day
+        if self._microsoft is None:
+            self._microsoft = {c.cve_id: c.changed for c in self._db.program_cves().values()}
+        return max(day, self._microsoft.get(cve, ""))
 
     def came_after(self, cve: str, read: date, month: str, had: str, monthly: bool = False) -> bool:
         """Whether Microsoft's update against a flaw came out on the day a Windows host was
@@ -415,8 +424,11 @@ class Judge:
                 Item(cve, Step.LISTED, Doubt.VERSION_UNREAD) for cve in finding.exploited_versions
             ]
         if finding.plugin_id in END_OF_LIFE:
-            packaged = finding.plugin_id == EOL_PLUGIN_ID and facts.packaged(finding)
-            return [Item("", Step.LISTED, Doubt.PACKAGED) if packaged else Item("", Step.SERIOUS)]
+            if finding.plugin_id == EOL_PLUGIN_ID and facts.packaged(finding):
+                return [Item("", Step.LISTED, Doubt.PACKAGED)]
+            # Low: a month's own version of Visual Studio, which ends when the next one comes.
+            monthly = finding.severity is Severity.LOW
+            return [Item("", Step.LISTED if monthly else Step.SERIOUS)]
         if not finding.cve:
             step = _BY_SEVERITY[finding.severity]
             return [Item("", step)] if step and finding.plugin_id in _WITHOUT_CVE else []
@@ -431,7 +443,7 @@ class Judge:
             item = self._limited(finding, cve, step, facts)
             if item.step:
                 found.append(item)
-        # Beside a sure flaw a program's finding only counts the possible ones, and names none.
+        # Beside an exploited sure flaw a program's finding only counts the possible ones.
         doubt = Doubt.SELF_UPDATING if updates_itself(finding) else Doubt.NOT_SURE
         found += [
             Item(cve, Step.EXPLOITED, doubt)
@@ -442,6 +454,7 @@ class Judge:
 
     def _limited(self, finding: Finding, cve: str, step: Step, facts: HostFacts) -> Item:
         doubt, limit = None, Step.EXPLOITED
+        only_possible = facts.judged(finding).get("possible_exploited") or ()
         if finding.plugin_id == MATCH_PLUGIN_ID:
             if finding.condition:
                 doubt = Doubt.EDITION if finding.condition == "edition" else Doubt.OTHER_PART
@@ -462,7 +475,7 @@ class Judge:
         elif finding.plugin_id in PROGRAM_FLAWS:
             if updates_itself(finding):
                 doubt = Doubt.SELF_UPDATING
-            elif not facts.surely_has(finding):
+            elif not facts.surely_has(finding) or cve in only_possible:
                 doubt = Doubt.NOT_SURE
             if doubt is not None and step is not Step.EXPLOITED:
                 limit = Step.LISTED

@@ -834,7 +834,7 @@ def _installed_views(report: ReportData) -> dict[str, Any]:
             row["severity"] = "" if severity is None else severity_label(lang, severity)
             row["css"] = "" if severity is None else _SEVERITY_CSS[severity]
         sums = {key: format_count(lang, block[key]) for key in ("outdated", "ended")}
-        key = "_open" if block["problems"] else "" if block["compared"] else "_none"
+        key = "_open" if block["problems"] else "" if block["known"] else "_none"
         block["cell"] = t(lang, f"wprog_cell{key}", n=format_count(lang, block["compared"]), **sums)
     hosts = [f.finding.host for f in report.findings if f.finding.plugin_id in PROGRAM_PLUGIN_IDS]
     return {

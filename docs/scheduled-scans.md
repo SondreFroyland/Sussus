@@ -64,8 +64,9 @@ Commands:
 
   **When a login reads more** (2026-12-29), every schedule that logs in must be confirmed again, one for
   Linux hosts too, because the engagement file does not say which hosts are Windows. Number 1 in `login_list` stands
-  for the settings that level `config` reads on Windows hosts, and number 2 for the list of installed programs
-  that every level reads there ([`ssh-windows-programs.md`](ssh-windows-programs.md)). The refusal says what is new, and
+  for the settings that level `config` reads on Windows hosts, number 2 for the list of installed programs
+  that every level reads there, and number 3 for the versions that SQL Server and Office have written down
+  ([`ssh-windows-programs.md`](ssh-windows-programs.md)). The refusal says what is new, and
   that `sussus schedule remove` and then `sussus schedule add` confirm it. A schedule without an SSH login goes on
   as before.
 - `sussus schedule install <name>`: prints the Windows Task Scheduler command (section
@@ -99,7 +100,7 @@ Commands:
 - **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
   login on N host(s)"), with the host and the reason. These are the hosts that the report names under
   Coverage gaps, also one that did not answer or was not found. A Windows host whose list of installed
-  programs was not read to its end is one of them. What was told of its programs counts the night after, so a night
+  programs was not read to its end is one of them, and one where the list names SQL Server or Office and the version was not found. What was told of its programs counts the night after, so a night
   without the list, without CISA's catalogue or without the CVE List brings no old news. Two kinds are in the report only,
   because nothing went wrong that night and it would be the same every night: a host whose system or
   distribution Sussus cannot judge (no package database it knows, or no source of advisories), and a

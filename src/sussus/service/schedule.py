@@ -23,9 +23,9 @@ from sussus.engagement.models import EngagementError, LoadedEngagement, load_eng
 from sussus.findings.models import REST, Finding, Severity
 from sussus.matching.program_findings import program_of
 from sussus.matching.stored import MATCHED_PLUGIN_IDS
-from sussus.matching.windows_gaps import read_another
+from sussus.matching.windows_gaps import program_now, read_another, without_build
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
-from sussus.matching.windows_programs import PROGRAMS
+from sussus.matching.windows_programs import PROGRAMS, is_about
 from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.report.diff import (
     Change,
@@ -342,6 +342,14 @@ def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str
             problems[host] = f"no answer from {', '.join(unread)}"
         elif (programs := list_of(record)) is not None and not programs.read:
             problems.setdefault(host, "the list of installed programs was not read to its end")
+        elif programs is not None and programs.unread:
+            problems.setdefault(host, "the versions of SQL Server or Office were not read")
+        elif programs is not None:
+            # Not one that the database had nothing about: the sources that lack are told.
+            left = without_build(record, programs).items()
+            if named := sorted(name for name, why in left if why != "no_msrc"):
+                what = "version" if len(named) == 1 else "versions"
+                problems.setdefault(host, f"the {what} of {', '.join(named)} not found")
     return problems
 
 
@@ -665,14 +673,22 @@ class _History:
         program, then = program_of(finding), self._programs_of(scan_id).get(finding.host)
         if program is None or then is None or thing(finding) in self._things_of(scan_id):
             return False
-        names = tuple(p.name for p in PROGRAMS if p.key == program[0])
-        if any(one.startswith(names) for one in (*then["not_compared"], *then["resembling"])):
+        about = [p for p in PROGRAMS if p.key == program[0]]
+        others = (*then["not_compared"], *then["resembling"])
+        if any(is_about(name, p, program[1]) for name in others for p in about):
             return False
         # The finding shows that the program is there, also when a list was not read whole.
         record = self._new.ssh_hosts.get(finding.host) or {}
+        login = _login_of(self._store, scan_id, finding.host)
+        if program_now(finding, login, record).unsure == "not_read":
+            return False  # its own command gave no answer
         now = (record.get("matching") or {}).get("programs") or {"judged": []}
         had, has = (
-            [o["versions"] for o in one["judged"] if (o["program"], o["line"]) == program]
+            [
+                (o["versions"], o.get("parts"))
+                for o in one["judged"]
+                if (o["program"], o["line"]) == program
+            ]
             for one in (then, now)
         )
         return had != has

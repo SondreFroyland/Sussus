@@ -39,7 +39,7 @@ from sussus.service import schedule as schedule_service
 from sussus.service.scan import finalize_findings
 from sussus.service.schedule import HELD_BACK, _History, _login_problems
 from sussus.ssh.inventory import CommandRun, SshHostResult
-from sussus.ssh.windows_programs import ProgramView, not_run
+from sussus.ssh.windows_programs import ProgramList, ProgramView, not_run
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import (
@@ -48,6 +48,8 @@ from sussus.vulndb.models import (
     EolProduct,
     EolRelease,
     KevEntry,
+    ProgramCve,
+    ProgramFix,
     WindowsFix,
 )
 from sussus.vulndb.sources.kev import parse_catalog
@@ -1866,7 +1868,7 @@ def test_a_program_that_was_updated_or_removed_is_no_longer_watched(world: World
 def test_an_exploited_flaw_that_is_only_possible_is_told_beside_a_sure_one(
     world: World, watched: bool
 ) -> None:
-    # The finding names its sure flaws and only counts the possible ones.
+    # None of its sure flaws is exploited, so this one leads the finding, which gets a new id.
     world.cve(ONE, IN_PUTTY, score=5.0)
     world.cve(TWO, UP_TO_IT, score=9.8)  # the vendor says that 0.78 has the fix
     with world.db.transaction():
@@ -1880,10 +1882,11 @@ def test_an_exploited_flaw_that_is_only_possible_is_told_beside_a_sure_one(
         assert flaws(world.look(0.6)) == []
     second = program_night(world, 1, PUTTY)
     told = noted(world, first, second, floor=Severity.CRITICAL)
-    assert told == ([] if watched else [TWO])
-    if not watched:  # the title counts what is sure, so the row says what is not
-        (row,) = notice_of(world, first, second).worse_findings
-        assert row["title"].endswith(f"; possible, and used in attacks: {TWO}")
+    title = (
+        "PuTTY 0.78: 1 known flaw, and 1 possible one that is exploited (update to 0.80)"
+        f"; possible, and used in attacks: {TWO}"
+    )
+    assert told == ([] if watched else [title])
     third = program_night(world, 2, PUTTY)
     assert noted(world, second, third, floor=Severity.LOW) == []
 
@@ -1948,3 +1951,451 @@ def test_an_exploited_flaw_that_only_a_new_comparison_calls_possible_has_its_nam
     told = notice_of(world, before, program_night(world, 2, PUTTY, VLC))
     (row,) = told.new_findings
     assert TWO in row["title"] and told.compared_anew == 0
+
+
+# -- Microsoft's own programs --------------------------------------------------------------
+
+SQL_KEY = r"MSSQL16.SQLEXPRESS\Setup"
+SQL_2016 = r"MSSQL13.SQLEXPRESS\Setup"
+EDGE = ("Microsoft Edge", "159.0.4402.55")
+
+
+def with_sql_server(
+    build: str = "16.0.4325.4", *entries: tuple[str, str], key: str = SQL_KEY
+) -> SshHostResult:
+    return replace(login(), programs=program_list(entries, sql={key: build}))
+
+
+def microsoft_says(
+    world: World,
+    cve: str,
+    program: str,
+    line: str,
+    build: str,
+    *more: tuple[str, str],
+    score: float = 8.8,
+    kb: str = "",
+) -> None:
+    """A flaw in one of its monthly documents about its own programs, one for each flaw.
+    ``more``: other lines, with their builds."""
+    document, at = f"doc-{cve}", world.now.date().isoformat()
+    fixes = [
+        ProgramFix(document, at[:7], program, each, cve, "fixed", number, kb)
+        for each, number in ((line, build), *more)
+    ]
+    with world.db.transaction():
+        world.db.replace_program_fixes(document, fixes, [ProgramCve(cve, at, at, "A flaw")])
+    world.synced("msrc")
+    world.cve(cve, score=score)
+
+
+def test_a_new_flaw_in_sql_server_is_told_from_the_last_login(world: World) -> None:
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4320.1")
+    scan = world.scan(1, HOST, ssh=(with_sql_server(),))
+    assert flaws(world.look(2)) == []
+    world.now = day(3)
+    microsoft_says(world, TWO, "sql-server-2022", "CU28", "16.0.4335.5")
+    result = world.look(3)
+    assert flaws(result) == [(TWO, Step.SERIOUS, "new", None)]
+    (line,) = lines(result.found)
+    assert (line.name, line.fix) == ("SQL Server 2022 (16.0.4325.4)", ("at_least", "16.0.4335.5"))
+    assert [f.cve for f in since(world, scan).later()] == [(TWO,)]
+    assert flaws(world.look(4)) == []
+    exploited(world, TWO)
+    assert flaws(world.look(5)) == [(TWO, Step.EXPLOITED, "exploited", None)]
+    # Updated since.
+    world.scan(6, HOST, ssh=(with_sql_server("16.0.4335.5"),))
+    assert world.look(7).found == []
+
+
+def test_what_to_update_to_is_read_from_the_finding(world: World) -> None:
+    """The number of a SQL Server update stands behind the build, and Visual Studio 2026 can
+    follow two channels."""
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4335.5", kb="5133578")
+    microsoft_says(world, TWO, "visual-studio-2026", "18.11", "18.11.6", ("18.13", "18.13.2"))
+    monthly = EolRelease("18.13", release_date="2026-06-09", latest="18.13.2")
+    long_term = EolRelease("18.11", eol_from="2028-11-14", latest="18.11.6", lts=True)
+    lines_of(world, "visual-studio", monthly, long_term)
+    entry = ("Visual Studio Enterprise 2026", "18.11.4")
+    world.scan(1, HOST, ssh=(with_sql_server("16.0.4325.4", entry),))
+    world.look(2)
+    exploited(world, ONE, TWO)
+    found = lines(world.look(3).found)
+    said = {line.name: (line.fix_text("en"), line.fix_text("nb")) for line in found}
+    assert said == {
+        "SQL Server 2022 (16.0.4325.4)": (
+            "update to 16.0.4335.5 (KB5133578) or later",
+            "oppdater til 16.0.4335.5 (KB5133578) eller nyere",
+        ),
+        "Visual Studio 2026 18.11.4": (
+            "update to 18.11.6 if it follows the long-term channel (LTSC), and otherwise to"
+            " 18.13.2",
+            "oppdater til 18.11.6 hvis programmet følger langtidskanalen (LTSC), ellers til"
+            " 18.13.2",
+        ),
+    }
+
+
+def test_a_service_pack_that_comes_first_is_told(world: World) -> None:
+    ended = EolRelease("13.0-sp2", release_date="2018-04-24", eol_from="2022-09-20")
+    current = EolRelease("13.0-sp3", release_date="2021-09-15", eol_from="2027-07-14")
+    lines_of(world, "mssqlserver", ended, current)
+    old = ("SP2 GDR", "13.0.5108.50")
+    microsoft_says(world, ONE, "sql-server-2016", *old, ("SP3 GDR", "13.0.6485.1"))
+    without = night(world, 0, login())
+    found = night(world, 1, with_sql_server("13.2.5026.0", key=SQL_2016))
+    pack = "update to Service Pack 3, and then to 13.0.6485.1"  # the notice has the title only
+    title = f"SQL Server 2016 (13.0.5026.0): 1 known flaw ({pack})"
+    assert title in noted(world, without, found, floor=Severity.LOW)
+    world.look(2)
+    exploited(world, ONE)
+    (line,) = lines(world.look(3).found)
+    assert (line.fix_text("en"), line.fix_text("nb")) == (
+        "install Service Pack 3 first, and then 13.0.6485.1 or later",
+        "installer Service Pack 3 først, og så 13.0.6485.1 eller nyere",
+    )
+
+
+def test_edge_updates_itself(world: World) -> None:
+    microsoft_says(world, ONE, "edge", "", "159.0.4402.40")
+    world.scan(1, HOST, ssh=(with_programs(EDGE),))
+    world.now = day(2)
+    microsoft_says(world, TWO, "edge", "", "159.0.4402.70")
+    assert flaws(world.look(2)) == [(TWO, Step.LISTED, "new", Doubt.SELF_UPDATING)]
+
+
+def test_a_night_without_microsofts_data_makes_no_news(world: World) -> None:
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4335.5")
+    exploited(world, ONE)
+    first = night(world, 1, with_sql_server())
+    whole, world.db = world.db, VulnDb(world.path.parent / "poor.sqlite")
+    world.cve(ONE, score=8.8)
+    exploited(world, ONE)
+    result = world.look(2)
+    assert "msrc" in result.missing and flaws(result) == []
+    poor = night(world, 3, with_sql_server())
+    assert noted(world, first, poor, floor=Severity.LOW) == []
+    world.db.close()
+    world.db = whole
+    assert flaws(world.look(4)) == []
+    after = night(world, 5, with_sql_server())
+    assert noted(world, poor, after, floor=Severity.LOW) == []
+
+
+def test_the_first_night_that_knows_microsofts_programs_tells_what_it_finds(world: World) -> None:
+    """The older Sussus read the list, and counted SQL Server among the unknown ones."""
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4335.5")
+    then = with_programs(PUTTY)
+    assert then.programs is not None
+    then.programs.builds.clear()
+    nights = [night(world, 1, then), night(world, 2, with_sql_server("16.0.4325.4", PUTTY))]
+    assert noted(world, *nights) == [
+        "SQL Server 2022 (16.0.4325.4): 1 known flaw (update to 16.0.4335.5)"
+    ]
+    nights.append(night(world, 3, with_sql_server("16.0.4325.4", PUTTY)))
+    assert noted(world, *nights[1:]) == []
+
+
+def test_a_night_without_an_answer_on_sql_server_is_not_a_night_without_it(world: World) -> None:
+    """Only the server's own command shows it: that nothing came can be a failure."""
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4335.5")
+    nights = [night(world, 1, with_programs()), night(world, 2, with_sql_server())]
+    assert noted(world, *nights[-2:]) == [
+        "SQL Server 2022 (16.0.4325.4): 1 known flaw (update to 16.0.4335.5)"
+    ]
+    nights.append(night(world, 3, with_programs()))
+    assert closed_or_new(world, *nights[-2:]) == [
+        ("not_retested", "programs_not_judged", "not_read")
+    ]
+    world.now = day(3)
+    microsoft_says(world, TWO, "sql-server-2022", "CU28", "16.0.4335.5", score=5.0)
+    nights.append(night(world, 4, with_sql_server()))
+    assert ONE not in "".join(noted(world, *nights[-2:], floor=Severity.LOW))
+
+
+def test_another_branch_of_sql_server_is_no_news_of_its_support(world: World) -> None:
+    microsoft_says(world, ONE, "sql-server-2016", "SP3", "13.0.6300.2")
+    ended = EolRelease("13.0-sp3", release_date="2021-09-15", eol_from="2026-07-14")
+    lines_of(world, "mssqlserver", ended, replace(ended, name="13.0-sp3-acp"))
+    nights = [night(world, 1, with_sql_server("13.0.6404.1", key=SQL_2016))]
+    nights.append(night(world, 2, with_sql_server("13.0.7016.1", key=SQL_2016)))
+    assert closed_or_new(world, *nights) == [("unchanged", "", "")]
+    assert noted(world, *nights) == []
+    assert lines(world.look(3).found) == []
+
+
+def closed_or_new(world: World, old: str, new: str) -> list[tuple[str, str, str]]:
+    """What a diff says of the installed programs."""
+    store = world.store()
+    scans = [ScanSnapshot.from_store(store, scan) for scan in (old, new)]
+    store.close()
+    entries = [e for e in diff_scans(*scans).entries if program_of(e.finding) is not None]
+    return [(e.change.value, e.reason, e.detail) for e in entries]
+
+
+def dotnet(runtime: str = "", web: str = "", *more: str) -> SshHostResult:
+    names = [f".NET Runtime - {runtime}"] * bool(runtime) + [
+        f"ASP.NET Core Runtime - {web}"
+    ] * bool(web)
+    names += [f".NET Runtime - {version}" for version in more]
+    return with_programs(*((f"Microsoft {name} (x64)", "1") for name in names))
+
+
+def two_dotnets(narrow: str, wide: list[str], *unread: str) -> SshHostResult:
+    """A .NET for x86 in the 32-bit list, and those for x64 in the other one."""
+    name = "Microsoft .NET Runtime - {} ({})"
+    lists = program_list(
+        [(name.format(version, "x64"), "64.1.1") for version in wide],
+        [(name.format(narrow, "x86"), "64.1.1")],
+    )
+    for view in unread:
+        lists.views[view] = ProgramView(reason="truncated")
+    return replace(login(), programs=lists)
+
+
+def test_an_unread_list_can_hold_an_old_dotnet_for_another_processor(world: World) -> None:
+    """The finding is about both, and the night after only the 64-bit list is not read: the
+    old one for x64 can stand there, so nothing says that all is updated."""
+    microsoft_says(world, ONE, "dotnet-runtime", "8.0", "8.0.34")
+    open_still = [("not_retested", "programs_not_judged", "not_read")]
+    first = night(world, 1, two_dotnets("8.0.20", ["8.0.24"]))
+    unread = night(world, 2, two_dotnets("8.0.34", ["8.0.24"], "64"))
+    assert closed_or_new(world, first, unread) == open_still
+    updated = night(world, 3, two_dotnets("8.0.34", ["8.0.34"]))
+    assert closed_or_new(world, first, updated) == [("closed", "program_updated", "8.0.34")]
+
+
+@pytest.mark.parametrize("program", ["dotnet", "putty"])
+def test_an_old_version_in_a_list_that_fails_from_then_on_is_not_forgotten(
+    world: World, program: str
+) -> None:
+    """Both lists have an old one. The 64-bit list is read on the first night and the last, and
+    the other one is updated on the third."""
+
+    def host(updated: bool, *unread: str, wide: bool = True) -> SshHostResult:
+        if program == "dotnet":
+            return two_dotnets("8.0.34" if updated else "8.0.20", ["8.0.24"] * wide, *unread)
+        lists = program_list([PUTTY] * wide, [PUTTY_FIXED if updated else PUTTY])
+        for view in unread:
+            lists.views[view] = ProgramView(reason="truncated")
+        return replace(login(), programs=lists)
+
+    microsoft_says(world, ONE, "dotnet-runtime", "8.0", "8.0.30")
+    world.cve(TWO, IN_PUTTY, score=7.8)
+    night(world, 1, host(False))
+    nights = [night(world, 2, host(False, "64")), night(world, 3, host(True, "64"))]
+    # These two scans know of no other version, and their reports name the unread list.
+    assert [change for change, *_ in closed_or_new(world, *nights)] == ["closed"]
+    world.look(3.5)
+    cve = ONE if program == "dotnet" else TWO
+    exploited(world, cve)
+    assert [(one, step) for one, step, *_ in flaws(world.look(4))] == [(cve, Step.EXPLOITED)]
+    night(world, 5, host(True, wide=False))
+    world.now = day(6)
+    microsoft_says(world, THREE, "dotnet-runtime", "8.0", "8.0.30", score=9.8)
+    world.cve("CVE-2026-1004", IN_PUTTY, score=9.8)
+    assert flaws(world.look(6)) == []
+
+
+def test_a_list_that_can_never_be_read_keeps_no_old_dotnet_alive(world: World) -> None:
+    """Nobody has seen anything old in it. The versions of the other list go one by one."""
+    for cve, build in ((ONE, "8.0.22"), (TWO, "8.0.30")):
+        microsoft_says(world, cve, "dotnet-runtime", "8.0", build)
+    exploited(world, ONE)
+    nights = [
+        night(world, n, two_dotnets(version, [], "64"))
+        for n, version in enumerate(("8.0.20", "8.0.24", "8.0.31"), 1)
+    ]
+    assert ("closed", "replaced", "") in closed_or_new(world, *nights[:2])
+    assert closed_or_new(world, *nights[1:]) == [("closed", "program_updated", "8.0.31")]
+    world.look(3.5)
+    world.now = day(4)
+    exploited(world, TWO)
+    assert flaws(world.look(4)) == []
+
+
+def test_a_record_without_the_lists_that_are_behind_still_closes(world: World) -> None:
+    """The Sussus before Microsoft's programs wrote only which lists show the program."""
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    first = night(world, 1, with_programs(PUTTY))
+    store = world.store()
+    (record,) = store.ssh_hosts(first)
+    for one in record["matching"]["programs"]["judged"]:
+        del one["behind"]
+    store.save_ssh_host(first, record["host"], record)
+    store.close()
+    lists = program_list([("PuTTY release 0.84 (64-bit)", "0.84.0.0")])
+    lists.views["32"] = ProgramView(reason="truncated")
+    second = night(world, 2, replace(login(), programs=lists))
+    assert closed_or_new(world, first, second) == [("closed", "program_updated", "0.84")]
+
+
+def test_an_unread_list_can_hold_an_old_part_of_dotnet(world: World) -> None:
+    """The Desktop Runtime was updated to the release that ASP.NET Core is still at, which has
+    a flaw of its own there. No older release than that is seen anywhere."""
+    microsoft_says(world, ONE, "dotnet-runtime", "8.0", "8.0.25")
+    microsoft_says(world, TWO, "aspnetcore", "8.0", "8.0.30")
+    web = [("Microsoft ASP.NET Core Runtime - 8.0.26 (x64)", "8.0.26.1")]
+
+    def host(desktop: str, *unread: str) -> SshHostResult:
+        name = f"Microsoft Windows Desktop Runtime - {desktop} (x86)"
+        lists = program_list(web, [(name, "64.1.1")])
+        for view in unread:
+            lists.views[view] = ProgramView(reason="truncated")
+        return replace(login(), programs=lists)
+
+    nights = [night(world, 1, host("8.0.24")), night(world, 2, host("8.0.26", "64"))]
+    assert closed_or_new(world, *nights) == [("not_retested", "programs_not_judged", "not_read")]
+
+
+@pytest.mark.parametrize("wide", [["8.0.34"], ["8.0.20", "8.0.34"], []])
+def test_an_unread_list_without_an_old_dotnet_holds_no_repair_back(
+    world: World, wide: list[str]
+) -> None:
+    """The one for x64 was current already. An older patch beside it is used by nothing."""
+    microsoft_says(world, ONE, "dotnet-runtime", "8.0", "8.0.34")
+    first = night(world, 1, two_dotnets("8.0.20", wide))
+    unread = night(world, 2, two_dotnets("8.0.34", wide, "64"))
+    assert closed_or_new(world, first, unread) == [("closed", "program_updated", "8.0.34")]
+    assert flaws(world.look(3)) == []
+
+
+def test_a_night_without_the_list_of_the_runtime_has_no_news_of_its_flaws(world: World) -> None:
+    """The part that is left is older than the runtime was. That says nothing of the runtime."""
+    microsoft_says(world, ONE, "dotnet-runtime", "8.0", "8.0.30", score=9.8)
+    microsoft_says(world, TWO, "aspnetcore", "8.0", "8.0.34")
+    runtime = ("Microsoft .NET Runtime - 8.0.34 (x64)", "64.1.1")
+    web = ("Microsoft ASP.NET Core Runtime - 8.0.20 (x86)", "8.0.20.1")
+    whole = replace(login(), programs=program_list([runtime], [web]))
+    cut = program_list([], [web])
+    cut.views["64"] = ProgramView(reason="truncated")
+    nights = [night(world, 1, whole), night(world, 2, replace(login(), programs=cut))]
+    nights.append(night(world, 3, whole))
+    assert noted(world, *nights[:2]) == noted(world, *nights[1:]) == []
+    assert flaws(world.look(4)) == []
+
+
+def test_a_month_s_own_visual_studio_that_ends_is_no_alarm(world: World) -> None:
+    """It ends when the next month's comes, every month, on every host that has it."""
+    began = "2026-05-12"
+    lines_of(world, "visual-studio", EolRelease("18.12", release_date=began, latest="18.12.3"))
+    microsoft_says(world, ONE, "visual-studio-2026", "18.12", "18.12.1")
+    world.scan(1, HOST, ssh=(with_programs(("Visual Studio Enterprise 2026", "18.12.3")),))
+    assert world.look(2).news == []
+    world.now = day(3)
+    ended = EolRelease("18.12", release_date=began, latest="18.12.3", eol_from=str(day(2).date()))
+    newer = EolRelease("18.13", release_date=str(day(2).date()), latest="18.13.0")
+    lines_of(world, "visual-studio", ended, newer)
+    result = world.look(3)
+    assert [f.finding.severity for f in result.news] == [Severity.LOW]
+    assert [line.step for line in lines(result.found)] == [Step.LISTED]
+    assert headline([result]) == ""
+
+
+@pytest.mark.parametrize("preview", [(), ("11.0.0 Preview 5",)])
+def test_a_test_version_of_another_dotnet_hides_no_repair(
+    world: World, preview: tuple[str, ...]
+) -> None:
+    microsoft_says(world, ONE, "dotnet", "8.0", "8.0.34")
+    old = night(world, 1, dotnet("8.0.20", "", "10.0.16", *preview))
+    updated = night(world, 2, dotnet("8.0.34", "", "10.0.16", *preview))
+    assert closed_or_new(world, old, updated) == [("closed", "program_updated", "8.0.34")]
+    gone = night(world, 3, dotnet("10.0.16", "", *preview))
+    assert closed_or_new(world, old, gone) == [("closed", "line_not_listed", ".NET 10.0.16")]
+    world.look(4)
+    exploited(world, ONE)
+    result = world.look(5)
+    assert flaws(result) == [] and headline([result]) == ""
+
+
+def test_each_part_of_dotnet_counts_when_two_logins_are_compared(world: World) -> None:
+    """ASP.NET Core has the flaw, and the runtime beside it has the same number."""
+    microsoft_says(world, ONE, "aspnetcore", "8.0", "8.0.34")
+    without, both = dotnet("8.0.33"), dotnet("8.0.33", "8.0.33")
+    nights, told = [night(world, 1, without)], ".NET 8.0.33: 1 known flaw (update to 8.0.34)"
+    for when, (one, said) in enumerate(((both, [told]), (without, []), (both, [told])), 2):
+        nights.append(night(world, when, one))
+        assert noted(world, *nights[-2:]) == said
+    gone = ("closed", "part_not_listed", ".NET 8.0.33")
+    assert closed_or_new(world, *nights[1:3]) == [gone]
+    nights.append(night(world, 5, dotnet("8.0.33", "8.0.34")))
+    (closed,) = closed_or_new(world, *nights[-2:])
+    assert closed == (
+        "closed",
+        "program_updated",
+        "8.0.33 (.NET Runtime) and 8.0.34 (ASP.NET Core)",
+    )
+
+
+def test_a_part_that_came_the_night_after_an_update_of_sussus_is_news(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    microsoft_says(world, ONE, "aspnetcore", "8.0", "8.0.34")
+    with monkeypatch.context() as patch:
+        patch.setattr(scan_service, "fingerprint", lambda: "an older Sussus")
+        first = night(world, 20, dotnet("8.0.33"))
+        same = night(world, 21, dotnet("8.0.33", "8.0.33"))
+    after = night(world, 22, dotnet("8.0.33", "8.0.33"))
+    assert closed_or_new(world, first, after) == [("new", "", "")]
+    assert closed_or_new(world, same, after) == [("unchanged", "", "")]
+
+
+@pytest.mark.parametrize("updated", [False, True])
+def test_a_fix_that_microsoft_names_today_is_news_whatever_sussus_reads_more(
+    world: World, monkeypatch: pytest.MonkeyPatch, updated: bool
+) -> None:
+    """NVD had the flaw for weeks, and Microsoft's documents had nothing on SQL Server."""
+    world.cve(ONE, score=8.8, changed=OLD_FLAW)
+    microsoft_says(world, TWO, "sql-server-2022", "CU28", "16.0.4300.1")
+    with monkeypatch.context() as patch:
+        if updated:
+            patch.setattr("sussus.watch.compare.fingerprint", lambda: "an older Sussus")
+        world.scan(1, HOST, ssh=(with_sql_server(),))
+        world.look(2)
+    world.now = day(3)
+    today = world.now.date().isoformat()
+    fix = ProgramFix("new", today[:7], "sql-server-2022", "CU28", ONE, "fixed", "16.0.4335.5", "")
+    with world.db.transaction():
+        world.db.replace_program_fixes("new", [fix], [ProgramCve(ONE, today, today, "A flaw")])
+    world.synced("msrc")
+    result = world.look(3)
+    assert flaws(result) == [(ONE, Step.SERIOUS, "new", None)]
+    assert headline([result]) == "1 program(s) with new vulnerabilities: 1 serious"
+
+
+SQL_ENTRY = ("SQL Server 2022 Database Engine Services", "16.0.1000.6")
+OFFICE_ENTRY = ("Microsoft Office LTSC Professional Plus 2024 - en-us", "16.0.17932.20910")
+
+
+def cut_off() -> ProgramList:
+    programs = program_list([], sql={SQL_KEY: "16.0.4325.4"})
+    programs.builds["sql"] = ProgramView(reason="truncated")
+    return programs
+
+
+@pytest.mark.parametrize(
+    ("programs", "said"),
+    [
+        (cut_off(), "the versions of SQL Server or Office were not read"),
+        # The list names it, and its own command had no answer.
+        (program_list([SQL_ENTRY]), "the version of SQL Server 2022 not found"),
+        (
+            program_list([SQL_ENTRY], sql={SQL_KEY: "16.0"}),
+            "the version of SQL Server 2022 not found",
+        ),
+        (
+            program_list([SQL_ENTRY, OFFICE_ENTRY]),
+            "the versions of Microsoft Office LTSC 2024, SQL Server 2022 not found",
+        ),
+        (program_list([SQL_ENTRY], sql={SQL_KEY: "16.0.4325.4"}), ""),
+    ],
+)
+def test_the_notice_says_whose_version_was_not_read(
+    world: World, programs: ProgramList, said: str
+) -> None:
+    microsoft_says(world, ONE, "sql-server-2022", "CU28", "16.0.4335.5")
+    scan = night(world, 1, replace(login(), programs=programs))
+    store = world.store()
+    problems = _login_problems(store, ScanSnapshot.from_store(store, scan))
+    store.close()
+    assert problems == ({ADDRESS: said} if said else {})

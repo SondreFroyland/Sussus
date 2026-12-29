@@ -17,8 +17,8 @@ Exit status 1, the run fails, when
 ``--expect-outdated``: the program (Sussus's own word for it, ``python``) is known to be there in
 a version with known flaws. It fails unless Sussus calls it outdated.
 
-Otherwise 0. A version that only the machine has is shown: Python's folder can hold one that
-no installer wrote into the list.
+Otherwise 0. A version that only the machine has is shown: Python's folder, and .NET's, can hold
+one that no installer wrote into the list.
 """
 
 from __future__ import annotations
@@ -31,12 +31,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-MIN_COMPARED = 7  # of the nine that windows_programs.ps1 asks, all on both machines in 2026-12
+# Of the fourteen that windows_programs.ps1 can find on one machine: it has one of the two
+# versions of Visual Studio.
+MIN_COMPARED = 11
 
 # "git version 2.56.1.windows.2", "Python 3.13.17", "v22.24.0", "db version v7.0.50",
-# "postgres (PostgreSQL) 17.12", "159.0.8154.59", and MySQL's, which begins with its own
-# path: "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe  Ver 8.4.13 for Win64 ...".
-_SAID = re.compile(r"(?:^|version |Python |\) |  Ver )v?([0-9]+(?:\.(?:[0-9]+|windows))+)")
+# "postgres (PostgreSQL) 17.12", "PowerShell 7.6.11", "159.0.8154.59", and MySQL's, which begins
+# with its own path: "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe  Ver 8.4.13 for
+# Win64 ...".
+_SAID = re.compile(
+    r"(?:^|version |Python |PowerShell |\) |  Ver )v?([0-9]+(?:\.(?:[0-9]+|windows))+)"
+)
 
 
 def numbers(version: str) -> tuple[int, ...]:
@@ -55,8 +60,8 @@ def own_versions(machine: Mapping[str, Any]) -> tuple[dict[str, list[str]], list
         said = _SAID.search(one["said"])
         if said is None:
             unread.append(f"{one['file']} gave no version: {one['said'][:200]!r}")
-        else:
-            versions.setdefault(one["program"], []).append(said[1])
+        elif said[1] not in (known := versions.setdefault(one["program"], [])):
+            known.append(said[1])
     return versions, unread
 
 

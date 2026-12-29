@@ -216,6 +216,40 @@ class WindowsFix:
     component: str  # Microsoft's name of the part, "OpenSSH for Windows"
 
 
+# ``ProgramFix.state``.
+FIXED = "fixed"  # the vendor names an update
+PREVIEW = "preview"  # the fix is in a test version that came before the release ``build``
+# Microsoft lists the product as affected, and the document has no row about a fix for it.
+# That is not "there is no update": Edge's rows of 2021 were never filled in.
+NAMED = "named"
+UNKNOWN_NAME = "?"  # begins ``ProgramFix.program`` when the product's name was not understood
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramFix:
+    """One row of Microsoft's Security Update Guide about a program of its own
+    (``vulndb/sources/msrc_programs.py``)."""
+
+    document: str  # Microsoft's id of the monthly document, "2026-Dec"
+    month: str  # "2026-12"
+    program: str  # "edge", "sql-server-2022", "visual-studio-2022"
+    line: str  # as Microsoft names it: "17.14", "GDR", "CU27"; "" when it names none
+    cve_id: str
+    state: str  # FIXED, PREVIEW or NAMED
+    build: str  # digits and dots, "17.14.46"; "" when the row has none that can be read
+    kb: str  # "5136059"; "" when the row names none
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramCve:
+    """What such a document says of the flaw itself. NVD can have it days later, or never."""
+
+    cve_id: str
+    published: str  # the first day in its history, "2026-12-08"; "" when it has none
+    changed: str  # and the last one
+    title: str
+
+
 @dataclass(frozen=True, slots=True)
 class SyncState:
     source: str

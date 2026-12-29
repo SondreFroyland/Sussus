@@ -223,6 +223,19 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
     _programs("win-versions-64", "DisplayVersion", "64"),
     _programs("win-programs-32", "DisplayName", "32"),
     _programs("win-versions-32", "DisplayVersion", "32"),
+    # What the list does not show: the build of each instance of SQL Server, and Office's.
+    _windows(
+        "win-sql-builds",
+        r'"HKLM\SOFTWARE\Microsoft\Microsoft SQL Server"',
+        " /s /v PatchLevel",
+        1024 * 1024,
+    ),
+    _windows(
+        "win-office-build",
+        r"HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory",
+        " /s /v OfficePackageVersion",
+        64 * 1024,
+    ),
 )
 
 

@@ -317,10 +317,14 @@ names. Nothing else that the host's list says is stored.
 |---|---|
 | `reason` | "" when the list was read whole. Else nothing below is there, and the reason is `not_run` (the login ended before it), `no_answer`, `cut`, `count` (the answer does not have as many entries as it says itself), or a failure of the login such as `timeout` |
 | `entries` | the number of entries; one program can have many |
-| `installed` | `[program, version]` per entry of a known program, with `"esr"` as a third value for an ESR release |
-| `not_compared` | known programs that cannot be compared, `{name: why}`: `test_version`, `not_read` (the version), `other_generation` or `too_many` (more versions of it than Sussus compares) |
+| `installed` | `[program, version]` per entry of a known program. A third value is `"esr"` for an ESR release, or for .NET the part and the kind of processor: `"runtime x64"`, `"aspnetcore x64"`, `"desktop x86"` |
+| `not_compared` | known programs that cannot be compared, `{name: why}`: `test_version`, `not_read` (the version), `other_generation`, `too_many` (more versions of it than Sussus compares), `elsewhere` (the list does not show the version: SQL Server and Office LTSC, when their own command below did not either) or `no_builds` (Microsoft does not say which versions have a fix, as for Microsoft 365 Apps) |
 | `resembling` | known programs that an entry resembles, in a form that Sussus does not know |
 | `unknown` | the number of entries of other programs |
+
+`programs` also has `"sql"` and `"office"` (absent in records from before phase 2 of that note), in the same form: the
+versions that SQL Server and Office have written down, one entry per value. `reason` `no_answer` is the ordinary case
+there: the host has none. The names of SQL Server's instances are not stored.
 
 On a Windows host (`docs/ssh-windows.md`) `matching` also has:
 
@@ -328,7 +332,7 @@ On a Windows host (`docs/ssh-windows.md`) `matching` also has:
 |---|---|
 | `updates` | `checked`, and `reason` when it is false: `no_data` (source `msrc` never synced), `not_read` (no revision, or a client without a readable package list), `release_unknown`, `release_not_covered`. When checked: `data_month` (the newest month Microsoft's data has for this release and processor, `2026-12`), `source_month` (the newest month of the whole of Microsoft's data; a diff uses it to see which scan had the older data), `data_ends` (true when that month is two or more behind the rest of the data and no end of support explains it: later fixes are not known), `month` (of the last monthly update or hotpatch the host has; "" when it is older than the data, or when the package list does not show which of the two the build is), `kind` (`ordinary`, `hotpatch`, or `unknown` when the package list does not show it, or the host runs a hotpatch whose baseline is not in Microsoft's data), `baseline` (the revision a hotpatched host builds on), `missing` and `exploited` (counts; `exploited` is null when CISA's catalogue was not in the database), `undecided` (`{cve, why, kbs}`, with `why` one of `separate` (a hotpatched host: the fix is in an update shipped beside the monthly one), `not_in_hotpatch` (a hotpatched host: the fix is in the month's ordinary update and not named for the hotpatch), `hotpatch_only` (a host not known to be on a baseline with hotpatches: Microsoft names only a hotpatch), `elsewhere` (an update that does not change the host's revision: the recovery environment, the Secure Boot list, the servicing stack), `no_build` (Microsoft names no build for the update) or `kind_unknown` (it is not certain which monthly update the host builds on, and the answer depends on it)), `undecided_exploited` (how many of those are in CISA's catalogue, null as for `exploited`), `waiting` (the revision of an installed update that waits for a restart, or null), `older_not_counted` (the host is older than the first build in the data) |
 | `dotnet` | .NET Framework: `checked`, `reason` (as above, with `not_read` also when the registry did not give the version on Server 2016 or Windows 10 1507 or 1607, or `not_on_this_release`, `in_windows` (Server 2016 and Windows 10 1507 and 1607 with .NET 4.7.2 or older, which Windows' own update carries), `no_package`, `version_unknown`), `missing_in_windows` (only with `in_windows`: the CVEs of .NET Framework among those that `windows-update-missing` names), `version`, `revision` (of the newest update in the package list), `older_revision` (an older update of the same version in the list while a restart is pending, or when nothing answered whether one is; else null: either of the two can be the one that runs), `missing`, `exploited`, `undecided` (`{cve, why, kbs}` with `why` `restart`: fixed in `revision`, not in `older_revision`), `undecided_exploited` (as for `updates`) |
-| `programs` | the installed programs (absent when the login was not to read the list): `checked`, `reason` when it is false: `not_read` (neither list), `no_data` (NVD was never synced) or `old_data` (an older Sussus read the data from NVD or the CVE List); `unread` (the lists that were not read, `{"32": "cut"}`). When checked: `cvelist` and `eol` (whether the CVE List and the end-of-life data were in the database: without the first, recent flaws are missing), `exploited` (the exploited flaws in all of the programs, null when CISA's catalogue was not in the database), `not_compared` (as in the host's `programs`, and `too_high`: a version far above all that the data knows), `resembling`, and `judged`, one object per program and version line, see below |
+| `programs` | the installed programs (absent when the login was not to read the list): `checked`, `reason` when it is false: `not_read` (neither list), `no_data` (NVD was never synced) or `old_data` (an older Sussus read the data from NVD or the CVE List); `unread` (the lists that were not read, `{"32": "cut"}`; with `sql` or `office` when that program's own command failed for another reason than `no_answer`). When checked: `cvelist` and `eol` (whether the CVE List and the end-of-life data were in the database: without the first, recent flaws are missing), `exploited` (the exploited flaws in all of the programs, null when CISA's catalogue was not in the database), `not_compared` (as in the host's `programs`, and `too_high`: a version far above all that the data knows, and `no_msrc`: one of Microsoft's, and the database has nothing from Microsoft about its programs), `resembling`, and `judged`, one object per program and version line, see below |
 | `other_build` | only when the network showed a build that cannot be the machine the login reached: that build. The two may be different machines, and nothing is dropped or closed across them |
 | `esu` | only for a host past its end of support: whether it gets Extended Security Updates (it has a monthly update from after that day). Absent when nothing read shows it |
 | `answered` | CVEs of the network's guesses (`windows-kev`, `windows-kev-other`) that the login answered, `{cve: "fixed" / "missing" / "other_release"}`. Those guesses are not among the findings. When a resumed scan is matched against newer data, a CVE can also be `undecided`: the first round answered it and dropped the guess, the newer data no longer decides it |
@@ -339,16 +343,21 @@ Each object in `judged`:
 |---|---|
 | `program`, `line`, `name` | the program's key (`postgresql`), its version line (`13`) and its name; `component` of its findings is `installed:<program>/<line>` |
 | `versions`, `shown` | the installed versions, as they are compared and as they are written; the lowest is judged |
-| `views` | the lists it is in: `64`, `32` or both |
+| `parts` | for .NET the version of each part, `{"runtime": "8.0.34", "aspnetcore": "8.0.20"}`, the lowest one when it is there for several kinds of processor; `{}` for the others |
+| `views` | the lists that show the program in this line, also with a newer version than the one judged: `64`, `32` or both; for SQL Server `sql` and for Office `office`, the program's own key |
+| `behind` | for a .NET, whose parts are updated one by one, those of them that show a part with one of the flaws. The same as `views` for the other programs, and for a .NET without flaws. A finding closes as updated only by a login that read them all. A record without it is from an older Sussus: `views` counts there |
 | `newest` | whether the installed version is known to be the newest release of its line |
 | `support` | `supported`, `ended`, `paid` (ended, and the vendor sells longer support) or `unknown` (no data) |
 | `affected`, `possible` | the number of flaws the version has, and of those it may have |
-| `exploited` | how many of the flaws in its finding are exploited (those in `affected`, or in `possible` when there are none) |
+| `at_least` | whether there can be more, because the data leaves some out (Visual Studio) |
+| `exploited` | how many of the flaws in its finding are exploited: those in `affected`, or in `possible` when none in `affected` is |
+| `only_possible` | true when `exploited` counts flaws in `possible` although there are some in `affected`: the finding is then led by flaws that the version only may have |
+| `only_support` | true when nothing compared its flaws, because Sussus does not read Microsoft's rows about versions that old (SQL Server 2014 and older): `affected`, `possible` and `not_settled` say nothing then |
 | `not_settled`, `not_settled_exploited` | the number of flaws where the data does not say whether the version has them, and the CVEs of the exploited ones |
 | `outdated` | whether there is a `windows-program-outdated` finding |
 | `ports` | the ports where the network scan saw the program with an exact version, `{"5432": {version, listed}}`; `listed` is false when no entry has that version |
 | `possible_exploited` | the CVEs of the exploited flaws that it may have |
-| `advice` | `{version, later_than, left, exploited}`: the release to update to, or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none |
+| `advice` | `{version, otherwise, service_pack, later_than, left, exploited}`: the release to update to (for SQL Server with its KB), or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none. `otherwise` is "", or the release for those who do not follow the long-term channel (Visual Studio 2026). `service_pack` is null, or the service pack that must be installed first (SQL Server 2016) |
 | `later` | for a program that has flaws and is not outdated: `{version, without, exploited}`, the newest release of a later line, how many it does not have of the flaws in `affected` (in `possible` when there are none), and how many of the exploited ones in the finding; null when no later line lacks any. A flaw that the later release may have is not counted |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
@@ -397,14 +406,14 @@ One that is new because the newer login failed or did not read enough has the re
 older one saw.
 
 Findings on installed programs follow rule WP. Closed: `program_updated` (every entry has a later version, shown
-as detail), `updated_out_of_support` (the same, and the line is out of support), `line_not_listed` (that version line is gone and the program is there in another, shown as detail),
+as detail), `updated_out_of_support` (the same, and the line is out of support), `part_not_listed` (a part of .NET is gone, and the others are the same), `line_not_listed` (that version line is gone and the program is there in another, shown as detail),
 `program_not_listed`, `line_supported`, `replaced`, and with the same version `data_changed`, `compared_anew` or
 `no_update_now` (it still has flaws, and the data no longer names an update that fixes them). Not
 re-tested: `no_database`, and `programs_not_judged` with a code as detail (`no_list`, `not_read`, `not_compared`,
-`too_high`, `older_version`, `another_machine`, `no_database`, `no_data`, `old_data`, `no_kev`, `no_eol`, `undecided`,
-`not_judged`). The id of such a finding names the exploited flaws. One that is new only for that says so:
+`too_high`, `older_version`, `another_machine`, `no_database`, `no_data`, `old_data`, `no_msrc`, `no_kev`, `no_eol`,
+`undecided`, `not_judged`). The id of such a finding names the exploited flaws. One that is new only for that says so:
 `more_exploited`, with the flaws as detail, `fewer_exploited`, or `exploited_unknown` when one of the scans had no
-catalogue from CISA.
+catalogue from CISA. One on a program that the older scan's Sussus did not know has the reason `program_was_unknown`.
 
 ### `web_targets`
 

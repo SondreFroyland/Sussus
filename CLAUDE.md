@@ -421,7 +421,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Installed programs on Windows (2026-12-29; design `docs/ssh-windows-programs.md`; the owner has said yes to reading names
   and versions, and on 2026-12-29 to phase 2's two extra commands, `PatchLevel` for SQL Server, whose instance names are
   never stored, and `OfficePackageVersion`). Phase 1 (35 programs from other vendors)
-  is built. Step 1a: next entry. Step 1b, the table and the comparison: `matching/windows_programs.py`,
+  and phase 2 (below) are built. Step 1a: next entry. Step 1b, the table and the comparison: `matching/windows_programs.py`,
   `program_flaws.py`, `program_verdict.py`, `program_advice.py` (section 5.4 of the note), cases with their records in
   `tests/cases/windows_programs/`. Step 1c (section 7.1): four more `reg.exe` commands at level `inventory`, last in the
   login; `ssh/windows_programs.py` keeps the table's own programs, their versions and a count, **never a name or other
@@ -433,6 +433,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   id changes with its exploited flaws: go by host, program and line (`program_of`). Decision log: the two entries
   "Installed programs on Windows: the table and the comparison" and "...: the login, the findings and the rest". Facts:
   `docs/data-sources.md`, "Installed programs on Windows".
+  Phase 2 (2026-12-29; section 9.1 of the note, decision log "...: Microsoft's own programs"): SQL Server, Office LTSC,
+  Edge, WebView2, .NET, Visual Studio 2022/2026 and PowerShell 7 from the source `msrc` (its reader number 2, vulndb
+  schema 6: `program_fix`, `program_cve`), one judge per program in `matching/microsoft/`, two more commands
+  (`win-sql-builds`, `win-office-build`), `LOGIN_LIST` 3, so 14 commands at level `inventory`. `msrc` is not in
+  `READERS`: without its rows only these programs are `no_msrc`. A .NET is one program with `parts`. Exchange and
+  SharePoint wait for a real entry. SQL Server and Office LTSC were never read on a real host. Reviewed adversarially
+  (39 findings), and the corrections three times more (11, 15 and 6). `_keep_lost` in `vulndb/sources/msrc.py` goes by
+  version line and flaw, never by a count of rows; the record's `behind` says which lists must be read before a program
+  counts as updated, and `watch` remembers those that no login has read since (`owed` in `watch/compare.py`).
 - Version matches repaired (2026-12-29, step 1a of the note above; decision log "Version matches: what the vendors'
   rows mean"): `matching/rows.py` reads the CVE List's rows as their vendors mean them (PostgreSQL's `rpm` rows, the fix in
   the own line, "A to B" texts), and NVD decides where it names a fix the version has. vulndb schema 5

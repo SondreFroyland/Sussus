@@ -389,6 +389,10 @@ _EN: dict[str, str] = {
     "step_listed": "Less urgent",
     "fix_later_than": "update to a release later than {value}",
     "fix_at_least": "update to {value} or later",
+    "fix_service_pack": "install Service Pack {other} first, and then {value} or later",
+    "fix_either": (
+        "update to {value} if it follows the long-term channel (LTSC), and otherwise to {other}"
+    ),
     "fix_not_named": "no fixed release is named",
     "fix_command": "{value}",
     "fix_supported": "move to a release that still gets security updates",
@@ -626,9 +630,10 @@ _EN: dict[str, str] = {
         "knows with the vulnerability data, and stored the names and versions of those only."
     ),
     "wprog_reading": (
-        "The versions are what the list says: Sussus did not open the programs, and did not test "
-        "the flaws. It does not see which version is running either: an updated browser runs the "
-        "old version until it is restarted. A flaw is unclear when the data does not say whether "
+        "The versions are what the list says, and for SQL Server and Office what they have written "
+        "down in Windows' registry: Sussus did not open the programs, and did not test the flaws. "
+        "It does not see which version is running either: an updated browser runs the old version "
+        "until it is restarted. A flaw is unclear when the data does not say whether "
         "the installed version has it."
     ),
     "wprog_no_cvelist": (
@@ -666,11 +671,20 @@ _EN: dict[str, str] = {
     "wprog_maybe_exploited": "possible, and used in attacks: {names}",
     "wprog_ended": "out of support",
     "wprog_paid": "out of support, but the vendor sells longer support",
+    "wprog_only_support": (
+        "its known flaws were not compared: Sussus reads those of SQL Server 2016 and later"
+    ),
     "wprog_not_settled": "unclear flaws: {n}",
     "wprog_not_settled_exploited": "unclear, and used in attacks: {names}",
     "wprog_port": "port {port} shows version {version}, which is not in the list",
     "wprog_port_same": "port {port} shows version {version} too",
     "wprog_update": "Update to {version}.",
+    "wprog_either": (
+        "Update to {version} if it follows the long-term channel (LTSC), and otherwise to "
+        "{otherwise}."
+    ),
+    "wprog_service_pack": "Install Service Pack {n} first, and then {version}.",
+    "wprog_at_least": "at least {n}",
     "wprog_later_than": "Look for a version later than {version} at the vendor.",
     "wprog_left": "Known flaws that are still in it: {n}.",
     "wprog_move_on": "Upgrade to a version that is supported, or remove the program.",
@@ -694,6 +708,9 @@ _EN: dict[str, str] = {
     "wprog_why_other_generation": "another generation of the program than Sussus knows",
     "wprog_why_too_high": "a version far above all that the data knows",
     "wprog_why_too_many": "more versions of it than Sussus compares",
+    "wprog_why_elsewhere": "its version was not found",
+    "wprog_why_no_builds": "the data does not say which versions of it have the fixes",
+    "wprog_why_no_msrc": "the data from Microsoft was not in the database: run sussus db sync",
     "wprog_resembling": (
         "Probably installed, and not compared, because the list names them in a way that Sussus "
         "does not know: {names}."
@@ -706,8 +723,10 @@ _EN: dict[str, str] = {
     "wprog_entries_part": (
         "The part of the list that was read has {n} entries (one program can have many)."
     ),
-    "wprog_known_all": "Programs in it that Sussus knows: {n}, all compared.",
-    "wprog_known_some": "Programs in it that Sussus knows: {n}, of which it compared {compared}.",
+    "wprog_known_all": "Installed programs that Sussus knows: {n}, all compared.",
+    "wprog_known_some": (
+        "Installed programs that Sussus knows: {n}, of which it compared {compared}."
+    ),
     "wprog_known_none": "Sussus knows none of the programs, so nothing was compared.",
     "wprog_unseen": (
         "Not seen: programs installed for one user only, programs from the Store, programs that "
@@ -715,6 +734,13 @@ _EN: dict[str, str] = {
     ),
     "wprog_not_run": "the list of installed programs was not read: the login ended before it",
     "wprog_unread": "the {bits}-bit list of installed programs was not read: {reason}",
+    "wprog_unread_sql": "the versions of SQL Server were not read: {reason}",
+    "wprog_unread_office": "the version of Office was not read: {reason}",
+    "wprog_left_out": "not compared: {names}",
+    "wprog_nothing_judged": (
+        "neither the flaws nor the support could be judged of {names}: Sussus does not read"
+        " Microsoft's rows about versions this old, and the end-of-life data does not have them"
+    ),
     "wprog_not_matched": "the installed programs were compared with nothing: {reason}",
     "wprog_open": (
         "the data does not say whether {name} has these flaws, which are used in attacks: {names}"
@@ -991,6 +1017,10 @@ _EN: dict[str, str] = {
     "reason_site_not_asked": "The web service was not asked by that name in the new scan",
     "reason_program_not_seen": "The start page no longer shows the program",
     "reason_weak_at_new_name": "Seen before, but not at this name",
+    "reason_program_was_unknown": (
+        "The older scan is from a Sussus that did not know this program: it can have been there "
+        "before"
+    ),
     "reason_compared_anew": (
         "The version is the same as before; Sussus compares in a new way, or the vulnerability "
         "data has changed"
@@ -1041,6 +1071,10 @@ _EN: dict[str, str] = {
     "reason_program_not_listed": (
         "The program is no longer found in the list of installed programs: it was removed, or has "
         "a name that Sussus does not know"
+    ),
+    "reason_part_not_listed": (
+        "A part of the program that was in the list of installed programs is no longer there. The "
+        "rest of it is unchanged"
     ),
     "reason_line_not_listed": (
         "This version line is no longer in the list of installed programs, or has a name that "
@@ -1486,6 +1520,10 @@ _NB: dict[str, str] = {
     "step_listed": "Haster mindre",
     "fix_later_than": "oppdater til en utgave nyere enn {value}",
     "fix_at_least": "oppdater til {value} eller nyere",
+    "fix_service_pack": "installer Service Pack {other} først, og så {value} eller nyere",
+    "fix_either": (
+        "oppdater til {value} hvis programmet følger langtidskanalen (LTSC), ellers til {other}"
+    ),
     "fix_not_named": "ingen rettet utgave er oppgitt",
     "fix_command": "{value}",
     "fix_supported": "gå over til en utgave som fortsatt får sikkerhetsoppdateringer",
@@ -1727,7 +1765,8 @@ _NB: dict[str, str] = {
         "programmene det kjenner, med sårbarhetsdataene, og lagret bare navn og versjon på dem."
     ),
     "wprog_reading": (
-        "Versjonene er de som står i listen: Sussus åpnet ikke programmene og testet ikke "
+        "Versjonene er de som står i listen, og for SQL Server og Office de som programmene selv "
+        "har skrevet i registeret i Windows: Sussus åpnet ikke programmene og testet ikke "
         "sårbarhetene. Det ser heller ikke hvilken versjon som kjører: en oppdatert nettleser "
         "kjører den gamle versjonen til den startes på nytt. En sårbarhet er uavklart når "
         "dataene ikke sier om den installerte versjonen har den."
@@ -1769,11 +1808,21 @@ _NB: dict[str, str] = {
     "wprog_maybe_exploited": "mulig, og brukes i angrep: {names}",
     "wprog_ended": "uten støtte",
     "wprog_paid": "uten støtte, men leverandøren selger forlenget støtte",
+    "wprog_only_support": (
+        "de kjente sårbarhetene ble ikke sammenlignet: Sussus leser dem for SQL Server 2016 og "
+        "nyere"
+    ),
     "wprog_not_settled": "uavklarte sårbarheter: {n}",
     "wprog_not_settled_exploited": "uavklart, og brukes i angrep: {names}",
     "wprog_port": "port {port} viser versjon {version}, som ikke står i listen",
     "wprog_port_same": "port {port} viser også versjon {version}",
     "wprog_update": "Oppdater til {version}.",
+    "wprog_either": (
+        "Oppdater til {version} hvis programmet følger langtidskanalen (LTSC), ellers til "
+        "{otherwise}."
+    ),
+    "wprog_service_pack": "Installer Service Pack {n} først, og deretter {version}.",
+    "wprog_at_least": "minst {n}",
     "wprog_later_than": "Se etter en nyere versjon enn {version} hos leverandøren.",
     "wprog_left": "Kjente sårbarheter som fortsatt er i den: {n}.",
     "wprog_move_on": "Gå over til en versjon som har støtte, eller fjern programmet.",
@@ -1799,6 +1848,9 @@ _NB: dict[str, str] = {
     "wprog_why_other_generation": "en annen generasjon av programmet enn den Sussus kjenner",
     "wprog_why_too_high": "en versjon langt over alt dataene kjenner til",
     "wprog_why_too_many": "flere versjoner av det enn Sussus sammenligner",
+    "wprog_why_elsewhere": "fant ikke versjonen",
+    "wprog_why_no_builds": "dataene sier ikke hvilke versjoner av det som er rettet",
+    "wprog_why_no_msrc": "dataene fra Microsoft var ikke i databasen: kjør sussus db sync",
     "wprog_resembling": (
         "Trolig installert, og ikke sammenlignet, fordi listen skriver navnet på en måte Sussus "
         "ikke kjenner: {names}."
@@ -1811,9 +1863,9 @@ _NB: dict[str, str] = {
     "wprog_entries_part": (
         "Den delen av listen som ble lest, har {n} oppføringer (ett program kan ha mange)."
     ),
-    "wprog_known_all": "Programmer i den som Sussus kjenner: {n}, alle sammenlignet.",
+    "wprog_known_all": "Installerte programmer som Sussus kjenner: {n}, alle sammenlignet.",
     "wprog_known_some": (
-        "Programmer i den som Sussus kjenner: {n}, hvorav {compared} ble sammenlignet."
+        "Installerte programmer som Sussus kjenner: {n}, hvorav {compared} ble sammenlignet."
     ),
     "wprog_known_none": "Sussus kjenner ingen av programmene, så ingenting ble sammenlignet.",
     "wprog_unseen": (
@@ -1825,6 +1877,13 @@ _NB: dict[str, str] = {
         "listen over installerte programmer ble ikke lest: innloggingen sluttet før den kom dit"
     ),
     "wprog_unread": "{bits}-bitslisten over installerte programmer ble ikke lest: {reason}",
+    "wprog_unread_sql": "versjonene av SQL Server ble ikke lest: {reason}",
+    "wprog_unread_office": "versjonen av Office ble ikke lest: {reason}",
+    "wprog_left_out": "ikke sammenlignet: {names}",
+    "wprog_nothing_judged": (
+        "verken sårbarhetene eller støtten kunne vurderes for {names}: Sussus leser ikke"
+        " Microsofts rader om så gamle versjoner, og dataene om støtte har dem ikke"
+    ),
     "wprog_not_matched": "de installerte programmene ble ikke sammenlignet med noe: {reason}",
     "wprog_open": (
         "dataene sier ikke om {name} har disse sårbarhetene, som brukes i angrep: {names}"
@@ -2106,6 +2165,10 @@ _NB: dict[str, str] = {
     "reason_site_not_asked": "Webtjenesten ble ikke spurt med det navnet i den nye skanningen",
     "reason_program_not_seen": "Startsiden viser ikke lenger programmet",
     "reason_weak_at_new_name": "Sett før, men ikke med dette navnet",
+    "reason_program_was_unknown": (
+        "Den gamle skanningen er fra en Sussus som ikke kjente dette programmet: det kan ha vært "
+        "der før også"
+    ),
     "reason_compared_anew": (
         "Versjonen er den samme som før; Sussus sammenligner på en ny måte, eller "
         "sårbarhetsdataene er endret"
@@ -2153,6 +2216,7 @@ _NB: dict[str, str] = {
     ),
     "diff_program_no_data": "dataene fra NVD er ikke lastet ned",
     "diff_program_old_data": "dataene ble lest av en eldre Sussus; kjør sussus db sync",
+    "diff_program_no_msrc": "dataene fra Microsoft om egne programmer var ikke i databasen",
     "diff_program_no_kev": "databasen manglet CISAs katalog over utnyttede sårbarheter",
     "diff_program_no_eol": "dataene sier ikke om versjonslinjen er støttet",
     "diff_program_undecided": "dataene sier ikke om versjonen som er der nå, har sårbarhetene",
@@ -2175,6 +2239,10 @@ _NB: dict[str, str] = {
     "reason_program_not_listed": (
         "Programmet står ikke lenger i listen over installerte programmer: det er fjernet, eller "
         "har et navn som Sussus ikke kjenner"
+    ),
+    "reason_part_not_listed": (
+        "En del av programmet som sto i listen over installerte programmer, er ikke der lenger. "
+        "Resten av det er uendret"
     ),
     "reason_line_not_listed": (
         "Denne versjonslinjen står ikke lenger i listen over installerte programmer, eller har et "

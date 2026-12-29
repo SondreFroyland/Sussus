@@ -183,13 +183,15 @@ that `reg.exe` prints it:
 
 | State | 64-bit list | 32-bit list | Findings |
 |---|---|---|---|
-| `behind` | 7-Zip 22.01, PostgreSQL 14.25 | WinSCP 6.1.1 | 7-Zip (with an exploited flaw) and WinSCP are outdated, PostgreSQL 14 is out of support |
-| `updated` | 7-Zip 26.06, PostgreSQL 17.12 | WinSCP 6.7.2 | none |
+| `behind` | 7-Zip 22.01, PostgreSQL 14.25, SQL Server 2022 (16.0.4250.1), Office LTSC 2024 (17932.21056), .NET Runtime 10.0.0 | WinSCP 6.1.1, Edge 159.0.4402.55 | 7-Zip (with an exploited flaw), WinSCP and Microsoft's four are outdated, PostgreSQL 14 is out of support |
+| `updated` | 7-Zip 26.06, PostgreSQL 17.12, SQL Server 16.0.4335.5, Office 17932.21236, .NET Runtime 10.0.16 | WinSCP 6.7.2, Edge 159.0.4402.78 | none |
+
+The versions of SQL Server and Office are typed in as the answers of the two commands of their own.
 
 Both states also have three entries that must leave no trace in the store, the logs or a report: a
 program whose name says something about a person, one with a script and control characters in its name,
-and VLC with a script for a version. `sussus-lab-made-up` stands in each of them, and the integration
-test looks for it in everything the scanner has written. What the test's database says of the programs
+and VLC with a script for a version. `sussus-lab-made-up` stands in each of them and in the name of SQL Server's
+instance, and the integration test looks for it in everything the scanner has written. What the test's database says of the programs
 are the records of `tests/cases/windows_programs/`.
 
 ```sh

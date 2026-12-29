@@ -19,15 +19,15 @@ from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
 from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAMS_GAP
 from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
-from sussus.matching.program_findings import program_of
+from sussus.matching.program_findings import component_of, program_of
 from sussus.matching.versions import compare
 from sussus.matching.windows import EOL_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import FIRST_UPDATED, server_version
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
-from sussus.matching.windows_programs import PROGRAMS, Installed
+from sussus.matching.windows_programs import PROGRAMS, Installed, is_about, program_named
 from sussus.ssh.inventory import LOGGED_IN
-from sussus.ssh.windows_programs import VIEWS, ProgramList, list_of
+from sussus.ssh.windows_programs import OWN_COMMAND, VIEWS, ProgramList, list_of
 from sussus.ssh.windows_settings import judge, settings_of
 
 # The CVEs these leave open are open on this host only. The other reasons hold for every
@@ -155,7 +155,7 @@ def judged_more(earlier: Mapping[str, Any], match: HostMatch) -> bool:
     catalogue a finding would lose its exploited CVEs, and its id."""
     if earlier.get("eol_checked") and not match.eol_checked:
         return True
-    if older_data(earlier, match.record()):
+    if older_data(earlier, match.record()) or _lost_microsoft(earlier, match):
         return True
     now = {
         "updates": match.updates or {},
@@ -169,6 +169,22 @@ def judged_more(earlier: Mapping[str, Any], match: HostMatch) -> bool:
             or (judged.get("exploited") is None and earlier[part].get("exploited") is not None)
         )
         for part, judged in now.items()
+    )
+
+
+def _lost_microsoft(earlier: Mapping[str, Any], match: HostMatch) -> bool:
+    """Whether a program of Microsoft's that was judged is not now, for want of its data. The
+    month of the updates does not say so on a Windows release that Microsoft does not name."""
+    left_out = _dict(_dict(match.programs).get("not_compared"))
+    lost = [name for name, why in left_out.items() if why == "no_msrc"]
+    judged = map(_dict, _items(_dict(earlier.get("programs")).get("judged")))
+    had = {(str(one.get("program")), str(one.get("line"))) for one in judged}
+    return any(
+        is_about(name, program, line)
+        for name in lost
+        for program in PROGRAMS
+        for key, line in had
+        if key == program.key
     )
 
 
@@ -221,7 +237,7 @@ def windows_gaps(
     updates, dotnet = _dict(matching.get("updates")), _dict(matching.get("dotnet"))
     undecided = [_dict(u) for u in updates.get("undecided") or []]
     # Matched later only: the record is that of a scan without a vulnerability database.
-    told = {f.plugin_id for f in findings if f.host == host.address}
+    told = said_of(findings, host.address)
     if (
         (not updates.get("checked") and UPDATE_PLUGIN_ID not in told)
         or updates.get("undecided_exploited")
@@ -239,15 +255,55 @@ def program_gaps(record: Mapping[str, Any], told: Collection[str] = ()) -> tuple
     """What the login did not tell of a Windows host's installed programs: a list that was not
     read whole, programs that were compared with nothing, or an exploited flaw that the data
     leaves open. Not of a scan that was not to read the list. ``told``: the kinds of findings
-    there are, for a scan without a vulnerability database that was matched later."""
+    there are and what they are about (``said_of``), also those that were found later."""
     lists = list_of(record)
     if lists is None:
         return ()
     judged = _dict(_dict(record.get("matching")).get("programs"))
     open_ones = any(_dict(one).get("not_settled_exploited") for one in judged.get("judged") or [])
     not_matched = not judged.get("checked") and not set(told).intersection(PROGRAM_PLUGIN_IDS)
-    unread = any(view.reason for view in lists.views.values())
-    return (PROGRAMS_GAP,) if unread or not_matched or open_ones else ()
+    left_out = without_build(record, lists) or nothing_judged(record, told)
+    return (PROGRAMS_GAP,) if lists.unread or not_matched or open_ones or left_out else ()
+
+
+def said_of(findings: Iterable[Finding], host: str) -> frozenset[str]:
+    """The kinds of findings that a host has, and the components they are about."""
+    mine = [f for f in findings if f.host == host]
+    return frozenset(name for f in mine for name in (f.plugin_id, f.component or "") if name)
+
+
+def nothing_judged(
+    record: Mapping[str, Any], told: Collection[str] = ()
+) -> list[Mapping[str, Any]]:
+    """What the record has of the programs whose flaws Sussus does not compare, when the data
+    does not say either whether they have support (SQL Server 2014, without endoflife.date).
+    Not of one that a later comparison made a finding of (``told``)."""
+    return [
+        one
+        for one in map(_dict, _items(_judged(record).get("judged")))
+        if one.get("only_support") and one.get("support") == "unknown"
+        if component_of(str(one.get("program")), str(one.get("line"))) not in told
+    ]
+
+
+_WITHOUT_BUILD = frozenset({"elsewhere", "no_msrc"})
+
+
+# Their version has a command of its own, so one that cannot be read is no odd entry of the list.
+_READ_ELSEWHERE = tuple(program_named(key).name for key in OWN_COMMAND)
+
+
+def without_build(record: Mapping[str, Any], lists: ProgramList) -> dict[str, str]:
+    """The programs that Sussus compares, and could not on this host: named in the list without
+    their version, or without anything of Microsoft's to compare with. By name, with the code of
+    ``not_compared``. The list says so too when the scan had no database to compare with."""
+    said = _dict(_judged(record).get("not_compared"))
+    every = {**lists.whole().not_compared, **said}
+    return {
+        name: str(why)
+        for name, why in every.items()
+        if why in _WITHOUT_BUILD or (why == "not_read" and name.startswith(_READ_ELSEWHERE))
+    }
 
 
 def _items(value: object) -> list[Any]:
@@ -273,6 +329,13 @@ def judged_program(finding: Finding, record: Mapping[str, Any]) -> Mapping[str, 
 def versions_judged(finding: Finding, record: Mapping[str, Any]) -> list[str]:
     """The versions in the line, the lowest first: that one is what was compared."""
     return _texts(judged_program(finding, record).get("versions"))
+
+
+def parts_judged(finding: Finding, record: Mapping[str, Any]) -> dict[str, str]:
+    """The version of each part of a .NET in the line, by the part's name; {} for others. The
+    lowest of them is what ``versions_judged`` gives."""
+    parts = _dict(judged_program(finding, record).get("parts"))
+    return {name: version for name, version in parts.items() if isinstance(version, str)}
 
 
 def exploited_in_program(finding: Finding, record: Mapping[str, Any]) -> frozenset[str] | None:
@@ -307,7 +370,9 @@ def program_now(
     finding: Finding, record: Mapping[str, Any], before: Mapping[str, Any]
 ) -> ProgramNow:
     """``before``: the record of the login that the finding is from. When the line is gone,
-    both lists must have been read: an update can move a program from one to the other."""
+    both lists must have been read: an update can move a program from one to the other. A
+    program with a command of its own is gone when that found another one, or when the list
+    named it then and does not now: that nothing came can be a failure."""
     key, line = program_of(finding) or ("", "")
     program = next((p for p in PROGRAMS if p.key == key), None)
     lists, then = _lists(record), _lists(before)
@@ -317,27 +382,78 @@ def program_now(
     entries = [one for one in known.installed if one.program.key == key]
     # Another Sussus can have named the line in another way.
     here = tuple(one for one in entries if one.line == line or one.version in versions)
-    needed = (here and _texts(judged_program(finding, before).get("views"))) or [*VIEWS]
-    if any(name not in lists.views or lists.views[name].reason for name in needed):
+    answers = lists.answers
+    needed = _behind(finding, before) if here else []
+    if any(name not in answers or answers[name].reason for name in needed or VIEWS):
         return ProgramNow("not_read")
-    unread = program.name in known.not_compared
+    unread = any(is_about(name, program, line) for name in known.not_compared)
     if here:
         # One that could not be read before either is not the one that was judged.
-        unread = unread and (then is None or program.name not in then.whole().not_compared)
+        unread = unread and (
+            then is None
+            or not any(is_about(name, program, line) for name in then.whole().not_compared)
+        )
     elif too_high(finding, record):
         return ProgramNow("too_high")
     if unread or program.name in known.resembling:
         return ProgramNow("not_compared")
+    if not here and (own := OWN_COMMAND.get(key)) is not None:
+        listed = then is not None and any(
+            is_about(name, program, line)
+            for view in then.views.values()
+            for name in view.known.not_compared
+        )
+        if not listed and (own not in answers or answers[own].reason):
+            return ProgramNow("not_read")
     return ProgramNow("", here, tuple(one for one in entries if one not in here))
+
+
+def _behind(finding: Finding, record: Mapping[str, Any]) -> list[str]:
+    """The lists that showed the version that a finding is about."""
+    judged = judged_program(finding, record)
+    return _texts(judged.get("behind")) or _texts(judged.get("views"))  # an older record
+
+
+def not_read_since(
+    finding: Finding, before: Mapping[str, Any], record: Mapping[str, Any], owed: Iterable[str] = ()
+) -> tuple[str, ...]:
+    """The lists that showed the version that ``finding`` of the login ``before`` is about,
+    and that the newer login of ``record`` did not read: the version can still be there.
+    ``owed``: those of logins before that one."""
+    lists = _lists(record)
+    answers = {} if lists is None else lists.answers
+    needed = dict.fromkeys([*_behind(finding, before), *owed])
+    return tuple(name for name in needed if name not in answers or answers[name].reason)
+
+
+def with_lists(
+    record: Mapping[str, Any], finding: Finding, names: Iterable[str]
+) -> Mapping[str, Any]:
+    """The record, with more lists that have to be read before ``finding`` can close."""
+    judged = judged_program(finding, record)
+    if not judged or not (names := tuple(names)):
+        return record
+    more = {**judged, "behind": list(dict.fromkeys([*_behind(finding, record), *names]))}
+    ones = [more if one == judged else one for one in _items(_judged(record).get("judged"))]
+    matching = _dict(record.get("matching"))
+    return {**record, "matching": {**matching, "programs": {**_judged(record), "judged": ones}}}
 
 
 def too_high(finding: Finding, record: Mapping[str, Any]) -> bool:
     """Whether a version of the program was far above all that the data knows. That is no
     proof of an update: the number can have been misread."""
-    key = (program_of(finding) or ("",))[0]
-    names = {name for p in PROGRAMS if p.key == key for name in (p.name, f"{p.name} ESR")}
+    return _left_out(finding, record) == "too_high"
+
+
+def _left_out(finding: Finding, record: Mapping[str, Any]) -> str:
+    """Why the scan did not compare the program of a finding, a code of ``not_compared``."""
+    key, line = program_of(finding) or ("", "")
+    about = [program for program in PROGRAMS if program.key == key]
     others = _dict(_judged(record).get("not_compared"))
-    return any(others.get(name) == "too_high" for name in names)
+    return next(
+        (str(why) for name, why in others.items() if any(is_about(name, p, line) for p in about)),
+        "",
+    )
 
 
 def program_unjudged(finding: Finding, record: Mapping[str, Any], before: Mapping[str, Any]) -> str:
@@ -351,7 +467,8 @@ def program_unjudged(finding: Finding, record: Mapping[str, Any], before: Mappin
         return str(judged.get("reason") or "not_judged")
     one = judged_program(finding, record)
     if not one:
-        return "too_high" if too_high(finding, record) else "not_judged"
+        why = _left_out(finding, record)
+        return why if why in ("too_high", "no_msrc") else "not_judged"
     if finding.plugin_id == PROGRAM_EOL_PLUGIN_ID:
         return {"supported": "", "ended": "", "paid": ""}.get(str(one.get("support")), "no_eol")
     # The catalogue decides which finding there is, and its id.
@@ -362,9 +479,19 @@ def program_unjudged(finding: Finding, record: Mapping[str, Any], before: Mappin
 
 def version_change(
     finding: Finding, now: ProgramNow, before: Mapping[str, Any]
-) -> Literal["same", "later", "older", ""]:
+) -> Literal["same", "later", "older", "part_gone", ""]:
     """How the entries of the line stand to the version that was judged: "same" when one of
-    them has it still, "later" when all of them are. "" when that cannot be told."""
+    them has it still, "later" when all of them are. "" when that cannot be told. Of a .NET
+    every part counts: "later" when one is and none is older, "part_gone" when one is gone and
+    the others are the same. Which part a flaw is in is not kept."""
+    if (parts := parts_judged(finding, before)) and len(now.here) == 1:
+        there = dict(now.here[0].parts)
+        changes = {compare(there[part], had) for part, had in parts.items() if part in there}
+        if None in changes:
+            return ""
+        if changes - {0}:
+            return "older" if -1 in changes else "later"
+        return "same" if parts.keys() <= there.keys() else "part_gone"
     versions = versions_judged(finding, before)
     found = {compare(one.version, versions[0]) for one in now.here} if versions else {None}
     if 0 in found:
@@ -393,6 +520,9 @@ def program_says_no_more(
     if not same_program(finding, known):
         return False
     versions = versions_judged(finding, record)
+    parts, had = parts_judged(finding, record), parts_judged(known, before)
+    if any(part not in had or compare(v, had[part]) not in (0, 1) for part, v in parts.items()):
+        return False  # the flaws can be those of a part that was not there
     exploited, named = exploited_in_program(finding, record), exploited_in_program(known, before)
     return (
         bool(versions)
@@ -410,9 +540,8 @@ def program_read_less(
     ``finding`` to the login of ``before``, or its scan had no catalogue from CISA."""
     lists = _lists(record)
     showed = _texts(judged_program(finding, before).get("views"))
-    unread = lists is None or any(
-        name not in lists.views or lists.views[name].reason for name in showed
-    )
+    answers = {} if lists is None else lists.answers
+    unread = lists is None or any(name not in answers or answers[name].reason for name in showed)
     lost = _judged(record).get("exploited") is None
     return unread or (lost and _judged(before).get("exploited") is not None)
 

@@ -1928,7 +1928,11 @@ WINDOWS_SETTINGS = (
     "win-rdp-service", "win-nla", "win-nla-policy", "win-lsa-protection", "win-lsa-policy",
 )  # fmt: skip
 # The list of installed programs: the login's last commands, at every level.
-WINDOWS_PROGRAMS = ("win-programs-64", "win-versions-64", "win-programs-32", "win-versions-32")
+# Then the versions of SQL Server and Office, which that list does not show.
+WINDOWS_PROGRAMS = (
+    "win-programs-64", "win-versions-64", "win-programs-32", "win-versions-32",
+    "win-sql-builds", "win-office-build",
+)  # fmt: skip
 # What .188 has weak while it is "behind" (lab/sshauth/winssh/make_answers.py).
 WINDOWS_WEAK = {"windows-smb1-on", "windows-nla-off", "windows-lsa-protection-off"}
 SSHAUTH_STATE = (
@@ -2149,7 +2153,8 @@ def _s2_vulndb() -> str:
     (tests/fixtures/vulndb/distro)
     and endoflife.date's
     Debian and Alpine products: frozen data, so the lab's findings do not drift with
-    the day's advisories. Journal mode DELETE: /work is mounted read-only."""
+    the day's advisories.
+    Journal mode DELETE: /work is mounted read-only."""
     import sqlite3
 
     from sussus.vulndb.db import VulnDb
@@ -2567,10 +2572,10 @@ def test_ssh_windows_host_with_missing_updates_old_programs_and_their_diff() -> 
     finding for Windows' own updates and one for .NET Framework, each with its exploited
     CVE and what to install; the report names them. Level config (docs/ssh-windows-config.md)
     adds the three weak settings. The list of programs (docs/ssh-windows-programs.md) has an
-    old 7-Zip, an old WinSCP and a PostgreSQL out of support, and three made-up entries whose
-    text must not be in anything Sussus writes. The host then gets December's updates, its own
-    settings (the recordings as they are) and later programs: a second scan finds nothing and
-    the diff closes all eight."""
+    old 7-Zip, an old WinSCP and a PostgreSQL out of support, old versions of four of Microsoft's
+    own programs, and three made-up entries whose text must not be in anything Sussus writes.
+    The host then gets December's updates, its own settings (the recordings as they are) and
+    later programs: a second scan finds nothing and the diff closes all of them."""
     from sussus.net.ssh import COMMANDS
 
     engagement = _ssh_engagement("config", only=SSH_WINDOWS)
@@ -2621,12 +2626,20 @@ def test_ssh_windows_host_with_missing_updates_old_programs_and_their_diff() -> 
         "installed:7-zip/": "windows-program-outdated",
         "installed:winscp/": "windows-program-outdated",  # in the 32-bit list only
         "installed:postgresql/14": "windows-program-eol",
+        "installed:sql-server/2022 CU": "windows-program-outdated",
+        "installed:office-ltsc/2024": "windows-program-outdated",
+        "installed:dotnet/10.0": "windows-program-outdated",
+        "installed:edge/": "windows-program-outdated",
     }
+    # The list says 16.0.1000.6: the build is from the instance's own key.
+    server = programs["installed:sql-server/2022 CU"]
+    assert "(16.0.4250.1)" in server["title"] and "KB5133578" in server["remediation"]
     old = programs["installed:7-zip/"]
     assert (old["port"], old["confidence"], old["kev"]) == (None, "probable", True)
     assert sorted(old["cve"]) == [SEVEN_ZIP_EXPLOITED[0], "CVE-2026-48095"]
     assert "7-Zip 22.01" in old["title"] and "26.01" in old["remediation"]
-    assert [record["programs"][view]["entries"] for view in ("64", "32")] == [5, 1]
+    assert [record["programs"][view]["entries"] for view in ("64", "32")] == [8, 2]
+    assert [record["programs"][view]["reason"] for view in ("sql", "office")] == ["", ""]
     assert record["programs"]["64"]["unknown"] == 1  # the number, never the name
     for lang in ("nb", "en"):
         scanner(
@@ -2766,8 +2779,9 @@ def _windows_vulndb(*, programs: bool = False) -> str:
     slice of Microsoft's Security Update Guide in tests/fixtures/vulndb/msrc: frozen
     data for windows-eol, windows-kev, windows.correlate and the missing updates.
     ``programs``: also the records of tests/cases/windows_programs on .188's programs (rows
-    of NVD and the CVE List of 2026-12-28, as ``db sync`` stores them) and endoflife.date's
-    lines of PostgreSQL. Journal mode DELETE: /work is mounted read-only."""
+    of NVD, the CVE List and Microsoft's documents of 2026-12-28, as ``db sync`` stores them)
+    and endoflife.date's lines of PostgreSQL and Microsoft's own programs.
+    Journal mode DELETE: /work is mounted read-only."""
     import sqlite3
 
     from sussus.vulndb.db import READER_KEY, READERS, VulnDb
@@ -2808,12 +2822,14 @@ def _windows_vulndb(*, programs: bool = False) -> str:
         db.set_sync_state("msrc", cursor={}, records=1)
         products = [load("eol-windows-server.json")["result"], load("eol-windows.json")["result"]]
         dump = {"schema_version": "1.2.0", "total": 2, "result": products}
-        lines = [program_lines("postgresql")] if programs else []
+        listed_lines = ("postgresql", "mssqlserver", "office", "dotnet") if programs else ()
+        lines = [program_lines(name) for name in listed_lines]
         db.replace_eol([*parse_dump(json.dumps(dump).encode())[0], *lines])
         if programs:
             for cve, one in read_case("database.json").items():
                 if any(row["product"] in LISTED_PROGRAMS for row in one["rows"]):
                     fill(db, {cve: one})
+            fill(db, read_case("microsoft.json")["records"])
             for source in ("nvd", "cvelist"):
                 db.set_sync_state(source, cursor={READER_KEY: READERS[source]}, records=1)
             db.set_sync_state("eol", cursor={}, records=1)

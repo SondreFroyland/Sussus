@@ -17,37 +17,22 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from enum import StrEnum
 from typing import Literal
 
-from sussus.matching.program_flaws import CISA, NVD, VENDOR, Flaw, ProgramData, Span
+from sussus.matching.program_flaws import (
+    CISA,
+    EXTENDED,
+    NVD,
+    ORDINARY,
+    VENDOR,
+    Answer,
+    Flaw,
+    ProgramData,
+    Span,
+    Why,
+)
 from sussus.matching.versions import compare
 from sussus.matching.windows_programs import Installed, Program, is_esr, numbers
-
-
-class Why(StrEnum):
-    # Possible: the reason stands in the report.
-    ANOTHER_SYSTEM = "another_system"  # one source names another system than Windows
-    DISAGREE = "disagree"  # NVD and the vendor disagree about exactly this version
-    OTHER_LINES = "other_lines"  # the vendor names other version lines, and not this one
-    ANOTHER_LINE = "another_line"  # the range ends in another line and starts nowhere
-    NO_FIX_NAMED = "no_fix_named"  # a whole branch, or its last affected release
-    ONLY_THE_TEXT = "only_the_text"  # the rows end lower than the flaw's text says
-    ONLY_ESR = "only_esr"  # the fix is named for the ESR lines only
-    NEEDS_MORE = "needs_more"  # only together with something the list does not show
-    DISPUTED = "disputed"
-    PROCESSOR = "processor"
-    ONE_BUILD = "one_build"  # one build of a release is named, and the list does not show it
-    ABSENT_PART = "absent_part"  # a part that the Windows installer leaves out
-    # Not settled.
-    LINE_NOT_NAMED = "line_not_named"  # an old line, and only others are named
-    EXTENDED_STABLE = "extended_stable"
-    NO_END = "no_end"  # a start and no end
-    SINGLE_VERSIONS = "single_versions"  # only the versions that were tried
-    NOT_READ = "not_read"  # a text that Sussus cannot read
-
-
-type Answer = Literal["affected", "possible", "not_affected", "not_settled"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +120,12 @@ def _below(line: str, other: str) -> bool:
     return numbers(line) < numbers(other)
 
 
+def on_another(text: str) -> bool:
+    """Whether the text gives the flaw to another system, and does not name Windows."""
+    said = _ON_A_SYSTEM.search(_AND_ANOTHER.sub("", text)) is not None
+    return said and not _FOR_ALL.search(text)
+
+
 # -- a flaw for one version -----------------------------------------------------------------
 
 
@@ -199,17 +190,12 @@ class _Case:
             return Why.NEEDS_MORE
         if any(not _both_kinds(text, found[0]) for found in _PROCESSOR.finditer(text)):
             return Why.PROCESSOR
-        if self.flaw.names_a_system and self._on_another(text):
+        if self.flaw.names_a_system and on_another(text):
             return Why.ANOTHER_SYSTEM
         since = [first or other for first, other in _SINCE.findall(text)]
         if since and all(compare(self.installed.version, first) == -1 for first in since):
             return Why.DISAGREE
         return None
-
-    def _on_another(self, text: str) -> bool:
-        """Whether the text gives the flaw to another system, and does not name Windows."""
-        said = _ON_A_SYSTEM.search(_AND_ANOTHER.sub("", text)) is not None
-        return said and not _FOR_ALL.search(text)
 
     def _judge(self) -> Verdict:
         came = _UNAFFECTED_BEFORE.search(self.flaw.record.description)
@@ -746,7 +732,7 @@ def is_extended_stable(data: ProgramData, installed: Installed, today: str) -> b
     often gives Windows two, and the records name the lower.
     """
     if data.program.key != "chrome":
-        return False
+        return data.is_extended(installed.version)
     have = numbers(installed.version)
     named = [
         number
@@ -776,9 +762,37 @@ class Judged:
     not_settled: list[tuple[Flaw, Verdict]] = field(default_factory=list)
 
 
+_ORDER: tuple[Answer, ...] = ("affected", "possible", "not_settled")
+
+
+def _settled(installed: Installed, flaw: Flaw, extended: bool) -> Verdict:
+    """The answer of a flaw whose spans were made to be read as they stand."""
+    line = EXTENDED if extended else installed.line or ORDINARY
+    holding = [s for s in flaw.spans if _holds(s, installed.of(s.part), line)]
+    found = min(holding, key=lambda span: _ORDER.index(span.answer), default=None)
+    if found is None or found.answer == "not_settled":
+        older = [s for s in flaw.spans if not s.part and _holds(s, installed.version, line)]
+        hit = next((span for span in older if span.answer == "affected"), None)
+        if hit is not None:  # by a part that is older than the one the vendor names
+            return Verdict("possible", Why.PART_IS_OLDER, hit, hit.source)
+        if installed.main_unread:  # what the data leaves open of it is still open
+            found = found or min(older, key=lambda one: _ORDER.index(one.answer), default=None)
+    return _NO if found is None else Verdict(found.answer, found.why, found, found.source)
+
+
+def _holds(span: Span, version: str, line: str) -> bool:
+    if not version or (span.line and span.line != line):
+        return False
+    if span.start and compare(version, span.start) not in (0, 1):
+        return False
+    return not span.end or compare(version, span.end) == -1
+
+
 def judge(
     data: ProgramData, installed: Installed, flaw: Flaw, *, extended: bool = False
 ) -> Verdict:
+    if flaw.settled:
+        return _settled(installed, flaw, extended)
     case = _Mozilla if data.program.key in ("firefox", "thunderbird") else _Case
     verdict = case(data, installed, flaw).judge()
     span = verdict.span

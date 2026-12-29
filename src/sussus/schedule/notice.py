@@ -17,6 +17,7 @@ from typing import Any
 
 from sussus.discovery.models import Host
 from sussus.findings.models import Finding, Severity
+from sussus.matching.program_findings import exploited_ones_are_possible
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord, decision_on
 from sussus.watch.steps import PROGRAM_FLAWS, Step, thing, told_step, updates_itself
@@ -197,8 +198,9 @@ def changes(
             "where": f"{where} ({name})" if name and not where.endswith(f"({name})") else where,
         }
         exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
-        # A program's finding does not name these when it also has flaws that are sure.
-        maybe = [cve for cve in exploited if cve not in finding.cve]
+        # A program's finding can have flaws that are sure beside these.
+        unsure = exploited_ones_are_possible(finding)
+        maybe = [cve for cve in exploited if unsure or cve not in finding.cve]
         if maybe and finding.plugin_id in PROGRAM_FLAWS:
             row["title"] += f"; possible, and used in attacks: {', '.join(maybe)}"
         urgent = bool(exploited) or (

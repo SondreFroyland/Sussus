@@ -108,8 +108,9 @@ class Hours:
 
 # The number of the list that `add` shows of what a login runs. It grows when a level that a
 # schedule may already have starts to read more. 1: level config on Windows hosts. 2: the
-# list of installed programs on Windows hosts, at every level.
-LOGIN_LIST = 2
+# list of installed programs on Windows hosts, at every level. 3: the versions of SQL Server
+# and Office there, which that list does not show.
+LOGIN_LIST = 3
 
 
 class Confirmation(BaseModel):
@@ -282,13 +283,16 @@ _AGAIN = "it again: sussus schedule remove, then sussus schedule add"
 
 def _reads_more(schedule: Schedule, login_level: str) -> str:
     """What the login of a schedule has begun to read since its list was shown."""
-    programs = "the list of installed programs on Windows hosts"
-    if login_level == "config" and schedule.confirmed.login_list < 1:
-        return (
-            f"reads settings on Windows hosts too, and {programs} (docs/ssh-windows-config.md,"
-            " docs/ssh-windows-programs.md)"
-        )
-    return f"reads {programs} too (docs/ssh-windows-programs.md)"
+    shown = schedule.confirmed.login_list
+    more, notes = [], ["docs/ssh-windows-programs.md"]
+    if login_level == "config" and shown < 1:
+        more.append("settings")
+        notes.insert(0, "docs/ssh-windows-config.md")
+    if shown < 2:
+        more.append("the list of installed programs")
+    more.append("the versions of SQL Server and Office")
+    what = f"{', '.join(more[:-1])} and {more[-1]}" if len(more) > 1 else more[0]
+    return f"reads more on Windows hosts: {what} ({', '.join(notes)})"
 
 
 def refusal(

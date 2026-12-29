@@ -7,7 +7,7 @@ import dataclasses
 import inspect
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -2940,11 +2940,13 @@ def login(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Login]:
         *,
         without: tuple[str, ...] = (),
         info: dict[str, Any] = ALL_SYNCED,
+        sql: Mapping[str, str] | None = None,
+        office: str = "",
     ) -> ScanSnapshot:
         if without not in known:
             path = tmp_path_factory.mktemp("programs") / "v.sqlite"
             known[without] = ProgramsData(programs_db(path, without=without), "2026-12-29")
-        lists = program_list([*wide], [*narrow])
+        lists = program_list([*wide], [*narrow], sql, office)
         match = program_match(known[without], SshHostResult(HOST, "ok", programs=lists), NOW)
         assert match is not None
         record = windows_record(programs=lists.record())
@@ -3288,6 +3290,116 @@ def test_a_program_that_only_the_other_list_shows_now(login: Login) -> None:
     assert whole.findings[0].id != old.findings[0].id
     assert program_gone(old, list_unread(whole, "32"))[0] is Change.UNCHANGED
     assert program_gone(old, whole) == (Change.CLOSED, "replaced", "")
+
+
+SQL_2022 = ("SQL Server 2022 Database Engine Services", "16.0.1000.6")
+SQL_KEY = r"MSSQL16.SQLEXPRESS\Setup"
+LTSC = ("Microsoft Office LTSC Professional Plus 2024 - en-us", "16.0.17932.20910")
+
+
+@pytest.mark.parametrize(
+    ("listed", "wide", "builds", "said"),
+    [
+        (True, [SQL_2022], {SQL_KEY: "16.0.4335.5"}, (
+            Change.CLOSED, "program_updated", "2022 (16.0.4335.5)")),
+        # Another branch, which has fixes of its own.
+        (True, [SQL_2022], {SQL_KEY: "16.0.1230.4"}, (
+            Change.CLOSED, "line_not_listed", "SQL Server 2022 (16.0.1230.4)")),
+        # Both the list and its own key said that it was there, and neither does now.
+        (True, [], {}, NOT_LISTED),
+        # Only the key said so. That it does not answer can be a refusal.
+        (False, [], {}, unsure("not_read")),
+        (False, [], {r"MSSQL15.X\Setup": "15.0.4430.1"}, (
+            Change.CLOSED, "line_not_listed", "SQL Server 2019 (15.0.4430.1)")),
+        # The list has it still, and nobody knows the version.
+        (True, [SQL_2022], {}, unsure("not_compared")),
+        (True, [SQL_2022], {r"MSSQL15.X\Setup": "15.0.4430.1"}, unsure("not_compared")),
+        (True, [SQL_2022], {SQL_KEY: "unknown"}, unsure("not_compared")),
+        # What cannot be compared beside it is no reason: LocalDB, another year.
+        (True, [SQL_2022], {SQL_KEY: "16.0.4335.5", r"MSSQL15E.LOCALDB\Setup": "15.0.4382.1"}, (
+            Change.CLOSED, "program_updated", "2022 (16.0.4335.5)")),
+    ],
+)  # fmt: skip
+def test_sql_server_is_followed_by_its_own_command(
+    login: Login, listed: bool, wide: Entries, builds: dict[str, str], said: object
+) -> None:
+    old = login("old", [SQL_2022] if listed else [], sql={SQL_KEY: "16.0.4325.4"})
+    assert program_gone(old, login("new", wide, sql=builds)) == said
+
+
+def test_sql_servers_command_was_not_read_to_the_end(login: Login) -> None:
+    part = {"reason": "truncated", "entries": 0, "installed": [], "not_compared": {}}
+    for listed, wide, said in (
+        ([SQL_2022], [SQL_2022], unsure("not_compared")),
+        ([], [], unsure("not_read")),
+        # The list had it then, and does not now.
+        ([SQL_2022], [], NOT_LISTED),
+    ):
+        old = login("old", listed, sql={SQL_KEY: "16.0.4325.4"})
+        new = login("new", wide, sql={SQL_KEY: "16.0.4335.5"})
+        new = changed(new, "programs", sql=part | {"resembling": [], "unknown": 0})
+        assert program_gone(old, new) == said
+
+
+def test_office_is_followed_by_the_edition_and_its_own_command(login: Login) -> None:
+    old = login("old", [LTSC], office="16.0.17932.21056")
+    updated = login("new", [LTSC], office="16.0.17932.21236")
+    assert program_gone(old, updated) == (
+        Change.CLOSED, "program_updated", "2024 (16.0.17932.21236)",
+    )  # fmt: skip
+    # Another update channel, no answer, and removed.
+    for wide, build, said in (
+        ([LTSC], "16.0.20625.20254", unsure("not_compared")),
+        ([LTSC], "", unsure("not_compared")),
+        ([], "", NOT_LISTED),
+    ):
+        assert program_gone(old, login("new", wide, office=build)) == said
+
+
+def test_edge_and_webview2_are_two_programs(login: Login) -> None:
+    edge = ("Microsoft Edge", "159.0.4402.55")
+    part = ("Microsoft Edge WebView2 Runtime", "159.0.4402.55")
+    old = login("old", [edge], [part])
+    result = diff_scans(old, login("new", [("Microsoft Edge", "159.0.4402.70")], [part])).entries
+    assert {(e.finding.component, e.change) for e in result} == {
+        ("installed:edge/", Change.CLOSED),
+        ("installed:webview2/", Change.UNCHANGED),
+    }
+    unread = login("new", [("Microsoft Edge", "")], [("Microsoft Edge WebView2 Runtime", "")])
+    said = {e.finding.component: e.detail for e in diff_scans(old, unread).entries}
+    assert said == {"installed:edge/": "not_compared", "installed:webview2/": "not_compared"}
+
+
+def test_microsofts_programs_need_microsofts_data(login: Login) -> None:
+    before = [("Microsoft Edge", "159.0.4402.55"), winrar("7.10")]
+    old = login("old", before, info=compared("one", kev="2026-11-30", msrc="2026-12-08"))
+    after = [("Microsoft Edge", "159.0.4402.70"), winrar("7.23")]
+
+    def said(**more: Any) -> dict[str, tuple[Change, str, str]]:
+        entries = diff_scans(old, login("new", after, **more)).entries
+        return {e.finding.component: (e.change, e.reason, e.detail) for e in entries}
+
+    never = said(without=("msrc",), info=compared("one", kev="2026-11-30"))
+    assert never == {"installed:edge/": unsure("no_msrc"), "installed:winrar/": UPDATED}
+    older = said(info=compared("two", kev="2026-11-30", msrc="2026-11-10"))
+    assert older["installed:edge/"][:2] == (Change.NOT_RETESTED, "no_database")
+    assert older["installed:winrar/"] == UPDATED
+
+
+def test_a_program_that_an_older_sussus_did_not_know(login: Login) -> None:
+    """It read the list, and had none of Microsoft's own programs in its table."""
+    entries = [("Microsoft Edge", "159.0.4402.55"), winrar("7.10")]
+    new = login("new", entries, sql={SQL_KEY: "16.0.4325.4"})
+    then = changed(login("old", []), "programs", sql=None, office=None)
+    found = {e.finding.component: e.reason for e in diff_scans(then, new).entries}
+    assert found == {
+        "installed:edge/": "program_was_unknown",
+        "installed:sql-server/2022 CU": "program_was_unknown",
+        "installed:winrar/": "",
+    }
+    # One that knew them.
+    known = {e.finding.component: e.reason for e in diff_scans(login("old", []), new).entries}
+    assert set(known.values()) == {""}
 
 
 NEW_FLAW = "2026-12-02"

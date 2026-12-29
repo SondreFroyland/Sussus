@@ -1,0 +1,425 @@
+.NET 10.0 installed on Linux
+.NET 10.0 installed on Mac OS
+.NET 10.0 installed on Windows
+.NET 10.0 runtime installed on Linux
+.NET 10.0 runtime installed on Mac OS
+.NET 10.0 runtime installed on Windows
+.NET 11.0 installed on Linux
+.NET 11.0 installed on Mac OS
+.NET 11.0 installed on Windows
+.NET 11.0 runtime installed on Linux
+.NET 11.0 runtime installed on Mac OS
+.NET 11.0 runtime installed on Windows
+.NET 5.0
+.NET 6.0
+.NET 6.0 installed on Linux
+.NET 6.0 installed on Mac OS
+.NET 6.0 installed on Windows
+.NET 7.0
+.NET 8.0
+.NET 8.0 installed on Linux
+.NET 8.0 installed on Mac OS
+.NET 8.0 installed on Windows
+.NET 8.0 runtime installed on Linux
+.NET 8.0 runtime installed on Mac OS
+.NET 8.0 runtime installed on Windows
+.NET 9.0 installed on Linux
+.NET 9.0 installed on Mac OS
+.NET 9.0 installed on Windows
+.NET 9.0 runtime installed on Linux
+.NET 9.0 runtime installed on Mac OS
+.NET 9.0 runtime installed on Windows
+.NET Core 1.0
+.NET Core 1.1
+.NET Core 2.0
+.NET Core 2.1
+.NET Core 2.2
+.NET Core 3.0
+.NET Core 3.1
+.NET Core SDK 1.1 on .NET Core 1.0
+.NET Core SDK 1.1 on .NET Core 1.1
+.NET Core SDK 2.1.500 on .NET Core 2.1
+.NET Core SDK 2.2.100 on .NET Core 2.2
+ASP.NET Core 1.0
+ASP.NET Core 1.1
+ASP.NET Core 10.0
+ASP.NET Core 11.0
+ASP.NET Core 2.0
+ASP.NET Core 2.1
+ASP.NET Core 2.2
+ASP.NET Core 2.3
+ASP.NET Core 3.0
+ASP.NET Core 3.1
+ASP.NET Core 5.0
+ASP.NET Core 6.0
+ASP.NET Core 7.0
+ASP.NET Core 8.0
+ASP.NET Core 9.0
+ASP.NET Core runtime and targeting-pack Linux tarballs (Microsoft-published)
+Microsoft Edge (Chromium-based)
+Microsoft Edge (Chromium-based) Extended Stable
+Microsoft Edge (Chromium-based) Updater
+Microsoft Edge (Chromium-based) in IE Mode on Windows 10 Version 1607 for 32-bit Systems
+Microsoft Edge (EdgeHTML-based) on Windows 10 Version 1511 for 32-bit Systems
+Microsoft Edge Copilot for Android
+Microsoft Edge Copilot for IOS
+Microsoft Edge Update Setup
+Microsoft Edge for Android
+Microsoft Edge for Linux
+Microsoft Edge for MAC
+Microsoft Edge for Windows
+Microsoft Edge for iOS
+Microsoft Exchange Server 2007 Service Pack 3
+Microsoft Exchange Server 2010
+Microsoft Exchange Server 2010 Service Pack 3
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 20
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 21
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 23
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 24
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 25
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 26
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 30
+Microsoft Exchange Server 2010 Service Pack 3 Update Rollup 31
+Microsoft Exchange Server 2013
+Microsoft Exchange Server 2013 Cumulative Update 11
+Microsoft Exchange Server 2013 Cumulative Update 12
+Microsoft Exchange Server 2013 Cumulative Update 13
+Microsoft Exchange Server 2013 Cumulative Update 14
+Microsoft Exchange Server 2013 Cumulative Update 16
+Microsoft Exchange Server 2013 Cumulative Update 17
+Microsoft Exchange Server 2013 Cumulative Update 18
+Microsoft Exchange Server 2013 Cumulative Update 19
+Microsoft Exchange Server 2013 Cumulative Update 20
+Microsoft Exchange Server 2013 Cumulative Update 21
+Microsoft Exchange Server 2013 Cumulative Update 22
+Microsoft Exchange Server 2013 Cumulative Update 23
+Microsoft Exchange Server 2013 Service Pack 1
+Microsoft Exchange Server 2016
+Microsoft Exchange Server 2016 Cumulative Update 1
+Microsoft Exchange Server 2016 Cumulative Update 10
+Microsoft Exchange Server 2016 Cumulative Update 11
+Microsoft Exchange Server 2016 Cumulative Update 12
+Microsoft Exchange Server 2016 Cumulative Update 13
+Microsoft Exchange Server 2016 Cumulative Update 14
+Microsoft Exchange Server 2016 Cumulative Update 15
+Microsoft Exchange Server 2016 Cumulative Update 16
+Microsoft Exchange Server 2016 Cumulative Update 17
+Microsoft Exchange Server 2016 Cumulative Update 18
+Microsoft Exchange Server 2016 Cumulative Update 19
+Microsoft Exchange Server 2016 Cumulative Update 2
+Microsoft Exchange Server 2016 Cumulative Update 20
+Microsoft Exchange Server 2016 Cumulative Update 21
+Microsoft Exchange Server 2016 Cumulative Update 22
+Microsoft Exchange Server 2016 Cumulative Update 23
+Microsoft Exchange Server 2016 Cumulative Update 3
+Microsoft Exchange Server 2016 Cumulative Update 5
+Microsoft Exchange Server 2016 Cumulative Update 6
+Microsoft Exchange Server 2016 Cumulative Update 7
+Microsoft Exchange Server 2016 Cumulative Update 8
+Microsoft Exchange Server 2016 Cumulative Update 9
+Microsoft Exchange Server 2019
+Microsoft Exchange Server 2019 Cumulative Update 1
+Microsoft Exchange Server 2019 Cumulative Update 10
+Microsoft Exchange Server 2019 Cumulative Update 11
+Microsoft Exchange Server 2019 Cumulative Update 12
+Microsoft Exchange Server 2019 Cumulative Update 13
+Microsoft Exchange Server 2019 Cumulative Update 14
+Microsoft Exchange Server 2019 Cumulative Update 15
+Microsoft Exchange Server 2019 Cumulative Update 2
+Microsoft Exchange Server 2019 Cumulative Update 3
+Microsoft Exchange Server 2019 Cumulative Update 4
+Microsoft Exchange Server 2019 Cumulative Update 5
+Microsoft Exchange Server 2019 Cumulative Update 6
+Microsoft Exchange Server 2019 Cumulative Update 7
+Microsoft Exchange Server 2019 Cumulative Update 8
+Microsoft Exchange Server 2019 Cumulative Update 9
+Microsoft Exchange Server Subscription Edition CU1
+Microsoft Exchange Server Subscription Edition RTM
+Microsoft Office LTSC 2021 for 32-bit editions
+Microsoft Office LTSC 2021 for 64-bit editions
+Microsoft Office LTSC 2024 for 32-bit editions
+Microsoft Office LTSC 2024 for 64-bit editions
+Microsoft Office LTSC for Mac 2021
+Microsoft Office LTSC for Mac 2024
+Microsoft SQL Server 2008 R2 for 32-Bit Systems Service Pack 3 (QFE)
+Microsoft SQL Server 2008 R2 for x64-Based Systems Service Pack 3 (QFE)
+Microsoft SQL Server 2008 for 32-bit Systems Service Pack 4 (QFE)
+Microsoft SQL Server 2008 for x64-Based Systems Service Pack 4 (QFE)
+Microsoft SQL Server 2012 for 32-bit Systems Service Pack 2 (CU)
+Microsoft SQL Server 2012 for 32-bit Systems Service Pack 2 (GDR)
+Microsoft SQL Server 2012 for 32-bit Systems Service Pack 3  (GDR)
+Microsoft SQL Server 2012 for 32-bit Systems Service Pack 3 (CU)
+Microsoft SQL Server 2012 for 32-bit Systems Service Pack 4 (QFE)
+Microsoft SQL Server 2012 for x64-based Systems Service Pack 2 (CU)
+Microsoft SQL Server 2012 for x64-based Systems Service Pack 2 (GDR)
+Microsoft SQL Server 2012 for x64-based Systems Service Pack 3 (CU)
+Microsoft SQL Server 2012 for x64-based Systems Service Pack 3 (GDR)
+Microsoft SQL Server 2012 for x64-based Systems Service Pack 4 (QFE)
+Microsoft SQL Server 2014 Service Pack 1 for 32-bit Systems (CU)
+Microsoft SQL Server 2014 Service Pack 1 for 32-bit Systems (GDR)
+Microsoft SQL Server 2014 Service Pack 1 for x64-based Systems (CU)
+Microsoft SQL Server 2014 Service Pack 1 for x64-based Systems (GDR)
+Microsoft SQL Server 2014 Service Pack 2 for 32-bit Systems (CU)
+Microsoft SQL Server 2014 Service Pack 2 for 32-bit Systems (GDR)
+Microsoft SQL Server 2014 Service Pack 2 for x64-based Systems (CU)
+Microsoft SQL Server 2014 Service Pack 2 for x64-based Systems (GDR)
+Microsoft SQL Server 2014 Service Pack 3 for 32-bit Systems (CU 4)
+Microsoft SQL Server 2014 Service Pack 3 for 32-bit Systems (GDR)
+Microsoft SQL Server 2014 Service Pack 3 for x64-based Systems (CU 4)
+Microsoft SQL Server 2014 Service Pack 3 for x64-based Systems (CU)
+Microsoft SQL Server 2014 Service Pack 3 for x64-based Systems (GDR)
+Microsoft SQL Server 2016 Service Pack 2 for x64-based Systems (CU 15)
+Microsoft SQL Server 2016 for x64-based Systems (CU)
+Microsoft SQL Server 2016 for x64-based Systems (GDR)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 1 (CU)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 1 (GDR)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 2 (CU 17)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 2 (CU)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 2 (GDR)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 (GDR)
+Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 Azure Connect Feature Pack
+Microsoft SQL Server 2017 for x64-based Systems (CU 22)
+Microsoft SQL Server 2017 for x64-based Systems (CU 29)
+Microsoft SQL Server 2017 for x64-based Systems (CU 31)
+Microsoft SQL Server 2017 for x64-based Systems (CU)
+Microsoft SQL Server 2017 for x64-based Systems (CU31)
+Microsoft SQL Server 2017 for x64-based Systems (GDR)
+Microsoft SQL Server 2019 for x64-based Systems (CU 16)
+Microsoft SQL Server 2019 for x64-based Systems (CU 18)
+Microsoft SQL Server 2019 for x64-based Systems (CU 21)
+Microsoft SQL Server 2019 for x64-based Systems (CU 22)
+Microsoft SQL Server 2019 for x64-based Systems (CU 25)
+Microsoft SQL Server 2019 for x64-based Systems (CU 27)
+Microsoft SQL Server 2019 for x64-based Systems (CU 28)
+Microsoft SQL Server 2019 for x64-based Systems (CU 29)
+Microsoft SQL Server 2019 for x64-based Systems (CU 32)
+Microsoft SQL Server 2019 for x64-based Systems (CU 8)
+Microsoft SQL Server 2019 for x64-based Systems (CU32)
+Microsoft SQL Server 2019 for x64-based Systems (GDR)
+Microsoft SQL Server 2022 for x64-based Systems (CU 10)
+Microsoft SQL Server 2022 for x64-based Systems (CU 12)
+Microsoft SQL Server 2022 for x64-based Systems (CU 13)
+Microsoft SQL Server 2022 for x64-based Systems (CU 14)
+Microsoft SQL Server 2022 for x64-based Systems (CU 15)
+Microsoft SQL Server 2022 for x64-based Systems (CU 19)
+Microsoft SQL Server 2022 for x64-based Systems (CU 20)
+Microsoft SQL Server 2022 for x64-based Systems (CU 21)
+Microsoft SQL Server 2022 for x64-based Systems (CU 22)
+Microsoft SQL Server 2022 for x64-based Systems (CU 23)
+Microsoft SQL Server 2022 for x64-based Systems (CU 24)
+Microsoft SQL Server 2022 for x64-based Systems (CU 25)
+Microsoft SQL Server 2022 for x64-based Systems (CU 26)
+Microsoft SQL Server 2022 for x64-based Systems (CU 5)
+Microsoft SQL Server 2022 for x64-based Systems (CU 8)
+Microsoft SQL Server 2022 for x64-based Systems (CU27)
+Microsoft SQL Server 2022 for x64-based Systems (CU28)
+Microsoft SQL Server 2022 for x64-based Systems (GDR)
+Microsoft SQL Server 2022 for x64-based Systems (GDR) on Windows
+Microsoft SQL Server 2025 for x64-based Systems (CU11)
+Microsoft SQL Server 2025 for x64-based Systems (CU2)
+Microsoft SQL Server 2025 for x64-based Systems (CU3)
+Microsoft SQL Server 2025 for x64-based Systems (CU4)
+Microsoft SQL Server 2025 for x64-based Systems (CU6)
+Microsoft SQL Server 2025 for x64-based Systems (CU8)
+Microsoft SQL Server 2025 for x64-based Systems (CU9)
+Microsoft SQL Server 2025 for x64-based Systems (GDR)
+Microsoft SQL Server 2025 for x64-based Systems CU10
+Microsoft Visual Studio 2010 Service Pack 1
+Microsoft Visual Studio 2012 Update 5
+Microsoft Visual Studio 2013 Update 5
+Microsoft Visual Studio 2015 Update 3
+Microsoft Visual Studio 2017
+Microsoft Visual Studio 2017 version 15.0
+Microsoft Visual Studio 2017 version 15.6.6
+Microsoft Visual Studio 2017 version 15.7.5
+Microsoft Visual Studio 2017 version 15.8
+Microsoft Visual Studio 2017 version 15.9
+Microsoft Visual Studio 2017 version 15.9 (includes 15.0 - 15.8)
+Microsoft Visual Studio 2019 version 16.0
+Microsoft Visual Studio 2019 version 16.1
+Microsoft Visual Studio 2019 version 16.10 (includes 16.0 - 16.9)
+Microsoft Visual Studio 2019 version 16.11
+Microsoft Visual Studio 2019 version 16.11 (includes 16.0 - 16.10)
+Microsoft Visual Studio 2019 version 16.2
+Microsoft Visual Studio 2019 version 16.3
+Microsoft Visual Studio 2019 version 16.4 (includes 16.0 - 16.3)
+Microsoft Visual Studio 2019 version 16.5
+Microsoft Visual Studio 2019 version 16.6 (includes 16.0 - 16.5)
+Microsoft Visual Studio 2019 version 16.7 (includes 16.0 – 16.6)
+Microsoft Visual Studio 2019 version 16.8
+Microsoft Visual Studio 2019 version 16.8 (includes 16.0 - 16.7)
+Microsoft Visual Studio 2019 version 16.9 (includes 16.0 - 16.8)
+Microsoft Visual Studio 2022 version 17.0
+Microsoft Visual Studio 2022 version 17.1
+Microsoft Visual Studio 2022 version 17.10
+Microsoft Visual Studio 2022 version 17.11
+Microsoft Visual Studio 2022 version 17.12
+Microsoft Visual Studio 2022 version 17.13
+Microsoft Visual Studio 2022 version 17.14
+Microsoft Visual Studio 2022 version 17.2
+Microsoft Visual Studio 2022 version 17.3
+Microsoft Visual Studio 2022 version 17.4
+Microsoft Visual Studio 2022 version 17.5
+Microsoft Visual Studio 2022 version 17.6
+Microsoft Visual Studio 2022 version 17.7
+Microsoft Visual Studio 2022 version 17.8
+Microsoft Visual Studio 2022 version 17.9
+Microsoft Visual Studio 2026 version 18.10
+Microsoft Visual Studio 2026 version 18.11
+Microsoft Visual Studio 2026 version 18.12
+Microsoft Visual Studio 2026 version 18.13
+Microsoft Visual Studio 2026 version 18.14
+Microsoft Visual Studio 2026 version 18.3
+Microsoft Visual Studio 2026 version 18.4
+Microsoft Visual Studio 2026 version 18.5
+Microsoft Visual Studio 2026 version 18.6
+Microsoft Visual Studio 2026 version 18.7
+Microsoft Visual Studio 2026 version 18.8
+Microsoft Visual Studio 2026 version 18.9
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 10.0 runtime installed on Linux
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 10.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 10.0 runtime installed on Windows
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 8.0 runtime installed on Linux
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 8.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 8.0 runtime installed on Windows
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 9.0 runtime installed on Linux
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 9.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Authentication.Negotiate on .NET 9.0 runtime installed on Windows
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 10.0 runtime installed on Linux
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 10.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 10.0 runtime installed on Windows
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 11.0 runtime installed on Linux
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 11.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 11.0 runtime installed on Windows
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 8.0 runtime installed on Linux
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 8.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 8.0 runtime installed on Windows
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 9.0 runtime installed on Linux
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 9.0 runtime installed on Mac OS
+Microsoft.AspNetCore.Components.WebAssembly.Server on .NET 9.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Common on .NET 10.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Common on .NET 10.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Common on .NET 10.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Common on .NET 11.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Common on .NET 11.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Common on .NET 11.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Common on .NET 8.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Common on .NET 8.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Common on .NET 8.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Common on .NET 9.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Common on .NET 9.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Common on .NET 9.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Core on .NET 10.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Core on .NET 10.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Core on .NET 10.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Core on .NET 11.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Core on .NET 11.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Core on .NET 11.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Core on .NET 8.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Core on .NET 8.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Core on .NET 8.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Core on .NET 9.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Core on .NET 9.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Core on .NET 9.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 10.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 10.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 10.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 11.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 11.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 11.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 8.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 8.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 8.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 9.0 runtime installed on Linux
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 9.0 runtime installed on Mac OS
+Microsoft.AspNetCore.SignalR.Protocols.MessagePack on .NET 9.0 runtime installed on Windows
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 10.0 installed on Linux
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 10.0 installed on Mac OS
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 10.0 installed on Windows
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 11.0 installed on Linux
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 11.0 installed on Mac OS
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 11.0 installed on Windows
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 8.0 installed on Linux
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 8.0 installed on Mac OS
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 8.0 installed on Windows
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 9.0 installed on Linux
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 9.0 installed on Mac OS
+Microsoft.AspNetCore.SignalR.StackExchangeRedis on .NET 9.0 installed on Windows
+Microsoft.DotNet.Web.ProjectTemplates.10.0 on .NET 10.0
+Microsoft.DotNet.Web.ProjectTemplates.11.0 on .NET 11.0
+Microsoft.DotNet.Web.ProjectTemplates.8.0 on .NET 8.0
+Microsoft.DotNet.Web.ProjectTemplates.9.0 on .NET 9.0
+Microsoft.Native.Quic.MsQuic.Schannel on .NET 10.0 runtime installed on Windows
+Microsoft.Native.Quic.MsQuic.Schannel on .NET 11.0 runtime installed on Windows
+Microsoft.Native.Quic.MsQuic.Schannel on .NET 8.0 runtime installed on Windows
+Microsoft.Native.Quic.MsQuic.Schannel on .NET 9.0 runtime installed on Windows
+Microsoft.VisualStudio.Web.CodeGeneration.Design on .NET 10.0
+Microsoft.VisualStudio.Web.CodeGeneration.Design on .NET 8.0
+Microsoft.VisualStudio.Web.CodeGeneration.Design on .NET 9.0
+Microsoft.VisualStudio.Web.CodeGenerators.Mvc on .NET 10.0
+Microsoft.VisualStudio.Web.CodeGenerators.Mvc on .NET 8.0
+Microsoft.VisualStudio.Web.CodeGenerators.Mvc on .NET 9.0
+PowerShell 7.0
+PowerShell 7.1
+PowerShell 7.2
+PowerShell 7.3
+PowerShell 7.4
+PowerShell 7.5
+PowerShell 7.5 installed on Linux
+PowerShell 7.5 installed on MacOS
+PowerShell 7.5 installed on Windows
+PowerShell 7.6
+PowerShell 7.7
+PowerShell Core 6.0
+PowerShell Core 6.0.0
+PowerShell Core 6.1
+PowerShell Core 6.2
+PowerShell Core 7.0
+PowerShell Core 7.1
+SQL Server 2017 Reporting Services
+SQL Server 2019 Big Data Clusters
+SQL Server 2019 Reporting Services
+SQL Server 2019 for Linux Containers
+System.Formats.Cbor on .NET 10.0
+System.Formats.Cbor on .NET 10.0 runtime installed on Linux
+System.Formats.Cbor on .NET 10.0 runtime installed on Mac OS
+System.Formats.Cbor on .NET 10.0 runtime installed on Windows
+System.Formats.Cbor on .NET 11.0
+System.Formats.Cbor on .NET 8.0
+System.Formats.Cbor on .NET 8.0 runtime installed on Linux
+System.Formats.Cbor on .NET 8.0 runtime installed on Mac OS
+System.Formats.Cbor on .NET 8.0 runtime installed on Windows
+System.Formats.Cbor on .NET 9.0 runtime installed on Linux
+System.Formats.Cbor on .NET 9.0 runtime installed on Mac OS
+System.Formats.Cbor on .NET 9.0 runtime installed on Windows
+System.Security.Cryptography.Pkcs on .NET 10.0 runtime installed on Linux
+System.Security.Cryptography.Pkcs on .NET 10.0 runtime installed on Mac OS
+System.Security.Cryptography.Pkcs on .NET 10.0 runtime installed on Windows
+System.Security.Cryptography.Pkcs on .NET 11.0 runtime installed on Linux
+System.Security.Cryptography.Pkcs on .NET 11.0 runtime installed on Mac OS
+System.Security.Cryptography.Pkcs on .NET 11.0 runtime installed on Windows
+System.Security.Cryptography.Pkcs on .NET 8.0 runtime installed on Linux
+System.Security.Cryptography.Pkcs on .NET 8.0 runtime installed on Mac OS
+System.Security.Cryptography.Pkcs on .NET 8.0 runtime installed on Windows
+System.Security.Cryptography.Pkcs on .NET 9.0 runtime installed on Linux
+System.Security.Cryptography.Pkcs on .NET 9.0 runtime installed on Mac OS
+System.Security.Cryptography.Pkcs on .NET 9.0 runtime installed on Windows
+System.Security.Cryptography.Xml on .NET 10.0 runtime installed on Linux
+System.Security.Cryptography.Xml on .NET 10.0 runtime installed on Mac OS
+System.Security.Cryptography.Xml on .NET 10.0 runtime installed on Windows
+System.Security.Cryptography.Xml on .NET 11.0 runtime installed on Linux
+System.Security.Cryptography.Xml on .NET 11.0 runtime installed on Mac OS
+System.Security.Cryptography.Xml on .NET 11.0 runtime installed on Windows
+System.Security.Cryptography.Xml on .NET 8.0 runtime installed on Linux
+System.Security.Cryptography.Xml on .NET 8.0 runtime installed on Mac OS
+System.Security.Cryptography.Xml on .NET 8.0 runtime installed on Windows
+System.Security.Cryptography.Xml on .NET 9.0 runtime installed on Linux
+System.Security.Cryptography.Xml on .NET 9.0 runtime installed on Mac OS
+System.Security.Cryptography.Xml on .NET 9.0 runtime installed on Windows
+Visual Studio 2010 Tools for Office Runtime
+Visual Studio 2017 for Mac
+Visual Studio 2019 for Mac
+Visual Studio 2019 for Mac version 8.10
+Visual Studio 2019 for Mac version 8.9
+Visual Studio 2022 for Mac version 17.0
+Visual Studio 2022 for Mac version 17.3

@@ -10,9 +10,11 @@ must not look like "not affected". Which spans count for an installed version is
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from functools import cmp_to_key, lru_cache
+from typing import Literal
 
 from sussus.discovery.cpe import ANY, NA, parse_cpe23
 from sussus.matching.rows import meant, whole_ranges
@@ -22,6 +24,41 @@ from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import ANY_PLATFORM, Affected, CveRecord, EolRelease
 
 NVD, VENDOR, CISA = "nvd", "vendor", "cisa"
+# ``Span.line`` of a program without lines that has two channels (Edge).
+ORDINARY, EXTENDED = "ordinary", "Extended Stable"
+
+
+class Why(StrEnum):
+    # Possible: the reason stands in the report.
+    ANOTHER_SYSTEM = "another_system"  # one source names another system than Windows
+    DISAGREE = "disagree"  # NVD and the vendor disagree about exactly this version
+    OTHER_LINES = "other_lines"  # the vendor names other version lines, and not this one
+    ANOTHER_LINE = "another_line"  # the range ends in another line and starts nowhere
+    NO_FIX_NAMED = "no_fix_named"  # a whole branch, or its last affected release
+    ONLY_THE_TEXT = "only_the_text"  # the rows end lower than the flaw's text says
+    ONLY_ESR = "only_esr"  # the fix is named for the ESR lines only
+    NEEDS_MORE = "needs_more"  # only together with something the list does not show
+    DISPUTED = "disputed"
+    PROCESSOR = "processor"
+    ONE_BUILD = "one_build"  # one build of a release is named, and the list does not show it
+    ABSENT_PART = "absent_part"  # a part that the Windows installer leaves out
+    # Not settled.
+    LINE_NOT_NAMED = "line_not_named"  # an old line, and only others are named
+    EXTENDED_STABLE = "extended_stable"
+    NO_END = "no_end"  # a start and no end
+    SINGLE_VERSIONS = "single_versions"  # only the versions that were tried
+    NOT_READ = "not_read"  # a text that Sussus cannot read
+    # Microsoft's own programs (``matching/microsoft``).
+    LATER_UPDATE = "later_update"  # possible: a second, later update is named for the flaw
+    PART_OF_IT = "part_of_it"  # possible: in a part that may not be installed
+    NO_BUILD = "no_build"  # not settled: a fix is known, and not from which build on
+    CHROMES_FIX = "chromes_fix"  # possible: only the number of Chrome's fix is known
+    EDGE_IS_NAMED = "edge_is_named"  # possible: Edge is named, and this is WebView2
+    ONLY_NVD = "only_nvd"  # possible: Microsoft's documents do not name the program for it
+    PART_IS_OLDER = "part_is_older"  # possible: another part of the program has the fix
+
+
+type Answer = Literal["affected", "possible", "not_affected", "not_settled"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +83,10 @@ class Span:
     one_build: bool = False  # one build of a release, which the list does not show
     edition: str = ""  # NVD's sw_edition
     entry: int = 0  # the entry of the vendor's record that it stands in
+    # What it says of the versions in it, for a flaw that is ``settled``.
+    answer: Answer = "affected"
+    why: Why | None = None
+    part: str = ""  # of the program, when the part has a version of its own (``Installed.of``)
 
     @property
     def single(self) -> bool:
@@ -61,6 +102,8 @@ class Flaw:
     elsewhere: bool  # the text gives it to another system
     names_a_system: bool  # the text names another system at all
     fixed: tuple[str, ...]  # versions that the text calls fixed
+    # The spans are the answer: Microsoft's own programs, which its own rows decide.
+    settled: bool = False
 
     def of(self, source: str) -> list[Span]:
         return [span for span in self.spans if span.source == source]
@@ -71,6 +114,7 @@ class Line:
     """A version line of the program in the end-of-life data."""
 
     release: EolRelease
+    last_fix: str = ""  # the month of the newest update in Microsoft's rows: "2026-12"
 
     def ended(self, day: str) -> bool:
         return bool(self.release.eol_from) and self.release.eol_from <= day
@@ -95,6 +139,14 @@ class ProgramData:
     # Versions that the data calls fixed or that the end-of-life data knows as released.
     releases: tuple[str, ...]
     lines: dict[str, Line]
+    updates: Mapping[str, str] = field(default_factory=dict)  # release -> "KB5133578"
+    # Whether a build is of the vendor's slower channel. None: there is none.
+    extended: Callable[[str], bool] | None = None
+    # Lines whose flaws Sussus does not read: only their support is told.
+    only_support: frozenset[str] = frozenset()
+
+    def is_extended(self, version: str) -> bool:
+        return self.extended is not None and self.extended(version)
 
     @property
     def newest(self) -> int:
@@ -168,6 +220,9 @@ _FOR_ANOTHER = re.compile(
 _CHROME_ON = re.compile(
     r"Google Chrome (?:on|for) ([A-Za-z, ]{2,60}?)(?: \(|,? (?:prior|before|allowed)|$)"
 )
+_OTHER_EDGE = re.compile(
+    r"\bMicrosoft Edge (?:\(Chromium-based\) )?for (?:Android|iOS)\b", re.IGNORECASE
+)
 _MOZILLA = r"(?:Firefox(?: Focus)?|Thunderbird|Focus|Klar)"
 _MOZILLA_SYSTEM = r"(?:Android|iOS|iPadOS|mac ?OS(?: X)?|OS X|Linux)"
 _MOZILLA_FIXED = re.compile(r"This (?:vulnerability|issue|bug) (?:was fixed in|affects)\b.*$", re.S)
@@ -183,7 +238,7 @@ def another_system(text: str) -> bool:
     return bool(_SYSTEM.search(text)) and not _WINDOWS.search(text)
 
 
-def _given_elsewhere(text: str, program: Program) -> bool:
+def given_elsewhere(text: str, program: Program) -> bool:
     """Whether the flaw's own text gives it to another system than Windows."""
     for found in _ONLY.finditer(text):
         if another_system(found[1] or found[2] or found[3]):
@@ -192,7 +247,9 @@ def _given_elsewhere(text: str, program: Program) -> bool:
         return True
     if _FOR_ANOTHER.search(text) and not _WINDOWS.search(text):
         return True
-    if program.key == "chrome":
+    if program.key in ("chrome", "edge", "webview2"):
+        if _OTHER_EDGE.search(text):
+            return True
         found_on = _CHROME_ON.search(text)
         return found_on is not None and another_system(found_on[1])
     if program.key in ("firefox", "thunderbird"):
@@ -580,7 +637,7 @@ def _flaw(program: Program, record: CveRecord, rows: Sequence[Affected]) -> Flaw
         record,
         tuple(spans),
         tuple(unread),
-        _given_elsewhere(text, program),
+        given_elsewhere(text, program),
         bool(_SYSTEM.search(_DEMONSTRATED.sub("", _MOZILLA_FIXED.sub("", text)))),
         () if mozilla else _fixed_by_text(program, text),
     )
@@ -598,13 +655,13 @@ def load(db: VulnDb, program: Program) -> ProgramData:
         flaw = _flaw(program, record, own)
         if flaw is not None:
             flaws.append(flaw)
-    rows_by_line = _lines(db, program)
+    rows_by_line = lines_of(db, program)
     lines = {name: line for name, line in rows_by_line.items() if name not in program.no_line}
     releases = _releases(program, flaws, rows_by_line.values())
     return ProgramData(program, tuple(flaws), releases, lines)
 
 
-def _lines(db: VulnDb, program: Program) -> dict[str, Line]:
+def lines_of(db: VulnDb, program: Program) -> dict[str, Line]:
     product = db.eol_product(program.eol) if program.eol else None
     releases = product.releases if product else ()
     return {one.name: Line(one) for one in releases}

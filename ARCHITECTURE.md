@@ -4687,7 +4687,9 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 
 The one that did not hold: `diff` closes an updated program although some of its flaws are left. That is written down as a limit, and the report says how many.
 
-**Known limits.** A version that a program shows on a port and an entry in the list are not known to be the same installation. What is left in an updated program is a number, not names. An entry that only resembles a program is not remembered when the program itself is in the list too.
+The corrections were reviewed once more, with 394 random histories of seven nights. Four faults, all corrected. The worst: a risk that was accepted after a scan by hand had shown it was told by the next scheduled run, because that scan no longer counted. Now what any scan showed before the decision does.
+
+**Known limits.** A version that a program shows on a port and an entry in the list are not known to be the same installation. What is left in an updated program is a number, not names. An entry that only resembles a program is not remembered when the program itself is in the list too. A later line without long-term support is not looked at when another line has it, so "no released fix" can be said although such a line has one (MySQL's innovation releases; seen with made-up data only).
 
 **Checked on real machines** (GitHub's Windows Server 2022 and 2025, 2026-12-29, with the weekly check and a real `db sync`): both lists were read with the guide's own account (244 and 417 names on Server 2022, 254 and 185 on 2025), all nine programs that the check asks for their version had the one that Sussus had read, and the old Python 3.11 and 3.12 were found.
 

@@ -7,17 +7,19 @@ GitHub Actions runner in WSL2 (Debian or Ubuntu).
 The GitHub and WSL facts below were read from GitHub's and Microsoft's documentation on
 2026-12-07 (sources at the end). On 2026-12-07 the owner set it up this way on a laptop with
 WSL 3.0.5 and **Ubuntu 26.04** (runner `wsl-lab`, runner version 2.338.2). The fixes that took
-are written into the steps below. The Debian variant has not been run.
+are written into the steps below. The Debian variant has not been run. On 2026-12-29 a second
+runner, `wsl-desktop`, was set up on a desktop PC (section 7).
 
 ## 0. Before you start
 
-- Repository: **private**. GitHub recommends self-hosted runners for private repositories only,
-  because on a public repository a fork's pull request could run code on your machine.
-  If the repository is public: `ci.yml` and `lab.yml` send a fork's pull request to GitHub's
-  runners, but a fork can edit those files in its pull request, so also set Settings ->
-  Actions -> General -> "Require approval for all external contributors", and approve a
-  fork's run only after reading its changes to `.github/`. Safer still: unset `LAB_RUNNER` and
-  `CI_RUNNER` (everything then runs on GitHub's runners) or remove the runner.
+- Repository: **public** since 2026-12-10. GitHub recommends self-hosted runners for private
+  repositories only, because on a public repository a fork's pull request could run code on your
+  machine. `ci.yml` and `lab.yml` send a fork's pull request to GitHub's runners, but a fork can
+  edit those files in its pull request, so Settings -> Actions -> General -> "Require approval
+  for all external contributors" must stay on (it was on 2026-12-29), and approve a fork's run
+  only after reading its changes to `.github/`. Safer still: unset `LAB_RUNNER` and `CI_RUNNER`
+  (everything then runs on GitHub's runners, free for a public repository) or remove the
+  runners.
 - The runner runs whatever a workflow in this repository says, as its own Linux user, with
   Docker access. Docker access amounts to root inside WSL. Only you push to the repository, so
   that is your own code. Do not add collaborators while the runner is registered without
@@ -27,7 +29,7 @@ are written into the steps below. The Debian variant has not been run.
   changes your machine outside the runner's work folder and Docker.
 - The `CI` jobs (`quality`, `package`) run on GitHub's runners (since 2026-12-26). They run here
   only if the variable `CI_RUNNER` names this runner's label, and then need Chromium's system
-  libraries once (section 5, "CI jobs"). With one runner, the jobs run one after another.
+  libraries once (section 5, "CI jobs"). A runner takes one job at a time.
 
 ## 1. WSL: systemd and no idle shutdown
 
@@ -72,8 +74,9 @@ waits for jobs.
    - Trigger: "At log on".
    - Action: program `wsl.exe`, arguments `-d Debian -e true`.
 
-   With `instanceIdleTimeout=-1` the distro should then stay up. This is not verified: check
-   it with `wsl --list --running` a few minutes later.
+   With `instanceIdleTimeout=-1` the distro then stays up (checked on the desktop PC on
+   2026-12-29 with `wsl --list --running`; without it, the distro was gone within minutes).
+   The setting applies to every distribution on the PC.
 
 ## 2. Docker, and a user for the runner
 
@@ -225,6 +228,67 @@ Notes:
      and run the command GitHub shows there as `ghrunner`.
   3. Delete `LAB_RUNNER`.
   4. Optionally run `sudo userdel -r ghrunner`.
+
+## 7. A second runner
+
+Two runners with the same label share the queue: GitHub gives each job to one that is free, so
+nothing in the workflows or in `LAB_RUNNER` changes. If one PC is off, the other takes the jobs.
+The Runners page, and "Set up job" in a job's log, say which runner a job got.
+
+`wsl-desktop` was set up like this on 2026-12-29 (WSL 3.0.5, Ubuntu 26.04, runner 2.338.2), on a
+PC whose Debian is used for development and has a Docker of its own:
+
+- **WSL 2 needs virtualisation in the BIOS** (SVM on AMD, VT-x on Intel). A BIOS reset turns it
+  off, and `wsl` then fails with `HCS_E_HYPERV_NOT_INSTALLED`.
+- **A distribution of its own**, on the disk with room for the lab's images:
+
+  ```powershell
+  wsl --install Ubuntu-26.04 --name sussus-runner --location D:\WSL\sussus-runner --no-launch
+  ```
+
+  Its `/etc/wsl.conf` has `systemd=true` under `[boot]`, `enabled=false` under both `[automount]`
+  and `[interop]`, and a `hostname` under `[network]` (job logs of a public repository show the
+  machine's name). The Windows drives are then not mounted. That is tidiness, not a wall: Docker
+  access is root in a virtual machine that every distribution shares.
+- **Only one Docker at a time.** All WSL distributions share one network namespace
+  (`readlink /proc/self/ns/net` is the same in each), so two Docker daemons share `docker0` and
+  the firewall rules, and two labs want the same subnet. Docker in the other distribution must
+  not start by itself:
+
+  ```sh
+  sudo systemctl disable --now docker.service docker.socket
+  ```
+
+  To run the lab by hand there, first stop the runner's distribution between two jobs
+  (`wsl --terminate sussus-runner` in PowerShell), then `sudo systemctl start docker`. Afterwards
+  `sudo systemctl stop docker docker.socket`, and `wsl -d sussus-runner -u root -e true` brings
+  the runner back. Docker Desktop shares the same namespace.
+- **Registration without showing the token.** `config.sh` can run unattended, with the token
+  read from standard input by a small script in the distribution
+  (`./config.sh --unattended --url ... --token "$token" --name wsl-desktop --labels sussus-lab`):
+
+  ```powershell
+  gh api -X POST repos/SondreFroyland/Sussus/actions/runners/registration-token --jq .token | wsl -d sussus-runner -u ghrunner -e /home/ghrunner/register.sh
+  ```
+
+The lab job passed there on 2026-12-29 (d950b16, run 52506113116: 34 passed, 4 skipped, pytest 25
+minutes, some of it building the images the attempt before had not got to), while `wsl-lab` ran
+another.
+
+That attempt (run 52504626280) stopped after 6 minutes, before any test: a download for an image got
+"network is unreachable", though Windows had not lost its Wi-Fi. The likely cause: with
+`networkingMode=mirrored`, WSL removes the default route and adds it again when Windows changes the
+Wi-Fi adapter's metric, which it does by itself with the link speed. `ip -ts monitor route` showed
+that twice during the next job (metric 35 to 30 and back, 25-30 ms without a route each time), and a
+connection opened in that moment fails. Run the job again; what was built is kept. A fixed metric,
+set in an elevated PowerShell, prevents it:
+
+```powershell
+Set-NetIPInterface -InterfaceAlias '<Wi-Fi adapter>' -AutomaticMetric Disabled -InterfaceMetric 30
+```
+
+With it, the route was not touched in 20 minutes on 2026-12-29, though the link speed went below and
+above 500 Mbps 128 times (the same logging caught a test route). No lab job has run with it yet.
 
 ## Sources (read 2026-12-07)
 

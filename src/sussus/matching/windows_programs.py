@@ -22,9 +22,11 @@ from sussus.matching.versions import MAX_VERSION_CHARS, is_prerelease, release_n
 
 # Longer than any name in the list on a real machine; the patterns below are linear.
 MAX_NAME_CHARS = 256
+# Of one program on one host. A real one has a handful of Pythons; a list can be made up.
+MAX_VERSIONS = 50
 
 type Reader = Callable[[str, str], str]
-type NotRead = Literal["test_version", "not_read", "other_generation"]
+type NotRead = Literal["test_version", "not_read", "other_generation", "too_many"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,8 @@ class Program:
     word: str = ""
     # A text with this in it is about another product in the same record.
     beside: str = ""
+    # A flaw with this in its text is about another product, filed under this one's name.
+    another: re.Pattern[str] | None = None
     ours: Callable[[str], bool] = lambda _: True  # whether it can be a version of this program
     show: Callable[[str], str] = lambda version: version
     # Oracle's "8u511" and VirtualBox' "7.0.22" cover everything older in the line too.
@@ -63,6 +67,13 @@ class Program:
     # A test version has a number of its own, and no final release followed (7-Zip 9.38).
     numbered_tests: bool = False
     eol: str = ""  # endoflife.date's product, "" when it has none
+    # Its rows that are no version line: "2" stands for all of Jenkins' weekly releases.
+    no_line: frozenset[str] = frozenset()
+    # A flaw's fixes in the older lines are releases of the sources only: there is no Git for
+    # Windows 2.50.2, and support dates of Git's own lines say nothing about it.
+    only_newest: bool = False
+    # No Windows installer is made once a line gets security fixes only (python.org).
+    sources_only_at_the_end: bool = False
     # The data calls each version ended when the next one comes: never a finding.
     ends_with_next: bool = False
     updates_itself: bool = False
@@ -487,11 +498,11 @@ PROGRAMS: tuple[Program, ...] = (
     ),
     Program(
         "keepass",
-        "KeePass 2",
+        "KeePass",
         _pattern(r"KeePass (Password Safe )?2[0-9.]+"),
         ("keepass:keepass", "keepass:password_safe", "keepass:keepass_password_safe", ":keepass"),
         _pattern(r"KeePass\b"),
-        word="keepass",
+        word="keepass(?: password safe)?",
         read=_first(3),
         ours=lambda version: numbers(version)[0] == 2,
     ),
@@ -524,7 +535,7 @@ PROGRAMS: tuple[Program, ...] = (
     ),
     Program(
         "imagemagick",
-        "ImageMagick 7",
+        "ImageMagick",
         _pattern(r"ImageMagick 7\.[0-9.]+(-[0-9]+)?( [^0-9].*)?"),
         ("imagemagick:imagemagick", ":imagemagick"),
         _pattern(r"ImageMagick\b"),
@@ -621,6 +632,7 @@ PROGRAMS: tuple[Program, ...] = (
         label=r"c?python",
         ours=lambda version: (*numbers(version), 0, 0)[2] < 100,
         eol="python",
+        sources_only_at_the_end=True,
     ),
     Program(
         "git",
@@ -634,14 +646,15 @@ PROGRAMS: tuple[Program, ...] = (
             "git-for-windows:git",
             "git_for_windows_project:git_for_windows",
             "microsoft_corporation:git",
-            ":git",
+            "j6t:git-gui",  # both come with it, and have its version
+            "j6t:gitk",
         ),
         _pattern(r"Git (version|for Windows)\b"),
         word=r"\bgit(?: for windows)?\b",
         read=_git,
         line=_line(2),
         number=_git_number,
-        eol="git",
+        only_newest=True,
         show=lambda version: version.removesuffix(".1") if version.count(".") == 3 else version,
     ),
     Program(
@@ -652,6 +665,7 @@ PROGRAMS: tuple[Program, ...] = (
             "openssl:openssl",
             "openssl_software_foundation:openssl",
             "the_openssl_project:openssl",
+            "openssl_projects:openssl_library",
         ),
         _pattern(r"OpenSSL (Light )?[0-9]"),
         word="openssl",
@@ -684,6 +698,8 @@ PROGRAMS: tuple[Program, ...] = (
             "oracle_corporation:mysql_server",
             "mysql:mysql",
             "mysql:mysql_server",
+            "oracle:mysql_client",  # mysqldump and the others are in the server's package
+            "oracle_corporation:mysql_client",
         ),
         _pattern(r"MySQL Server\b"),
         word="mysql(?: server)?",
@@ -691,6 +707,10 @@ PROGRAMS: tuple[Program, ...] = (
         label=r"mysql(?: server)?",
         eol="mysql",
         own_lines=True,
+        # NVD files Oracle's other products under the server's name.
+        another=re.compile(
+            r"\bin the MySQL (?:Cluster|Shell(?: for VS Code)?|Connectors|Installer) product of\b"
+        ),
     ),
     Program(
         "mariadb",
@@ -750,11 +770,17 @@ PROGRAMS: tuple[Program, ...] = (
         line=_line(2),
         label=r"mongodb(?: server)?",
         eol="mongodb",
+        absent_part=re.compile(r"\bMongoDB Enterprise Server v|\bEnterprise builds of MongoDB\b"),
     ),
     Program(
         "tomcat",
         "Apache Tomcat",
-        _pattern(r"Apache Tomcat [0-9.]+( Tomcat[^ ]{0,40})?( \(remove only\))?"),
+        # "Apache Tomcat 9.0 Tomcat9 (remove only)" has the name of the service in it, which the
+        # person who installs it chooses: with several on one machine it is another.
+        _pattern(
+            r"Apache Tomcat [0-9.]+( Tomcat[^ ]{0,40})?( \(remove only\))?"
+            r"|Apache Tomcat [0-9.]+ [^ ].{0,80} \(remove only\)"
+        ),
         (
             "apache:tomcat",
             "apache:apache_tomcat",
@@ -782,6 +808,7 @@ PROGRAMS: tuple[Program, ...] = (
         ours=lambda version: numbers(version)[0] < 3 and (*numbers(version), 0)[1] < 1000,
         other_editions=frozenset({"enterprise"}),
         eol="jenkins",
+        no_line=frozenset({"2"}),
         ends_with_next=True,
         entry_can_stay=True,
     ),
@@ -838,6 +865,7 @@ PROGRAMS: tuple[Program, ...] = (
             "openvpn:openvpn_2",
             "openvpn:openvpn_2_community",
             "openvpn_technologies_inc:openvpn",
+            "openvpn:openvpn-gui",  # with the version of the installer that has it
         ),
         _pattern(r"OpenVPN\b"),
         word="openvpn",
@@ -848,6 +876,7 @@ PROGRAMS: tuple[Program, ...] = (
         label=r"openvpn",
         ours=lambda version: numbers(version)[0] < 3,  # 3.x is OpenVPN Connect's
         eol="openvpn",
+        one_build=re.compile(r"-i[0-9]+$", re.IGNORECASE),
         absent_part=re.compile(r"\b(?:mbed ?TLS|PolarSSL)\b", re.IGNORECASE),
     ),
     Program(
@@ -906,6 +935,7 @@ PROGRAMS: tuple[Program, ...] = (
         _pattern(r"Plex Media Server\b"),
         word=r"plex media server|\bpms\b",
         parts=4,
+        another=re.compile(r"\bplex\.tv backend\b"),  # Plex's own service
         number=_plex_number,
         updates_itself=True,
     ),
@@ -982,6 +1012,8 @@ def known(entries: Iterable[Entry]) -> Known:
     result = Known()
     resembling: dict[str, None] = {}
     seen: set[str] = set()
+    versions: dict[Installed, None] = {}
+    count: dict[str, int] = {}
     for entry in entries:
         name = entry.name.strip()
         if not name:
@@ -997,8 +1029,13 @@ def known(entries: Iterable[Entry]) -> Known:
         one = installed(program, entry)
         if isinstance(one, str):
             result.not_compared.setdefault(program.name, one)
-        elif one not in result.installed:
-            result.installed.append(one)
+        elif one not in versions:
+            count[program.key] = count.get(program.key, 0) + 1
+            if count[program.key] > MAX_VERSIONS:
+                result.not_compared.setdefault(program.name, "too_many")
+            else:
+                versions[one] = None
+    result.installed = list(versions)
     result.resembling = [word for word in resembling if word not in seen]
     return result
 

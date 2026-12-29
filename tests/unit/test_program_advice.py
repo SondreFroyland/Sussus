@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from sussus.matching.program_advice import Advice, Advisor
+from sussus.matching.program_flaws import in_order, load
 from sussus.matching.windows_programs import at
 
 from .test_program_verdict import SEVEN, TODAY, TOMCAT, WIRESHARK, Programs, cna, nvd
@@ -65,6 +66,8 @@ def test_jenkins_weekly_and_long_term_releases_stay_what_they_are(programs: Prog
     ]
     assert shown(advise(programs, "jenkins", "2.400", flaw)) == ("2.588", 0, 0)
     assert shown(advise(programs, "jenkins", "2.440.3", flaw)) == ("2.580.2", 0, 0)
+    # The end-of-life data's row "2" is about the weekly releases: 2.319 is no part of it.
+    assert shown(advise(programs, "jenkins", "2.319.3", flaw)) == ("2.580.2", 0, 0)
 
 
 def test_paid_support_keeps_the_line(programs: Programs) -> None:
@@ -86,13 +89,116 @@ def test_the_newest_release_of_a_supported_line_is_not_outdated(programs: Progra
 
 
 def test_a_fix_that_is_not_out_yet_is_no_advice(programs: Programs) -> None:
-    """The end-of-life data has 3.12.16 as the newest 3.12, and no 3.16."""
+    """The end-of-life data has 3.14.11 as the newest 3.14, and no 3.16."""
     flaws = [
-        [nvd("python:python", start_incl="3.12.0", end_excl="3.12.10")],
-        [nvd("python:python", start_incl="3.12.0", end_excl="3.12.17")],
+        [nvd("python:python", start_incl="3.14.0", end_excl="3.14.10")],
+        [nvd("python:python", start_incl="3.14.0", end_excl="3.14.12")],
         [nvd("python:python", end_excl="3.16.0")],
     ]
-    assert shown(advise(programs, "python", "3.12.3", *flaws)) == ("3.12.16", 2, 0)
+    assert shown(advise(programs, "python", "3.14.3", *flaws)) == ("3.14.11", 2, 0)
+
+
+def test_a_release_without_an_installer_for_windows_is_no_advice(programs: Programs) -> None:
+    """3.12.16 is out, as source code only."""
+    flaws = [
+        [nvd("python:python", start_incl="3.12.0", end_excl="3.12.16")],
+        [nvd("python:python", start_incl="3.13.0", end_excl="3.13.18")],
+    ]
+    assert shown(advise(programs, "python", "3.12.3", *flaws)) == ("3.14.11", 0, 0)
+    assert shown(advise(programs, "python", "3.13.5", *flaws)) == ("3.14.11", 0, 0)
+
+
+def test_git_for_windows_is_made_of_the_newest_release_only(programs: Programs) -> None:
+    """The sources get fixes in their older lines too: there is no Git for Windows 2.50.2."""
+    git = "git-scm:git"
+    flaw = [
+        nvd(git, end_excl="2.50.2"),
+        nvd(git, start_incl="2.51.0", end_excl="2.51.3"),
+        nvd(git, start_incl="2.54.0", end_excl="2.56.1"),
+    ]
+    advisor = Advisor(programs.data("git", {"rows": flaw}), TODAY)
+    program = advisor.data.program
+    assert advisor.data.releases == ("2.56.1.1",)
+    for version in ("2.50.1.1", "2.51.0.1", "2.54.0.2", "2.55.0.1"):
+        assert shown(advisor.advise(at(program, version))) == ("2.56.1.1", 0, 0)
+    assert not advisor.is_newest(at(program, "2.51.3.1"))
+    assert advisor.way_on(at(program, "2.43.0.1")) == ""
+
+
+def test_a_program_without_lines_can_have_a_newest_release(programs: Programs) -> None:
+    """Notepad++ is one line, and the end-of-life data has its releases."""
+    note = "notepad++:notepad++"
+    latest = in_order(programs.data("notepad++").newest_of_each())[-1]
+    flaw = [nvd(note, end_incl=latest)]
+    advisor = Advisor(programs.data("notepad++", {"rows": flaw}), TODAY)
+    newest = at(advisor.data.program, latest)
+    assert advisor.is_newest(newest) and advisor.advise(newest) is None
+    assert not advisor.is_newest(at(newest.program, "8.5.0"))
+    # A fix after it is out: the vendor writes of it on the day of the release.
+    later = f"{latest}.9"
+    advisor = Advisor(programs.data("notepad++", {"rows": [nvd(note, end_excl=later)]}), TODAY)
+    assert not advisor.is_newest(newest)
+    assert shown(advisor.advise(newest)) == (later, 0, 0)
+
+
+def test_a_later_line_can_have_what_the_newest_release_lacks(programs: Programs) -> None:
+    """OpenVPN 2.6.24: two flaws are fixed in 2.7 only."""
+    vpn = "openvpn:openvpn"
+    ends = [{"end_excl": "2.7.5"}, {"end_excl": "2.7.9"}, {"end_incl": "2.99"}]
+    flaws = [[nvd(vpn, start_incl="2.6.0", **end)] for end in ends]
+    advisor = Advisor(programs.data("openvpn", *({"rows": rows} for rows in flaws)), TODAY)
+    newest = at(advisor.data.program, advisor.data.latest("2.6"))
+    assert advisor.is_newest(newest)
+    found = advisor.fixed_later(newest)
+    assert found is not None and found[0] == advisor.data.latest("2.7")
+    assert found[1] == {"CVE-2026-1000", "CVE-2026-1001"}
+    assert advisor.fixed_later(at(advisor.data.program, found[0])) is None
+
+
+def test_support_data_from_long_ago_leads_to_the_newest_line(programs: Programs) -> None:
+    """All lines have ended by then. The own one is not better than the newest."""
+    data = programs.data(
+        "libreoffice", {"rows": [nvd("libreoffice:libreoffice", end_excl="24.8.7")]}
+    )
+    advice = Advisor(data, "2036-01-01").advise(at(data.program, "7.6.7.2"))
+    assert advice is not None and advice.line == max(
+        data.lines, key=lambda line: [*map(int, line.split("."))]
+    )
+
+
+def test_without_support_data_the_advice_stays_in_the_line(programs: Programs) -> None:
+    """3.16.0 ends a range, and is not out. Nothing else says so than the missing data."""
+    flaws = [
+        [nvd("python:python", start_incl="3.11.0", end_excl="3.11.9")],
+        [nvd("python:python", end_excl="3.16.0")],
+    ]
+    program = programs.data("python", *({"rows": rows} for rows in flaws)).program
+    with programs.db.transaction():
+        programs.db.replace_eol([])
+    bare = Advisor(load(programs.db, program), TODAY)
+    assert shown(bare.advise(at(program, "3.11.4"))) == ("3.11.9", 1, 0)
+
+
+def test_the_last_affected_release_is_judged_too(programs: Programs) -> None:
+    """Foxit 2026.2.1 has fewer flaws than 2026.1.1: only those are left after it."""
+    foxit = "foxit:pdf_reader"
+    flaws = [[nvd(foxit, end_incl="2026.1.2")], [nvd(foxit, end_incl="2026.2.1")]]
+    assert shown(advise(programs, "foxit-reader", "2026.1.1", *flaws)) == ("> 2026.2.1", 1, 0)
+    flaws.append([nvd(foxit, start_incl="2026.2.0", end_incl="2026.2.2")])
+    assert shown(advise(programs, "foxit-reader", "2026.1.1", *flaws)) == ("> 2026.2.2", 1, 0)
+
+
+def test_builds_for_other_systems_are_no_releases(programs: Programs) -> None:
+    chrome = "google:chrome"
+    data = programs.data(
+        "chrome",
+        {"rows": [nvd(chrome, end_excl="156.0.8078.128")]},
+        {
+            "text": "Use after free in Google Chrome on Android prior to 156.0.8078.161 allowed",
+            "rows": [cna(chrome, version="156.0.8078.161", end_excl="156.0.8078.161")],
+        },
+    )
+    assert data.releases == ("156.0.8078.128",)
 
 
 def test_only_a_last_affected_release_is_known(programs: Programs) -> None:

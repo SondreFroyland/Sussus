@@ -83,6 +83,10 @@ class Line:
         still gets releases (Oracle's JDK 17)."""
         return self.ended(day) and self.release.eoes_from <= day
 
+    def sources_only(self, day: str) -> bool:
+        """Whether the line got security fixes only by that day."""
+        return bool(self.release.eoas_from) and self.release.eoas_from <= day
+
 
 @dataclass(frozen=True, slots=True)
 class ProgramData:
@@ -112,6 +116,11 @@ class ProgramData:
         """The newest release of a line by the end-of-life data, "" when it has none."""
         known = self.line(version_line)
         return _number(self.program, known.release.latest) if known else ""
+
+    def newest_of_each(self) -> list[str]:
+        """The newest release of every line in the end-of-life data."""
+        read = (_number(self.program, line.release.latest) for line in self.lines.values())
+        return [version for version in read if version]
 
     def is_long_term(self, version_line: str) -> bool:
         known = self.line(version_line)
@@ -143,6 +152,19 @@ _NOT_WINDOWS = re.compile(
     r"|does not (?:apply to|affect) Windows(?: systems)?\b",
     re.IGNORECASE,
 )
+_OTHER = r"(?:linux|mac ?os(?: x)?|os ?x|unix|solaris|android|ios)"
+# Read only when the text does not name Windows. "Before 10.1.1 (and before 4.1.1 on macOS)" and
+# "on Linux" in the middle of a sentence do not say that the flaw is nowhere else.
+_FOR_ANOTHER = re.compile(
+    rf"\A\W*on {_OTHER}(?: and other unix-like systems)?,"
+    rf"|\bfor {_OTHER} (?:are affected|versions)\b"
+    rf"|\bmust be running on {_OTHER}\b"
+    rf"|\bissue is {_OTHER}[- ]specific\b"
+    rf"|\bon {_OTHER} in versions\b"
+    rf"|\bbefore [0-9.]+ on {_OTHER}\.(?: |$)"
+    r"|\bRPM packages\b",
+    re.IGNORECASE,
+)
 _CHROME_ON = re.compile(
     r"Google Chrome (?:on|for) ([A-Za-z, ]{2,60}?)(?: \(|,? (?:prior|before|allowed)|$)"
 )
@@ -167,6 +189,8 @@ def _given_elsewhere(text: str, program: Program) -> bool:
         if another_system(found[1] or found[2] or found[3]):
             return True
     if _NOT_WINDOWS.search(text):
+        return True
+    if _FOR_ANOTHER.search(text) and not _WINDOWS.search(text):
         return True
     if program.key == "chrome":
         found_on = _CHROME_ON.search(text)
@@ -217,6 +241,8 @@ def _number(program: Program, text: str) -> str:
     text = text.strip().lower().replace("\\", "")
     if text[:1] == "v" and text[1:2].isdigit():
         text = text[1:]
+    if program.numbered_tests:  # 7-Zip 15.05 beta is 15.05: no final release has that number
+        text = re.sub(r"[ ._-]?(?:alpha|beta)$", "", text)
     text = program.number(re.sub(r"\.windows\.", ".windows.", text))
     if " " in text or "_" in text:  # "9.0.0 milestone1", "5.60 beta 1"
         head, _, tail = text.replace("_", " ").partition(" ")
@@ -230,8 +256,8 @@ def _number(program: Program, text: str) -> str:
 
 def _branch(text: str) -> str:
     """The first version after a branch: 9 after "8.*", 2.581 after "2.580.x"."""
-    have = [int(part) for part in text.split(".")]
-    return ".".join(map(str, (*have[:-1], have[-1] + 1)))
+    have = numbers(text)
+    return ".".join(map(str, (*have[:-1], have[-1] + 1))) if have else ""
 
 
 def _read(program: Program, text: str) -> list[Span] | None:
@@ -277,7 +303,8 @@ def _one(program: Program, item: str) -> Span | None:
         if dashed and (program.key == "imagemagick" or "." not in found[1]):
             continue  # 7.1.2-36 is one version
         if kind == "branch":
-            return Span(VENDOR, start=found[1], end=_branch(found[1]), branch=True)
+            end = _branch(found[1])
+            return Span(VENDOR, start=found[1], end=end, branch=True) if end else None
         read = [_number(program, group) for group in found.groups()]
         if not all(read):
             continue
@@ -350,6 +377,8 @@ def _bounded(program: Program, row: Affected, span: Span) -> Span | None:
     if end and (branch := re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)\.[x*]", end)):
         first = _number(program, start) if start else ""
         after = _branch(branch[1])
+        if not after:
+            return None
         return replace(span, start=first or branch[1], end=after, branch=True)
     read = [bound and _number(program, _unlabelled(program, bound)) for bound in (start, end)]
     if (start and not read[0]) or (end and not read[1]) or not (start or end):
@@ -458,12 +487,15 @@ def _by_line(program: Program, spans: list[Span]) -> list[Span]:
 
 # -- a flaw's text --------------------------------------------------------------------------
 
-_LISTED = r"v?[0-9]+(?:\.[0-9]+)+[a-z]{0,2}(?: ?\([^)]{0,40}\))?"
+# The build in ImageMagick's "7.1.2-21" and Git's "2.53.0.windows.3". Not "7.0.1-7.0.5".
+_BUILD = r"(?:-|\.windows\.)[0-9]+(?!\.?[0-9])"
+_LISTED = rf"v?[0-9]+(?:\.[0-9]+)+[a-z]{{0,2}}(?:{_BUILD})?(?: ?\([^)]{{0,40}}\))?"
+_NO_MORE = r"\.x| before| through| prior"
 _TEXT_FIXED = re.compile(
     rf"(?:\b(?:before|prior to|earlier than|older than)|\bfixed in)(?: versions?| builds?)? "
-    rf"(?P<list>{_LISTED}(?:(?:, and |,? and |, or |, ){_LISTED}(?!\.x| before| through| prior))*)"
+    rf"(?P<list>(?>{_LISTED})(?:(?:, and |,? and |, or |, )(?>{_LISTED})(?!{_NO_MORE}))*)"
 )
-_NUMBER = re.compile(r"(?<![0-9.])v?([0-9]+(?:\.[0-9]+)+[a-z]{0,2})(?![0-9a-z])")
+_NUMBER = re.compile(rf"(?<![0-9.])v?([0-9]+(?:\.[0-9]+)+[a-z]{{0,2}})({_BUILD})?(?![0-9a-z])")
 _IS_FIXED = re.compile(r"\b(?:issue|vulnerability|flaw|bug) (?:is|was|has been) $")
 _BETWEEN = re.compile(
     r"(?:versions?|releases?|builds?|for|on|windows|win32|x64|desktop|server|client|host|lts|weekly"
@@ -495,8 +527,9 @@ def _fixed_by_text(program: Program, text: str) -> tuple[str, ...]:
             continue
         last = one.end()
         listed = re.sub(r"\([^)]*\)", "", one["list"])
-        for number in _NUMBER.findall(listed):
-            version = _number(program, number)
+        for number, build in _NUMBER.findall(listed):
+            whole = _number(program, number + build)
+            version = _number(program, number) if "-" in whole else whole
             if version and program.ours(version):
                 found.append(version)
     return tuple(dict.fromkeys(found))
@@ -509,8 +542,12 @@ def _flaw(program: Program, record: CveRecord, rows: Sequence[Affected]) -> Flaw
     spans: list[Span] = []
     unread: list[str] = []
     entries: dict[tuple[str, ...], int] = {}
+    text = record.description
+    if program.another is not None and program.another.search(text):
+        return None
     vendors = [row for row in rows if row.source != "nvd"]
-    for row in (row for row in rows if row.source == "nvd"):
+    by_nvd = [row for row in rows if row.source == "nvd"]
+    for row in by_nvd:
         span = _of_nvd(program, row)
         if span is not None and (not span.end or program.ours(span.end)):
             spans.append(span)
@@ -527,9 +564,10 @@ def _flaw(program: Program, record: CveRecord, rows: Sequence[Affected]) -> Flaw
                 unread.append(_shown(row))
                 continue
             spans += [span for span in read if not span.end or program.ours(span.end)]
-    text = record.description
     if program.word:  # Fortinet: "FortiClientWindows 7.2 all versions"
-        whole = re.compile(rf"((?:{program.word})[a-z ]*) ([0-9]+\.[0-9]+) all versions", re.I)
+        whole = re.compile(
+            rf"((?:{program.word})[a-z ]*) ([0-9]{{1,9}}\.[0-9]{{1,9}}) all versions", re.I
+        )
         for name, line in whole.findall(text):
             if not another_system(name):
                 spans.append(Span(VENDOR, start=line, end=_branch(line), branch=True))
@@ -560,13 +598,16 @@ def load(db: VulnDb, program: Program) -> ProgramData:
         flaw = _flaw(program, record, own)
         if flaw is not None:
             flaws.append(flaw)
-    lines = _lines(db, program)
-    return ProgramData(program, tuple(flaws), _releases(program, flaws, lines.values()), lines)
+    rows_by_line = _lines(db, program)
+    lines = {name: line for name, line in rows_by_line.items() if name not in program.no_line}
+    releases = _releases(program, flaws, rows_by_line.values())
+    return ProgramData(program, tuple(flaws), releases, lines)
 
 
 def _lines(db: VulnDb, program: Program) -> dict[str, Line]:
     product = db.eol_product(program.eol) if program.eol else None
-    return {release.name: Line(release) for release in (product.releases if product else ())}
+    releases = product.releases if product else ()
+    return {one.name: Line(one) for one in releases}
 
 
 def _releases(program: Program, flaws: Iterable[Flaw], lines: Iterable[Line]) -> tuple[str, ...]:
@@ -574,15 +615,18 @@ def _releases(program: Program, flaws: Iterable[Flaw], lines: Iterable[Line]) ->
     release of each line."""
     found = {_number(program, line.release.latest) for line in lines if line.release.latest}
     for flaw in flaws:
-        if not program.eol and not flaw.elsewhere:
-            found.update(flaw.fixed)  # AnyDesk 9.0.6 stands in a text only
+        if flaw.elsewhere:
+            continue  # Chrome for Android has builds of its own
+        # AnyDesk 9.0.6 stands in a text only.
+        named = set() if program.eol or program.only_newest else set(flaw.fixed)
         for span in flaw.spans:
             if span.elsewhere:
                 continue
             if span.status == "affected" and span.end and not span.with_end and not span.branch:
-                found.add(span.end)
+                named.add(span.end)
             if span.status == "unaffected" and span.start:
-                found.add(span.start)
+                named.add(span.start)
+        found.update(in_order(named)[-1:] if program.only_newest else named)
     ours = [v for v in found if v and any(numbers(v)) and not is_prerelease(v) and program.ours(v)]
     found_once: list[str] = []
     for version in in_order(ours):

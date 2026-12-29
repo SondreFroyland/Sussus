@@ -8,6 +8,9 @@ has known flaws, it is the newest, and what is left stands beside it.
 
 A release is one that the data calls a fix, or that the end-of-life data has as the newest of
 its line. A fix after that one is not out yet.
+
+A line that gets no more installers for Windows (Python 3.12 since April 2025) is out of
+support here, although its flaws are still fixed in the sources.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from sussus.matching.program_flaws import ProgramData, Span, in_order
+from sussus.matching.program_flaws import Line, ProgramData, Span, in_order
 from sussus.matching.program_verdict import Why, judge
 from sussus.matching.versions import compare
 from sussus.matching.windows_programs import Installed, Program, at, digits, numbers
@@ -38,6 +41,7 @@ class _Score:
     possible: frozenset[str]
     not_named: int  # flaws that Mozilla does not say whether the line has
     ends: tuple[str, ...]  # the last releases that are known to have what is left
+    maybe_ends: tuple[str, ...]  # and those that may have it
 
 
 @dataclass(slots=True)
@@ -50,11 +54,27 @@ class Advisor:
 
     def is_newest(self, installed: Installed) -> bool:
         """Whether it is the newest release of a supported line, by the end-of-life data."""
+        if not installed.line:  # Notepad++ and the ordinary Firefox have rows there, and one line
+            newest = self.data.newest_of_each()
+            later = any(compare(installed.version, version) == -1 for version in newest)
+            return bool(newest) and not later and not self._newer(installed)
         known = self.data.line(installed.line)
         latest = self.data.latest(installed.line)
-        if known is None or not latest or known.over(self.today):
+        if known is None or not latest or self._over(known):
             return False
         return compare(installed.version, latest) in (0, 1)
+
+    def fixed_later(self, installed: Installed) -> tuple[str, frozenset[str]] | None:
+        """For the newest release of a supported line: the newest release of the later line
+        that has the fewest of its flaws, and those that are fixed there. None when no later
+        line has fixed any."""
+        pool = self._newer(installed)
+        lines = [pool[line][-1] for line in self._lines_above(installed, pool)]
+        best = min(lines, key=lambda one: len(self._score(one).affected), default=None)
+        if best is None:
+            return None
+        fixed = self._score(installed).affected - self._score(best).affected
+        return (best.version, fixed) if fixed else None
 
     def advise(self, installed: Installed) -> Advice | None:
         """None when no later release is known that would help."""
@@ -63,14 +83,29 @@ class Advisor:
         pool = self._newer(installed)
         known = self.data.line(installed.line)
         own = [pool.pop(installed.line)] if installed.line in pool else []
-        if known is not None and not known.over(self.today):
+        if known is not None and not self._over(known):
             lines = own
         else:
             lines = [pool[line] for line in self._lines_above(installed, pool)]
+            if self.data.program.eol and not self.data.lines:
+                lines = []  # that data is missing, and nobody else says which lines are out
             if known is None:  # nobody says whether the line still gets fixes
                 lines = own + lines
         best = min(lines or own, key=self._what_is_left, default=None)
         return self._nothing_newer(installed) if best is None else self._in_line(best)
+
+    def way_on(self, installed: Installed) -> str:
+        """The version line to go to from one that is out of support: "9.0", "" when no data
+        says which are supported."""
+        lines = self._supported(
+            line for line in self.data.lines if _leads_to(self.data.program, installed.line, line)
+        )
+        return lines[0] if lines else ""
+
+    def _over(self, line: Line) -> bool:
+        """Whether no more releases of a line can be installed."""
+        sources_only = self.data.program.sources_only_at_the_end and line.sources_only(self.today)
+        return sources_only or line.over(self.today)
 
     # -- the releases -----------------------------------------------------------------------
 
@@ -94,15 +129,24 @@ class Advisor:
         says which are, the newest."""
         program, own = self.data.program, installed.line
         lines = [line for line in pool if _leads_to(program, own, line)]
+        lines.sort(key=digits, reverse=True)
         if self.data.lines:  # one that it does not have is not out: Wireshark's odd numbers
-            lines = [
-                line
-                for line in lines
-                if (known := self.data.line(line)) is not None and known.alive(self.today)
-            ]
-            lines = [line for line in lines if self.data.is_long_term(line)] or lines
-            return sorted(lines, key=digits)
-        return sorted(lines, key=digits, reverse=True)
+            known = [line for line in lines if self.data.line(line) is not None]
+            # None is supported when the data has not been fetched for a long time.
+            return self._supported(known) or known[:1]
+        return lines
+
+    def _supported(self, lines: Iterable[str]) -> list[str]:
+        """Those that are not out of support, the nearest first, and with long-term support
+        when one has it."""
+        alive = [
+            line
+            for line in lines
+            if (known := self.data.line(line)) is not None
+            and known.alive(self.today)
+            and not self._over(known)
+        ]
+        return sorted([line for line in alive if self.data.is_long_term(line)] or alive, key=digits)
 
     # -- the choice within a line -----------------------------------------------------------
 
@@ -129,20 +173,27 @@ class Advisor:
     def _still_affected(self, newest: Installed, end: _Score) -> Advice:
         """The newest release that is known has flaws too. Without a list of releases there
         may be a later one: then the last one that is named as affected is what is known."""
-        version, later_than = newest.version, False
         if not self.data.latest(newest.line) and end.ends:
-            last = in_order((version, *end.ends))[-1]
-            later_than = compare(last, version) in (0, 1)
-            version = last
-        return Advice(version, later_than, newest.line, end.affected, end.possible)
+            return self._later_than(newest, end.ends)
+        return Advice(newest.version, False, newest.line, end.affected, end.possible)
+
+    def _later_than(self, release: Installed, ends: Sequence[str]) -> Advice:
+        """After the last release that is named as affected. That one was released too, and can
+        have fewer flaws than those before it, or one that is known for longer."""
+        line, last = release.line, release.version
+        while compare(end := in_order((last, *ends))[-1], last) == 1:
+            last = end
+            ends = self._score(at(self.data.program, last)).ends
+        score = self._score(at(self.data.program, last))
+        return Advice(last, True, line, score.affected, score.possible)
 
     def _nothing_newer(self, installed: Installed) -> Advice | None:
         """No later release is known. The flaws say up to where they are known."""
         score = self._score(installed)
-        if not score.affected and not score.possible:
-            return None
-        last = in_order((installed.version, *score.ends))[-1]
-        return Advice(last, True, installed.line, score.affected, score.possible)
+        ends = score.ends if score.affected else score.maybe_ends
+        if not score.affected and not ends:
+            return None  # what it may have is fixed in a line that one cannot go to
+        return self._later_than(installed, ends)
 
     def _score(self, release: Installed) -> _Score:
         found = self._scores.get(release)
@@ -152,6 +203,7 @@ class Advisor:
 
     def _judge(self, release: Installed) -> _Score:
         affected, possible, ends, not_named = set(), set(), [], 0
+        maybe_ends: list[str] = []
         for flaw in self.data.flaws:
             verdict = judge(self.data, release, flaw)
             if verdict.answer == "affected":
@@ -159,9 +211,12 @@ class Advisor:
                 ends += _last(verdict.span)
             elif verdict.answer == "possible":
                 possible.add(flaw.cve_id)
+                maybe_ends += _last(verdict.span)
             elif verdict.why is Why.LINE_NOT_NAMED:
                 not_named += 1
-        return _Score(frozenset(affected), frozenset(possible), not_named, tuple(ends))
+        return _Score(
+            frozenset(affected), frozenset(possible), not_named, tuple(ends), tuple(maybe_ends)
+        )
 
 
 def _is_only_a_line(release: Installed) -> bool:

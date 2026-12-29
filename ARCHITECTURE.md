@@ -4643,3 +4643,22 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 - Not corrected: a source whose own data stood still for days before the last sync. The finding is then counted, not named. To keep the age of each source's data with every scan is more than that is worth.
 
 **Not verified.** That a real Grafana security build shows "+security-01" on its page. The advice for a version line can still name a release of a later line (MySQL 8.4.5: "> 26.10").
+
+### Installed programs on Windows: the table and the comparison (2026-12-29)
+
+**Why.** Step 1b of `docs/ssh-windows-programs.md`. Nothing reads a host's list yet; that is step 1c.
+
+**Decision.** Section 5.4 of the note has what is built and where it differs from the design. The reasons that are not there:
+
+- **A table of 35 programs, and no general reader.** Every name in it was seen in a real list, and every CPE and vendor's spelling in the data. What is not in the table is counted.
+- **All flaws of a program are read once for each program**, and each installed version is judged by them. The network scan's matcher asks per version, and does not know lines, tracks or advice.
+- **The advice is a release that the data names**: a fix, or the newest of a line. The one with the fewest flaws left wins, in the own line if it is supported.
+- **Text is read only where the vendor writes it in fixed forms**, and only to lower an answer or to name a fix. A text that nobody can read is kept as unread.
+
+**Reviewed adversarially** (advice, data, table, hostile records; 35 findings, each tried by a second agent, 31 held). The worst: Jenkins before 2.346 was told to stay in a dead line; Git's and Python's advice named releases that do not exist for Windows; one broken CVE record could cost a program all its flaws; one fix for Android turned an updated Chrome Extended Stable into 1117 false hits; a crafted record took 25 seconds per version.
+
+**Two corrections were tried and taken out again.** Leaving out a fix that is far above the others: in NVD's data half of such leaps are real changes of numbering (Opera, Adobe AIR), so an installed new version would be "not compared". Catching every exception per record: it would hide real faults, and the two that were found are corrected where they arise.
+
+**Known limits.** The advice can name a release of a later line. A program that its CNA renames loses its flaws without a word. Seven programs have no list of releases, so the advice is "later than" the last one that is known to be affected.
+
+**Not verified.** The weak points of the note's section 10. That real MongoDB Enterprise and Tomcat services with other names look as the table expects: the names are from the installers, not from a list.

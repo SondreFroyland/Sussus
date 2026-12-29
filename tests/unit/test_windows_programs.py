@@ -13,6 +13,7 @@ import pytest
 from sussus.matching.versions import compare
 from sussus.matching.windows_programs import (
     MAX_NAME_CHARS,
+    MAX_VERSIONS,
     PROGRAMS,
     WAITING,
     Entry,
@@ -150,6 +151,15 @@ def test_long_and_strange_entries_take_no_time() -> None:
     assert time.perf_counter() - began < 1
     assert [i.shown for i in found.installed] == ["1.2"]  # LibreOffice's version is its number
     assert recognise("7-Zip " + "2" * MAX_NAME_CHARS) is None
+
+
+def test_a_made_up_list_is_cut() -> None:
+    """Each version costs a judgement of its own: ten thousand would take half an hour."""
+    began = time.perf_counter()
+    found = known([Entry("Google Chrome", f"100.0.{n}.1") for n in range(10_000)])
+    assert time.perf_counter() - began < 3
+    assert len(found.installed) == MAX_VERSIONS
+    assert found.not_compared == {"Google Chrome": "too_many"}
 
 
 def test_no_pattern_starts_or_ends_open() -> None:

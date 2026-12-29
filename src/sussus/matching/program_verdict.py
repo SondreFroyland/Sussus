@@ -14,7 +14,7 @@ Nothing here reads a host or the database: see ``windows_programs.py`` and
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import StrEnum
@@ -147,6 +147,9 @@ class _Case:
     flaw: Flaw
     nvd: list[Span] = field(init=False)
     vendor: list[Span] = field(init=False)
+    # Answers that are the same for every row: a record can have thousands of them.
+    _asked: dict[str, bool] = field(default_factory=dict)
+    _named: list[Why | None] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.nvd = [span for span in self.flaw.of(NVD) if self._of_edition(span)]
@@ -159,6 +162,11 @@ class _Case:
         if self.data.program.key != "jenkins" or not span.edition:
             return True
         return (span.edition == "lts") == (self.installed.line != "weekly")
+
+    def _once(self, question: str, ask: Callable[[], bool]) -> bool:
+        if question not in self._asked:
+            self._asked[question] = ask()
+        return self._asked[question]
 
     @property
     def day(self) -> str:
@@ -189,12 +197,19 @@ class _Case:
             return Why.ABSENT_PART
         if program.unseen_part is not None and program.unseen_part.search(text):
             return Why.NEEDS_MORE
-        if _PROCESSOR.search(text):
+        if any(not _both_kinds(text, found[0]) for found in _PROCESSOR.finditer(text)):
             return Why.PROCESSOR
-        since = _SINCE.findall(text)
+        if self.flaw.names_a_system and self._on_another(text):
+            return Why.ANOTHER_SYSTEM
+        since = [first or other for first, other in _SINCE.findall(text)]
         if since and all(compare(self.installed.version, first) == -1 for first in since):
             return Why.DISAGREE
         return None
+
+    def _on_another(self, text: str) -> bool:
+        """Whether the text gives the flaw to another system, and does not name Windows."""
+        said = _ON_A_SYSTEM.search(_AND_ANOTHER.sub("", text)) is not None
+        return said and not _FOR_ALL.search(text)
 
     def _judge(self) -> Verdict:
         came = _UNAFFECTED_BEFORE.search(self.flaw.record.description)
@@ -220,7 +235,8 @@ class _Case:
             return _NO
         if self.flaw.elsewhere:
             return _NO
-        return self._by_vendor(bool(self._here(self.nvd))) or self._leftover()
+        beside = bool(self._here(self.nvd))
+        return self._by_vendor(beside) or self._by_cisa_in_track() or self._leftover()
 
     def _for_windows(self) -> Span | None:
         """NVD's range of its own for Windows, when it reaches the version: a row with Windows
@@ -327,6 +343,9 @@ class _Case:
         return [v for v in self.flaw.fixed if numbers(v)[0] == have[0]]
 
     def _cleared_by_text(self) -> bool:
+        return self._once("text", self._has_all_in_text)
+
+    def _has_all_in_text(self) -> bool:
         fixes = self._own_text()
         return bool(fixes) and all(compare(self.installed.version, v) in (0, 1) for v in fixes)
 
@@ -335,54 +354,73 @@ class _Case:
     def _by_vendor(self, beside: bool) -> Verdict | None:
         """``beside``: NVD has rows for Windows, and they do not reach this version."""
         vendor = self._here(self.vendor)
-        entries = {span.entry for span in vendor}
+        entries: dict[int, list[Span]] = {}
+        for span in vendor:
+            entries.setdefault(span.entry, []).append(span)
         found: list[Verdict] = []
-        for entry in sorted(entries):
-            own = [span for span in vendor if span.entry == entry]
+        for own in (entries[entry] for entry in sorted(entries)):
             if any(s.status == "unaffected" and self._clears(s) for s in own):
                 continue
             hits = [s for s in own if self._vendor_says(s)]
             found += [v for s in hits if (v := self._vendor_hit(s, vendor, beside)) is not None]
             if not hits and not beside and (older := self._older_than_fixed(own)):
                 found.append(_hit(older))
-        found.sort(key=lambda verdict: verdict.why is not None)
+        found.sort(key=lambda v: (v.answer == "not_settled", v.why is not None))
         return found[0] if found else None
+
+    def _by_cisa_in_track(self) -> Verdict | None:
+        """Adobe can name one track in its record, and NVD start at the wrong build of the
+        other (CVE-2024-39383). CISA's row for the installed track is read then."""
+        if not self.data.program.tracks:
+            return None
+        installed = self.installed
+        by_nvd = [s for s in self._here(self.nvd) if _in_line(s, installed)]
+        if any(_past(span, installed) for span in by_nvd):
+            return None
+        rows = [s for s in self._here(self.flaw.of(CISA)) if self._vendor_says(s)]
+        found = next((s for s in rows if _in_line(s, installed)), None)
+        return _hit(found, Why.DISAGREE) if found else None
 
     def _vendor_hit(self, span: Span, vendor: Sequence[Span], beside: bool) -> Verdict | None:
         installed, reaches = self.installed, self._reaches(span)
         whole = span.branch and installed.program.line(span.start) == installed.line
-        if (
-            not whole
-            and not _in_line(span, installed)
-            and any(
-                s.status == "affected" and _in_line(s, installed) and _past(s, installed)
-                for s in vendor
-            )
-        ):
+        in_line = _in_line(span, installed)
+        if not whole and not in_line and self._once("passed", lambda: self._passed(vendor)):
             return None  # the vendor names a fix in this line, and the version has it
         why = self._reservation(span)
         if beside:
             if self._nvd_disagrees(span):
                 return _hit(span, Why.DISAGREE)
-            if self._fixed_by_nvd() and not _in_line(span, installed):
+            if self._fixed_by_nvd() and not in_line:
                 return None  # NVD names the fix of this line; the vendor "v9.6 to v14"
             if not reaches or (why and span.branch):
-                if self._fixed_by_nvd() or self._later_only():
+                if self._fixed_by_nvd():
                     return None
+                if self._later_only():  # the vendor says "everything before", and NVD does not
+                    return _open(Why.DISAGREE, span) if span.from_zero else None
                 return _hit(span, Why.ANOTHER_LINE)
         program = self.data.program
         if why is None and (program.tracks or installed.line in program.kept):
-            why = None if _in_line(span, installed) else Why.OTHER_LINES
+            why = None if in_line else Why.OTHER_LINES
         if why is None and self._cleared_by_text() and (beside or not reaches):
             why = Why.DISAGREE
         if why is None and not reaches and not span.from_zero:
-            why = self._not_named(vendor)
+            self._named = self._named or [self._not_named(vendor)]
+            why = self._named[0]
         return _hit(span, why)
+
+    def _passed(self, vendor: Sequence[Span]) -> bool:
+        installed = self.installed
+        ends = (s for s in vendor if s.status == "affected" and _in_line(s, installed))
+        return any(_past(span, installed) for span in ends)
 
     def _nvd_disagrees(self, span: Span) -> bool:
         """Rule 3: NVD calls exactly this version fixed, and the vendor calls it affected."""
+        return bool(span.end) and self._once("fixed by nvd at", self._fixed_here_by_nvd)
+
+    def _fixed_here_by_nvd(self) -> bool:
         line = self.installed.line
-        return bool(span.end) and any(
+        return any(
             _at_end(other, self.installed)
             and (not line or line in _lines(self.data.program, other))
             for other in self._here(self.nvd)
@@ -391,6 +429,9 @@ class _Case:
 
     def _fixed_by_nvd(self) -> bool:
         """Whether NVD names a fix in the installed line, or the only one there is."""
+        return self._once("fixed by nvd", self._past_nvd)
+
+    def _past_nvd(self) -> bool:
         here = [s for s in self._here(self.nvd) if s.end and not s.with_end and not s.branch]
         if self.installed.line:
             here = [s for s in here if _in_line(s, self.installed)]
@@ -398,9 +439,11 @@ class _Case:
 
     def _later_only(self) -> bool:
         """Whether everything NVD names starts above a version that was still maintained."""
+        return self.alive and self._once("above", self._all_above)
+
+    def _all_above(self) -> bool:
         here = self._here(self.nvd)
-        above = all(s.start and compare(s.start, self.installed.version) == 1 for s in here)
-        return above and self.alive
+        return all(s.start and compare(s.start, self.installed.version) == 1 for s in here)
 
     def _older_than_fixed(self, own: Sequence[Span]) -> Span | None:
         """The vendor calls every version affected but those from its fixes on."""
@@ -501,7 +544,28 @@ class _Case:
 
 
 # "(3.14+, ...)" and "(Python 3.15+)": what came with a version cannot fail in an older one.
-_SINCE = re.compile(r"(?<![0-9.])([0-9]+\.[0-9]+(?:\.[0-9]+)*)\+")
+# GitHub writes "From 8.9.7 until 8.9.8, the updater can ..." and "Starting in version 2.44".
+# "Starting with 4.39.0, Docker Desktop no longer ..." is a fix.
+_SINCE = re.compile(
+    r"(?<![0-9.])([0-9]+\.[0-9]+(?:\.[0-9]+)*)\+"
+    r"|(?:\b(?:[Ff]rom(?= \S+ (?:until|and prior to)\b)|[Ss]tarting in"
+    r"|(?:affected|vulnerable|present|introduced|exists?) since)|\(since)"
+    r"(?: version)? v?([0-9]+\.[0-9]+(?:\.[0-9]+)*)(?![0-9])"
+)
+# "On Linux allows", "running on Solaris", "Use after free in iOS in Google Chrome". Not "in the
+# Linux kernel" and "in FreeBSD": those name what else has the flaw.
+_A_SYSTEM = (
+    r"(?:Linux|mac ?OS|OS X|Mac|iOS|iPadOS|Android|Chrome ?OS|Debian|Red Hat|Ubuntu|Gentoo|Solaris"
+    r"|FreeBSD|Unix)\b"
+)
+_ON_A_SYSTEM = re.compile(
+    rf"\b(?:on|for|under) (?:the )?(?:other )?{_A_SYSTEM}"
+    rf"|\bin {_A_SYSTEM}[\w ,]* in Google Chrome\b",
+    re.IGNORECASE,
+)
+# "Foxit Reader before 10.1.1 (and before 4.1.1 on macOS)" is about Windows too.
+_AND_ANOTHER = re.compile(r"\(and [^)]*\)")
+_FOR_ALL = re.compile(r"\b(?:Windows|win32|desktop|all platforms|cross-platform)\b", re.IGNORECASE)
 # "Versions before PostgreSQL 18 are unaffected."
 _UNAFFECTED_BEFORE = re.compile(
     r"\b[Vv]ersions? (?:before|prior to) (?:[A-Za-z]+ )?([0-9]+(?:\.[0-9]+)*) (?:are|is) "
@@ -517,6 +581,19 @@ _PROCESSOR = re.compile(
     r"(?! Windows)",
     re.IGNORECASE,
 )
+
+
+_OTHER_KIND = r"\b(?:64-bit|x64|x86[-_]64)\b"
+
+
+def _both_kinds(text: str, found: str) -> bool:
+    """Whether a text that names 32-bit builds gives the flaw to the 64-bit ones too."""
+    return (
+        "32-bit" in found
+        and re.search(_OTHER_KIND, text) is not None
+        and not re.search(rf"{_OTHER_KIND}[^.;]{{0,80}}\b(?:not|un)[ -]?(?:affected|vuln)", text)
+        and not re.search(r"\bonly (?:on |in |affects )?32-bit", text)
+    )
 
 
 # -- Mozilla --------------------------------------------------------------------------------
@@ -563,7 +640,7 @@ class _Mozilla(_Case):
 
     def _judge(self) -> Verdict:
         nvd = self._here(self.nvd)
-        if self.flaw.elsewhere or (self.nvd and not nvd):
+        if self.flaw.elsewhere or (self.nvd and not nvd and self.flaw.names_a_system):
             return _NO
         vendor = _mozilla_fixes(self.vendor)
         named = [span for span in nvd if span.end]
@@ -639,6 +716,8 @@ class _Mozilla(_Case):
 
     def _doubt(self) -> Why | None:
         why = _Case._doubt(self)
+        if why is None and self.nvd and not self._here(self.nvd):
+            return Why.ANOTHER_SYSTEM
         if why is None and self.flaw.names_a_system:
             text = self.flaw.record.description
             if not re.search(r"\bWindows\b|\bdesktop\b", text):

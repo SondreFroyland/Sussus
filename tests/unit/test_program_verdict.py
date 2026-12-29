@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,14 @@ from sussus.matching.program_verdict import (
     judge,
     judge_all,
 )
-from sussus.matching.windows_programs import PROGRAMS, Entry, at, installed, recognise
+from sussus.matching.windows_programs import (
+    PROGRAMS,
+    Entry,
+    Program,
+    at,
+    installed,
+    recognise,
+)
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import Affected, CveRecord, EolProduct, EolRelease
 
@@ -47,9 +55,15 @@ def program_lines(name: str) -> EolProduct:
         name,
         releases=tuple(
             EolRelease(
-                line, release_date=begun, eol_from=end, eoes_from=paid, latest=latest, lts=lts
+                line,
+                release_date=begun,
+                eol_from=end,
+                eoes_from=paid,
+                latest=latest,
+                lts=lts,
+                eoas_from=active[0] if active else "",
             )
-            for line, begun, end, paid, latest, lts in LINES[name]
+            for line, begun, end, paid, latest, lts, *active in LINES[name]
         ),
     )
 
@@ -332,3 +346,153 @@ def test_a_withdrawn_cve_is_left_out(programs: Programs) -> None:
     with programs.db.transaction():
         programs.db.upsert_cves("cvelist", [CveRecord("CVE-2026-1000", state="REJECTED")])
     assert load(programs.db, data.program).flaws == ()
+
+
+@pytest.mark.parametrize(
+    ("key", "version", "text", "answer"),
+    [
+        (
+            "nodejs",
+            "18.3.0",
+            "A vulnerability exists on Node.js on linux in versions of 18.x",
+            "no",
+        ),
+        ("libreoffice", "26.2.4", "On Linux and other Unix-like systems, LibreOffice can", "no"),
+        ("mongodb", "7.0.14", "MongoDB Server must be running on Linux Operating Systems", "no"),
+        ("mariadb", "11.8.8", "MariaDB RPM packages created the mysql account", "no"),
+        (
+            "chrome",
+            "146.0.7000.1",
+            "Use after free in iOS in Google Chrome prior to 147",
+            "possible",
+        ),
+        ("python", "3.10.8", "When running on Solaris, Python lets local users", "possible"),
+        # Not only there, or about another program there.
+        ("python", "3.10.8", "On Linux, and on Windows, Python lets local users", "hit"),
+        ("foxit-reader", "10.1.0", "Before 10.1.1 (and before 4.1.1 on macOS)", "hit"),
+        ("virtualbox", "7.0.14", "The KVM subsystem in the Linux kernel, and VirtualBox,", "hit"),
+    ],
+)
+def test_the_text_gives_a_flaw_to_another_system(
+    programs: Programs, key: str, version: str, text: str, answer: str
+) -> None:
+    program = next(p for p in PROGRAMS if p.key == key)
+    found = programs.judge(key, version, text=text, rows=[nvd(program.names[0], end_excl="999")])
+    assert found.answer == ANSWER[answer]
+
+
+def test_a_start_that_only_the_text_has(programs: Programs) -> None:
+    """Node.js 24.17 was out before what the flaw is in."""
+    node = "nodejs:node.js"
+    row = cna(node, start_incl="24.0.0", end_excl="24.22.3")
+    texts = [
+        "This affects Node.js 26.x (since 26.9.0) and 24.x (since 24.22.0).",
+        "From 24.22.0 until 24.22.3, Node.js can",
+        "Starting in version 24.22.0, Node.js",
+        "The flaw was introduced since 24.22.0",
+    ]
+    for text in texts:
+        older = programs.judge("nodejs", "24.17.0", text=text, rows=[row])
+        assert (older.answer, older.why) == ("possible", Why.DISAGREE), text
+        assert programs.judge("nodejs", "24.22.1", text=text, rows=[row]).answer == "affected"
+    for text in ("Starting with 24.22.0, Node.js no longer does.", "Generated since 24.22.0."):
+        assert programs.judge("nodejs", "24.17.0", text=text, rows=[row]).answer == "affected"
+
+
+def test_the_vendor_says_everything_before_and_nvd_starts_later(programs: Programs) -> None:
+    """OpenVPN 2.5.10 and CVE-2024-5594: nobody knows, so it is not a silent no."""
+    vpn = "openvpn:openvpn"
+    rows = [
+        nvd(vpn, start_incl="2.6.0", end_excl="2.6.11"),
+        cna(vpn, start_incl="0", end_excl="2.6.11"),
+    ]
+    found = programs.judge("openvpn", "2.5.10", published="2025-01-06", rows=rows)
+    assert (found.answer, found.why) == ("not_settled", Why.DISAGREE)
+    rows[1] = cna(vpn, end_excl="2.6.11")  # without the vendor's own "0"
+    found = programs.judge("openvpn", "2.5.10", published="2025-01-06", rows=rows)
+    assert found.answer == "not_affected"
+
+
+def test_the_build_in_a_text_is_part_of_the_version(programs: Programs) -> None:
+    magick = "imagemagick:imagemagick"
+    data = programs.data(
+        "imagemagick",
+        {
+            "text": "ImageMagick is free. This vulnerability is fixed in 7.1.2-21.",
+            "rows": [nvd(magick, start_incl="7.0.0-0", end_excl="7.1.2-21")],
+        },
+        {"text": "ImageMagick 7.0.1-7.0.5", "rows": [nvd(magick, end_incl="7.0.5-0")]},
+    )
+    assert data.flaws[0].fixed == ("7.1.2.21",)
+    git = programs.data(
+        "git",
+        {
+            "text": "Git before 2.53.0.windows.3, 2.10.x before 2.10.5",
+            "rows": [nvd("git-scm:git", end_excl="2.53.0.windows.3")],
+        },
+    )
+    assert git.flaws[0].fixed == ("2.53.0.3", "2.10.5.1")
+
+
+def test_another_product_under_the_same_name_is_left_out(programs: Programs) -> None:
+    mysql = nvd("oracle:mysql", start_incl="8.0.0", end_incl="8.0.27")
+    for product, answer in (("MySQL Cluster", "no"), ("MySQL Server, MySQL Cluster", "hit")):
+        text = f"Vulnerability in the {product} product of Oracle MySQL (component: Cluster)."
+        found = programs.judge("mysql", "8.0.20", text=text, rows=[mysql])
+        assert found.answer == ANSWER[answer]
+
+
+def test_acrobats_two_tracks_and_cisas_rows(programs: Programs) -> None:
+    acrobat = "adobe:acrobat_reader"
+    rows = [
+        nvd(acrobat, start_incl="24.002.20964", end_excl="24.002.21005"),
+        cna(acrobat, start_incl="0", end_incl="24.001.30123"),
+        {**cna(acrobat, start_incl="0", end_incl="24.002.20991"), "source": "adp:CISA-ADP"},
+    ]
+    found = programs.judge("acrobat", "21.001.20135", rows=rows)
+    assert (found.answer, found.source) == ("possible", "cisa")
+    assert programs.judge("acrobat", "24.002.21005", rows=rows).answer == "not_affected"
+
+
+HOSTILE: list[dict[str, Any]] = [
+    {"rows": [cna("mozilla:firefox", version="9.9." + "9" * 200 + ".x")]},
+    {"rows": [cna("mozilla:firefox", start_incl="1", end_excl="9." * 60 + "9" * 90 + ".*")]},
+    {"rows": [cna("mozilla:firefox", version="9" * 256)]},
+    {"rows": [nvd("mozilla:firefox", version="9" * 256)]},
+    {"text": f"Firefox 7.{'1' * 5000} all versions", "rows": [nvd("mozilla:firefox")]},
+    {"text": "Firefox before " + "1.1, " * 3000, "rows": [nvd("mozilla:firefox")]},
+    {"text": "on Linux " * 1700, "rows": [nvd("mozilla:firefox", end_excl="1" * 4000)]},
+]
+
+
+@pytest.mark.parametrize("program", PROGRAMS, ids=lambda program: program.key)
+def test_a_record_that_nobody_foresaw_costs_itself_only(
+    programs: Programs, program: Program
+) -> None:
+    """Anybody with a CVE to give out can write one."""
+    good = {"rows": [nvd(program.names[0], end_excl="2.99")]}
+    names = program.names[0]
+    bad = [
+        {
+            "text": flaw.get("text", "").replace("Firefox", program.name),
+            "rows": [
+                {**row, "vendor": names.partition(":")[0], "product": names.partition(":")[2]}
+                for row in flaw["rows"]
+            ],
+        }
+        for flaw in HOSTILE
+    ]
+    began = time.perf_counter()
+    data = programs.data(program.key, *bad, good)
+    if program.ours("2.99"):
+        assert f"CVE-2026-{1000 + len(bad)}" in {flaw.cve_id for flaw in data.flaws}
+    judge_all(data, at(program, "2.5.1"), TODAY)
+    assert time.perf_counter() - began < 2
+
+
+def test_a_record_with_thousands_of_rows_takes_no_time(programs: Programs) -> None:
+    rows = [cna(TOMCAT, start_incl="1.0", end_excl=f"{40 + n}.{n}.{n}") for n in range(4000)]
+    data = programs.data("tomcat", {"rows": rows})
+    began = time.perf_counter()
+    assert judge(data, at(data.program, "9.0.50"), data.flaws[0]).answer in ("affected", "possible")
+    assert time.perf_counter() - began < 1

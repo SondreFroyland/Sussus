@@ -113,6 +113,16 @@ class WebReduced:
 
 
 @dataclass(frozen=True, slots=True)
+class Baseline:
+    """What the list of actions needs of the scan that the report compares with, beside its
+    findings, which are in ``ReportData.diff``."""
+
+    hosts: list[Host]
+    ssh_hosts: list[dict[str, Any]]
+    components: list[ComponentSeen]
+
+
+@dataclass(frozen=True, slots=True)
 class ReportData:
     lang: Lang
     generated_at: datetime
@@ -134,9 +144,12 @@ class ReportData:
     check_runs: list[CheckRun]
     tasks: list[TaskRecord]
     diff: DiffResult | None = None  # set when the report compares with a baseline scan
+    baseline: Baseline | None = None  # set together with ``diff``
     # Check name in the report's language per plugin id, for findings this scan
     # lacks (a baseline's closed findings).
     check_names: Mapping[str, str] = field(default_factory=dict)
+    # The checks of one web program each (``PluginMeta.program``).
+    program_checks: frozenset[str] = frozenset()
     # One summary per web target the scan finished (store.web_targets).
     web_targets: list[dict[str, Any]] = field(default_factory=list)
     # One record per host the SSH stage handled (store.ssh_hosts), logged in or not.
@@ -178,6 +191,12 @@ class ReportData:
         return [*self.findings, *self.suppressed]
 
 
+def shown_at(host: str, port: int | None, proto: str) -> str:
+    """ "192.0.2.5:443/tcp", "[2001:db8::1]:53/udp", "192.0.2.5/tcp"."""
+    shown = f"[{host}]" if ":" in host and port is not None else host
+    return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
+
+
 PRODUCT_PLUGIN_ID = "web-product"
 _PRODUCT_TITLE = " recognised"
 
@@ -217,6 +236,10 @@ def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, 
 def _texts_name(meta: PluginMeta, lang: Lang) -> str:
     text = meta.translations.get(lang) if lang != "en" else None
     return meta.name if text is None else text.name
+
+
+def _baseline(store: EngagementStore, scan_id: str) -> Baseline:
+    return Baseline(store.hosts(scan_id), store.ssh_hosts(scan_id), store.components(scan_id))
 
 
 def _ssh_not_run(
@@ -376,8 +399,10 @@ def _gather(
         check_runs=runs,
         tasks=tasks,
         diff=diff,
+        baseline=None if diff is None else _baseline(store, diff.old.id),
         check_names={k: texts[lang].name for k, texts in SETTINGS_TEXTS.items() if lang in texts}
         | {key: _texts_name(meta, lang) for key, meta in plugins.items()},
+        program_checks=frozenset(key for key, meta in plugins.items() if meta.program),
         web_targets=store.web_targets(scan_id),
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,

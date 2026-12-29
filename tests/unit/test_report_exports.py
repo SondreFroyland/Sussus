@@ -187,6 +187,7 @@ class TestJson:
             "scan",
             "summary",
             "hosts",
+            "action_list",
             "findings",
             "suppressed",
             "programs",

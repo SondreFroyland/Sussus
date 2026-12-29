@@ -1,0 +1,1075 @@
+"""The report's list of what to do (docs/report-action-list.md)."""
+
+from __future__ import annotations
+
+import csv
+import dataclasses
+import io
+import json
+import random
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sussus.discovery.models import Host, Service
+from sussus.findings.models import Confidence, Evidence, Finding, Matched, Severity
+from sussus.plugins.loader import load_plugins
+from sussus.report.actions import (
+    FIXED,
+    ONLY_SEEN,
+    Action,
+    ActionList,
+    Group,
+    actions_record,
+    build_actions,
+    finding_ids,
+)
+from sussus.report.diff import Change, ScanSnapshot, diff_scans
+from sussus.report.exports import ACTIONS_CSV_HEADER, report_to_dict, to_actions_csv, to_csv
+from sussus.report.html import render_html
+from sussus.report.i18n import CATALOGUES
+from sussus.report.model import Lang, ReportData, build_report
+from sussus.report.since import SinceScan
+from sussus.ssh.checks import CONFIG_PLUGIN_IDS
+from sussus.ssh.inventory import CommandRun, SshHostResult
+from sussus.ssh.parse import Kernel, OsRelease, Package
+from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
+from sussus.store.db import EngagementStore, TriageRecord
+from sussus.watch.compare import Found, Told
+from sussus.watch.steps import Doubt, Item, Step
+from sussus.web.checks import page_check_metas
+from sussus.web.dom import DOM_META
+from sussus.web.intrusive import intrusive_metas
+from sussus.web.probes import probe_metas
+from sussus.web.submit import form_metas
+
+NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+ONE, TWO, THREE = "10.20.0.9", "10.20.0.11", "10.20.0.12"
+PLUGINS = {p.meta.id: p.meta for p in load_plugins()}
+WEB = (
+    page_check_metas() | probe_metas() | intrusive_metas() | form_metas() | {DOM_META.id: DOM_META}
+)
+
+PACKAGE = "ssh-package-update"
+REBOOT = "kernel-reboot-pending"
+MATCH = "cve-version-match"
+EOL = "software-eol"
+OUTDATED = "windows-program-outdated"
+NO_UPDATE = "windows-program-no-update"
+PROGRAM_EOL = "windows-program-eol"
+
+
+def found(plugin_id: str, host: str = ONE, **values: Any) -> Finding:
+    port = values.pop("port", None)
+    title = values.pop("title", plugin_id)
+    values.setdefault("severity", Severity.MEDIUM)
+    values.setdefault("confidence", Confidence.CONFIRMED)
+    told_apart = f"{title}{values.get('component')}{values.get('web_target')}{values.get('cve')}"
+    return Finding(
+        id=Finding.new_id(host, values.get("proto", "tcp"), port, plugin_id, told_apart),
+        host=host,
+        port=port,
+        plugin_id=plugin_id,
+        title=title,
+        severity_source="plugin",
+        evidence=Evidence(summary="seen"),
+        first_seen=NOW,
+        last_seen=NOW,
+        **values,
+    )
+
+
+def package(name: str, host: str = ONE, fixed: str = "2", **values: Any) -> Finding:
+    title = f"Security updates missing: {name} (installed 1, fixed in {fixed})"
+    return found(PACKAGE, host, title=title, via="ssh:dpkg", **values)
+
+
+def reboot(host: str = ONE, installed: str = "3", **values: Any) -> Finding:
+    title = f"Reboot pending: kernel {installed} installed, 1 running"
+    values.setdefault("severity", Severity.LOW)
+    return found(REBOOT, host, title=title, via="ssh:dpkg", **values)
+
+
+def version_match(
+    component: str, name: str, version: str, clean: str = "", host: str = ONE, **values: Any
+) -> Finding:
+    values.setdefault("confidence", Confidence.PROBABLE)
+    return found(
+        MATCH,
+        host,
+        title=f"CVE-2026-1 in {name} {version}",
+        component=component,
+        matched=Matched(name=name, version=version, clean_version=clean),
+        **values,
+    )
+
+
+def program(
+    plugin_id: str, component: str, title: str, remediation: str = "", host: str = ONE, **v: Any
+) -> Finding:
+    return found(
+        plugin_id,
+        host,
+        title=title,
+        remediation=remediation,
+        component=f"installed:{component}",
+        via="ssh:windows",
+        **v,
+    )
+
+
+def linux(
+    host: str = ONE,
+    packages: Sequence[Package] = (),
+    *,
+    fmt: str = "dpkg",
+    release: str = "ubuntu:24.04",
+    data: bool = True,
+    **matching: Any,
+) -> dict[str, Any]:
+    login = SshHostResult(
+        host,
+        "ok",
+        os=OsRelease("ubuntu", "24.04", "noble", (), "Ubuntu 24.04.4 LTS"),
+        kernel=Kernel("Linux", "6.8.0-1-generic", "x86_64"),
+        package_format=fmt,  # type: ignore[arg-type]
+        packages=list(packages),
+        commands=[CommandRun("os-release", 0, 200), CommandRun(fmt, 0, 9000)],
+    )
+    told = {"release": release, "data": data, "kernel_source": "linux", **matching}
+    return login.record() | {"matching": told}
+
+
+def windows(
+    host: str = ONE,
+    judged: Iterable[Mapping[str, Any]] = (),
+    *,
+    build: int = 20348,
+    updates: bool = True,
+) -> dict[str, Any]:
+    return {
+        "host": host,
+        "port": 22,
+        "status": "ok",
+        "platform": "windows",
+        "windows": {"build": build},
+        "matching": {
+            "release": "windows:server-2022",
+            "data": True,
+            "updates": {"checked": updates},
+            "programs": {"checked": True, "judged": list(judged)},
+        },
+    }
+
+
+class Lab:
+    """Scans of a made-up network, and their reports."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.store = EngagementStore(tmp_path / "e.sqlite")
+
+    def scan(
+        self,
+        findings: Iterable[Finding],
+        ssh: Iterable[dict[str, Any]] = (),
+        hosts: Iterable[Host] = (),
+    ) -> str:
+        scan = self.store.create_scan(
+            engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="nmap"
+        )
+        items, records = list(findings), list(ssh)
+        given = {host.address: host for host in hosts}
+        for address in {f.host for f in items} | {str(r["host"]) for r in records} | set(given):
+            self.store.save_host(scan, given.get(address, Host(address=address)))
+        for record in records:
+            self.store.save_ssh_host(scan, str(record["host"]), record)
+        self.store.save_findings(scan, items)
+        self.store.set_scan_status(scan, "completed")
+        return scan
+
+    def report(self, scan: str, lang: Lang = "en", old: str | None = None) -> ReportData:
+        compared = None
+        if old is not None:
+            before = ScanSnapshot.from_store(self.store, old)
+            compared = diff_scans(before, ScanSnapshot.from_store(self.store, scan))
+        return build_report(self.store, scan, lang=lang, plugins=PLUGINS, now=NOW, diff=compared)
+
+    def actions(
+        self,
+        findings: Iterable[Finding],
+        ssh: Iterable[dict[str, Any]] = (),
+        hosts: Iterable[Host] = (),
+        lang: Lang = "en",
+    ) -> ActionList:
+        return build_actions(self.report(self.scan(findings, ssh, hosts), lang))
+
+
+@pytest.fixture
+def lab(tmp_path: Path) -> Iterable[Lab]:
+    made = Lab(tmp_path)
+    yield made
+    made.store.close()
+
+
+def rows(actions: ActionList) -> dict[str, list[tuple[str, str]]]:
+    """What each action tells which host: key -> (host, advice)."""
+    return {
+        a.key: [(row.host, group.advice) for group in a.groups for row in group.hosts]
+        for a in actions.actions
+    }
+
+
+def only(actions: ActionList) -> tuple[Action, Group]:
+    """The one action, with its one group."""
+    (action,) = actions.actions
+    (group,) = action.groups
+    return action, group
+
+
+def handled(actions: ActionList) -> list[str]:
+    """Every finding id that has a place, as often as it has one."""
+    return [
+        *(i for action in actions.actions for i in finding_ids(action)),
+        *(i for q in actions.questions for place in q.places for i in place.finding_ids),
+        *(item.finding.id for item in actions.seen),
+    ]
+
+
+# -- every finding has one place --------------------------------------------------------------
+
+OTHERS = (
+    package("openssl"),
+    reboot(),
+    found("ssh-package-no-update", title="Exploited, no update yet: vim (installed 1)"),
+    found(
+        "ssh-package-upstream-fix",
+        title="Fixed by Red Hat, not in Rocky Linux's advisories: gmp (installed 1, Red Hat"
+        " fixed in 2)",
+    ),
+    found("os-eol", title="Ubuntu 18.04 is end-of-life"),
+    found("windows-eol", title="Windows Server 2012 R2 is end-of-life"),
+    found("windows-kev", port=445, title="CVE-2020-1472 may apply"),
+    found("windows-kev-other", port=445),
+    found("windows-update-missing", remediation="Install KB5078766 or a later one."),
+    found("windows-dotnet-missing", remediation="Install KB5078999."),
+    found("windows-openssh-outdated", port=22),
+    version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=80),
+    found(EOL, port=80, component="php:php", title="PHP 7.4 is end-of-life"),
+    program(OUTDATED, "putty", "PuTTY 0.70: 9 known flaws (update to 0.83)"),
+    program(NO_UPDATE, "7-zip", "7-Zip 20.0: 1 known flaw, no update yet"),
+    program(PROGRAM_EOL, "java/8", "Java 8 is out of support"),
+    *(found(plugin_id) for plugin_id in (*CONFIG_PLUGIN_IDS, *SETTINGS_PLUGIN_IDS)),
+)
+
+
+@pytest.mark.parametrize("severity", [Severity.HIGH, Severity.INFO])
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_every_check_has_one_place_and_a_name(lab: Lab, lang: Lang, severity: Severity) -> None:
+    checks = [
+        found(meta.id, port=8000 + n, severity=severity, remediation=meta.remediation)
+        for n, meta in enumerate((PLUGINS | WEB).values())
+    ]
+    findings = [*checks, *(f for f in OTHERS if f.plugin_id not in PLUGINS)]
+    actions = lab.actions(findings, lang=lang)
+    assert sorted(handled(actions)) == sorted(f.id for f in findings)
+
+    named = [action.name for action in actions.actions]
+    assert len(set(named)) == len(named), "two rows with one name"
+    for action in actions.actions:
+        assert action.name and action.name not in PLUGINS and "{" not in action.name
+        assert all(group.advice for group in action.groups), action.key
+    # No check has English text in a Norwegian report, whatever its row.
+    english = {meta.remediation for meta in (PLUGINS | WEB).values() if meta.remediation}
+    if lang == "nb":
+        said = {group.advice for action in actions.actions for group in action.groups}
+        assert not said & english
+
+
+def test_the_rows_that_ask_for_nothing_are_known_by_name(lab: Lab) -> None:
+    findings = [found(plugin_id, port=80, severity=Severity.INFO) for plugin_id in ONLY_SEEN]
+    actions = lab.actions(findings)
+    assert not actions.actions and not actions.questions
+    assert {item.finding.plugin_id for item in actions.seen} == ONLY_SEEN
+    assert PLUGINS.keys() >= ONLY_SEEN, "a check was renamed"
+    # The others that say what was seen are about a program, and are asked about or fixed.
+    page = render_html(lab.report(lab.scan(findings)))
+    assert "No open finding asks for anything to be done." in page
+    assert "does not mean that the network is safe" in page
+
+
+def test_an_open_door_can_be_meant_but_not_an_unfinished_set_up(lab: Lab) -> None:
+    asks = next(k for k, m in PLUGINS.items() if m.program and k != "portainer-setup-locked")
+    question, locked = (
+        found(asks, port=3000, severity=Severity.INFO),
+        found("portainer-setup-locked", port=9443, severity=Severity.INFO),
+    )
+    weak = found(asks, TWO, port=3000, severity=Severity.HIGH)
+    actions = lab.actions([question, locked, weak])
+    (one,) = actions.questions
+    assert [p.finding_ids for p in one.places] == [(question.id,)]
+    assert rows(actions).keys() == {"check:portainer-setup-locked", f"check:{asks}"}
+    page = render_html(lab.report(lab.scan([question])))
+    assert "Is this meant?" in page and question.id in page
+    assert "sussus triage accept engagement.yaml FINDING_ID" in page
+
+
+# -- packages of a distribution ---------------------------------------------------------------
+
+
+def test_one_command_for_all_the_packages_of_a_host(lab: Lab) -> None:
+    findings = [package(f"p{n}", host) for host in (ONE, TWO) for n in range(30)]
+    records = [linux(ONE), linux(TWO, fmt="rpm", release="rocky:9")]
+    (action,) = lab.actions(findings, records).actions
+    assert action.name == "Install the package updates"
+    told = {group.hosts[0].host: group for group in action.groups}
+    assert told[ONE].command == "apt-get update && apt-get upgrade --with-new-pkgs"
+    assert told[TWO].command == "dnf upgrade --security"
+    assert "kept back" in " ".join(told[ONE].notes) and not told[TWO].notes
+    assert "restart" not in told[ONE].advice
+    assert len(told[ONE].hosts[0].finding_ids) == 30
+
+
+def test_a_new_kernel_takes_a_restart(lab: Lab) -> None:
+    _, group = only(lab.actions([package("vim"), package("linux")], [linux()]))
+    assert "restart the host afterwards" in group.advice
+
+
+@pytest.mark.parametrize(
+    ("others", "restart_only"),
+    [
+        ([], True),
+        ([package("linux", fixed="3")], True),  # judged by the kernel that runs
+        ([package("linux", fixed="4")], False),  # what is installed is too old as well
+        ([package("linux", fixed="3"), package("vim")], False),
+    ],
+)
+def test_restart_only(lab: Lab, others: list[Finding], restart_only: bool) -> None:
+    pending = reboot(kev=False)
+    _, group = only(lab.actions([pending, *others], [linux()]))
+    assert bool(group.command) is not restart_only
+    assert "restart" in group.advice.lower()
+    if restart_only:  # the restart is Low, but the packages have no rating yet
+        assert group.hosts[0].places[0].finding_ids[0] == pending.id
+
+
+def test_a_restart_with_the_epoch_of_an_rpm(lab: Lab) -> None:
+    record = linux(fmt="rpm", release="rocky:9", kernel_source="kernel")
+    findings = [package("kernel", fixed="5.14.0-611.el9"), reboot(installed="0:5.14.0-611.el9")]
+    _, group = only(lab.actions(findings, [record]))
+    assert group.advice.startswith("Restart the host.")
+
+
+def test_a_linux_out_of_support_has_the_command_and_the_project(lab: Lab) -> None:
+    ended = found("os-eol", title="Ubuntu 18.04 is end-of-life", severity=Severity.HIGH)
+    actions = lab.actions([package("vim"), ended], [linux()])
+    told = {a.key: a.groups[0] for a in actions.actions}
+    assert "its package sources may have to be changed first" in " ".join(told["packages"].notes)
+    assert told["os"].kind == "move" and told["os"].hosts[0].about == "Ubuntu 18.04"
+
+
+def test_packages_without_an_update_are_named(lab: Lab) -> None:
+    none = [
+        found("ssh-package-no-update", title=f"Exploited, no update yet: {n} (installed 1)")
+        for n in ("vim", "curl", "xz-utils", "bzip2", "tar")
+    ]
+    _, group = only(lab.actions(none, [linux()]))
+    assert group.kind == "follow" and group.hosts[0].about.endswith("and 2 more")
+
+
+OPENSSH = Service(
+    port=22, name="ssh", product="OpenSSH", version="9.6p1 Ubuntu 3ubuntu13", extra_info="Ubuntu"
+)
+
+
+def server_package(version: str) -> Package:
+    return Package("openssh-server", version, "amd64", "openssh", version)
+
+
+def openssh(**values: Any) -> Finding:
+    return version_match(
+        "openbsd:openssh", "OpenSSH", "9.6p1", "10.7", port=22, severity=Severity.HIGH, **values
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        (None, "packages"),
+        (linux(data=False), "packages"),
+        (linux(packages=[server_package("1:9.6p1-3ubuntu13")]), ""),
+        # In a container: the package is another version.
+        (
+            linux(packages=[server_package("1:9.2p1-3ubuntu1")]),
+            "program:openbsd:openssh",
+        ),
+        # Nobody's advisories name it.
+        (
+            linux(
+                packages=[server_package("1:9.6p1-3ubuntu13")],
+                unchecked_sources=["openssh", "openssh-server"],
+            ),
+            "program:openbsd:openssh",
+        ),
+    ],
+)
+def test_a_distributions_package_is_never_told_to_get_a_new_number(
+    lab: Lab, record: dict[str, Any] | None, expected: str
+) -> None:
+    host = Host(address=ONE, services=(OPENSSH,))
+    actions = lab.actions([openssh()], [record] if record else [], [host])
+    if not expected:
+        assert not actions.actions and len(actions.seen) == 1
+        return
+    action, group = only(actions)
+    assert action.key == expected
+    if expected == "packages":
+        assert not group.command
+        assert group.advice.startswith("Check that the distribution's updates are installed.")
+
+
+def test_after_the_end_of_support_nobody_keeps_the_package(lab: Lab) -> None:
+    record = linux(packages=[server_package("1:9.6p1-3ubuntu13")])
+    ended = found("os-eol", title="Ubuntu 24.04 is end-of-life")
+    host = Host(address=ONE, services=(OPENSSH,))
+    action, _ = only(lab.actions([openssh(), ended], [record], [host]))
+    assert action.key == "os" and len(finding_ids(action)) == 2
+
+
+# -- Windows ----------------------------------------------------------------------------------
+
+LACKS = found("windows-update-missing", remediation="Install KB5078766, or a later one.")
+WAITS = found("windows-update-missing", remediation="An update waits for a restart: do that.")
+DOTNET = found("windows-dotnet-missing", remediation="Install KB5078999, or a later one.")
+GUESS = found("windows-kev", port=445, confidence=Confidence.POSSIBLE, kev=True)
+ETERNAL = found("smb-ms17-010", port=445, severity=Severity.CRITICAL, kev=True)
+WINDOWS_EOL = found("windows-eol", title="Windows Server 2012 R2 is end-of-life")
+
+
+@pytest.mark.parametrize(
+    ("findings", "record", "advice"),
+    [
+        ([LACKS, DOTNET, ETERNAL], windows(), "at least KB5078766 and KB5078999, and restart."),
+        ([WAITS], windows(), "Restart the host: an update is installed and waits for it."),
+        ([WAITS, DOTNET], windows(), "at least KB5078999"),
+        ([WAITS, ETERNAL], windows(), "Install the current Windows updates, and restart."),
+        ([GUESS], None, "It cannot be seen from the network."),
+        ([GUESS], windows(updates=False), "It cannot be seen from the network."),
+        ([GUESS], windows(), "The updates alone do not settle this"),
+        ([ETERNAL], None, "Install the current Windows updates, and restart."),
+        ([ETERNAL, WINDOWS_EOL], None, "Support for this Windows has ended."),
+    ],
+)
+def test_windows_updates(
+    lab: Lab, findings: list[Finding], record: dict[str, Any] | None, advice: str
+) -> None:
+    actions = lab.actions(findings, [record] if record else [])
+    (action,) = [a for a in actions.actions if a.key == "windows-updates"]
+    (group,) = action.groups
+    assert advice in group.advice
+    assert group.check_first is (findings == [GUESS])
+    assert len(group.hosts[0].places) == 1 and group.hosts[0].places[0].label == ONE
+
+
+def test_the_openssh_that_windows_updates_and_the_one_that_it_does_not(lab: Lab) -> None:
+    said = "Install the current Windows updates, and restart the host."
+    replaced = "A server from the port (github.com/PowerShell/Win32-OpenSSH) is not updated."
+    own = found("windows-openssh-outdated", ONE, port=22, remediation=said)
+    other = found("windows-openssh-outdated", TWO, port=22, remediation=replaced)
+    either = found(
+        "windows-openssh-outdated",
+        THREE,
+        port=22,
+        remediation=f"{said} {replaced}",
+        confidence=Confidence.POSSIBLE,
+    )
+    told = rows(lab.actions([own, other, either], [windows(ONE), windows(TWO)]))
+    assert [host for host, _ in told["windows-updates"]] == [ONE]
+    assert dict(told["program:openssh-windows"])[TWO].startswith("Install the newest release from")
+    assert "10.20.0.12" in dict(told["program:openssh-windows"])
+
+
+def test_one_setting_that_the_network_and_the_login_showed(lab: Lab) -> None:
+    network = found("smbv1-enabled", port=445, remediation="Turn it off somehow.")
+    login = found(
+        "windows-smb1-on",
+        title="SMBv1 server is turned on",
+        via="ssh:windows",
+        remediation="Set-SmbServerConfiguration",
+    )
+    elsewhere = found("smbv1-enabled", TWO, port=445, remediation="Turn it off somehow.")
+    (action,) = lab.actions([network, login, elsewhere]).actions
+    assert (action.key, action.name) == ("check:windows-smb1-on", "SMBv1 server is turned on")
+    told = {row.host: group.advice for group in action.groups for row in group.hosts}
+    assert told[TWO] != told[ONE] and "Set-SmbServerConfiguration" not in told[TWO]
+    assert len(told) == 2 and sum(len(g.hosts) for g in action.groups) == 2
+
+
+# -- programs ---------------------------------------------------------------------------------
+
+
+def judged(program_id: str, line: str, version: str, **values: Any) -> dict[str, Any]:
+    return {"program": program_id, "line": line, "versions": [version], **values}
+
+
+def test_the_list_decides_when_the_port_shows_the_same_program(lab: Lab) -> None:
+    listed = program(OUTDATED, "tomcat/9.0", "Apache Tomcat 9.0.30: 40 flaws (update to 9.0.125)")
+    port = version_match("apache:tomcat", "Apache Tomcat", "9.0.30", "> 11.0.29", port=8080)
+    ports = {"8080": {"version": "9.0.30", "listed": True}}
+    record = windows(judged=[judged("tomcat", "9.0", "9.0.30", ports=ports)])
+    action, group = only(lab.actions([listed, port], [record]))
+    assert (action.key, action.name) == ("program:tomcat", "Update Apache Tomcat")
+    assert group.advice == "Update to 9.0.125 or later."
+    assert [p.label for p in group.hosts[0].places] == [ONE, f"{ONE}:8080"]
+
+
+def test_a_port_with_another_version_has_its_own_advice(lab: Lab) -> None:
+    listed = program(OUTDATED, "tomcat/9.0", "Apache Tomcat 9.0.30: 40 flaws (update to 9.0.125)")
+    port = version_match("apache:tomcat", "Apache Tomcat", "10.1.1", "10.1.60", port=8080)
+    ports = {"8080": {"version": "10.1.1", "listed": False}}
+    record = windows(judged=[judged("tomcat", "9.0", "9.0.30", ports=ports)])
+    (action,) = lab.actions([listed, port], [record]).actions
+    assert {g.advice for g in action.groups} == {
+        "Update to 9.0.125 or later.",
+        "Update to 10.1.60 or later.",
+    }
+
+
+JAVA_FIX = program(OUTDATED, "java/17", "Java (JDK) 17.0.9: 30 flaws (update to 17.0.21.1)")
+JAVA_EOL = program(
+    PROGRAM_EOL,
+    "java/17",
+    "Java 17 is out of support",
+    "Upgrade to Java (JDK) 21 or later, or remove the program.",
+    severity=Severity.HIGH,
+)
+
+
+def test_this_weeks_fix_and_then_the_project(lab: Lab) -> None:
+    (action,) = lab.actions([JAVA_FIX, JAVA_EOL], [windows()]).actions
+    assert [(g.kind, g.advice) for g in action.groups] == [
+        ("update", "Update to 17.0.21.1 or later."),
+        ("move", "Move on to 21 or later. This version gets no more security updates."),
+    ]
+    assert action.name == "Update Java (JDK)"
+
+
+def test_a_fix_on_a_supported_line_leaves_no_project(lab: Lab) -> None:
+    fix = program(OUTDATED, "postgresql/14", "PostgreSQL 14.10: 9 flaws (update to 15.20)")
+    ended = program(
+        PROGRAM_EOL,
+        "postgresql/14",
+        "PostgreSQL 14 is out of support",
+        "Upgrade to PostgreSQL 15 or later, or remove the program.",
+    )
+    _, group = only(lab.actions([fix, ended], [windows()]))
+    assert group.advice == "Update to 15.20 or later."
+    assert len(group.hosts[0].finding_ids) == 2
+
+
+def test_two_versions_of_one_program_say_which_is_which(lab: Lab) -> None:
+    findings = [
+        program(OUTDATED, "sql-server/2019 GDR", "SQL Server 2019: 9 (update to 15.0.2220.5)"),
+        program(OUTDATED, "sql-server/2022 CU", "SQL Server 2022: 9 (update to 16.0.4335.5)"),
+    ]
+    (action,) = lab.actions(findings, [windows()]).actions
+    assert {(g.advice, g.hosts[0].about) for g in action.groups} == {
+        ("Update to 15.0.2220.5 or later.", "2019 GDR"),
+        ("Update to 16.0.4335.5 or later.", "2022 CU"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("one", "advice"),
+    [
+        ({"exploited": 2, "advice": {"version": "26.01", "exploited": 2}}, "26.01"),
+        ({"exploited": 2, "later": {"version": "27.00", "exploited": 2}}, "27.00"),
+        ({"exploited": 2, "advice": {"version": "26.01", "exploited": 1}}, "No release"),
+        ({}, "No release"),
+    ],
+)
+def test_flaws_without_a_release_that_fixes_them(
+    lab: Lab, one: dict[str, Any], advice: str
+) -> None:
+    none = program(NO_UPDATE, "7-zip", "7-Zip 20.0: 3 known flaws, no update yet")
+    record = windows(judged=[judged("7-zip", "", "20.0", **one)])
+    action, group = only(lab.actions([none], [record]))
+    assert advice.lower() in group.advice.lower()
+    assert action.name == "Follow up 7-Zip" and group.kind == "follow"
+
+
+CHROME = "Google Chrome 150.0: 9 known flaws (update to 159.0.8154.112)"
+
+
+def test_what_updates_itself_is_last_until_a_flaw_is_exploited(lab: Lab) -> None:
+    quiet = [
+        program(OUTDATED, "chrome", CHROME, host=host, severity=Severity.CRITICAL)
+        for host in (ONE, TWO)
+    ]
+    firefox = program(OUTDATED, "firefox", "Mozilla Firefox 160: 2 flaws (update to 162.0.1)")
+    low = found("ssh-weak-mac", port=22, severity=Severity.LOW)
+    actions = lab.actions([*quiet, firefox, low], [windows(ONE), windows(TWO)])
+    assert [a.key for a in actions.actions] == ["ssh-algorithms", "self-updating"]
+    abouts = {row.host: row.about for g in actions.actions[1].groups for row in g.hosts}
+    assert abouts[ONE] == "Google Chrome 159.0.8154.112, Mozilla Firefox 162.0.1"
+
+    used = program(OUTDATED, "chrome", CHROME, host=THREE, kev=True)
+    actions = lab.actions([*quiet, used, firefox], [windows(ONE), windows(TWO), windows(THREE)])
+    assert [a.key for a in actions.actions] == ["program:chrome", "self-updating"]
+    assert set(actions.actions[0].hosts) == {ONE, TWO, THREE}
+
+
+@pytest.mark.parametrize("key", ["chrome", "edge", "webview2"])
+def test_the_last_browser_for_an_old_windows(lab: Lab, key: str) -> None:
+    old = program(OUTDATED, key, f"{key} 109.0: 4000 known flaws (update to 159.0)")
+    action, group = only(lab.actions([old], [windows(build=9600)]))
+    assert action.key == f"program:{key}" and group.kind == "move"
+    assert "Version 109 is the last one for this Windows" in group.advice
+
+
+def test_a_port_never_picks_one_of_two_programs_with_its_name(lab: Lab) -> None:
+    listed = program(OUTDATED, "java-8", "Java 8 update 100: 9 flaws (update to 8u491)")
+    port = version_match("oracle:jdk", "Java", "17.0.1", "17.0.21", host=TWO, port=8080)
+    assert len(lab.actions([listed, port], [windows()]).actions) == 2
+
+
+def test_nginx_has_two_names_and_one_row(lab: Lab) -> None:
+    findings = [
+        version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=80),
+        version_match("igor_sysoev:nginx", "nginx", "1.20.0", "1.29.3", port=80, host=TWO),
+        version_match("nginx:nginx", "nginx", "1.20.1", "1.29.3", port=80, host=THREE),
+    ]
+    action, group = only(lab.actions(findings))
+    assert action.key == "program:f5:nginx" and len(group.hosts) == 3
+
+
+def test_the_same_program_on_a_port_and_in_windows_list_is_one_row(lab: Lab) -> None:
+    listed = program(OUTDATED, "postgresql/16", "PostgreSQL 16.1: 9 flaws (update to 16.14)")
+    port = version_match("postgresql:postgresql", "PostgreSQL", "16.1", "16.14", TWO, port=5432)
+    action, group = only(lab.actions([listed, port], [windows()]))
+    assert action.key == "program:postgresql" and len(group.hosts) == 2
+
+
+def end_of_life(label: str, cycle: str, newest: str, **values: Any) -> Finding:
+    return found(
+        EOL,
+        title=f"{label} {cycle} is end-of-life",
+        remediation=f"Upgrade {label} to a supported release cycle, for example {newest}.",
+        severity=Severity.HIGH,
+        **values,
+    )
+
+
+@pytest.mark.parametrize(
+    ("clean", "advices"),
+    [
+        # The fix is on another line than the one that ended: which are supported is not known.
+        (
+            "8.1.34",
+            [
+                "Update to 8.1.34 or later, on a version line that still gets security updates."
+                " For example 8.5."
+            ],
+        ),
+        # The last release of the line, and then the project.
+        (
+            "7.4.33",
+            [
+                "Update to 7.4.33 or later.",
+                "Move to a release that still gets security updates. For example 8.5.",
+            ],
+        ),
+        # No release of the line fixes them.
+        ("> 7.4.33", ["Move to a release that still gets security updates. For example 8.5."]),
+        ("", ["Move to a release that still gets security updates. For example 8.5."]),
+    ],
+)
+def test_a_program_on_a_port_past_its_end(lab: Lab, clean: str, advices: list[str]) -> None:
+    php = version_match("php:php", "PHP", "7.4.3", clean, port=80)
+    ended = end_of_life("PHP", "7.4", "8.5", port=80, component="php:php")
+    (action,) = lab.actions([php, ended]).actions
+    assert [g.advice for g in action.groups] == advices
+
+
+def test_flaws_that_no_source_names_a_fix_for(lab: Lab) -> None:
+    some = version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=80)
+    unnamed = version_match("f5:nginx", "nginx", "1.20.0", "", port=80, cve=("CVE-2026-2",))
+    _, group = only(lab.actions([some, unnamed]))
+    assert group.advice == (
+        "Update to 1.29.3 or later. For some of the flaws no fixed version is named."
+    )
+    _, group = only(lab.actions([unnamed]))
+    assert group.advice == "No fixed release is named."
+
+
+def test_a_version_that_nobody_read(lab: Lab) -> None:
+    seen = found(
+        "web-product",
+        port=8443,
+        title="Fortinet FortiGate recognised",
+        severity=Severity.INFO,
+        component="fortinet:fortios",
+        exploited_versions=("CVE-2024-21762",),
+    )
+    calm = found("sshd-password-auth", severity=Severity.MEDIUM)
+    actions = lab.actions([seen, calm])
+    action, group = actions.actions[0], actions.actions[0].groups[0]
+    assert action.name == "Find out the version of Fortinet FortiGate"
+    assert (group.severity, group.exploited, group.check_first) == (Severity.UNRATED, True, True)
+
+
+def test_a_scan_that_names_no_product_goes_by_the_place(lab: Lab) -> None:
+    old = found(MATCH, port=80, title="CVE-2021-1 in nginx 1.18")
+    action, group = only(lab.actions([old]))
+    assert action.key == f"program:{ONE}:80"
+    assert action.name == f"Update the service on {ONE}:80"
+    assert group.advice == "See the advice under the finding."
+
+
+# -- the SSH server ---------------------------------------------------------------------------
+
+
+def test_the_weak_algorithms_are_one_action(lab: Lab) -> None:
+    findings = [
+        found("ssh-weak-cipher", port=22),
+        found("ssh-weak-kex", port=22),
+        found("ssh-weak-mac", port=22, severity=Severity.LOW),
+        found("ssh-weak-mac", port=2222, severity=Severity.LOW),
+    ]
+    (action,) = lab.actions(findings).actions
+    assert [(g.advice, g.hosts[0].places[0].label) for g in action.groups] == [
+        (
+            "Turn off the weak ciphers, the weak key exchange methods and the weak message"
+            " authentication codes (MAC). The findings say what to keep.",
+            ONE,
+        ),
+        (
+            "Turn off the weak message authentication codes (MAC). The findings say what to keep.",
+            ONE,
+        ),
+    ]
+
+
+# -- order and marks --------------------------------------------------------------------------
+
+
+def test_a_host_is_marked_by_its_own_findings(lab: Lab) -> None:
+    """Urgent on one host of three: the others stand in a group of their own."""
+    findings = [
+        program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)", host=TWO, kev=True),
+        program(OUTDATED, "putty", "PuTTY 0.80: 1 flaw (update to 0.83)", host=THREE),
+        program(OUTDATED, "putty", "PuTTY 0.81: 1 flaw (update to 0.83)", host=ONE),
+    ]
+    (action,) = lab.actions(findings, [windows(ONE), windows(TWO), windows(THREE)]).actions
+    assert [(g.exploited, [r.host for r in g.hosts]) for g in action.groups] == [
+        (True, [TWO]),
+        (False, [ONE, THREE]),  # by address, and 9 is before 12
+    ]
+
+
+def test_unrated_is_not_low(lab: Lab) -> None:
+    findings = [reboot(), package("vim", severity=Severity.UNRATED)]
+    _, group = only(lab.actions(findings, [linux()]))
+    assert group.severity is Severity.UNRATED
+
+
+def test_a_place_is_named_when_there_is_more_than_one(lab: Lab) -> None:
+    redis = [found("redis-no-auth", port=port) for port in (6379, 6380)]
+    _, group = only(lab.actions(redis))
+    assert [p.label for p in group.hosts[0].places] == [f"{ONE}:6379", f"{ONE}:6380"]
+    _, group = only(lab.actions(redis[:1]))
+    assert [p.label for p in group.hosts[0].places] == [ONE]
+    assert group.hosts[0].places[0].port == 6379
+    urls = ("http://a.test/", "http://b.test/app")
+    pages = [found("web-csp-missing", port=80, web_target=url) for url in urls]
+    _, group = only(lab.actions(pages))
+    assert sorted(p.label for p in group.hosts[0].places) == list(urls)
+
+
+def test_random_reports(lab: Lab) -> None:
+    rng = random.Random(20261229)
+    kinds = [*PLUGINS, *(f.plugin_id for f in OTHERS)]
+    for _ in range(25):
+        findings = {}
+        for _ in range(rng.randrange(1, 60)):
+            host, port = rng.choice((ONE, TWO, THREE)), rng.choice((None, 22, 80, 443))
+            values: dict[str, Any] = {
+                "severity": rng.choice(list(Severity)),
+                "confidence": rng.choice(list(Confidence)),
+                "kev": rng.random() < 0.2,
+            }
+            version = f"{rng.randrange(3)}.{rng.randrange(20)}"
+            match rng.randrange(4):
+                case 0:
+                    f = version_match("f5:nginx", "nginx", "0.1", version, host, port=80, **values)
+                case 1:
+                    title = f"PuTTY 0.1: 2 flaws (update to {version})"
+                    f = program(OUTDATED, "putty", title, host=host, **values)
+                case 2:
+                    f = package(rng.choice(("vim", "linux", "curl")), host, version, **values)
+                case _:
+                    f = found(rng.choice(kinds), host, port=port, **values)
+            findings[f.id] = f
+        records = [linux(ONE), windows(TWO)]
+        report = lab.report(lab.scan(findings.values(), records[: rng.randrange(3)]))
+        actions = build_actions(report)
+        assert sorted(handled(actions)) == sorted(findings)
+        assert actions.covered + len(actions.seen) + sum(
+            len(q.places) for q in actions.questions
+        ) == len(findings)
+        for action in actions.actions:
+            assert [g.kind == "move" for g in action.groups] == sorted(
+                g.kind == "move" for g in action.groups
+            )
+            for group in action.groups:
+                for row in group.hosts:
+                    own = [findings[i] for i in row.finding_ids]
+                    assert group.exploited is any(f.kev for f in own) or "web-product" in str(own)
+                    if group.advice.startswith("Update to "):
+                        _asks_for_enough(group.advice, own)
+        assert build_actions(report) == actions, "not the same twice"
+
+
+def _asks_for_enough(advice: str, findings: list[Finding]) -> None:
+    def numbers(text: str) -> tuple[int, ...]:
+        return tuple(map(int, re.findall(r"[0-9]+", text)))
+
+    told = re.match(r"Update to ([0-9.]+)", advice)
+    assert told is not None
+    for f in findings:
+        asked = f.matched.clean_version if f.matched else f.title.partition("update to ")[2]
+        assert numbers(asked) <= numbers(told[1])
+
+
+# -- compared with an earlier scan ------------------------------------------------------------
+
+# Why a finding is gone without anything put right: the data, the wording, or what Sussus did.
+_NOT_FIXED = """
+    answered_before callback_not_proof check_not_run command_failed compared_anew
+    config_not_checked data_changed exploited_unknown fewer_exploited found_directly
+    host_incomplete host_key_unverified host_not_scanned kernel_not_matched line_supported
+    login_failed module_not_checked more_exploited name_not_checked no_check_data no_database
+    no_update_now other_release page_not_crawled parameter_not_probed port_not_in_scan
+    program_not_seen program_was_unknown programs_not_judged replaced server_refuses
+    service_differs set_aside setting_not_judged setting_not_read setting_other_machine
+    setting_two_machines setting_unclear site_not_asked ssh_not_run superseded_by_distribution
+    support_not_judged updates_not_judged upstream_not_checked weak_at_new_name
+    web_target_not_scanned
+"""
+NOT_FIXED = frozenset(_NOT_FIXED.split())
+
+
+def test_every_reason_of_diff_is_judged() -> None:
+    """A new one belongs in one of the two lists: "done" is said for those in ``FIXED``."""
+    known = {key.removeprefix("reason_") for key in CATALOGUES["en"] if key.startswith("reason_")}
+    assert known == FIXED | NOT_FIXED and not FIXED & NOT_FIXED
+
+
+def test_what_is_done_and_what_is_new(lab: Lab) -> None:
+    earlier = [
+        *(
+            program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)", host=h)
+            for h in (ONE, TWO)
+        ),
+        found("sshd-password-auth", ONE, via="ssh:sshd"),
+    ]
+    now = [
+        program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)", host=TWO),
+        program(OUTDATED, "7-zip", "7-Zip 20.0: 9 flaws (update to 26.01)", host=TWO),
+        found("redis-no-auth", THREE, port=6379),
+    ]
+    old = lab.scan(earlier, [windows(ONE), windows(TWO)])
+    new = lab.scan(now, [windows(ONE), windows(TWO)], [Host(address=ONE)])
+    report = lab.report(new, old=old)
+    assert report.diff is not None
+    closed = {e.finding.host: e.reason for e in report.diff.entries if e.change.value == "closed"}
+    actions = build_actions(report)
+    states = {
+        (a.key, row.host): row.state for a in actions.actions for g in a.groups for row in g.hosts
+    }
+    assert states == {
+        ("program:putty", TWO): "",
+        ("program:7-zip", TWO): "new",
+        ("check:redis-no-auth", THREE): "first_scan",
+    }
+    done = {d.key: (d.hosts, d.of) for d in actions.done}
+    assert set(done) == {
+        key
+        for key, host in (("program:putty", ONE), ("check:sshd-password-auth", ONE))
+        if closed.get(host) in FIXED
+    }
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_done_is_said_for_each_host(lab: Lab, lang: Lang) -> None:
+    service = Service(port=6379, name="redis", state="open")
+    hosts = [Host(address=h, services=(service,)) for h in (ONE, TWO, THREE)]
+    old = lab.scan([found("redis-no-auth", h, port=6379) for h in (ONE, TWO)], (), hosts)
+    new = lab.scan([found("redis-no-auth", TWO, port=6379)], (), hosts)
+    report = lab.report(new, lang, old=old)
+    assert report.diff is not None
+    compared = report.diff
+
+    def with_reason(reason: str) -> ReportData:
+        """``diff`` decides whether it was put right: here with this answer."""
+        entries = [
+            dataclasses.replace(e, change=Change.CLOSED, reason=reason)
+            if e.finding.host == ONE
+            else e
+            for e in compared.entries
+        ]
+        return dataclasses.replace(report, diff=dataclasses.replace(compared, entries=entries))
+
+    (done,) = build_actions(with_reason("check_ran")).done
+    assert (done.key, done.hosts, done.of) == ("check:redis-no-auth", (ONE,), 2)
+    page = render_html(with_reason("check_ran"))
+    assert ("1 of 2 hosts" if lang == "en" else "1 av 2 verter") in page
+    # What the data now sees in another way is not done.
+    for reason in ("data_changed", "replaced", ""):
+        assert not build_actions(with_reason(reason)).done
+
+
+# -- what ``sussus watch`` found afterwards ----------------------------------------------------
+
+
+def later(
+    finding: Finding, *doubts: Doubt | None, sure: Any = None, step: Step = Step.SERIOUS
+) -> Found:
+    when = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+    told = tuple(
+        Told(Item(f"CVE-2026-{n}", step, doubt), "", when, when, True, None)
+        for n, doubt in enumerate(doubts)
+    )
+    return Found(finding, "scan", when, told, sure)
+
+
+def with_later(report: ReportData, *found_later: Found) -> ReportData:
+    when = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+    return dataclasses.replace(report, since=SinceScan(when, found_later))
+
+
+def test_what_became_known_goes_in_beside_the_scan(lab: Lab) -> None:
+    before = program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)")
+    after = program(OUTDATED, "putty", "PuTTY 0.70: 10 flaws (update to 0.84)", kev=True)
+    report = lab.report(lab.scan([before], [windows()]))
+    actions = build_actions(with_later(report, later(after, None)))
+    _, group = only(actions)
+    assert group.exploited and group.advice == "Update to 0.84 or later."
+    (place,) = group.hosts[0].places
+    assert (place.finding_ids, place.later_ids) == ((before.id,), (after.id,))
+    assert place.found == date(2026, 12, 28)
+    assert (actions.later, actions.later_only, actions.covered) == (1, 0, 1)
+    page = render_html(with_later(report, later(after, None)))
+    assert "found after the scan, 28 December 2026" in page
+
+
+def test_patch_tuesday_does_not_fill_the_list(lab: Lab) -> None:
+    october = found("windows-update-missing", remediation="Install KB5000001, or a later one.")
+    november = found("windows-update-missing", title="n", remediation="Install KB5000002.")
+    chrome = program(OUTDATED, "chrome", CHROME, host=TWO)
+    report = lab.report(lab.scan([october], [windows(ONE), windows(TWO)]))
+    passed = with_later(
+        report,
+        later(november, Doubt.LATER_UPDATE),
+        later(chrome, Doubt.SELF_UPDATING),
+        later(chrome, Doubt.NOT_SEEN),
+    )
+    actions = build_actions(passed)
+    _, group = only(actions)
+    assert "KB5000001" in group.advice and actions.later_only == 3
+    assert "Found after the scan" in render_html(passed)
+
+    exploited = later(chrome, Doubt.SELF_UPDATING, step=Step.EXPLOITED)
+    told = build_actions(with_later(report, exploited))
+    (action,) = [a for a in told.actions if a.key != "windows-updates"]
+    assert action.groups[0].check_first
+    # With other flaws as well, those decide the mark.
+    both = later(
+        november.model_copy(update={"kev": True, "severity": Severity.CRITICAL}),
+        Doubt.LATER_UPDATE,
+        None,
+        sure=(Severity.HIGH, False),
+    )
+    _, group = only(build_actions(with_later(report, both)))
+    assert (group.severity, group.exploited) == (Severity.HIGH, False)
+    assert "KB5000001" in group.advice, "the scan's own finding decides the advice"
+
+
+# -- the outputs ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_the_report_links_both_ways(lab: Lab, lang: Lang) -> None:
+    findings = [
+        package("vim", kev=True),
+        found("redis-no-auth", TWO, port=6379, severity=Severity.HIGH, remediation="x"),
+    ]
+    report = lab.report(lab.scan(findings, [linux()]), lang)
+    page = render_html(report)
+    ids = set(re.findall(r'id="([^"]+)"', page))
+    links = set(re.findall(r'href="#([^"]+)"', page))
+    assert links <= ids
+    for n, action in enumerate(build_actions(report).actions, 1):
+        assert f"a-{n}" in ids
+        for finding_id in finding_ids(action):
+            article = page.partition(f'id="f-{finding_id}"')[2].partition("</article>")[0]
+            assert f'href="#a-{n}"' in article
+    assert ("What to do" if lang == "en" else "Dette bør gjøres") in page
+    assert ("2 actions cover all 2" if lang == "en" else "2 tiltak dekker alle de 2") in page
+
+
+@pytest.mark.parametrize(
+    ("severity", "folded"), [(Severity.HIGH, True), (Severity.CRITICAL, False)]
+)
+def test_a_large_group_is_folded_unless_it_is_urgent(
+    lab: Lab, severity: Severity, folded: bool
+) -> None:
+    findings = [
+        found("redis-no-auth", f"10.20.0.{n}", port=6379, severity=severity) for n in range(1, 12)
+    ]
+    page = render_html(lab.report(lab.scan(findings)))
+    assert ("Show the 11 hosts" in page) is folded
+    assert "10.20.0.11" in page
+
+
+def test_a_short_list_says_what_it_does_not_know(lab: Lab) -> None:
+    hosts = [Host(address=ONE), Host(address=TWO, complete=False, note="host timeout")]
+    scan = lab.scan([found("redis-no-auth", port=6379)], (), hosts)
+    accepted = found("sshd-password-auth", ONE)
+    lab.store.save_findings(scan, [accepted])
+    lab.store.set_triage(
+        TriageRecord(accepted.id, "accepted_risk", "meant", None, "o", NOW.isoformat())
+    )
+    page = re.sub(r"<[^>]+>", " ", render_html(lab.report(scan)))
+    assert f"could not judge all it read: {TWO}." in page
+    assert "Not in the list, because a decision set them aside: 1 findings." in page
+    record = report_to_dict(lab.report(scan))["action_list"]
+    assert record["gap_hosts"] == [TWO]
+
+
+def test_the_files(lab: Lab) -> None:
+    hostile = found("redis-no-auth", port=6379, hostname="=cmd()", remediation="=1+1\r\n@x")
+    findings = [hostile, package("vim", TWO, kev=True), found("windows-version", THREE)]
+    report = lab.report(lab.scan(findings, [linux(TWO)]))
+    actions = build_actions(report)
+    data = json.loads(json.dumps(report_to_dict(report)["action_list"]))
+    assert data == json.loads(json.dumps(actions_record(actions))) | {"gap_hosts": []}
+    assert [a["key"] for a in data["actions"]] == [a.key for a in actions.actions]
+    assert data["only_seen_finding_ids"] == [findings[2].id]
+
+    by_finding = {r["finding_id"]: r for r in csv.DictReader(io.StringIO(to_csv(report)))}
+    assert by_finding[hostile.id]["action"] == "check:redis-no-auth"
+    assert by_finding[findings[2].id]["action"] == ""
+    table = list(csv.DictReader(io.StringIO(to_actions_csv(report))))
+    assert tuple(table[0]) == ACTIONS_CSV_HEADER
+    assert [r["action"] for r in table] == ["packages", "check:redis-no-auth"]
+    assert table[0]["command"].startswith("apt-get update")
+    assert table[1]["hostname"] == "'=cmd()"
+    assert (table[1]["host"], table[1]["port"], table[1]["finding_ids"]) == (
+        ONE,
+        "6379",
+        hostile.id,
+    )

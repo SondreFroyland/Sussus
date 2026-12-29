@@ -13,12 +13,14 @@ from pathlib import Path
 from sussus.engagement.models import LoadedEngagement
 from sussus.plugins.api import PluginMeta
 from sussus.report.diff import ScanSnapshot, diff_scans, diff_to_dict
-from sussus.report.exports import report_to_dict, to_csv
+from sussus.report.exports import report_to_dict, to_actions_csv, to_csv
 from sussus.report.html import render_html
 from sussus.report.model import Lang, ReportData, build_report
 from sussus.store.db import EngagementStore
 
-FORMATS = ("html", "json", "csv")
+# "actions": the list of what to do, a CSV file of its own.
+FORMATS = ("html", "json", "csv", "actions")
+ACTIONS_SUFFIX = "-actions.csv"
 
 
 class ReportError(Exception):
@@ -44,6 +46,10 @@ def json_report(data: ReportData) -> str:
     if data.diff is not None:
         document["diff"] = diff_to_dict(data.diff, data.triage)
     return json.dumps(document, indent=2, ensure_ascii=False)
+
+
+def report_name(stem: str, fmt: str) -> str:
+    return f"{stem}{ACTIONS_SUFFIX}" if fmt == "actions" else f"{stem}.{fmt}"
 
 
 def report_stem(engagement_id: str, scan_id: str, lang: str) -> str:
@@ -85,11 +91,12 @@ def write_reports(
         "html": lambda: render_html(data).encode("utf-8"),
         "json": lambda: json_report(data).encode("utf-8"),
         "csv": lambda: to_csv(data).encode("utf-8-sig"),  # the BOM makes Excel read UTF-8
+        "actions": lambda: to_actions_csv(data).encode("utf-8-sig"),
     }
     paths: list[Path] = []
     try:
         for fmt in formats:
-            path = out_dir / f"{stem}.{fmt}"
+            path = out_dir / report_name(stem, fmt)
             write_private(path, rendered[fmt]())
             paths.append(path)
     except OSError as exc:

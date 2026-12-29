@@ -250,13 +250,14 @@ def open_windows_hosts(report: ReportData) -> list[str]:
     ]
 
 
-def openssh_gaps(report: ReportData) -> dict[str, str]:
-    """The OpenSSH servers for Windows whose updates are not known, by the reason."""
+def openssh_gaps(report: ReportData) -> dict[str, list[tuple[str, str]]]:
+    """The OpenSSH servers for Windows whose updates are not known, by the reason: each with
+    its host."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
     findings = [item.finding for item in report.all_findings()]
-    found: dict[str, list[str]] = {}
+    found: dict[str, list[tuple[str, str]]] = {}
     for host in report.hosts:
         address = f"[{host.address}]" if ":" in host.address else host.address
         for port, why in openssh_untold(host, records.get(host.address), findings).items():
-            found.setdefault(why, []).append(f"{address}:{port}")
-    return {why: ", ".join(servers) for why, servers in found.items()}
+            found.setdefault(why, []).append((host.address, f"{address}:{port}"))
+    return found

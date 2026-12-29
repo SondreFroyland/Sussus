@@ -79,10 +79,10 @@ def _coverage(store: EngagementStore, scan: str, lang: Lang) -> list[str]:
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     # The assessment is decided without the coverage gap: the operator chose the
     # profile (owner's decision, as for SSH).
-    row = _part(_part(page, 'id="verdicts"', t(lang, "top_heading")), ADDRESS, "</tr>")
+    row = _part(_part(page, 'id="verdicts"', 'id="actions"'), ADDRESS, "</tr>")
     assert t(lang, "level_likely_not_vulnerable") in row
     assert t(lang, "verdict_reason_none") in row
-    gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+    gaps = _part(page, 'id="coverage-gaps"', t(lang, "vulndb_heading"))
     return [part.split("</p>", 1)[0] for part in gaps.split("<p>")[1:]]
 
 
@@ -191,7 +191,7 @@ def test_html_says_it_beside_a_check_that_gave_no_answer(tmp_path: Path, lang: L
     run = CheckRun(host=ADDRESS, port=8443, plugin_id="tls-old", status="no_result", detail="mute")
     store.save_check_runs(scan, [run])
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
-    gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+    gaps = _part(page, 'id="coverage-gaps"', t(lang, "vulndb_heading"))
     assert "tls-old" in gaps and "mute" in gaps
     assert f"<p>{OFF[lang]}</p>" in gaps and f"<p>{TARGETS[lang]}</p>" in gaps
 

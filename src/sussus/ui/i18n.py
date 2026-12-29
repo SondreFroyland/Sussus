@@ -164,6 +164,7 @@ _EN: dict[str, str] = {
     "back_to_engagement": "Back to the engagement",
     "download": "Download",
     "open_report": "Open",
+    "actions_csv": "Actions (CSV)",
     "report_lang_nb": "Norwegian",
     "report_lang_en": "English",
     "tagline_sub": "Pick an engagement below, or start a new scan.",

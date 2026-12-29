@@ -73,7 +73,7 @@ def matched(store: EngagementStore, scan_id: str) -> None:
 def coverage_gaps(store: EngagementStore, scan_id: str, lang: Lang) -> str:
     """The Coverage gaps part of the HTML report."""
     page = render_html(build_report(store, scan_id, lang=lang, plugins={}, now=NOW))
-    start = page.index(f"<h3>{t(lang, 'gaps_heading')}</h3>")
+    start = page.index('id="coverage-gaps"')
     return page[start : page.index(t(lang, "vulndb_heading"), start)]
 
 
@@ -290,7 +290,7 @@ async def test_the_html_report_of_a_stopped_scan(
     assert f'<td class="mono">{B}</td><td>{row}</td>' in gaps
     assert t(lang, "gaps_none") not in gaps and t(lang, "gaps_no_data") not in gaps
     page = render_html(build_report(h.store, h.scan_id, lang=lang, plugins={}, now=NOW))
-    verdicts = page[page.index('id="verdicts"') : page.index(t(lang, "top_heading"))]
+    verdicts = page[page.index('id="verdicts"') : page.index('id="actions"')]
     host = verdicts[verdicts.index(B) :].split("</tr>")[0]
     assert basis in host and t(lang, "level_somewhat_vulnerable") in host
 

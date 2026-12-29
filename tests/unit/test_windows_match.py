@@ -518,7 +518,7 @@ async def test_a_silent_rdp_port_is_a_gap_from_the_check_to_the_report(
     store.close()
     assert (runs[silent.address].status, runs[silent.address].detail) == ("no_result", reason)
     assert runs[nla.address].status == "ran"
-    start = page.index(f"<h3>{t('en', 'gaps_heading')}</h3>")
+    start = page.index('id="coverage-gaps"')
     gaps = page[start : page.index(t("en", "vulndb_heading"), start)]
     assert "rdp-no-nla" in gaps and reason in gaps
     assert f"{silent.address}:3389" in gaps and nla.address not in gaps

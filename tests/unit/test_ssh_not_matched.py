@@ -95,7 +95,7 @@ def report_parts(h: Harness, lang: Lang) -> tuple[str, str, str]:
     (record,) = h.store.ssh_hosts(h.scan_id)
     compared = record["platform"] != "windows" and h.gaps() == []
     assert (escape(t(lang, "ssh_matching")) in page) is compared
-    gaps = page.index(f"<h3>{t(lang, 'gaps_heading')}</h3>")
+    gaps = page.index('id="coverage-gaps"')
     level = page.index(ADDRESS, page.index('id="verdicts"'))
     row = page.index(f'<td class="mono">{ADDRESS}</td>', page.index('id="ssh"'))
     cells = page[row : page.index("</tr>", row)].split("<td")

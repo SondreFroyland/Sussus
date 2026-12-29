@@ -783,10 +783,13 @@ def test_audit_log_of_the_scans_verifies() -> None:
     _verify(f"audit/{ENGAGEMENT_ID}.jsonl", STATE["head"])  # type: ignore[arg-type]
 
 
-def test_every_finding_has_evidence_source_and_confidence() -> None:
+def test_every_finding_has_evidence_source_and_confidence(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """The report of the last lab scan: each finding says what was seen, where
-    its severity comes from and how sure it is; the CSV has a row per finding."""
-    scanner("sussus", "report", "/work/engagement.yaml", "--format", "json,csv",
+    its severity comes from and how sure it is; the CSV has a row per finding.
+    The list of what to do has one place for each of them."""
+    scanner("sussus", "report", "/work/engagement.yaml", "--format", "json,csv", "--lang", "en",
             "--out", "/home/sussus/reports-main")  # fmt: skip
     stem = scanner("sh", "-c", "ls /home/sussus/reports-main/*.json").stdout.strip()[:-5]
     document = json.loads(scanner("cat", f"{stem}.json").stdout)
@@ -799,6 +802,17 @@ def test_every_finding_has_evidence_source_and_confidence() -> None:
         assert f["severity_source"].strip(), f["id"]
         assert f["confidence"] in ("confirmed", "probable", "possible"), f["id"]
         assert f["plugin_id"] or f["cve"], f["id"]  # which check or which advisory
+    listed = document["action_list"]
+    groups = [(a, g) for a in listed["actions"] for g in a["groups"]]
+    placed = [p for _, g in groups for row in g["hosts"] for p in row["places"]]
+    placed += [p for q in listed["questions"] for p in q["places"]]
+    ids = [i for p in placed for i in p["finding_ids"]] + listed["only_seen_finding_ids"]
+    assert sorted(ids) == sorted(f["id"] for f in findings)
+    with capsys.disabled():
+        print(f"\n{len(findings)} findings, {len(listed['actions'])} actions:")
+        for action, group in groups:
+            told = f"{len(group['hosts'])} host(s), {group['severity']}: {group['advice'][:150]}"
+            print(f"  {action['name']} | {told}")
     # Prometheus serves the lab's scrape-job user name in clear in its configuration;
     # the check keeps counts only. Positive control first: the open twin was reported.
     assert any(

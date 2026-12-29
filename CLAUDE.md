@@ -498,7 +498,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `named_sources`, and `last_of_line`, `old_processors`, `advice.then` for programs. The weekly check runs the printed
   apt command, restarts and scans again (`lab/realworld/update_check.py`). What goes through findings for each host uses
   `ReportData.found_on` and `runs_on`. "Done" is said only when nothing exploited can be left (`_Earlier.past`): a new
-  rule there needs a random comparison with the code before it. Reviewed adversarially in three rounds (67 findings).
+  rule there needs a random comparison with the code before it. Reviewed adversarially in three rounds (67 findings). Merged as PR #69: lab job green on
+  `wsl-lab` (63abaa0: 34 passed, 4 skipped, pytest 23 minutes) and the weekly check's eight Linux machines, the printed
+  command and the restart included.
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

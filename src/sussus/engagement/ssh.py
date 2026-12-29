@@ -11,7 +11,7 @@ Levels, each including the one before:
 
 * ``off``        no login (the default: older engagement files are unchanged);
 * ``inventory``  log in; read the OS release, the kernel and the package list, on Windows the
-  version, the updates and the list of installed programs;
+  version, the updates, the list of installed programs and the versions of SQL Server and Office;
 * ``config``     also read world-readable configuration (``docs`` 6.3).
 
 ``sudo: true`` is a separate switch on top of ``config`` (``docs/ssh-sudo.md``):

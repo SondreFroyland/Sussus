@@ -282,8 +282,10 @@ WP. A finding about an installed program (``windows-program-outdated``,
     has neither. The first that applies decides:
     - the login did not read the list, reached another machine than the network's and the
       older login's, or did not read one of the lists that showed the line (both lists, when
-      the line is gone) -> not re-tested [``programs_not_judged``] with the reason, a code of
-      ``PROGRAM_DETAILS``. The same when the version of an entry of the program could not be
+      the line is gone, and for SQL Server and Office their own command, unless the list named
+      the program then and does not now) -> not re-tested [``programs_not_judged``] with the
+      reason, a code of ``PROGRAM_DETAILS``. The same when the version of an entry of the
+      program could not be
       read (now, but not before), or when the line is gone, no entry of the program was
       recognised and a name in the list resembles it, or it is there in a version far above
       all that the data knows;
@@ -297,7 +299,9 @@ WP. A finding about an installed program (``windows-program-outdated``,
       flaws are exploited decides the finding and its id) -> not re-tested
       [``programs_not_judged``]; a source that the older scan had is missing, or is an older
       copy -> not re-tested [``no_database``];
-    - end of life: closed [``line_supported``] when the data now says so;
+    - end of life: closed [``line_supported``] when the data now says so. An SQL Server that
+      went from one branch to the other of the same version is unchanged: support for both ends
+      on the same day;
     - the data does not say whether the version of now has the flaws, all of them exploited
       -> not re-tested [``programs_not_judged``]. When it is some of them, ``detail`` names
       them;
@@ -307,7 +311,9 @@ WP. A finding about an installed program (``windows-program-outdated``,
       stands for a fix, or [``updated_out_of_support``] when the line is out of support: the
       data need not name every flaw of such a line. A flaw that no release fixes can be left in
       it: ``judged`` has their number, and not which. An older version -> not re-tested
-      [``programs_not_judged``].
+      [``programs_not_judged``]. Of a .NET each part counts, because which one a flaw is in is
+      not kept: one that is later, and none older, is an update, and one that is gone beside
+      others that are the same is closed [``part_not_listed``];
     A finding of the same kind about the same program and line whose id differs, because
     other flaws of it are exploited, is new, and the older one is replaced. The reason says
     that the program had one: [``more_exploited``] with the flaws that the older one did not
@@ -371,7 +377,9 @@ says too little: NVD can name the product weeks later, and that is news like any
 A finding about the flaws of an installed program is judged in the same way, by the newest day
 of its flaws: the older scan compared the same version, with the same answers about the newest
 release and the support. When CISA's catalogue was synced since, a flaw that it names only now
-can be what makes it new, and then it has no such reason.
+can be what makes it new, and then it has no such reason. A finding about one of Microsoft's own
+programs is new with the reason [``program_was_unknown``] when the older scan's Sussus read the
+list and did not know them yet.
 """
 
 from __future__ import annotations
@@ -411,8 +419,7 @@ from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
 from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAM_OUTDATED_PLUGIN_ID
 from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
-from sussus.matching.program_findings import SOURCES as PROGRAM_SOURCES
-from sussus.matching.program_findings import program_of
+from sussus.matching.program_findings import program_of, sources_of, support_of
 from sussus.matching.versions import release_numbers
 from sussus.matching.windows import (
     DIRECT_TESTS,
@@ -433,6 +440,7 @@ from sussus.matching.windows_gaps import (
     judged_program,
     left_open_unread,
     older_data,
+    parts_judged,
     program_now,
     program_read_less,
     program_says_no_more,
@@ -459,6 +467,7 @@ from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
+from sussus.ssh.windows_programs import list_of
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS, judge, settings_of, value_name
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
 from sussus.watch.steps import thing
@@ -697,6 +706,8 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             why, told = _returned(finding, old, new), _told(finding, old, new)
             if not why and compared_anew(finding, old, new):
                 why = "compared_anew"
+            if not why and _program_was_unknown(finding, old):
+                why = "program_was_unknown"
             if not why:
                 why, name = _under_another_id(finding, old, new) or ("", name)
             entries.append(DiffEntry(Change.NEW, finding, why, name, told=told))
@@ -761,6 +772,8 @@ def says_again(f: Finding, scan: ScanSnapshot, known: Finding, earlier: ScanSnap
     if f.plugin_id == OPENSSH_PLUGIN_ID:
         return _same_server(f, known) and exploited_in(f) <= exploited_in(known)
     record, before = (s.ssh_hosts.get(f.host) or {} for s in (scan, earlier))
+    if (support := support_of(f)) is not None and support == support_of(known):
+        return True
     if f.plugin_id in PROGRAM_PLUGIN_IDS:
         return program_says_no_more(f, record, known, before) and (
             program_read_less(known, record, before)
@@ -858,6 +871,14 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     return "answered_before" if answered else ""
 
 
+def _program_was_unknown(f: Finding, old: ScanSnapshot) -> bool:
+    """Whether the older scan is from a Sussus that read the host's list of programs and did not
+    know Microsoft's own ones, so that the program can have been there."""
+    lists = list_of(old.ssh_hosts.get(f.host) or {})
+    known = lists is None or bool(lists.builds)
+    return not known and "msrc" in sources_of(f)
+
+
 def _another_way(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether the two scans compared the version ``f`` rests on in different ways, or may
     have."""
@@ -946,6 +967,8 @@ def _judged_before(f: Finding, old: ScanSnapshot, new: ScanSnapshot, kev_moved: 
         versions_judged(f, record)[:1] != versions_judged(f, before)[:1]
     ):
         return False
+    if not parts_judged(f, record).items() <= parts_judged(f, before).items():
+        return False  # a part of .NET that was not there, or had another version
     earlier = [
         g
         for g in old.findings
@@ -967,7 +990,7 @@ def compared_anew(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     of_program = f.plugin_id in _FLAWS_OF_PROGRAMS
     if not (of_program or f.plugin_id == MATCH_PLUGIN_ID) or not _another_way(f, old, new):
         return False
-    sources = frozenset(PROGRAM_SOURCES) if of_program else CVE_SOURCES
+    sources = frozenset(sources_of(f)) if of_program else CVE_SOURCES
     has, had = _synced(new.info, f), _synced(old.info, f)
     if not has or not had or not sources & has.keys() <= had.keys():
         return False
@@ -1534,7 +1557,7 @@ def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | N
         needed = {"eol"}
     elif f.plugin_id in _FLAWS_OF_PROGRAMS:
         # endoflife.date says which release of a program is the newest one.
-        needed = {s for s in (*PROGRAM_SOURCES, "kev", "eol") if s in had}
+        needed = {s for s in (*sources_of(f), "kev", "eol") if s in had}
     elif f.plugin_id in (MATCH_PLUGIN_ID, WINDOWS_KEV_PLUGIN_ID, WINDOWS_KEV_OTHER_PLUGIN_ID):
         # Which source named the CVE is not stored, so every one the older scan had.
         needed = {s for s in CVE_SOURCES if s in had}
@@ -2035,6 +2058,9 @@ def _installed_gone(
         shown = ", ".join(dict.fromkeys(one.shown for one in now.here))
         ended = judged.get("support") in ("ended", "paid")
         return closed("updated_out_of_support" if ended else "program_updated", detail or shown)
+    if change == "part_gone":
+        shown = ", ".join(f"{one.name} {one.version}" for one in now.here)
+        return closed("part_not_listed", detail or shown)
     return not_retested("programs_not_judged", "older_version" if change else "not_judged")
 
 
@@ -2133,6 +2159,7 @@ _REASONS = {
     "site_not_asked": "web service not asked by that name",
     "program_not_seen": "program no longer seen on the start page",
     "weak_at_new_name": "seen before, but not at this name",
+    "program_was_unknown": "the older scan is from a Sussus that did not know the program",
     "compared_anew": (
         "the version is the same; Sussus compares in a new way, or the data has changed"
     ),
@@ -2165,6 +2192,9 @@ _REASONS = {
         "no longer found in the list of installed programs: removed, or under a name that Sussus"
         " does not know"
     ),
+    "part_not_listed": (
+        "a part of the program that was in the list is no longer there, and the rest is unchanged"
+    ),
     "line_not_listed": (
         "that version line is no longer in the list, or has a name that Sussus does not know; the"
         " program is there in another one"
@@ -2196,6 +2226,7 @@ PROGRAM_DETAILS = {
     "no_database": "the scan had no vulnerability database, or ended before it compared them",
     "no_data": "the data from NVD has not been downloaded",
     "old_data": "an older Sussus read the data; run sussus db sync",
+    "no_msrc": "the data from Microsoft about its own programs was not in the database",
     "no_kev": "CISA's catalogue of exploited flaws was not in the database",
     "no_eol": "the data does not say whether the version line is supported",
     "undecided": "the data does not say whether the version now has the flaws",

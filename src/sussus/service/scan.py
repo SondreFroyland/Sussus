@@ -219,13 +219,14 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         commands += "; sudo -n: sshd -T, cvtsudoers -f json /etc/sudoers"
     lines.append(f"           commands: {commands} (read-only; listed in the report)")
     lines.append(
-        "           a Windows host instead gets only: reg.exe query, twelve times (build, "
-        "revision, type, edition, update packages, .NET version, OpenSSH, pending restart, and "
-        "the names and versions in Windows' list of installed programs)"
+        "           a Windows host instead gets only: reg.exe query, fourteen times (build, "
+        "revision, type, edition, update packages, .NET version, OpenSSH, pending restart, "
+        "the names and versions in Windows' list of installed programs, and the versions that "
+        "SQL Server and Office have written down)"
     )
     lines.append(
         "           of that list Sussus keeps the programs it knows and the number of the others, "
-        "not their names"
+        "not their names; nor does it keep the names of SQL Server's instances"
     )
     if plan.level == "config":
         lines.append(

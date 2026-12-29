@@ -349,7 +349,7 @@ def test_main_compares_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
 
 # From the recordings of GitHub's Windows Server 2022 on 2026-12-29 (docs/data-sources.md,
-# "Names and versions seen in the list"): the nine programs, and three of the others.
+# "Names and versions seen in the list"): the programs that are compared, and some others.
 WIDE = [
     ("7-Zip 26.06 (x64)", "26.06"), ("Git", "2.56.1.2"), ("Google Chrome", "159.0.8154.59"),
     ("Microsoft Visual C++ 2022 X64 Minimum Runtime - 14.44.35211", "14.44.35211"),
@@ -358,10 +358,18 @@ WIDE = [
     ("Node.js", "22.24.0"), ("PostgreSQL 14 ", "14.25-2"),
     ("Python 3.11.9 Core Interpreter (64-bit)", "3.11.9150.0"),
     ("Python 3.13.17 Core Interpreter (64-bit)", "3.13.17150.0"),
+    ("PowerShell 7-x64", "7.6.11.0"),
+    ("Microsoft .NET Runtime - 8.0.34 (x64)", "64.136.63239"),
+    ("Microsoft .NET Runtime - 10.0.16 (x64)", "80.64.63230"),
+    ("Microsoft ASP.NET Core 10.0.16 - Shared Framework (x64)", "10.0.16.26552"),
 ]  # fmt: skip
 NARROW = [
     ("Python 3.11.9 Core Interpreter (32-bit)", "3.11.9150.0"),
     ("", "1.3.327.25"),  # Microsoft Edge Update: a version and no name
+    ("Microsoft Edge", "159.0.4402.55"),
+    ("Microsoft Edge WebView2 Runtime", "131.0.2903.86"),
+    ("Visual Studio Enterprise 2022", "17.14.46"),
+    ("Microsoft .NET Runtime - 8.0.34 (x86)", "64.136.63239"),
 ]
 # What windows_programs.ps1 would say of that machine. The script has not run there yet: what
 # each program prints is written here by hand.
@@ -372,10 +380,13 @@ SAID = [
     ("mysql", f"{MYSQL}  Ver 8.4.13 for Win64 on x86_64 (MySQL Community Server - GPL)"),
     ("nodejs", "v22.24.0"), ("postgresql", "postgres (PostgreSQL) 14.25"),
     ("python", "Python 3.11.9"), ("python", "Python 3.11.9"), ("python", "Python 3.13.17"),
+    ("edge", "159.0.4402.55"), ("webview2", "131.0.2903.86"), ("dotnet", "8.0.34"),
+    ("dotnet", "10.0.16"), ("dotnet", "8.0.34"), ("powershell", "PowerShell 7.6.11"),
+    ("visual-studio-2022", "17.14.46"),
 ]  # fmt: skip
 
 
-def machine(said: list[tuple[str, str]] = SAID, wide: int = 12, narrow: int = 1) -> dict[str, Any]:
+def machine(said: list[tuple[str, str]] = SAID, wide: int = 16, narrow: int = 5) -> dict[str, Any]:
     files = [{"program": key, "file": f"{key}.exe", "said": text} for key, text in said]
     return {"names": {"64": wide, "32": narrow}, "programs": files}
 
@@ -406,9 +417,12 @@ def changed(report: dict[str, Any], view: str, **values: Any) -> dict[str, Any]:
 def test_the_programs_as_the_machine_has_them(programs_read: dict[str, Any]) -> None:
     passed, text = programs.compare(machine(), programs_read, "windows-2022")
     assert passed, text
-    assert "- 64-bit list: 12 names, 10 compared" in text
-    assert "- 32-bit list: 1 names, 1 compared" in text
-    for line in ("`git`: 2.56.1.2", "`mysql`: 8.4.13", "`python`: 3.11.9, 3.13.17"):
+    assert "- 64-bit list: 16 names, 14 compared" in text
+    assert "- 32-bit list: 5 names, 5 compared" in text
+    for line in (
+        "`git`: 2.56.1.2", "`mysql`: 8.4.13", "`python`: 3.11.9, 3.13.17", "`edge`: 159.0.4402.55",
+        "`dotnet`: 10.0.16, 8.0.34", "`powershell`: 7.6.11", "`visual-studio-2022`: 17.14.46",
+    ):  # fmt: skip
         assert f"- {line}\n" in text
     assert "- Sussus: PostgreSQL 14.25 is out of support" in text
     # A Python in the tool cache that no installer listed is shown, and is no fault.
@@ -422,7 +436,8 @@ def test_the_programs_as_the_machine_has_them(programs_read: dict[str, Any]) -> 
     ("said", "version"),
     [(text, version) for (_, text), version in zip(SAID, [
         "26.06", "159.0.8154.59", "162.0", "2.56.1.windows.2", "7.0.50", "8.4.13", "22.24.0",
-        "14.25", "3.11.9", "3.11.9", "3.13.17"], strict=True)],
+        "14.25", "3.11.9", "3.11.9", "3.13.17", "159.0.4402.55", "131.0.2903.86", "8.0.34",
+        "10.0.16", "8.0.34", "7.6.11", "17.14.46"], strict=True)],
 )  # fmt: skip
 def test_the_version_in_what_a_program_says(said: str, version: str) -> None:
     assert programs.own_versions(machine([("x", said)])) == ({"x": [version]}, [])
@@ -437,15 +452,17 @@ def test_the_check_s_own_way_to_compare_two_versions() -> None:
 @pytest.mark.parametrize(
     ("there", "says"),
     [
-        (machine(wide=13), "64-bit list: Sussus counts 12 names, Windows 13"),
-        (machine(narrow=0), "32-bit list: Sussus counts 1 names, Windows 0"),
+        (machine(wide=17), "64-bit list: Sussus counts 16 names, Windows 17"),
+        (machine(narrow=0), "32-bit list: Sussus counts 5 names, Windows 0"),
         (machine([(k, t.replace("8.4.13", "8.4.14")) for k, t in SAID]),
          "mysql: Sussus reads 8.4.13, its own files say 8.4.14"),
         (machine([*SAID, ("git", "error: Access is denied")]),
          "git.exe gave no version: 'error: Access is denied'"),
         (machine([*SAID, ("vlc", "3.0.18")]),
          "vlc 3.0.18 is on the machine, and Sussus has no version of it"),
-        (machine(SAID[:6]), "only 6 programs could be compared, 7 are needed"),
+        (machine([(k, t.replace("10.0.16", "10.0.15")) for k, t in SAID]),
+         "dotnet: Sussus reads 10.0.16, its own files say 8.0.34, 10.0.15"),
+        (machine(SAID[4:-2]), "only 8 programs could be compared, 11 are needed"),
     ],
 )  # fmt: skip
 def test_programs_that_do_not_agree_fail(
@@ -500,9 +517,11 @@ def test_main_compares_programs(
 def test_the_machine_is_asked_for_programs_that_sussus_knows() -> None:
     script = (ROOT / "lab/realworld/windows_programs.ps1").read_text("utf-8")
     asked = re.findall(r"^    @\('([^']+)', ", script, re.MULTILINE)
-    assert set(asked) == {key for key, _ in SAID} and len(asked) == 9
+    # .NET's two folders, and Visual Studio's two years, of which a machine has one.
+    assert set(asked) == {key for key, _ in SAID} | {"visual-studio-2026"}
+    assert len(asked) == len(set(asked)) + 1 == 16
     assert set(asked) <= {program.key for program in PROGRAMS}
-    assert len(asked) > programs.MIN_COMPARED
+    assert len(set(asked)) - 1 > programs.MIN_COMPARED
 
 
 def test_the_images_get_the_command_table(tmp_path: Path) -> None:
@@ -510,7 +529,7 @@ def test_the_images_get_the_command_table(tmp_path: Path) -> None:
     lines = (tmp_path / "registry.cmd").read_bytes().decode("ascii").split("\r\n")
     asked = [x.split(" > ")[0] for x in lines if x.startswith("C:\\Windows\\System32\\reg.exe")]
     assert asked == [COMMANDS[i].text for i in (*INVENTORY, *PROGRAM_COMMANDS)]
-    assert len(asked) == 12
+    assert len(asked) == 14
     assert not any("%" in x for x in asked)  # nothing for cmd to expand
 
 

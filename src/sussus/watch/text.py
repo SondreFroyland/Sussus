@@ -43,7 +43,10 @@ _KB = re.compile(r"\bKB[0-9]{6,8}\b")
 # "OpenSSH server for Windows without updates (version 8.1)"
 _OPENSSH_VERSION = re.compile(r"\(version ([0-9.]+)\)$")
 # "PuTTY 0.78: 5 known flaws (update to 0.84)": matching/program_findings.py
-_PROGRAM_FIX = re.compile(r"\((update to|look for a version later than) ([^()]+)\)$")
+# "SQL Server 2022 CU 16.0.4250.1: 3 known flaws (update to 16.0.4335.5 (KB5133578))"
+# "SQL Server 2016 (13.0.5026.0): 9 known flaws (update to Service Pack 3, and then to 13.0.6485.1)"
+_PROGRAM_FIX = re.compile(r"\((update to|look for a version later than) (.+)\)$")
+_SERVICE_PACK = re.compile(r"Service Pack ([0-9]+), and then to (.+)")
 
 type Lang = Literal["nb", "en"]
 
@@ -89,7 +92,10 @@ class Line:
 
     def fix_text(self, lang: Lang = "en") -> str:
         key, value = self.fix
-        text = t(lang, f"fix_{key}", value=value)
+        # Two answers (Visual Studio 2026), or a build and the service pack that it needs.
+        first, _, other = value.partition(" or ")
+        two = key in ("either", "service_pack")
+        text = t(lang, f"fix_{key}", value=first if two else value, other=other)
         if not self.no_version:
             return text
         return t(lang, "prog_no_version", version=text, n=self.no_version)
@@ -204,7 +210,11 @@ def _fix(f: Finding) -> tuple[str, str]:
     if f.plugin_id == OPENSSH_PLUGIN_ID:
         return "openssh_windows", ""
     if program_of(f) is not None and (fix := _PROGRAM_FIX.search(f.title)) is not None:
-        return "at_least" if fix[1] == "update to" else "later_than", fix[2]
+        if fix[1] != "update to":
+            return "later_than", fix[2]
+        if pack := _SERVICE_PACK.match(fix[2]):
+            return "service_pack", f"{pack[2]} or {pack[1]}"
+        return "either" if " or " in fix[2] else "at_least", fix[2]
     if f.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID:
         return "not_released", ""
     if f.plugin_id in END_OF_LIFE:

@@ -12,7 +12,7 @@ no earlier comparison told about it, or told about it at a lower step (``steps.p
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -23,6 +23,8 @@ from sussus.matching.distro import OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import PRODUCT_PLUGIN_ID
+from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
+from sussus.matching.program_findings import sources_of
 from sussus.matching.stored import (
     MATCHED_PLUGIN_IDS,
     WINDOWS_LOGIN,
@@ -35,7 +37,7 @@ from sussus.matching.stored import (
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
-from sussus.matching.windows_gaps import whole_login
+from sussus.matching.windows_gaps import not_read_since, whole_login, with_lists
 from sussus.matching.windows_host import finding_build
 from sussus.matching.windows_missing import (
     DOTNET_PLUGIN_ID,
@@ -81,7 +83,10 @@ from sussus.watch.steps import (
 
 MAX_AGE = timedelta(days=90)
 _BY_LOGIN = FROM_PACKAGES | {OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID}
-_FROM_MICROSOFT = WINDOWS_UPDATES | {OPENSSH_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID}
+# The installed programs too: some of them are Microsoft's own.
+_FROM_MICROSOFT = (
+    WINDOWS_UPDATES | {OPENSSH_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID} | frozenset(PROGRAM_PLUGIN_IDS)
+)
 type _Stage = Literal["services", "checks", "login"]
 _STAGES: tuple[_Stage, ...] = ("services", "checks", "login")
 # Why something is told (``finding_steps.why``). The first two are a scan's own rows.
@@ -226,6 +231,9 @@ class _Held:
     # Every scan that saw it since it was last closed, and what it was there (``thing``).
     seen_in: tuple[tuple[str, str], ...]
     not_seen: bool = False  # a newer scan saw something else at the place
+    # Windows' lists of programs that showed the version to an earlier login, and that none has
+    # read since. A diff of the two newest scans cannot know of them.
+    owed: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -678,12 +686,13 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
     for view in views:
         now = view.snapshot
         seen_before: dict[str, tuple[tuple[str, str], ...]] = {}
+        owed: dict[str, tuple[str, ...]] = {}
         left: dict[str, _Held] = {}
         origins: dict[int, list[_Held]] = {}
         for one in held.values():
             origins.setdefault(id(one.view), []).append(one)
         for group in origins.values():
-            old = replace(group[0].view.snapshot, findings=[one.finding for one in group])
+            old = _as_held(group)
             for entry in diff_scans(old, now).entries:
                 if entry.change is Change.NOT_RETESTED:
                     if _taken_over(entry, now):
@@ -694,11 +703,28 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
                 elif entry.previous is not None:  # unchanged, perhaps under another id
                     seen = held[entry.previous.id].seen_in
                     seen_before[entry.finding.id] = seen_before.get(entry.finding.id, ()) + seen
+                    owed[entry.finding.id] = owed.get(entry.finding.id, ()) + not_read_since(
+                        entry.previous,
+                        old.ssh_hosts.get(entry.previous.host) or {},
+                        now.ssh_hosts.get(entry.finding.host) or {},
+                    )
         held = left
         for finding in now.findings:
             seen = (*seen_before.get(finding.id, ()), (now.scan.id, thing(finding)))
-            held[finding.id] = _Held(finding, view, tuple(dict.fromkeys(seen)))
+            lists = tuple(dict.fromkeys(owed.get(finding.id, ())))
+            held[finding.id] = _Held(finding, view, tuple(dict.fromkeys(seen)), owed=lists)
     return held
+
+
+def _as_held(group: Sequence[_Held]) -> ScanSnapshot:
+    """The scan that these findings are from, with those of them that still hold."""
+    snapshot = group[0].view.snapshot
+    hosts = dict(snapshot.ssh_hosts)
+    for one in group:
+        if one.owed:
+            host = one.finding.host
+            hosts[host] = dict(with_lists(hosts[host], one.finding, one.owed))
+    return replace(snapshot, findings=[one.finding for one in group], ssh_hosts=hosts)
 
 
 def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
@@ -795,10 +821,12 @@ class _Before:
         """
         if self.sources == out.sources:
             return self.code != fingerprint()
-        was = {s for s in CVE_SOURCES if self.sources.get(s)}
-        now = {s for s in CVE_SOURCES if out.sources.get(s)}
+        of_program = finding.plugin_id in PROGRAM_FLAWS
+        sources = frozenset(sources_of(finding)) if of_program else CVE_SOURCES
+        was = {s for s in sources if self.sources.get(s)}
+        now = {s for s in sources if out.sources.get(s)}
         moved = {s for s in now if self.sources.get(s) != out.sources[s]}
-        by_version = finding.plugin_id in {MATCH_PLUGIN_ID, *PROGRAM_FLAWS}
+        by_version = of_program or finding.plugin_id == MATCH_PLUGIN_ID
         if not by_version or not now <= was or not self._other_way(out):
             return False
         if not moved.isdisjoint(out.outdated):
@@ -807,7 +835,8 @@ class _Before:
             since, kev = judge.in_kev_since(item.cve), when(self.sources.get("kev"))
             if since is None or kev is None or since >= kev.date():
                 return False
-        return unchanged_since(judge.changed(item.cve), [self.sources[s] for s in moved])
+        changed = judge.changed(item.cve, by_microsoft="msrc" in sources)
+        return unchanged_since(changed, [self.sources[s] for s in moved])
 
     def _other_way(self, out: Comparison) -> bool:
         read = {s: self.readers.get(s, "") for s in out.readers if self.sources.get(s)}

@@ -21,12 +21,13 @@ from sussus.matching.program_findings import (
     OnPort,
     ProgramMatch,
     ProgramsData,
+    exploited_ones_are_possible,
     on_ports,
     program_match,
     program_of,
 )
 from sussus.matching.stored import derive
-from sussus.matching.windows_gaps import judged_more, program_gaps
+from sussus.matching.windows_gaps import judged_more, program_gaps, without_build
 from sussus.report.i18n import t
 from sussus.report.installed import _to_do
 from sussus.ssh.inventory import CommandRun, SshHostResult
@@ -172,7 +173,7 @@ def test_only_possible_flaws_make_a_possible_finding(tmp_path: Path) -> None:
 def test_a_sure_flaw_decides_and_the_possible_ones_are_counted(tmp_path: Path) -> None:
     sure = flaw("7-zip:7-zip", end_excl="26.00")
     linux = flaw("7-zip:7-zip", end_excl="26.00", platforms="linux:linux_kernel", conditional=True)
-    with made(tmp_path / "v.sqlite", sure, linux, kev=(1,)) as db:
+    with made(tmp_path / "v.sqlite", sure, linux) as db:
         matched = match(db, [SEVEN])
     (judged,) = matched.record["judged"]
     finding = only(matched)
@@ -267,6 +268,43 @@ def test_an_exploited_flaw_that_is_only_possible_is_told_of_the_newest_release(
     finding = only(matched, NO_UPDATE_PLUGIN_ID)
     assert finding.cve == ("CVE-2026-1001",) and finding.confidence == Confidence.POSSIBLE
     assert "Not sure, because one of the sources ties" in finding.description
+
+
+def test_flaws_that_are_sure_do_not_hide_exploited_ones_that_are_only_possible(
+    tmp_path: Path,
+) -> None:
+    """Edge WebView2 109 has two flaws that are sure and 28 exploited ones that are possible: it
+    came out below version 124, which has possible ones only."""
+    name, bounds = "postgresql:postgresql", {"start_incl": "17.0", "end_incl": "17.4"}
+    host = [("PostgreSQL 17", "17.4-1")]
+    medium = [("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3)]
+    high = [("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5)]
+    sure = flaw(name, **bounds) | {"cvss": medium}
+    mac = flaw(name, **bounds, platforms="apple:macos", conditional=True)
+    with made(tmp_path / "v.sqlite", sure, mac, kev=(1,), eol="postgresql") as db:
+        matched = match(db, host)
+    finding, (judged,) = only(matched), matched.record["judged"]
+    assert finding.title == (
+        f"PostgreSQL 17.4: 1 known flaw, and 1 possible one that is exploited (update to {NEWEST})"
+    )
+    assert finding.cve == ("CVE-2026-1001", "CVE-2026-1000") and finding.kev
+    assert finding.confidence == Confidence.POSSIBLE and exploited_ones_are_possible(finding)
+    assert "17.4 has 1 known flaw: CVE-2026-1000. 1 more flaw is possible" in finding.description
+    assert finding.description.count("Used in attacks: CVE-2026-1001.") == 1
+    assert judged["affected"] == judged["possible"] == judged["exploited"] == 1
+    assert judged["only_possible"] and matched.record["exploited"] == 1
+
+    # The sure one is enough by itself, or is exploited too.
+    serious = flaw(name, **bounds) | {"cvss": high}
+    with made(tmp_path / "h.sqlite", serious, mac, kev=(1,), eol="postgresql") as db:
+        finding = only(match(db, host))
+    assert finding.kev and finding.confidence == Confidence.PROBABLE
+    with made(tmp_path / "b.sqlite", sure, mac, kev=(0, 1), eol="postgresql") as db:
+        matched = match(db, host)
+    finding, (judged,) = only(matched), matched.record["judged"]
+    assert finding.cve == ("CVE-2026-1000",) and not exploited_ones_are_possible(finding)
+    assert "1 known flaw, which is exploited (update" in finding.title
+    assert not judged["only_possible"]
 
 
 # -- the end of support ---------------------------------------------------------------------
@@ -426,6 +464,26 @@ def test_a_round_that_cannot_judge_the_programs_does_not_replace_one_that_did(
         assert judged_more(earlier, later), source
 
 
+def test_a_round_without_microsoft_s_data_does_not_take_its_programs_away() -> None:
+    """On a Windows release that Microsoft's documents do not name, no month is written down."""
+
+    def round_of(sql: str) -> dict[str, Any]:
+        judged = [{"program": "putty", "line": ""}]
+        judged += [{"program": "sql-server", "line": "2022 CU"}] * (sql == "judged")
+        left_out = {"SQL Server": sql} if sql not in ("judged", "") else {}
+        return {"checked": True, "exploited": 0, "judged": judged, "not_compared": left_out}
+
+    for before, now, stands in (
+        ("judged", "no_msrc", True),
+        ("judged", "elsewhere", False),
+        ("judged", "", False),
+        ("no_msrc", "no_msrc", False),
+        ("", "no_msrc", False),
+    ):
+        match_now = HostMatch(programs=round_of(now))
+        assert judged_more({"programs": round_of(before)}, match_now) is stands, (before, now)
+
+
 def test_firefox_esr_has_support_dates_of_its_own(tmp_path: Path) -> None:
     with made(tmp_path / "v.sqlite", eol="firefox") as db:
         old = match(db, [("Mozilla Firefox ESR (x64 en-US)", "60.9.0")])
@@ -475,3 +533,232 @@ def test_the_later_line_is_the_one_without_the_exploited_flaw(tmp_path: Path) ->
     assert one["later"]["version"].startswith("19.") and one["later"]["exploited"] == 1
     assert "19." in _to_do("en", one)
     assert _to_do("en", ended.record["judged"][0]) == t("en", "wprog_move_on")
+
+
+# -- Microsoft's own programs -----------------------------------------------------------------
+
+SQL_ENTRY = ("SQL Server 2022 Database Engine Services", "16.0.1000.6")  # as it was installed
+SQL_KEY = r"MSSQL16.PAYROLL\Setup"
+OFFICE_ENTRY = ("Microsoft Office LTSC Professional Plus 2021 - en-us", "16.0.14334.20090")
+
+
+def microsofts(db: VulnDb, programs: ProgramList) -> ProgramMatch:
+    found = program_match(data(db), login(programs), NOW)
+    assert found is not None
+    return found
+
+
+def test_sql_server_is_named_by_year_and_build(db: VulnDb) -> None:
+    read = program_list([SQL_ENTRY], sql={SQL_KEY: "16.0.4250.1"})
+    finding = only(microsofts(db, read))
+    assert finding.component == "installed:sql-server/2022 CU"
+    assert finding.title == (
+        "SQL Server 2022 (16.0.4250.1): 2 known flaws (update to 16.0.4335.5 (KB5133578))"
+    )
+    assert finding.remediation == "Update SQL Server to 16.0.4335.5 (KB5133578) or later."
+    assert finding.evidence.summary.startswith("SQL Server's own key in Windows' registry says ")
+    assert "some parts may not be installed" in finding.description
+    assert (finding.confidence, finding.port) == (Confidence.PROBABLE, None)
+    # The customer chose the instance's name.
+    record = login(read).record()
+    told = json.dumps([record, microsofts(db, read).record, finding.model_dump(mode="json")])
+    assert "PAYROLL" not in told
+
+
+def test_the_version_of_sql_server_or_office_that_was_not_read_is_a_gap(db: VulnDb) -> None:
+    """The list names the program, and its number there is not the installed build."""
+    for entry, name in (
+        (SQL_ENTRY, "SQL Server 2022"),
+        (OFFICE_ENTRY, "Microsoft Office LTSC 2021"),
+    ):
+        record, findings = host_record(db, program_list([entry]))
+        assert findings == []
+        assert record["matching"]["programs"]["not_compared"] == {name: "elsewhere"}
+        assert program_gaps(record) == (OUTDATED_PLUGIN_ID,)
+        # Matched with nothing in the scan, and other programs later on: still not this one.
+        del record["matching"]["programs"]
+        assert program_gaps(record, (OUTDATED_PLUGIN_ID,)) == (OUTDATED_PLUGIN_ID,)
+        assert without_build(record, program_list([entry])) == {name: "elsewhere"}
+
+
+def test_a_build_of_sql_server_that_nobody_can_read_is_a_gap(db: VulnDb) -> None:
+    for build in ("abc", "16.0", "15.0.4430.1"):
+        record, findings = host_record(db, program_list([SQL_ENTRY], sql={SQL_KEY: build}))
+        assert findings == []
+        assert record["matching"]["programs"]["not_compared"] == {"SQL Server 2022": "not_read"}
+        assert program_gaps(record) == (OUTDATED_PLUGIN_ID,)
+    # Another program's odd number is told, and no gap: the list has nothing more to read.
+    record, _ = host_record(db, program_list([("Git", "unknown")]))
+    assert record["matching"]["programs"]["not_compared"] == {"Git": "not_read"}
+    assert program_gaps(record) == ()
+
+
+def test_the_oldest_sql_servers_are_judged_by_their_support_only(db: VulnDb) -> None:
+    found = microsofts(db, program_list([], sql={r"MSSQL12.PAYROLL\Setup": "12.3.6024.0"}))
+    (judged,) = found.record["judged"]
+    assert (judged["line"], judged["only_support"], judged["support"]) == ("2014 SP3", True, "paid")
+    (finding,) = found.findings
+    assert finding.plugin_id == EOL_PLUGIN_ID
+    assert "Its known flaws were not compared" in finding.description
+    later = microsofts(db, program_list([], sql={SQL_KEY: "16.0.4250.1"}))
+    assert not later.record["judged"][0]["only_support"]
+
+
+def test_a_program_that_nothing_could_be_said_of_is_a_gap(tmp_path: Path) -> None:
+    old = program_list([], sql={r"MSSQL12.PAYROLL\Setup": "12.3.6024.0"})
+    new = program_list([], sql={SQL_KEY: "16.0.4335.5"})
+    with programs_db(tmp_path / "a.sqlite", without=("eol",)) as db:
+        record, findings = host_record(db, old)
+        assert not findings and program_gaps(record) == (OUTDATED_PLUGIN_ID,)
+        assert program_gaps(host_record(db, new)[0]) == ()
+    with programs_db(tmp_path / "b.sqlite") as db:
+        assert program_gaps(host_record(db, old)[0]) == ()
+
+
+def test_the_updates_of_sql_server_2016_need_its_last_service_pack(db: VulnDb) -> None:
+    found = microsofts(db, program_list([], sql={r"MSSQL13.X\Setup": "13.2.5026.0"}))
+    finding, (judged,) = only(found), found.record["judged"]
+    assert finding.remediation.startswith("Install Service Pack 3 for SQL Server 2016 first, and")
+    assert judged["advice"]["service_pack"] == 3
+    build = judged["advice"]["version"]
+    assert _to_do("en", judged) == f"Install Service Pack 3 first, and then {build}."
+    assert _to_do("nb", judged) == f"Installer Service Pack 3 først, og deretter {build}."
+    has_it = microsofts(db, program_list([], sql={r"MSSQL13.X\Setup": "13.3.6300.2"}))
+    assert has_it.record["judged"][0]["advice"]["service_pack"] is None
+
+
+def test_office_is_named_by_its_year(db: VulnDb) -> None:
+    found = microsofts(db, program_list([OFFICE_ENTRY], office="16.0.14334.20090"))
+    outdated, ended = only(found), only(found, EOL_PLUGIN_ID)
+    assert outdated.title == (
+        "Microsoft Office LTSC 2021 (16.0.14334.20090): 2 known flaws, 1 of them exploited"
+        " (update to 16.0.14334.21048)"
+    )
+    assert ended.title == "Microsoft Office LTSC 2021 (16.0.14334.20090) is out of support"
+    # Its support ended in October, and Microsoft has fixed it since.
+    # A later document names the same build for another flaw: that is no new update.
+    assert "since 2026-10-13. Microsoft still published an update for it in 2026-11." in (
+        ended.description
+    )
+    assert "are not fixed in it" not in ended.description
+    # Microsoft gave no build for the fix of an exploited one.
+    (judged,) = found.record["judged"]
+    assert judged["not_settled_exploited"] == ["CVE-2026-21509"]
+
+
+def test_the_parts_of_dotnet_are_named_when_they_differ(db: VulnDb) -> None:
+    runtime, web = "Microsoft .NET Runtime - {} (x64)", "Microsoft ASP.NET Core Runtime - {} (x64)"
+    same = only(match(db, [(runtime.format("8.0.20"), "64.80.1"), (web.format("8.0.20"), "1")]))
+    assert same.title.startswith(".NET 8.0.20: ")
+    apart = only(match(db, [(runtime.format("8.0.34"), "64.136.1"), (web.format("8.0.20"), "1")]))
+    assert apart.title.startswith(".NET 8.0.20 (ASP.NET Core) and 8.0.34 (.NET Runtime): ")
+    # A flaw of the part that is up to date is not one of the other part's.
+    assert set(apart.cve) < set(same.cve)
+    assert "CVE-2025-55315" in apart.cve  # ASP.NET Core's
+
+
+def test_the_kind_of_processor_that_is_behind_is_named(db: VulnDb) -> None:
+    runtime = "Microsoft .NET Runtime - {} ({})"
+    wide, narrow = runtime.format("8.0.34", "x64"), runtime.format("8.0.20", "x86")
+    finding = only(match(db, [(wide, "64.136.1")], [(narrow, "64.80.1")]))
+    assert finding.title.startswith(".NET 8.0.20 (x86): ")
+    assert "Update .NET to 10.0.16" in finding.remediation
+    assert "Here the ones for x64 and x86 are old" in finding.remediation
+    # The other list has the newer one, which this is not about.
+    assert "says .NET 8.0.20 (x86) (32-bit list)." in finding.evidence.summary
+    # The support is that of the whole line.
+    ended = only(match(db, [(wide, "64.136.1")], [(narrow, "64.80.1")]), EOL_PLUGIN_ID)
+    assert ended.title == ".NET 8.0.20 is out of support"
+    both_named = "says .NET 8.0.20 (x86) and 8.0.34 (x64) (64-bit and 32-bit lists)."
+    assert both_named in ended.evidence.summary
+    both = only(match(db, [(wide.replace("34", "20"), "1")], [(narrow, "1")]))
+    assert both.title.startswith(".NET 8.0.20: ") and "Here the one" not in both.remediation
+    assert "(64-bit and 32-bit lists)" in both.evidence.summary
+
+
+def test_the_kind_that_is_up_to_date_is_not_called_old(db: VulnDb) -> None:
+    runtime = "Microsoft .NET Runtime - {} ({})"
+    newest, old = runtime.format("10.0.16", "x64"), runtime.format("10.0.4", "x86")
+    finding = only(match(db, [(newest, "80.64.1")], [(old, "80.16.1")]))
+    assert "Here the one for x86 is old" in finding.remediation
+    web = "Microsoft ASP.NET Core Runtime - 10.0.4 (x64)"
+    both = only(match(db, [(newest, "80.64.1"), (web, "10.0.4.1")], [(old, "80.16.1")]))
+    assert "Here the ones for x64 and x86 are old" in both.remediation
+
+
+def test_a_list_with_the_newer_release_of_another_processor_counts_too(db: VulnDb) -> None:
+    """The night that this list is not read, an old release for x64 can stand in it."""
+    runtime = "Microsoft .NET Runtime - {} ({})"
+    wide, narrow = runtime.format("8.0.34", "x64"), runtime.format("8.0.20", "x86")
+    found = match(db, [(wide, "64.136.1")], [(narrow, "64.80.1")])
+    assert [(one["views"], one["behind"]) for one in found.record["judged"]] == [
+        (["64", "32"], ["32"])
+    ]
+    # An older patch beside a newer one of the same kind is used by nothing.
+    beside = [(wide, "64.136.1"), (wide.replace("8.0.34", "8.0.20"), "64.80.1")]
+    found = match(db, beside, [(narrow, "64.80.1")])
+    assert [one["behind"] for one in found.record["judged"]] == [["32"]]
+    # Another part has flaws of its own, and is as old in the 64-bit list.
+    web = [("Microsoft ASP.NET Core Runtime - 8.0.20 (x64)", "8.0.20.1")]
+    found = match(db, web, [(narrow, "64.80.1")])
+    assert [one["behind"] for one in found.record["judged"]] == [["64", "32"]]
+    # Of every other program each list that shows the line counts.
+    edge = [("Microsoft Edge", "159.0.4402.55")]
+    found = match(db, edge, edge)
+    assert [one["behind"] for one in found.record["judged"]] == [["64", "32"]]
+
+
+def test_a_part_whose_runtime_was_not_read_has_no_sure_flaws_of_the_runtime(db: VulnDb) -> None:
+    runtime, web = "Microsoft .NET Runtime - {} (x64)", "Microsoft ASP.NET Core Runtime - {} (x64)"
+    entries = [(runtime.format("8.0.34"), "64.136.1"), (web.format("8.0.20"), "8.0.20.1")]
+    before = only(match(db, entries))
+    lists = program_list(entries[1:], [("PuTTY release 0.84", "0.84")])
+    assert set(before.cve) < set(only(match(db, entries[1:])).cve)  # the runtime is not there
+    lists.views["32"].reason = "truncated"
+    record, findings = host_record(db, lists)
+    (after,) = [f for f in findings if f.plugin_id == OUTDATED_PLUGIN_ID]
+    assert set(after.cve) <= set(before.cve)
+    (judged,) = record["matching"]["programs"]["judged"]
+    assert list(judged["parts"]) == ["aspnetcore"]
+    # What the data leaves open of the runtime is as open when nobody saw which one it is.
+    (seen,) = match(db, [(runtime.format("8.0.20"), "64.80.1"), entries[1]]).record["judged"]
+    assert judged["not_settled"] >= seen["not_settled"] > 0
+
+
+def test_visual_studio_can_follow_two_channels(db: VulnDb) -> None:
+    finding = only(match(db, [("Visual Studio Enterprise 2026", "18.11.4")]))
+    assert finding.title == (
+        "Visual Studio 2026 18.11.4: at least 2 known flaws, 1 of them exploited"
+        " (update to 18.11.6 or 18.13.2)"
+    )
+    assert "18.11.6 if it follows the long-term channel" in finding.remediation
+    # A month's own line ends when the next one comes: old, and no reason for alarm.
+    ended = only(match(db, [("Visual Studio Enterprise 2026", "18.10.1")]), EOL_PLUGIN_ID)
+    assert ended.severity is Severity.LOW
+
+
+def test_webview2_only_may_have_the_flaws_of_edge(db: VulnDb) -> None:
+    version = "159.0.4402.55"
+    names = ("Microsoft Edge", "Microsoft Edge WebView2 Runtime")
+    found = {f.component: f for f in match(db, [], [(name, version) for name in names]).findings}
+    edge, runtime = found["installed:edge/"], found["installed:webview2/"]
+    assert edge.cve == runtime.cve != ()
+    assert (edge.confidence, runtime.confidence) == (Confidence.PROBABLE, Confidence.POSSIBLE)
+    assert "Microsoft names Edge, and not the WebView2 Runtime" in runtime.description
+
+
+def test_without_microsoft_s_documents_its_programs_are_not_compared(tmp_path: Path) -> None:
+    entries = [("PowerShell 7-x64", "7.4.6.0"), ("Git", "2.40.0")]
+    with programs_db(tmp_path / "v.sqlite", without=("msrc",)) as poor:
+        record, findings = host_record(poor, program_list(entries, sql={SQL_KEY: "16.0.4250.1"}))
+    assert [f.component for f in findings] == ["installed:git/2.40"]
+    assert record["matching"]["programs"]["not_compared"] == {
+        "PowerShell": "no_msrc",
+        "SQL Server": "no_msrc",
+    }
+    assert program_gaps(record) == (OUTDATED_PLUGIN_ID,)
+
+
+def test_the_last_edge_for_old_windows_has_no_update_there(db: VulnDb) -> None:
+    finding = only(match(db, [], [("Microsoft Edge", "109.0.1518.140")]))
+    assert "Server 2012 R2 get none after 109" in finding.remediation

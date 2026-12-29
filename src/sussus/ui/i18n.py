@@ -251,8 +251,8 @@ _EN: dict[str, str] = {
     "ssh_level_off": "off",
     "ssh_level_inventory": (
         "inventory (OS, kernel, packages; on Windows the version, the edition, the names of "
-        "installed updates and the list of installed programs, of which Sussus keeps those it "
-        "knows)"
+        "installed updates, the list of installed programs, of which Sussus keeps those it "
+        "knows, and the versions of SQL Server and Office)"
     ),
     "ssh_level_config": (
         "config (on Linux also the SSH configuration and world-writable paths; on Windows also "

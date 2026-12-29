@@ -1052,15 +1052,21 @@ def test_what_the_network_saw_repaired_is_told_when_a_login_reads_it_again(tmp_p
     assert nights(folder, (weak, *found), (failed, *silent), (weak, *silent)) == [[], []]
 
 
+_LIST = "the list of installed programs"
+_BUILDS = "the versions of SQL Server and Office"
+
+
 @pytest.mark.parametrize(
     ("shown", "level", "reads"),
     [
-        (0, "config", "reads settings on Windows hosts too, and the list of installed programs"),
-        (1, "config", "reads the list of installed programs on Windows hosts too"),
-        (0, "inventory", "reads the list of installed programs on Windows hosts too"),
-        (1, "inventory", "reads the list of installed programs on Windows hosts too"),
-        (2, "config", None),
-        (2, "inventory", None),
+        (0, "config", f"settings, {_LIST} and {_BUILDS}"),
+        (1, "config", f"{_LIST} and {_BUILDS}"),
+        (0, "inventory", f"{_LIST} and {_BUILDS}"),
+        (1, "inventory", f"{_LIST} and {_BUILDS}"),
+        (2, "config", _BUILDS),
+        (2, "inventory", _BUILDS),
+        (3, "config", None),
+        (3, "inventory", None),
         (0, None, None),  # it never logs in
     ],
 )
@@ -1082,7 +1088,7 @@ def test_a_schedule_is_confirmed_again_when_its_login_reads_more(
     )  # fmt: skip
     assert (reason is None) is (reads is None)
     if reason is not None and reads is not None:
-        assert f"its SSH login {reads}" in reason
-        assert ("settings" in reason) is (reads.startswith("reads settings"))
+        assert f"its SSH login reads more on Windows hosts: {reads} (docs/ssh-windows-" in reason
+        assert ("ssh-windows-config.md" in reason) is reads.startswith("settings")
         assert "does not say which hosts are Windows" in reason
         assert reason.endswith("sussus schedule remove, then sussus schedule add")

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
-from sussus.findings.models import Severity
+from sussus.findings.models import Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as NETWORK_EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import (
@@ -20,12 +20,13 @@ from sussus.matching.program_findings import (
     PLUGIN_IDS,
     program_of,
 )
-from sussus.matching.windows_gaps import program_gaps
+from sussus.matching.windows_gaps import nothing_judged, program_gaps, said_of, without_build
+from sussus.matching.windows_programs import PROGRAMS
 from sussus.report.i18n import format_count, label, t, why_unread
 from sussus.report.model import Lang, ReportData, ReportFinding
 from sussus.report.verdict import had_no_database
 from sussus.ssh.inventory import LOGGED_IN
-from sussus.ssh.windows_programs import ProgramList, list_of
+from sussus.ssh.windows_programs import BUILDS, OWN_COMMAND, ProgramList, list_of
 
 # One program and version line: the host, the program's key and the line.
 type Place = tuple[str, str, str]
@@ -64,18 +65,54 @@ def _unread(lang: Lang, lists: ProgramList) -> list[str]:
     if _never_reached(lists):
         return [t(lang, "wprog_not_run")]
     return [
-        t(lang, "wprog_unread", bits=bits, reason=why_unread(lang, view.reason))
-        for bits, view in lists.views.items()
-        if view.reason
+        t(
+            lang,
+            f"wprog_unread_{name}" if name in BUILDS else "wprog_unread",
+            bits=name,
+            reason=why_unread(lang, reason),
+        )
+        for name, reason in lists.unread.items()
     ]
 
 
 def _not_matched(lang: Lang, judged: dict[str, Any], lists: ProgramList, no_db: bool) -> list[str]:
     """Why the programs were compared with nothing. Not when there was no list to compare."""
-    if judged.get("checked") or all(view.reason for view in lists.views.values()):
+    if judged.get("checked") or _nothing_known(lists):
         return []
     reason = str(judged.get("reason") or ("no_database" if no_db else "matching_not_run"))
     return [t(lang, "wprog_not_matched", reason=label(lang, "wprog_reason", reason))]
+
+
+def _nothing_known(lists: ProgramList) -> bool:
+    """Neither list was read, and no program's own command found it either."""
+    known = lists.whole()
+    unread = all(view.reason for view in lists.views.values())
+    return unread and not (known.installed or known.not_compared)
+
+
+def _reasons(lang: Lang, left_out: Mapping[str, Any]) -> str:
+    return _listed(f"{n} ({label(lang, 'wprog_why', str(why))})" for n, why in left_out.items())
+
+
+def _without_version(
+    lang: Lang, record: Mapping[str, Any], lists: ProgramList, told: Collection[str]
+) -> list[str]:
+    unread = [p for p in PROGRAMS if OWN_COMMAND.get(p.key) in lists.unread]  # told already
+    left_out = {
+        name: why
+        for name, why in without_build(record, lists).items()
+        if why != "elsewhere" or not any(name.startswith(p.name) for p in unread)
+    }
+    said = [t(lang, "wprog_left_out", names=_reasons(lang, left_out))] if left_out else []
+    if old := [_shown(lang, one) for one in nothing_judged(record, told)]:
+        said.append(t(lang, "wprog_nothing_judged", names=_listed(old)))
+    return said
+
+
+def _with_later(report: ReportData) -> list[Finding]:
+    """The findings of the scan, and those that ``sussus watch`` made of it afterwards."""
+    later = [] if report.since is None else report.since.later()
+    return [*(item.finding for item in report.all_findings()), *later]
 
 
 def program_gap_texts(report: ReportData) -> dict[str, str]:
@@ -83,20 +120,19 @@ def program_gap_texts(report: ReportData) -> dict[str, str]:
     where the data leaves an exploited flaw open, with that in words. Not where the login ended
     before the list: the login's own gap says so."""
     lang, scanned = report.lang, {host.address for host in report.hosts}
-    later = [] if report.since is None else report.since.later()
-    findings = [*(item.finding for item in report.all_findings()), *later]
-    texts = {}
+    findings, texts = _with_later(report), {}
     for record in report.ssh_hosts:
         host, lists = str(record.get("host")), list_of(record)
         if host not in scanned or record.get("status") != LOGGED_IN or lists is None:
             continue
-        told = {f.plugin_id for f in findings if f.host == host}
+        told = said_of(findings, host)
         if _never_reached(lists) or not program_gaps(record, told):
             continue
         judged = _judged(record)
         said = _unread(lang, lists)
         if not told.intersection(PLUGIN_IDS):
             said += _not_matched(lang, judged, lists, had_no_database(report.info))
+        said += _without_version(lang, record, lists, told)
         for one in _judged_ones(judged):
             if cves := one.get("not_settled_exploited"):
                 names = _named(lang, cves, MAX_WORST)
@@ -149,7 +185,10 @@ def _said(
 
     sure = bool(one.get("affected"))
     flaws = number("affected" if sure else "possible")
-    used = t(lang, "win_exploited", n=number("exploited")) if one.get("exploited") else ""
+    if one.get("at_least"):
+        flaws = t(lang, "wprog_at_least", n=flaws)
+    told = one.get("exploited") and not one.get("only_possible")  # those have their own line
+    used = t(lang, "win_exploited", n=number("exploited")) if told else ""
     kind = "" if sure else "_maybe"
     if one.get("outdated"):
         say(f"wprog_flaws{kind}", OUTDATED_PLUGIN_ID, n=flaws, kev=used)
@@ -172,6 +211,8 @@ def _said(
             say("wprog_maybe_exploited", about, flag=True, names=_named(lang, cves, MAX_WORST))
     if one.get("support") in ("ended", "paid"):
         say(f"wprog_{one['support']}", EOL_PLUGIN_ID)
+    if one.get("only_support"):
+        say("wprog_only_support")
     if one.get("not_settled"):
         say("wprog_not_settled", n=number("not_settled"))
     if cves := one.get("not_settled_exploited"):
@@ -202,6 +243,10 @@ def _to_do(lang: Lang, one: dict[str, Any]) -> str:
         if advice.get("later_than"):
             return t(lang, "wprog_later_than", version=advice.get("version"))
         text = t(lang, "wprog_update", version=advice.get("version"))
+        if pack := advice.get("service_pack"):
+            text = t(lang, "wprog_service_pack", version=advice.get("version"), n=pack)
+        if other := advice.get("otherwise"):
+            text = t(lang, "wprog_either", version=advice.get("version"), otherwise=other)
         left = int(advice.get("left") or 0)
         return f"{text} {t(lang, 'wprog_left', n=format_count(lang, left))}" if left else text
     used = int(one.get("exploited") or 0) or len(one.get("possible_exploited") or [])
@@ -219,16 +264,23 @@ def _listed(items: Iterable[str]) -> str:
     return ", ".join(sorted(dict.fromkeys(items), key=str.casefold))
 
 
-def _seen(lang: Lang, lists: ProgramList, compared: int) -> str:
-    """How much of the list Sussus knows, and what the list does not have."""
+def _lines_known(lists: ProgramList) -> int:
+    """How many programs, by version line, Sussus knows of those the host has."""
     known = lists.whole()
     lines = {(one.program.key, one.line) for one in known.installed}
-    total = len(lines) + len(known.not_compared)
+    return len(lines) + len(known.not_compared)
+
+
+def _seen(lang: Lang, lists: ProgramList, compared: int) -> str:
+    """How much of the list Sussus knows, and what the list does not have."""
+    total = _lines_known(lists)
     whole = "wprog_entries" if lists.read else "wprog_entries_part"
     how = "none" if not total else "all" if compared == total else "some"
+    # Without either list, SQL Server's or Office's own key can still have been read.
+    some = any(not view.reason for view in lists.views.values())
     return " ".join(
         [
-            t(lang, whole, n=format_count(lang, lists.entries)),
+            *([t(lang, whole, n=format_count(lang, lists.entries))] if some else []),
             t(lang, f"wprog_known_{how}", n=total, compared=compared),
             t(lang, "wprog_unseen"),
         ]
@@ -263,31 +315,40 @@ def _rows(
     return [row for _, row in sorted(rows, key=lambda one: one[0])]
 
 
-def _notes(lang: Lang, judged: dict[str, Any], lists: ProgramList, rows: int) -> list[str]:
+def _notes(lang: Lang, record: Mapping[str, Any], lists: ProgramList, rows: int) -> list[str]:
     """What the table does not have: how many programs are fine, and what was not judged."""
-    if all(view.reason for view in lists.views.values()):
+    if _nothing_known(lists):
         return []
-    known, ones, notes = lists.whole(), _judged_ones(judged), []
+    known = lists.whole()
+    judged, notes = _judged(record), []
+    ones = _judged_ones(judged)
     if fine := len(ones) - rows:
         key = "wprog_fine" if rows else "wprog_only_fine"
         notes.append(t(lang, key, n=format_count(lang, fine)))
-    # The comparison can add some: a version far above all that the data knows.
-    left_out = _dict(judged.get("not_compared")) or known.not_compared
+    # The comparison can add some: a version far above all that the data knows. The gaps are
+    # told of by themselves.
+    every, gaps = _dict(judged.get("not_compared")), without_build(record, lists)
+    left_out = {n: why for n, why in (every or known.not_compared).items() if n not in gaps}
     if left_out:
-        names = [f"{name} ({label(lang, 'wprog_why', str(w))})" for name, w in left_out.items()]
-        notes.append(t(lang, "wprog_not_compared", names=_listed(names)))
+        notes.append(t(lang, "wprog_not_compared", names=_reasons(lang, left_out)))
     if known.resembling:
         notes.append(t(lang, "wprog_resembling", names=_listed(known.resembling)))
     unknown = [str(one.get("name")) for one in ones if one.get("support") == "unknown"]
     if unknown and judged.get("eol"):
         notes.append(t(lang, "wprog_support_unknown", names=_listed(unknown)))
-    return [*notes, _seen(lang, lists, len(ones))]
+    return [*notes, _seen(lang, lists, _compared(ones))]
+
+
+def _compared(ones: Iterable[Mapping[str, Any]]) -> int:
+    """How many had their known flaws looked up. Of the oldest only the support is told."""
+    return sum(1 for one in ones if not one.get("only_support"))
 
 
 def program_blocks(report: ReportData) -> list[dict[str, Any]]:
     """One block per host whose login was to read the list, in the order of the hosts."""
     lang, blocks = report.lang, []
     items = report.all_findings()  # the open ones first, by priority
+    findings = _with_later(report)
     for record in report.ssh_hosts:
         lists = list_of(record)
         if record.get("status") != LOGGED_IN or lists is None:
@@ -296,13 +357,16 @@ def program_blocks(report: ReportData) -> list[dict[str, Any]]:
         ones, rows = _judged_ones(judged), _rows(lang, host, judged, items)
         no_database = had_no_database(report.info)
         problems = _unread(lang, lists) + _not_matched(lang, judged, lists, no_database)
+        told = said_of(findings, host)
+        problems += _without_version(lang, record, lists, told)
         blocks.append(
             {
                 "host": host,
                 "problems": [text[:1].upper() + text[1:] + "." for text in problems],
                 "rows": rows,
-                "notes": _notes(lang, judged, lists, len(rows)),
-                "compared": len(ones),
+                "notes": _notes(lang, record, lists, len(rows)),
+                "known": _lines_known(lists),
+                "compared": _compared(ones),
                 "outdated": sum(1 for one in ones if one.get("outdated")),
                 "ended": sum(1 for one in ones if one.get("support") in ("ended", "paid")),
             }

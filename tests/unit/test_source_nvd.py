@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+import time
 import tracemalloc
 from pathlib import Path
 from typing import Any
@@ -321,6 +322,22 @@ def test_more_systems_than_are_kept_are_not_named() -> None:
 
     assert beside(24)["app"].count("|") == 23
     assert beside(25) == {"app": "*"}
+
+
+@pytest.mark.parametrize("shape", ["one node", "a node each"])
+def test_a_record_with_thousands_of_joined_systems_is_read_in_moments(shape: str) -> None:
+    """Whoever writes a record decides its size. Comparing each entry with every other one
+    took 13 seconds for this one, and the time grew with the square."""
+    systems = [system(f"vendor:os_{number}", vulnerable=True) for number in range(6000)]
+    configuration: dict[str, Any]
+    if shape == "one node":
+        configuration = {"nodes": [node(*systems, operator="AND")]}
+    else:
+        configuration = {"operator": "AND", "nodes": [node(each) for each in systems]}
+    before = time.process_time()
+    found = platforms_of(configuration)
+    assert time.process_time() - before < 5
+    assert len(found) == 6000 and set(found.values()) == {"*"}
 
 
 def test_range_bounds_and_exact_version() -> None:

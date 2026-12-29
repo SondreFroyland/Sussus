@@ -20,7 +20,7 @@ import json
 import re
 import time
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,7 +29,7 @@ from typing import Any, TextIO
 from sussus.discovery.cpe import ANY, NA, parse_cpe23
 from sussus.net.sync_client import SyncClient, SyncHttpError
 from sussus.vulndb.db import READER_KEY, READERS, VulnDb
-from sussus.vulndb.models import Affected, CveRecord, Metric, joined_platforms
+from sussus.vulndb.models import MAX_PLATFORMS, Affected, CveRecord, Metric, joined_platforms
 from sussus.vulndb.source import SourceError, SyncResult
 
 FEED_BASE = "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-"
@@ -156,8 +156,26 @@ def _affected_row(match: dict[str, Any], conditional: bool, platforms: str) -> A
     )
 
 
-def _without[T](items: list[T], index: int) -> list[T]:
-    return items[:index] + items[index + 1 :]
+def _givers(groups: Iterable[Iterable[str]]) -> dict[str, set[int]]:
+    """Each name, and the numbers of the groups that have it."""
+    out: dict[str, set[int]] = {}
+    for number, names in enumerate(groups):
+        for name in names:
+            if name:
+                out.setdefault(name, set()).add(number)
+    return out
+
+
+def _from_others(givers: dict[str, set[int]], number: int) -> list[str]:
+    """The names that another group than ``number`` has. No more than it takes to say that
+    there are too many: a record can hold thousands, and this is asked for each of them."""
+    out: list[str] = []
+    for name, groups in givers.items():
+        if groups != {number}:
+            out.append(name)
+        if len(out) > MAX_PLATFORMS:
+            break
+    return out
 
 
 def _system(match: dict[str, Any]) -> str:
@@ -212,18 +230,18 @@ def _affected(cve: dict[str, Any]) -> tuple[Affected, ...]:
         if config.get("negate") is True:
             continue
         config_and = config.get("operator") == "AND" and len(nodes) > 1
-        sides = [_systems(node) for node in nodes] if config_and else []
+        sides = _givers(_systems(node) for node in nodes if config_and)
         for number, node in enumerate(nodes):
             if node.get("negate") is True:
                 continue
             matches = _dicts(node.get("cpeMatch"))
             node_and = node.get("operator") == "AND" and len(matches) > 1
-            beside = [name for side in _without(sides, number) for name in side]
+            beside = _from_others(sides, number)
+            systems = _givers([_system(match)] for match in matches if node_and)
             for position, match in enumerate(matches):
                 if match.get("vulnerable") is not True:
                     continue
-                joined = _without(matches, position) if node_and else []
-                platforms = joined_platforms(beside + [_system(other) for other in joined])
+                platforms = joined_platforms(beside + _from_others(systems, position))
                 row = _affected_row(match, config_and or node_and, platforms)
                 if row is not None:
                     rows[row] = None

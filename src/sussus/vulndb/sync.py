@@ -8,7 +8,7 @@ data (KEV, EPSS) long before the two large downloads finish.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -117,6 +117,16 @@ def run_sync(
             f"{result.records} record(s). {result.detail}".rstrip()
         )
     return outcomes
+
+
+def outdated_text(sources: Collection[str]) -> str:
+    """What it means that ``sources`` were read by an older version of Sussus."""
+    was, them = ("was", "it") if len(sources) == 1 else ("were", "them")
+    return (
+        f"{' and '.join(sources)} {was} read by an older version of Sussus. Run: sussus db sync "
+        f"(it reads {them} again in full, once). Until then servers such as PostgreSQL, MySQL and "
+        "nginx are compared as before, with known flaws missing and some false ones"
+    )
 
 
 def stale_sources(db: VulnDb, now: datetime | None = None) -> list[str]:

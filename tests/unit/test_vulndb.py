@@ -68,6 +68,27 @@ def db(tmp_path: Path) -> VulnDb:
     return VulnDb(tmp_path / "vulndb.sqlite")
 
 
+@pytest.mark.parametrize("order", [("cvelist", "osv", "nvd"), ("nvd", "osv", "cvelist")])
+def test_a_cve_was_changed_when_the_last_of_its_sources_was(
+    db: VulnDb, order: tuple[str, ...]
+) -> None:
+    days = {"cvelist": "2026-12-01", "osv": "2026-12-03", "nvd": "2026-12-02"}
+
+    def changed() -> str:
+        record = db.cve(CVE)
+        assert record is not None
+        return record.modified
+
+    affected = (Affected("osv:GHSA-1", "acme", "widget"),)
+    for family in order:
+        with db.transaction():
+            db.upsert_cves(family, [CveRecord(CVE, modified=days[family], affected=affected)])
+    assert changed() == "2026-12-03"
+    with db.transaction():
+        db.upsert_cves("nvd", [CveRecord(CVE, modified="2026-12-09")])
+    assert changed() == "2026-12-09"
+
+
 def test_both_sources_coexist_and_keep_their_names(db: VulnDb) -> None:
     with db.transaction():
         db.upsert_cves("cvelist", [cvelist_record()])

@@ -463,6 +463,17 @@ def test_tags_dates_and_source_names() -> None:
     assert parsed(doc).references[0][0] == "cna:acme"
 
 
+def test_the_day_of_the_newest_container_is_that_of_the_record() -> None:
+    """CISA's scores come later than the vendor's record, on a day of their own."""
+    doc = make(adp=[{"providerMetadata": {"dateUpdated": "2026-12-20T00:00:00Z"}}])
+    doc["cveMetadata"]["dateUpdated"] = "2026-12-01T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-20T00:00:00Z"
+    doc["containers"]["cna"]["providerMetadata"]["dateUpdated"] = "2026-12-24T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-24T00:00:00Z"
+    doc["cveMetadata"]["dateUpdated"] = "2026-12-28T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-28T00:00:00Z"
+
+
 def test_references_are_http_only_and_capped() -> None:
     urls = [
         "ftp://example.test/x",

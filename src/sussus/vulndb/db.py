@@ -299,14 +299,17 @@ class VulnDb:
 
         A source that was never synced has no rows, and is not one of them.
         """
-        states = {state.source: state for state in self.all_sync_states()}
-        return tuple(
-            source
-            for source, reader in READERS.items()
-            if (state := states.get(source)) is not None
-            and state.last_success
-            and state.cursor.get(READER_KEY, "") != reader
-        )
+        read = self.readers()
+        return tuple(s for s, reader in READERS.items() if read.get(s, reader) != reader)
+
+    def readers(self) -> dict[str, str]:
+        """By which reader (READERS) the rows of each source were read; "" by one from before
+        there were numbers. Only the sources that were synced once."""
+        return {
+            state.source: state.cursor.get(READER_KEY, "")
+            for state in self.all_sync_states()
+            if state.source in READERS and state.last_success
+        }
 
     def set_sync_state(
         self, source: str, *, cursor: dict[str, str], records: int, detail: str = ""
@@ -324,7 +327,8 @@ class VulnDb:
 
         Rows owned by the other family are left alone, so both views coexist.
         The CVE List owns identity and text; NVD only fills them when the CVE
-        is not known yet, and always sets ``nvd_status``.
+        is not known yet, and always sets ``nvd_status``. ``modified`` is the newest
+        that any of them has given.
         """
         owned = _FAMILY_WHERE[family]
         count = 0
@@ -349,7 +353,7 @@ class VulnDb:
                     "INSERT INTO cve (cve_id, state, published, modified, title, description, "
                     "assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT (cve_id) DO UPDATE SET state=excluded.state, "
-                    "published=excluded.published, modified=excluded.modified, "
+                    "published=excluded.published, modified=max(modified, excluded.modified), "
                     "title=excluded.title, description=excluded.description, "
                     "assigner=excluded.assigner, tags=excluded.tags",
                     (cve_id, *text),
@@ -357,15 +361,17 @@ class VulnDb:
             elif family == "osv":
                 # Text only when no other source has described the CVE yet.
                 self._db.execute(
-                    "INSERT OR IGNORE INTO cve (cve_id, state, published, modified, title, "
-                    "description, assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO cve (cve_id, state, published, modified, title, "
+                    "description, assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (cve_id) DO UPDATE SET modified=max(modified, excluded.modified)",
                     (cve_id, *text),
                 )
             else:
                 self._db.execute(
                     "INSERT INTO cve (cve_id, state, published, modified, title, description, "
                     "assigner, tags, nvd_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT (cve_id) DO UPDATE SET nvd_status=excluded.nvd_status",
+                    "ON CONFLICT (cve_id) DO UPDATE SET nvd_status=excluded.nvd_status, "
+                    "modified=max(modified, excluded.modified)",
                     (cve_id, *text, record.nvd_status),
                 )
             self._db.executemany(

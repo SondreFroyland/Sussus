@@ -334,10 +334,13 @@ def parse_record(doc: dict[str, Any]) -> CveRecord | None:
                 break
             affected[row] = None
     tags = cna.get("tags")
+    # An ADP container has a day of its own, and the one of the record need not follow it.
+    providers = [container.get("providerMetadata") for _, container in named]
+    days = [_timestamp(p.get("dateUpdated")) for p in providers if isinstance(p, dict)]
     return CveRecord(
         cve_id=cve_id,
         published=published,
-        modified=modified,
+        modified=max([modified, *days]),
         title=_text(cna.get("title")),
         description=_english(cna.get("descriptions")),
         assigner=assigner,

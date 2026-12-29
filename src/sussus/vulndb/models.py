@@ -68,6 +68,8 @@ class CveRecord:
     cve_id: str
     state: str = "PUBLISHED"  # "PUBLISHED" or "REJECTED"
     published: str = ""
+    # In the database: when any source last changed what it says of the CVE. Not known of a
+    # source that is among ``VulnDb.outdated_sources``.
     modified: str = ""
     title: str = ""
     description: str = ""

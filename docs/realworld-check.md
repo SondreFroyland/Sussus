@@ -9,7 +9,7 @@ got 71 of the 87 updates dnf listed. Nothing in the fixtures showed it.
 This check therefore runs every week and by hand: workflow `realworld.yml`, Actions ->
 "Real-world check" -> "Run workflow". It has four parts: the distribution images, which most
 of this page is about, GitHub's Windows machines, the web programs, and the names in NVD, at the
-end.
+end. By hand, the field `part` runs one of them alone.
 
 ## What it does
 

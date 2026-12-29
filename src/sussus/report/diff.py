@@ -195,7 +195,8 @@ V. Rule 6 closes a match on a version (``cve-version-match``), but the version i
    scans were not compared in the same way: Sussus itself (``scan_info["matching"]``), or how
    the sources had been read (``vulndb_readers``), is another, or the older scan kept
    neither. (For what a check read: ``component_matching`` and ``component_readers``.)
-   Else closed [``data_changed``]: only the data can have changed.
+   Else closed [``data_changed``]: only the data can have changed. The same for the flaws of an
+   installed program (rule WP).
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -274,6 +275,41 @@ WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     closed [``check_ran``]. In both cases ``detail`` names the CVEs of the old finding
     that the newer scan could not decide, also those of a .NET Framework that was updated
     with Windows then and is not now.
+WP. A finding about an installed program (``windows-program-outdated``,
+    ``windows-program-no-update``, ``windows-program-eol``; ``matching/program_findings.py``)
+    goes by what the newer login's list says of the same program and version line
+    (``matching/windows_gaps.py::program_now``) and by ``matching.programs``. An older scan
+    has neither. The first that applies decides:
+    - the login did not read the list, reached another machine than the network's and the
+      older login's, or did not read one of the lists that showed the line (both lists, when
+      the line is gone) -> not re-tested [``programs_not_judged``] with the reason, a code of
+      ``PROGRAM_DETAILS``. The same when the version of an entry of the program could not be
+      read (now, but not before), or when the line is gone and a name in the list resembles
+      the program, or it is there in a version far above all that the data knows;
+    - the line is gone -> closed: [``line_not_listed``] when the program is there in another
+      line, which stands as detail (PostgreSQL 14 for 13), else [``program_not_listed``]. No
+      database is needed for that;
+    - the newer scan has another finding about the program and line -> closed [``replaced``].
+      Not for the end of life, which no other finding covers;
+    - the scan did not compare the program and line: no database or no data that this Sussus
+      can read, a version far above all that the data knows, no catalogue from CISA (which
+      flaws are exploited decides the finding and its id) -> not re-tested
+      [``programs_not_judged``]; a source that the older scan had is missing, or is an older
+      copy -> not re-tested [``no_database``];
+    - end of life: closed [``line_supported``] when the data now says so;
+    - the data does not say whether the version of now has the flaws, all of them exploited
+      -> not re-tested [``programs_not_judged``]. When it is some of them, ``detail`` names
+      them;
+    - an entry still has the version that was judged -> closed, and no fix: rule V;
+    - every entry has a later version -> closed [``program_updated``], the only reason that
+      stands for a fix. A flaw that no release fixes can be left in it: ``judged`` has their
+      number, and not which. An older version -> not re-tested [``programs_not_judged``].
+    A finding of the same kind about the same program and line whose id differs, because
+    other flaws of it are exploited, is new, and the older one is replaced. The reason says
+    that the program had one: [``more_exploited``] with the flaws that the older one did not
+    name as exploited, or [``fewer_exploited``] when there are none. It is the older one,
+    unchanged, when the newer scan read or knew less (a list that was not read, no catalogue,
+    older data) and names no version and no exploited flaw that the older one did not.
 SE. ``os-eol`` of a Linux host, and the newer scan's database did not have the
     same release in endoflife.date's data (``matching.eol_checked`` is false; null in
     a scan from before that was recorded) -> not re-tested [``support_not_judged``].
@@ -327,12 +363,16 @@ version of the product that the newer one read there, the two were not compared 
 those that were synced since has changed what it says of the CVE since then
 (``Finding.changed``, with a day between: ``unchanged_since``). The day the CVE was published
 says too little: NVD can name the product weeks later, and that is news like any other.
+A finding about the flaws of an installed program is judged in the same way, by the newest day
+of its flaws: the older scan compared the same version, with the same answers about the newest
+release and the support. When CISA's catalogue was synced since, a flaw that it names only now
+can be what makes it new, and then it has no such reason.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -362,6 +402,11 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
+from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
+from sussus.matching.program_findings import SOURCES as PROGRAM_SOURCES
+from sussus.matching.program_findings import program_of
 from sussus.matching.versions import release_numbers
 from sussus.matching.windows import (
     DIRECT_TESTS,
@@ -376,11 +421,21 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_gaps import (
+    ProgramNow,
     esu_not_read,
+    exploited_in_program,
+    judged_program,
     left_open_unread,
     older_data,
+    program_now,
+    program_read_less,
+    program_says_no_more,
+    program_unjudged,
     read_another,
+    same_program,
     says_no_more,
+    version_change,
+    versions_judged,
 )
 from sussus.matching.windows_host import another_machine, can_be_build, same_windows
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
@@ -419,7 +474,8 @@ class DiffEntry:
     # The newer scan's copy for new/unchanged, the older scan's for closed/not re-tested.
     finding: Finding
     # Reason code (see the module docstring) for closed and not re-tested; for new only
-    # ``answered_before``, ``weak_at_new_name`` and ``compared_anew``.
+    # ``answered_before``, ``weak_at_new_name``, ``compared_anew``, ``more_exploited`` and
+    # ``fewer_exploited``.
     reason: str = ""
     detail: str = ""  # of the reason; for a new certificate finding the name it is for
     previous: Finding | None = None  # unchanged, or new at one more name: the older copy
@@ -592,7 +648,11 @@ _MONTH = re.compile(r", (?:monthly update|hotpatch) of [^,()]*(?=\)$)")
 
 def _told_of(finding: Finding) -> str:
     """Its ``thing``, with the title where the id changes with the data: that names the build,
-    the updates or the version that the host had when it was told."""
+    the updates or the version that the host had when it was told. Of an installed program only
+    the version: the number of its flaws changes with the data too."""
+    if program_of(finding) is not None:
+        version = finding.title.partition(":")[0]
+        return f"{finding.host}/{finding.plugin_id}/{finding.component}/{version}"
     what = thing(finding)
     return what if what == finding.id else f"{what}/{_MONTH.sub('', finding.title)}"
 
@@ -631,6 +691,8 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             why, told = _returned(finding, old, new), _told(finding, old, new)
             if not why and compared_anew(finding, old, new):
                 why = "compared_anew"
+            if not why:
+                why, name = _under_another_id(finding, old, new) or ("", name)
             entries.append(DiffEntry(Change.NEW, finding, why, name, told=told))
             continue
         if names := about_another_name(previous, finding):
@@ -693,7 +755,40 @@ def says_again(f: Finding, scan: ScanSnapshot, known: Finding, earlier: ScanSnap
     if f.plugin_id == OPENSSH_PLUGIN_ID:
         return _same_server(f, known) and exploited_in(f) <= exploited_in(known)
     record, before = (s.ssh_hosts.get(f.host) or {} for s in (scan, earlier))
+    if f.plugin_id in PROGRAM_PLUGIN_IDS:
+        return program_says_no_more(f, record, known, before) and (
+            program_read_less(known, record, before)
+            or _missing_source(known, earlier, scan) is not None
+        )
     return says_no_more(f, record, known, before)
+
+
+def fewer_exploited(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
+    """Whether ``f`` of ``scan``, about an installed program, is the finding that ``earlier``
+    made of the same program and version line, under another id only because it names fewer
+    exploited flaws: an update took some of them away. No news (docs/ssh-windows-programs.md,
+    section 2)."""
+    return _exploited_since(f, earlier, scan) == []
+
+
+def _exploited_since(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> list[str] | None:
+    """The exploited flaws that ``f``, a finding about an installed program, names and the one
+    of ``old`` about the same program and version line did not. None when ``old`` has no such
+    finding, or one of the records does not say which are exploited."""
+    known = next((g for g in old.findings if same_program(f, g)), None)
+    if known is None:
+        return None
+    names = exploited_in_program(f, new.ssh_hosts.get(f.host) or {})
+    named = exploited_in_program(known, old.ssh_hosts.get(f.host) or {})
+    return None if names is None or named is None else sorted(names - named)
+
+
+def _under_another_id(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> tuple[str, str] | None:
+    """The reason and its detail for a new finding of a program that had one before."""
+    since = _exploited_since(f, old, new)
+    if since is None:
+        return None
+    return ("more_exploited", _named(since)) if since else ("fewer_exploited", "")
 
 
 def _same_server(f: Finding, other: Finding) -> bool:
@@ -823,21 +918,55 @@ def _same_version(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     return bool(before) and (named or before.keys()) <= _versions_as(old, f, new).keys()
 
 
+_FLAWS_OF_PROGRAMS = frozenset(PROGRAM_PLUGIN_IDS) - {PROGRAM_EOL_PLUGIN_ID}
+
+
+def _judged_before(f: Finding, old: ScanSnapshot, new: ScanSnapshot, kev_moved: bool) -> bool:
+    """Whether ``old`` compared the version of an installed program that ``f`` is about, and
+    neither the end-of-life data nor CISA's catalogue explains why it had another answer."""
+    record, before = (s.ssh_hosts.get(f.host) or {} for s in (new, old))
+    now, was = judged_program(f, record), judged_program(f, before)
+    if any(now.get(k) != was.get(k) for k in ("newest", "support")):
+        return False  # a release that is out since then, or the end of the support
+    if not versions_judged(f, before) or (
+        versions_judged(f, record)[:1] != versions_judged(f, before)[:1]
+    ):
+        return False
+    earlier = [
+        g
+        for g in old.findings
+        if g.plugin_id in _FLAWS_OF_PROGRAMS and (g.host, g.component) == (f.host, f.component)
+    ]
+    if not kev_moved or not (earlier or f.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID):
+        return True
+    # The catalogue decides which finding of a program there is, and when it got a flaw is
+    # not kept.
+    names = exploited_in_program(f, record)
+    return names is not None and names <= frozenset().union(
+        *(exploited_in_program(g, before) or () for g in earlier)
+    )
+
+
 def compared_anew(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether ``f`` of ``new``, which ``old`` lacks, is a match on a version that ``old`` read
     too, and is there because Sussus now compares in another way."""
-    if f.plugin_id != MATCH_PLUGIN_ID or not _another_way(f, old, new):
+    of_program = f.plugin_id in _FLAWS_OF_PROGRAMS
+    if not (of_program or f.plugin_id == MATCH_PLUGIN_ID) or not _another_way(f, old, new):
         return False
+    sources = frozenset(PROGRAM_SOURCES) if of_program else CVE_SOURCES
     has, had = _synced(new.info, f), _synced(old.info, f)
-    if not has or not had or not CVE_SOURCES & has.keys() <= had.keys():
+    if not has or not had or not sources & has.keys() <= had.keys():
         return False
     # A sync that ended while the checks ran is only in the state at the end.
     ended = _synced(new.info) or {}
     moved = {
-        s: had[s] for s in CVE_SOURCES & has.keys() if not had[s] == has[s] == ended.get(s, has[s])
+        s: had[s] for s in sources & has.keys() if not had[s] == has[s] == ended.get(s, has[s])
     }
     if not moved.keys().isdisjoint(new.info.get("vulndb_outdated") or ()):
         return False  # one that had not said yet when it changed the record
+    if of_program:
+        kev_moved = has.get("kev") != had.get("kev")
+        return _judged_before(f, old, new, kev_moved) and unchanged_since(f.changed, moved.values())
     now, before = _versions_as(old, f, new), _versions_read(f, old)
     if not now or not now.keys() <= before.keys():
         return False
@@ -1382,8 +1511,16 @@ def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | N
         return None
     had = _synced(old.info, f) or {}
     advisories: set[str] = set()
-    if f.plugin_id in (EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID):
+    if f.plugin_id in (
+        EOL_PLUGIN_ID,
+        OS_EOL_PLUGIN_ID,
+        WINDOWS_EOL_PLUGIN_ID,
+        PROGRAM_EOL_PLUGIN_ID,
+    ):
         needed = {"eol"}
+    elif f.plugin_id in _FLAWS_OF_PROGRAMS:
+        # endoflife.date says which release of a program is the newest one.
+        needed = {s for s in (*PROGRAM_SOURCES, "kev", "eol") if s in had}
     elif f.plugin_id in (MATCH_PLUGIN_ID, WINDOWS_KEV_PLUGIN_ID, WINDOWS_KEV_OTHER_PLUGIN_ID):
         # Which source named the CVE is not stored, so every one the older scan had.
         needed = {s for s in CVE_SOURCES if s in had}
@@ -1611,7 +1748,7 @@ def _form_answered(f: Finding, forms: object, pages: Collection[str]) -> bool:
     )
 
 
-_MAX_UNDECIDED = 10  # CVEs named in a detail
+_MAX_NAMED = 10  # CVEs named in a detail
 NOT_DECIDED = "not decided: "
 HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 
@@ -1622,7 +1759,7 @@ def _ssh_gone(
     new: ScanSnapshot,
     not_retested: Callable[[str, str], DiffEntry],
 ) -> DiffEntry:
-    """Rules S1-S5, SC, SM, SU, SW, SW1, WU and SE of the module docstring."""
+    """Rules S1-S5, SC, SM, SU, SW, SW1, WU, WP and SE of the module docstring."""
     record = new.ssh_hosts.get(f.host)
     if record is None:
         return not_retested("ssh_not_run", "")
@@ -1637,6 +1774,8 @@ def _ssh_gone(
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.plugin_id in SETTINGS_PLUGIN_IDS:
         return _setting_gone(f, old, new, record, not_retested)
+    if f.plugin_id in PROGRAM_PLUGIN_IDS:
+        return _installed_gone(f, old, new, record, not_retested)
     command = f.via.removeprefix("ssh:")
     windows = f.plugin_id == WINDOWS_EOL_PLUGIN_ID
     runs = [c for c in record.get("commands") or [] if isinstance(c, dict)]
@@ -1756,6 +1895,10 @@ def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
             return network_answer(f.plugin_id, record, seen, earlier.check_runs) == "refused"
         # Not one that was weak then too, and had no finding because the server refused.
         return judged.verdict != "weak"
+    if f.plugin_id in PROGRAM_PLUGIN_IDS:
+        if any(says_again(g, earlier, f, scan) for g in earlier.findings):
+            return False
+        return before.get("status") == LOGGED_IN and not _program_unsure(f, before, record)[0]
     if any(says_no_more(g, before, f, record) for g in earlier.findings):
         return False  # it had the finding, with less in it
     # Another finding in its place proves nothing here: what it left undecided counts. That its
@@ -1800,12 +1943,79 @@ def _windows_updates_gone(
                 return not_retested("updates_not_judged", why)
         if len(open_cves) == len(f.cve):
             return not_retested("updates_not_judged", "undecided")
-    detail = ""
-    if open_cves:
-        more = len(open_cves) - _MAX_UNDECIDED
-        detail = NOT_DECIDED + ", ".join(open_cves[:_MAX_UNDECIDED])
-        detail += f" (+{more})" if more > 0 else ""
+    detail = NOT_DECIDED + _named(open_cves) if open_cves else ""
     return DiffEntry(Change.CLOSED, f, reason="replaced" if still else "check_ran", detail=detail)
+
+
+def _named(cves: Sequence[str]) -> str:
+    more = len(cves) - _MAX_NAMED
+    return ", ".join(cves[:_MAX_NAMED]) + (f" (+{more})" if more > 0 else "")
+
+
+def _program_unsure(
+    f: Finding, record: Mapping[str, Any], before: Mapping[str, Any]
+) -> tuple[str, ProgramNow]:
+    """Why a login cannot tell of the installed program that ``f`` of the login ``before`` is
+    about, "" when it can, and what its list says."""
+    matching = record.get("matching")
+    other_build = isinstance(matching, dict) and matching.get("other_build")
+    if other_build and not _one_build(before, record):
+        return "another_machine", ProgramNow()
+    now = program_now(f, record, before)
+    if now.unsure or not now.here:  # a line that is gone needs no database
+        return now.unsure, now
+    return program_unjudged(f, record, before), now
+
+
+def _installed_gone(
+    f: Finding,
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+    record: dict[str, Any],
+    not_retested: Callable[[str, str], DiffEntry],
+) -> DiffEntry:
+    """Rule WP of the module docstring."""
+
+    def closed(reason: str, detail: str = "") -> DiffEntry:
+        return DiffEntry(Change.CLOSED, f, reason=reason, detail=detail)
+
+    before = old.ssh_hosts.get(f.host) or {}
+    unsure, now = _program_unsure(f, record, before)
+    if now.here and f.plugin_id != PROGRAM_EOL_PLUGIN_ID:
+        about = (f.host, f.component)
+        if any(
+            (g.host, g.component) == about and g.plugin_id in PROGRAM_PLUGIN_IDS
+            for g in new.findings
+        ):
+            return closed("replaced")
+    if unsure:
+        return not_retested("programs_not_judged", unsure)
+    if not now.here:
+        if now.elsewhere:
+            there = dict.fromkeys(f"{one.name} {one.shown}" for one in now.elsewhere)
+            return closed("line_not_listed", ", ".join(there))
+        return closed("program_not_listed")
+    if (missing := _missing_source(f, old, new)) is not None:
+        return not_retested("no_database", missing)
+    judged = judged_program(f, record)
+    if f.plugin_id == PROGRAM_EOL_PLUGIN_ID:
+        if judged.get("support") == "supported":
+            return closed("line_supported")
+        return not_retested("programs_not_judged", "not_judged")
+    if judged.get("outdated") or judged.get("exploited"):  # and yet there is no finding
+        return not_retested("programs_not_judged", "not_judged")
+    left_open = judged.get("not_settled_exploited")
+    open_cves = [cve for cve in f.cve if isinstance(left_open, list) and cve in left_open]
+    if open_cves and len(open_cves) == len(f.cve):
+        return not_retested("programs_not_judged", "undecided")
+    detail = NOT_DECIDED + _named(open_cves) if open_cves else ""
+    change = version_change(f, now, before)
+    if change == "same":
+        return closed("compared_anew" if _another_way(f, old, new) else "data_changed", detail)
+    if change == "later":
+        shown = ", ".join(dict.fromkeys(one.shown for one in now.here))
+        return closed("program_updated", detail or shown)
+    return not_retested("programs_not_judged", "older_version" if change else "not_judged")
 
 
 def _upstream_gone(
@@ -1917,6 +2127,16 @@ _REASONS = {
     "answered_before": "the older scan's login had answered it; in this scan no login did",
     "updates_not_judged": "the newer scan could not judge the host's updates",
     "found_directly": "a guess; the newer scan confirmed it with a direct test",
+    "programs_not_judged": "the newer scan could not judge the program",
+    "program_updated": "the program was updated: a later version is in the list",
+    "program_not_listed": (
+        "no longer found in the list of installed programs: removed, or under a name that Sussus"
+        " does not know"
+    ),
+    "line_not_listed": "that version line is no longer in the list; the program is, in another one",
+    "line_supported": "the end-of-life data now says that the version line is supported",
+    "more_exploited": "the older scan had this finding too; these flaws were not exploited in it",
+    "fewer_exploited": "the older scan had this finding too, with more exploited flaws",
     "setting_not_set": "the setting is no longer there; Windows' own default applies",
     "server_refuses": "the setting is still weak; the server does not accept such a connection",
     "setting_not_read": "the newer scan did not read every value the finding rests on",
@@ -1927,6 +2147,24 @@ _REASONS = {
     "name_not_checked": "another name, or none, was checked",
     "no_database": "the newer scan's database lacked the data",
     "callback_not_proof": "no callback is not proof",
+}
+# The details of ``programs_not_judged``: why the newer scan cannot tell of an installed program.
+PROGRAM_DETAILS = {
+    "no_list": "the login did not read the list of programs, or the scan is from before it did",
+    "not_read": "the list was not read to the end",
+    "not_compared": (
+        "the list still names the program, or something like it, and it could not be compared"
+    ),
+    "too_high": "the version is now far above all that the data knows",
+    "older_version": "an older version than before is in the list now",
+    "another_machine": "the SSH port may lead to another machine",
+    "no_database": "the scan had no vulnerability database, or ended before it compared them",
+    "no_data": "the data from NVD has not been downloaded",
+    "old_data": "an older Sussus read the data; run sussus db sync",
+    "no_kev": "CISA's catalogue of exploited flaws was not in the database",
+    "no_eol": "the data does not say whether the version line is supported",
+    "undecided": "the data does not say whether the version now has the flaws",
+    "not_judged": "the scan does not say what the comparison showed",
 }
 _TITLE_CHARS = 70
 # Titles, details and evidence carry attacker-influenced text (banners): a raw
@@ -1961,6 +2199,8 @@ def _line(entry: DiffEntry, triage: Mapping[str, TriageRecord]) -> str:
     if entry.reason:
         reason = _REASONS.get(entry.reason, _clean(entry.reason))
         detail = _clean(entry.detail)
+        if entry.reason == "programs_not_judged":
+            detail = PROGRAM_DETAILS.get(detail, detail)
         line += f"\n        {reason}" + (f" ({detail})" if detail else "")
     elif entry.previous is not None and entry.previous.severity != f.severity:
         line += f"\n        severity changed: {entry.previous.severity.value} -> {f.severity.value}"

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import inspect
 import json
 import re
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,10 @@ from sussus.findings.models import (
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAM_OUTDATED
+from sussus.matching.program_findings import ProgramsData, program_match
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
 from sussus.matching.windows import NO_SMBV1, OTHER_SERVER, UNNAMED_SERVER
@@ -38,14 +44,19 @@ from sussus.report.diff import (
     ScanSnapshot,
     diff_scans,
     diff_to_dict,
+    fewer_exploited,
     render_diff_text,
+    says_again,
     shown_gone,
 )
-from sussus.report.i18n import reason_label
+from sussus.report.html import _detail
+from sussus.report.i18n import CATALOGUES, reason_label
+from sussus.ssh.inventory import SshHostResult
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
 from sussus.web.intrusive import REMOTE_INCLUDE
 from sussus.web.probes import STORED
 from sussus.web.submit import CSRF, STORED_XSS
+from tests.installed import Entries, program_list, programs_db
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 HOST = "10.0.0.5"
@@ -2909,3 +2920,485 @@ def test_the_two_reasons_in_words() -> None:
             e["finding_id"]: (e["change"], e["reason"]) for e in diff_to_dict(result)["entries"]
         }
         assert said["added"] == ("new", "compared_anew" if code == "two" else "")
+
+
+# -- Installed programs on Windows (rule WP), on real findings and records ----------------
+
+ALL_SYNCED = compared("one", kev="2026-11-30")
+type Login = Callable[..., ScanSnapshot]
+
+
+@pytest.fixture(scope="module")
+def login(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Login]:
+    """A scan whose login read these lists. ``without``: sources that its database lacked."""
+    known: dict[tuple[str, ...], ProgramsData] = {}
+
+    def scan(
+        name: str,
+        wide: Entries,
+        narrow: Entries = (),
+        *,
+        without: tuple[str, ...] = (),
+        info: dict[str, Any] = ALL_SYNCED,
+    ) -> ScanSnapshot:
+        if without not in known:
+            path = tmp_path_factory.mktemp("programs") / "v.sqlite"
+            known[without] = ProgramsData(programs_db(path, without=without), "2026-12-29")
+        lists = program_list([*wide], [*narrow])
+        match = program_match(known[without], SshHostResult(HOST, "ok", programs=lists), NOW)
+        assert match is not None
+        record = windows_record(programs=lists.record())
+        record["matching"] = record["matching"] | {"programs": match.record}
+        return snapshot(
+            name,
+            findings=match.findings,
+            hosts=[host()],
+            info=info,
+            ssh_hosts={HOST: copy.deepcopy(record)},
+        )
+
+    yield scan
+    for data in known.values():
+        data.db.close()
+
+
+def changed(scan: ScanSnapshot, *path: str, **values: Any) -> ScanSnapshot:
+    """The scan with other values in this part of the login's record; None takes one out."""
+    record = copy.deepcopy(scan.ssh_hosts[HOST])
+    part = record
+    for step in path:
+        part = part[step]
+    part |= values
+    for key in [key for key, value in values.items() if value is None]:
+        del part[key]
+    return dataclasses.replace(scan, ssh_hosts={HOST: record})
+
+
+def judged(scan: ScanSnapshot, **values: Any) -> ScanSnapshot:
+    """The scan with other values in the one program it judged, and without its findings."""
+    (one,) = scan.ssh_hosts[HOST]["matching"]["programs"]["judged"]
+    after = changed(scan, "matching", "programs", judged=[one | values])
+    return dataclasses.replace(after, findings=[])
+
+
+def list_unread(scan: ScanSnapshot, view: str) -> ScanSnapshot:
+    """The scan as it is when this list was not read to the end."""
+    after = changed(scan, "matching", "programs", unread={view: "truncated"})
+    part = {"reason": "truncated", "entries": 0, "installed": [], "not_compared": {}}
+    return changed(after, "programs", **{view: part | {"resembling": [], "unknown": 0}})
+
+
+def program_gone(
+    old: ScanSnapshot, new: ScanSnapshot, plugin_id: str = PROGRAM_OUTDATED
+) -> tuple[Change, str, str]:
+    entries = diff_scans(old, new).entries
+    (entry,) = [
+        e for e in entries if e.finding.plugin_id == plugin_id and e.change is not Change.NEW
+    ]
+    return entry.change, entry.reason, entry.detail
+
+
+def unsure(code: str) -> tuple[Change, str, str]:
+    return Change.NOT_RETESTED, "programs_not_judged", code
+
+
+def winrar(version: str) -> tuple[str, str]:
+    return f"WinRAR {version} (64-bit)", f"{version}.0"
+
+
+def postgresql_in_list(version: str) -> tuple[str, str]:
+    return f"PostgreSQL {version.partition('.')[0]} ", f"{version}-1"
+
+
+UPDATED = (Change.CLOSED, "program_updated", "7.23")
+NOT_LISTED = (Change.CLOSED, "program_not_listed", "")
+
+
+@pytest.mark.parametrize(
+    ("before", "wide", "narrow", "said"),
+    [
+        (["7.10"], [winrar("7.23")], (), UPDATED),
+        # Moved to the other list, or the older of two is gone.
+        (["7.10"], (), [winrar("7.23")], UPDATED),
+        (["7.10", "7.23"], [winrar("7.23")], (), UPDATED),
+        # Not every entry is later: one has other flaws, or the same.
+        (["7.10"], [winrar("7.13"), winrar("7.23")], (), (Change.CLOSED, "replaced", "")),
+        (["7.10"], [("Notepad++ (64-bit x64)", "8.9")], (), NOT_LISTED),
+        (["7.10"], (), (), NOT_LISTED),
+        # Still there, in a version that says nothing.
+        (["7.10"], [("WinRAR 7.30 beta 1 (64-bit)", "7.30.1")], (), unsure("not_compared")),
+        (["7.10"], [("WinRAR", "")], (), unsure("not_compared")),
+        (["7.10"], [winrar("99.0")], (), unsure("too_high")),
+        (["7.10"], [winrar("7.23")], [("WinRAR", "")], unsure("not_compared")),
+    ],
+)  # fmt: skip
+def test_a_program_rule_wp(
+    login: Login, before: list[str], wide: Entries, narrow: Entries, said: object
+) -> None:
+    old = login("old", [winrar(version) for version in before])
+    assert program_gone(old, login("new", wide, narrow)) == said
+
+
+def test_an_entry_that_could_not_be_read_before_either_decides_nothing(login: Login) -> None:
+    broken = ("WinRAR", "")
+    old = login("old", [winrar("7.10")], [broken])
+    assert program_gone(old, login("new", [winrar("7.23")], [broken])) == UPDATED
+    assert program_gone(old, login("new", [], [broken])) == unsure("not_compared")
+
+
+def test_a_name_that_resembles_the_program_keeps_the_finding_open(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    new = changed(login("new", []), "programs", "64", resembling=["WinRAR"])
+    assert program_gone(old, new) == unsure("not_compared")
+    # Not when the program itself is there.
+    new = changed(login("new", [winrar("7.23")]), "programs", "64", resembling=["WinRAR"])
+    assert program_gone(old, new) == UPDATED
+
+
+def test_a_program_needs_the_lists_that_showed_it(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    there, elsewhere = login("new", [winrar("7.23")]), login("new", [], [winrar("7.23")])
+    assert program_gone(old, list_unread(there, "32")) == UPDATED
+    assert program_gone(old, list_unread(elsewhere, "64")) == unsure("not_read")
+    # Gone from the one list: an update can have moved it to the other.
+    assert program_gone(old, list_unread(login("new", []), "32")) == unsure("not_read")
+    assert program_gone(old, list_unread(login("new", []), "64")) == unsure("not_read")
+
+
+@pytest.mark.parametrize("status", ["auth_failed", "host_key_unknown"])
+def test_a_program_needs_a_login(login: Login, status: str) -> None:
+    old, new = login("old", [winrar("7.10")]), login("new", [winrar("7.23")])
+    assert program_gone(old, dataclasses.replace(new, ssh_hosts={}))[1] == "ssh_not_run"
+    change, reason, _ = program_gone(old, changed(new, status=status))
+    assert change is Change.NOT_RETESTED
+    assert reason == ("login_failed" if status == "auth_failed" else "host_key_unverified")
+
+
+def test_records_from_another_sussus_are_never_a_fix(login: Login) -> None:
+    old, new = login("old", [winrar("7.10")]), login("new", [winrar("7.23")])
+    before_it = changed(changed(new, programs=None), "matching", programs=None)
+    assert program_gone(old, before_it) == unsure("no_list")
+    lists: tuple[Any, ...] = ({}, [], "x", {"64": None}, {"64": {"installed": [["winrar"]]}})
+    for broken in lists:
+        assert program_gone(old, changed(new, programs=broken))[0] is Change.NOT_RETESTED, broken
+    records: tuple[Any, ...] = ({}, [], "x", {"checked": True}, {"checked": True, "judged": "x"})
+    for broken in records:
+        said = program_gone(old, changed(new, "matching", programs=broken))
+        assert said == unsure("not_judged"), broken
+    assert program_gone(old, changed(new, matching=None)) == unsure("no_database")
+    # A program that is no longer in Sussus' table.
+    f = old.findings[0].model_copy(update={"component": "installed:other/", "id": "other"})
+    assert program_gone(dataclasses.replace(old, findings=[f]), new) == unsure("not_judged")
+    # The older record does not say which version it was.
+    nothing: tuple[Any, ...] = ({}, None)
+    for record in nothing:
+        assert program_gone(changed(old, "matching", programs=record), new) == unsure("not_judged")
+
+
+@pytest.mark.parametrize("reason", ["no_data", "old_data"])
+def test_programs_that_were_not_compared(login: Login, reason: str) -> None:
+    old, new = login("old", [winrar("7.10")]), login("new", [winrar("7.23")])
+    record = {"checked": False, "reason": reason, "unread": {}}
+    assert program_gone(old, changed(new, "matching", programs=record)) == unsure(reason)
+    # Whether it is in the list needs no database.
+    empty = changed(login("new", []), "matching", programs=record)
+    assert program_gone(old, empty) == NOT_LISTED
+
+
+def test_a_program_needs_the_sources_that_it_had(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    updated = [winrar("7.23")]
+    assert program_gone(old, login("new", updated, without=("nvd",))) == unsure("no_data")
+    assert program_gone(old, login("new", updated, without=("kev",))) == unsure("no_kev")
+    for info, said in (
+        (compared("one", kev="2026-11-30", cvelist=""), "cvelist"),
+        (compared("one", kev="2026-11-30", eol=""), "eol"),
+        (compared("one"), "kev"),
+        (
+            compared("one", kev="2026-11-30", nvd="2026-11-20", eol="2026-11-30"),
+            "nvd from 2026-11-20, the older scan's from 2026-11-30",
+        ),
+    ):
+        new = login("new", updated, info=info)
+        assert program_gone(old, new) == (Change.NOT_RETESTED, "no_database", said)
+
+
+def test_the_other_line_of_a_program_is_named(login: Login) -> None:
+    old = login("old", [postgresql_in_list("13.4")])
+    new = login("new", [postgresql_in_list("14.25"), postgresql_in_list("15.20")])
+    moved = (Change.CLOSED, "line_not_listed", "PostgreSQL 14.25, PostgreSQL 15.20")
+    assert program_gone(old, new) == moved == program_gone(old, new, PROGRAM_EOL)
+    # The new line is out of support too, which is news.
+    added = [e.finding for e in diff_scans(old, new).entries if e.change is Change.NEW]
+    assert [(f.plugin_id, f.component) for f in added] == [(PROGRAM_EOL, "installed:postgresql/14")]
+    assert program_gone(old, login("new", []), PROGRAM_EOL)[1] == "program_not_listed"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            ("Apache Tomcat 9.0 Tomcat9 (remove only)", "9.0.81"),
+            ("Apache Tomcat 99.0 Tomcat99 (remove only)", "99.0.1"),
+        ),
+        (
+            ("Mozilla Firefox ESR (x64 en-US)", "128.0"),
+            ("Mozilla Firefox ESR (x64 en-US)", "999.0"),
+        ),
+    ],
+)
+def test_a_number_that_can_have_been_misread_is_no_other_line(
+    login: Login, before: tuple[str, str], after: tuple[str, str]
+) -> None:
+    assert program_gone(login("old", [before]), login("new", [after])) == unsure("too_high")
+
+
+def test_a_line_that_another_sussus_named_otherwise_is_not_gone(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    (one,) = old.ssh_hosts[HOST]["matching"]["programs"]["judged"]
+    f = old.findings[0].model_copy(update={"component": "installed:winrar/7", "id": "then"})
+    old = changed(old, "matching", "programs", judged=[one | {"line": "7"}])
+    old = dataclasses.replace(old, findings=[f])
+    assert program_gone(old, login("new", [winrar("7.10")])) == unsure("not_judged")
+
+
+def test_a_program_out_of_support(login: Login) -> None:
+    old = login("old", [postgresql_in_list("14.20")])
+    updated = login("new", [postgresql_in_list("14.25")])
+    result = {e.finding.plugin_id: e for e in diff_scans(old, updated).entries}
+    assert result[PROGRAM_EOL].change is Change.UNCHANGED
+    assert result[PROGRAM_OUTDATED].reason == "replaced"  # never "fixed" in such a line
+    for support, said in (
+        ("supported", (Change.CLOSED, "line_supported", "")),
+        ("unknown", unsure("no_eol")),
+        ("ended", unsure("not_judged")),  # and no finding: it does not say why
+        (7, unsure("no_eol")),
+    ):
+        assert program_gone(old, judged(updated, support=support), PROGRAM_EOL) == said
+    older = compared("one", kev="2026-11-30", eol="2026-10-01")
+    new = dataclasses.replace(judged(updated, support="supported"), info=older)
+    assert program_gone(old, new, PROGRAM_EOL)[:2] == (Change.NOT_RETESTED, "no_database")
+
+
+def test_a_program_in_the_same_version_is_no_fix(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    new = judged(login("new", [winrar("7.10")]), affected=0, exploited=0, outdated=False)
+    assert program_gone(old, new) == (Change.CLOSED, "data_changed", "")
+    other = dataclasses.replace(new, info=compared("two", kev="2026-11-30"))
+    assert program_gone(old, other) == (Change.CLOSED, "compared_anew", "")
+    # One of two entries has it still.
+    both = login("new", [winrar("7.10"), winrar("7.23")])
+    new = judged(both, affected=0, exploited=0, outdated=False)
+    assert program_gone(old, new)[1] == "data_changed"
+    # Weak by the record, and yet without a finding.
+    lost = judged(login("new", [winrar("7.10")]))
+    assert program_gone(old, lost) == unsure("not_judged")
+
+
+def test_an_older_version_is_no_fix(login: Login) -> None:
+    old = login("old", [winrar("7.12")])
+    new = judged(login("new", [winrar("7.10")]), affected=0, exploited=0, outdated=False)
+    assert program_gone(old, new) == unsure("older_version")
+
+
+def test_flaws_that_the_data_leaves_open_are_named(login: Login) -> None:
+    old, new = login("old", [winrar("7.10")]), login("new", [winrar("7.23")])
+    some = judged(new, not_settled_exploited=["CVE-2025-8088"])
+    assert program_gone(old, some) == (
+        Change.CLOSED, "program_updated", "not decided: CVE-2025-8088",
+    )  # fmt: skip
+    every = judged(new, not_settled_exploited=["CVE-2026-14191", "CVE-2025-8088"])
+    assert program_gone(old, every) == unsure("undecided")
+    assert program_gone(old, judged(new, not_settled_exploited=7)) == UPDATED
+
+
+def test_a_login_that_can_have_reached_another_machine_says_nothing(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    new = changed(login("new", [winrar("7.23")]), "matching", other_build=17763)
+    assert program_gone(old, new) == UPDATED  # both logins read the same build
+    new = changed(new, "windows", build=20348)
+    assert program_gone(old, new) == unsure("another_machine")
+
+
+def test_a_finding_under_another_id_says_that_it_was_there(login: Login) -> None:
+    """The id names the exploited flaws. CISA's catalogue gets one, or an update takes one."""
+    exploited, less = login("old", [winrar("7.10")]), login("new", [winrar("7.13")])
+    entries = {e.change: e for e in diff_scans(exploited, less).entries}
+    assert entries[Change.NEW].reason == "fewer_exploited"
+    assert entries[Change.CLOSED].reason == "replaced"
+    assert fewer_exploited(less.findings[0], less, exploited)
+    # The other way round.
+    plain = dataclasses.replace(less, scan=exploited.scan)
+    more = dataclasses.replace(exploited, scan=less.scan)
+    entries = {e.change: e for e in diff_scans(plain, more).entries}
+    said = entries[Change.NEW]
+    assert (said.reason, said.detail) == ("more_exploited", "CVE-2025-8088")
+    assert entries[Change.CLOSED].reason == "replaced"
+    assert not fewer_exploited(more.findings[0], more, plain)
+    # Without one before, and when the record does not say which are exploited.
+    assert only(diff_scans(login("old", []), more).entries).reason == ""
+    broken = changed(more, "matching", programs={})
+    assert [e.reason for e in diff_scans(plain, broken).entries if e.change is Change.NEW] == [""]
+
+
+def test_a_scan_that_knew_less_has_the_same_finding(login: Login) -> None:
+    old = login("old", [winrar("7.10")])
+    blind = login("new", [winrar("7.10")], without=("kev",), info=compared("one"))
+    (entry,) = diff_scans(old, blind).entries
+    assert entry.finding.id != old.findings[0].id
+    assert (entry.change, entry.previous) == (Change.UNCHANGED, old.findings[0])
+    # With all that the older one had, the flaw is no longer exploited: that is another answer.
+    record = blind.ssh_hosts[HOST]["matching"]["programs"]
+    knows = dataclasses.replace(
+        changed(blind, "matching", programs=record | {"exploited": 0}), info=ALL_SYNCED
+    )
+    assert {e.change for e in diff_scans(old, knows).entries} == {Change.NEW, Change.CLOSED}
+    # Another version is news, whatever the scan knew.
+    other = login("new", [winrar("7.12")], without=("kev",), info=compared("one"))
+    assert not says_again(other.findings[0], other, old.findings[0], old)
+    # So is a flaw that is exploited now, though a source was missing.
+    plain = changed(
+        dataclasses.replace(blind, info=ALL_SYNCED), "matching", "programs", exploited=0
+    )
+    less = dataclasses.replace(old, info=compared("one", kev="2026-11-30", cvelist=""))
+    assert not says_again(less.findings[0], less, plain.findings[0], plain)
+    assert says_again(plain.findings[0], less, old.findings[0], old)
+    # ``watch`` leaves the sources out: the login's record says it too.
+    unnamed = dataclasses.replace(blind, info=blind.info | {"vulndb": None})
+    assert says_again(unnamed.findings[0], unnamed, old.findings[0], old)
+
+
+def test_a_program_that_only_the_other_list_shows_now(login: Login) -> None:
+    """7-Zip 24.07 and 24.08 in the two lists; the 64-bit one was not read this time."""
+    old = login("old", [("7-Zip 24.08 (x64)", "24.08")], [("7-Zip 24.07", "24.07")])
+    new = list_unread(login("new", [], [("7-Zip 24.07", "24.07")]), "64")
+    assert {e.change for e in diff_scans(old, new).entries} == {Change.UNCHANGED}
+    # The list that is left has the later one, without the exploited flaw.
+    old = login("old", [("7-Zip 24.09 (x64)", "24.09")], [("7-Zip 24.07", "24.07")])
+    whole = login("new", [("7-Zip 24.09 (x64)", "24.09")])
+    assert whole.findings[0].id != old.findings[0].id
+    assert program_gone(old, list_unread(whole, "32"))[0] is Change.UNCHANGED
+    assert program_gone(old, whole) == (Change.CLOSED, "replaced", "")
+
+
+NEW_FLAW = "2026-12-02"
+SYNCED_LATER = compared("two", nvd="2026-12-05", kev="2026-11-30")
+
+
+@pytest.mark.parametrize(
+    ("was", "day", "info", "reason"),
+    [
+        ({}, "2026-10-01", SYNCED_LATER, "compared_anew"),
+        ({}, NEW_FLAW, SYNCED_LATER, ""),
+        ({}, "", SYNCED_LATER, ""),  # no source says when
+        ({}, "2026-10-01", compared("one", nvd="2026-12-05", kev="2026-11-30"), ""),
+        # Another version, or what else can have made it a finding.
+        ({"versions": ["7.9"]}, "2026-10-01", SYNCED_LATER, ""),
+        ({"newest": True}, "2026-10-01", SYNCED_LATER, ""),
+        ({"support": "supported"}, "2026-10-01", SYNCED_LATER, ""),
+        ({"program": "other"}, "2026-10-01", SYNCED_LATER, ""),
+        # The older database had no CVE List.
+        ({}, "2026-10-01", compared("two", kev="2026-11-30") | {"vulndb": None}, ""),
+    ],
+)
+def test_a_new_finding_of_a_program_that_was_compared_before(
+    login: Login, was: dict[str, Any], day: str, info: dict[str, Any], reason: str
+) -> None:
+    fresh = login("new", [winrar("7.10")], info=info)
+    f = fresh.findings[0].model_copy(update={"changed": day})
+    new = dataclasses.replace(fresh, findings=[f])
+    old = judged(login("old", [winrar("7.10")]), affected=0, exploited=0, outdated=False, **was)
+    entry = only(diff_scans(old, new).entries)
+    assert (entry.change, entry.reason) == (Change.NEW, reason)
+
+
+def test_an_exploited_flaw_since_the_older_catalogue_is_news(login: Login) -> None:
+    info = compared("two", kev="2026-12-05")
+    new = login("new", [winrar("7.10")], info=info)
+    f = new.findings[0].model_copy(update={"changed": "2026-10-01"})
+    new = dataclasses.replace(new, findings=[f])
+    # The older scan had the finding, and the flaw was not known to be exploited.
+    old = login("old", [winrar("7.10")], without=("kev",))
+    old = changed(old, "matching", "programs", exploited=0)
+    entry = next(e for e in diff_scans(old, new).entries if e.change is Change.NEW)
+    assert (entry.reason, entry.detail) == ("more_exploited", "CVE-2025-8088")
+    # A flaw without a fix is a finding only because it is exploited.
+    clean = judged(old, affected=2, outdated=False)
+    only_exploited = f.model_copy(update={"plugin_id": PROGRAM_NO_UPDATE, "id": "no-update"})
+    said = only(diff_scans(clean, dataclasses.replace(new, findings=[only_exploited])).entries)
+    assert (said.change, said.reason) == (Change.NEW, "")
+    # With the catalogue of then it is the comparison.
+    same = dataclasses.replace(
+        new, findings=[only_exploited], info=compared("two", kev="2026-11-30")
+    )
+    assert only(diff_scans(clean, same).entries).reason == "compared_anew"
+
+
+def test_the_end_of_support_is_never_a_matter_of_how_sussus_compares(login: Login) -> None:
+    new = login("new", [postgresql_in_list("14.25")], info=compared("two", kev="2026-11-30"))
+    old = judged(login("old", [postgresql_in_list("14.25")]), support="supported")
+    (entry,) = diff_scans(old, new).entries
+    assert (entry.finding.plugin_id, entry.change, entry.reason) == (PROGRAM_EOL, Change.NEW, "")
+
+
+def test_programs_that_the_older_scan_never_read_are_new(login: Login) -> None:
+    new = login("new", [winrar("7.10")], info=compared("two", kev="2026-12-05"))
+    read = login("old", [])
+    before_it = changed(changed(read, programs=None), "matching", programs=None)
+    for old in (before_it, dataclasses.replace(read, ssh_hosts={})):
+        entry = only(diff_scans(old, new).entries)
+        assert (entry.change, entry.reason) == (Change.NEW, "")
+        assert not shown_gone(new.findings[0], new, old)
+
+
+def test_whether_an_earlier_scan_would_have_shown_a_program(login: Login) -> None:
+    new = login("new", [winrar("7.10")])
+    (f,) = new.findings
+    clean = judged(login("old", [winrar("7.10")]), affected=0, exploited=0, outdated=False)
+    for earlier, showed in (
+        (login("old", []), True),  # not installed then
+        (login("old", [winrar("7.23")]), True),
+        (clean, True),
+        (list_unread(login("old", []), "32"), False),
+        (login("old", [winrar("7.10")], without=("nvd",)), False),
+        (changed(login("old", []), programs=None), False),
+        (changed(login("old", []), programs=[]), False),
+        (changed(login("old", []), status="auth_failed"), False),
+        # It did not know which are exploited, or had the finding without the exploited flaw.
+        (login("old", [winrar("7.10")], without=("kev",)), False),
+    ):
+        assert shown_gone(f, new, earlier) is showed
+    # It lacked the CVE List, and had what ``new`` has with less in it.
+    less = login("old", [winrar("7.10")], without=("kev",))
+    less = changed(less, "matching", "programs", exploited=0)
+    assert shown_gone(f, new, less)
+    less = dataclasses.replace(less, info=compared("one", kev="2026-11-30", cvelist=""))
+    assert not shown_gone(f, new, less)
+
+
+def test_what_was_told_of_a_program_goes_by_its_version(login: Login) -> None:
+    known = login("old", [winrar("7.10")]).findings[0]
+    fewer = login("old", [winrar("7.10")], without=("kev",)).findings[0]
+    assert known.id != fewer.id and known.title != fewer.title
+    assert diff._told_of(known) == diff._told_of(fewer)
+    other = login("old", [winrar("7.12")]).findings[0]
+    assert other.id == known.id and diff._told_of(other) != diff._told_of(known)
+    outdated, eol = login("old", [postgresql_in_list("14.20")]).findings
+    assert diff._told_of(outdated) != diff._told_of(eol)
+
+
+def test_the_words_of_rule_wp(login: Login) -> None:
+    for code, words in diff.PROGRAM_DETAILS.items():
+        assert CATALOGUES["en"][f"diff_program_{code}"] == words
+        assert CATALOGUES["nb"][f"diff_program_{code}"] != words
+    old = login("old", [winrar("7.10")])
+    result = diff_scans(old, login("new", [winrar("99.0")]))
+    text = render_diff_text(result)
+    assert "the version is now far above all that the data knows" in text
+    assert "too_high" not in text
+    (entry,) = result.entries
+    assert _detail("nb", entry) == "versjonen er nå langt over alt som dataene kjenner"
+    assert diff_to_dict(result)["entries"][0]["detail"] == "too_high"
+    # A code of a later Sussus is shown as it is.
+    later = dataclasses.replace(entry, detail="a_new_one")
+    assert _detail("en", later) == "a_new_one"

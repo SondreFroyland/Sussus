@@ -15,13 +15,13 @@ database or from a host. An action's ``key`` stays the same from scan to scan.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Final, Literal
 
 from sussus.discovery.cpe import product_family
-from sussus.discovery.models import Host
+from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen, Confidence, Finding, Severity
 from sussus.findings.priority import sort_key
 from sussus.matching.distro import (
@@ -34,6 +34,7 @@ from sussus.matching.distro import (
     finding_package,
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
+from sussus.matching.eol import product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
@@ -60,7 +61,7 @@ from sussus.watch.steps import Doubt, HostFacts, Step, versions_read
 from sussus.watch.text import fix_of, fix_text
 
 type Kind = Literal["update", "move", "follow", "find"]
-type State = Literal["", "new", "first_scan", "first_login"]
+type State = Literal["", "new", "not_in_scan", "no_login", "not_looked_at"]
 type Mark = tuple[Severity, bool, bool]  # exploited, and "check first"
 type Subject = str  # an action's key, or ``program:<key>`` of a program that updates itself
 
@@ -142,6 +143,8 @@ _RATED = (
     Severity.INFO,
 )
 _NAMED = 3  # packages beside a host
+_VERSIONS = (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)  # what matching made of a version
+PORT_CLOSED: Final = "port_closed"  # a reason of ``diff``
 _OS_ENDED = (OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID)
 _ENDED = " is end-of-life"
 NAMED_SOURCES = "named_sources"  # in a login's ``matching`` record
@@ -200,6 +203,10 @@ class HostRow:
         return tuple(i for place in self.places for i in place.finding_ids)
 
     @property
+    def later_ids(self) -> tuple[str, ...]:
+        return tuple(i for place in self.places for i in place.later_ids)
+
+    @property
     def found(self) -> date | None:
         """The day the newest of the findings made after the scan was found."""
         return max((p.found for p in self.places if p.found is not None), default=None)
@@ -252,7 +259,7 @@ class Past:
     key: str
     name: str
     hosts: tuple[str, ...]
-    of: int  # how many hosts had it
+    of: int  # how many hosts had it, less those where a decision holds for all that is left
     severity: Severity  # the highest one, then
     exploited: bool
     finding_ids: Mapping[str, tuple[str, ...]]  # the earlier scan's, by host
@@ -362,15 +369,28 @@ class _Side:
             return WINDOWS_UPDATES if self._windows_own(f) else OPENSSH_WINDOWS
         if plugin_id in SSH_CHECKS:
             return SSH_ALGORITHMS
-        if plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
-            return self._by_packages(f) or _program_key(f)
+        if plugin_id in _VERSIONS:
+            return self._by_packages(f) or _program_key(f, self.component(f))
         if program_of(f) is not None or (plugin_id == PRODUCT_PLUGIN_ID and f.exploited_versions):
-            return _program_key(f)
+            return _program_key(f, f.component)
         if plugin_id in ONLY_SEEN:
             return SEEN
         if f.severity is Severity.INFO and plugin_id in self._program_checks - _NO_QUESTION:
             return QUESTION
         return CHECK + setting_of(plugin_id)
+
+    def service(self, f: Finding) -> Service | None:
+        host = self.hosts.get(f.host)
+        services = () if host is None else host.services
+        return next((s for s in services if (s.proto, s.port) == (f.proto, f.port)), None)
+
+    def component(self, f: Finding) -> str:
+        """The product whose version a finding rests on. A scan from before 2026-12-27 did not
+        keep it: then the one that the service shows."""
+        if f.component or f.via or (service := self.service(f)) is None:
+            return f.component
+        cpe = next(versioned_cpes(service), None)
+        return "" if cpe is None else product_key(cpe)
 
     def _windows_own(self, f: Finding) -> bool:
         """What a login showed (matching/windows_openssh.py): then the advice is Windows' alone."""
@@ -387,21 +407,24 @@ class _Side:
             return ""  # with a login: in a container, or from another repository
         if f.host in self.linux_ended:
             return OPERATING_SYSTEM  # after the end of support nobody keeps the package
+        if not decided:
+            return PACKAGES
         # The package is in the state its distribution keeps it in: when an update is missing,
         # that is a finding of its own. An older record does not say that the distribution's
-        # advisories name it, and it may come from another repository.
-        matching = _dict(self.records.get(f.host, {}).get("matching"))
-        return KEPT if decided and isinstance(matching.get(NAMED_SOURCES), list) else PACKAGES
+        # advisories name it, and a build from EPEL has the same release as Rocky's own.
+        record = self.records.get(f.host, {})
+        named = isinstance(_dict(record.get("matching")).get(NAMED_SOURCES), list)
+        return KEPT if named or record.get("package_format") != "rpm" else PACKAGES
 
 
-def _program_key(f: Finding) -> Subject:
+def _program_key(f: Finding, component: str) -> Subject:
     """The program: by its key in the table of installed programs when that has the name, else
-    by the product, else by the place. A scan from before 2026-12-27 names no product."""
+    by the product, else by the place."""
     if (about := program_of(f)) is not None:
         return PROGRAM + about[0]
-    if not f.component:
+    if not component:
         return f"{PROGRAM}{_place_label(f)}"
-    family = product_family(f.component)
+    family = product_family(component)
     return PROGRAM + _BY_PRODUCT.get(family, family)
 
 
@@ -533,6 +556,10 @@ class _Builder:
             rest = self._packages(host, left) if (left := _without(items, unknown)) else []
             text, about = self.t("act_compare_packages"), self._package_names(unknown)
             return [_Part(PACKAGES, host, "find", text, unknown, about=about), *rest]
+        matches = tuple(i for i in items if i.finding.plugin_id in _VERSIONS)
+        if matches and (left := _without(items, matches)):
+            # They say nothing of the updates that are missing, nor of how urgent those are.
+            return [*self._packages(host, left), *self._packages(host, list(matches))]
         packages = [i for i in items if i.finding.plugin_id == PACKAGE_PLUGIN_ID]
         reboot = [i for i in items if i.finding.plugin_id == REBOOT_PLUGIN_ID]
         if not packages and not reboot:
@@ -734,7 +761,10 @@ class _Builder:
         if none:
             parts.append(_Part(key, host, "follow", self._no_update(one), (*none,)))
         way_on = next((w for i in ended if (w := _way_on(i.finding))), "")
-        last = str(one.get("last_of_line") or "")
+        if last := str(one.get("last_of_line") or ""):
+            last = self.t("act_last_of_line", version=last)
+            if one.get("last_of_line_exploited"):
+                last += f" {self.t('act_left_used')}"
         parts += self._fix_and_move(key, host, fixes, ended, fix, text, way_on, newer, last)
         return parts
 
@@ -781,18 +811,18 @@ class _Builder:
     ) -> list[_Part]:
         """This week's fix and then the project. One of them when the fix is on a line that
         still gets updates, or when no release of the ended line fixes the flaws. ``newer``: a
-        later line that is installed already. ``last``: the ended line's last release, for a
-        program that stays on it until what needs it has been changed."""
+        later line that is installed already. ``last``: what to say of the ended line's last
+        release, for a program that stays on it until what needs it has been changed."""
         if not ended:
             return [_Part(key, host, "update", text, (*fixes,))] if fixes else []
         move = self._move_on(way_on, newer)
         if last and fixes:
             return [
-                _Part(key, host, "update", self.t("act_last_of_line", version=last), (*fixes,)),
+                _Part(key, host, "update", last, (*fixes,)),
                 _Part(key, host, "move", move, (*ended,)),
             ]
         if last:
-            move += f" {self.t('act_last_of_line', version=last)}"
+            move += f" {last}"
         if not fixes:
             return [_Part(key, host, "move", move, (*ended,))]
         if fix is None or fix[0] == "later_than":
@@ -1075,7 +1105,7 @@ def build_actions(report: ReportData) -> ActionList:
         # A host's fix stands before its project.
         ordered = sorted(by_group.items(), key=lambda g: (g[0][0] == "move", _rank(g[1])))
         items = [i for _, parts in ordered for p in parts for i in p.items]
-        name = _name(builder, key, items, {kind for (kind, *_), _ in ordered})
+        name = _name(builder, builder.side, key, items, {kind for (kind, *_), _ in ordered})
         groups = []
         for (kind, (severity, exploited, check_first), advice, command, notes), parts in ordered:
             told = [
@@ -1090,7 +1120,7 @@ def build_actions(report: ReportData) -> ActionList:
         _questions(asked),
         tuple(seen),
         tuple(kept),
-        *earlier.past(),
+        *earlier.past({(subject, host) for subject, hosts in by_subject.items() for host in hosts}),
         builder.later,
         builder.later_only,
     )
@@ -1127,7 +1157,13 @@ def _questions(items: list[_Item]) -> tuple[Question, ...]:
     )
 
 
-def _name(builder: _Builder, key: Subject, items: Sequence[_Item], kinds: Iterable[Kind]) -> str:
+def _name(
+    builder: _Builder,
+    side: _Side,
+    key: Subject,
+    items: Sequence[_Item],
+    kinds: Iterable[Kind],
+) -> str:
     if key in _FIXED_NAMES:
         return builder.t(_FIXED_NAMES[key])
     if key.startswith(CHECK):
@@ -1141,10 +1177,10 @@ def _name(builder: _Builder, key: Subject, items: Sequence[_Item], kinds: Iterab
         return builder.report.check_names.get(one.finding.plugin_id, one.name)
     some = set(kinds)
     how = next((kind for kind in ("update", "find", "move") if kind in some), "follow")
-    return builder.t(f"act_{how}", name=_program_name(builder, key, items))
+    return builder.t(f"act_{how}", name=_program_name(builder, side, key, items))
 
 
-def _program_name(builder: _Builder, key: Subject, items: Sequence[_Item]) -> str:
+def _program_name(builder: _Builder, side: _Side, key: Subject, items: Sequence[_Item]) -> str:
     if key == OPENSSH_WINDOWS:
         return "OpenSSH for Windows"
     if (program := _BY_KEY.get(key.removeprefix(PROGRAM))) is not None:
@@ -1157,16 +1193,20 @@ def _program_name(builder: _Builder, key: Subject, items: Sequence[_Item]) -> st
     if any(f.component for f in findings):
         title = findings[0].title  # "Grafana recognised"
         return title.partition(" recognised")[0]
+    shown = (side.service(f) for f in findings if side.component(f))
+    if product := next((s.product for s in shown if s is not None), ""):
+        return product
     return builder.t("act_service", where=_place_label(findings[0]))
 
 
 # -- compared with an earlier scan ------------------------------------------------------------
 
-# Why ``diff`` closed a finding: those that mean that it was put right.
+# Why ``diff`` closed a finding: those that mean that it was put right. A closed port does so
+# for what a check found there, and says nothing of the program or the host behind it.
 FIXED: Final = frozenset(
     {
         "check_ran",
-        "port_closed",
+        PORT_CLOSED,
         "login_required",
         "login_showed_fix",
         "program_updated",
@@ -1186,6 +1226,8 @@ class _Earlier:
         self._builder = builder
         self._side: _Side | None = None
         self._asked: dict[Subject, dict[str, list[DiffEntry]]] = {}
+        self._new: dict[str, DiffEntry] = {}
+        self._packages: set[tuple[str, str | None, str]] = set()  # host, package and flaw
         diff, baseline = report.diff, report.baseline
         if diff is None or baseline is None:
             return
@@ -1199,54 +1241,80 @@ class _Earlier:
             report.program_checks,
         )
         for f, entry in entries:
-            if (subject := self._side.subject(f)) not in _NO_ACTION:
+            if f.plugin_id in _VERSIONS and not self._side.component(f):
+                continue  # an old scan that does not say which program this was
+            subject = self._side.subject(f)
+            if subject not in _NO_ACTION:
                 self._asked.setdefault(subject, {}).setdefault(f.host, []).append(entry)
+            if subject in (PACKAGES, PACKAGES_OPEN):
+                package = finding_package(f.title)
+                self._packages |= {(f.host, package, cve) for cve in f.cve}
+        self._new = {e.finding.id: e for e in diff.of(Change.NEW)}
 
     def state(self, part: _Part) -> State:
         """Whether the action is new on a host: the earlier scan looked at it, and had nothing
-        for this action there."""
+        for this action there. "" too when that is not certain, and when the comparison of the
+        two scans says that the finding itself is no news."""
+        found = [i.finding for i in part.items if i.found is None]
         if self._side is None:
             return ""
         if part.host not in self._side.hosts:
-            return "first_scan"
-        now = {self._builder.side.subject(i.finding) for i in part.items}
+            return "not_in_scan"
+        now = {self._builder.side.subject(f) for f in found}
         if any(part.host in self._asked.get(subject, {}) for subject in now):
             return ""
-        by_login = all(i.finding.via.startswith("ssh:") for i in part.items)
-        if by_login and not self._side.logged_in(part.host):
-            return "first_login"
-        return "new"
+        news = [self._new.get(f.id) for f in found if not self._known_package(f)]
+        looked = {None if e is None else e.looked for e in news}
+        if len(news) < len(found) or looked not in ({True}, {False}):
+            return ""
+        if looked == {True}:
+            return "new"
+        by_login = all(f.via.startswith("ssh:") for f in found)
+        return "no_login" if by_login and not self._side.logged_in(part.host) else "not_looked_at"
 
-    def past(self) -> tuple[tuple[Past, ...], tuple[Past, ...]]:
+    def _known_package(self, f: Finding) -> bool:
+        """Whether the earlier scan told of a flaw in the same package under another name: an
+        exploited one had no update yet, and now it has."""
+        package = finding_package(f.title)
+        return any((f.host, package, cve) in self._packages for cve in f.cve)
+
+    def past(self, listed: Set[tuple[Subject, str]]) -> tuple[tuple[Past, ...], tuple[Past, ...]]:
         """The hosts where nothing is left of an action: because ``diff`` says that it was put
         right, and because this scan did not look (the host was down, or the port or the login
-        gave no answer). What the data now says something else of is neither."""
+        gave no answer). What the data now says something else of is neither. ``listed``: the
+        subjects and hosts that are in the list now, with what became known after the scan."""
         if self._side is None:
             return (), ()
-        side, still = self._builder.side, set()
+        side, still = self._builder.side, set(listed)
         for item in self._builder.report.all_findings():  # a decision does not put it right
             still.add((side.subject(item.finding), item.finding.host))
 
-        def put_right(entries: list[DiffEntry]) -> bool:
+        def put_right(subject: Subject, entries: list[DiffEntry]) -> bool:
+            fixed = FIXED if subject.startswith(CHECK) else FIXED - {PORT_CLOSED}
             closed = all(e.change is Change.CLOSED for e in entries)
-            return closed and any(e.reason in FIXED for e in entries)
+            return closed and any(e.reason in fixed for e in entries)
 
-        def not_looked_at(entries: list[DiffEntry]) -> bool:
-            return any(e.change is Change.NOT_RETESTED for e in entries)
+        def not_looked_at(subject: Subject, entries: list[DiffEntry]) -> bool:
+            closed_port = any(e.reason == PORT_CLOSED for e in entries)
+            return any(e.change is Change.NOT_RETESTED for e in entries) or (
+                closed_port and not put_right(subject, entries)
+            )
 
         def rank(hosts: Mapping[str, list[DiffEntry]]) -> tuple[float, int]:
             return min(sort_key(e.finding)[:2] for entries in hosts.values() for e in entries)
 
         out: tuple[list[tuple[tuple[float, int], Past]], ...] = ([], [])
         for subject, hosts in self._asked.items():
+            # Where a decision holds for all that is left, nothing is left to do.
+            of = sum((subject, h) in listed or (subject, h) not in still for h in hosts)
             for some, holds in zip(out, (put_right, not_looked_at), strict=True):
                 there = {
                     host: entries
                     for host, entries in hosts.items()
-                    if (subject, host) not in still and holds(entries)
+                    if (subject, host) not in still and holds(subject, entries)
                 }
                 if there:
-                    some.append((rank(there), self._past(subject, there, len(hosts))))
+                    some.append((rank(there), self._past(subject, there, of)))
         done = sorted((p for _, p in out[0]), key=lambda p: (p.weakness, -len(p.hosts), p.name))
         # What nobody looked at has the order of the list itself.
         out[1].sort(key=lambda one: (one[0], -len(one[1].hosts), one[1].name))
@@ -1259,9 +1327,10 @@ class _Earlier:
             for e in entries
         ]
         severity, exploited, _ = _Part(subject, "", "update", "", tuple(items)).mark
+        side = self._side or self._builder.side
         return Past(
             key=subject,
-            name=_name(self._builder, subject, items, ("update",)),
+            name=_name(self._builder, side, subject, items, ("update",)),
             hosts=tuple(sorted(hosts, key=by_address)),
             of=of,
             severity=severity,

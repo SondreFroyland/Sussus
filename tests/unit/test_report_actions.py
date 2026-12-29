@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import Confidence, Evidence, Finding, Matched, Severity
+from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Matched, Severity
 from sussus.matching.windows_missing import NEEDS_MORE
 from sussus.plugins.loader import load_plugins
 from sussus.report.actions import (
@@ -182,6 +182,8 @@ class Lab:
         findings: Iterable[Finding],
         ssh: Iterable[dict[str, Any]] = (),
         hosts: Iterable[Host] = (),
+        runs: Sequence[CheckRun] = (),
+        **info: Any,
     ) -> str:
         scan = self.store.create_scan(
             engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="nmap"
@@ -193,6 +195,10 @@ class Lab:
         for record in records:
             self.store.save_ssh_host(scan, str(record["host"]), record)
         self.store.save_findings(scan, items)
+        if runs:
+            self.store.save_check_runs(scan, list(runs))
+        if info:
+            self.store.update_scan_info(scan, **info)
         self.store.set_scan_status(scan, "completed")
         return scan
 
@@ -426,8 +432,12 @@ def openssh(**values: Any) -> Finding:
             linux(packages=[server_package("1:9.6p1-3ubuntu13")], named_sources=["linux"]),
             "program:openbsd:openssh",
         ),
-        # An older record does not say.
-        (linux(packages=[server_package("1:9.6p1-3ubuntu13")], named_sources=None), "packages"),
+        # An older record does not say. Of rpm the release does not tell EPEL from the rest.
+        (linux(packages=[server_package("1:9.6p1-3ubuntu13")], named_sources=None), ""),
+        (
+            linux(packages=[server_package("9.6p1-3.el9")], named_sources=None, fmt="rpm"),
+            "packages",
+        ),
     ],
 )
 def test_a_distributions_package_is_never_told_to_get_a_new_number(
@@ -463,6 +473,19 @@ def test_a_host_with_many_packages_and_matches(lab: Lab, monkeypatch: pytest.Mon
     host = Host(address=ONE, services=(OPENSSH,))
     actions = lab.actions(matches, [linux(packages=packages)], [host])
     assert len(actions.kept) == 40 and len(read) == 2 * len(packages)
+
+
+def test_an_older_login_does_not_say_whose_package_a_match_is_about(lab: Lab) -> None:
+    """The match has a sentence of its own, and lends the missing updates no urgency."""
+    host = Host(address=ONE, services=(OPENSSH,))
+    record = linux(packages=[server_package("9.6p1-3.el9")], named_sources=None, fmt="rpm")
+    curl = package("curl", severity=Severity.LOW)
+    (action,) = lab.actions([openssh(kev=True), curl], [record], [host]).actions
+    assert [(g.severity, g.exploited, bool(g.command)) for g in action.groups] == [
+        (Severity.HIGH, True, False),
+        (Severity.LOW, False, True),
+    ]
+    assert action.groups[0].advice.startswith("Check that the distribution's updates are")
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])
@@ -757,6 +780,9 @@ def test_a_net_that_a_program_needs_gets_the_last_release_of_its_line(lab: Lab) 
     assert action.groups[0].advice == install and "move on to 10 or" in action.groups[1].advice
     _, group = only(lab.actions([DOTNET_EOL], [windows(judged=[one])]))
     assert group.kind == "move" and group.advice.endswith(install)
+    some = one | {"last_of_line_exploited": 1}
+    (action,) = lab.actions([DOTNET_FIX, DOTNET_EOL], [windows(judged=[some])]).actions
+    assert "That release can still have flaws that are used in attacks" in action.groups[0].advice
 
     # The last release is there already.
     last = judged("dotnet", "8.0", "8.0.34", last_of_line="")
@@ -1212,8 +1238,8 @@ def test_what_is_done_and_what_is_new(lab: Lab) -> None:
     }
     assert states == {
         ("program:putty", TWO): "",
-        ("program:7-zip", TWO): "new",
-        ("check:redis-no-auth", THREE): "first_scan",
+        ("program:7-zip", TWO): "not_looked_at",  # these logins have no list
+        ("check:redis-no-auth", THREE): "not_in_scan",
     }
     done = {d.key: (d.hosts, d.of) for d in actions.done}
     assert set(done) == {
@@ -1228,10 +1254,156 @@ def test_the_first_login_is_not_news(lab: Lab) -> None:
     old = lab.scan([], (), [Host(address=ONE)])
     new = lab.scan([setting], [linux()], [Host(address=ONE)])
     _, group = only(build_actions(lab.report(new, old=old)))
-    assert group.hosts[0].state == "first_login"
-    old = lab.scan([], [linux()], [Host(address=ONE)])
+    assert group.hosts[0].state == "no_login"
+    old = lab.scan([], [linux()], [Host(address=ONE)])  # at a lower level
+    _, group = only(build_actions(lab.report(new, old=old)))
+    assert group.hosts[0].state == "not_looked_at"
+    old = lab.scan([], [linux() | {"config": {"sshd": {"checked": True}}}], [Host(address=ONE)])
     _, group = only(build_actions(lab.report(new, old=old)))
     assert group.hosts[0].state == "new"
+
+
+LOOKED: dict[str, Any] = {"checks_enabled": True, "ports": "1-10000"}
+
+
+def seen_on(*ports: int, host: str = ONE, **service: Any) -> Host:
+    some = {"name": "x", "state": "open"} | service
+    return Host(address=host, services=tuple(Service(port=p, **some) for p in ports))
+
+
+def states(actions: ActionList) -> dict[str, str]:
+    return {a.key: r.state for a in actions.actions for g in a.groups for r in g.hosts}
+
+
+def test_new_is_only_what_the_earlier_scan_looked_for(lab: Lab) -> None:
+    redis = found("redis-no-auth", port=6379)
+    runs = [CheckRun(host=ONE, port=6379, plugin_id="redis-no-auth", status="ran", detail="")]
+    new = lab.scan([redis], (), [seen_on(6379)], runs, **LOOKED)
+    silent = [runs[0].model_copy(update={"status": "no_result"})]
+    for old, state in (
+        (lab.scan([], (), [seen_on(6379)], runs, **LOOKED), "new"),
+        (lab.scan([], (), [seen_on(22)], (), **LOOKED), "new"),  # the port was closed
+        (lab.scan([], (), [seen_on(22)], (), **LOOKED | {"ports": "22"}), "not_looked_at"),
+        (lab.scan([], (), [seen_on(6379)], (), **LOOKED), "not_looked_at"),
+        (lab.scan([], (), [seen_on(6379)], silent, **LOOKED), "not_looked_at"),
+        (lab.scan([], (), [seen_on(22, host=TWO)], (), **LOOKED), "not_in_scan"),
+    ):
+        report = lab.report(new, old=old)
+        assert states(build_actions(report)) == {"check:redis-no-auth": state}
+        said = {
+            "new": '<span class="flag">new</span>',
+            "not_looked_at": "not looked at in the scan of",
+            "not_in_scan": "not in the scan of",
+        }
+        assert said[state] in render_html(report)
+
+
+def test_what_the_comparison_calls_no_news_is_not_new(lab: Lab) -> None:
+    """The login failed this time, so that a version match that was the distribution's matter
+    is asked about. And a finding of a way of comparing that the earlier scan did not have."""
+    hosts = [Host(address=ONE, services=(OPENSSH,))]
+    old = lab.scan([openssh()], [linux(packages=[server_package("1:9.6p1-3ubuntu13")])], hosts)
+    new = lab.scan([openssh()], [linux() | {"status": "login_failed"}], hosts)
+    report = lab.report(new, old=old)
+    assert states(build_actions(report)) == {"packages": ""}
+    postgres = version_match("postgresql:postgresql", "PostgreSQL", "14.10", "14.14", port=5432)
+    there = [seen_on(5432)]
+    old, new = lab.scan([], (), there, **LOOKED), lab.scan([postgres], (), there, **LOOKED)
+    report = lab.report(new, old=old)
+    assert report.diff is not None
+    for reason, looked, state in (("", True, "new"), ("compared_anew", None, ""), ("", None, "")):
+        entry = dataclasses.replace(report.diff.entries[0], reason=reason, looked=looked)
+        diff = dataclasses.replace(report.diff, entries=[entry])
+        actions = build_actions(dataclasses.replace(report, diff=diff))
+        assert states(actions) == {"program:postgresql": state}
+
+
+def test_an_update_that_came_out_is_the_same_matter(lab: Lab) -> None:
+    """The exploited flaw had no update, and now it has: that is not done, and not new."""
+    exploited: dict[str, Any] = {"kev": True, "cve": ("CVE-2026-9",), "via": "ssh:dpkg"}
+    title = "Exploited, no update yet: vim (installed 1)"
+    waits = found("ssh-package-no-update", title=title, **exploited)
+    missing = package("vim", kev=True, cve=("CVE-2026-9",))
+    records = [linux(packages=[Package("vim", "1", "amd64", "vim", "1")])]
+    actions = build_actions(
+        lab.report(lab.scan([missing], records), old=lab.scan([waits], records))
+    )
+    assert (states(actions), actions.done, actions.not_retested) == ({"packages": ""}, (), ())
+    both = lab.scan([missing, package("openssl")], records)
+    assert states(build_actions(lab.report(both, old=lab.scan([waits], records)))) == {
+        "packages": ""
+    }
+    other = missing.model_copy(update={"cve": ("CVE-2026-10",)})
+    actions = build_actions(lab.report(lab.scan([other], records), old=lab.scan([waits], records)))
+    assert states(actions) == {"packages": "new"}
+
+
+def test_a_closed_port_says_nothing_of_the_host_behind_it(lab: Lab) -> None:
+    """A firewall closed 445 and 80: the updates are still missing, and so is nginx's."""
+    before = [
+        found("smb-ms17-010", port=445, kev=True, severity=Severity.CRITICAL),
+        found("windows-eol", port=445, title="Windows Server 2012 R2 is end-of-life"),
+        found("redis-no-auth", port=6379),
+        version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=80),
+    ]
+    old = lab.scan(before, (), [seen_on(80, 445, 3389, 6379)], **LOOKED)
+    report = lab.report(lab.scan([], (), [seen_on(3389)], **LOOKED), old=old)
+    assert report.diff is not None
+    closed = {e.finding.plugin_id for e in report.diff.entries if e.reason == "port_closed"}
+    assert closed >= {"windows-eol", "cve-version-match", "redis-no-auth"}
+    actions = build_actions(report)
+    assert [one.key for one in actions.done] == ["check:redis-no-auth"]
+    left = {one.key for one in actions.not_retested}
+    assert left == {"windows-updates", "os", "program:f5:nginx"}
+
+
+def test_a_scan_that_did_not_name_the_program(lab: Lab) -> None:
+    """Before 2026-12-27 a version match did not keep its product: the service shows it."""
+
+    def tomcat(version: str, clean: str, cve: str, **values: Any) -> Finding:
+        f = version_match("apache:tomcat", "Tomcat", version, clean, port=8080, cve=(cve,))
+        return f.model_copy(update={"title": cve, **values})
+
+    def shown(version: str, **values: Any) -> list[Host]:
+        cpe = f"cpe:2.3:a:apache:tomcat:{version}:*:*:*:*:*:*:*"
+        return [seen_on(8080, product="Apache Tomcat", version=version, cpe23=(cpe,), **values)]
+
+    unnamed = {"component": "", "matched": None}
+    old = lab.scan([tomcat("9.0.30", "9.0.80", "CVE-2024-9", **unnamed)], (), shown("9.0.30"))
+    now = lab.scan([tomcat("9.0.80", "9.0.99", "CVE-2025-7")], (), shown("9.0.80"))
+    actions = build_actions(lab.report(now, old=old))
+    assert (states(actions), actions.done) == ({"program:tomcat": ""}, ())
+    assert only(build_actions(lab.report(old)))[0].name == "Update Apache Tomcat"
+    nginx = version_match("", "nginx", "1.20.0", "1.29.3", port=80).model_copy(update=unnamed)
+    cpe = ("cpe:2.3:a:f5:nginx:1.20.0:*:*:*:*:*:*:*",)
+    there = seen_on(80, product="nginx", version="1.20.0", cpe23=cpe)
+    assert only(lab.actions([nginx], (), [there]))[0].name == "Update nginx"
+    # A check behind the web server read it: only the newer scan can tell which program it was.
+    grafana = tomcat("9.0.30", "9.0.80", "CVE-2024-9", component="grafana:grafana", via="x")
+    old = lab.scan([grafana.model_copy(update={"component": ""})], (), shown("9.0.30"))
+    now = lab.scan([grafana], (), shown("9.0.30"))
+    assert states(build_actions(lab.report(now, old=old))) == {"program:grafana:grafana": ""}
+    actions = build_actions(lab.report(lab.scan([], (), shown("9.0.30")), old=old))
+    assert (actions.done, actions.not_retested) == ((), ())
+
+
+def test_how_many_hosts_had_it(lab: Lab) -> None:
+    """Where a decision holds for all that is left, nobody is looked for."""
+    both = [found("redis-no-auth", host, port=6379) for host in (ONE, TWO)]
+    there = [seen_on(6379), seen_on(6379, host=TWO)]
+    runs = [
+        CheckRun(host=h, port=6379, plugin_id="redis-no-auth", status="ran", detail="")
+        for h in (ONE, TWO)
+    ]
+    old = lab.scan(both, (), there, runs, **LOOKED)
+    new = lab.scan(both[1:], (), there, runs, **LOOKED)
+    (done,) = build_actions(lab.report(new, old=old)).done
+    assert (done.hosts, done.of) == ((ONE,), 2)
+    lab.store.set_triage(
+        TriageRecord(both[1].id, "accepted_risk", "meant", None, "o", NOW.isoformat())
+    )
+    (done,) = build_actions(lab.report(new, old=old)).done
+    assert (done.hosts, done.of) == ((ONE,), 1)
 
 
 def test_the_order_of_what_is_done_and_what_nobody_looked_at(lab: Lab) -> None:
@@ -1260,7 +1432,7 @@ def test_the_order_of_what_is_done_and_what_nobody_looked_at(lab: Lab) -> None:
     report = lab.report(lab.scan([], (), hosts), old=old)
     assert report.diff is not None
     entries = [
-        dataclasses.replace(e, change=Change.CLOSED, reason="port_closed")
+        dataclasses.replace(e, change=Change.CLOSED, reason="check_ran")
         for e in report.diff.entries
     ]
     diff = dataclasses.replace(report.diff, entries=entries)
@@ -1353,6 +1525,34 @@ def with_later(report: ReportData, *found_later: Found) -> ReportData:
     return dataclasses.replace(report, since=SinceScan(when, found_later))
 
 
+def test_what_is_in_the_list_again_is_not_done(lab: Lab) -> None:
+    """PuTTY was updated, and a flaw in the new version became known after the scan."""
+    putty = program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)")
+    report = lab.report(lab.scan([], [windows()]), old=lab.scan([putty], [windows()]))
+    assert report.diff is not None
+    entries = [
+        dataclasses.replace(e, change=Change.CLOSED, reason="program_updated")
+        for e in report.diff.entries
+    ]
+    report = dataclasses.replace(report, diff=dataclasses.replace(report.diff, entries=entries))
+    assert [one.key for one in build_actions(report).done] == ["program:putty"]
+    after = program(OUTDATED, "putty", "PuTTY 0.83: 1 flaw (update to 0.84)")
+    actions = build_actions(with_later(report, later(after, None)))
+    assert (states(actions), actions.done) == ({"program:putty": ""}, ())
+    # One that is only told of takes nothing away.
+    only_told = build_actions(with_later(report, later(after, Doubt.NOT_SEEN)))
+    assert [one.key for one in only_told.done] == ["program:putty"]
+
+
+def test_a_later_finding_that_was_accepted_is_counted(lab: Lab) -> None:
+    after = later(program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)"), None)
+    report = lab.report(lab.scan([], [windows()]))
+    decision = TriageRecord(after.finding.id, "accepted_risk", "meant", None, "o", NOW.isoformat())
+    since = SinceScan(NOW, (), ((after, decision),))
+    page = render_html(dataclasses.replace(report, since=since))
+    assert "that a decision set aside, and that are not in the list: 1." in page
+
+
 def test_what_became_known_goes_in_beside_the_scan(lab: Lab) -> None:
     before = program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)")
     after = program(OUTDATED, "putty", "PuTTY 0.70: 10 flaws (update to 0.84)", kev=True)
@@ -1366,7 +1566,7 @@ def test_what_became_known_goes_in_beside_the_scan(lab: Lab) -> None:
     assert (actions.later, actions.later_only, actions.covered) == (1, 0, 1)
     page = render_html(with_later(report, later(after, None)))
     # The reason for the mark is there, and not in the scan's own article.
-    assert 'href="#since">found after the scan, 28 December 2026</a>' in page
+    assert 'href="#since">1 of 2 findings found after the scan, 28 December 2026</a>' in page
     clean = with_later(lab.report(lab.scan([], [windows()])), later(after, None))
     assert "Actions: 1. All of them come from what became known after the scan." in render_html(
         clean

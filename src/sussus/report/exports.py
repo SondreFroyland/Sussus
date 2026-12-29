@@ -265,6 +265,7 @@ ACTIONS_CSV_HEADER = (
     "port",
     "proto",
     "finding_ids",
+    "later_finding_ids",
     "found_after_scan",
 )
 
@@ -393,7 +394,8 @@ def to_actions_csv(report: ReportData) -> str:
                         place.full,
                         place.port,
                         place.proto,
-                        _ids((*place.finding_ids, *place.later_ids)),
+                        _ids(place.finding_ids),
+                        _ids(place.later_ids),
                         "" if place.found is None else place.found.isoformat(),
                     ]
                     writer.writerow([guard_cell(cell) for cell in cells])
@@ -422,6 +424,7 @@ def to_actions_csv(report: ReportData) -> str:
                     None,
                     "",
                     _ids(ids),
+                    "",
                     "",
                 ]
                 writer.writerow([guard_cell(cell) for cell in cells])

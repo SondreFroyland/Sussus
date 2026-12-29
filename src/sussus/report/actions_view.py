@@ -45,7 +45,7 @@ def actions_view(report: ReportData, actions: ActionList) -> dict[str, Any]:
         else "",
         "states": t(lang, "act_states", date=since) if since and marked else "",
         "past": _past(lang, actions, since),
-        "rows": [_row(lang, n, action) for n, action in enumerate(actions.actions, 1)],
+        "rows": [_row(lang, since, n, action) for n, action in enumerate(actions.actions, 1)],
         "questions": [
             {"name": q.name, "places": [_place(p) | {"id": p.finding_ids[0]} for p in q.places]}
             for q in actions.questions
@@ -92,7 +92,7 @@ def _covers(report: ReportData, actions: ActionList) -> list[str]:
 
 def _limits(report: ReportData) -> list[str]:
     """Why a short list is no proof of a safe network."""
-    lang, out = report.lang, []
+    lang, out = report.lang, list[str]()
     if report.scan.status != "completed":
         out.append(
             t(lang, "risk_not_completed", status=status_label(lang, "status", report.scan.status))
@@ -106,8 +106,9 @@ def _limits(report: ReportData) -> list[str]:
     if checks_off(report):
         out.append(t(lang, "act_checks_off"))
     out += by_profile(report)
-    if report.suppressed:
-        out.append(t(lang, "act_set_aside", n=format_count(lang, len(report.suppressed))))
+    accepted = () if report.since is None else report.since.accepted
+    if aside := len(report.suppressed) + len(accepted):
+        out.append(t(lang, "act_set_aside", n=format_count(lang, aside)))
     return out
 
 
@@ -151,17 +152,17 @@ def _unseen(lang: Lang, one: Past) -> str:
     return f"{one.name} ({mark}): {_hosts(lang, one.hosts)}"
 
 
-def _row(lang: Lang, number: int, action: Action) -> dict[str, Any]:
+def _row(lang: Lang, since: str, number: int, action: Action) -> dict[str, Any]:
     n = len(action.hosts)
     return {
         "anchor": action_anchor(number),
         "name": action.name,
         "hosts": t(lang, "act_host") if n == 1 else t(lang, "act_hosts", n=format_count(lang, n)),
-        "groups": [_group(lang, group) for group in action.groups],
+        "groups": [_group(lang, since, group) for group in action.groups],
     }
 
 
-def _group(lang: Lang, group: Group) -> dict[str, Any]:
+def _group(lang: Lang, since: str, group: Group) -> dict[str, Any]:
     many = len(group.hosts) > MAX_HOSTS_OPEN
     urgent = group.exploited or group.severity is Severity.CRITICAL
     return {
@@ -175,17 +176,23 @@ def _group(lang: Lang, group: Group) -> dict[str, Any]:
         "folded": t(lang, "act_shown_hosts", n=format_count(lang, len(group.hosts)))
         if many and not urgent
         else "",
-        "hosts": [_host(lang, row) for row in group.hosts],
+        "hosts": [_host(lang, since, row) for row in group.hosts],
     }
 
 
-def _host(lang: Lang, row: HostRow) -> dict[str, Any]:
+def _host(lang: Lang, since: str, row: HostRow) -> dict[str, Any]:
+    later, found = len(row.later_ids), ""
+    if row.found is not None:
+        found = t(lang, "act_found", date=format_date(lang, row.found))
+        if row.finding_ids:
+            of = format_count(lang, later + len(row.finding_ids))
+            found = t(lang, "act_found_some", n=format_count(lang, later), of=of, found=found)
     return {
         "name": row.hostname,
         "about": row.about,
-        "state": t(lang, f"act_{row.state}") if row.state else "",
+        "state": t(lang, f"act_{row.state}", date=since) if row.state else "",
         # What is new in it stands in the section about what became known later.
-        "found": t(lang, "act_found", date=format_date(lang, row.found)) if row.found else "",
+        "found": found,
         "places": [_place(place) for place in row.places],
     }
 

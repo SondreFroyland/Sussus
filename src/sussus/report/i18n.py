@@ -94,8 +94,8 @@ _EN: dict[str, str] = {
         "Findings that became known after the scan are in the list too, marked with the date: {n}."
     ),
     "act_later_only": (
-        "Only told of under “Found after the scan”, as an update that came later, or a program "
-        "that has probably updated itself: {n}."
+        "Only told of under “Found after the scan”: {n}. Some examples are an update that came "
+        "later, a program that has probably updated itself, and what a later scan no longer saw."
     ),
     "act_none": "No open finding asks for anything to be done.",
     "act_not_safe": (
@@ -125,9 +125,11 @@ _EN: dict[str, str] = {
     "act_exploited": "exploited",
     "act_check_first": "check first",
     "act_new": "new",
-    "act_first_scan": "scanned for the first time",
-    "act_first_login": "logged in to for the first time",
+    "act_not_in_scan": "not in the scan of {date}",
+    "act_no_login": "no login in the scan of {date}",
+    "act_not_looked_at": "not looked at in the scan of {date}",
     "act_found": "found after the scan, {date}",
+    "act_found_some": "{n} of {of} findings {found}",
     "act_link": "What to do",
     "act_states": ("“New” is a host where the scan of {date} had nothing for the action."),
     "act_questions": "Is this meant?",
@@ -1232,9 +1234,7 @@ _EN: dict[str, str] = {
         "The version is the same as before; Sussus compares in a new way, or the vulnerability "
         "data has changed"
     ),
-    "reason_data_changed": (
-        "The version is the same as before; the vulnerability data no longer lists it"
-    ),
+    "reason_data_changed": ("The version is the same as before; the data no longer lists it"),
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
@@ -1426,8 +1426,9 @@ _NB: dict[str, str] = {
         "Funn som er blitt kjent etter skanningen, er også med i listen, merket med datoen: {n}."
     ),
     "act_later_only": (
-        "Bare nevnt under «Funnet etter skanningen», som en oppdatering som kom senere eller et "
-        "program som trolig har oppdatert seg selv: {n}."
+        "Bare nevnt under «Funnet etter skanningen»: {n}. Eksempler er en oppdatering som kom "
+        "senere, et program som trolig har oppdatert seg selv, og det en senere skanning ikke så "
+        "lenger."
     ),
     "act_none": "Ingen åpne funn ber om at noe blir gjort.",
     "act_not_safe": (
@@ -1457,9 +1458,11 @@ _NB: dict[str, str] = {
     "act_exploited": "utnyttes",
     "act_check_first": "sjekk først",
     "act_new": "ny",
-    "act_first_scan": "skannet for første gang",
-    "act_first_login": "innlogget for første gang",
+    "act_not_in_scan": "ikke med i skanningen {date}",
+    "act_no_login": "ingen innlogging i skanningen {date}",
+    "act_not_looked_at": "ikke sett på i skanningen {date}",
     "act_found": "funnet etter skanningen, {date}",
+    "act_found_some": "{n} av {of} funn {found}",
     "act_link": "Dette bør gjøres",
     "act_states": ("«Ny» er en vert der skanningen fra {date} ikke hadde noe under tiltaket."),
     "act_questions": "Er dette meningen?",
@@ -2593,9 +2596,7 @@ _NB: dict[str, str] = {
         "Versjonen er den samme som før; Sussus sammenligner på en ny måte, eller "
         "sårbarhetsdataene er endret"
     ),
-    "reason_data_changed": (
-        "Versjonen er den samme som før; sårbarhetsdataene fører den ikke opp lenger"
-    ),
+    "reason_data_changed": ("Versjonen er den samme som før; dataene fører den ikke opp lenger"),
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",

@@ -11,7 +11,7 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -173,8 +173,13 @@ def derive(
         if not login.logged_in:
             continue  # nothing to match: the record's status says why
         result.logins[login.host] = login
-        whole = json.dumps({**record, "matching": None}, sort_keys=True, default=str)
-        same = ("login", whole, None if read is None else read.date())
+        # Without how long each command took: that differs every night.
+        commands = [{**c, "seconds": 0} for c in record.get("commands") or ()]
+        whole = {**record, "matching": None, "commands": commands}
+        # The month decides whether the host gets Extended Security Updates (``has_esu``).
+        month = "" if read is None else f"{read.astimezone(UTC):%Y-%m}"
+        month = month if login.platform == "windows" else ""
+        same = ("login", json.dumps(whole, sort_keys=True, default=str), month)
         if login.platform == "windows":
             if same not in memo:
                 memo[same] = windows_match(microsoft, login, now, read)

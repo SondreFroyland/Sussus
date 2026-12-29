@@ -326,6 +326,18 @@ def test_a_line_out_of_support_is_a_finding_of_its_own(db: VulnDb) -> None:
     assert finding.cve == () and finding.changed == ""
 
 
+def test_java_8_is_named_once(tmp_path: Path) -> None:
+    """Not "Java 8 8 Update 202": its versions begin with the 8."""
+    with made(
+        tmp_path / "v.sqlite", flaw("oracle:jdk", end_excl="8.0.491"), eol="oracle-jdk"
+    ) as db:
+        matched = match(db, [("Java 8 Update 202 (64-bit)", "8.0.2020.8")])
+    fix, ended = only(matched), only(matched, EOL_PLUGIN_ID)
+    assert fix.title == "Java 8 Update 202: 1 known flaw (update to 8 Update 491)"
+    assert ended.title == "Java 8 Update 202 is out of support"
+    assert ended.remediation == "Upgrade to Java 21 or later, or remove the program."
+
+
 def test_where_the_vendor_sells_longer_support_the_end_is_only_possible(db: VulnDb) -> None:
     finding = only(match(db, [("MariaDB 10.6 (x64)", "10.6.28.0")]), EOL_PLUGIN_ID)
     assert finding.confidence == Confidence.POSSIBLE

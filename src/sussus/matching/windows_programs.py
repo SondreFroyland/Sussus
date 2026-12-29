@@ -833,7 +833,7 @@ PROGRAMS: tuple[Program, ...] = (
     # Used by other programs
     Program(
         "java-8",
-        "Java 8",
+        "Java",  # its versions say the rest: "8 Update 202"
         _pattern(r"(Java|Java SE Development Kit) 8( Update [0-9]+)?" + _BITS),
         _JAVA,
         _pattern(r"Java 8\b"),

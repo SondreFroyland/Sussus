@@ -4398,3 +4398,21 @@ Fixed in the lab:
 - The lab test counts the missing CVEs (62) instead of asking for more than none and uses CISA's own dates. The lab's start puts the host back to "behind", in case the last run was killed.
 
 **Run on GitHub** (2026-12-29), both jobs green at the first try. Neither machine lacked an update, and Microsoft's agent agreed. Both said that Windows and .NET Framework lack an update in all four images. So a missing update is shown for images only, not yet for a machine that Sussus logged in to (`docs/realworld-check.md`, "Windows").
+
+### Settings on Windows hosts: design note, nothing built (2026-12-29)
+
+**Why.** Phases W1 to W3 say which updates a Windows host lacks. A fully updated host can still be open because of a setting, and with `level: config` Sussus runs nothing more on Windows than at level `inventory`.
+
+**Status.** `docs/ssh-windows-config.md` is a proposal. Its questions 1 to 3 need the owner's explicit answer: a program other than `reg.exe`, settings beyond the four that the approved phase names, and two reads that set off a "high" alarm in a common rule set. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Windows settings"): the commands were run over SSH as a standard account on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines, with three shells. Default values of older releases came from Microsoft's container images.
+
+**What the checks changed.** The draft was reviewed adversarially. These parts were wrong:
+
+- `AlwaysInstallElevated` was High, because Microsoft writes that any user can set the user's half of it. An ordinary account was refused that on all three machines, so it is Medium.
+- "Absent" and "refused" were one answer. `reg.exe` ends with 1 for both, but what it prints tells them apart, so a policy that was removed closes its finding and a refused key does not.
+- The older firewall policy key `StandardProfile` was trusted as Microsoft describes it. A 0 written there turned nothing off on any of the three machines. No control was run, so this does not show that the description is wrong. Where the key differs from the local value, the profile is "not known".
+- `AllowUsers` was read like the other settings, where the first line wins. The SSH server adds up the names from every line, so a second line could have hidden that passwords are accepted.
+- The network checks counted a silent server as a refusal, which would have hidden the login's finding. Both were fixed on 2026-12-26, before this note.
+
+**Not verified.** Server 2016 and 2019, Windows 10, a domain member, and settings that come from a policy or from Intune (section 8 of the note).

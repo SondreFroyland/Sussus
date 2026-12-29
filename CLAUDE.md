@@ -390,10 +390,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   texts, so rerun `make_answers.py` after changing one), and the job `windows` in `realworld.yml`
   (`lab/realworld/windows_*`): the guide's own blocks, a scan, Microsoft's update agent, and older
   container images as the positive control. First run 2026-12-29, both jobs green: nothing missing on the
-  machines, everything found in the four images (which are read without a login).
-  Next: W4 (level `config` for Windows), which needs its own note first. Facts:
-  `docs/data-sources.md`, "MSRC (Windows updates)", "Windows over SSH" and "Windows editions and
-  channel releases".
+  machines, everything found in the four images (which are read without a login). Lab job green on
+  `wsl-lab` with .188 (fd888a4: 34 passed, 4 skipped, pytest 21 minutes).
+  Phase W4 (level `config` for Windows): design note only, `docs/ssh-windows-config.md`, **not approved
+  yet, nothing built**; questions 1 to 3 need the owner's explicit answer. Facts: `docs/data-sources.md`,
+  "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
+  releases".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by

@@ -329,7 +329,9 @@ def lab() -> Iterator[None]:
         compose("down", "-v", "--remove-orphans")
     for wave in (first, second, third):
         compose("up", "-d", "--build", "--wait", *wave)
-    scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running
+    # Left over when the lab was kept running and the last run was killed.
+    scanner("rm", "-rf", "audit", "engagements")
+    _windows_state("behind")
     # And a run that was killed can have left the programs with their logins on.
     logins = {
         "program-node-red": "ls /data/login",
@@ -1914,7 +1916,13 @@ SSHAUTH_SERVICES = {
     "172.28.0.185": "sshauth-canary-hostkey",
     "172.28.0.186": "sshauth-alma",
     "172.28.0.187": "sshauth-suse",
+    "172.28.0.188": "sshauth-windows",  # SYNTHETIC (lab/sshauth/winssh)
 }
+SSH_WINDOWS = "172.28.0.188"
+WINDOWS_COMMANDS = (
+    "win-build", "win-ubr", "win-type", "win-edition", "win-packages", "win-dotnet",
+    "win-openssh", "win-restart",
+)  # fmt: skip
 SSHAUTH_STATE = (
     "find /etc /usr /var/lib/dpkg /var/lib/rpm /lib/apk /home/sussus-scan -xdev -type f "
     "-exec sha256sum {} + 2>/dev/null | sort -k2 | sha256sum"
@@ -1929,6 +1937,8 @@ SSH_EXPECTED = {
     # Module builds installed (nodejs:20): their streams are read.
     "172.28.0.186": ("os-release", "uname", "rpm", "rpm-modules"),
     "172.28.0.187": ("os-release", "uname", "rpm"),
+    # Names itself OpenSSH for Windows: no Linux command at any level.
+    SSH_WINDOWS: WINDOWS_COMMANDS,
 }
 SSH_CANARIES = ("172.28.0.184", "172.28.0.185")
 # sshd (LogLevel VERBOSE) logs one of these per authentication request that carries a
@@ -1942,6 +1952,19 @@ _AUTH_ATTEMPT = re.compile(
 def _ssh_attempts(address: str) -> list[str]:
     logs = compose("logs", "--no-color", SSHAUTH_SERVICES[address]).stdout
     return [line for line in logs.splitlines() if _AUTH_ATTEMPT.search(line)]
+
+
+def _windows_state(state: str) -> None:
+    """Which of its two recordings .188 answers from (lab/sshauth/winssh)."""
+    service = SSHAUTH_SERVICES[SSH_WINDOWS]
+    compose("exec", "-T", service, "sh", "-c", f"echo {state} > /etc/sussus-lab/state")
+
+
+def _ssh_refusals(address: str) -> list[str]:
+    """What sshd logs about SFTP and port forwards; .188 has them in its command log."""
+    logs = compose("logs", "--no-color", SSHAUTH_SERVICES[address]).stdout
+    refusal = re.compile(r"subsystem request for |refused \w+ port forward")
+    return [line for line in logs.splitlines() if refusal.search(line)]
 
 
 def _ssh_connections(address: str) -> int:
@@ -1980,16 +2003,18 @@ def _ssh_credentials(password: str) -> str:
     return "sshcreds/credentials.yaml"
 
 
-def _ssh_engagement(level: str = "inventory", sudo: bool = False) -> str:
+def _ssh_engagement(level: str = "inventory", sudo: bool = False, only: str = "") -> str:
     engagement = subprocess.run(
         [sys.executable, str(LAB / "make_engagement.py"), "--id", SSH_ID,
-         "--include", "172.28.0.180-172.28.0.187", "--ssh", level,
-         *(["--ssh-sudo"] if sudo else [])],
+         "--include", only or "172.28.0.180-172.28.0.188", "--ssh", level,
+         *(["--ssh-sudo"] if sudo else []), *(["--ssh-only", only] if only else [])],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     name = "engagement-ssh.yaml" if level == "inventory" else f"engagement-ssh-{level}.yaml"
     if sudo:
         name = f"engagement-ssh-{level}-sudo.yaml"
+    if only:
+        name = f"engagement-ssh-{only}.yaml"
     (LAB / "work" / name).write_text(engagement, encoding="utf-8")
     return f"/work/{name}"
 
@@ -2019,8 +2044,9 @@ def _public_fingerprint(name: str) -> str:
 
 
 def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
-    """Level inventory against .180-.187: one login per listed host, only the table's
-    commands, no TTY; nothing at all reaches the unlisted host (.184) or the host whose
+    """Level inventory against .180-.188: one login per listed host, only the table's
+    commands, no TTY; the one that names itself OpenSSH for Windows (.188) gets Windows'
+    commands and no other; nothing at all reaches the unlisted host (.184) or the host whose
     key is not the pinned one (.185), after a control shows that a login there is seen."""
     from sussus.net.ssh import COMMANDS
 
@@ -2046,10 +2072,12 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
         assert commands[len(ran) :][0][3] == "lab-positive-control", commands[-2:]
 
     before = _ssh_snapshot()
+    refusals = {a: _ssh_refusals(a) for a in SSHAUTH_SERVICES}
     hits = canary_hits()
     out = _ssh_scan(engagement, "--ssh-credentials", credentials)
     after = _ssh_snapshot()
     assert canary_hits() == hits
+    assert {a: _ssh_refusals(a) for a in SSHAUTH_SERVICES} == refusals  # no SFTP, no forward
 
     for address, expected in SSH_EXPECTED.items():
         new_attempts = after[address][0][len(before[address][0]) :]
@@ -2072,9 +2100,16 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
         record = hosts[address]
         assert record["status"] == "ok", record["status"]
         assert record["inventory_complete"] is True, address
-        assert record["package_format"] == expected[2]
-        assert len(record["packages"]) > 10, (address, len(record["packages"]))
-        assert record["kernel"]["name"] == "Linux"
+        assert record["platform"] == ("windows" if address == SSH_WINDOWS else "posix")
+        if address == SSH_WINDOWS:
+            host = record["windows"]
+            assert (host["build"], host["revision"], host["edition"]) == (
+                20348, 5870, "ServerDatacenter",
+            )  # fmt: skip
+        else:
+            assert record["package_format"] == expected[2]
+            assert len(record["packages"]) > 10, (address, len(record["packages"]))
+            assert record["kernel"]["name"] == "Linux"
         assert [c["id"] for c in record["commands"]] == list(expected)
         assert record["host_key"] == _public_fingerprint(
             f"host_{address.rsplit('.', 1)[1]}_ed25519.pub"
@@ -2085,6 +2120,7 @@ def test_ssh_stage_logs_in_once_and_runs_only_table_commands() -> None:
         "rocky",
         "almalinux",
         "opensuse-leap",
+        "windows",
     }
     mismatch = hosts["172.28.0.185"]
     assert mismatch["status"] == "host_key_mismatch"
@@ -2312,6 +2348,7 @@ SSH_EXPECTED_CONFIG = {
     "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
     "172.28.0.186": (*SSH_EXPECTED["172.28.0.186"], "sshd-config", "world-writable"),
     "172.28.0.187": (*SSH_EXPECTED["172.28.0.187"], "sshd-config", "world-writable"),
+    SSH_WINDOWS: WINDOWS_COMMANDS,  # level config is not built for Windows
 }  # fmt: skip
 CONFIG_CHECKS = {
     "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
@@ -2320,7 +2357,7 @@ CONFIG_CHECKS = {
 
 
 def test_ssh_level_config_finds_every_planted_case() -> None:
-    """S3: level config against .180-.187. .180 has every planted case (three sshd
+    """S3: level config against .180-.188. .180 has every planted case (three sshd
     settings, a world-writable file and directory); .181 is silent (its Match block
     narrows password login); .182 is read and clean; .183 is reported "not checked"
     (sshd_config 0600, no find); .186 has sshd_config 0600 but find. Only table commands
@@ -2422,14 +2459,13 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
 
 
 def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
-    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.187. Each host
-    sees the two sudo commands once, after the config commands. .180 (scan rule plus a
-    planted deploy NOPASSWD: ALL): the sshd findings come from sshd -T and are
-    confirmed, sudo-nopasswd-all names deploy. .181 (scan rule only): silent. .182 (sudo,
-    no rule): both refused by sudo, recorded once, S3's reading kept. .183 (scan rule,
-    0600 sshd_config) and .186 (the same on AlmaLinux 8): sshd -T reads what the scan
-    account cannot. The canaries see
-    nothing."""
+    """S4 (docs/ssh-sudo.md): level config with ssh.sudo against .180-.188. Each Linux host
+    sees the two sudo commands once, after the config commands; the Windows one sees
+    neither. .180 (scan rule plus a planted deploy NOPASSWD: ALL): the sshd findings come
+    from sshd -T and are confirmed, sudo-nopasswd-all names deploy. .181 (scan rule only):
+    silent. .182 (sudo, no rule): both refused by sudo, recorded once, S3's reading kept.
+    .183 (scan rule, 0600 sshd_config) and .186 (the same on AlmaLinux 8): sshd -T reads
+    what the scan account cannot. The canaries see nothing."""
     from sussus.net.ssh import COMMANDS
 
     engagement = _ssh_engagement("config", sudo=True)
@@ -2444,9 +2480,11 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
         new_attempts = after[address][0][len(before[address][0]) :]
         assert len(new_attempts) == 1, (address, new_attempts)
         new_commands = after[address][1][len(before[address][1]) :]
-        assert [c[3] for c in new_commands] == [
-            COMMANDS[i].text for i in (*expected, "sshd-effective", "sudoers")
-        ], (address, new_commands)
+        sudo_ids = () if address == SSH_WINDOWS else ("sshd-effective", "sudoers")
+        assert [c[3] for c in new_commands] == [COMMANDS[i].text for i in (*expected, *sudo_ids)], (
+            address,
+            new_commands,
+        )
         assert all(c[1:3] == ["sussus-scan", "tty=no"] for c in new_commands), new_commands
     for address in SSH_CANARIES:
         assert after[address] == before[address], address
@@ -2500,6 +2538,73 @@ def test_ssh_sudo_reads_as_root_only_where_the_rule_allows() -> None:
     )  # fmt: skip
     html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{scan_id}-nb.html").stdout
     assert "sudo: sshd -T og sudoers lest" in html and "sudo: ikke kontrollert" in html
+
+
+def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
+    """docs/ssh-windows.md: .188, a SYNTHETIC Windows (a recorded Server 2022 with the
+    updates of November and October 2026), against a frozen slice of Microsoft's data. One
+    finding for Windows' own updates and one for .NET Framework, each with its exploited
+    CVE and what to install; the report names them. The host then gets December's updates
+    (the recording as it is): a second scan finds nothing and the diff closes both."""
+    from sussus.net.ssh import COMMANDS
+
+    engagement = _ssh_engagement(only=SSH_WINDOWS)
+    credentials = "sshcreds/windows-credentials.yaml"
+    _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
+    _scanner_file(credentials, "lab-key:\n  key_file: scan_ed25519\n")
+    db = _windows_vulndb()
+
+    def scan() -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
+        before = _ssh_snapshot()
+        hits = canary_hits()
+        scan_id = _scan_id(_ssh_scan(engagement, "--ssh-credentials", credentials, "--db", db))
+        after = _ssh_snapshot()
+        assert canary_hits() == hits
+        for address in SSHAUTH_SERVICES:
+            if address != SSH_WINDOWS:
+                assert after[address] == before[address], address  # not listed
+        (attempt,) = after[SSH_WINDOWS][0][len(before[SSH_WINDOWS][0]) :]
+        assert "Accepted publickey for sussus-scan from 172.28.0.250" in attempt
+        commands = [c[1:] for c in after[SSH_WINDOWS][1][len(before[SSH_WINDOWS][1]) :]]
+        assert commands == [["sussus-scan", "tty=no", COMMANDS[i].text] for i in WINDOWS_COMMANDS]
+        document = _scan_report(engagement, scan_id)
+        (record,) = document["ssh_hosts"]
+        assert (record["status"], record["inventory_complete"]) == ("ok", True)
+        found = {f["plugin_id"]: f for f in document["findings"] if f["via"].startswith("ssh:")}
+        return scan_id, record, found
+
+    first, record, found = scan()
+    assert record["matching"]["release"] == "windows:server-2022"
+    updates = record["matching"]["updates"]
+    assert (updates["checked"], updates["kind"], updates["month"]) == (True, "ordinary", "2026-11")
+    # Every CVE of Server 2022 that the frozen data says was fixed in December.
+    assert (updates["missing"], updates["exploited"]) == (62, len(MSRC_EXPLOITED))
+    assert set(found) == {"windows-update-missing", "windows-dotnet-missing"}, sorted(found)
+    windows, dotnet = found["windows-update-missing"], found["windows-dotnet-missing"]
+    assert len(windows["cve"]) == 62 and set(MSRC_EXPLOITED) <= set(windows["cve"])
+    assert set(MSRC_EXPLOITED_DOTNET) <= set(dotnet["cve"])
+    assert "20348.5870" in windows["title"] and "KB5143584" in windows["remediation"]
+    assert "4.8.1" in dotnet["title"]
+    for finding in (windows, dotnet):
+        assert (finding["port"], finding["confidence"], finding["kev"]) == (None, "confirmed", True)
+    scanner(
+        "sussus", "report", engagement, "--scan", first, "--format", "html",
+        "--lang", "nb", "--out", "/home/sussus/reports",
+    )  # fmt: skip
+    html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
+    assert "Manglende Windows-oppdateringer" in html and "Windows Server 2022 Datacenter" in html
+
+    _windows_state("updated")
+    try:
+        second, record, found = scan()
+    finally:
+        _windows_state("behind")
+    assert record["windows"]["revision"] == 6019 and found == {}, sorted(found)
+    assert record["matching"]["updates"]["missing"] == 0
+    entries = {e["finding_id"]: e for e in _diff(engagement, first, second)["entries"]}
+    for finding in (windows, dotnet):
+        entry = entries[finding["id"]]
+        assert (entry["change"], entry["reason"]) == ("closed", "check_ran"), entry
 
 
 def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:
@@ -2584,17 +2689,25 @@ print(json.dumps({"runs": runs, "findings": findings}))
 WINDOWS_CHECKS = ("smb-ms17-010", "windows-version", "print-spooler-running")
 
 
+# Exploited flaws that the updates of December 2026 fix, and when CISA listed them.
+MSRC_EXPLOITED = {"CVE-2026-105519": "2026-12-10", "CVE-2026-145705": "2026-12-16"}
+MSRC_EXPLOITED_DOTNET = {"CVE-2026-142748": "2026-12-09"}
+
+
 def _windows_vulndb() -> str:
     """The Windows records of tests/fixtures/vulndb/windows (CVE List, NVD, KEV and
-    endoflife.date, fetched 2026-12-07), as test_windows_match.py loads them: frozen
-    data for windows-eol, windows-kev and windows.correlate. Journal mode DELETE:
-    /work is mounted read-only."""
+    endoflife.date, fetched 2026-12-07), as test_windows_match.py loads them, and the
+    slice of Microsoft's Security Update Guide in tests/fixtures/vulndb/msrc: frozen
+    data for windows-eol, windows-kev, windows.correlate and the missing updates.
+    Journal mode DELETE: /work is mounted read-only."""
     import sqlite3
 
     from sussus.vulndb.db import VulnDb
+    from sussus.vulndb.models import KevEntry
     from sussus.vulndb.sources.cvelist import parse_record
     from sussus.vulndb.sources.eol import parse_dump
     from sussus.vulndb.sources.kev import parse_catalog
+    from sussus.vulndb.sources.msrc import parse_document
     from sussus.vulndb.sources.nvd import parse_cve
 
     fixtures = REPO / "tests" / "fixtures" / "vulndb" / "windows"
@@ -2611,7 +2724,17 @@ def _windows_vulndb() -> str:
         db.upsert_cves("cvelist", [r for p in cves if (r := parse_record(load(p.name)))])
         nvd = [parse_cve(load(p.name)["vulnerabilities"][0]) for p in fixtures.glob("nvd-*")]
         db.upsert_cves("nvd", [r for r in nvd if r is not None])
-        db.replace_kev(parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0])
+        december = [
+            KevEntry(cve, added, vendor_project="Microsoft")
+            for cve, added in {**MSRC_EXPLOITED, **MSRC_EXPLOITED_DOTNET}.items()
+        ]
+        db.replace_kev([*parse_catalog((fixtures / "kev.trimmed.json").read_bytes())[0], *december])
+        db.set_sync_state("kev", cursor={}, records=1)
+        for path_ in sorted((fixtures.parent / "msrc").glob("20*.json")):
+            db.replace_windows_fixes(
+                path_.stem, parse_document(path_.stem, path_.read_bytes()).fixes
+            )
+        db.set_sync_state("msrc", cursor={}, records=1)
         products = [load("eol-windows-server.json")["result"], load("eol-windows.json")["result"]]
         dump = {"schema_version": "1.2.0", "total": 2, "result": products}
         db.replace_eol(parse_dump(json.dumps(dump).encode())[0])

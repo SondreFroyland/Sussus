@@ -4481,3 +4481,49 @@ The fourth is a limit: when the start page at one name leads to a page that the 
 - **A check that was sent on to a silent site did not look** (`last_that_kept`). The address's own "ran" made a known, exploited finding "more urgent" once more.
 
 A limit: a version that comes to a name which was asked for the first time on a night without a database, and was clean then, is in the report but not in the notice. The run that judges it never asked by that name, so nothing there says that it is new. 150 random series of nights without names gave the same notices as `main` did; in 150 with names, nothing new was left out and nothing was told twice.
+
+### Windows hosts over SSH: a synthetic lab host and a weekly check (2026-12-26)
+
+**Why.** Phase W3 of `docs/ssh-windows.md`. Docker on Linux cannot run Windows, so the lab could not show the path from login to report, and nothing showed what a change in Microsoft's data, its update agent or GitHub's Windows does to Sussus.
+
+**Decided.**
+
+- **Lab host .188 is SYNTHETIC**: an asyncssh server that names itself `OpenSSH_for_Windows_9.5` and answers the eight commands from the recorded Server 2022 (`lab/sshauth/winssh`). It writes the same two logs as the other login targets, so the lab's tests of the SSH stage read them all in one way. What it cannot show is Windows itself: that is the weekly check's part.
+- **The state "behind" is typed in, the rest is recorded.** `make_answers.py` replaces the build and the update packages' names in the recording, refuses when one is not there, and a unit test keeps the committed file equal to its output.
+- **The weekly check is two jobs in `realworld.yml`**, on GitHub's Windows Server 2022 and 2025. The account is set up by the guide's own PowerShell blocks. Microsoft's update agent is asked the same question as Sussus: is a security update missing for Windows, or for .NET Framework?
+- **The job fails both ways**: on an update Sussus missed although the database has it, and on one that only Sussus sees. An update the data does not know is shown and passes, as in the Linux jobs.
+- **Old container images are the positive control.** GitHub's machines are updated every week, so without the images a rule that never finds anything would pass most weeks. They are read without a login, and Microsoft's agent answers from its offline catalogue.
+
+**Checked.** The lab tests of the SSH stage (seven) and of the Windows checks ran against a scratch lab in a cloud session. The comparison was tried on the agent's answers for the four images from the same day, against the whole of Microsoft's data: both said that Windows and .NET Framework lack an update, for all four.
+
+**Reviewed**, two reviewers and a verifier each; no fault in Sussus itself. Fixed in the weekly check:
+
+- It would have failed every week on Windows Server 2022. The account step adds the OpenSSH server at its first version, and Microsoft's agent then offers the month's update again. The agent is asked first now.
+- A step of the guide that failed through a program's exit status or through the guide's own warning passed. Both fail the job now, and `windows_account_check.ps1` reads what the guide says to look at: a key logs in just as well without the four rights of step 5.
+- A missed .NET Framework update passed when the installed one is not in Microsoft's data (a month without a security fix). The version is now read from the package's name.
+- A failed comparison of the machine skipped the older images.
+
+Fixed in the lab:
+
+- **.188 did not log everything it refuses.** asyncssh turns down SFTP, port forwards and a wrong signature before the server's own code sees them, and a terminal without a name looked like none. Sussus could have opened SFTP or tried two logins on a Windows host, and the lab test would have passed. All of them are logged now, as sshd does on the other targets.
+- The lab test counts the missing CVEs (62) instead of asking for more than none and uses CISA's own dates. The lab's start puts the host back to "behind", in case the last run was killed.
+
+**Run on GitHub** (2026-12-29), both jobs green at the first try. Neither machine lacked an update, and Microsoft's agent agreed. Both said that Windows and .NET Framework lack an update in all four images. So a missing update is shown for images only, not yet for a machine that Sussus logged in to (`docs/realworld-check.md`, "Windows").
+
+### Settings on Windows hosts: design note, nothing built (2026-12-29)
+
+**Why.** Phases W1 to W3 say which updates a Windows host lacks. A fully updated host can still be open because of a setting, and with `level: config` Sussus runs nothing more on Windows than at level `inventory`.
+
+**Status.** `docs/ssh-windows-config.md` is a proposal. Its questions 1 to 3 need the owner's explicit answer: a program other than `reg.exe`, settings beyond the four that the approved phase names, and two reads that set off a "high" alarm in a common rule set. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Windows settings"): the commands were run over SSH as a standard account on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines, with three shells. Default values of older releases came from Microsoft's container images.
+
+**What the checks changed.** The draft was reviewed adversarially. These parts were wrong:
+
+- `AlwaysInstallElevated` was High, because Microsoft writes that any user can set the user's half of it. An ordinary account was refused that on all three machines, so it is Medium.
+- "Absent" and "refused" were one answer. `reg.exe` ends with 1 for both, but what it prints tells them apart, so a policy that was removed closes its finding and a refused key does not.
+- The older firewall policy key `StandardProfile` was trusted as Microsoft describes it. A 0 written there turned nothing off on any of the three machines. No control was run, so this does not show that the description is wrong. Where the key differs from the local value, the profile is "not known".
+- `AllowUsers` was read like the other settings, where the first line wins. The SSH server adds up the names from every line, so a second line could have hidden that passwords are accepted.
+- The network checks counted a silent server as a refusal, which would have hidden the login's finding. Both were fixed on 2026-12-26, before this note.
+
+**Not verified.** Server 2016 and 2019, Windows 10, a domain member, and settings that come from a policy or from Intune (section 8 of the note).

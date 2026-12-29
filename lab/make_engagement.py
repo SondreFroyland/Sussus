@@ -4,7 +4,7 @@ Usage:
     python lab/make_engagement.py > lab/work/engagement.yaml
     python lab/make_engagement.py --id LAB-TLS --include 172.28.0.40-172.28.0.49 \\
         > lab/work/engagement-tls.yaml
-    python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.187 \\
+    python lab/make_engagement.py --id LAB-SSH --include 172.28.0.180-172.28.0.188 \\
         --ssh inventory > lab/work/engagement-ssh.yaml
 
 A real engagement has a window agreed with the client. The lab generates a
@@ -74,13 +74,16 @@ SSH_TARGETS = (
     ("172.28.0.185", "lab-key", "host_185_pinned_ed25519.pub"),
     ("172.28.0.186", "lab-key", "host_186_ed25519.pub"),
     ("172.28.0.187", "lab-key", "host_187_ed25519.pub"),
+    ("172.28.0.188", "lab-key", "host_188_ed25519.pub"),
 )
 
 
-def ssh_section(level: str, sudo: bool = False) -> str:
+def ssh_section(level: str, sudo: bool = False, only: list[str] | None = None) -> str:
     """The engagement's ``ssh`` section: one entry per host, each with its own pin."""
     lines = ["", "ssh:", f"  level: {level}", *(["  sudo: true"] if sudo else []), "  targets:"]
     for address, credential, key in SSH_TARGETS:
+        if only and address not in only:
+            continue
         public = " ".join((KEYS / key).read_text(encoding="ascii").split()[:2])
         lines += [
             f'    - hosts: ["{address}"]',
@@ -106,6 +109,9 @@ def main() -> None:
         action="store_true",
         help="with --ssh config: also ssh.sudo (docs/ssh-sudo.md)",
     )
+    parser.add_argument(
+        "--ssh-only", action="append", help="with --ssh: list only this target (repeatable)"
+    )
     args = parser.parse_args()
     now = datetime.now(UTC).replace(microsecond=0)
     entries = args.include or DEFAULT_INCLUDE
@@ -117,7 +123,7 @@ def main() -> None:
             include="\n".join(f"    - {entry}" for entry in entries),
             **LIMITS[args.limits],
         )
-        + (ssh_section(args.ssh, args.ssh_sudo) if args.ssh else ""),
+        + (ssh_section(args.ssh, args.ssh_sudo, args.ssh_only) if args.ssh else ""),
         end="",
     )
 
